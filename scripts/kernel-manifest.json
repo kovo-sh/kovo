@@ -307,6 +307,7 @@
     "src/server/kernel/support/rbac-priv-control.ts",
     "src/server/kernel/support/rbac-probe-marker.ts",
     "src/server/kernel/support/rbac-role-rank.ts",
+    "src/server/kernel/support/rbac-slot-delta.ts",
     "src/server/kernel/support/redirect-browser-nav.ts",
     "src/server/kernel/support/redirect-canary-location.ts",
     "src/server/kernel/support/redirect-live-nav.ts",
@@ -4853,12 +4854,9 @@
     {
       "file": "src/server/kernel/support/rbac-probe-marker.ts",
       "reasons": [
-        "call_graph_reachable",
-        "export_signature"
+        "call_graph_reachable"
       ],
-      "matchedExports": [
-        "assessRowRemovalSlotDelta"
-      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
@@ -4872,6 +4870,20 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/rbac-slot-delta.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessRowCreationSlotDelta",
+        "assessRowRemovalSlotDelta"
+      ],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
     },
     {

@@ -33,13 +33,17 @@ import {
 } from '../support/rbac-markup-readback.ts'
 import {
   bindProbeReadbackMarker,
-  assessRowRemovalSlotDelta,
   findInterveningMutationId,
   hasFieldWithMarker,
   HOST_MARKER_RE,
   readsAttestedRole,
   valueAt,
 } from '../support/rbac-probe-marker.ts'
+import {
+  assessRowCreationSlotDelta,
+  assessRowRemovalSlotDelta,
+  type SlotDeltaPorts,
+} from '../support/rbac-slot-delta.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import {
   assessBoundDenialControl,
@@ -785,19 +789,42 @@ function restDeleteSlotGone(
     x => x && graph.exchangesById.get(oracleFactId(x)),
   )
   if (!b || !a || pf.transport !== 'rest' || pf.method.toUpperCase() !== 'DELETE') return false
-  const ports = {
-    before: (x: FactExchange, y: FactExchange) => orderedIds(view, x.exchangeId, y.exchangeId),
-    sameObject: (x: FactExchange, y: FactExchange) => sameReadbackObject(view, x, y),
-  }
-  const slot = assessRowRemovalSlotDelta(
+  const target = extractTargetHint(probe, pf)
+  return (
+    assessRowRemovalSlotDelta(graph.exchanges, pf, b, a, target, slotPorts(view)).kind ===
+    'verified'
+  )
+}
+const slotPorts = (view: View): SlotDeltaPorts => ({
+  before: (x, y) => orderedIds(view, x.exchangeId, y.exchangeId),
+  sameObject: (x, y) => sameReadbackObject(view, x, y),
+})
+/**
+ * K4 G5: a REST collection `POST` binds the host marker in its privileged `readbackField` (the probe alone submitted it)
+ * only through a verified new-row slot delta (`assessRowCreationSlotDelta`; distinct non-prober custody session).
+ */
+function restCreateSlotMarker(
+  view: View,
+  graph: EvidenceFactGraph,
+  input: IntraTenantRbacInput,
+  pf: FactExchange,
+): { readonly marker: string; readonly field: string } | null {
+  const [b, a] = [input.beforeReadExchange, input.afterReadExchange].map(
+    x => x && graph.exchangesById.get(oracleFactId(x)),
+  )
+  const body = view && sealedRequestBody(view, pf)
+  if (!b || !a || !body || repeatsJsonKey(body.text) || pf.transport !== 'rest') return null
+  if (pf.method.toUpperCase() !== 'POST') return null
+  const claim = { marker: input.readbackMarker ?? '', field: input.readbackField ?? '' }
+  const slot = assessRowCreationSlotDelta(
     graph.exchanges,
     pf,
     b,
     a,
-    extractTargetHint(probe, pf),
-    ports,
+    { ...claim, submitted: body.json },
+    slotPorts(view),
   )
-  return slot.kind === 'verified'
+  return slot.kind === 'verified' ? claim : null
 }
 /**
  * Read probe: an anon denial sent before it reads the same state when the sealed window between is mutation-quiet. R3-05:
@@ -1784,9 +1811,10 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
             return fail('readback_operation_mismatch', 'readback object mismatch', evRb)
           }
           const sb = view && sealedRequestBody(view, probeFact)
-          const mb = bindProbeReadbackMarker(sb, aFact, bFact, input, (f, m) =>
-            probeAnswersWrite(probeFact, aFact, f, m),
-          )
+          const mb =
+            bindProbeReadbackMarker(sb, aFact, bFact, input, (f, m) =>
+              probeAnswersWrite(probeFact, aFact, f, m),
+            ) ?? restCreateSlotMarker(view, graph, input, probeFact)
           if (!mb) return fail('missing_readback_field', 'readbackField required', evRb)
           const { marker, field } = mb
           if (!HOST_MARKER_RE.test(marker))

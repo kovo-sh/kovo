@@ -14,7 +14,7 @@ import {
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { assessRowRemovalSlotDelta } from '../src/server/kernel/support/rbac-probe-marker.ts'
+import { assessRowRemovalSlotDelta } from '../src/server/kernel/support/rbac-slot-delta.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
