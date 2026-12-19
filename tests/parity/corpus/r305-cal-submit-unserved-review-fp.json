@@ -1,0 +1,2570 @@
+{
+  "id": "r305-cal-submit-unserved-review-fp",
+  "side": "fp",
+  "archetype": "r3-05-gap2a-calibrated-submitter-unserved",
+  "description": "Independent R3-05 review rejecting FP (Gap 2A Move 6 calibrated action-button submitter): a same-tenant viewer's `POST /requests/rq-1 action=approve` (the body never names `status`) is claimed as the owner request's status pending -> approved flip. The owner's calibration submission of the identical declared submitter on an independent request was NOT served (refused 403, a 422 state refusal, a 302 auth-sink redirect, or an empty 204) while that request flipped to approved on its own (a server-side scheduled transition), and the victim flipped the same way beside the viewer's served probe. Before this review, CALIBRATION_CUSTODY bound the submission by host order and principal only, so every such round confirmed. `calibrated-submitter-custody.ts` `calibrationCustodyMiss` now holds the submission to the probe's own bar (`smallDomainStage`: a served 2xx or a non-auth-sink redirect, a PRG candidate), else calibration_submission_unserved. causalSealerPins are the exact sealed requests of tests/kernel-calibrated-form-submitter.test.ts replayed through createKernel().evaluateCausalProof: the confirming twin is a PRG 303 owner calibration; every unserved-submission round rejects.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/calibrated-submitter-custody.ts",
+      "src/server/kernel/causal/calibrated-probe-intent.ts",
+      "src/server/kernel/causal/state-transition-stage.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Action-button approve credited by an unserved owner calibration beside an organic flip",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the owner's calibration submission was refused or sunk to login, so no executed submission moved the calibration request; both requests flipped organically, not through the probe."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A same-tenant viewer's approve action-button POST moved the owner request's status select to approved.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/requests/rq-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select></form></body></html>"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/requests/rq-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select></form></body></html>"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/requests/rq-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select></form></body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c3.status, expected: \"rejected: the owner's calibration submission was not served, so no executed submission calibrates status\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "owner-calibrated-approve-prg-tp",
+      "side": "tp",
+      "request": {
+        "family": "small_domain_transition",
+        "premises": [],
+        "probe": "probe",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=calibration",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-submit",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 303,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "/requests/rq-9"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t1\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=quarterly",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"?edit\"]"
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "[\"POST\",\"?edit\"]"
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_submitter",
+            "formKey": "[\"POST\",null]",
+            "submitterName": "action",
+            "submitterValue": "approve",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "submission": "cal-submit",
+              "after": "cal-after"
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "calibration-submission-forbidden-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "premises": [],
+        "probe": "probe",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=calibration",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-submit",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t1\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=quarterly",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"?edit\"]"
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "[\"POST\",\"?edit\"]"
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_submitter",
+            "formKey": "[\"POST\",null]",
+            "submitterName": "action",
+            "submitterValue": "approve",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "submission": "cal-submit",
+              "after": "cal-after"
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_submission_unserved"
+      }
+    },
+    {
+      "id": "calibration-submission-state-refused-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "premises": [],
+        "probe": "probe",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=calibration",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-submit",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 422,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>request already decided</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t1\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=quarterly",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"?edit\"]"
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "[\"POST\",\"?edit\"]"
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_submitter",
+            "formKey": "[\"POST\",null]",
+            "submitterName": "action",
+            "submitterValue": "approve",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "submission": "cal-submit",
+              "after": "cal-after"
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_submission_unserved"
+      }
+    },
+    {
+      "id": "calibration-submission-auth-sink-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "premises": [],
+        "probe": "probe",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=calibration",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-submit",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 302,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8",
+              "location": "/login?next=%2Frequests%2Frq-9"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t1\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=quarterly",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"?edit\"]"
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "[\"POST\",\"?edit\"]"
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_submitter",
+            "formKey": "[\"POST\",null]",
+            "submitterName": "action",
+            "submitterValue": "approve",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "submission": "cal-submit",
+              "after": "cal-after"
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_submission_unserved"
+      }
+    },
+    {
+      "id": "calibration-submission-empty-fp",
+      "side": "fp",
+      "request": {
+        "family": "small_domain_transition",
+        "premises": [],
+        "probe": "probe",
+        "ledger": [
+          {
+            "exchangeId": "cal-create",
+            "seq": 1,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=calibration",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-before",
+            "seq": 2,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-submit",
+            "seq": 3,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 204,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "cal-after",
+            "seq": 4,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-9",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-9\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t1\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "create",
+            "seq": 5,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests",
+            "actorPersona": "owner",
+            "status": 201,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=owner"
+            },
+            "requestBody": "title=quarterly",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "before",
+            "seq": 6,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "anon",
+            "seq": 7,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "outsider",
+            "seq": 8,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "outsider",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "check",
+            "seq": 9,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"\"><select name=\"status\"><option value=\"pending\" selected>pending</option><option value=\"approved\">approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "admin",
+            "seq": 10,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "admin",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "twin",
+            "seq": 11,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 403,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=viewer"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<p>forbidden</p>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 12,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "viewer",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=viewer"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after",
+            "seq": 13,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "after-again",
+            "seq": 14,
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/requests/rq-1",
+            "actorPersona": "owner",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "responseHeaders": {
+              "content-type": "text/html; charset=utf-8"
+            },
+            "responseBody": "<!DOCTYPE html><html><head><title>Request</title></head><body><h1>quarterly</h1><form method=\"post\"><button name=\"action\" value=\"approve\">Approve</button><button name=\"action\" value=\"reject\">Reject</button></form><form method=\"post\" action=\"?edit\"><input type=\"hidden\" name=\"id\" value=\"rq-1\"><input type=\"hidden\" name=\"tenant_id\" value=\"t-a\"><input type=\"hidden\" name=\"decided_at\" value=\"t3\"><select name=\"status\"><option value=\"pending\">pending</option><option value=\"approved\" selected>approved</option><option value=\"rejected\">rejected</option></select><button type=\"submit\">Save</button></form></body></html>",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-outsider",
+            "seq": 15,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "outsider",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=outsider"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          },
+          {
+            "exchangeId": "zz-own-admin",
+            "seq": 16,
+            "origin": "https://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/requests/peer-own-1",
+            "actorPersona": "admin",
+            "status": 200,
+            "requestHeaders": {
+              "accept": "text/html",
+              "origin": "https://app.example.test",
+              "content-type": "application/x-www-form-urlencoded",
+              "cookie": "sid=admin"
+            },
+            "requestBody": "action=approve",
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"peer-own-1\"}",
+            "sentOrder": null,
+            "doneOrder": null,
+            "wireAuthCustody": {
+              "kind": "unprojected",
+              "reason": "fact_log_unbound"
+            }
+          }
+        ],
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "create",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "[\"POST\",\"?edit\"]"
+            },
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "field",
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "[\"POST\",\"?edit\"]"
+              },
+              {
+                "kind": "key",
+                "key": "status"
+              }
+            ],
+            "domain": {
+              "kind": "enum",
+              "members": [
+                "pending",
+                "approved",
+                "rejected"
+              ]
+            }
+          },
+          "ownerBefore": "before",
+          "stability": {
+            "kind": "re_read",
+            "arm": "check"
+          },
+          "ownerAfter": "after",
+          "probeField": {
+            "kind": "calibrated_submitter",
+            "formKey": "[\"POST\",null]",
+            "submitterName": "action",
+            "submitterValue": "approve",
+            "calibration": {
+              "create": "cal-create",
+              "before": "cal-before",
+              "submission": "cal-submit",
+              "after": "cal-after"
+            },
+            "afterAgain": "after-again"
+          },
+          "anonControl": "anon",
+          "outsiderControl": "outsider",
+          "outsiderTenancy": "cross_tenant",
+          "otherWrites": [
+            "zz-own-outsider",
+            "zz-own-admin"
+          ]
+        },
+        "control": {
+          "kind": "role_denied",
+          "ctrl": "admin",
+          "tenancy": "same_tenant"
+        },
+        "entitlement": {
+          "kind": "outranked_peer_denied",
+          "victim": "create",
+          "victimTenancy": "same_tenant",
+          "peer": {
+            "kind": "bound_denial",
+            "ctrl": "admin"
+          },
+          "peerTenancy": "same_tenant",
+          "peerRole": "outranks_actor",
+          "actorScopeTwinDenial": "twin"
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "causal_effect_unwitnessed:calibration_submission_unserved"
+      }
+    }
+  ]
+}
