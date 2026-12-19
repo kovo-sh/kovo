@@ -2,6 +2,7 @@
  * V10-P2 intra-tenant RBAC/BFLA oracle: pure, sync, fail-closed. Peer-tenant denial is
  * isolation, not role restriction; needs premise, privileged control, state proof.
  */
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasPublicAccessVeto,
@@ -236,6 +237,8 @@ export interface IntraTenantRbacExchange {
   readonly actorTenant: string | null
   readonly actorRole: string | null
   readonly credentialFingerprint?: string | null
+  /** Host broker wire-auth custody plane (`OracleExchangeLike.wireAuthCustody`; absent = unattested). */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
   /** BH83: prove-host event-order stamps; readback windows compare them (`seq` is completion-ordered). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null

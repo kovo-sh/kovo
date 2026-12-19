@@ -23,7 +23,7 @@ import {
   settleResourceScopedRbac,
 } from '../src/server/verify/coding-prove/prove-resource-rbac-settlement.ts'
 import { buildPersonaDirectory } from '../src/server/verify/coding-prove/support/host-persona-directory.ts'
-import { NO_SMALL_DOMAIN_K6, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
+import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY, boundRoleWitnessTestPort } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4411'
 const TENANT = 'org-a'
@@ -219,6 +219,7 @@ async function settleRound(xs: RecordedProveExchange[]) {
       factLogSeqOf: () => null,
       memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
+      wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       originQuiesce: () => QUIESCED,
     },
     xs,

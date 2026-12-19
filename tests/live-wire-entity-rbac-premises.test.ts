@@ -16,7 +16,7 @@ import {
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import { NO_SMALL_DOMAIN_K6, sequentialRoundHostOrder } from './helpers/prove-host-test-ports.ts'
+import { NO_SMALL_DOMAIN_K6, NO_WIRE_AUTH_CUSTODY, sequentialRoundHostOrder } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:4388'
 const E = 'doc_7c41e9'
@@ -176,6 +176,7 @@ async function settle(twin: Twin) {
       },
       memberAlive: { kind: 'unavailable', reason: 'test_ledger_alive' },
       smallDomainK6: NO_SMALL_DOMAIN_K6,
+      wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
       originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
     },
     round,
