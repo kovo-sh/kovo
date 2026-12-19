@@ -49,7 +49,6 @@ import {
   idAddressedPage,
   isIdSegment,
   isNonJsonCreate,
-  isNonJsonText,
   isStaticTail,
   lineageAfter,
   ownerReads,
