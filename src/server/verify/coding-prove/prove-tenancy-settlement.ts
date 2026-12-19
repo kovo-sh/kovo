@@ -1,8 +1,8 @@
 /**
- * Tenancy-family settlement (`layer: verify`; settled through `oracles/tenancy.settle.ts` and the
- * `tenancy_handle_squat` arm of `prove-host-settlement.ts`): the cross-tenant canary read / write / delete claim,
- * `secondary_fk_write` / `derived_copy` and `tenancy_handle_squat`, each bound from the round's recorded exchanges and
- * judged by the untouched confirmation kernel.
+ * Tenancy-family settlement (`layer: verify`; settled through `oracles/tenancy.settle.ts` and its
+ * `oracles/tenancy-handle-squat.variant.ts`): the cross-tenant canary read / write / delete claim, `secondary_fk_write`
+ * / `derived_copy` and `tenancy_handle_squat`, each bound from the round's recorded exchanges and judged by the
+ * untouched confirmation kernel.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'

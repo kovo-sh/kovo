@@ -147,7 +147,7 @@ const anonGateText = (g: AnonControlGate): string =>
 function planLine(oracle: string, plan: AutoArmerPlan): string {
   const route =
     plan.kind === 'resolved'
-      ? `settles on arm ${plan.route.arm} (canonical route ${plan.route.canonical})`
+      ? `settles on arm ${plan.route.settlement} (canonical route ${plan.route.canonical})`
       : 'has no canonical route (the terminal fallback settles it)'
   return `host auto-armer plan: ${oracle} ${route}; ${anonGateText(plan.anonControl)}`
 }

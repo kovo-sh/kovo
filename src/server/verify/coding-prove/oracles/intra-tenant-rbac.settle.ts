@@ -1,6 +1,6 @@
 /**
  * `intra_tenant_rbac` route settlement (`layer: verify`, selection only; the untouched kernels judge), discovered by
- * `scripts/gen-oracle-module-index.mts` and settled ahead of the prove-host arm table (`route-settlement-dispatch.ts`).
+ * `scripts/gen-oracle-module-index.mts` and settled through `route-settlement-dispatch.ts`.
  *
  * `--prove self_role_grant` / `--prove resource_scoped_rbac` (route aliases, the same `--mode`, or a round tagging the
  * mode's full exclusive slot shape: `authzSubOracleOf`) settle through their own C59 kernels

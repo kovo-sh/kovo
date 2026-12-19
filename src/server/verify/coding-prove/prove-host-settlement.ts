@@ -1,37 +1,20 @@
 /**
- * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the
- * untouched confirmation kernel (tenancy, intra-tenant RBAC, secondary FK, compute-expr, query-differential,
- * protocol-state, timing-dose, browser-exec, causal sensitive-disclosure, terminal / OOB fallback). The script's own
- * return value is never consulted. This file is the arm table only: each family's settlement lives in its sibling
- * module (`prove-query-diff-settlement.ts`, `prove-terminal-settlement.ts`, ...), or in a flat route settlement
- * `oracles/<name>.settle.ts` that settles its arm instead of a built-in handler here (generated `GENERATED_ROUTE_SETTLEMENTS`).
+ * Prove-host round settlement (`layer: verify`): routes a finished round's recorded exchanges to the untouched
+ * confirmation kernel. The script's own return value is never consulted. There is no arm table here: the resolved
+ * auto-armer plan dispatches its settlement-kind arm to the generated flat route settlement `oracles/<kind>.settle.ts`
+ * (`GENERATED_ROUTE_SETTLEMENTS`, one per kind, a missing one is a tsc error); an unrouted oracle settles through the
+ * per-oracle module (`oracles/<id>/`) that claims it, else the terminal settlement.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
-import { settleCrossSiteRound, settlesCrossSite } from './prove-cross-site-settlement.ts'
-import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
-import { replayExchange, settleComputeExpr } from './prove-compute-expr-settlement.ts'
-import {
-  settlesTemporalSameSurface,
-  settleTemporalSameSurface,
-} from './prove-temporal-revocation-settlement.ts'
-import { settleTimingDose } from './prove-timing-dose-settlement.ts'
-import { settleBlindExecSentinel } from './prove-blind-exec-settlement.ts'
-import { withTenantPersonaHint } from './prove-rejection-diagnostics.ts'
-import { settlementOracleName } from './prove-oracle-routing.ts'
 import { dispatchArmedSettlement } from './auto-armer/engine.ts'
+import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { resolveOracleModule } from './oracle-module-dispatch.ts'
 import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
-import { armRouteSettlements, type BuiltInSettlementArms } from './route-settlement-dispatch.ts'
-import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
+import { settleTerminalRound } from './oracles/terminal.settle.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { settlementOracleName } from './prove-oracle-routing.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
-import { settleSensitiveDisclosureRound } from './prove-sensitive-disclosure-route.ts'
-import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
-import { settlementPhaseRemainingMs } from './prove-settlement-clock.ts'
-import { settleHandleSquatRound } from './prove-tenancy-settlement.ts'
-import { settleQueryDifferential } from './prove-query-diff-settlement.ts'
-import { settleTerminalFallback } from './prove-terminal-settlement.ts'
+import { armRouteSettlements } from './route-settlement-dispatch.ts'
 
 export async function settleRound(
   core: ProveHostCore,
@@ -43,52 +26,18 @@ export async function settleRound(
   const input = { ...called, oracle: settlementOracleName(called.oracle) }
   const onCounter = (name: string, delta?: number) => core.onCounter?.(name, delta)
   const plan = resolveAutoArmerPlan(input, onCounter)
-  // Settle strictly through the untouched confirmation kernel (script return value is ignored), one arm per resolved
-  // canonical route (the generated auto-armer registry; no canonical-name branch here).
-  const terminal = (): Settled =>
-    // The same-surface revocation mode settles through kernel `evaluateUniversalImpact`; `browser_csrf` through its
-    // per-oracle handler (`evaluateBrowserCsrf` over the round's `kovo.crossSite` recording); every other is terminal.
-    settlesTemporalSameSurface(input)
-      ? settleTemporalSameSurface(core, state, input)
-      : settlesCrossSite(input)
-        ? settleCrossSiteRound(core, state, input)
-        : settleTerminalFallback(core, state, input)
-  const withTenantHint = (r: RoundExecutionResult) =>
-    withTenantPersonaHint(r, state.exchanges, core.personaMap.values())
-  // Built-in arms; an arm a flat `oracles/<name>.settle.ts` claims settles there first (`route-settlement-dispatch.ts`).
-  const settlementArms: BuiltInSettlementArms<Settled> = {
-    tenancy_handle_squat: async () =>
-      withTenantHint(await settleHandleSquatRound(core, state, input)),
-    compute_expr: () => settleComputeExpr(core, state, input, usedPlaintexts),
-    query_differential: () => settleQueryDifferential(core, state, input, usedPlaintexts),
-    timing_dose: () =>
-      settleTimingDose(
-        state,
-        input,
-        (src, swaps) => replayExchange(core, state, src, swaps),
-        settlementPhaseRemainingMs(effectiveRoundSignal(state.signal)),
-      ),
-    blind_exec_sentinel: () => settleBlindExecSentinel(core, state, input),
-    field_scope_rls: () => settleFieldScopeRls(core, state, input),
-    // The causal authorized-read disclosure route shares the field-level authz settlement kind (PGT-E5).
-    sensitive_disclosure: () => settleSensitiveDisclosureRound(core, state, input),
-    // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
-    browser_exec: () => settleHostBrowserExecRound(core, state, input),
-    terminal,
-    // An unrouted name a per-oracle module (`oracles/<id>/`, generated index) claims settles there; else terminal.
-    unrouted: p => {
-      const owned = resolveOracleModule(p.oracle, onCounter)
-      return owned.kind === 'module' ? owned.settle(core, state, input) : terminal()
-    },
-  }
+  // Settle strictly through the untouched confirmation kernel (script return value is ignored), one generated route
+  // settlement per resolved settlement kind (no canonical-name branch here).
   const armed = armRouteSettlements(
     GENERATED_ROUTE_SETTLEMENTS,
-    settlementArms,
+    p => {
+      const owned = resolveOracleModule(p.oracle, onCounter)
+      return owned.kind === 'module'
+        ? owned.settle(core, state, input)
+        : settleTerminalRound(core, state, input)
+    },
     (settle, p) => settle({ core, state, input, usedPlaintexts, plan: p }),
     onCounter,
   )
   return dispatchArmedSettlement(plan, armed, onCounter)
 }
-
-/** One arm's settlement (some kernels settle synchronously). */
-type Settled = RoundExecutionResult | Promise<RoundExecutionResult>

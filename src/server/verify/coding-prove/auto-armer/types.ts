@@ -1,24 +1,21 @@
 /**
  * Canonical-route auto-armer ADTs (`layer: verify`, pure: no I/O, no clock). One resolved plan per proof call names
- * the settlement arm its DECLARED oracle + mode dispatch to (keyed by the resolved canonical route, never a raw name)
- * and whether that kernel consumes a host anonymous control at all (the registry `+anon` mode contract).
+ * the settlement arm its DECLARED oracle + mode dispatch to (the resolved canonical route's settlement kind, never a
+ * raw name) and whether that kernel consumes a host anonymous control at all (the registry `+anon` mode contract).
  */
 import type { ProveSettlementKind } from '../oracle-spec-registry.ts'
 
-/** Canonical sub-routes whose kernel orders its own choreography inside a shared settlement kind. */
-export type CanonicalSubRouteArm =
-  | 'tenancy_handle_squat'
-  | 'sensitive_disclosure'
-  | 'anti_abuse_parity'
+/**
+ * Every settlement arm a resolved canonical route dispatches to: its route row's settlement kind. A canonical sub-route
+ * whose kernel orders its own choreography inside a shared kind is a variant of that kind's route settlement
+ * (`oracles/<variant>.variant.ts`, selected on `plan.route.canonical`), never an arm of its own.
+ */
+export type SettlementArm = ProveSettlementKind
 
-/** Every settlement arm a resolved canonical route dispatches to (a settlement kind, or a canonical sub-route). */
-export type SettlementArm = ProveSettlementKind | CanonicalSubRouteArm
-
-/** One generated registry row: a canonical route, its settlement kind and the arm it dispatches to. */
-export interface ResolvedRouteArm {
+/** A resolved canonical route and the settlement arm it dispatches to (read from its route row, never hand-keyed). */
+export interface ResolvedRoute {
   readonly canonical: string
-  readonly settlement: ProveSettlementKind
-  readonly arm: SettlementArm
+  readonly settlement: SettlementArm
 }
 
 /** Why the host brokers no anonymous control for a call (closed). */
@@ -36,7 +33,7 @@ export type AnonControlGate =
 export type AutoArmerPlan =
   | {
       readonly kind: 'resolved'
-      readonly route: ResolvedRouteArm
+      readonly route: ResolvedRoute
       readonly mode: string | undefined
       readonly anonControl: AnonControlGate
     }
