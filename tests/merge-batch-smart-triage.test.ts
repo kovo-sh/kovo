@@ -427,11 +427,11 @@ describe('reviewerTriageModel (the post-merge reviewer invocation, real bash stu
     assert.equal(f.ok, false)
   })
 
-  test('a hermetic test run (no state dir, no stub) never calls a model', () => {
+  test('a hermetic test run (no stub) never calls a model, even with a gate-issued state dir', () => {
     const env = {
       ...process.env,
       NODE_TEST_CONTEXT: 'child',
-      KOVO_STATE_DIR: '',
+      KOVO_STATE_DIR: join(tmpdir(), 'kovo-gate-suite-state'),
       KOVO_OPUS_REVIEW_CMD: '',
     }
     assert.equal(reviewerTriageModel(env), null)

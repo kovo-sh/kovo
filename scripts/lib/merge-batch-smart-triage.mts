@@ -25,6 +25,7 @@ import { gateFailFile } from './merge-train-red-lock.mts'
 import { failingTestFilesFromGateLog, openFlakyTests } from './merge-batch-main-red.mts'
 import { gateFindings } from './merge-batch-static-findings.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { underTestRunner } from './pool-leases.mjs'
 import { assertNever } from './merge-infra-verdict.mts'
 
 interface DiffShard {
@@ -245,13 +246,13 @@ Reply with ONLY this JSON object, one entry per branch:
 `
 }
 
-/** A node:test run without its own KOVO_STATE_DIR (and no reviewer stub) never calls a real model. */
+/**
+ * A node:test run without a reviewer stub never calls a real model. The test marker is NODE_TEST_CONTEXT or this
+ * process's own `--test` execArgv (`--test-isolation=none` batches set no NODE_TEST_CONTEXT); a KOVO_STATE_DIR is
+ * no opt-out, since the gate hands every suite child its own fresh one.
+ */
 const isHermetic = (env: NodeJS.ProcessEnv) =>
-  Boolean(
-    (env.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) &&
-    !env.KOVO_STATE_DIR &&
-    !env.KOVO_OPUS_REVIEW_CMD,
-  )
+  (underTestRunner(env) || underTestRunner()) && !env.KOVO_OPUS_REVIEW_CMD
 
 /** The post-merge reviewer's Claude invocation (`runReviewer`): pinned model, its own timeout + routes. */
 export function reviewerTriageModel(env: NodeJS.ProcessEnv = process.env): TriageModel | null {
