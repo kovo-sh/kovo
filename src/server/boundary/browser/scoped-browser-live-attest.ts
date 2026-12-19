@@ -28,6 +28,7 @@ import {
 } from './scoped-browser-isolated-visit.ts'
 import type { LiveNavCustody } from './scoped-browser-live-page-types.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
+import { readBeforeAbort } from './page-read-deadline.ts'
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
 export type LiveScriptTaint =
@@ -100,21 +101,25 @@ export class LiveExecAttestation {
   #sealed: Promise<LiveExecWitnessSnapshot> | null = null
   readonly #scrub: (text: string) => string
   readonly #signal: AbortSignal
+  readonly #sealDeadlineMs: number
 
   /**
    * `nonces` = the round's host-minted `browserExecNonce` plaintexts at open time (the latest one is armed); `scrub` =
-   * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal bounding the seal's
-   * in-flight frame-ancestry drain (an unsettled callback never counts).
+   * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal and
+   * `sealDeadlineMs` = the seal's own deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`), together bounding the seal's in-flight
+   * frame-ancestry drain (an unsettled callback never counts), short-alias check and markup read.
    */
   constructor(deps: {
     readonly nonces: readonly string[]
     readonly helpers: Pick<ScopedBrowserVisitHelpers, 'createHostExecutionAttestor'>
     readonly scrub: (text: string) => string
     readonly signal: AbortSignal
+    readonly sealDeadlineMs: number
   }) {
     const { nonces, helpers } = deps
     this.#scrub = deps.scrub
     this.#signal = deps.signal
+    this.#sealDeadlineMs = deps.sealDeadlineMs
     this.#nonces = Object.freeze([...nonces])
     const nonce = nonces.at(-1)
     this.#unarmed = nonce === undefined ? 'no_minted_nonce' : null
@@ -209,19 +214,36 @@ export class LiveExecAttestation {
 
   /**
    * Seal the lease's witness once (memoized): settle the short alias against the live page's own globals (a closed
-   * page cannot prove it unshadowed, so its alias calls fail closed), then snapshot the attestor and the markup.
+   * page cannot prove it unshadowed, so its alias calls fail closed), then snapshot the attestor and the markup. The
+   * lease signal or the seal deadline aborting first fails closed: unsettled callbacks never count, the alias reads
+   * `collided` and the markup `null` (a wedged page never stalls the lease teardown).
    */
   async #seal(attestor: ShortAliasHostExecutionAttestor): Promise<LiveExecWitnessSnapshot> {
+    const deadline = new AbortController()
+    const timer = setTimeout(
+      () => deadline.abort(new DOMException('live witness seal deadline', 'TimeoutError')),
+      this.#sealDeadlineMs,
+    )
+    timer.unref()
+    try {
+      return await this.#sealBefore(attestor, AbortSignal.any([this.#signal, deadline.signal]))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async #sealBefore(
+    attestor: ShortAliasHostExecutionAttestor,
+    signal: AbortSignal,
+  ): Promise<LiveExecWitnessSnapshot> {
     const page = this.#page
     const open = page !== null && !page.isClosed()
-    if (page !== null) await attestor.settleShortBinding(page, this.#signal)
+    if (page !== null) await attestor.settleShortBinding(page, signal)
     // Markup only feeds the informational `reflectedInMarkup` fact: an unreadable page is recorded as `null`.
-    const domHtml = open
-      ? await page.content().then(
-          html => html,
-          (): null => null,
-        )
-      : null
+    const markup = open ? await readBeforeAbort(() => page.content(), signal) : null
+    if (signal.aborted)
+      console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
+    const domHtml = markup?.kind === 'read' && !signal.aborted ? markup.value : null
     const finalUrl = open ? this.#scrub(page.url()) : null
     const a = attestor.snapshot()
     return Object.freeze({
