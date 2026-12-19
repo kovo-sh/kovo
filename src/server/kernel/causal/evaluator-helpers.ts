@@ -36,6 +36,7 @@ import type {
   PersonaTenancy,
   SingleDimension,
 } from './neg-control.ts'
+import type { CanaryCustody } from './cross-tenant-control.ts'
 import { calibratedArms, type CalibratedSubmitterField } from './calibrated-submitter-custody.ts'
 import { crossTenantControlArms } from './cross-tenant-control.ts'
 import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
@@ -191,6 +192,8 @@ export interface ActorEntitlementByDimension {
     readonly victim: CustodyArm
     /** The victim principal's tenant relative to the actor's. */
     readonly tenancy: PersonaTenancy
+    /** Whether an owner canary stands behind the claim (veto-only) or the causal kernel confirms it alone. */
+    readonly canaryCustody: CanaryCustody
   }
   readonly intra_tenant_role:
     | {

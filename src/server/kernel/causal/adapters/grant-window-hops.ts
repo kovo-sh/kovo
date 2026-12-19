@@ -14,7 +14,7 @@
  *    the target and of every string leaf, and every credential value's base64 (RFC 7617 Basic `user-id:password`)
  *    readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy or non-JSON request
  *    body, or an unreadable (masked, malformed) unattested credential.
- *  - `issued`: JSON response body leaves, `Location` target values and `Set-Cookie` values; `null` on a partial,
+ *  - `issued`: JSON response body leaves (wire numerals plus their decoded reading), `Location` target values and `Set-Cookie` values; `null` on a partial,
  *    repeated-key or non-JSON response body or an unobserved header plane.
  *  - A JSON string leaf on a relay plane also contributes its link closure (path segments, query values and fragment,
  *    raw and decoded, recursing into a decoded component that is itself a link), exactly as a `Location` target and
@@ -35,9 +35,14 @@ import type {
 } from '../grant-window.ts'
 import { evaluateGrantWindow } from '../grant-window.ts'
 import {
+  parseWireJsonText,
+  readSpelledLeaf,
+  spelledJsonReading,
+  type SpelledJsonLeaf,
+} from '../../../core/json/wire-json.ts'
+import {
   foldSealedOutcome,
   outcomeIsRedirect,
-  readRequestWireBody,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
@@ -149,27 +154,37 @@ function targetValues(target: string, out: Set<string>): boolean {
  */
 const addStringLeaf = (leaf: string, out: Set<string>): void => addLinkClosure(leaf, out)
 
-/** Visits every scalar leaf of a decoded JSON value (strings verbatim, finite numbers as wire text). */
-function eachJsonLeaf(
-  root: unknown,
-  visit: (leaf: string, kind: 'string' | 'number') => void,
-): void {
-  const stack: unknown[] = [root]
+/**
+ * Visits every string / number leaf of one wire JSON text as it crossed the wire ({@link spelledJsonReading}): a string
+ * verbatim, a number by its verbatim wire numeral (`12345678901234567890`, never the double's `12345678901234567000`).
+ * `false`: not one unambiguous, complete document (a repeated key, malformed, cut or past the ceiling), fail closed.
+ */
+function eachWireJsonLeaf(text: string, visit: (leaf: SpelledJsonLeaf) => void): boolean {
+  const wj = parseWireJsonText(text)
+  if (wj.kind !== 'unique') return false
+  const stack: unknown[] = [spelledJsonReading(wj)]
   while (stack.length > 0) {
     const node = stack.pop()
-    if (typeof node === 'string') visit(node, 'string')
-    else if (typeof node === 'number' && Number.isFinite(node)) visit(String(node), 'number')
-    else if (Array.isArray(node)) stack.push(...node)
-    else if (typeof node === 'object' && node !== null) stack.push(...Object.values(node))
+    if (typeof node === 'string') {
+      const leaf = readSpelledLeaf(node)
+      if (leaf === null) return false
+      visit(leaf)
+    } else if (Array.isArray(node)) for (const c of node) stack.push(c)
+    else if (typeof node === 'object' && node !== null)
+      for (const c of Object.values(node)) stack.push(c)
   }
+  return true
 }
 
-/** Adds every scalar leaf of a decoded JSON value (strings with their link closure, finite numbers as wire text). */
-function addJsonLeaves(root: unknown, out: Set<string>): void {
-  eachJsonLeaf(root, (leaf, kind) => {
-    if (kind === 'string') addStringLeaf(leaf, out)
-    else out.add(leaf)
-  })
+/**
+ * Adds one wire leaf to a relay / issued plane (veto polarity only): a string with its link closure; a number by its
+ * wire numeral AND by the decoder's shortest round-trip reading, the spelling a JSON client re-emits (`1.0` is sent
+ * back as `1`). The extra reading only ever adds relay candidates; the exemption plane `held` reads the numeral alone.
+ */
+function addRelayLeaf(leaf: SpelledJsonLeaf, out: Set<string>): void {
+  if (leaf.valueType === 'json_string') return addStringLeaf(leaf.spelling, out)
+  out.add(leaf.spelling)
+  out.add(Number(leaf.spelling).toString())
 }
 
 /** The request target's decoded path segments and query values, as the server's router reads them (`false`: blind). */
@@ -284,10 +299,11 @@ function sentPlanes(p: FactEvidenceProjection, arm: CustodyArm): GrantHopSent {
   const body = bodyText(p, arm, 'request')
   if (body === null) return BLIND
   if (body !== '') {
-    const wire = readRequestWireBody(body, undefined)
-    if (wire.kind !== 'raw_wire' || !wire.decoded.ok) return BLIND
-    eachJsonLeaf(wire.decoded.value, leaf => held.add(leaf))
-    addJsonLeaves(wire.decoded.value, readings)
+    const read = eachWireJsonLeaf(body, leaf => {
+      held.add(leaf.spelling)
+      addRelayLeaf(leaf, readings)
+    })
+    if (!read) return BLIND
   }
   if (!unattestedCredentialValues(arm, held, readings)) return BLIND
   const credentials = new Set(
@@ -311,8 +327,11 @@ function cookieValue(header: string): string {
 function issuedValues(p: FactEvidenceProjection, arm: CustodyArm): ReadonlySet<string> | null {
   const out = new Set<string>()
   const json = sealedResponseJson(p, arm)
-  if (json.kind === 'json') addJsonLeaves(json.root, out)
-  else if (json.kind === 'repeated_key' || bodyText(p, arm, 'response') !== '') return null
+  const text = bodyText(p, arm, 'response')
+  if (json.kind === 'json') {
+    // The leaves as they crossed the wire, never the decoded double (`String(n)` rounds a 20-digit unquoted code).
+    if (text === null || !eachWireJsonLeaf(text, leaf => addRelayLeaf(leaf, out))) return null
+  } else if (json.kind === 'repeated_key' || text !== '') return null
   const location = p.view.wireHeaders(arm.ref, 'response', 'location')
   const cookies = p.view.wireHeaders(arm.ref, 'response', 'set-cookie')
   if ('kind' in location || 'kind' in cookies) return null

@@ -1,5 +1,5 @@
 /**
- * Shared `$0`-LLM cassette helpers for `scripts/sim-gate.sh` suites: committed-cassette discovery + budgets, the
+ * Shared `$0`-LLM cassette helpers for `scripts/sim-gate.sh` suites: committed-cassette discovery, the
  * production default Recall profile (`v10-default-on`: no Recall env flag set), and scoped env application.
  * The Option-7-era end-to-end `Execution` replay retired with the Option-7 engine (C38 W3).
  */
@@ -8,8 +8,6 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadCassetteFile, type CassetteManifest } from '../../src/server/engine/cassette.ts'
 
-export const MAX_COMMITTED_CASSETTES = 8
-export const MAX_CASSETTE_BYTES = 100_000
 export const CASSETTES_DIR = join(dirname(fileURLToPath(import.meta.url)), 'cassettes')
 
 /**

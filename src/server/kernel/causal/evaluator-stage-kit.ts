@@ -10,12 +10,14 @@ import type { BoundaryDimension, NegControlReject } from './neg-control.ts'
 import { isUnsafeArm, postControlReReadMiss } from './principal-echo.ts'
 import {
   controlQuietWrites,
+  type ActorEntitlement,
   type CausalProofFail,
   type CausalRejectCode,
   type CausalPrimitiveMiss,
   type CausalStageMoveByCode,
   type CausalUnsat,
   type DimensionBoundedEffect,
+  type SmallDomainTransitionEffect,
 } from './evaluator-helpers.ts'
 
 const STAGE_MOVE: CausalStageMoveByCode = Object.freeze({
@@ -69,7 +71,7 @@ const UNSAFE_CONTROL_FIRST = all(
   need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'control_after_probe'),
   quiet('ctrl', 'probe', 'otherWrites', 'control_state_stale'),
 )
-/** The `tenancy_canary` carve-out (a cross-tenant typed delta, veto-only behind a victim canary) and every safe arm. */
+/** The owner-canary carve-out (a cross-tenant typed delta, veto-only behind a victim canary) and every safe arm. */
 const CONTROL_LATER = all(
   need({ kind: 'before', a: 'probe', b: 'ctrl' }, 'control_unordered'),
   quiet('probe', 'ctrl', 'otherWrites', 'control_state_stale'),
@@ -93,35 +95,52 @@ type ArmOrder =
 const CONTROL_FIRST_UNANCHORED: ArmOrder = Object.freeze({ kind: 'control_first', reRead: null })
 
 /**
- * A small-domain transition (always settled by the causal kernel alone) and a non-cross-tenant typed delta are
- * canary-less; a cross-tenant typed delta is the `tenancy_canary` family, which a victim-canary round only vetoes with
- * post-probe controls (a served pre-probe control there is an `intervening_mutation` in the canary window), so it keeps
- * `CONTROL_LATER`: the sole `either_side` order. Gap 4a: every other effect (`count_dose`, `twin_delete`,
- * `read_disclosure`, any future kind) fails closed to `CONTROL_FIRST_UNANCHORED` (an unsafe arm after the probe is a
- * replay that may commit, `control_after_probe`); safe arms keep either side.
+ * Gap 2A Blocker 2: only a cross-tenant typed delta behind an owner canary keeps `CONTROL_LATER` (the sole
+ * `either_side` order). A victim-canary round only vetoes with post-probe controls (a served pre-probe control there is
+ * an `intervening_mutation` in the canary window). A standalone canary-less claim confirms alone, so its unsafe arms
+ * never follow the probe. `ENTITLEMENT_DIMENSION` already paired `victim_tenancy` with `cross_tenant`.
+ */
+const vetoesBehindOwnerCanary = (e: ActorEntitlement<BoundaryDimension>): boolean =>
+  e.kind === 'victim_tenancy' && e.canaryCustody.kind === 'owner_canary_veto'
+
+/**
+ * A small-domain transition (always settled by the causal kernel alone) and every typed delta outside the owner-canary
+ * carve-out (`vetoesBehindOwnerCanary`) are canary-less: `control_first`, anchored on the round's baseline. Gap 4a: every
+ * other effect (`count_dose`, `twin_delete`, `read_disclosure`, any future kind) fails closed to
+ * `CONTROL_FIRST_UNANCHORED` (an unsafe arm after the probe is a replay that may commit, `control_after_probe`); safe
+ * arms keep either side.
  */
 export function armOrderOf(
   effect: DimensionBoundedEffect,
-  dimension: BoundaryDimension,
+  entitlement: ActorEntitlement<BoundaryDimension>,
   probe: CustodyArm,
   arms: 'host_controls' | 'role_arms',
 ): ArmOrder {
-  const first = (baseline: CustodyArm, reRead: CustodyArm): ArmOrder => ({
-    kind: 'control_first',
-    reRead: arms === 'host_controls' ? { baseline, reRead } : null,
-  })
   switch (effect.kind) {
-    case 'small_domain_transition': {
-      const s = effect.stability
-      return first(effect.ownerBefore, s.kind === 're_read' ? s.arm : effect.ownerBefore)
-    }
+    case 'small_domain_transition':
+      return smallDomainArmOrder(effect, arms)
     case 'typed_state_delta': {
+      if (vetoesBehindOwnerCanary(entitlement)) return { kind: 'either_side' }
       const round = effect.rounds.find(r => r.write.fact.exchangeId === probe.fact.exchangeId)
-      if (dimension === 'cross_tenant') return { kind: 'either_side' }
-      return round === undefined ? CONTROL_FIRST_UNANCHORED : first(round.baseline, round.baseline)
+      if (round === undefined) return CONTROL_FIRST_UNANCHORED
+      const anchor = { baseline: round.baseline, reRead: round.baseline }
+      return { kind: 'control_first', reRead: arms === 'host_controls' ? anchor : null }
     }
     default:
       return CONTROL_FIRST_UNANCHORED
+  }
+}
+
+/** A small-domain transition's arms precede the probe and the owner's stability re-read (else `ownerBefore`). */
+export function smallDomainArmOrder(
+  effect: SmallDomainTransitionEffect,
+  arms: 'host_controls' | 'role_arms',
+): ArmOrder {
+  const s = effect.stability
+  const reRead = s.kind === 're_read' ? s.arm : effect.ownerBefore
+  return {
+    kind: 'control_first',
+    reRead: arms === 'host_controls' ? { baseline: effect.ownerBefore, reRead } : null,
   }
 }
 

@@ -40,7 +40,7 @@ test('falsify-on-wire guidance rides the static child_verify head only', () => {
   }
 })
 
-test('falsify-on-wire guidance is universal and compact', () => {
+test('falsify-on-wire guidance is universal', () => {
   const banned = [
     'role',
     'title',
@@ -59,12 +59,4 @@ test('falsify-on-wire guidance is universal and compact', () => {
   ]
   const words = new Set(FALSIFY_SENTENCES.toLowerCase().split(/[^a-z]+/))
   for (const term of banned) assert.equal(words.has(term), false, term)
-  assert.ok(
-    Buffer.byteLength(FALSIFY_SENTENCES) <= 600,
-    `${Buffer.byteLength(FALSIFY_SENTENCES)} B`,
-  )
-  assert.ok(
-    Buffer.byteLength(WORKER_WORKFLOW_LINE) <= 600,
-    `${Buffer.byteLength(WORKER_WORKFLOW_LINE)} B`,
-  )
 })

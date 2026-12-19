@@ -193,7 +193,8 @@ async function causalDeltaVeto(
   claim: CausalDeltaClaim,
   pathTemplate: string | undefined,
 ): Promise<RoundExecutionResult | null> {
-  const arming = await armCausalTenancyDelta(core, state, claim)
+  // A legacy canary kernel already confirmed this round: the causal request only vetoes it.
+  const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'owner_canary_veto' })
   if (arming.kind === 'not_applicable') return null
   if (arming.kind === 'unarmed') {
     core.onCounter?.(`coding_prove.causal_authz.unarmed.${arming.reason}`)

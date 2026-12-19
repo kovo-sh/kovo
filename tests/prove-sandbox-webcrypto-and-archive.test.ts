@@ -16,7 +16,7 @@ import { describe, it } from 'node:test'
 import { Script } from 'node:vm'
 import { crc32 } from 'node:zlib'
 
-import { parseZipBoundary } from '../src/server/kernel/oracles/zip-boundary-parse.ts'
+import { parseZipBoundary } from '../src/server/kernel/wire-archive-leaves.ts'
 import {
   type CodingProveHostOptions,
   createCodingProveHost,

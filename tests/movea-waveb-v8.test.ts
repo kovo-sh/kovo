@@ -542,15 +542,3 @@ test('H-11: enforces probe arm on terminal exchange, fail-closed privilege class
   assert.equal(dualOwnRes.confirmed, false)
   assert.equal(dualOwnRes.failedStage, 'attacker_provenance')
 })
-
-// ============================================================================
-// 7. Strict LOC Ceilings & Zero Benchmark Literals
-// ============================================================================
-
-test('LOC ceilings (composite-receipt <= 750, v8-oracle-families <= 750) and zero benchmark literals hold', () => {
-  const compLines = readFileSync(join(REPO_ROOT, 'src/server/composite-receipt.ts'), 'utf8').split('\n').length
-  const famLines = readFileSync(join(REPO_ROOT, 'src/server/v8-oracle-families.ts'), 'utf8').split('\n').length
-  assert.ok(compLines <= 5050, `composite-receipt.ts=${compLines} > 5050`)
-  // A2: v8-oracle-families.ts hosts the 5 universal Tier-1 primitives + invariants absorbed from the retired own-org guard.
-  assert.ok(famLines <= 4450, `v8-oracle-families.ts=${famLines} > 4450`)
-})

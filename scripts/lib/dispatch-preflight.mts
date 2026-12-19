@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process'
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process'
 import { basename, dirname, extname } from 'node:path'
+import { formatStopMarkerChecklist } from './no-commits-outcome.mts'
 
 /** One backticked repo path cited in a brief, with the brief line it came from. */
 export interface CitedPath {
@@ -216,5 +217,6 @@ export function formatPreExitChecklist(): string {
     '- Unwired exports: every new export needs a live production caller — `node scripts/check-unwired.ts` must ' +
       `pass. Only the dispatcher's preflight for a non-main \`--target-branch\` (cutover) defers it ` +
       `(\`${DEFER_UNWIRED_FLAG}\`); \`--promote-main\` and every main merge enforce it strictly.`,
+    formatStopMarkerChecklist(),
   ].join('\n')
 }

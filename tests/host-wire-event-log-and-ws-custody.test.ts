@@ -12,7 +12,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import type { HostTick } from '../src/server/boundary/egress/gateway-sse.ts'
+import type { HostTick } from '../src/server/core/http/stream-horizon.ts'
 import {
   attestWsUpgradeCredentials,
   joinWsMidstreamCredentialCustody,

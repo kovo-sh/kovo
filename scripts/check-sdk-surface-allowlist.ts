@@ -41,6 +41,7 @@ export const SDK_V2_ALLOWED_KOVO_MEMBERS: readonly string[] = [
   'origin',
   'origins',
   'users',
+  'user',
   'mint',
   'sync',
   'diff',
