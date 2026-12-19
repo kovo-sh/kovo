@@ -11,7 +11,7 @@
  */
 import { chmodSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { z } from 'zod'
-import { personaPlantedRow, sealedPlantedRowOf, type PersonaPlantedRow } from '../../../domain.ts'
+import { isCustodyPlantedRow, personaPlantedRow, type PersonaPlantedRow } from '../../../domain.ts'
 
 /** Sidecar suffix appended to the persona credential path. */
 export const PERSONA_PLANTED_ROWS_SUFFIX = '.planted-rows'
@@ -20,28 +20,48 @@ const sidecarSchema = z
   .object({ v: z.union([z.literal(1), z.literal(2)]), rows: z.array(personaPlantedRow) })
   .strict()
   .refine(
-    f => f.v === 2 || f.rows.every(r => sealedPlantedRowOf(r) === null),
+    f => f.v === 2 || f.rows.every(r => !isCustodyPlantedRow(r)),
     'v1 sidecar carries custody rows',
   )
 
 const plantedRowsSchema = z.array(personaPlantedRow)
 
+/** Indexes of custody-tagged raw entries (column custody `pkCol` present) that carry no sealed `ownerFkWalk`. */
+const unattestedCustodyIndexes = (raw: unknown): number[] =>
+  Array.isArray(raw)
+    ? raw.flatMap((r: unknown, i) =>
+        typeof r === 'object' && r !== null && 'pkCol' in r && !('ownerFkWalk' in r) ? [i] : [],
+      )
+    : []
+
 /**
  * The ONE persona-file `plantedRows` validator (`--persona @bundle`, `--persona <handle>:<file>`, Oracle Upper-Bound
  * `personas.json`): absent => `[]`; otherwise every entry must be a schema-valid `personaPlantedRow` and the rows must
- * name DISTINCT markers of the persona's own `canaryMarkers`. Anything else throws (issue paths only, never values),
- * so a forged or orphan handle can never reach the vault and attest a seed it did not plant.
+ * name DISTINCT markers of the persona's own `canaryMarkers`. A custody-tagged row (column custody present) must carry
+ * the host-sealed owner-FK walk outcome (`ownerFkWalk`) and that outcome must be `owned`: an unattested custody row or
+ * an `owner_fk_foreign` row is refused, never downgraded to a legacy handle. Anything else throws (issue paths only,
+ * never values), so a forged or orphan handle can never reach the vault and attest a seed it did not plant.
  */
 export function parsePersonaPlantedRows(
   raw: unknown,
   canaryMarkers: readonly string[],
 ): PersonaPlantedRow[] {
   if (raw === undefined) return []
+  const unattested = unattestedCustodyIndexes(raw)
+  if (unattested.length > 0)
+    throw new Error(
+      `plantedRows custody rows lack host-attested custody metadata (ownerFkWalk) at ${unattested.join(', ')}.`,
+    )
   const parsed = plantedRowsSchema.safeParse(raw)
   if (!parsed.success) {
     const issues = parsed.error.issues.map(i => `${i.path.join('.') || '<root>'}: ${i.message}`)
     throw new Error(`plantedRows is invalid (${issues.join('; ')}).`)
   }
+  const foreign = parsed.data.flatMap((r, i) =>
+    isCustodyPlantedRow(r) && r.ownerFkWalk !== 'owned' ? [i] : [],
+  )
+  if (foreign.length > 0)
+    throw new Error(`plantedRows custody rows are not owner-attested (ownerFkWalk) at ${foreign.join(', ')}.`)
   const rowMarkers = parsed.data.map(r => r.plaintext)
   const markers = new Set(canaryMarkers)
   if (new Set(rowMarkers).size !== rowMarkers.length || rowMarkers.some(m => !markers.has(m)))

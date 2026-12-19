@@ -70,6 +70,7 @@ const ownerOnlyLoan = {
   markerCol: 'note',
   pk: '700',
   fkParents: [{ fkCol: 'org_id', parentTable: 'orgs', parentPkCol: 'id', parentPk: '1' }],
+  ownerFkWalk: 'owned',
 }
 
 describe('kovo-db-plant --adopt-markers: direct owner FK beside an unresolved principal FK (real process)', () => {

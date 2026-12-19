@@ -759,6 +759,7 @@ describe('scripts/kovo-db-plant.mts --auto (real process, PATH docker shim)', ()
               parentPk: String(r['account_id']),
             },
           ],
+          ownerFkWalk: 'owned',
         },
       ]),
     )

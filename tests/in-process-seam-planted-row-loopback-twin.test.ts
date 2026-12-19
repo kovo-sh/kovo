@@ -178,7 +178,7 @@ describe('PersonaSeedCustody through createInProcessExecutionSeam -> vault', () 
       }
       const planted = read(fx.owner.id)
       assert.ok(planted.length > 0)
-      const sealed = { pkCol: 'id', markerCol: 'title', fkParents: [] }
+      const sealed = { pkCol: 'id', markerCol: 'title', fkParents: [], ownerFkWalk: 'owned' }
       assert.deepEqual(planted, [{ plaintext: fx.marker, table: fx.table, ...sealed, pk: fx.pk }])
       assert.deepEqual(read(fx.prober.id), [])
     } finally {

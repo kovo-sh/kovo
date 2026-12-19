@@ -51,6 +51,7 @@ const row = (pk: string, plaintext: string) => ({
   markerCol: 'body',
   pk,
   fkParents: [],
+  ownerFkWalk: 'owned',
 })
 
 describe('kovo-db-plant --adopt-markers inbound foreign persona row (real process)', () => {

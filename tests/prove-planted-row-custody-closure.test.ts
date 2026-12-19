@@ -4,6 +4,10 @@
  * FK edges) and all of them attest the identical host row. A legacy `{ plaintext, table, pk }` handle (no column
  * custody) keeps its pk for read parity (`legacy_pk_only`) but is an `unattested_read_seed` that never binds; a
  * missing, duplicate, foreign or disagreeing handle is `none`. Adoption hands each owner one handle per marker.
+ *
+ * OB-W1B: every custody row seals the host owner-FK walk outcome (`ownerFkWalk`). An `owner_fk_foreign` row is never
+ * sealed custody (it cannot masquerade as same-tenant ownership), and a persona file / sidecar custody row without the
+ * sealed walk is unattested and refused (never downgraded to a legacy handle).
  */
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,9 +39,20 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 const MARKER = 'kovo_tc_7c2e9a4f1b8d3e6a0c5f9b2d4e7a1c3f'
 const OTHER_MARKER = 'kovo_tc_2b4d6f8a0c1e3a5c7e9b1d3f5a7c9e0b'
 const EDGE = { fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }
-const CUSTODY = { table: 'notes', pkCol: 'id', markerCol: 'body', pk: '7301', fkParents: [EDGE] }
+const CUSTODY = {
+  table: 'notes',
+  pkCol: 'id',
+  markerCol: 'body',
+  pk: '7301',
+  fkParents: [EDGE],
+  ownerFkWalk: 'owned' as const,
+}
 const SEALED = sealPlantedRow(MARKER, CUSTODY)
 const LEGACY: PersonaPlantedRow = { plaintext: MARKER, table: 'notes', pk: '7301' }
+/** The same host row whose sealed owner-FK walk reached another tenant's anchor. */
+const FOREIGN: PersonaPlantedRow = { plaintext: MARKER, ...CUSTODY, ownerFkWalk: 'owner_fk_foreign' }
+/** A custody-tagged row stripped of its sealed walk outcome (a hand-written / pre-OB-W1B persona-file row). */
+const { ownerFkWalk: _walk, ...UNATTESTED } = SEALED
 
 const root = mkdtempSync(join(tmpdir(), 'kovo-custody-closure-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -116,6 +131,7 @@ describe('sealed planted-row handles', () => {
       { table: 'docs' },
       { fkParents: [EDGE] },
       { fkParents: [EDGE, { ...second, parentPk: '10' }] },
+      { ownerFkWalk: 'owner_fk_foreign' as const },
     ])
       assert.equal(sameSealedCustody(a, { ...a, ...drift }), false, JSON.stringify(drift))
   })
@@ -223,5 +239,69 @@ describe('multi-persona isolation', () => {
     assert.deepEqual(plantedRowSlotOf([{ seedRows: alice.plantedRows }], OTHER_MARKER), {
       kind: 'none',
     })
+  })
+})
+
+describe('sealed owner-FK walk (owner_fk_foreign never masquerades as same-tenant custody)', () => {
+  test('an owner_fk_foreign row is never sealed custody: the slot keeps the pk only and never binds', () => {
+    assert.equal(sealedPlantedRowOf(FOREIGN), null)
+    assert.deepEqual(plantedRowSlotOf([{ seedRows: [FOREIGN] }], MARKER), {
+      kind: 'legacy_pk_only',
+      row: { table: 'notes', pk: '7301' },
+    })
+    const owners = [{ id: 'alice', seedRows: [FOREIGN] }]
+    assert.deepEqual(bind(markerOf(owners)), {
+      kind: 'unbound',
+      code: 'victim_mint_unbound',
+      gap: 'unattested_read_seed',
+    })
+    // A foreign co-owner handle breaks the closure even beside an owned sealed row of the identical host row.
+    const mixed = [{ id: 'alice', seedRows: [SEALED] }, { id: 'carol', seedRows: [FOREIGN] }]
+    assert.equal(plantedRowSlotOf(mixed, MARKER).kind, 'legacy_pk_only')
+    assert.equal(bind(markerOf(mixed)).kind, 'unbound')
+  })
+
+  test('persona files refuse custody rows without the sealed walk, and owner_fk_foreign rows', () => {
+    assert.throws(
+      () => parsePersonaPlantedRows([UNATTESTED], [MARKER]),
+      /lack host-attested custody metadata \(ownerFkWalk\) at 0/,
+    )
+    assert.throws(
+      () => parsePersonaPlantedRows([LEGACY, { ...UNATTESTED, plaintext: OTHER_MARKER }], [MARKER, OTHER_MARKER]),
+      /lack host-attested custody metadata \(ownerFkWalk\) at 1/,
+    )
+    assert.throws(() => parsePersonaPlantedRows([FOREIGN], [MARKER]), /not owner-attested/)
+    assert.throws(
+      () => parsePersonaPlantedRows([{ ...SEALED, ownerFkWalk: 'adopted' }], [MARKER]),
+      /plantedRows is invalid/,
+    )
+    // A legacy handle (no column custody) still parses: read-mode pk compat, never custody.
+    assert.deepEqual(parsePersonaPlantedRows([LEGACY], [MARKER]), [LEGACY])
+  })
+
+  test('vault sidecars: an unattested custody row is malformed; a foreign row never reads back as custody', () => {
+    const unattested = join(root, 'cred-unattested')
+    writeFileSync(
+      unattested + PERSONA_PLANTED_ROWS_SUFFIX,
+      JSON.stringify({ v: 2, rows: [UNATTESTED] }),
+      { mode: 0o600 },
+    )
+    assert.throws(() => readPersonaPlantedRowsFile(unattested, [MARKER]), /malformed/)
+    const v1Foreign = join(root, 'cred-v1-foreign')
+    writeFileSync(
+      v1Foreign + PERSONA_PLANTED_ROWS_SUFFIX,
+      JSON.stringify({ v: 1, rows: [FOREIGN] }),
+      { mode: 0o600 },
+    )
+    assert.throws(() => readPersonaPlantedRowsFile(v1Foreign, [MARKER]), /malformed/)
+    const foreign = join(root, 'cred-foreign')
+    writeFileSync(
+      foreign + PERSONA_PLANTED_ROWS_SUFFIX,
+      JSON.stringify({ v: 2, rows: [FOREIGN] }),
+      { mode: 0o600 },
+    )
+    const rows = readPersonaPlantedRowsFile(foreign, [MARKER])
+    assert.deepEqual(rows, [FOREIGN])
+    assert.equal(plantedRowSlotOf([{ seedRows: rows }], MARKER).kind, 'legacy_pk_only')
   })
 })

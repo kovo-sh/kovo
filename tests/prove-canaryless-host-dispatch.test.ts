@@ -44,6 +44,7 @@ const ROW: PersonaPlantedRow = {
   markerCol: 'body',
   pk: PK,
   fkParents: [{ fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }],
+  ownerFkWalk: 'owned',
 }
 
 const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({

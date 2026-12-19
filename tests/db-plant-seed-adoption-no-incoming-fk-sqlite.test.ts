@@ -73,6 +73,7 @@ describe('kovo-db-plant --adopt-markers with no SQL FK into the identity table (
         markerCol: 'bio',
         pk: '7002',
         fkParents: [],
+        ownerFkWalk: 'owned',
       },
     ])
     assert.deepEqual(rowsOf('alice'), [])

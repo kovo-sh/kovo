@@ -83,6 +83,7 @@ describe('kovo-db-plant --adopt-markers with an unresolved outsider persona (rea
         markerCol: 'body',
         pk: '801',
         fkParents: [],
+        ownerFkWalk: 'owned',
       },
     ])
     for (const refusedMarker of [
