@@ -8,7 +8,7 @@ import { cmdRunExportToRepo, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan
 import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
-import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, versionLabel } from './version.mjs'
+import { CLI_VERSION, DEFAULT_IMAGE_TAG, DEFAULT_KOVO_IMAGE, DEFAULT_WORKER_IMAGE, installSource, nodeRuntimeLabel, versionLabel } from './version.mjs'
 
 const str = { type: 'string' }
 const bool = { type: 'boolean' }
@@ -319,7 +319,7 @@ export async function runCli(argv, overrides = {}) {
       return command === undefined ? 1 : 0
     }
     if (command === '--version' || command === '-v' || command === 'version') {
-      ctx.out(versionLabel(installSource()))
+      ctx.out(`${versionLabel(installSource())} ${nodeRuntimeLabel(ctx)}`)
       return 0
     }
     const spec = COMMANDS[command]
