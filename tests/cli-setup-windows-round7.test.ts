@@ -77,7 +77,7 @@ test('status --json while a restart is pending relays the waiting sign-in link',
   assert.equal(status.code, 0)
   assert.match(
     status.data.message,
-    /^Waiting for the OpenRouter sign-in\. Open https:\/\/openrouter\.ai\/auth\?fresh=7 /,
+    /^Waiting for the OpenRouter sign-in\. Sign in and approve Kovo: https:\/\/openrouter\.ai\/auth\?fresh=7 /,
   )
   assert.equal(status.data.signInUrl, url)
   assert.deepEqual(
