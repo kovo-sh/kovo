@@ -1,17 +1,19 @@
 /**
  * Wire body dispatch (R3-05 confirmation kernel; extracted from `wire-leaves.ts`): the leaf sink, the bounded JSON leaf
- * walk and every body decoder (JSON, Next.js Flight, SSE, XML / SVG, form, multipart) behind one exhaustive
+ * walk and every body decoder (JSON, NDJSON, Next.js Flight, SSE, XML / SVG, form, multipart) behind one exhaustive
  * {@link decodeBody} dispatch. {@link decodeWireBody} tries the declared media type first, then the strict-first sniff
  * order. HTML is deliberately absent from the sniff order and from body leaves: it is decoded only as veto-direction text
  * (`wire-html-leaves.ts`). Pure, synchronous, zero I/O; every recursion / size dimension sets `truncated` on overflow.
  */
 import { frameFlightLines } from '../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../core/http/next-flight.ts'
+import { isNdjsonMediaType } from '../core/http/stream-horizon.ts'
 import { xmlRefusedForStrictness, tokenizeXml } from '../core/http/xml-wire-codec.ts'
 import { parseSseStream, sseCreditEvents } from './wire-event-leaves.ts'
 
 export type WireLeafFormat =
   | 'json'
+  | 'ndjson'
   | 'flight'
   | 'form'
   | 'multipart'
@@ -186,6 +188,33 @@ const decodeJson: Decoder = (body, sink) => {
   return true
 }
 
+/**
+ * NDJSON / JSON Lines (declared media type only, never sniffed), the same unit rule as the gateway's stream capture: a
+ * record is one LF-terminated non-blank line (one trailing CR stripped). Records are independent JSON documents (an
+ * escaped JSON text never holds a raw LF), so framing is unambiguous. An unterminated last line is a trailing fragment:
+ * never read, and it marks the set `truncated`. A record `JSON.parse` refuses is unreadable: never a leaf, and it marks
+ * the set `truncated` too (absence fails closed). A full sink stops the walk (`truncated`).
+ */
+const decodeNdjson: Decoder = (body, sink) => {
+  const lines = body.split('\n')
+  const fragment = lines.pop() ?? ''
+  let records = 0
+  for (const line of lines) {
+    const t = (line.endsWith('\r') ? line.slice(0, -1) : line).trim()
+    if (t === '') continue
+    if (room(sink) === 0) {
+      sink.truncated = true
+      break
+    }
+    const parsed = looksJson(t) ? parseJson(t) : { ok: false as const }
+    if (parsed.ok) walkInto(sink, parsed.value, `ndjson:${records}:`, 'ndjson')
+    else sink.truncated = true
+    records++
+  }
+  if (fragment.trim() !== '') sink.truncated = true
+  return records > 0 || fragment.trim() !== ''
+}
+
 function assertNeverFrame(f: never): never {
   throw new Error(`unhandled Flight frame: ${JSON.stringify(f)}`)
 }
@@ -358,6 +387,8 @@ function decodeBody(
   switch (fmt) {
     case 'json':
       return decodeJson(body, sink, null)
+    case 'ndjson':
+      return decodeNdjson(body, sink, null)
     case 'flight':
       return decodeFlight(body, sink, null)
     case 'sse':
@@ -370,7 +401,7 @@ function decodeBody(
       return decodeForm(body, sink, null)
   }
 }
-/** Sniff order: strict grammars first; form (the loosest) last. */
+/** Sniff order: strict grammars first; form (the loosest) last. NDJSON is declared-only (never sniffed). */
 const SNIFF_ORDER: readonly WireBodyFormat[] = Object.freeze([
   'json',
   'flight',
@@ -383,6 +414,7 @@ const SNIFF_ORDER: readonly WireBodyFormat[] = Object.freeze([
 export function declaredBodyFormat(mediaType: string): WireBodyFormat | null {
   if (mediaType === 'application/json' || mediaType === 'text/json' || mediaType.endsWith('+json'))
     return 'json'
+  if (isNdjsonMediaType(mediaType)) return 'ndjson'
   if (isFlightMediaType({ 'content-type': mediaType })) return 'flight'
   if (mediaType === 'text/event-stream') return 'sse'
   if (mediaType === 'application/xml' || mediaType === 'text/xml' || mediaType.endsWith('+xml'))

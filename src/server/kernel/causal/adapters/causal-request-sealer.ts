@@ -61,7 +61,7 @@ import {
 import {
   adaptStreamWireEvent,
   type EventPlaneSealedInput,
-  type StreamTermination,
+  type SealedAbsenceStream,
 } from './stream-wire-event-adapter.ts'
 import {
   adaptMissingAuthn,
@@ -163,7 +163,7 @@ export type StreamWireEventCausalRequest =
       readonly absences: readonly {
         readonly kind: 'ws_frame' | 'sse_event' | 'aux_mail'
         readonly carrier: ArmId
-        readonly termination: StreamTermination
+        readonly termination: SealedAbsenceStream['termination']
       }[]
     })
   | (LedgerCited & {

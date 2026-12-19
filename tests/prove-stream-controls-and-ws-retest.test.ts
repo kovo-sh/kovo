@@ -379,7 +379,7 @@ describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an
     const { res, counters } = await retest(null, NONE)
     assert.equal(counters.get('retest.prove_script.ws_port_bound'), 1)
     assert.deepEqual([res.verdict, res.reasonCode], ['inconclusive', 'retest_stream_horizon_open'])
-    assert.equal(counters.get('retest.prove_script.stream_horizon.open_not_server_ended'), 1)
+    assert.equal(counters.get('retest.prove_script.stream_horizon.duration_window'), 1)
   })
 
   test('the same refutation is fixed when the server closed the stream (complete_eof)', async () => {

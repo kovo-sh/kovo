@@ -113,8 +113,16 @@ export const hasExport = (n: ts.Node): boolean =>
   ts.canHaveModifiers(n) &&
   (ts.getModifiers(n) ?? []).some(m => m.kind === ts.SyntaxKind.ExportKeyword)
 
-/** What a raw comparison of the field orders by; each kind names its own failure detail. */
-export type OrderKind = 'completion-order' | 'completion-rank' | 'timestamp' | 'host-span'
+/**
+ * What a raw comparison of the field orders by; each kind names its own failure detail. `host-tick`: a sealed unit's
+ * `tick` or a capture's own `streamTick` (a per-capture dispatch axis): order goes through the host-order primitives.
+ */
+export type OrderKind =
+  | 'completion-order'
+  | 'completion-rank'
+  | 'timestamp'
+  | 'host-span'
+  | 'host-tick'
 const ORDER_FIELDS: ReadonlyMap<string, OrderKind> = new Map([
   ['seq', 'completion-order'],
   ['factLogSeq', 'completion-order'],
@@ -130,6 +138,8 @@ const ORDER_FIELDS: ReadonlyMap<string, OrderKind> = new Map([
   ['done', 'host-span'],
   ['sentOrder', 'host-span'],
   ['doneOrder', 'host-span'],
+  ['tick', 'host-tick'],
+  ['streamTick', 'host-tick'],
 ])
 /** Generic names that are completion-order fields only as a property / element read, never as a bare identifier. */
 const PROPERTY_ONLY_FIELDS: ReadonlySet<string> = new Set([
@@ -142,6 +152,7 @@ const PROPERTY_ONLY_FIELDS: ReadonlySet<string> = new Set([
   'done',
   'sentOrder',
   'doneOrder',
+  'tick',
 ])
 export interface OrderRead {
   readonly kind: OrderKind

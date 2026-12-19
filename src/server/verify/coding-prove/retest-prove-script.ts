@@ -34,11 +34,11 @@ import {
 import type { Grant, RequestBroker } from '../../boundary/transport/broker.ts'
 import type { BrokerWebsocketResult } from '../../boundary/transport/broker-ws.ts'
 import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import { carriesBrokerCutMark, type StreamCaptureExtent } from '../../core/http/stream-horizon.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
-import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
 import { NO_REDEEMED_TOKEN_BROKER } from './prove-redeemed-token-custody.ts'
@@ -83,29 +83,30 @@ export type RetestPositiveControl =
   | { readonly kind: 'unpatched_reproduced'; readonly reasonCode: string }
   | { readonly kind: 'none'; readonly reason: string }
 
-/** How far a retest hop's capture saw its stream: `complete_eof`, or open (absence there attests nothing). */
-type StreamHorizon = 'complete_eof' | 'open_truncated' | 'open_not_server_ended'
+type CutExtent = Extract<StreamCaptureExtent, { readonly kind: 'cut' }>
+const COMPLETE: StreamCaptureExtent = Object.freeze({ kind: 'complete_eof' })
+const cutBy = (by: CutExtent['by']): CutExtent => Object.freeze({ kind: 'cut', by })
 
 /**
- * A `kovo.ws` conversation's horizon: a refused upgrade is a whole server answer; an accepted one reached its end only
- * when the server closed it (close frame) or completed the GraphQL-over-WS operation, with no capture cut and no error.
+ * A `kovo.ws` conversation's extent (`core/http/stream-horizon.ts`): a refused upgrade is a whole server answer; an
+ * accepted one reached its end only when the server closed it (close frame) or completed the GraphQL-over-WS operation.
+ * A broker capture cut is `broker_cut_mark`, an errored conversation `transport_error`, and one the server never ended
+ * stopped at the host's `duration_window`: absence observed on any cut attests nothing.
  */
-function wsStreamHorizon(res: BrokerWebsocketResult): StreamHorizon {
-  if (res.captureTruncated) return 'open_truncated'
-  if (!res.connected)
-    return res.upgradeStatus !== null && res.error === null
-      ? 'complete_eof'
-      : 'open_not_server_ended'
+function wsStreamExtent(res: BrokerWebsocketResult): StreamCaptureExtent {
+  if (res.captureTruncated) return cutBy('broker_cut_mark')
+  if (res.error !== null) return cutBy('transport_error')
+  if (!res.connected) return res.upgradeStatus !== null ? COMPLETE : cutBy('transport_error')
   const serverEnded = res.closeCode !== null || res.graphqlWs?.outcome === 'completed'
-  return serverEnded && res.error === null ? 'complete_eof' : 'open_not_server_ended'
+  return serverEnded ? COMPLETE : cutBy('duration_window')
 }
 
-/** Taps every retest hop's stream horizon (the recorded send + `kovo.ws` port the retest host dispatches through). */
+/** Taps every retest hop's stream extent (the recorded send + `kovo.ws` port the retest host dispatches through). */
 function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsocketPort) {
-  const open: StreamHorizon[] = []
+  const open: CutExtent[] = []
   const tapped: CodingProveHostOptions['send'] = async (persona, req, signal, custody) => {
     const res = await send(persona, req, signal, custody)
-    if (carriesBodyTruncatedMark(res.headers)) open.push('open_truncated')
+    if (carriesBrokerCutMark(res.headers)) open.push(cutBy('broker_cut_mark'))
     return res
   }
   const websocket = ((): ProveWebsocketPort => {
@@ -114,8 +115,8 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
         const inner = ws.send
         const tap: CodingProveWsSend = async (persona, req, quiesce, eventId) => {
           const res = await inner(persona, req, quiesce, eventId)
-          const horizon = wsStreamHorizon(res)
-          if (horizon !== 'complete_eof') open.push(horizon)
+          const extent = wsStreamExtent(res)
+          if (extent.kind === 'cut') open.push(extent)
           return res
         }
         return { kind: 'bound', send: tap }
@@ -129,7 +130,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
   return {
     send: send.byteBodies === true ? Object.assign(tapped, { byteBodies: true }) : tapped,
     websocket,
-    openHorizons: (): readonly StreamHorizon[] => open,
+    openHorizons: (): readonly CutExtent[] => open,
   }
 }
 
@@ -139,7 +140,7 @@ function streamHorizonTap(send: CodingProveHostOptions['send'], ws: ProveWebsock
  */
 function admitRefutation(
   refuted: { verdict: ProveScriptRetestVerdict; reasonCode: string },
-  open: readonly StreamHorizon[],
+  open: readonly CutExtent[],
   control: RetestPositiveControl,
   onCounter: ((name: string, delta?: number) => void) | undefined,
 ): { verdict: ProveScriptRetestVerdict; reasonCode: string } {
@@ -149,7 +150,7 @@ function admitRefutation(
       onCounter?.('retest.prove_script.fixed_by_positive_control')
       return refuted
     case 'none':
-      onCounter?.(`retest.prove_script.stream_horizon.${open[0]!}`)
+      onCounter?.(`retest.prove_script.stream_horizon.${open[0]!.by}`)
       return { verdict: 'inconclusive', reasonCode: 'retest_stream_horizon_open' }
     default:
       return assertNever(control, 'RetestPositiveControl')
