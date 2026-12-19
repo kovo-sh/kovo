@@ -402,7 +402,12 @@ export function withGrantWindow(
   }
   const miss = grantWindowMiss(
     p,
-    { ...subject, probe: input.probe, ledger: input.ledger, issuedExemptions: NO_ISSUED_EXEMPTIONS },
+    {
+      ...subject,
+      probe: input.probe,
+      ledger: input.ledger,
+      issuedExemptions: NO_ISSUED_EXEMPTIONS,
+    },
     e.kind,
   )
   return miss === null ? settled : Object.freeze({ family: input.family, ...miss })

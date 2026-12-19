@@ -72,7 +72,14 @@ const window = (
   ledger: readonly CustodyArm[],
 ): GrantWindowVerdict =>
   crossTenantGrantWindow(
-    { probe, anchor, ledger, entityPath: null, hostMints: [], issuedExemptions: NO_ISSUED_EXEMPTIONS },
+    {
+      probe,
+      anchor,
+      ledger,
+      entityPath: null,
+      hostMints: [],
+      issuedExemptions: NO_ISSUED_EXEMPTIONS,
+    },
     p,
   )
 

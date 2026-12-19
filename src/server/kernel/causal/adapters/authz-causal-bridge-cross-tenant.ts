@@ -133,15 +133,20 @@ function entityTenantMiss(
  * replay of that write. Each pair exempts exactly the create's handle leaf: its every other value, and the handle on any
  * other hop, still links.
  */
-type AttachExemptions = ReadonlyMap<string, { readonly handle: string; readonly path: CodecPath }>
-const NO_ATTACH_EXEMPTIONS: AttachExemptions = new Map()
+interface AttachLeaf {
+  readonly handle: string
+  readonly path: CodecPath
+}
+type AttachExemptions = ReadonlyMap<string, AttachLeaf>
+const NO_ATTACH_EXEMPTIONS: ReadonlyMap<string, AttachLeaf> = new Map()
 
 function attachExemptionsOf(
   p: FactEvidenceProjection,
   e: SmallDomainTransitionEffect,
   arms: Arms,
 ): AttachExemptions {
-  if (e.target.kind !== 'rehome' || e.target.move.kind !== 'rehome_attach') return NO_ATTACH_EXEMPTIONS
+  if (e.target.kind !== 'rehome' || e.target.move.kind !== 'rehome_attach')
+    return NO_ATTACH_EXEMPTIONS
   const { proberContainer: container, containerHandlePath: path } = e.target.move
   const probe = e.write
   const ledger = [...arms.values()]
@@ -149,7 +154,8 @@ function attachExemptionsOf(
     const outcome = foldSealedOutcome(p.view, arm.ref)
     return outcome.kind !== 'unsealed' && outcomeIsClientRejection(outcome.outcome)
   }
-  const served = (arm: CustodyArm) => outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+  const served = (arm: CustodyArm) =>
+    outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
   const opOf = (arm: CustodyArm): string | null => {
     const op = p.view.decodedOperation(arm.ref)
     return op.ok ? op.value.operationKey : null
@@ -169,7 +175,12 @@ function attachExemptionsOf(
         : [body, ...Object.values(arm.fact.responseHeaders)]
     return withDecoded(texts).some(t => boundedContains(t.toLowerCase(), folded))
   }
-  const attachPairHolds = (create: CustodyArm, write: CustodyArm, h: string, replay: (a: CustodyArm) => boolean) => {
+  const attachPairHolds = (
+    create: CustodyArm,
+    write: CustodyArm,
+    h: string,
+    replay: (a: CustodyArm) => boolean,
+  ) => {
     const named = (t: string | null) => t !== null && boundedContains(t, h)
     if (!named(write.fact.pathAndQuery) && !named(bodyText(p, write, 'request'))) return false
     const folded = h.trim().toLowerCase()
@@ -184,7 +195,10 @@ function attachExemptionsOf(
   }
   const settling = handleOf(container)
   const cited = new Set([e.anonControl, e.outsider.ctrl].map(arm => arm.fact.exchangeId))
-  if (settling === null || !attachPairHolds(container, probe, settling, a => cited.has(a.fact.exchangeId)))
+  if (
+    settling === null ||
+    !attachPairHolds(container, probe, settling, a => cited.has(a.fact.exchangeId))
+  )
     return NO_ATTACH_EXEMPTIONS
   const out = new Map([[container.fact.exchangeId, { handle: settling, path }]])
   // The grant window's own principal reading (attested actors): a prior-run arm carries no sealed principal binding.
