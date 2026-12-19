@@ -190,6 +190,9 @@ test('the runner meters spawns per check: no main() and a spawn storm fail close
     ],
   )
   assert.match(results[0]!.output, /does not export main\(\)/)
-  assert.match(results[1]!.output, /SPAWN-CEILING scripts\/check-storm\.mts launched 5 child processes/)
+  assert.match(
+    results[1]!.output,
+    /SPAWN-CEILING scripts\/check-storm\.mts launched 5 child processes/,
+  )
   assert.equal(meter.take(), 0, 'each check drains its own count')
 })
