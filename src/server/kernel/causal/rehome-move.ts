@@ -4,6 +4,7 @@
  * arms; this leaf lets `./delta-witness.ts`, `./evaluator-helpers.ts` and the sealer name the move without a file cycle.
  */
 import type { CodecPath } from './entity-binding.ts'
+import type { OriginQuiesceProof } from '../support/tenancy-window-soundness.ts'
 
 /** How the entity's custody moves (`A`: a cited id, or a sealed arm). */
 export type RehomeMove<A> =
@@ -36,6 +37,25 @@ export type RehomeMove<A> =
       readonly membersPath: CodecPath
       readonly memberHandlePath: CodecPath
     }
+  | {
+      /** The algebraic dual of `collection_removal`: the probe mints a child that joins the owner's listing. */
+      readonly kind: 'collection_birth'
+      /** The owner's reads of the listing before, after a re-read, and after the probe (one request line). */
+      readonly listingBefore: A
+      readonly listingReRead: A
+      readonly listingAfter: A
+      /** 2T-1: the prober's read of the same listing before the probe (wire-denied). */
+      readonly proberListing: A
+      /** The probe's own request with the parent handle swapped for an unissued one (wire-refused). */
+      readonly unissuedFkControl: A
+      /** Codec path of the parent handle in the probe's JSON body, and of the child handle in its response. */
+      readonly probeFkPath: CodecPath
+      readonly createdHandlePath: CodecPath
+      readonly membersPath: CodecPath
+      readonly memberHandlePath: CodecPath
+      /** The broker's attestation that no foreign mutation reached the origin over the listing window. */
+      readonly originQuiesce: OriginQuiesceProof
+    }
 
 export type RehomeMoveKind = RehomeMove<never>['kind']
 
@@ -63,6 +83,15 @@ export function mapRehomeArms<A, B>(m: RehomeMove<A>, f: (arm: A) => B): RehomeM
         listingAfter: f(m.listingAfter),
         proberListing: f(m.proberListing),
       }
+    case 'collection_birth':
+      return {
+        ...m,
+        listingBefore: f(m.listingBefore),
+        listingReRead: f(m.listingReRead),
+        listingAfter: f(m.listingAfter),
+        proberListing: f(m.proberListing),
+        unissuedFkControl: f(m.unissuedFkControl),
+      }
     default:
       return assertNeverMove(m)
   }
@@ -77,6 +106,14 @@ export function rehomeArms<A>(m: RehomeMove<A>): readonly A[] {
       return [m.proberBefore, m.proberAfter, m.ownerTwinCreate, m.ownerTwinAfter]
     case 'collection_removal':
       return [m.listingBefore, m.listingAfter, m.proberListing]
+    case 'collection_birth':
+      return [
+        m.listingBefore,
+        m.listingReRead,
+        m.listingAfter,
+        m.proberListing,
+        m.unissuedFkControl,
+      ]
     default:
       return assertNeverMove(m)
   }

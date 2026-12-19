@@ -25,12 +25,17 @@
  *    Effect-to-probe binding: the probe's own request is the removal, a bodyless RFC 9110 `DELETE` of exactly the
  *    listing's path plus the entity's handle (`removesMember`); a probe expressing no removal never owns the drop (an
  *    owner's own read, e.g. opening an unread item, can drop it from a view).
+ *  - `collection_birth` (a removal's dual): the probe mints a first-sight child that joins the owner's listing exactly
+ *    (`before === reRead`, `after === before + child`, shaped like a member) in a write-quiet, broker-quiesced window;
+ *    the probe names the owner's parent at its JSON FK, its unissued-FK twin is refused, the prober's listing read is
+ *    denied, and the third tenant is neither the prober nor the owner (else `2t_shared_workspace_ambiguous`).
  * The move ADT and its arm helpers live in the import-free leaf `./rehome-move.ts`, so the sealer and
  * `./transition-value.ts` name it without closing a file cycle through this module's sealed-read imports.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { ObligationResult } from '../primitives/obligation-types.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
+import { originQuiesceReject } from '../support/tenancy-window-soundness.ts'
 import {
   foldSealedOutcome,
   foldStatus,
@@ -122,11 +127,40 @@ const REMOVAL_CUSTODY = all(
   quiet('listingBefore', 'listingAfter', 'otherWrites', 'removal_window_intruded'),
 )
 
+/** Arms: the owner's three listing reads, the prober's listing read, and the prober's unissued-FK control. */
+const BIRTH_CUSTODY = all(
+  need({ kind: 'before', a: 'create', b: 'listingBefore' }, 'birth_listing_precedes_create'),
+  need({ kind: 'before', a: 'listingBefore', b: 'listingReRead' }, 'birth_listing_out_of_order'),
+  need({ kind: 'before', a: 'listingReRead', b: 'write' }, 'birth_listing_out_of_order'),
+  need({ kind: 'before', a: 'write', b: 'listingAfter' }, 'birth_listing_out_of_order'),
+  need({ kind: 'before', a: 'proberListing', b: 'write' }, 'birth_prober_listing_after_probe'),
+  need({ kind: 'same', a: 'create', b: 'listingBefore', axis: OWNER }, 'birth_listing_not_owner'),
+  need(
+    { kind: 'same', a: 'listingBefore', b: 'listingReRead', axis: SAME_READ },
+    'birth_listing_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'listingBefore', b: 'listingAfter', axis: SAME_READ },
+    'birth_listing_unbound',
+  ),
+  need({ kind: 'same', a: 'write', b: 'proberListing', axis: OWNER }, 'birth_reader_not_prober'),
+  need(
+    { kind: 'same', a: 'listingBefore', b: 'proberListing', axis: SAME_OBJECT },
+    'birth_prober_listing_unbound',
+  ),
+  need({ kind: 'same', a: 'write', b: 'unissued', axis: OWNER }, 'birth_fk_unissued_unrefused'),
+  need({ kind: 'whole', a: 'listingBefore' }, 'birth_listing_not_whole'),
+  need({ kind: 'whole', a: 'listingReRead' }, 'birth_listing_not_whole'),
+  need({ kind: 'whole', a: 'listingAfter' }, 'birth_listing_not_whole'),
+  quiet('listingBefore', 'listingAfter', 'otherWrites', 'birth_window_intruded'),
+)
+
 type CodeOf<T> = Extract<ObligationResult<T>, { ok: false }>['code']
 type RehomeCustodyCode =
   | CodeOf<typeof ATTACH_CUSTODY>
   | CodeOf<typeof SEIZURE_CUSTODY>
   | CodeOf<typeof REMOVAL_CUSTODY>
+  | CodeOf<typeof BIRTH_CUSTODY>
 
 export type RehomeReject =
   | RehomeCustodyCode
@@ -153,6 +187,15 @@ export type RehomeReject =
   | 'removal_not_exact'
   | 'removal_no_survivor'
   | 'removal_entity_not_intact'
+  | '2t_shared_workspace_ambiguous'
+  | 'birth_child_not_fresh'
+  | 'birth_members_unread'
+  | 'birth_member_preexisting'
+  | 'birth_member_missing'
+  | 'birth_not_exact'
+  | 'birth_shape_mismatch'
+  | 'birth_fk_unbound'
+  | 'birth_parent_not_intact'
 
 export type RehomeResult =
   | { readonly ok: true; readonly target: 'rehome'; readonly move: RehomeMoveKind }
@@ -331,10 +374,10 @@ function sameButHoles(
 
 /**
  * `x`'s request is the probe's with every occurrence of `h` (whole path segments, JSON body scalars) swapped for ONE
- * other decimal integer, everything else equal (origin, method, query, every other segment and leaf); that integer,
- * else `null` (a query-plane or non-JSON body reference fails closed).
+ * other token (a decimal integer for a decimal `h`), everything else equal (origin, method, query, every other segment
+ * and leaf); that token, else `null` (a query-plane or non-JSON body reference fails closed).
  */
-function swappedInteger(
+function swappedHandle(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   x: CustodyArm,
@@ -356,7 +399,8 @@ function swappedInteger(
   if (ja === null || jb === null || (ja === undefined) !== (jb === undefined)) return null
   if (ja !== undefined && !sameButHoles(ja, jb, handleScalars(h), holes)) return null
   const [n] = holes
-  return n !== undefined && n !== text && allDigits(n) && holes.every(v => v === n) ? n : null
+  const kind = allDigits(text) ? allDigits(n ?? '') : (n ?? '').length > 0
+  return n !== undefined && n !== text && kind && holes.every(v => v === n) ? n : null
 }
 
 /**
@@ -381,11 +425,25 @@ function exclusiveHandleMiss(
   if (h.kind === 'string' && !allDigits(h.value)) return null
   const refused = arms.some(x => {
     if (x === null || x === probe || !onPrincipal(p, probe, x) || !isRefusal(p, x)) return false
-    const n = swappedInteger(p, probe, x, h)
-    // A refusal echoing `n` issues nothing: only another response may show it.
-    return n !== null && arms.every(o => o === x || (o !== null && !mayShow(p, o, n)))
+    return unissuedRefused(p, probe, x, h, arms)
   })
   return refused ? null : 'attach_container_unissued_unrefused'
+}
+
+/**
+ * `x` is the prober's wire-refused twin of the probe naming an unissued token in `h`'s place (`swappedHandle`). A
+ * refusal echoing the token issues nothing: only another response may show it.
+ */
+function unissuedRefused(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  x: CustodyArm,
+  h: EntityHandle,
+  arms: readonly (CustodyArm | null)[],
+): boolean {
+  if (x === probe || !onPrincipal(p, probe, x) || !isRefusal(p, x)) return false
+  const n = swappedHandle(p, probe, x, h)
+  return n !== null && arms.every(o => o === x || (o !== null && !mayShow(p, o, n)))
 }
 
 /** The create is a served server-minted entity at `path`, its `addressed` reads slot it, and `issuance` holds. */
@@ -502,21 +560,28 @@ function containerAt(root: unknown, path: CodecPath): unknown {
   return at
 }
 
-/** The listing's distinct member handles in one served whole JSON listing, else `null` (fail closed). */
+/** A member's structural shape: its own key set (an object), else its JSON kind. */
+function shapeOf(member: unknown): string {
+  if (Array.isArray(member)) return 'array'
+  if (member === null || typeof member !== 'object') return typeof member
+  return JSON.stringify(Object.keys(member).sort())
+}
+
+/** The listing's distinct member handles (each to its shape) in one served whole JSON listing, else `null`. */
 function memberHandles(
   read: SmallDomainOwnerRead,
-  m: Extract<RehomeMove<CustodyArm>, { readonly kind: 'collection_removal' }>,
-): ReadonlySet<string> | null {
+  m: { readonly membersPath: CodecPath; readonly memberHandlePath: CodecPath },
+): ReadonlyMap<string, string> | null {
   if (read.kind !== 'served' || read.document.kind !== 'json') return null
   const list = containerAt(read.document.root, m.membersPath)
   if (!Array.isArray(list)) return null
-  const out = new Set<string>()
+  const out = new Map<string, string>()
   for (const member of list) {
     const at = readCodecPath({ kind: 'json', root: member }, m.memberHandlePath)
     if (!at.ok || (at.leaf.kind !== 'string' && at.leaf.kind !== 'number')) return null
     const h = String(at.leaf.value)
     if (h.length === 0 || out.has(h)) return null
-    out.add(h)
+    out.set(h, shapeOf(member))
   }
   return out
 }
@@ -558,12 +623,91 @@ function judgeRemoval(
   if (before === null || after === null) return no('removal_members_unread')
   const h = String(entity.handle.value)
   if (!before.has(h)) return no('removal_entity_not_member')
-  if (after.size !== before.size - 1 || after.has(h) || [...after].some(x => !before.has(x)))
+  if (after.size !== before.size - 1 || after.has(h) || [...after.keys()].some(x => !before.has(x)))
     return no('removal_not_exact')
   if (after.size === 0) return no('removal_no_survivor')
   return boundDocument(ownerRead(p, e.ownerAfter), entity) === null
     ? no('removal_entity_not_intact')
     : { ok: true, target: 'rehome', move: 'collection_removal' }
+}
+
+type Birth = Extract<RehomeMove<CustodyArm>, { readonly kind: 'collection_birth' }>
+
+/** A non-probe write may lie in the listing window (only a provable outside placement clears), or the broker's quiesce fails. */
+function birthWindowIntruded(p: FactEvidenceProjection, probe: CustodyArm, m: Birth): boolean {
+  if (originQuiesceReject(m.originQuiesce, 'write') !== null) return true
+  const window = { open: m.listingBefore.ref, close: m.listingAfter.ref }
+  return p.facts.some(fact => {
+    const arm = p.arm(fact)
+    if (arm === null) return true
+    if (arm === probe) return false
+    const at = p.view.placeIn(arm.ref, window)
+    if (at === 'before' || at === 'after') return false
+    const op = p.view.decodedOperation(arm.ref)
+    return !(op.ok && op.value.isReadOperation)
+  })
+}
+
+/** First sight of the child: minted in the probe's served response, shown by no response not surely after it. */
+function birthChild(p: FactEvidenceProjection, probe: CustodyArm, m: Birth): string | null {
+  const doc = codecDocumentOf(p, probe)
+  if (assessEntityRequestCustody(p, probe, doc, m.createdHandlePath, []).kind !== 'minted')
+    return null
+  const at = readCodecPath(doc, m.createdHandlePath)
+  if (!at.ok || (at.leaf.kind !== 'string' && at.leaf.kind !== 'number')) return null
+  const h = String(at.leaf.value)
+  if (h.length === 0) return null
+  for (const fact of p.facts) {
+    const arm = p.arm(fact)
+    if (arm === null) return null
+    if (arm !== probe && p.view.order(probe.ref, arm.ref) !== 'before' && mayShow(p, arm, h))
+      return null
+  }
+  return h
+}
+
+function judgeBirth(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  e: SmallDomainTransitionEffect,
+  m: Birth,
+  parent: EntityBinding,
+  reads: readonly CustodyArm[],
+): RehomeResult {
+  if (!wireDenied(p, m.proberListing)) return no('collection_shared_with_prober')
+  const ctrl = e.outsider.ctrl
+  if (onPrincipal(p, probe, ctrl) || onPrincipal(p, e.create, ctrl))
+    return no('2t_shared_workspace_ambiguous')
+  if (birthWindowIntruded(p, probe, m)) return no('birth_window_intruded')
+  const child = birthChild(p, probe, m)
+  if (child === null) return no('birth_child_not_fresh')
+  const before = memberHandles(ownerRead(p, m.listingBefore), m)
+  const reRead = memberHandles(ownerRead(p, m.listingReRead), m)
+  const after = memberHandles(ownerRead(p, m.listingAfter), m)
+  if (before === null || reRead === null || after === null) return no('birth_members_unread')
+  if (reRead.size !== before.size || [...reRead.keys()].some(x => !before.has(x)))
+    return no('stability_drift')
+  if (before.has(child)) return no('birth_member_preexisting')
+  const born = after.get(child)
+  if (born === undefined) return no('birth_member_missing')
+  if (after.size !== before.size + 1 || [...before.keys()].some(x => !after.has(x)))
+    return no('birth_not_exact')
+  if (before.size > 0 && ![...before.values()].includes(born)) return no('birth_shape_mismatch')
+  const fk = containerAt(requestJsonOf(p, probe), m.probeFkPath)
+  if (
+    (typeof fk !== 'string' && typeof fk !== 'number') ||
+    String(fk) !== String(parent.handle.value)
+  )
+    return no('birth_fk_unbound')
+  const arms = p.facts.map(f => p.arm(f))
+  if (!unissuedRefused(p, probe, m.unissuedFkControl, parent.handle, arms))
+    return no('birth_fk_unissued_unrefused')
+  for (const arm of reads)
+    if (boundDocument(ownerRead(p, arm), parent) === null)
+      return no(arm === e.ownerBefore ? 'before_entity_unbound' : 'stability_drift')
+  return boundDocument(ownerRead(p, e.ownerAfter), parent) === null
+    ? no('birth_parent_not_intact')
+    : { ok: true, target: 'rehome', move: 'collection_birth' }
 }
 
 /** The custody tree of the move over its sealed arms. */
@@ -606,6 +750,17 @@ function moveCustody(
         }
         return evaluateObligationTree(REMOVAL_CUSTODY, p.view, { arms, groups })
       }
+      case 'collection_birth': {
+        const arms = {
+          ...base,
+          listingBefore: id(m.listingBefore),
+          listingReRead: id(m.listingReRead),
+          listingAfter: id(m.listingAfter),
+          proberListing: id(m.proberListing),
+          unissued: id(m.unissuedFkControl),
+        }
+        return evaluateObligationTree(BIRTH_CUSTODY, p.view, { arms, groups })
+      }
       default:
         return assertNeverMove(m)
     }
@@ -636,6 +791,8 @@ export function judgeRehomeMove(
       return judgeSeizure(p, e, m, bound.binding, reads)
     case 'collection_removal':
       return judgeRemoval(p, probe, e, m, bound.binding, reads)
+    case 'collection_birth':
+      return judgeBirth(p, probe, e, m, bound.binding, reads)
     default:
       return assertNeverMove(m)
   }
