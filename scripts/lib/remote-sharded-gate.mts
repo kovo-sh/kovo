@@ -783,6 +783,14 @@ export function selectInTip(
   return selectInCheckout(wt, env)
 }
 
+/**
+ * The plan's graph-cache lookup lines (test-impact-graph-cache.mts `test-impact: graph_cache ...`), forwarded verbatim
+ * to this process's stderr (the merge-train log): the plan's own stderr / pool plan log is otherwise dropped.
+ */
+function forwardGraphCacheLines(text: string): void {
+  for (const line of text.split('\n')) if (line.startsWith('test-impact: graph_cache ')) say(line)
+}
+
 /** The plan env of a tip checkout (remote-gate already exports the base / stream refs). */
 const SELECT_PLAN_ENV = 'KOVO_GATE_SHARD_CHILD=1 KOVO_GATE_SHARD_NODES=0'
 
@@ -795,6 +803,7 @@ async function selectInCheckout(root: string, env: NodeJS.ProcessEnv): Promise<G
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
   })
+  forwardGraphCacheLines(p.stderr ?? '')
   let scope: {
     mode?: unknown
     reason?: unknown
@@ -1476,7 +1485,9 @@ async function planOnPool(
     writeFileSync(logPath, '')
     const r = await runOn({ ...o, logPath, timeoutMs: POOL_PLAN_TIMEOUT_MS })
     if (r.kind === 'unplaced') return { kind: 'failed', cause: r.cause, reason: r.reason }
-    const lines = readFileSync(logPath, 'utf8').split('\n')
+    const log = readFileSync(logPath, 'utf8')
+    forwardGraphCacheLines(log)
+    const lines = log.split('\n')
     let parseError: string | undefined
     const verdict = gateVerdict(r.status, `${o.label} on ${r.node}`, code => {
       if (code !== 0) return null
