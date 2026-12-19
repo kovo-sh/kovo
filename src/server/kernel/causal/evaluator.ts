@@ -248,14 +248,15 @@ function entitlementStage<D extends BoundaryDimension>(
         : entitlementMiss(miss.reason)
     }
     case 'victim_tenancy':
-      // R3-05: only a victim that owns the effect's target (the delta's server-minted create, the secret's plant)
-      // puts the actor across a tenant line. A dose observer owns nothing the probe wrote (a global tally moves for an
-      // in-tenant write too), and a privileged reader of a projection need not own the entity it reads.
+      // R3-05: only a victim that owns the effect's target (the delta's server-minted create, the secret's plant, a
+      // wire-attested private projection) puts the actor across a tenant line. A dose observer owns nothing the probe
+      // wrote (a global tally moves for an in-tenant write too); a projection the viewer's canonical read is served
+      // (masked), or another principal's privileged read, is never the victim's (`victimOwnsTarget`).
       return (
         victimMiss(e.victim, spec.effect) ??
         (e.tenancy !== 'cross_tenant'
           ? entitlementMiss('victim_shares_actor_tenant')
-          : victimOwnsTarget(spec.effect)
+          : victimOwnsTarget(p, spec.effect)
             ? null
             : entitlementMiss('victim_not_target_owner'))
       )

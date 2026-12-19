@@ -795,7 +795,8 @@ describe('sensitive_disclosure: read_disclosure leaf under the claimed cross-ten
   })
 
   test('FP projection_differential: cross_tenant custody needs a victim that owns the value', () => {
-    // A privileged reader need not own the entity it reads, so it never puts the actor across a tenant line.
+    // The viewer's canonical reads are served (leaf masked): the viewer already reaches each entity (a shared target),
+    // so the privileged reader owns nothing across a tenant line (only a wire-denied canonical read is attested private).
     const { s, disclosure } = projectionReads('444-55-6666')
     const e: SensitiveDisclosureEvidence<'cross_tenant'> = {
       family: 'sensitive_disclosure',

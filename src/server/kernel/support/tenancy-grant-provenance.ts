@@ -66,9 +66,10 @@ export const FRESH_TENANTS_UNATTESTED: FreshTenantAttestation = Object.freeze({
 })
 /**
  * C10V14-P0-2-FRESH-TENANT-PRODUCER (H2): the host provisioning boundary's fresh-tenant attestation. The seal is object
- * identity with the module-private frozen host value `createHostFreshTenantAttestation` returns: a structurally identical
- * object (wire / JSON / agent args / a spread copy carrying the symbol key / a Proxy whose traps answer every key) is
- * never that object, so it stays unattested (R3-05: structural symbol checks are forgeable through a Proxy `get` trap).
+ * identity with a module-private frozen host value no producer releases yet (no host boundary attests fresh tenants):
+ * a structurally identical object (wire / JSON / agent args / a spread copy carrying the symbol key / a Proxy whose
+ * traps answer every key) is never that object, so it stays unattested (R3-05: structural symbol checks are forgeable
+ * through a Proxy `get` trap).
  */
 declare const HOST_FRESH_TENANT_SEAL: unique symbol
 export type HostFreshTenantAttestation = Extract<FreshTenantAttestation, { kind: 'attested' }> & {
@@ -83,9 +84,6 @@ const HOST_FRESH_TENANT_ATTESTATION = Object.freeze({
   freshTenantsAttested: true as const,
   noPreRunCrossTenantLinks: true as const,
 }) as HostFreshTenantAttestation
-export function createHostFreshTenantAttestation(): HostFreshTenantAttestation {
-  return HOST_FRESH_TENANT_ATTESTATION
-}
 export function isHostFreshTenantAttestation(a: unknown): a is HostFreshTenantAttestation {
   return a === HOST_FRESH_TENANT_ATTESTATION
 }

@@ -33,10 +33,7 @@ import {
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import {
-  createHostFreshTenantAttestation,
-  type FreshTenantAttestation,
-} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import type { FreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import {
   projectFactEvidence,
   type CustodyArm,
@@ -871,8 +868,7 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
     requestHeaders: plane('owner'),
     ...jsonRes(200, { users: [{ id: value }] }),
   })
-  // The host provisioning boundary's sealed attestation (object identity): a structural copy stays unattested.
-  const ATTESTED: FreshTenantAttestation = createHostFreshTenantAttestation()
+  // No host producer releases the provisioning boundary's sealed attestation: a structural copy stays unattested.
   const FORGED: FreshTenantAttestation = {
     kind: 'attested',
     freshTenantsAttested: true,
@@ -906,7 +902,7 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
     }
   })
 
-  test('REJECT (R3-05 review): the fresh-tenant attestation never waives an in-run seat a directory read exonerated', () => {
+  test('REJECT (R3-05 review): an unsealed fresh-tenant attestation never waives an in-run seat a directory read exonerated', () => {
     const prior: readonly Step[] = [
       ['directory', ownerDirectory(USER)],
       ['me', whoAmI],
@@ -916,13 +912,11 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
       reason(kernel.evaluateCausalProof(crossRequest(prior)), 'causal_premise_unmet'),
       'causal_prior_grant_unproven:unattested_cross_tenant_link',
     )
-    const attested = kernel.evaluateCausalProof(crossRequest(prior, CROSS_STEPS, {}, ATTESTED))
+    const forged = kernel.evaluateCausalProof(crossRequest(prior, CROSS_STEPS, {}, FORGED))
     assert.equal(
-      reason(attested, 'causal_premise_unmet'),
-      'causal_intervening_grant:prober_identity_in_window_write',
+      reason(forged, 'causal_premise_unmet'),
+      'causal_prior_grant_unproven:unattested_cross_tenant_link',
     )
-    // Clean twin: the same attested run without the seat confirms.
-    ok(kernel.evaluateCausalProof(crossRequest(prior.slice(0, 2), CROSS_STEPS, {}, ATTESTED)))
   })
 
   test('REJECT: a repeated JSON key in a sealed run response never folds a prober identity away', () => {
@@ -948,9 +942,8 @@ describe('C95-S4 bridge prereqs: run-wide grant provenance, entity tenancy, id-a
       reason(unattested, 'causal_premise_unmet'),
       'causal_prior_grant_unproven:unattested_cross_tenant_link',
     )
-    ok(kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, ATTESTED)))
-    // A JSON-decoded (replay capsule) or spread copy of the attestation is never the host seal: it stays unattested.
-    for (const forged of [FORGED, JSON.parse(JSON.stringify(ATTESTED)), { ...ATTESTED }])
+    // A JSON-decoded (replay capsule) or spread copy of an attestation is never the host seal: it stays unattested.
+    for (const forged of [FORGED, JSON.parse(JSON.stringify(FORGED)), Object.freeze({ ...FORGED })])
       assert.equal(
         reason(
           kernel.evaluateCausalProof(crossRequest([['list', listing]], round, {}, forged)),
