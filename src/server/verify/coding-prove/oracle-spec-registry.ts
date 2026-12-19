@@ -265,9 +265,10 @@ function compileMode(r: ModeRow, personas: PersonaPairing): OracleModeSpec {
   const fail = (why: string): never => {
     throw new TypeError(`oracle-spec-registry: mode row "${r.spec}": ${why}`)
   }
-  const [head = '', premiseText = '', roles = '', extra] = r.spec.split('|')
+  const segments = r.spec.split('|')
+  const [head = '', premiseText = '', roles = ''] = segments
   const [dialectId = '', mode = '', more] = words(head)
-  if (!mode || more !== undefined || !roles.trim() || extra !== undefined)
+  if (!mode || more !== undefined || segments.length !== 3)
     fail('expected "<dialectId> <mode> | <premise> | <roles>"')
   const premise = words(premiseText)
   const flags = premise.filter(t => t.startsWith('+'))
@@ -278,7 +279,8 @@ function compileMode(r: ModeRow, personas: PersonaPairing): OracleModeSpec {
   if (!Object.hasOwn(MINT_CONTRACT.personaArity, personas))
     fail(`missing personaArity entry for pair ${personas}`)
   const [required = '', optional = ''] = roles.split('?')
-  const groups = required.split('>').map(words)
+  // An empty required-roles column: the row's host primitive records its own evidence (no script role tag exists).
+  const groups = required.trim() === '' ? [] : required.split('>').map(words)
   if (groups.some(g => g.length === 0)) fail('empty role group')
   return Object.freeze({
     dialectId,
