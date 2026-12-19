@@ -65,6 +65,7 @@ import {
   type SettledTypecheck,
   type TypecheckGroup,
 } from './merge-train-claim-typecheck.mts'
+import { retryPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
 import { markFailed, queuePath, readQueue } from './merge-train-queue.mjs'
 import { recheckUnverifiedTickets } from './merge-train-unverified-recheck.mts'
@@ -656,6 +657,16 @@ async function recheckQueue(o: {
         place(h.stream),
         { env: o.env },
       ),
+    flake: (h, failed) =>
+      retryPreEnqueueFlake({ stream: h.stream, branch: h.branch, baseSha: mainSha }, failed, {
+        repoRoot: o.repo,
+        git: (cwd, args) => {
+          const r = git(cwd, args, o.env)
+          return { code: r.status ?? 1, stdout: r.out }
+        },
+        env: o.env,
+        say,
+      }),
   })
   const tally = Object.entries(counts).map(([k, n]) => `${k}=${n}`)
   tally.push(`unverified_rechecked=${rechecked.started}`)

@@ -327,16 +327,24 @@ export function rerunIsolatedOnMergedTree(
   return run
 }
 
+/** One flake retry of a failed check: its verdict and the head a passing retry ran on (null: none, or it moved). */
+export interface FlakeRetry {
+  readonly verdict: FlakeRecheckVerdict
+  readonly retried: { readonly branch: string; readonly sha: string } | null
+}
+
 /**
- * job-done entry point (kovo-dispatch-results failPre): the flake recheck of a failed pre-enqueue check
- * against the job's own commits since `baseSha` and a merged-tree isolated retry.
+ * The ONE flake retry of a failed pre-enqueue check (job-done `recheckPreEnqueueFlake` and the train's background
+ * unverified re-check, merge-train-unverified-recheck.mts): the job's own commits since `baseSha` decide
+ * eligibility, then a merged-tree isolated retry. A spent capacity wait is ledgered as an infra fault. The caller
+ * ledgers a recovered pass (`recordFlakeRecoveredPass`) in its own queue dir.
  */
-export function recheckPreEnqueueFlake(
+export function retryPreEnqueueFlake(
   job: { stream: string; branch: string | null; baseSha?: string | null },
   pre: PreEnqueueResult,
   deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
   offload: FlakeRecheckOffload = defaultOffload(deps.say),
-): FlakeRecheckVerdict {
+): FlakeRetry {
   const { branch, baseSha } = job
   const touched = () => {
     if (!branch || !baseSha) return null
@@ -359,6 +367,21 @@ export function recheckPreEnqueueFlake(
     return r
   }
   const verdict = preEnqueueFlakeRecheck(job.stream, pre, { touched, rerun, say: deps.say })
+  if (verdict.kind === 'capacity-timeout') ledgerCapacityTimeout(job, verdict, deps)
+  return { verdict, retried: verdict.kind === 'recovered' ? retried : null }
+}
+
+/**
+ * job-done entry point (kovo-dispatch-results failPre): `retryPreEnqueueFlake`, then a recovered pass is ledgered
+ * in the train's queue dir.
+ */
+export function recheckPreEnqueueFlake(
+  job: { stream: string; branch: string | null; baseSha?: string | null },
+  pre: PreEnqueueResult,
+  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
+  offload: FlakeRecheckOffload = defaultOffload(deps.say),
+): FlakeRecheckVerdict {
+  const { verdict, retried } = retryPreEnqueueFlake(job, pre, deps, offload)
   // The head's final pre-enqueue outcome is a pass: the train's admission must not refuse it on the first-try FAIL.
   // Only the full check's own ledgered FAIL on exactly these files turns into a pass (a crashed full check whose
   // kernel-guard failure recovered leaves the head unchecked).
@@ -369,7 +392,6 @@ export function recheckPreEnqueueFlake(
         `[kovo-dispatch] PRE_ENQUEUE_FLAKE_PASS_NOT_LEDGERED job=${job.stream} why=${ledger.why} (head unchecked)`,
       )
   }
-  if (verdict.kind === 'capacity-timeout') ledgerCapacityTimeout(job, verdict, deps)
   return verdict
 }
 

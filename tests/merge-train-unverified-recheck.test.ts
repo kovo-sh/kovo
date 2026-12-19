@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
+import type { FlakeRetry } from '../scripts/lib/kovo-dispatch-auto-merge.mts'
 import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
 import { deferredResult, recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
 
@@ -39,6 +40,11 @@ const FAIL: PreEnqueueResult = {
   deferredBuild: 0,
   selection: 'test',
 }
+
+const NO_FLAKE = (): FlakeRetry => ({
+  verdict: { kind: 'still-failing', files: ['tests/a.test.ts'], detail: 'not ok 1' },
+  retried: null,
+})
 
 type Entry = { branch: string; sha: string; state: string; preEnqueue?: { kind: string } }
 const shaOf = (i: number) => i.toString(16).padStart(40, '0')
@@ -72,6 +78,7 @@ test('(a) three unverified tickets ahead of five verified ones: the claim batche
     file,
     mainSha: MAIN,
     say: l => lines.push(l),
+    flake: NO_FLAKE,
     check: () => {
       // The claim runs while the re-checks are pending (the background pass, the train claims meanwhile).
       if (claimed.length === 0) claimed = claim(file)
@@ -91,6 +98,7 @@ test('(b) a re-check pass turns a ticket verified and it batches on the next cla
     file,
     mainSha: MAIN,
     say: l => lines.push(l),
+    flake: NO_FLAKE,
     check: () => PASS,
   })
   assert.equal(tally.verified, 1)
@@ -108,6 +116,7 @@ test('(c) a re-check that finds no host leaves it unverified: it gates alone wit
     file,
     mainSha: MAIN,
     say: l => lines.push(l),
+    flake: NO_FLAKE,
     check: () => NO_HOST,
   })
   assert.equal(tally.stillUnverified, 1)
@@ -124,6 +133,7 @@ test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
     file,
     mainSha: MAIN,
     say: l => lines.push(l),
+    flake: NO_FLAKE,
     check: () => FAIL,
   })
   assert.equal(tally.refused, 1)
@@ -141,6 +151,66 @@ test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
     ['ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL', branches[0], shaOf(1)],
   )
   assert.deepEqual(claim(file), [branches[1]], 'the refused ticket is never claimed')
+})
+
+test('(e) a re-check FAIL of an untouched test whose flake retry recovers on the same head is verified', t => {
+  const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
+  const lines: string[] = []
+  const seen: string[] = []
+  const tally = recheckUnverifiedTickets({
+    file,
+    mainSha: MAIN,
+    say: l => lines.push(l),
+    check: () => FAIL,
+    flake: (head, failed) => {
+      seen.push(`${head.branch}@${head.sha} ${failed.ok ? 'pass' : failed.reason}`)
+      return {
+        verdict: { kind: 'recovered', files: ['tests/a.test.ts'] },
+        retried: { branch: head.branch, sha: head.sha },
+      }
+    },
+  })
+  assert.deepEqual(seen, [`${branches[0]}@${shaOf(1)} fast-test`], 'the FAIL gets one flake retry')
+  assert.deepEqual([tally.verified, tally.refused], [1, 0], lines.join('\n'))
+  assert.equal(factOf(file, branches[0]!), 'verified')
+  const rejections = join(dir, 'dispatch-rejections.jsonl')
+  let rows = ''
+  try {
+    rows = readFileSync(rejections, 'utf8')
+  } catch (err) {
+    assert.equal((err as NodeJS.ErrnoException).code, 'ENOENT')
+  }
+  assert.doesNotMatch(rows, /ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL/)
+  assert.deepEqual(claim(file), branches, 'the recovered ticket batches with the verified one')
+})
+
+test('(f) a recovered retry on a moved head or a throwing retry leaves the FAIL standing: refused', t => {
+  const flakes: Array<() => FlakeRetry> = [
+    () => ({
+      verdict: { kind: 'recovered', files: ['tests/a.test.ts'] },
+      retried: { branch: 'agents/t0', sha: 'e'.repeat(40) },
+    }),
+    () => {
+      throw new Error('scratch worktree unavailable')
+    },
+  ]
+  for (const flake of flakes) {
+    const { file, branches } = queueOf(t, [NO_HOST, PASS])
+    const lines: string[] = []
+    const tally = recheckUnverifiedTickets({
+      file,
+      mainSha: MAIN,
+      say: l => lines.push(l),
+      check: () => FAIL,
+      flake,
+    })
+    assert.equal(tally.refused, 1, lines.join('\n'))
+    assert.equal(entries(file).find(x => x.branch === branches[0])!.state, 'failed')
+    assert.ok(
+      lines.some(l => /^PRE_ENQUEUE_RECHECK flake_(pass_not_ledgered|retry_error) /.test(l)),
+      lines.join('\n'),
+    )
+  }
 })
 
 test('a pending re-check whose owner died reverts to unverified and gates alone', t => {

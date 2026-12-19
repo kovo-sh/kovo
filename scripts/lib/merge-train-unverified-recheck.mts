@@ -12,14 +12,18 @@
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - no verdict again (no host) leaves it `unverified`: it gates alone, with the hold, as before;
- *        - a FAIL against the current main refuses it as enqueue does (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the
- *          queued ticket settles `failed` (queued-only CAS) and a row lands on the `--status` dispatch-rejection
- *          ledger.
+ *        - a FAIL first gets the job-done path's ONE flake retry (kovo-dispatch-auto-merge `retryPreEnqueueFlake`:
+ *          an isolated merged-tree re-run of failed test files the branch did not touch); a recovered retry on the
+ *          same head ledgers a pass (`recordFlakeRecoveredPass`) and the ticket is `verified`;
+ *        - a FAIL that stands against the current main refuses it as enqueue does
+ *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
+ *          on the `--status` dispatch-rejection ledger.
  * No timer and no cap: the re-check's own outcome decides; the next landing re-runs the pass.
  * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
  */
 import { dirname } from 'node:path'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
+import type { FlakeRetry } from './kovo-dispatch-auto-merge.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import * as queueLib from './merge-train-queue.mjs'
@@ -30,6 +34,7 @@ import {
   type PreEnqueueFact,
   preEnqueueStanding,
   recheckOutcome,
+  recordFlakeRecoveredPass,
   recordPreEnqueueVerdict,
 } from './pre-enqueue-deferral.mts'
 
@@ -43,6 +48,9 @@ export interface RecheckHead {
 
 /** Runs the head's pre-enqueue check against the current main (production: `runPlacedPreEnqueueCheck`). */
 export type RecheckCheck = (head: RecheckHead) => PreEnqueueResult
+
+/** The flake retry of a failed re-check on the head (production: `retryPreEnqueueFlake` against the train main). */
+export type RecheckFlake = (head: RecheckHead, failed: PreEnqueueResult) => FlakeRetry
 
 export interface RecheckTally {
   readonly started: number
@@ -108,6 +116,37 @@ function runCheck(check: RecheckCheck, head: RecheckHead): PreEnqueueResult {
 }
 
 /**
+ * A failed re-check's flake retry: a recovered retry on exactly the re-checked head turns the ledgered FAIL into a
+ * pass. Anything else (ineligible, still failing, no capacity, a moved head, a retry that threw) leaves the FAIL
+ * standing, with one line naming why.
+ */
+function retryFlake(
+  flake: RecheckFlake,
+  queueDir: string,
+  head: RecheckHead,
+  failed: PreEnqueueResult,
+  say: (line: string) => void,
+  now: () => Date,
+): void {
+  let retry: FlakeRetry
+  try {
+    retry = flake(head, failed)
+  } catch (err) {
+    say(`${TAG} flake_retry_error ${at(head)} error=${JSON.stringify((err as Error).message)}`)
+    return
+  }
+  const { verdict, retried } = retry
+  if (verdict.kind !== 'recovered') return
+  if (!retried || retried.branch !== head.branch || retried.sha !== head.sha) {
+    say(`${TAG} flake_pass_not_ledgered ${at(head)} why=retried-head-moved`)
+    return
+  }
+  const ledger = recordFlakeRecoveredPass(queueDir, head, verdict, now)
+  if (ledger.kind === 'not-ledgered')
+    say(`${TAG} flake_pass_not_ledgered ${at(head)} why=${ledger.why}`)
+}
+
+/**
  * Re-check every queued `unverified` ticket of the queue at `file` (verdict ledger beside it). `mainSha`: the train
  * main the re-check runs against (recorded on a refused ticket's failure). Returns the tally; `say` gets one line per
  * transition.
@@ -116,6 +155,7 @@ export function recheckUnverifiedTickets(o: {
   readonly file: string
   readonly mainSha: string
   readonly check: RecheckCheck
+  readonly flake: RecheckFlake
   readonly say: (line: string) => void
   readonly pid?: number
   readonly now?: () => Date
@@ -128,6 +168,7 @@ export function recheckUnverifiedTickets(o: {
   for (const head of heads) {
     const result = runCheck(o.check, head)
     recordPreEnqueueVerdict(queueDir, { branch: head.branch, sha: head.sha, result }, now)
+    if (!result.ok) retryFlake(o.flake, queueDir, head, result, o.say, now)
     const outcome = recheckOutcome(preEnqueueStanding(queueDir, head.branch, head.sha), head)
     switch (outcome.kind) {
       case 'refused': {
