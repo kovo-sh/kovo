@@ -48,6 +48,7 @@ import { armedCellConfig } from '../scripts/lib/arena-race-cell.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { openLiveTestSession } from './helpers/live-run-graph.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const STALL_MS = 135_000
@@ -222,6 +223,7 @@ function runtime(llm: SwarmLlmPort) {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
       }),
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},

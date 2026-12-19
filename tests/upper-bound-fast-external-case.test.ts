@@ -1,4 +1,5 @@
 // @isolated: exercises the real runner, broker and SQLite against a loopback fixture.
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -63,6 +64,7 @@ test('only the browser-enabled engine runs the landing visit script', async () =
           notes: [],
           exchanges: [],
           browserExchanges: 0,
+          autoSettle: NO_AUTO_SETTLE,
         }
       },
     },

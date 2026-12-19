@@ -81,6 +81,7 @@ import {
   sideOf,
 } from '../support/tenancy-grant-scope-helpers.ts'
 import { bareObjectActionGet } from '../support/bare-object-action-get.ts'
+import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import * as TPR from '../support/tenancy-third-party-reach.ts'
 import {
   ambiguousTarget,
@@ -217,8 +218,7 @@ function grantRedeemed(
       (x.status == null ||
         outcomeIsOk(foldStatus(Math.trunc(x.status))) ||
         outcomeIsRedirect(foldStatus(Math.trunc(x.status)))) &&
-      !f.hasTypedDenialError &&
-      !isDeniedOrNotFoundFact(f)
+      !isRefusedExchange(f) // c60-4dbb02aa5b: a GraphQL partial-data redeem whose root committed landed
     if (!grant && !landed) return false
     const req = requestLeaves(x, ctx.cv),
       xs = segsOf(x.path),

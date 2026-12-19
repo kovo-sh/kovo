@@ -8,6 +8,7 @@
  *      `confirmed_without_kernel_call`;
  *   3. the Turn-0 floor lists a persisted row in its `confirmations` for `boardFloorConfirmations`.
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -80,6 +81,7 @@ const EXPLORED: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
   autoRefusedThenDone: ROWS,
 }

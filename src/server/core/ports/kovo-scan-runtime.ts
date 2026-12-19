@@ -607,8 +607,8 @@ export interface ExploreScriptOutcome {
   readonly autoMatrix?: readonly ExploreAutoMatrixRow[]
   /** The host's auto refused-then-done settlements of the round (`prove-auto-refused-then-done.ts`). */
   readonly autoRefusedThenDone?: readonly AutoRefusedThenDoneRow[]
-  /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); absent only when no round opened. */
-  readonly autoSettle?: ExploreAutoSettle
+  /** The host's `kovo.diff` auto-settlement reading (`explore-auto-settle.ts`); `none` when no round opened. */
+  readonly autoSettle: ExploreAutoSettle
   /** The round's DevTools HAR 1.2 (`/kovo-scratch/rounds/r<N>/network.har`); absent => no scratch binding. */
   readonly roundHar?: RoundHarArtifact
   /** The round's `afterEach` cleanup failures (absent: none). */

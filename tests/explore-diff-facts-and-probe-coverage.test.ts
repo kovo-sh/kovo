@@ -4,6 +4,7 @@
  * retired `/kovo-shared/probe-coverage.jsonl` plane: an explore round writes no per-round probe-coverage doc (the route
  * ledger is the run-wide differential record).
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
@@ -182,6 +183,7 @@ describe('worker kovo-run wiring: no round-local [diff], coverage plane, --from 
       consoleLines: [],
       notes: [],
       browserExchanges: 0,
+      autoSettle: NO_AUTO_SETTLE,
       exchanges: [
         ex('a', 'GET', '/api/items/7?token=s3cr3t', 200, 20),
         ex('b', 'GET', '/api/items/8', 500, 9),

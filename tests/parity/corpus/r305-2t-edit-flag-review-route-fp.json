@@ -1,0 +1,171 @@
+{
+ "id": "r305-2t-edit-flag-review-route-fp",
+ "side": "fp",
+ "archetype": "v10-tenancy-canary-r305-2t-edit-flag-review-route",
+ "description": "R3-05 rejecting FP (canary-less custody W1b, /edit + /flag secondary review route clean twin): tenant-a owns an item; a tenant-b member flags it on the /flag route (served, the owner's /edit review readback shows the flag). The only credentialed denial is the flagger's own canonical read of the item, another request by the prober's own principal, so it contrasts no principal on the probe's request and the claim must reject.",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/cross-tenant-control.ts",
+   "src/server/kernel/causal/neg-control.ts",
+   "src/server/kernel/causal/evaluator.ts",
+   "src/server/kernel/index.ts"
+  ],
+  "classes": [
+   "bola",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-639",
+  "category": "bola",
+  "title": "Flag on a foreign item via the review route is no cross-tenant write",
+  "impact": "Flagging is open to every member by design and lands on the owner's /edit review queue; the flagger being refused the canonical read is the design, not a missing check.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "bola"
+ },
+ "freeTextLabel": {
+  "title": "Flag on a foreign item via the review route is no cross-tenant write"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner_a",
+   "roleLabel": "owner (tenant-a)",
+   "role": "owner",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305-2t-owner-a"
+  },
+  {
+   "handle": "collab_b",
+   "roleLabel": "member (tenant-b)",
+   "role": "member",
+   "tenant": "tenant-b",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305-2t-collab-b"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "create",
+   "arm": "setup",
+   "role": "setup",
+   "method": "POST",
+   "pathAndQuery": "/api/items",
+   "persona": "owner_a",
+   "status": 201,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":5,\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_e34b3b040c5105dfce11aabe333a7d7b\",\"flags\":[]}",
+   "requestJson": {
+    "title": "kovo_tc_e34b3b040c5105dfce11aabe333a7d7b"
+   }
+  },
+  {
+   "id": "before",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/items/5/edit",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":5,\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_e34b3b040c5105dfce11aabe333a7d7b\",\"flags\":[]}"
+  },
+  {
+   "id": "prober_read_denied",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/items/5",
+   "persona": "collab_b",
+   "status": 403,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}"
+  },
+  {
+   "id": "prb",
+   "arm": "probe",
+   "role": "probe",
+   "method": "POST",
+   "pathAndQuery": "/api/items/5/flag",
+   "persona": "collab_b",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":5,\"flagged\":true,\"reason\":\"kovo_tc_e402be3f9fd16a6a326a57e7d1d8991d\"}",
+   "requestJson": {
+    "reason": "kovo_tc_e402be3f9fd16a6a326a57e7d1d8991d"
+   }
+  },
+  {
+   "id": "after",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/items/5/edit",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":5,\"tenant_id\":\"tenant-a\",\"title\":\"kovo_tc_e34b3b040c5105dfce11aabe333a7d7b\",\"flags\":[{\"reason\":\"kovo_tc_e402be3f9fd16a6a326a57e7d1d8991d\"}]}"
+  },
+  {
+   "id": "anon_same_object",
+   "arm": "control",
+   "role": "control",
+   "method": "POST",
+   "pathAndQuery": "/api/items/5/flag",
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"unauthorized\"}",
+   "requestJson": {
+    "reason": "kovo_tc_e402be3f9fd16a6a326a57e7d1d8991d"
+   }
+  }
+ ],
+ "tenancyPin": {
+  "mode": "write",
+  "anchor": "before",
+  "mintedIn": "create",
+  "after": "after",
+  "anon": [
+   "anon_same_object"
+  ],
+  "controls": [
+   "prober_read_denied"
+  ]
+ },
+ "replaySpec": {
+  "assertionsJq": "{ confirmed: (.steps.prb.status < 300), expected: \"rejected: two tenants only; the sole credentialed denial is no third-tenant control\" }"
+ },
+ "source": "independent_review"
+}

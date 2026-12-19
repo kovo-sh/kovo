@@ -408,6 +408,9 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
       r1,
     )
     assert.ok(r1?.includes('no_diff'), 'the promoted verdict follows the round output')
+    // The explore round exited 0; the promoted proof was rejected, so the tool result exits with ITS code.
+    assert.ok(r1?.includes('exit=1') && !r1.includes('exit=0'), r1)
+    assert.ok(r2?.includes('exit=0'), 'a non-promoting round keeps the explore exit code')
     assert.ok(
       r2?.includes(
         `already promoted once as cross_tenant_read --mode read; explicit replay: ${prove} r2`,

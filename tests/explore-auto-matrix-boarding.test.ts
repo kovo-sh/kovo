@@ -12,6 +12,7 @@
  *      through `gate.open()` (deadline + USD);
  *   4. `settleExploreAutoMatrix` never proves a row its `gated` admission refuses (the row stays `pending`).
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -63,6 +64,7 @@ const SETTLED: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
   autoMatrix: [
     row('/api/docs/:id', { kind: 'confirmed', oracle: 'tenancy_canary', receiptId: 'run:e1:e2' }),

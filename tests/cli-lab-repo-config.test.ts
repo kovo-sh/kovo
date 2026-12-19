@@ -131,16 +131,19 @@ const tarNames = (buf: Buffer) => {
 test('lab boot writes .kovo/.gitignore with .env, appends to one without it, and never touches the root .gitignore', async t => {
   const fresh = fixture(t, { '.gitignore': 'node_modules\n' })
   await boot(fresh, fakeEngine(model(fresh.repo, fresh.project)).engine)
-  assert.equal(readFileSync(join(fresh.repo, '.kovo', '.gitignore'), 'utf8'), '.env\n')
+  assert.equal(readFileSync(join(fresh.repo, '.kovo', '.gitignore'), 'utf8'), '.env\nruns/\n')
   assert.equal(readFileSync(join(fresh.repo, '.gitignore'), 'utf8'), 'node_modules\n')
 
   const custom = fixture(t, { '.kovo/.gitignore': 'tmp/' })
   await boot(custom, fakeEngine(model(custom.repo, custom.project)).engine)
-  assert.equal(readFileSync(join(custom.repo, '.kovo', '.gitignore'), 'utf8'), 'tmp/\n.env\n')
+  assert.equal(
+    readFileSync(join(custom.repo, '.kovo', '.gitignore'), 'utf8'),
+    'tmp/\n.env\nruns/\n',
+  )
 
-  const done = fixture(t, { '.kovo/.gitignore': 'tmp/\n.env\n' })
+  const done = fixture(t, { '.kovo/.gitignore': 'tmp/\n.env\nruns/\n' })
   await boot(done, fakeEngine(model(done.repo, done.project)).engine)
-  assert.equal(readFileSync(join(done.repo, '.kovo', '.gitignore'), 'utf8'), 'tmp/\n.env\n')
+  assert.equal(readFileSync(join(done.repo, '.kovo', '.gitignore'), 'utf8'), 'tmp/\n.env\nruns/\n')
 })
 
 test('.kovo/.env reaches compose as the last --env-file but never the code snapshot', async t => {
@@ -382,7 +385,7 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     '### The lab lives in the repo',
     'Put secrets only in `.kovo/.env` and reference them from the lab file: `env_file: .env`',
     'Use test-mode keys only',
-    'writes `.kovo/.gitignore` with a `.env` line if it has none',
+    'writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing',
     'contains a value from `.kovo/.env`',
     '`git rm --cached .kovo/.env`',
     "**Sign-in and email: Kovo's own fakes.**",

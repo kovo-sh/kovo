@@ -103,7 +103,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     opts: CANARY_OPTS,
     optsRequired: false,
     returns: 'KovoMintHandle',
-    doc: `Attacker-written value; a later readback carrying it proves the mutation landed.\n${CANARY_FORMAT_DOC}`,
+    doc: 'Attacker-written value; a later readback carrying it proves the mutation landed (`format`: as victimCanary).',
   },
   mathChallenge: {
     opts: '{ openDelim?: string; closeDelim?: string; template?: string; mode?: KovoProveMode }',
@@ -712,13 +712,14 @@ interface KovoLoginError extends Error {
 /** An exchangeId or a \`kovo.http\` response of this round. */
 type KovoExchangeRef = string | KovoResponse
 
-/** Settlement params (\`params\` or the same keys top-level); path params take a pointer, dotted path or segments. */
-interface KovoBindParams {
+/** The known settlement param keys; path params take a pointer, dotted path or segments. */
+interface KovoBindParamKeys {
 ${KOVO_BIND_PARAM_LINES}
-  [key: string]: unknown
 }
+/** Settlement params (\`params\`, or the same known keys top-level on \`kovo.bind\`). */
+interface KovoBindParams extends KovoBindParamKeys { [key: string]: unknown }
 
-interface KovoBindSlots {
+interface KovoBindSlots extends KovoBindParamKeys {
 ${KOVO_BIND_SLOT_LINES}
   control?: KovoExchangeRef
 ${KOVO_BIND_ARRAY_LINES}
@@ -726,8 +727,6 @@ ${KOVO_BIND_ARRAY_LINES}
   guardAnchor?: string
   guardScope?: 'target' | 'sibling'
   params?: KovoBindParams
-  /** Top-level spelling of the known \`params\` keys. */
-${KOVO_BIND_PARAM_LINES}
 }
 `
 

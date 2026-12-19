@@ -54,6 +54,7 @@ import type {
 import { resolveExperimentEngine } from '../src/server/experiments/registry.ts'
 import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-errors.ts'
 import { resolveEngineAlias } from '../scripts/lib/swarm-engine-aliases.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ROOT_DIR = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -211,6 +212,7 @@ function runtime(llm: SwarmLlmPort | null) {
           },
         ],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: {

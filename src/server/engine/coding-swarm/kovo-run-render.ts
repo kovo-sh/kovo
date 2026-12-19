@@ -451,7 +451,6 @@ export function renderExploreRun(scriptId: string, out: ExploreScriptOutcome): s
     const codes = [e.errorClass, e.reasonCode].filter(Boolean).join('/')
     lines.push(`error: ${e.name}: ${e.message}${where} [${codes}]`)
   }
-  lines.push(`prove it: kovo-run --prove <oracle> --mode <mode> --from ${scriptId}`)
   return lines.join('\n')
 }
 

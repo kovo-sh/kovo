@@ -35,6 +35,7 @@ import type {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { ResolvedModelProfile } from '../src/server/runtime/llm/model-settings.ts'
 import { providerPool } from '../src/server/runtime/llm/provider.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const ORIGIN = 'http://127.0.0.1:9'
@@ -158,6 +159,7 @@ function runtime(llm: SwarmLlmPort, whitebox: boolean) {
           },
         ],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
       }),
     },
     vault: {

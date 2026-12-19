@@ -8,6 +8,7 @@
  *   4. the final seam verdict surfaces `witnessKind` on `v9.option7.verify_result` and its
  *      `coding_prove.verify_result.witness_kind.<kind|none>` counter (rejections only).
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -106,6 +107,7 @@ function workerRuntime(llm: SwarmLlmPort, counters: string[]): MinimalSwarmRunti
         consoleLines: [],
         notes: [],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
         exchanges: [],
       }),
       runProofScript: async () => proves.shift()!,

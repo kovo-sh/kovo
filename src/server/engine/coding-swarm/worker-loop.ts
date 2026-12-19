@@ -43,9 +43,9 @@ import {
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
 import { exploreMatrixHitsOf, renderExploreOutput } from './kovo-run-explore-output.ts'
-import { exploreAutoSettleOf } from '../../core/ports/explore-auto-settle.ts'
 import {
   autoSettleProveArgs,
+  promotedRoundOutput,
   AutoSettlePromotions,
   unpromotedMatchesOf,
 } from './kovo-run-auto-settle.ts'
@@ -612,7 +612,7 @@ class MinimalCodingWorker {
     if (matrix.hits.length > 0) this.swarmCounter('explore.matrix_hit', matrix.hits.length)
     if (matrix.unbound > 0) this.swarmCounter('explore.matrix_hit_unbound', matrix.unbound)
     // `kovo.diff` auto-settle: a `promote` replays this round through `--prove` (once per oracle, mode, op).
-    const plan = this.autoSettle.plan(exploreAutoSettleOf(out), this.o.signal.aborted)
+    const plan = this.autoSettle.plan(out.autoSettle, this.o.signal.aborted)
     this.counter(`kovo_run.auto_settle.${plan.kind}`)
     this.activity.noteCrossPrincipalMatches(id, unpromotedMatchesOf(plan))
     const text = renderExploreOutput(id, out, this.scratch.shared, a.json, matrix, plan)
@@ -625,7 +625,7 @@ class MinimalCodingWorker {
     if (plan.kind !== 'promote') return { exitCode: out.exitCode, text }
     const args = autoSettleProveArgs(id, plan.settle, a)
     const proved = await this.kovoRunProve(plan.settle.oracle, script, args)
-    return { exitCode: out.exitCode, text: `${text}\n${proved.text}` }
+    return promotedRoundOutput(text, proved)
   }
 
   /** Tap host-recorded exchanges into the run ledger with the deterministic floor's op key (`GET /path`). */

@@ -2,7 +2,7 @@
 // (`lab.compose.yml`, seed scripts, `emulate.config.json`, `lab.json`) and one uncommitted secrets file, `.kovo/.env`
 // (test-mode keys only). Before every boot Kovo
 //
-//   ignore   writes `.kovo/.gitignore` with a `.env` line when it has none (the repo's root .gitignore is never touched)
+//   ignore   writes `.kovo/.gitignore` with `.env` and `runs/` lines when missing (the root .gitignore is never touched)
 //   leaks    refuses the boot when a committable file under `.kovo/` contains a value of `.kovo/.env` (exact bytes, no
 //            secret-shape heuristics), or when git would commit `.kovo/.env` itself
 //   services reads the real external hosts the agent listed in `.kovo/lab.json` (test mode only), surfaced in the
@@ -25,8 +25,8 @@ import { LAB_ENV_FILE, listCommittable } from './lab-repo-copy.mjs'
 
 /** Committed lab config dir, repo-relative POSIX. */
 const LAB_DIR = '.kovo'
-/** The line Kovo keeps in `.kovo/.gitignore`. */
-const IGNORE_LINE = '.env'
+/** The lines Kovo keeps in `.kovo/.gitignore`: the lab secrets file and the readable scan results (`run-export.mjs`). */
+const IGNORE_LINES = Object.freeze(['.env', 'runs/'])
 /** Optional committed manifest listing the real external services the lab app calls. */
 const LAB_MANIFEST = '.kovo/lab.json'
 const ENV_ASSIGNMENT = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=(.*)$/
@@ -72,15 +72,17 @@ export async function prepareLabRepo(repo, git) {
 }
 
 /**
- * Make sure git ignores `.kovo/.env`: create `.kovo/.gitignore`, or append the line when the file lacks it.
- * @param {string} repo host path (its `.kovo/` dir exists: the lab compose file lives there)
+ * Make sure git ignores `.kovo/.env` and `.kovo/runs/`: create `.kovo/.gitignore`, or append the lines it lacks.
+ * @param {string} repo host path of the repo (`.kovo/` is created when absent)
  */
-function ensureLabGitignore(repo) {
+export function ensureLabGitignore(repo) {
   const file = hostPath(repo, `${LAB_DIR}/.gitignore`)
   const text = isFile(file) ? readFileSync(file, 'utf8') : ''
-  if (text.split(/\r?\n/).some(line => line.trim() === IGNORE_LINE)) return
+  const present = new Set(text.split(/\r?\n/).map(line => line.trim()))
+  const missing = IGNORE_LINES.filter(line => !present.has(line))
+  if (missing.length === 0) return
   const sep = text === '' || text.endsWith('\n') ? '' : '\n'
-  writeFileDurable(file, `${text}${sep}${IGNORE_LINE}\n`, 0o644)
+  writeFileDurable(file, `${text}${sep}${missing.join('\n')}\n`, 0o644)
 }
 
 /**

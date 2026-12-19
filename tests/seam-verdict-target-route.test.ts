@@ -4,6 +4,7 @@
  * carries `targetMethod` + query-stripped `targetPath` read from the run's sealed host fact log, never from a model
  * string; a verdict with no recorded exchange names its gap instead of a guessed route.
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { describe, it, type TestContext } from 'node:test'
 import type {
@@ -213,6 +214,7 @@ describe('seam verify_result rows carry target-route attribution', () => {
       notes: [],
       exchanges: [],
       browserExchanges: 0,
+      autoSettle: NO_AUTO_SETTLE,
       autoMatrix: [
         {
           owner: 'alice',

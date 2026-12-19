@@ -30,6 +30,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://app.test'
 const NOW = 1_000_000
@@ -99,6 +100,7 @@ describe('P1-A: source reads are not live-probe progress', () => {
           notes: [],
           exchanges,
           browserExchanges: 0,
+          autoSettle: NO_AUTO_SETTLE,
         }),
       }),
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
