@@ -67,7 +67,8 @@ const UNWIRED_CHECK_ID = 'check-unwired'
 /**
  * Registry checks pre-enqueue does not run here: `check-prod-deps` scans the merged build's import closure against
  * the lockfile (the gate's own prod-deps phase, beside the build), and provider secrets + the two commit-trailer
- * guards already ran on the coordinator before placement.
+ * guards already ran on the coordinator before placement (in a worker session scripts/worker-self-check.sh runs
+ * check-contract-change itself, unconditionally, via scripts/self-check-kernel-parity.sh: never skipped there).
  */
 const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
   'check-prod-deps',
