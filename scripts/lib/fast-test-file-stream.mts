@@ -6,7 +6,7 @@
  * Pool (`runUnitPool`): up to `jobs` workers take planned units from one queue kept in `unitOrder` (affected first, then
  * longest-expected first) across every group the source delivered, so a long file from a later batch starts before
  * short files still queued from an earlier one, and a slot that frees never waits for a batch boundary. Units a run
- * hands back (`requeue`: a rejected shared batch's files re-run isolated) go to the front. While fewer than `jobs`
+ * hands back (`requeue`: a warm file the warm run could not settle, re-run isolated) go to the front. While fewer than `jobs`
  * units are queued the pool asks the source for its next group, so the next batch's delivery overlaps the work in
  * flight. A group is settled once every unit it holds (requeued ones included) finished. `jobs` is a fixed budget, or
  * a `PoolSchedule` (GATE-SLOTS-6 a): `ceiling` workers, of which at most `liveSlots(inflight)` (re-read before every
@@ -42,7 +42,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 
-/** A planned unit: one isolated file or one shared batch (fields read by the pool). */
+/** A planned unit: one warm or isolated file (fields read by the pool). */
 export interface PoolUnit {
   readonly files: readonly string[]
   readonly expectedMs: number

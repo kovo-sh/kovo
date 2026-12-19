@@ -25,7 +25,7 @@
     "scripts/kovo-why.ts": { "COUNT-CAP-CONST": 3 },
     "scripts/lib/cgroup-memcap.mts": { "ALIASED-CAP-CONST": 1 },
     "scripts/lib/dispatch-branch-changes.mts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 1 },
-    "scripts/lib/fast-test-batches.mjs": { "COUNT-CAP-CONST": 3 },
+    "scripts/lib/fast-test-batches.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/lib/kernel-format-equivalence.ts": { "ALIASED-CAP-CONST": 1 },
     "scripts/lib/kovo-dispatch-dag.mjs": { "COUNT-CAP-CONST": 4 },
     "scripts/lib/kovo-dispatch-greening.mjs": { "COUNT-CAP-CONST": 2 },
