@@ -49,8 +49,6 @@ A milestone closes ONLY after one ~3m read-only `kovo-dispatch.mjs --dag` 4-lens
 
 ## Origin-room sign-off (milestone close-out)
 
-Why: a partial cutover was declared complete after the executing room checked only its own deletion test; dropped brief items and a worker's commit-note deferral went unnoticed.
-
 - **Never blocks per-PR merges.** It applies only when a delegated milestone, blueprint or cutover closes.
 - **Executing room:** never declare the work 100% complete. Send the originating room `<pino-msg to="<origin>" kind="signoff">` listing the merged SHAs.
 - **Originating room:** run a deep read-only audit against live `main` (one dispatched Opus research pass). Check every locked decision; that replaced legacy paths are deleted; that no new unwired waiver was added to `scripts/unwired-baseline.json`; the live rendered artifacts agents see (the rendered `kovo.d.ts`, prompts); that false-positive pins build and actually exercise their guard (non-vacuous); and the live runtime and declared surfaces, docs, tests, and worker commit notes for silent deferrals.
