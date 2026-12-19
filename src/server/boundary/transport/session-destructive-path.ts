@@ -15,6 +15,7 @@ import {
   type SessionEndRequest,
   sessionEndBodyOf,
   sessionEndCarriersAreOwn,
+  SHARED_SESSION_END_CUSTODY,
   UNHELD_ISOLATED_REVOCATION,
 } from './session-end-carriers.ts'
 import {
@@ -31,7 +32,7 @@ import {
  * session, rotates / revokes its token or key, resets its password / MFA, tears down its account / org, cancels its
  * plan or transfers ownership bricks that persona for every worker for the rest of the run. Passive discovery skips
  * logout paths for personas (`isLogoutPath`), and `RequestAdmissionEngine` denies every session-destructive request
- * unless the caller explicitly opted in (`allowSessionDestructive`, or a deliberate `authMutation` probe) or the
+ * unless the caller explicitly opted in (`allowSessionDestructive`) or the
  * request rides a run-isolated persona session (`resolveIsolatedSessionKey`, e.g. a `kovo-run --prove` round session)
  * and ends only that session: the WHOLE path shape is single-session (`single_session_end`) and every carrier
  * (path prefix + suffix, query, body, caller headers) is proven against host custody to address only that session
@@ -94,12 +95,14 @@ const BLOCKED: { readonly kind: 'blocked' } = { kind: 'blocked' }
 /**
  * THE session-destructive shield judgement (module doc): a `shared_immutable` request (or same-origin redirect hop
  * still carrying persona credentials) that would hit a session-destructive route without an explicit revocation opt-in
- * (`!allowSessionDestructive && !authMutation`) is blocked, unless a run-isolated session ends only itself. Used by
+ * (`!allowSessionDestructive`) is blocked, unless a run-isolated session ends only itself. An `authMutation` probe is
+ * NOT an opt-in: a mutated credential the target accepts still ends / rotates / tears down the persona's real session or
+ * account, so it is shielded like any shared persona request ({@link judgedSessionCustody}). Used by
  * admission (`sessionDestructiveLogoutDenial`), the exchange-stage effective-session re-check and the H1 redirect
  * follower so no path can bypass it. A redirect hop without `method` is checked as `GET`.
  */
 export function sessionGuardOutcome(input: SessionGuardInput): SessionGuardOutcome {
-  if (input.hasAuthMutation || input.allowSessionDestructive) return ADMITTED
+  if (input.allowSessionDestructive) return ADMITTED
   const classification: SessionDestructiveClassification = classifySessionDestructiveRequest(
     input.request.pathAndQuery,
     input.method,
@@ -122,11 +125,21 @@ export function sessionGuardOutcome(input: SessionGuardInput): SessionGuardOutco
     case 'account_wide_teardown':
       return BLOCKED
     case 'single_session_end':
-      if (!shouldBlockSingleSessionEnd(input.request, input.session)) return ADMITTED
+      if (!shouldBlockSingleSessionEnd(input.request, judgedSessionCustody(input))) return ADMITTED
       return isolatedGenerationOutcome(input.request, input.revocation)
     default:
       return assertNever(classification, 'SessionDestructiveClassification')
   }
+}
+
+/**
+ * The session custody the shield judges. A host-mutated credential (`authMutation`: forged / re-signed / claim-swapped
+ * JWT) is not the minted session's own credential, so its carriers can never be proven to end only that session: it is
+ * judged as the shared persona session (fail closed). `resolveIsolatedSessionKey` already routes every `authMutation`
+ * probe onto the shared persona session; this keeps the shield sound if that routing ever changes.
+ */
+function judgedSessionCustody(input: SessionGuardInput): SessionEndCustody {
+  return input.hasAuthMutation ? SHARED_SESSION_END_CUSTODY : input.session
 }
 
 function carriesHeldGeneration(input: SessionGuardInput): boolean {
