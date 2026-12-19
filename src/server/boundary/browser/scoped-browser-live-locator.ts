@@ -103,6 +103,7 @@ export function liveResponse(response: Response, g: LivePageGuards): ScopedLiveR
     headers: () => scrubHeaders(g, response.headers()),
     text,
     json: async (): Promise<unknown> => JSON.parse(await text()),
+    request: () => liveRequest(response.request(), g),
   })
 }
 

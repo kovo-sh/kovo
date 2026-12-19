@@ -1,10 +1,15 @@
 // `kovo runs ...` and `kovo scan ...` — headless scans driven entirely over Kovo's Web-RPC.
 // Never runs an in-process scanner: every step is a server function call on the running server.
 import { randomUUID } from 'node:crypto'
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
-import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding } from './fix-prompt.mjs'
+import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { assertModelCredit } from './model-credit.mjs'
+import {
+  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, normalizeOrigin,
+} from './live-target.mjs'
+import { exportRunToRepo } from './run-export.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { readState } from './stack.mjs'
 import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
@@ -21,11 +26,12 @@ const DEFAULT_BUDGET_PRESET = 'standard'
 
 /**
  * Resolve `--budget <preset>` / `--budget-usd <n>` (mutually exclusive; usage exit 8) to the run's cap.
- * Neither flag means the `standard` preset, the server default.
+ * Neither flag means `defaultPreset`: `standard` (the server default), or `quick` for a live target.
  * @param {{ budget?: string, 'budget-usd'?: string }} flags
+ * @param {'quick' | 'standard'} [defaultPreset]
  * @returns {{ kind: 'preset', preset: 'quick' | 'standard' | 'deep', usd: number } | { kind: 'custom', preset: null, usd: number }}
  */
-export function resolveScanBudget(flags) {
+export function resolveScanBudget(flags, defaultPreset = DEFAULT_BUDGET_PRESET) {
   const hint = 'kovo scan --budget standard'
   if (flags.budget !== undefined && flags['budget-usd'] !== undefined) {
     throw new CliError('Use either --budget <preset> or --budget-usd <n>, not both.', { exitCode: 8, hint })
@@ -33,7 +39,7 @@ export function resolveScanBudget(flags) {
   if (flags['budget-usd'] !== undefined) {
     return { kind: 'custom', preset: null, usd: parseNumberOption('budget-usd', flags['budget-usd'], { min: 0.1, max: 500 }) }
   }
-  const preset = flags.budget ?? DEFAULT_BUDGET_PRESET
+  const preset = flags.budget ?? defaultPreset
   if (!Object.hasOwn(BUDGET_PRESETS, preset)) {
     throw new CliError(`--budget must be one of ${Object.keys(BUDGET_PRESETS).join('|')} (got "${preset}").`, { exitCode: 8, hint })
   }
@@ -235,15 +241,70 @@ export async function cmdRunsExport(ctx, flags, positionals) {
   return 0
 }
 
-function normalizeOrigin(raw) {
-  let parsed
+/**
+ * Write the readable copy of a run into its repo's `.kovo/runs/<run-id>/` (run-export.mjs). A write failure is
+ * reported as `failed` so a scan still returns its gate exit code.
+ * @returns {Promise<import('./run-export.mjs').RunExportResult | { kind: 'failed', reason: string }>}
+ */
+async function exportToRepo(ctx, flags, conn, data, sarifContent, endedAt) {
   try {
-    parsed = new URL(String(raw))
-  } catch {
-    throw new CliError(`--origin must be an absolute http(s) URL (got "${raw}").`)
+    return await exportRunToRepo({
+      home: resolveHome(ctx, flags.dir),
+      cwd: ctx.cwd,
+      nowMs: ctx.now(),
+      runData: data,
+      sarifContent,
+      reportable: sarifReportableFindings(sarifContent),
+      repo: flags.repo === undefined ? { kind: 'auto' } : { kind: 'flag', repo: flags.repo },
+      endedAt,
+      dashboardUrl: `${conn.origin}/runs/${data?.run?.id}`,
+    })
+  } catch (error) {
+    return { kind: 'failed', reason: redactText(error?.message ?? error) }
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new CliError('--origin must use http:// or https://.')
-  return parsed.origin
+}
+
+function exportLine(result) {
+  if (result.kind === 'written') return `Report    : ${result.report}`
+  return `Report    : not written to a repo (${result.kind === 'failed' ? `export failed: ${result.reason}` : result.reason})`
+}
+
+/** `kovo run export <run-id> [--repo <path>] [--json]`: (re)write the readable copy of any run into its repo. */
+export async function cmdRunExportToRepo(ctx, flags, positionals) {
+  const started = ctx.now()
+  const emit = (status, data) => {
+    if (!flags.json) {
+      ;(status === 'ok' ? ctx.out : ctx.err)(data.message)
+      return AGENT_EXIT_CODES[status]
+    }
+    return emitAgentEnvelope({
+      schemaVersion: AGENT_SCHEMA_VERSION,
+      command: 'run export',
+      status,
+      exitCode: AGENT_EXIT_CODES[status],
+      data,
+      warnings: [],
+      remediation: [],
+      telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: data.runId ?? null },
+    }, { write: ctx.write })
+  }
+  let runId, conn, data, sarif
+  try {
+    runId = requireRunId(positionals[0])
+    conn = connect(ctx, flags)
+    data = await rpcCall(ctx, conn, 'runData', { runId })
+    sarif = await exportReport(ctx, conn, runId, 'sarif', data)
+  } catch (error) {
+    if (!(error instanceof CliError) || !flags.json) throw error
+    const hint = error.hint ? ` (${redactText(error.hint)})` : ''
+    return emit('error', { runId: runId ?? null, message: `${redactText(error.message)}${hint}` })
+  }
+  const result = await exportToRepo(ctx, flags, conn, data, sarif.content, null)
+  if (result.kind === 'written') {
+    return emit('ok', { runId, export: result, message: `Wrote run ${runId} to ${result.dir}. Give the user the report path: ${result.report}` })
+  }
+  if (result.kind === 'skipped') return emit('ok', { runId, export: result, message: `Run ${runId} was not written to a repo: ${result.reason}` })
+  return emit('error', { runId, export: result, message: `Export of run ${runId} failed: ${result.reason}` })
 }
 
 function hostLabel(origin) {
@@ -254,26 +315,83 @@ function hostLabel(origin) {
   }
 }
 
+/**
+ * Stop before the first scan of a live app: one `needs_human` envelope (exit 3) whose `data.question` the agent
+ * relays verbatim, then records the user's own answer with `kovo target confirm`.
+ */
+function emitNeedsConfirmation(ctx, flags, started, target, limits) {
+  const question = confirmationQuestion(target.origin, limits)
+  const remediation = confirmationRemediation(target.origin)
+  const message =
+    `${target.origin} is a live app, not Kovo's local lab. ` +
+    `Ask the user this question word for word and wait for their own answer: ${question}`
+  if (!flags.json) {
+    ctx.err(message)
+    for (const fix of remediation) ctx.err(fix.command ? `  ${fix.text} ${fix.command}` : `  ${fix.text}`)
+    return AGENT_EXIT_CODES.needs_human
+  }
+  return emitAgentEnvelope({
+    schemaVersion: AGENT_SCHEMA_VERSION,
+    command: 'scan',
+    status: 'needs_human',
+    exitCode: AGENT_EXIT_CODES.needs_human,
+    data: {
+      target: { kind: 'needs_confirmation', origin: target.origin, previousOrigin: target.previous?.origin ?? null },
+      question,
+      limits,
+      message,
+    },
+    warnings: [],
+    remediation,
+    telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
+  }, { write: ctx.write })
+}
+
 export async function cmdScan(ctx, flags) {
-  const origins = [...new Set((flags.origin ?? []).map(normalizeOrigin))]
+  const started = ctx.now()
+  const origins = [...new Set((flags.origin ?? []).map(o => normalizeOrigin(o)))]
   if (!origins.length && !flags.project) throw new CliError('Provide at least one --origin <url> (or --project <id>).', { hint: 'kovo scan --origin https://staging.example.com' })
   if (flags.project && !UUID_RE.test(flags.project)) throw new CliError('--project must be a project id (UUID).')
   const failOn = flags['fail-on'] ?? 'high'
   if (!FAIL_ON_LEVELS.includes(failOn)) throw new CliError(`--fail-on must be one of ${FAIL_ON_LEVELS.join('|')} (got "${failOn}").`)
   const tierRaw = parseIntOption('tier', flags.tier, { min: 0, max: 3 })
-  const budget = resolveScanBudget(flags)
-  const budgetUsd = budget.usd
-  const maxRps = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })
+  resolveScanBudget(flags)
+  const maxRpsFlag = parseIntOption('max-rps', flags['max-rps'], { min: 1, max: 1000 })
   const timeoutSec = parseIntOption('timeout', flags.timeout ?? '3600', { min: 10, max: 7 * 24 * 3600 })
   const pollMs = ctx.pollMs ?? 5_000
   const log = flags.json ? () => {} : ctx.err
+  const home = resolveHome(ctx, flags.dir)
   const conn = connect(ctx, flags)
-  await assertModelCredit(ctx, resolveHome(ctx, flags.dir), conn)
+
+  // 0. Target: Kovo's own lab, or a live app that needs the user's recorded permission first (live-target.mjs).
+  let projectId = flags.project ?? null
+  const detail = projectId ? await rpcCall(ctx, conn, 'projectData', { projectId }) : null
+  const projectOrigins = (detail?.assets ?? []).filter(a => !a.thirdParty).map(a => a.origin)
+  const target = gateScanTarget(home, { origins: [...origins, ...projectOrigins], projectId })
+  const live = target.kind !== 'local_lab'
+  const budget = resolveScanBudget(flags, live ? LIVE_DEFAULT_BUDGET_PRESET : DEFAULT_BUDGET_PRESET)
+  const budgetUsd = budget.usd
+  const maxRps = maxRpsFlag ?? (live ? LIVE_DEFAULT_MAX_RPS : undefined)
+  if (target.kind === 'too_many_live') {
+    const hint = `kovo scan --origin ${target.origins[0]}`
+    throw new CliError(`Scan one live app at a time (got ${target.origins.join(', ')}).`, { exitCode: 8, hint })
+  }
+  if (target.kind === 'needs_confirmation') return emitNeedsConfirmation(ctx, flags, started, target, { maxRps, budgetUsd })
+  const production = target.kind === 'live' && target.confirmation.kind === 'production'
+  if (production && tierRaw === 3) {
+    const hint = 'Drop --tier 3, or test staging.'
+    throw new CliError('Production scans run read-only, so --tier 3 (which changes data) is refused.', { exitCode: 8, hint })
+  }
+  // The server derives its read-only `prod_readonly` mode for a public project below tier 3 without `yolo`.
+  const policy = production ? { approvalPolicy: 'strict' } : {}
+  const targetSummary = target.kind === 'live'
+    ? { kind: 'live', environment: target.confirmation.kind, origin: target.confirmation.origin }
+    : { kind: 'local_lab' }
+  if (target.kind === 'live') log(`[kovo] Live target ${target.confirmation.origin} (${target.confirmation.kind}); ${maxRps} req/s max.`)
+  await assertModelCredit(ctx, home, conn)
 
   // 1. Project: reuse --project (adding any new --origin as first-party assets) or create one.
-  let projectId = flags.project
   if (projectId) {
-    const detail = await rpcCall(ctx, conn, 'projectData', { projectId })
     const known = new Set((detail?.assets ?? []).map(a => a.origin))
     for (const origin of origins.filter(o => !known.has(o))) {
       await rpcCall(ctx, conn, 'addProjectAsset', { requestId: randomUUID(), projectId, origin, source: 'kovo CLI', thirdParty: false })
@@ -297,6 +415,7 @@ export async function cmdScan(ctx, flags) {
     ...(tierRaw !== undefined ? { capabilityTier: tierRaw } : {}),
     budgetUsd,
     ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
+    ...policy,
   }
   const created = await rpcCall(ctx, conn, 'createRun', runInput)
   const runId = created?.id
@@ -333,12 +452,14 @@ export async function cmdScan(ctx, flags) {
       ...(tierRaw !== undefined ? { capabilityTier: tierRaw } : {}),
       budgetUsd,
       ...(maxRps !== undefined ? { maxRpsPerOrigin: maxRps } : {}),
+      ...policy,
     })
     log(`[kovo] Approved ${assetIds.length} origin(s); scan started.`)
   }
 
   if (flags.wait === false) {
-    if (flags.json) ctx.out(JSON.stringify({ runId, projectId, budget, url: `${conn.origin}/runs/${runId}` }, null, 2))
+    const url = `${conn.origin}/runs/${runId}`
+    if (flags.json) ctx.out(JSON.stringify({ runId, projectId, budget, target: targetSummary, url }, null, 2))
     else ctx.out(runId)
     return 0
   }
@@ -361,6 +482,7 @@ export async function cmdScan(ctx, flags) {
   }
 
   // 5. Reports + exit code.
+  const endedAt = new Date(ctx.now()).toISOString()
   const written = {}
   const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
   if (flags.sarif) written.sarif = writeOutput(ctx, flags.sarif, sarif.content)
@@ -374,13 +496,17 @@ export async function cmdScan(ctx, flags) {
   const reportable = sarifReportableFindings(sarif.content)
   const summary = summarizeRun(data, reportable)
   const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
+  const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, sarif.content, endedAt)
   if (flags.json) {
-    ctx.out(JSON.stringify({ ...summary, budget, failOn, exitCode, url: `${conn.origin}/runs/${runId}`, reports: written }, null, 2))
+    const url = `${conn.origin}/runs/${runId}`
+    const out = { ...summary, budget, target: targetSummary, failOn, exitCode, url, reports: written, export: exported }
+    ctx.out(JSON.stringify(out, null, 2))
   } else {
     printSummary(ctx, summary)
     ctx.out(`Budget    : ${budgetLabel(budget)}`)
     ctx.out('')
     for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
+    ctx.out(exportLine(exported))
     ctx.out(`View      : ${conn.origin}/runs/${runId}`)
     ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`}`)
   }

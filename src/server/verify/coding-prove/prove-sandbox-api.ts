@@ -597,6 +597,7 @@ const REALM_TOOLKIT_SOURCE = `'use strict';
     newArray: () => [],
     newBytes: bytes => new Uint8Array(bytes),
     newDate: ms => new Date(ms),
+    newUrl: href => new URL(href),
     Promise,
     ObjectProto: O.prototype,
     FunctionProto: Function.prototype,
@@ -618,6 +619,7 @@ interface RealmToolkit {
   readonly newArray: () => unknown[]
   readonly newBytes: (bytes: Uint8Array) => Uint8Array
   readonly newDate: (ms: number) => Date
+  readonly newUrl: (href: string) => object
   readonly Promise: PromiseConstructor
   readonly ObjectProto: object
   readonly FunctionProto: object
@@ -743,6 +745,8 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
       out = tk.newBytes(v)
     } else if (v instanceof Date) {
       out = tk.newDate(v.getTime())
+    } else if (v instanceof URL) {
+      out = tk.newUrl(v.href)
     } else {
       const copy = Array.isArray(v) ? tk.newArray() : tk.newObject()
       seen.set(v, copy)

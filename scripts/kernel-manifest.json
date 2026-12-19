@@ -36,9 +36,11 @@
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
+    "src/server/kernel/causal/anon-read-entitlement.ts",
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
+    "src/server/kernel/causal/cross-tenant-control.ts",
     "src/server/kernel/causal/delta-witness.ts",
     "src/server/kernel/causal/effects/effect-module-contract.ts",
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
@@ -227,6 +229,7 @@
     "src/server/kernel/support/browser-page-route.ts",
     "src/server/kernel/support/browser-stack-custody.ts",
     "src/server/kernel/support/canary-bytes.ts",
+    "src/server/kernel/support/canonical-refusal.ts",
     "src/server/kernel/support/capability-lattice.ts",
     "src/server/kernel/support/clean-wire-refusal.ts",
     "src/server/kernel/support/collection-membership.ts",
@@ -1095,6 +1098,16 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/anon-read-entitlement.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
       "file": "src/server/kernel/causal/calibrated-submitter-custody.ts",
       "reasons": [
         "kernel_directory"
@@ -1117,6 +1130,17 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/cross-tenant-control.ts",
+      "reasons": [
+        "kernel_directory",
+        "re_export_target"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/causal/neg-control.ts::re-export"
+      ]
     },
     {
       "file": "src/server/kernel/causal/delta-witness.ts",
@@ -3583,6 +3607,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
@@ -3593,6 +3618,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
@@ -3712,6 +3738,18 @@
       ]
     },
     {
+      "file": "src/server/kernel/support/canonical-refusal.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
       "file": "src/server/kernel/support/capability-lattice.ts",
       "reasons": [
         "call_graph_reachable",
@@ -3735,6 +3773,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
@@ -5165,6 +5204,7 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },

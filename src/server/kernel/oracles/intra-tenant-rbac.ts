@@ -115,12 +115,13 @@ import {
   verifyPrivilegedControl,
 } from '../support/rbac-priv-control.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
+import { anonArmOf, isAnonReplayRefused } from '../support/anon-replay-refusal.ts'
+import { isRefusedExchange } from '../support/canonical-refusal.ts'
 import { citationOf, type KernelCitations, priorRunGrantVeto } from './tenancy-prior-grant-scope.ts'
 import {
   buildOracleFactGraph,
   canonicalBodyText,
   isAnonExchange,
-  isDeniedOrNotFoundFact,
   isEffectiveGrant,
   isNamedTenant,
   normStr,
@@ -235,6 +236,7 @@ export interface IntraTenantRbacExchange {
   readonly doneOrder?: number | null
 }
 type Ex = IntraTenantRbacExchange
+const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 export interface IntraTenantRbacInput {
   readonly probeExchange: Ex
   readonly premise?: IntraTenantRolePremise | null
@@ -467,8 +469,9 @@ function sealedResponseMediaType(
  * `markerSwapControl` or header drift keeps `assessBoundDenialControl` from reaching media-type parity). An unsealable
  * pair or an anon arm whose own sealed outcome does not fold never credits a denial.
  */
-function sealedAnonDenied(aFact: FactExchange, probeFact: FactExchange): boolean {
-  if (!isDeniedOrNotFoundFact(aFact)) return false
+function sealedAnonDenied(anon: Ex, aFact: FactExchange, probeFact: FactExchange): boolean {
+  // c60-4dbb02aa5b: the canonical anon refusal (credential-free arm, no 2xx soft denial on a write).
+  if (!isAnonReplayRefused(anonArmOf(anon, aFact), DENIED_OR_NOT_FOUND, false)) return false
   const s = sealedAnonPair(aFact, probeFact)
   if (!s) return false
   const ao = foldSealedOutcome(s.p.view, s.a.ref)
@@ -837,7 +840,7 @@ function hasCrossTenantDenial(
     const ct = normStr(c.actorTenant)
     if (!isNamedTenant(ct) || ct === probeTenant) continue
     const cFact = graph.exchangesById.get(oracleFactId(c))
-    if (cFact && cFact.operationKey === probeOpKey && isDeniedOrNotFoundFact(cFact)) return true
+    if (cFact && cFact.operationKey === probeOpKey && isRefusedExchange(cFact)) return true
   }
   return false
 }
@@ -1462,7 +1465,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
       !anonControlId &&
       bindEvidence([operationRequirement(probeFact, aFact)]).bound && // C-BIND-2 decoded operation
       (anonControlOnTarget(view, aFact, probeFact) || twin(aFact)) &&
-      sealedAnonDenied(aFact, probeFact) &&
+      sealedAnonDenied(anon, aFact, probeFact) &&
       anonControlSeqOk(anon)
     )
       anonControlId = anon.exchangeId

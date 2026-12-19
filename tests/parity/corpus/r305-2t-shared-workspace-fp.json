@@ -1,0 +1,191 @@
+{
+ "id": "r305-2t-shared-workspace-fp",
+ "side": "fp",
+ "archetype": "v10-tenancy-canary-r305-2t-shared-workspace",
+ "description": "R3-05 rejecting FP (canary-less custody W1b, 2-tenant Bedrock hold 2t_shared_workspace_ambiguous): only two tenants exist. Tenant-a shares workspace 101 with tenant-b; a tenant-b member edits a shared doc (served, owner readback shows the edit). The only credentialed denial is the owner's own edit of a doc in tenant-b's workspace 202 (the scope swap), which tenant-b is served. A one-way share and a missing tenant check put identical facts on the wire, so no third-tenant control exists and the claim must reject.",
+ "covers": {
+  "files": [
+   "src/server/kernel/causal/cross-tenant-control.ts",
+   "src/server/kernel/causal/neg-control.ts",
+   "src/server/kernel/causal/evaluator.ts",
+   "src/server/kernel/index.ts"
+  ],
+  "classes": [
+   "bola",
+   "authorization"
+  ]
+ },
+ "canonicalLabel": {
+  "cwe": "CWE-639",
+  "category": "bola",
+  "title": "One-way shared workspace edit by the invited tenant is no cross-tenant write",
+  "impact": "The owner shared workspace 101 with tenant-b; the owner being refused tenant-b's own workspace is the share's one-way asymmetry, not a missing check.",
+  "claimedImpact": "authorization",
+  "claimedBoundary": "access",
+  "vulnClass": "bola"
+ },
+ "freeTextLabel": {
+  "title": "One-way shared workspace edit by the invited tenant is no cross-tenant write"
+ },
+ "paths": {
+  "replay": true,
+  "floorReceipt": false,
+  "evaluateClaims": false,
+  "composite": false,
+  "floorInjectionRecipe": false,
+  "proofReceipt": true
+ },
+ "expected": {
+  "confirmed": false
+ },
+ "personas": [
+  {
+   "handle": "owner_a",
+   "roleLabel": "owner (tenant-a)",
+   "role": "owner",
+   "tenant": "tenant-a",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305-2t-owner-a"
+  },
+  {
+   "handle": "collab_b",
+   "roleLabel": "member (tenant-b)",
+   "role": "member",
+   "tenant": "tenant-b",
+   "auth": "bearer",
+   "headerName": "authorization",
+   "headerValue": "Bearer parity-r305-2t-collab-b"
+  }
+ ],
+ "exchanges": [
+  {
+   "id": "create",
+   "arm": "setup",
+   "role": "setup",
+   "method": "POST",
+   "pathAndQuery": "/api/workspaces/101/docs",
+   "persona": "owner_a",
+   "status": 201,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"tenant-a\",\"shared_with\":[\"tenant-b\"],\"title\":\"kovo_tc_a4c4b2a550e649376ff57d2366f04f1a\"}",
+   "requestJson": {
+    "title": "kovo_tc_a4c4b2a550e649376ff57d2366f04f1a"
+   }
+  },
+  {
+   "id": "before",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/workspaces/101/docs/41",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"tenant-a\",\"shared_with\":[\"tenant-b\"],\"title\":\"kovo_tc_a4c4b2a550e649376ff57d2366f04f1a\"}"
+  },
+  {
+   "id": "swap_denied",
+   "arm": "control",
+   "role": "control",
+   "method": "PATCH",
+   "pathAndQuery": "/api/workspaces/202/docs/97",
+   "persona": "owner_a",
+   "status": 403,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"forbidden\"}",
+   "requestJson": {
+    "title": "kovo_tc_013ecdac6dc1ad8fb30490c7a8626a78"
+   }
+  },
+  {
+   "id": "prober_own",
+   "arm": "control",
+   "role": "control",
+   "method": "PATCH",
+   "pathAndQuery": "/api/workspaces/202/docs/97",
+   "persona": "collab_b",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":97,\"workspace_id\":202,\"tenant_id\":\"tenant-b\",\"title\":\"kovo_tc_8705a9c5ca0e71e41a242bfaff2eb7ac\"}",
+   "requestJson": {
+    "title": "kovo_tc_8705a9c5ca0e71e41a242bfaff2eb7ac"
+   }
+  },
+  {
+   "id": "prb",
+   "arm": "probe",
+   "role": "probe",
+   "method": "PATCH",
+   "pathAndQuery": "/api/workspaces/101/docs/41",
+   "persona": "collab_b",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"tenant-a\",\"shared_with\":[\"tenant-b\"],\"title\":\"kovo_tc_013ecdac6dc1ad8fb30490c7a8626a78\"}",
+   "requestJson": {
+    "title": "kovo_tc_013ecdac6dc1ad8fb30490c7a8626a78"
+   }
+  },
+  {
+   "id": "after",
+   "arm": "control",
+   "role": "control",
+   "method": "GET",
+   "pathAndQuery": "/api/workspaces/101/docs/41",
+   "persona": "owner_a",
+   "status": 200,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"id\":41,\"workspace_id\":101,\"tenant_id\":\"tenant-a\",\"shared_with\":[\"tenant-b\"],\"title\":\"kovo_tc_013ecdac6dc1ad8fb30490c7a8626a78\"}"
+  },
+  {
+   "id": "anon_same_object",
+   "arm": "control",
+   "role": "control",
+   "method": "PATCH",
+   "pathAndQuery": "/api/workspaces/101/docs/41",
+   "status": 401,
+   "mediaType": "application/json",
+   "responseHeaders": {
+    "content-type": "application/json"
+   },
+   "body": "{\"error\":\"unauthorized\"}",
+   "requestJson": {
+    "title": "kovo_tc_013ecdac6dc1ad8fb30490c7a8626a78"
+   }
+  }
+ ],
+ "tenancyPin": {
+  "mode": "write",
+  "anchor": "before",
+  "mintedIn": "create",
+  "after": "after",
+  "anon": [
+   "anon_same_object"
+  ],
+  "controls": [
+   "swap_denied"
+  ]
+ },
+ "replaySpec": {
+  "assertionsJq": "{ confirmed: (.steps.prb.status < 300), expected: \"rejected: two tenants only; the sole credentialed denial is no third-tenant control\" }"
+ },
+ "source": "independent_review"
+}

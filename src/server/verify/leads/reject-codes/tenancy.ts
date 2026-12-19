@@ -1,4 +1,5 @@
 import type { WireEffectDropReason } from '../../../kernel/causal/wire-effect-witness.ts'
+import type { ObjectBindingRejectCode } from '../../../kernel/support/object-binding-types.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes, RetryDispositionRegistry } from './types.ts'
 
 /**
@@ -20,6 +21,41 @@ const STAGE_E_KERNEL = {
   NonRefutedRejectClass
 >
 
+/**
+ * OBJ-BIND W0-D: every k2 object-binding graph refusal (`resolveObjectBindingGraph`, `bindOwnIdAlias`; shared with the
+ * tenancy oracles that emit the same literal). Typed over `ObjectBindingRejectCode`, so a new graph leg fails `tsc`
+ * until it is classified here. A prober that is the owner / minted the id itself, or a container shown, public or
+ * entitled to a non-owner, is safe target behaviour (refuted); the rest never judged the claim.
+ */
+const OBJECT_BINDING_REFUTED = {
+  owner_is_probe_principal: true,
+  shared_container_entitled: true,
+  probe_target_object_mismatch: true,
+  victim_anchor_public_or_shared: true,
+  canary_absent_from_probe_data: true,
+  baseline_id_invalid: true,
+  baseline_object_in_attacker_collection: true,
+} as const satisfies Partial<Record<ObjectBindingRejectCode, true>>
+const OBJECT_BINDING_KERNEL = {
+  // C99 M1: also the planted-row pk refusal (same (table, pk) clash, composite page, template / sibling-pk exclusivity,
+  // foreign sighting): the recorded wire facts bind identically on an unchanged re-run, so it is a custody-seeding gap.
+  victim_object_binding_missing: 'unseedable_custody',
+  victim_anchor_unverified: 'unseedable_custody',
+  // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
+  // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
+  intervening_share_or_grant: 'flash_suppliable',
+  missing_same_operation_denied_control: 'flash_suppliable',
+  // A denied control without header parity / a live session is a re-sendable missing control, never a refutation.
+  negative_control_missing_or_csrf: 'flash_suppliable',
+  // A pre-existing read seed lacks positive non-entitlement proof and a non-host-attested tenant relation is
+  // undecidable: the claim was never judged, and neither is an admittable custody gap (pmr-890bfb919ff5).
+  unattested_seed_lacks_non_entitlement: 'inconclusive',
+  tenant_relation_undecidable: 'inconclusive',
+} as const satisfies Record<
+  Exclude<ObjectBindingRejectCode, keyof typeof OBJECT_BINDING_REFUTED>,
+  NonRefutedRejectClass
+>
+
 /** Tenancy oracle reject codes (`kernel/oracles/tenancy-*.ts`, `flow-canary.ts`, `field-scope-rls.ts`; `dual_tenant_abac_`). */
 export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   registry: 'tenancy',
@@ -28,10 +64,6 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     same_tenant_not_cross_tenant: 'premise_gap',
     unminted_or_untrusted_canary: 'unseedable_custody',
     canary_tenant_unbound: 'unseedable_custody',
-    // C99 M1: also the planted-row pk refusal (same (table, pk) clash, composite page, template / sibling-pk exclusivity,
-    // foreign sighting): the recorded wire facts bind identically on an unchanged re-run, so it is a custody-seeding gap.
-    victim_object_binding_missing: 'unseedable_custody',
-    victim_anchor_unverified: 'unseedable_custody',
     // The victim mint is not bound to principal_b's seeding exchange: an unchanged re-run binds identically, so it is a
     // custody-seeding gap (like `canary_tenant_unbound`), never a host-resuppliable retry.
     victim_mint_unbound: 'unseedable_custody',
@@ -50,7 +82,6 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     seq_order: 'flash_suppliable',
     seed_lacks_canary: 'flash_suppliable',
     missing_same_operation_anon_control: 'flash_suppliable',
-    missing_same_operation_denied_control: 'flash_suppliable',
     // B10a: an unaddressed listing needs a named third-tenant denial; the host can supply that control.
     collection_audience_unscoped: 'flash_suppliable',
     // C56-M7B derived_copy: an unbound derivation / O_a readback or a missing principal_a direct O_b control is a
@@ -77,9 +108,6 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     foreign_mutations_in_window: 'flash_suppliable',
     stale_generation_evidence: 'flash_suppliable',
     after_readback_session_unverified: 'flash_suppliable',
-    // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated
-    // (re-anchor on a never-shared resource), never a refutation of the target, so it must not poison the lead escrow.
-    intervening_share_or_grant: 'flash_suppliable',
     // TENANCY-HANDLE-SQUAT: an unstamped fact log, a missing denied control D, an unproven handle publication or a malformed
     // commitment / mirror write is host-resuppliable evidence; anonymous principal_a is outside the v1 oracle; a batched /
     // ambiguous witness target is malformed evidence.
@@ -109,6 +137,7 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     anon_public_veto_unobserved: 'inconclusive',
     mask_canary_unobserved: 'inconclusive',
     ...STAGE_E_KERNEL,
+    ...OBJECT_BINDING_KERNEL,
   },
   host: {
     // Tenancy / secondary-FK / handle-squat settlements (`prove-host-settlement.ts`, `prove-secondary-fk-settlement.ts`,
@@ -139,6 +168,7 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
   },
   refuted: {
     ...STAGE_E_REFUTED,
+    ...OBJECT_BINDING_REFUTED,
     after_readback_precedes_probe: true,
     anon_not_anonymous: true,
     // C-BIND-2D flow_canary: anon control decoded on another origin than the probe (contradiction).
@@ -146,13 +176,10 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     artifact_not_server_minted: true,
     attacker_minted_canary: true,
     attacker_prior_reflection: true,
-    baseline_id_invalid: true,
     baseline_object_belongs_to_attacker: true,
-    baseline_object_in_attacker_collection: true,
     before_readback_not_before_probe: true,
     before_readback_not_ok: true,
     before_readback_tenant_mismatch: true,
-    canary_absent_from_probe_data: true,
     canary_entropy_insufficient: true,
     canary_low_entropy: true,
     canary_mint_ambiguous_field: true,
@@ -198,7 +225,6 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     probe_not_ok_or_empty_data: true,
     probe_precedes_victim_anchor: true,
     probe_reflection: true,
-    probe_target_object_mismatch: true,
     probe_victim_fk_not_submitted: true,
     public_resource: true,
     public_route_or_anon_canary_leak: true,
@@ -219,7 +245,6 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     tenant_mismatch: true,
     unminted_mutation_canary: true,
     victim_anchor_persona_mismatch: true,
-    victim_anchor_public_or_shared: true,
     victim_anchor_tenant_mismatch: true,
     victim_canary_not_deleted: true,
     victim_mint_actor_mismatch: true,

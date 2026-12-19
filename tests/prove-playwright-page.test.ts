@@ -38,7 +38,7 @@ interface Fake {
   readonly transcripts?: string[][]
 }
 
-function fakeResponse(url: string, body: string): ScopedLiveResponse {
+function fakeResponse(url: string, body: string, method = 'GET'): ScopedLiveResponse {
   return {
     status: 200,
     ok: true,
@@ -46,12 +46,21 @@ function fakeResponse(url: string, body: string): ScopedLiveResponse {
     headers: () => ({ 'x-echo': url }),
     text: async () => body,
     json: async () => JSON.parse(body) as unknown,
+    request: () => ({
+      url: () => url,
+      method: () => method,
+      headers: () => ({ 'x-req': url }),
+      postData: () => (method === 'GET' ? null : `posted ${url}`),
+      resourceType: () => 'fetch',
+    }),
   }
 }
 
 function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
   let url = 'about:blank'
   let closed = false
+  const urlWaiters: Array<() => void> = []
+  const closeWaiters: Array<() => void> = []
   const values = new Map<string, string>()
   const routes: ScopedLiveRouteHandler[] = []
   const waiters: Array<(r: ScopedLiveResponse) => void> = []
@@ -70,6 +79,7 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
           fakeResponse(
             `${ORIGIN}/api/clicked`,
             JSON.stringify({ saved: values.get('fill') ?? null }),
+            'POST',
           ),
         )
       },
@@ -122,13 +132,27 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
         })
       }
       url = target
+      for (const w of urlWaiters.splice(0)) w()
       return fakeResponse(target, `<h1>${target}</h1>`)
     },
     reload: async () => fakeResponse(url, ''),
     url: () => url,
     content: async () => `<html>${url}</html>`,
-    waitForURL: async () => undefined,
-    waitForLoadState: async () => undefined,
+    // A synchronous predicate is tested on the current URL, then on every later navigation (Playwright semantics).
+    waitForURL: async (matcher, o) => {
+      fake.log.push(`waitForURL ${o?.waitUntil ?? 'load'}`)
+      if (typeof matcher !== 'function') return
+      const deadline = Date.now() + (o?.timeout || Infinity)
+      while (!matcher(new URL(url))) {
+        if (Date.now() >= deadline)
+          throw new Error(`fake waitForURL: Timeout ${o?.timeout}ms exceeded.`)
+        await new Promise<void>(r => {
+          urlWaiters.push(r)
+          if (deadline !== Infinity) setTimeout(r, deadline - Date.now())
+        })
+      }
+    },
+    waitForLoadState: async state => void fake.log.push(`waitForLoadState ${state ?? 'load'}`),
     waitForResponse: (matcher: LiveResponseMatcher) =>
       new Promise(resolve => {
         const check = async (r: ScopedLiveResponse) => {
@@ -138,13 +162,18 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
         }
         waiters.push(r => void check(r))
       }),
-    waitForEvent: async () => fakePage(persona, fake, false),
+    waitForEvent: async event => {
+      if (event === 'popup') return fakePage(persona, fake, false)
+      if (!closed) await new Promise<void>(r => closeWaiters.push(r))
+      return page
+    },
     keyboardPress: async key => void fake.log.push(`keyboard ${key}`),
     route: async (_pattern, handler) => void routes.push(handler),
     on: () => undefined,
     isClosed: () => closed,
     close: async () => {
       closed = true
+      for (const w of closeWaiters.splice(0)) w()
       fake.log.push(`close ${persona}${root ? '' : ' popup'}`)
     },
   }
@@ -369,6 +398,58 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
     assert.equal(out.returnValue, '200|v1')
     assert.ok(!counters.some(c => c.startsWith('coding_prove.sync')), counters.join(','))
     assert.ok(counters.includes('coding_prove.live_page.opened'))
+  })
+
+  it('response.request(), waitForURL(predicate) and waitForEvent("close") follow Playwright semantics', async () => {
+    const fake: Fake = { log: [], pages: [] }
+    const out = await host(fake).runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        const c = String(kovo.mint('victimCanary'))
+        const page = await kovo.users.owner.newPage()
+        const tested = []
+        const reached = page.waitForURL(async url => {
+          tested.push(url.pathname)
+          return url instanceof URL && url.searchParams.get('code') === c
+        }, { waitUntil: 'domcontentloaded' })
+        await page.goto('/login')
+        await page.goto('/cb?code=' + c)
+        await reached
+        const [res] = await Promise.all([page.waitForResponse('**/api/clicked'), page.locator('#go').click()])
+        const req = res.request()
+        const closed = page.waitForEvent('close')
+        await page.close()
+        const same = (await closed) === page
+        let bad = ''
+        try { await page.waitForEvent('load') } catch (e) { bad = e.reasonCode }
+        return { tested, method: req.method(), url: req.url(), postData: req.postData(), same, bad, c }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    const r = out.returnValue as Record<string, unknown>
+    assert.deepEqual(
+      r.tested,
+      ['blank', '/login', '/cb'],
+      'the predicate is re-tested on each new URL',
+    )
+    assert.equal(r.method, 'POST')
+    assert.equal(r.url, `${ORIGIN}/api/clicked`)
+    assert.equal(r.postData, `posted ${ORIGIN}/api/clicked`)
+    assert.equal(r.same, true, 'waitForEvent("close") resolves with the page itself')
+    assert.equal(r.bad, 'sandbox_api_misuse')
+    assert.ok(fake.log.includes('waitForLoadState domcontentloaded'), fake.log.join('\n'))
+    assert.ok(!fake.log.join('\n').includes('__KOVO_MINT_'), 'the page saw only plaintext')
+  })
+
+  it('waitForURL(predicate) times out like Playwright when no URL ever matches', async () => {
+    const out = await host({ log: [], pages: [] }).runExploreScript({
+      timeoutMs: 4_000,
+      script: `
+        const page = await kovo.users.owner.newPage()
+        await page.goto('/a')
+        try { await page.waitForURL(() => false, { timeout: 50 }) } catch (e) { return e.message }`,
+    })
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.match(String(out.returnValue), /Timeout \d+ms exceeded/)
   })
 
   it('rejects user.newPage() with browser_unavailable when the run has no rendered browser', async () => {

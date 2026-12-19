@@ -22,6 +22,7 @@ import {
   type EntityHandle,
 } from '../entity-binding.ts'
 import type { ActorEntitlement, CausalEffect, CausalProofEvaluation } from '../evaluator.ts'
+import type { PeerDeniedControl } from '../cross-tenant-control.ts'
 import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { NegControl, PersonaTenancy } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
@@ -54,7 +55,7 @@ export type AuthzCausalInput =
   | (AuthzCausalCommon & {
       readonly dimension: 'cross_tenant'
       readonly family: CrossTenantAuthzFamily
-      readonly outsider: NegControl<'cross_tenant'>
+      readonly outsider: PeerDeniedControl
       /** A credential-free control of the probe's request, wire-denied. */
       readonly anon: CustodyArm
       /** Host persona custody: the victim principal's tenant relative to the actor's. */
