@@ -55,6 +55,7 @@ import {
   normalizeProveByteHttpCall,
   normalizeProveHttpCall,
   ProveSandboxApiMisuseError,
+  replaceHandlesRaw,
   type ProveScriptNote,
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
