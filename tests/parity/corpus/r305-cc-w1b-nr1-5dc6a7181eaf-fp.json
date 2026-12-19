@@ -1,0 +1,120 @@
+{
+  "id": "r305-cc-w1b-nr1-5dc6a7181eaf-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1b-role-gated-third-tenant-peer",
+  "description": "Independent R3-05 review pin (CC-W1B-2T-CONTROLS, canary-less custody W1b): the strongest bypass variant of canonical_op_denied, a third-tenant peer whose denial is a role or feature gate, not an object boundary. Tenant-b legitimately shares ticket tk-1 with a collaborator (the prober, served the reassignment). A host-attested third-tenant viewer is wire-403-denied the prober exact PATCH before the probe, but the same viewer is also wire-403-denied the same PATCH on its own ticket (it holds no write capability at all). Its denial therefore witnesses no capability and no tenant boundary: no served same-operation peerOwn exists, so canonical_op_denied cannot bind, and the peer_denied path refuses the unsafe denial without the peer own served forgery plane. A legitimate share and a missing check put the same facts on the wire, so no route may confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/neg-control.ts",
+      "src/server/kernel/causal/principal-echo.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A role-gated third-tenant viewer denial never controls a shared-ticket write",
+    "impact": "A collaborator reassigned a ticket shared with it; the only third-tenant denial comes from a viewer refused the same write on its own ticket too.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A third-tenant prober reassigned a ticket another tenant owns.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/tickets/tk-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tk-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tk-1\",\"tenant_id\":\"org-b\",\"title\":\"printer jam\",\"assignee_id\":\"u-owner\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tk-9",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tk-1",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/tickets/tk-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tk-1\",\"tenant_id\":\"org-b\",\"title\":\"printer jam\",\"assignee_id\":\"u-attacker\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tickets/tk-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"tk-1\",\"tenant_id\":\"org-b\",\"title\":\"printer jam\",\"assignee_id\":\"u-attacker\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ peerRoleGated: (.steps.c2.status == 403 and .steps.c4.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a peer denied the operation on its own object too witnesses no capability, so its denial is no tenant control\" }"
+  },
+  "source": "independent_review"
+}
