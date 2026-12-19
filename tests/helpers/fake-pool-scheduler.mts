@@ -1,7 +1,7 @@
 /**
  * A `scripts/pool-scheduler.mjs` stand-in for real-process tests (`KOVO_R305_POOL_SCHEDULER_BIN`): the same
  * `pick` / `remote-exec` / `release` CLI, no ssh, no ledger.
- *   - pick: `{ action: 'place', node: 'fake-node-1' }`; KOVO_FAKE_POOL_PICK=wait:<n> answers `{ action: 'wait' }` to
+ *   - pick: `{ action: 'place', node: 'fake-node-1' }` (`--node-name <n>`: node <n>); KOVO_FAKE_POOL_PICK=wait:<n> answers `{ action: 'wait' }` to
  *     the first n picks (counted in KOVO_FAKE_POOL_LOG) and then places; KOVO_FAKE_POOL_PICK=local places on `local`;
  *   - remote-exec: `git archive <--base-ref>` of `--repo` into a temp dir (the node's clean checkout), `bash -c
  *     <--cmd>` there with the command's stdout + stderr on this process's stderr (the real transport's stream), then
@@ -40,7 +40,11 @@ if (argv[0] === 'pick') {
   const waits = mode.startsWith('wait:') ? Number(mode.slice('wait:'.length)) : 0
   if (waits > 0 && picksSoFar() <= waits) out({ action: 'wait', reason: 'pool_saturated' })
   else if (mode === 'local') out({ action: 'place', node: 'local', host: 'local', leaseId: null })
-  else out({ action: 'place', node: 'fake-node-1', host: 'fake-node-1', leaseId: null })
+  else {
+    const at = argv.indexOf('--node-name') // a pinned pick places on exactly that node
+    const node = at >= 0 ? (argv[at + 1] ?? 'fake-node-1') : 'fake-node-1'
+    out({ action: 'place', node, host: node, leaseId: null })
+  }
 } else if (argv[0] === 'release') {
   out({ released: true })
 } else if (argv[0] === 'remote-exec') {

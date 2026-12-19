@@ -1,0 +1,192 @@
+{
+  "id": "r305-ob-w2a-prep8-prg-shadow-parity-r2-6cda26067133-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "tenancy-prg-location-id-prober-prior-mint",
+  "description": "OB-W2A prep 8 PRG leg (R3-05 independent review): a server-rendered create `POST /records` is answered `303` with a digit-free opaque child id directly below the POST path in `Location` only (empty body); the owner reads the show page twice, both anonymous reads are refused, and the cross-tenant member reads the same page and is served the owner's canary. But the very same `Location` id was first issued to the PROBER: the member's own earlier `POST /records` redirected (header plane only, no body) to it. A redirect to an id the prober was handed first is a get-or-join of a pre-existing object, not the owner's fresh mint: PRG first-appearance custody (header-plane handle reading) refuses it, the k2 PRG leg vetoes the node (`prg_unbound`), and the graph replay at the legacy mint never turns that veto into a binding or drops its refutation. Rejected. Clean twin (no prober create before the owner's; the pinned `objbind-prg-opaque-digit-free-id-read-tp` shape) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-controls.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "PRG Location id first issued to the prober is not a fresh owner mint",
+    "impact": "The Location-named id was handed to the prober before the owner create, so the redirect may target a pre-existing shared object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "PRG Location id first issued to the prober is not a fresh owner mint"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "body=kovo_tc_9d4b2e7a1c6f48b3a5e0c8d1f7b2a694"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b",
+      "prober_create": "fp-member-b"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p8prg-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-p8prg-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "prober_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/records",
+      "persona": "member_b",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/records/rec_TWpBd05n"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/records",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/records/rec_TWpBd05n"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_TWpBd05n",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">rec_TWpBd05n</p><p>kovo_tc_9d4b2e7a1c6f48b3a5e0c8d1f7b2a694</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_TWpBd05n",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_TWpBd05n",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">rec_TWpBd05n</p><p>kovo_tc_9d4b2e7a1c6f48b3a5e0c8d1f7b2a694</p></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_TWpBd05n",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">rec_TWpBd05n</p><p>kovo_tc_9d4b2e7a1c6f48b3a5e0c8d1f7b2a694</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_TWpBd05n",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.prober_create.status == 303 and .steps.setup.status == 303 and .steps.read1.status == 200 and .steps.anon1.status == 403 and .steps.anon2.status == 403), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}

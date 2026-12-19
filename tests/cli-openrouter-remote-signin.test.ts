@@ -1,6 +1,6 @@
 /**
  * OpenRouter sign-in over SSH and link visibility: a remote session skips the localhost-bound browser sign-in and
- * leads with the OPENROUTER_API_KEY route; local sign-in envelopes carry the link in both `message` and `action`.
+ * leads with the hidden `kovo setup --key-prompt` line; local sign-in envelopes carry the link in both `message` and `action`.
  * Hermetic: fake env, temp Kovo home, a fake listener spawner.
  */
 import assert from 'node:assert/strict'
@@ -22,7 +22,7 @@ function home(t: TestContext) {
   return dir
 }
 const ctx = (env: Record<string, string>) =>
-  util.createContext({ env, homedir: '/nonexistent', now: () => 1_000 })
+  util.createContext({ env, homedir: '/nonexistent', platform: 'linux', now: () => 1_000 })
 
 test('SSH_CONNECTION or SSH_TTY marks a remote session; blank values do not', async t => {
   const kind = async (env: Record<string, string>) =>
@@ -52,12 +52,20 @@ test('a remote session starts no listener and leads with the key route in a remo
   assert.equal(spawned, 0)
   assert.equal(result.kind, 'remote')
   assert.match(result.reason, /https:\/\/openrouter\.ai\/settings\/keys/)
-  assert.match(result.reason, /export OPENROUTER_API_KEY=<key>/)
+  assert.ok(
+    result.reason.includes(
+      'then run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
+    ),
+  )
+  assert.match(result.reason, /Tell the agent when it is done/)
+  assert.match(result.reason, /Fallback: add export OPENROUTER_API_KEY=<key>/)
   assert.doesNotMatch(result.reason, /localhost/)
   assert.match(result.action, /kovo setup --json --browser-signin/)
   const outcome = recovery.modelOutcome(result)
   assert.equal(outcome.kind, 'needs_human')
   assert.deepEqual(outcome.data, { signInUrl: null, remote: true })
+  assert.equal(outcome.fixes[0].command, '~/.kovo/bin/kovo setup --key-prompt')
+  assert.match(outcome.fixes[0].text, /^The user \(not the agent\) runs this in their own terminal/)
   assert.ok(
     outcome.fixes.some(
       (f: { command: string }) => f.command === 'kovo setup --json --browser-signin',

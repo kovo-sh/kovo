@@ -12,7 +12,8 @@
  *      neither erases a sibling's already persisted verdict (the pass itself resolves at the abort);
  *   4. decodes the `submit_verdict` arguments fail closed, resolves every citation at the pinned intake commit
  *      (`git show <intakeHeadSha>:<path>`, universal lexical liveness), and settles `judged` / `abstain`.
- * Only `judged` is recorded (`policy_corroborated_assessments`, `ciExitPolicy: 0`); nothing here writes `findings`,
+ * Only `judged` is recorded (`policy_corroborated_assessments`, `ciExitPolicy: 0`); every `abstain` is returned with
+ * its full detail on the summary (`abstentions`, advisory telemetry for the caller); nothing here writes `findings`,
  * reaches the kernel, or changes a confirmed count or CI exit code.
  */
 import { createHash } from 'node:crypto'
@@ -21,7 +22,6 @@ import type { StoredVerificationLead } from '../../storage/repos/verification-le
 import { assertNever } from '../../../shared/run-status.ts'
 import type { KernelInputSnapshotV1 } from '../replay/kernel-input-snapshot.ts'
 import {
-  clippedPreviewCount,
   defenseCaseDocOf,
   DEFENSE_ATTORNEY_SYSTEM_PROMPT,
   projectDefenseCaseFile,
@@ -37,8 +37,9 @@ import {
 import {
   DEFENSE_ATTORNEY_LABELS,
   settleTier2Assessment,
-  type AbstainReason,
+  type AbstainAssessment,
   type AttorneyOutcome,
+  type DefenseAttorneyReply,
   type JudgedAssessment,
   type LabelPermutation,
 } from './verdict.ts'
@@ -75,9 +76,16 @@ export interface Tier2JudgedPass {
   readonly signal: AbortSignal
 }
 
+/** One lead's settled abstain: the host assessment plus the attorney's decoded reply (`null`: failed / malformed). */
+export interface LeadAbstention {
+  readonly lead: StoredVerificationLead
+  readonly assessment: AbstainAssessment
+  readonly reply: DefenseAttorneyReply | null
+}
+
 export type LeadJudgedOutcome =
   | { readonly kind: 'judged' }
-  | { readonly kind: 'abstain'; readonly reason: AbstainReason }
+  | { readonly kind: 'abstain'; readonly abstention: LeadAbstention }
   | { readonly kind: 'suspected'; readonly reason: 'snapshot_unresolved' }
   | { readonly kind: 'unsettled'; readonly reason: 'wall_exhausted' }
   | { readonly kind: 'faulted'; readonly reason: 'lead_fault' }
@@ -90,8 +98,8 @@ export interface Tier2JudgedSummary {
   /** Leads whose settlement threw (e.g. a store fault); siblings settle and persist independently. */
   readonly faulted: number
   readonly outcomes: Readonly<Record<string, number>>
-  /** Exchange bodies clipped at `TIER2_CASE_BODY_PREVIEW_BYTES` across every case file (truncation telemetry). */
-  readonly casePreviewsClipped: number
+  /** Every lead that settled `abstain` before the wall, with its full detail (advisory telemetry, never a finding). */
+  readonly abstentions: readonly LeadAbstention[]
 }
 
 const labelsOf = (draw: HostDraw): LabelPermutation => {
@@ -105,7 +113,6 @@ type PreparedLead =
       readonly lead: StoredVerificationLead
       readonly brief: AttorneyBrief
       readonly labels: LabelPermutation
-      readonly clipped: number
     }
   | { readonly kind: 'suspected'; readonly lead: StoredVerificationLead }
 
@@ -122,7 +129,7 @@ function prepare(pass: Tier2JudgedPass, draw: HostDraw): PreparedLead[] {
       caseFile: projectDefenseCaseFile(doc),
       verdictTool: submitVerdictTool(labels),
     }
-    return { kind: 'briefed', lead, brief, labels, clipped: clippedPreviewCount(doc) }
+    return { kind: 'briefed', lead, brief, labels }
   })
 }
 
@@ -156,7 +163,14 @@ async function judge(
   if (pass.signal.aborted) return WALL_EXHAUSTED
   switch (verdict.tier) {
     case 'abstain':
-      return { kind: 'abstain', reason: verdict.reason }
+      return {
+        kind: 'abstain',
+        abstention: {
+          lead: p.lead,
+          assessment: verdict,
+          reply: outcome.kind === 'replied' ? outcome.reply : null,
+        },
+      }
     case 'judged':
       pass.record(p.lead, verdict)
       return { kind: 'judged' }
@@ -167,8 +181,20 @@ async function judge(
 
 const WALL_EXHAUSTED: LeadJudgedOutcome = { kind: 'unsettled', reason: 'wall_exhausted' }
 
-const outcomeKey = (o: LeadJudgedOutcome): string =>
-  o.kind === 'judged' ? 'judged' : `${o.kind}.${o.reason}`
+const outcomeKey = (o: LeadJudgedOutcome): string => {
+  switch (o.kind) {
+    case 'judged':
+      return 'judged'
+    case 'abstain':
+      return `abstain.${o.abstention.assessment.reason}`
+    case 'suspected':
+    case 'unsettled':
+    case 'faulted':
+      return `${o.kind}.${o.reason}`
+    default:
+      return assertNever(o, 'LeadJudgedOutcome')
+  }
+}
 
 /** Corroborate every lead concurrently (one fresh attorney conversation per lead, each settling on its own). */
 export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2JudgedSummary> {
@@ -202,6 +228,6 @@ export async function runTier2JudgedPass(pass: Tier2JudgedPass): Promise<Tier2Ju
     wallExhausted: settled.filter(o => o.kind === 'unsettled').length,
     faulted: settled.filter(o => o.kind === 'faulted').length,
     outcomes,
-    casePreviewsClipped: prepared.reduce((n, p) => n + (p.kind === 'briefed' ? p.clipped : 0), 0),
+    abstentions: settled.flatMap(o => (o.kind === 'abstain' ? [o.abstention] : [])),
   }
 }

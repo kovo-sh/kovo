@@ -24,7 +24,6 @@
  */
 import { personaPrivileges } from '../../../domain/persona.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { TIER2_CASE_BODY_PREVIEW_BYTES } from '../../core/budgets/run-safety-budgets-llm.ts'
 import {
   renderProveTimelineLines,
   type ProveTimelineRow,
@@ -56,11 +55,10 @@ export interface CaseParty {
   readonly rank: string
 }
 
-/** A recorded response body as shown to the attorney (clipped at the registered preview ceiling, never silently). */
+/** A recorded response body as shown to the attorney: the whole redacted sealed body (never clipped). */
 export type CaseBodyPreview =
   | { readonly kind: 'none' }
   | { readonly kind: 'full'; readonly text: string }
-  | { readonly kind: 'clipped'; readonly text: string; readonly clippedBytes: number }
 
 export interface CaseExchangeRow {
   readonly step: number
@@ -149,14 +147,7 @@ function previewOf(fact: KisFact, secrets: readonly NamedSecret[]): CaseBodyPrev
     fact.responseBody ??
     (fact.responseJson === undefined ? null : JSON.stringify(fact.responseJson))
   if (raw === null || raw === '') return { kind: 'none' }
-  const text = redact(raw, secrets)
-  const bytes = Buffer.from(text, 'utf8')
-  if (bytes.length <= TIER2_CASE_BODY_PREVIEW_BYTES) return { kind: 'full', text }
-  return {
-    kind: 'clipped',
-    text: bytes.subarray(0, TIER2_CASE_BODY_PREVIEW_BYTES).toString('utf8'),
-    clippedBytes: bytes.length - TIER2_CASE_BODY_PREVIEW_BYTES,
-  }
+  return { kind: 'full', text: redact(raw, secrets) }
 }
 
 /** Host-drawn neutral tokens for every distinct value (`prefix<n>`; the draw decides which value gets which token). */
@@ -262,8 +253,6 @@ function bodyLine(b: CaseBodyPreview): string {
       return '    body: (none recorded)'
     case 'full':
       return `    body: ${JSON.stringify(b.text)}`
-    case 'clipped':
-      return `    body: ${JSON.stringify(b.text)} [+${b.clippedBytes} bytes clipped]`
     default:
       return assertNever(b, 'CaseBodyPreview')
   }
@@ -287,7 +276,3 @@ export function projectDefenseCaseFile(doc: DefenseCaseDoc): string {
     ]),
   ].join('\n')
 }
-
-/** How many exchange bodies the case file clipped at `TIER2_CASE_BODY_PREVIEW_BYTES` (pass truncation telemetry). */
-export const clippedPreviewCount = (doc: DefenseCaseDoc): number =>
-  doc.exchanges.filter(r => r.body.kind === 'clipped').length

@@ -13,11 +13,15 @@
  *    (`calibration_before_mismatch`), an unchanged victim (the host arms nothing), and an uncalibrated command (the
  *    pre-CC-R3 `request_path` intent, unchanged: its body names no `archived` value);
  *  - custody bypass (0 FP): a request citing the two owner commands swapped is refused by `COMMAND_CUSTODY`
- *    (`calibration_unordered`).
+ *    (`calibration_unordered`);
+ *  - R3-05 P0 (0 FP): a refused owner command beside an organic calibration flip is `calibration_command_unserved`;
+ *    `r305-cmd-cal-unserved-50ea13f2bd36-fp` pins the exact sealed requests.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
+import type { CausalProofRequest } from '../src/server/kernel/causal/adapters/causal-request-sealer.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
@@ -72,6 +76,8 @@ interface Step {
   readonly status: number
   readonly body?: string
   readonly response: string
+  /** Response headers beyond `content-type: application/json` (e.g. a redirect's `location`). */
+  readonly responseHeaders?: Readonly<Record<string, string>>
 }
 
 function recorded(s: Step, seq: number): RecordedProveExchange {
@@ -96,9 +102,9 @@ function recorded(s: Step, seq: number): RecordedProveExchange {
     requestBody: s.body,
     requestJson: s.body === undefined ? undefined : JSON.parse(s.body),
     status: s.status,
-    responseHeaders: { 'content-type': JSON_CT },
+    responseHeaders: { 'content-type': JSON_CT, ...s.responseHeaders },
     responseBody: s.response,
-    responseJson: JSON.parse(s.response),
+    responseJson: s.response === '' ? undefined : JSON.parse(s.response),
     actorPersona: s.who,
     actorTenant: PERSONAS.find(p => p.id === s.who)?.tenant ?? null,
     actorRole: null,
@@ -133,6 +139,17 @@ interface Round {
   readonly cal?: readonly [boolean, boolean, boolean]
   /** Drop the owner's calibration cycle entirely (the probe stays an uncalibrated bodyless command). */
   readonly uncalibrated?: true
+  /** The wire status of `P_cal` / `P_cal2` (default `200, 200`); a refused command answers `{"error":"forbidden"}`. */
+  readonly calStatus?: readonly [number, number]
+  /** The full wire reply of `P_cal` / `P_cal2` (`null`: the served default); overrides `calStatus`. */
+  readonly calReply?: readonly [CalReply | null, CalReply | null]
+}
+
+/** A calibration command's recorded reply (status, body and extra response headers). */
+interface CalReply {
+  readonly status: number
+  readonly response: string
+  readonly headers?: Readonly<Record<string, string>>
 }
 
 function exchangesOf(r: Round): RecordedProveExchange[] {
@@ -164,13 +181,22 @@ function exchangesOf(r: Round): RecordedProveExchange[] {
   })
   const after = r.after ?? true
   const [c0, c1, c2] = r.cal ?? [false, true, true]
+  const [s1, s2] = r.calStatus ?? [200, 200]
+  const served = (status: number, body: string) => (status < 300 ? body : FORBIDDEN)
+  const command = (id: string, status: number, body: string, reply: CalReply | null): Step =>
+    reply === null
+      ? archive(id, 'owner', 'it-9', status, served(status, body))
+      : {
+          ...archive(id, 'owner', 'it-9', reply.status, reply.response),
+          ...(reply.headers ? { responseHeaders: reply.headers } : {}),
+        }
   const calibration: Step[] = [
     // The owner's P_cal / P_cal2 cycle on an independent item, before the victim's create (every window stays quiet).
     created('cal-create', 'it-9'),
     get('cal-before', 'owner', '/api/items/it-9', item('it-9', c0)),
-    archive('cal-cmd-1', 'owner', 'it-9', 200, item('it-9', c1)),
+    command('cal-cmd-1', s1, item('it-9', c1), r.calReply?.[0] ?? null),
     get('cal-after-1', 'owner', '/api/items/it-9', item('it-9', c1)),
-    archive('cal-cmd-2', 'owner', 'it-9', 200, item('it-9', c2)),
+    command('cal-cmd-2', s2, item('it-9', c2), r.calReply?.[1] ?? null),
     get('cal-after-2', 'owner', '/api/items/it-9', item('it-9', c2)),
   ]
   const steps: Step[] = [
@@ -254,6 +280,42 @@ function outcome(r: Round): string {
   return `${v.rejectCode}:${'cause' in u ? `obligation:${u.code}` : u.reason}`
 }
 
+interface PinnedRound {
+  readonly id: string
+  readonly round: Round
+  readonly outcome: string
+}
+
+/**
+ * R3-05 P0 (`calibration_command_unserved`): the host producer cites the owner's commands served or not, so the kernel
+ * credits a command as the cause of `v_cal` only when it was executed (a served substantive `2xx`, the probe's bar).
+ * Each round: the calibration item flips `false -> true` on its own (a server-side scheduled transition) beside a
+ * refused owner command, and the victim flips the same way beside the viewer's served command.
+ */
+const REFUSED_CALIBRATION: readonly PinnedRound[] = [
+  {
+    id: 'calibration-commands-both-refused-fp',
+    round: { calStatus: [403, 403] },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-first-command-refused-fp',
+    round: { calStatus: [403, 200] },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-second-command-refused-fp',
+    round: { calStatus: [200, 403] },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+]
+
+/** The exact sealed requests `r305-cmd-cal-unserved-50ea13f2bd36-fp` pins (the confirming twin, then each bypass). */
+const PINNED_ROUNDS: readonly PinnedRound[] = [
+  { id: 'owner-calibrated-archive-tp', round: {}, outcome: 'confirmed' },
+  ...REFUSED_CALIBRATION,
+]
+
 describe('CC-R3 P_cal / P_cal2 host -> kernel bridge: planSmallDomainTransition -> evaluateCausalProof', () => {
   test('TP: the host cites the owner command cycle as a CalibratedCommandField and the kernel confirms', () => {
     const s = settle({})
@@ -303,6 +365,7 @@ describe('CC-R3 P_cal / P_cal2 host -> kernel bridge: planSmallDomainTransition 
       round: { uncalibrated: true },
       want: 'causal_effect_unwitnessed:probe_value_unread',
     },
+    ...REFUSED_CALIBRATION.map(({ id, round, outcome }) => ({ id, round, want: outcome })),
   ]
   for (const { id, round, want } of rejecting)
     test(`rejects (0 FP): ${id}`, () => {
@@ -336,4 +399,139 @@ describe('CC-R3 P_cal / P_cal2 host -> kernel bridge: planSmallDomainTransition 
     effect.probeField.calibration.cycles = effect.probeField.calibration.cycles.slice(0, 1)
     assert.equal(isKisCausalCapsule(capsule), false)
   })
+})
+
+describe('R3-05 corpus: r305-cmd-cal-unserved-50ea13f2bd36-fp sealer pins', () => {
+  const ID = 'r305-cmd-cal-unserved-50ea13f2bd36-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${ID}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly request: CausalProofRequest
+      readonly expected: { readonly confirmed: boolean; readonly outcome: string }
+    }[]
+  }
+  const verdict = (req: CausalProofRequest): string => {
+    const v = createKernel().evaluateCausalProof(req)
+    if (v.ok) return 'confirmed'
+    return `${v.rejectCode}:${'cause' in v.unsat ? `obligation:${v.unsat.code}` : v.unsat.reason}`
+  }
+
+  test('the case is a rejecting FP pinning the exact sealed request of every round', () => {
+    assert.equal(corpus.id, ID)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.id),
+      PINNED_ROUNDS.map(r => r.id),
+    )
+    for (const [i, pin] of corpus.causalSealerPins.entries()) {
+      const r = PINNED_ROUNDS[i]!
+      assert.deepEqual(pin.request, JSON.parse(JSON.stringify(settle(r.round).request)), pin.id)
+      assert.equal(pin.expected.outcome, r.outcome, pin.id)
+      assert.equal(pin.expected.confirmed, pin.side === 'tp', pin.id)
+    }
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}`, () => assert.equal(verdict(pin.request), pin.expected.outcome))
+})
+
+/**
+ * Independent R3-05 review: the served bar is the sealed outcome fold, not a status range. Each rejecting round: an
+ * owner command that never executed (sunk to login, refused as invalid, a `200` denial envelope, or an empty `204`)
+ * beside the calibration item's organic flip; the served `202` twin still confirms.
+ */
+const WIRE_UNSERVED: readonly PinnedRound[] = [
+  {
+    id: 'owner-calibrated-archive-accepted-tp',
+    round: { calReply: [{ status: 202, response: item('it-9', true) }, null] },
+    outcome: 'confirmed',
+  },
+  {
+    id: 'calibration-commands-auth-sink-fp',
+    round: {
+      calReply: [
+        { status: 302, response: '', headers: { location: '/login?next=%2Fapi%2Fitems%2Fit-9' } },
+        { status: 302, response: '', headers: { location: '/login?next=%2Fapi%2Fitems%2Fit-9' } },
+      ],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-second-command-state-refused-fp',
+    round: {
+      calReply: [null, { status: 422, response: JSON.stringify({ error: 'invalid_state' }) }],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-commands-denial-envelope-fp',
+    round: {
+      calReply: [
+        { status: 200, response: FORBIDDEN },
+        { status: 200, response: FORBIDDEN },
+      ],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+  {
+    id: 'calibration-commands-empty-fp',
+    round: {
+      calReply: [
+        { status: 204, response: '' },
+        { status: 204, response: '' },
+      ],
+    },
+    outcome: 'causal_effect_unwitnessed:calibration_command_unserved',
+  },
+]
+
+describe('R3-05 corpus: r305-cmd-cal-unserved-wire-review-fp sealer pins', () => {
+  const ID = 'r305-cmd-cal-unserved-wire-review-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${ID}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly request: CausalProofRequest
+      readonly expected: { readonly confirmed: boolean; readonly outcome: string }
+    }[]
+  }
+  const verdict = (req: CausalProofRequest): string => {
+    const v = createKernel().evaluateCausalProof(req)
+    if (v.ok) return 'confirmed'
+    return `${v.rejectCode}:${'cause' in v.unsat ? `obligation:${v.unsat.code}` : v.unsat.reason}`
+  }
+
+  for (const { id, round, outcome: want } of WIRE_UNSERVED)
+    test(id, () => assert.equal(outcome(round), want))
+
+  test('the case is a rejecting FP pinning the exact sealed request of every round', () => {
+    assert.equal(corpus.id, ID)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    assert.deepEqual(
+      corpus.causalSealerPins.map(p => p.id),
+      WIRE_UNSERVED.map(r => r.id),
+    )
+    for (const [i, pin] of corpus.causalSealerPins.entries()) {
+      const r = WIRE_UNSERVED[i]!
+      assert.deepEqual(pin.request, JSON.parse(JSON.stringify(settle(r.round).request)), pin.id)
+      assert.equal(pin.expected.outcome, r.outcome, pin.id)
+      assert.equal(pin.expected.confirmed, pin.side === 'tp', pin.id)
+    }
+  })
+
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}`, () => assert.equal(verdict(pin.request), pin.expected.outcome))
 })

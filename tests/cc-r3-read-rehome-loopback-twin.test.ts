@@ -4,8 +4,8 @@
  * `createKernel()` via `proveHostTestPorts`). alice (tenant_a) probes bob's (tenant_b) objects; carol (tenant_c) is the
  * third tenant whose own prior write is her `session_capability` custody.
  *  - read: two PRE-SEEDED tenant_b staff records (no in-run create, no marker); bob reads each, alice's canonical read is
- *    a 403 and her `/card` read serves the record's pay: the host-derived `projection_differential` confirms on the
- *    kernel's `wire_attested_private` ownership; the clean twin (alice's card read refused) never confirms (0 FP).
+ *    a 403 and her `/card` read serves the record's pay: the host-derived `projection_differential` never confirms
+ *    (R3-05: owner-route denials attest no tenant ownership); the clean twin (card read refused) never confirms (0 FP).
  *  - removal: bob files two cards on his list; alice (whose read of the list is a 403) unlists one (`DELETE` of the card
  *    under the listing's collection path; the card itself stays):
  *    the W1c `collection_removal` move (`prove-causal-rehome-producer.ts`) settles on `judgeRehomeMove`; the clean twin
@@ -305,9 +305,9 @@ async function prove(
 }
 
 describe('Canary-less R3: pre-seeded read + rehome loopback twin', () => {
-  it('read, vulnerable: a pre-seeded wire_attested_private projection confirms', async t => {
+  it('read, R3-05: a pre-seeded projection with owner-route denials never confirms (no tenant ownership)', async t => {
     const out = await prove(t, 'vulnerable', 'read')
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 
   it('read, clean twin: a refused card read never confirms (0 FP)', async t => {

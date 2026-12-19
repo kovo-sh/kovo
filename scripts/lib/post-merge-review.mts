@@ -30,7 +30,8 @@
  * failure, e.g. the updater re-pointing `claude` mid-review) re-runs the same tier once in-process
  * (POST_MERGE_REVIEW_RETRY); only a second failure is ledgered. SIGTERM/SIGINT/SIGHUP abort the review driver's process group (its reviewer
  * groups + worktree are torn down) before the child exits 143; that error is `transport_failed` (a scope / consumer stop
- * is infra, so auto-replay re-runs the range).
+ * is infra, so auto-replay re-runs the range). A reviewer quota outage (opus-diff-review `outage`: every route answered
+ * HTTP 429 / 503) is `transport_failed` with a `reviewer_outage:` reason: auto-replayed, never re-run in-process.
  *
  * P0-AUTO-OWN (scripts/lib/post-merge-p0-dispatch.mts): each new open P0 gets one claimed fix-forward worker
  * (`fix-p0-<id>`, kovo-dispatch); every landing first closes findings named by `Fixes-post-merge: <id>` trailers.
@@ -43,6 +44,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-cyber-env.mts'
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
+import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
+import { REVIEWER_OUTAGE_REASON } from './opus-diff-review-remote.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
@@ -116,6 +119,8 @@ export interface ReviewOutcome {
   authMissing?: boolean
   /** The reviewer (or its driver) never ran: spawn failure / silent transport exit. runPostMergeReview re-runs once. */
   transportError?: boolean
+  /** opus-diff-review.mjs: every reviewer route answered a typed quota outage (HTTP 429 / 503): replayable, no re-run. */
+  outage?: boolean
 }
 export type ReviewFn = (r: {
   /** Escalation tier running the reviewer: REVIEW_BASE_TIER, else the Tier-1.5 cyber hop (`opus-cyber`). */
@@ -136,13 +141,22 @@ const DROPPED = 'POST_MERGE_REVIEW_DROPPED'
 /**
  * Typed `review_error` fields from the reviewer's own outcome: `authMissing` (opus-diff-review.mjs found no
  * authenticated reviewer) or the CLI login prompt in the reason is `auth_missing` (`auth-missing: <first line>`);
- * a `transportError` outcome (the reviewer / driver never ran, e.g. a missing CLI) is `transport_failed`.
+ * an `outage` outcome or a typed quota outage in the reason (`parseOpusQuotaOutage`: HTTP 429 / 503 API error) is
+ * reviewer infra, `transport_failed` with a `reviewer_outage:` reason (auto-replayed, never review_failed); a
+ * `transportError` outcome (the reviewer / driver never ran, e.g. a missing CLI) is `transport_failed`.
  */
 export function classifyReviewError(
   reason: string,
-  rv: Pick<ReviewOutcome, 'authMissing' | 'transportError'>,
+  rv: Pick<ReviewOutcome, 'authMissing' | 'transportError' | 'outage'>,
 ): Pick<ReviewErrorRecord, 'reason' | 'errorClass' | 'gateFailures'> {
   if (rv.authMissing !== true && !isClaudeLoginPrompt(reason)) {
+    const quota = parseOpusQuotaOutage(reason)
+    if (rv.outage === true || quota !== null) {
+      const typed = reason.includes(REVIEWER_OUTAGE_REASON)
+        ? reason
+        : `${REVIEWER_OUTAGE_REASON}: ${quota ?? 'outage'}: ${reason}`
+      return { reason: typed, errorClass: 'transport_failed', gateFailures: [] }
+    }
     const errorClass = rv.transportError === true ? 'transport_failed' : 'review_failed'
     return { reason, errorClass, gateFailures: [] }
   }
@@ -360,7 +374,9 @@ export async function runPostMergeReview(
     do {
       tried.push(next)
       rv = await runTier(next)
-      if (rv?.transportError === true && transportRetry === null && !deps.signal?.aborted) {
+      // A quota outage is never re-run in-process: the replay waits for quota (auto-replay / --replay-errors).
+      const rerun = rv?.transportError === true && rv.outage !== true
+      if (rerun && transportRetry === null && !deps.signal?.aborted) {
         transportRetry = rv.reason || 'transport error'
         say(`POST_MERGE_REVIEW_RETRY id=${reviewId} tier=${next} reason=${transportRetry}`)
         rv = await runTier(next)
@@ -620,7 +636,13 @@ export function startPostMergeReview(
   const startedAt = nowIso()
   const attempt: AttemptRef = { reviewId, startedAt }
   appendLedger(ledger, [
-    { kind: 'review_started', ...ctx, ts: startedAt, backstopSec: REVIEW_BACKSTOP_SEC },
+    {
+      kind: 'review_started',
+      ...ctx,
+      ts: startedAt,
+      backstopSec: REVIEW_BACKSTOP_SEC,
+      reviewer: null,
+    },
   ])
   // A spawn failure settles only this attempt (an async `error` may come after a newer attempt started).
   const recordError = (reason: string, errorClass: ReviewErrorRecord['errorClass']) =>

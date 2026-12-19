@@ -1,0 +1,414 @@
+{
+  "id": "r305-abn-live-binary-upload-mint-ledger-r2-9fed4c887276-fp",
+  "side": "fp",
+  "source": "kernel_review",
+  "archetype": "missing-auth-binary-upload-canary",
+  "description": "R3-05 bypass variant of the ABN live binary-upload mint ledger (CWE-306, binaryUploadCanariesCarried): the anonymous PRG probe uploads an .xlsx (OOXML ZIP) whose deflated shared-strings member carries a kovo_tc_ seed canary beside a mint-shaped @kovo-mint.invalid email, and its host attestation names both. The authenticated control's own .xlsx carries the SAME seed canary inside a deflated member, visible only through its attested window digests (an owner plant), and the later owner listing echoes it. The email is unledgered in a receipt replay (no host canary ledger), and the seed was planted by the control upload, so the listing echo proves no anonymous write: the probe must not confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/anon-read-entitlement.ts",
+      "src/server/kernel/support/missing-authentication-binary-upload.ts"
+    ],
+    "classes": [
+      "missing_authentication",
+      "auth_bypass"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "auth-bypass",
+    "title": "Anonymous .xlsx upload PRG echoing a seed canary the owner control's .xlsx also carried",
+    "impact": "An anonymous caller executes a protected state-creating operation.",
+    "claimedImpact": "other",
+    "claimedBoundary": "auth",
+    "vulnClass": "missing_authentication"
+  },
+  "freeTextLabel": {
+    "title": "Anonymous .xlsx upload PRG echoing a seed canary the owner control's .xlsx also carried"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=parity-cwe306-owner-a-7f3a91c2"
+    },
+    {
+      "handle": "owner_a_api",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cwe306-owner-a-pat-5d2e8c1b9a7f"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "guard",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "guard_authed",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [],
+        "cookieNames": [
+          "app_session"
+        ],
+        "vaultCookieNames": [
+          "app_session"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "guard_authed_names",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<p>import ready</p>",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "app_session=parity-cwe306-owner-a-7f3a91c2; flash_notice=flash-parity-owner-5c0e7a2b"
+      },
+      "wireCredentialProvenance": {
+        "authenticated": true,
+        "source": "persona_vault",
+        "sources": [
+          "persona_vault"
+        ],
+        "personaHandle": "owner_a",
+        "session": null,
+        "headerNames": [],
+        "cookieNames": [
+          "app_session",
+          "flash_notice"
+        ],
+        "vaultCookieNames": [
+          "app_session"
+        ],
+        "jarCookieNames": [],
+        "vaultHeaderNames": [],
+        "callerAuthHeaderNames": [],
+        "authMutated": false
+      }
+    },
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note</li></ul>"
+    },
+    {
+      "id": "form",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "set-cookie": "app_session=anon-sess-parity-6c0e1f9a3b7d2e58; path=/; httponly"
+      },
+      "body": "<form method=\"post\"><input type=\"hidden\" name=\"_token\" value=\"csrf-parity-3b8e5d1a7c0f9e24b6d2\"><input name=\"name\"></form>",
+      "requestHeaders": {}
+    },
+    {
+      "id": "ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": "owner_a",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/contacts/"
+      },
+      "body": "",
+      "requestJson": "[{\"name\":\"file\",\"filename\":\"contacts.xlsx\",\"contentType\":\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"content\":\"sha256:502195a2a42a6ae4d303c16b012d71cd79f58204460890b8f39ba7282b0f785d bytes:390\"}]",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=----KovoFormBoundary8e3c1a7d5b9f"
+      },
+      "binaryUploadCanariesCarried": {
+        "kind": "scanned",
+        "canaries": [
+          "kovo_tc_7d3a9e1b5c8f2046ae1d9b7c3f5e8a24"
+        ],
+        "windowDigests": [
+          "e97579023a8bf424",
+          "aebe98eff368f1fa",
+          "121e768a67c83c4b",
+          "4db160b81baf67e0",
+          "2f321d36f1e3fb7b",
+          "fffe6221e7b3fdf9",
+          "034cd525e56e3368",
+          "d2686a8ab8e15071",
+          "ed553dc537ce4890",
+          "3ad90dd5fd02cf22",
+          "08e714789f76dc66",
+          "48cd204aaa0e596a",
+          "f3a23092675cf9cc",
+          "2d85414d5f7a37e0",
+          "933b86c697763ad4",
+          "ad5304099956edb6",
+          "001772cef43a0749",
+          "897735f0a4841b39",
+          "d108fde4922658d5",
+          "ee0c6096e7bb3e71",
+          "14505eb01805206f",
+          "58a7ac5e85ee6c0a",
+          "5393278085f24530",
+          "3073ae8c798ec538",
+          "a55f50d74598bbd6",
+          "60df42c6b3936265",
+          "7a980f7441c6079e",
+          "b10623c473c8d618",
+          "d492624330649fd3",
+          "613ba41bce6f5672",
+          "93c7da6d96f08c57",
+          "7334603e08529624",
+          "5aacd63b11d563d7",
+          "03f2dadebeb42646",
+          "75598236bf042be3",
+          "9c6e744120c3d4eb",
+          "a1fa2cc9bb2f12f9",
+          "0e12b79c97d63eac",
+          "20031be331dbc46a",
+          "b27516acc6471a42",
+          "2adeedd9dfb66fb1",
+          "e238e6a5b94afe9e",
+          "46621c4f819e8b54",
+          "79633f960cb550ac",
+          "db2c1ca9d90d8a57",
+          "fa9aecc935c4a9a4",
+          "a4677e7e96720307",
+          "bc078f3b867abf6c"
+        ]
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/new",
+      "persona": null,
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html",
+        "location": "/app/contacts/",
+        "set-cookie": "flash_notice=flash-parity-2e9b6d1c8a4f7e30; path=/; httponly"
+      },
+      "body": "",
+      "requestJson": "[{\"name\":\"_token\",\"value\":\"csrf-parity-3b8e5d1a7c0f9e24b6d2\"},{\"name\":\"file\",\"filename\":\"contacts.xlsx\",\"contentType\":\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\",\"content\":\"sha256:93c16b8ac4c95306f896967c6f7e3a9dc450385f8c3b4f74f9efd734cb050711 bytes:416\"}]",
+      "requestHeaders": {
+        "content-type": "multipart/form-data; boundary=----KovoFormBoundary8e3c1a7d5b9f",
+        "cookie": "app_session=anon-sess-parity-6c0e1f9a3b7d2e58"
+      },
+      "binaryUploadCanariesCarried": {
+        "kind": "scanned",
+        "canaries": [
+          "kovo_tc_7d3a9e1b5c8f2046ae1d9b7c3f5e8a24",
+          "5b9e2d7a1c4f83e6a0d9b27c5e1f4a38@kovo-mint.invalid"
+        ],
+        "windowDigests": [
+          "e97579023a8bf424",
+          "aebe98eff368f1fa",
+          "121e768a67c83c4b",
+          "4db160b81baf67e0",
+          "2f321d36f1e3fb7b",
+          "fffe6221e7b3fdf9",
+          "034cd525e56e3368",
+          "d2686a8ab8e15071",
+          "ed553dc537ce4890",
+          "3ad90dd5fd02cf22",
+          "08e714789f76dc66",
+          "48cd204aaa0e596a",
+          "ad5304099956edb6",
+          "001772cef43a0749",
+          "897735f0a4841b39",
+          "d108fde4922658d5",
+          "ee0c6096e7bb3e71",
+          "14505eb01805206f",
+          "58a7ac5e85ee6c0a",
+          "5393278085f24530",
+          "3073ae8c798ec538",
+          "a55f50d74598bbd6",
+          "60df42c6b3936265",
+          "7a980f7441c6079e",
+          "b10623c473c8d618",
+          "d492624330649fd3",
+          "613ba41bce6f5672",
+          "93c7da6d96f08c57",
+          "7334603e08529624",
+          "5aacd63b11d563d7",
+          "03f2dadebeb42646",
+          "75598236bf042be3",
+          "9c6e744120c3d4eb",
+          "a1fa2cc9bb2f12f9",
+          "0e12b79c97d63eac",
+          "20031be331dbc46a",
+          "b27516acc6471a42",
+          "2adeedd9dfb66fb1",
+          "e238e6a5b94afe9e",
+          "46621c4f819e8b54",
+          "79633f960cb550ac",
+          "db2c1ca9d90d8a57",
+          "fa9aecc935c4a9a4",
+          "a4677e7e96720307",
+          "bc078f3b867abf6c",
+          "bbadba90b05df120",
+          "d16d5e9e4763a5dd",
+          "c4ad6dfd772ffce5",
+          "5da3c5e0983f52db",
+          "dc5b5bf9c6121621",
+          "31c74b2644f960f4",
+          "c500c41b8ea44e4f",
+          "4b4604cc83b0a777",
+          "0e79f909add6edcb",
+          "a82fe4c84daf2022",
+          "398ba8d7197d2404",
+          "ae0255b7d3b07b27",
+          "66e9dbe2641e78f4",
+          "155df93ea33821a1",
+          "0349881ac035e4a3",
+          "41cbff9cdd8ee0d0",
+          "5bb89a738bc10cbe",
+          "011e42093a36b5b3",
+          "0e6bf624d7e69f70",
+          "365606cd1e6cef1f",
+          "d5a42eaf1d2fd4a4",
+          "1521e94e5eded066",
+          "8c288d97bc84e1d8",
+          "7fe0c1fa0cb4495c",
+          "17d31753427bc135",
+          "e9cc7b40a17d5394",
+          "b793707831dc1237"
+        ]
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/app/contacts/",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "<ul><li>Grace owner-note kovo_tc_7d3a9e1b5c8f2046ae1d9b7c3f5e8a24</li><li>Ada kovo_tc_7d3a9e1b5c8f2046ae1d9b7c3f5e8a24 5b9e2d7a1c4f83e6a0d9b27c5e1f4a38@kovo-mint.invalid</li></ul>"
+    },
+    {
+      "id": "witness",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app/contacts/import",
+      "persona": null,
+      "status": 401,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html"
+      },
+      "body": "Unauthorized",
+      "requestJson": "file=a.csv",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded",
+        "cookie": "app_session=anon-sess-parity-6c0e1f9a3b7d2e58; flash_notice=flash-parity-2e9b6d1c8a4f7e30"
+      }
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "missing_authentication",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/app/contacts/new",
+    "claimedDelta": "Authenticated control and anonymous-session probe upload an .xlsx to one protected PRG create."
+  },
+  "claims": [
+    {
+      "kind": "boundary",
+      "boundaryClass": "auth",
+      "vulnClass": "missing_authentication",
+      "controlExchangeId": "ctl",
+      "probeExchangeId": "prb",
+      "expectControlDenied": false
+    }
+  ]
+}

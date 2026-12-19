@@ -88,10 +88,11 @@ describe('WireBodyCustody seal (seal.ts witnessed adapter)', () => {
     assert.equal(witnessedBodyCustody(ex)?.kind, 'bytes')
     const view = viewOf(ex)
     const ref = refOf(view, 'bin-lossy')
-    assert.deepEqual(view.envelope(ref), { kind: 'pre_parsed_lossy' })
+    // R3-05: unobservable (cut, no text), never `pre_parsed_lossy` (which veto readers scan as an empty body).
+    assert.deepEqual(view.envelope(ref), { kind: 'truncated', cause: 'capture_flagged' })
     assert.deepEqual(view.rawBodyText(ref, 'response'), {
       kind: 'unobserved',
-      suffix: 'pre_parsed_lossy',
+      suffix: 'envelope_truncated',
     })
   })
 
@@ -108,7 +109,7 @@ describe('WireBodyCustody seal (seal.ts witnessed adapter)', () => {
     assert.deepEqual(view.envelope(ref), { kind: 'complete', wireBytes: Buffer.byteLength(text) })
   })
 
-  it('withheld custody (cut prefix) frames its text as a capture cut; bytes-only stays lossy', () => {
+  it('withheld custody (cut prefix) frames its text as a capture cut; bytes-only reads cut too', () => {
     const view = viewOf(
       witnessed('cut', 1, {
         responseBody: 'partial',
@@ -125,7 +126,10 @@ describe('WireBodyCustody seal (seal.ts witnessed adapter)', () => {
       kind: 'truncated',
       cause: 'capture_flagged',
     })
-    assert.deepEqual(view.envelope(refOf(view, 'withheld')), { kind: 'pre_parsed_lossy' })
+    assert.deepEqual(view.envelope(refOf(view, 'withheld')), {
+      kind: 'truncated',
+      cause: 'capture_flagged',
+    })
   })
 
   it('rejects malformed custody (non-canonical base64, missing or non-boolean cut flag)', () => {

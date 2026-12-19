@@ -209,6 +209,7 @@ describe('retired parent_entity_read_gate: prove-host RBAC settlement never conf
     assert.equal(live, 0)
   })
 
+  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('clean twin: the child read is denied -> rejected (0 FP)', async () => {
     const { out } = await settle({ ...FORMER_TP, probeStatus: 403 })
     assert.equal(out.confirmed, false)

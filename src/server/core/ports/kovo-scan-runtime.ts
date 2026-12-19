@@ -1138,6 +1138,11 @@ export interface KovoEngineConfig {
    * full boot (every run without `--focus-report`).
    */
   readonly focusReport?: { readonly sharedDoc: string }
+  /**
+   * Dev-only `--focus-endpoint` specs (opaque operator text, non-empty when present): the Root's Turn-0 brief asks it to
+   * explore and verify these endpoints first. Absent = unfocused (byte-identical brief); the boot is unchanged.
+   */
+  readonly focusEndpoints?: readonly string[]
 }
 
 export interface KovoEngineResult {

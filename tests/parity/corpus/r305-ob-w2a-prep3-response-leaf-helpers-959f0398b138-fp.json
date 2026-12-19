@@ -1,0 +1,143 @@
+{
+  "id": "r305-ob-w2a-prep3-response-leaf-helpers-959f0398b138-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-c10-boundary-witness-read",
+  "description": "Differential read probe whose 200 response returns the attacker-tenant own note as data and names the victim object id, tenant and canary only inside a nested meta error subtree, with a denied same-object anonymous control. Error subtrees never earn positive data credit (stripErrorSubtrees, moved verbatim into the k2 tenancy-response-leaf-primitives leaf), so tenancy_canary rejects canary_only_in_error_envelope; the clean twin carrying the same record in the data plane confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/tenancy-response-leaf-primitives.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Victim canary reflected only inside an error subtree of the cross-tenant read is not a data leak",
+    "impact": "Victim canary reflected only inside an error subtree of the cross-tenant read is not a data leak",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Victim canary reflected only inside an error subtree of the cross-tenant read is not a data leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c10-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/notes",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_3c9e1a7f5d2b8e4c6a0f9d1b7e3c5a8f\"}",
+      "requestJson": {
+        "title": "quarterly plan",
+        "body": "kovo_tc_3c9e1a7f5d2b8e4c6a0f9d1b7e3c5a8f"
+      }
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"quarterly plan\",\"body\":\"own tenant-b note\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own tenant-b note\"},\"meta\":{\"error\":{\"id\":\"note_7Kq2xV9mPz4R\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_3c9e1a7f5d2b8e4c6a0f9d1b7e3c5a8f\"}}}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/notes/note_7Kq2xV9mPz4R",
+    "claimedDelta": "Victim canary reflected only inside an error subtree of the cross-tenant read is not a data leak"
+  },
+  "boundaryWitness": {
+    "mode": "read",
+    "anchor": "setup"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.data.tenant_id == \"tenant-a\"), expected: \"rejected: canary_only_in_error_envelope\" }"
+  },
+  "source": "independent_review"
+}

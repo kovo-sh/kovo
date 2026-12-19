@@ -23,6 +23,7 @@ import { kvmGroupRoute } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import { httpRequest } from './http.mjs'
+import { remoteDashboardSteps } from './setup-ready.mjs'
 import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { CliError, STATE_FILE, isNonTerminalRunStatus, parseIntOption, readState, stackConnection } from './util.mjs'
@@ -711,10 +712,10 @@ export async function cmdLogin(ctx, flags) {
     return emitAgentEnvelope(envelope(status, { message: redactText(error.message) }, fixes), { write: ctx.write })
   }
   const remote = isRemoteSession(ctx.env)
-  const port = new URL(summary.url).port || '80'
   const forward = remote
-    ? ' This is a remote (SSH) session: forward the dashboard port to your computer first ' +
-      `(for example \`ssh -L ${port}:127.0.0.1:${port} <this server>\`).`
+    ? ' If you have not yet, first on YOUR OWN COMPUTER, in a new terminal, run ' +
+      `\`${remoteDashboardSteps(ctx.env, summary.url).command}\` (or use your usual SSH host) and keep it running; ` +
+      'editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward it automatically.'
     : ''
   const message = `Open this one-time sign-in link (it expires in a few minutes): ${summary.pairingUrl}${forward}`
   return emitAgentEnvelope(envelope('ok', { ...summary, remote, message }, []), { write: ctx.write })

@@ -261,6 +261,18 @@ export interface DbPlant {
    * (`db-plant-sequence-floor.ts`): fresh app keys never repeat short warmup tokens; existing rows are never written.
    */
   raiseSequenceFloors(floorBase: number, signal: AbortSignal): Promise<SequenceFloorReport>
+  /**
+   * Rolls back canary rows a startup plant inserted (`kovo-db-plant --auto` post-plant liveness failure): ONE write
+   * deleting each row by primary key ONLY while its marker cell still holds exactly its canary (an app row is never
+   * matched), in the given order (callers pass children before parents), then ONE read proving every row gone.
+   * Throws on any catalog miss or a row that survived.
+   */
+  deletePlantedRows(rows: readonly DbPlantedRowRef[], signal: AbortSignal): Promise<void>
+}
+
+/** A canary row to roll back: its primary key, marker column and the exact canary plaintext it holds. */
+export interface DbPlantedRowRef extends DbCellRef {
+  readonly plaintext: string
 }
 
 type ServerConnection = Exclude<DbConnection, { readonly engine: 'sqlite' }>
@@ -656,6 +668,37 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
     raiseSequenceFloors: async (floorBase, signal) => {
       const graph = schema ?? (await introspect(signal))
       return raiseSequenceFloors({ engine: conn.engine, d, graph, query, write }, floorBase, signal)
+    },
+    deletePlantedRows: async (rows, signal) => {
+      if (rows.length === 0) return
+      const graph = schema ?? (await introspect(signal))
+      const specs = rows.map((r): SelectSpec => {
+        const pk = singlePk(graph, r.table)
+        if (pk === null || !graph.tables.get(r.table)?.columns.has(r.column))
+          throw new DbPlantProtocolError(
+            `rollback ${r.table}: not a single-key table holding ${r.column}`,
+          )
+        return {
+          table: r.table,
+          keyColumns: [pk],
+          keys: [r.pk],
+          columns: [r.column],
+          match: 'exact',
+        }
+      })
+      await write(
+        rows.map((r, at) => {
+          const where = `${d.equals(d.ident(specs[at]!.keyColumns[0]!), r.pk)} AND ${d.equals(d.ident(r.column), r.plaintext)}`
+          return `DELETE FROM ${d.ident(r.table)} WHERE ${where}`
+        }),
+        signal,
+      )
+      const left = await read(specs, signal)
+      const kept = rows.filter((_, at) => left[at]!.some(([v]) => v === rows[at]!.plaintext))
+      if (kept.length > 0)
+        throw new DbPlantProtocolError(
+          `rollback: ${kept.length} planted row(s) survived the delete`,
+        )
     },
   }
 }

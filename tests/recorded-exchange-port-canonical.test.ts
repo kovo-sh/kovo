@@ -31,4 +31,9 @@ test('core effect-field table is key-total vs the kernel union', () => {
 test('core duplicate-key scanner detects repeated object keys', () => {
   assert.equal(hasDuplicateJsonKey('{"a":1,"a":2}'), true)
   assert.equal(hasDuplicateJsonKey('{"a":1,"b":2}'), false)
+  assert.equal(hasDuplicateJsonKey('{"sub":1,"s\\u0075b":2}'), true)
+  assert.equal(hasDuplicateJsonKey('{"\\u0073ub":1,"sub":2}'), true)
+  assert.equal(hasDuplicateJsonKey('{"a\\"b":1,"a\\u0022b":2}'), true)
+  assert.equal(hasDuplicateJsonKey('{"a\\qb":1}'), true)
+  assert.equal(hasDuplicateJsonKey('{"sub":1,"s\\u0076b":2}'), false)
 })

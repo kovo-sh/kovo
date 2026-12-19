@@ -36,7 +36,12 @@ import {
   sameConcreteTarget,
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
-import { buildOracleFactGraph, isEffectiveGrant, isShareOrGrantFact } from './tenancy-visibility.ts'
+import {
+  buildOracleFactGraph,
+  isEffectiveGrant,
+  isShareOrGrantFact,
+  servedCustodyMayHold,
+} from './tenancy-visibility.ts'
 import {
   canonicalBodyText,
   oracleFactId,
@@ -402,14 +407,20 @@ export function hasPublicVeto(
   pf: FactExchange,
   victimCanary: string,
   victimId: string,
+  stateRefused: AnonRefused,
 ): string | null {
-  const seen = new Set<string>()
+  const seen = new Set<string>(),
+    inert = new Set<string>()
   for (const anon of allAnon) {
     const ak = oracleFactId(anon)
     if (seen.has(ak)) continue
     seen.add(ak)
     const af = graph.exchangesById.get(ak)
     if (!af) continue
+    if (mode !== 'read' && stateRefused(anon, af)) {
+      inert.add(af.exchangeId)
+      continue
+    }
     if (mode === 'read' && isHttp2xx(af.status) && rawResponseContainsCanary(anon, victimCanary))
       return `anon 2xx ${anon.exchangeId} leaked canary`
     if (
@@ -422,11 +433,91 @@ export function hasPublicVeto(
       return `anon ${anon.exchangeId} succeeded on overlapping op`
     }
   }
-  const veto = hasPublicAccessVeto(graph, {
+  // P1: a state-refused anon replay's soft refusal page is no public sighting; every other veto fact stays.
+  const view = inert.size
+    ? { ...graph, publicVetoes: graph.publicVetoes.filter(v => !inert.has(v.exchangeId)) }
+    : graph
+  const veto = hasPublicAccessVeto(view, {
     probeExchangeId: pf.exchangeId,
     targetObjectId: victimId,
   })
   return veto.ok ? null : `public access veto (${veto.rejectedBy})`
+}
+/** `hasPublicVeto` over each bound victim id (first veto wins). */
+export const anyPublicVeto = (
+  graph: EvidenceFactGraph,
+  mode: TenancyCanaryMode,
+  input: TenancyCanaryInput,
+  anon: readonly TenancyCanaryExchange[],
+  pf: FactExchange,
+  ids: readonly string[],
+  inert: AnonRefused,
+): string | null =>
+  ids.reduce<string | null>(
+    (r, id) => r ?? hasPublicVeto(graph, mode, anon, pf, input.victimCanary, id, inert),
+    null,
+  )
+/** P1: `anon` (with its sequenced fact `af`) is a write / delete replay the state witness proves inert. */
+export type AnonRefused = (anon: TenancyCanaryExchange, af: FactExchange) => boolean
+export const NEVER_INERT: AnonRefused = () => false
+/**
+ * P1: the GEN10-W1 state witness (`anonStateRefused`, read only through the canonical `anonReplayRefusal` `state` scope)
+ * judged outside E1, for the public veto, the denied-control search and the probe-window mutation scan: a
+ * credential-free same-object write / delete replay the owner's post-anon anchor repeat proves changed nothing. Sealed
+ * host order puts the anon replay after the anchor, and (E1's windows) write: after the probe (a later probe could
+ * overwrite a landed anon token, so the readback's `M` would prove nothing); delete: before the probe. The anon
+ * response may serve neither the victim nor the probe's mutation canary (no echo of the object). Read, baseline or an
+ * unsequenced arm: never inert.
+ */
+export function anonStateRefusal(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  mode: TenancyCanaryMode,
+  isBaseline: boolean,
+  anchor: TenancyCanaryExchange,
+  pf: FactExchange,
+  exchanges: readonly TenancyCanaryExchange[],
+): AnonRefused {
+  const factOf = (x: TenancyCanaryExchange): FactExchange | null =>
+    oracleFactId(x) === x.exchangeId ? null : (graph.exchangesById.get(oracleFactId(x)) ?? null)
+  const anchorFact = factOf(anchor),
+    { victimCanary: canary, mutationCanary: mutation } = input
+  if ((mode !== 'write' && mode !== 'delete') || isBaseline || !anchorFact) return NEVER_INERT
+  const before = (a: FactExchange, b: FactExchange): boolean =>
+    sealedBefore(
+      sealFactTranscript([a, b].map(f => ({ ...f, status: f.status ?? 0 }))),
+      a.exchangeId,
+      b.exchangeId,
+    )
+  const echoes = (x: TenancyCanaryExchange, t: string): boolean =>
+    servedCustodyMayHold(x, t) ?? rawResponseContainsCanary(x, t)
+  return (anon, af) =>
+    factOf(anon) === af &&
+    !echoes(anon, canary) &&
+    !(mutation !== undefined && echoes(anon, mutation)) &&
+    before(anchorFact, af) &&
+    (mode === 'write' ? before(pf, af) : before(af, pf)) &&
+    isAnonReplayRefused(
+      anonArmOf(anon, af),
+      {
+        kind: 'state',
+        witness: {
+          mode,
+          victimCanary: canary,
+          anchor,
+          anchorFact,
+          probeFact: pf,
+          anon,
+          anonFact: af,
+          exchanges,
+          factOf,
+          before,
+          mayServe: rawResponseContainsCanary,
+          serves: dataPayloadContainsCanary,
+        },
+      },
+      rawResponseContainsCanary(anon, canary),
+    )
 }
 
 /**
@@ -1127,7 +1218,15 @@ export function evaluateSecondaryFkWrite(
       ...ev,
       antiReflectionPassed: true,
     })
-  const pubReason = hasPublicVeto(graph, mode, allAnon, probeFact, victimFkId, victimFkId)
+  const pubReason = hasPublicVeto(
+    graph,
+    mode,
+    allAnon,
+    probeFact,
+    victimFkId,
+    victimFkId,
+    NEVER_INERT,
+  )
   if (pubReason)
     return fail('public_route_or_anon_canary_leak', pubReason, {
       ...ev,

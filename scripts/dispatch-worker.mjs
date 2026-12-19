@@ -136,6 +136,7 @@ import {
 import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
+import { resolveGateBaseEnv } from './lib/dispatch-gate-base.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { classifyDispatchOutcome, isTransientViolation }
@@ -457,16 +458,6 @@ export function resolveWorkerEnv(baseEnv = process.env) {
   return { KOVO_FAST_TEST_JOBS: jobs }
 }
 
-/**
- * `KOVO_GATE_BASE_REF` + `KOVO_CONTRACT_BASE` pinned to the worktree's fork point from `main` (the same
- * base `merge-stream.sh` exports), so worker `worker-gate.sh --preflight` runs the identical base ratchets.
- * `{}` when the worktree is not a git checkout with a `main` ref (worker-gate then resolves its own base).
- */
-export function resolveGateBaseEnv(worktree, git = gitOut) {
-  const sha = worktree ? git(worktree, ['merge-base', 'HEAD', 'main']) : null
-  return sha && /^[0-9a-f]{40,64}$/.test(sha) ? { KOVO_GATE_BASE_REF: sha, KOVO_CONTRACT_BASE: sha } : {}
-}
-
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
 export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 'high', research: 'high', [OPS_MODE]: 'high' })
 
@@ -480,7 +471,8 @@ export function claudeWorkerLoadsHooks(mode) {
  * keeps unversioned host MCP servers out of every worker; `--model opus` stays the alias kovo-dispatch rewrites.
  */
 export function buildClaudeInvocation({
-  mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude', gateEnv = resolveGateBaseEnv(worktree),
+  mode = 'implement', worktree, prompt, baseEnv = process.env, claudeBin = 'claude',
+  gateEnv = resolveGateBaseEnv(worktree, baseEnv, gitOut),
   effort = CLAUDE_EFFORT_BY_MODE[mode], claudeModel = 'opus', authEnv = null, promptCacheTtl = 'auto',
 }) {
   assertChoice('--mode', mode, MODES)
@@ -514,7 +506,8 @@ export function buildClaudeInvocation({
  * read-only tool flag, so `--mode research` prefixes the prompt with a read-only directive.
  */
 export function buildOpencodeInvocation({
-  worktree, prompt, mode = 'implement', baseEnv = process.env, opencodeBin = 'opencode', gateEnv = resolveGateBaseEnv(worktree),
+  worktree, prompt, mode = 'implement', baseEnv = process.env, opencodeBin = 'opencode',
+  gateEnv = resolveGateBaseEnv(worktree, baseEnv, gitOut),
 }) {
   const workerEnv = resolveWorkerEnv(baseEnv)
   const directive = mode === 'research' ? RESEARCH_OPENCODE_DIRECTIVE : mode === OPS_MODE ? OPS_OPENCODE_DIRECTIVE : ''
@@ -677,7 +670,7 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
     },
     workerEnv: resolveWorkerEnv(baseEnv),
     effort: opts.effort ?? CLAUDE_EFFORT_BY_MODE[opts.mode],
-    gateEnv: resolveGateBaseEnv(worktree),
+    gateEnv: resolveGateBaseEnv(worktree, baseEnv, gitOut), // dispatch base env (remote job $BASE_SHA) wins
     velocity: velocity
       ? { preambleChars: velocity.preamble ? velocity.preamble.length : 0 }
       : { preambleChars: 0 },

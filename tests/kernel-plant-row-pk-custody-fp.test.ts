@@ -442,6 +442,7 @@ describe('host custody: the grant seed hands its planted row to the kernel (prov
     })
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
+  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('clean twin: owner-only detail page (403) and a shared listing never confirm (0 FP)', async t => {
     const host = htmlPlantHost(await startHtmlApp(t, 'clean'), [ROW])
     for (const script of [

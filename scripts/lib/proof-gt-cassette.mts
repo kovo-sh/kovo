@@ -217,6 +217,8 @@ export function replayCassette(cassette: ProofGtCassetteV1): ProofGtReplayResult
 export interface ProofGtReplaySelection {
   readonly apps: readonly string[] | null
   readonly bucket: string | null
+  /** `--target`: one app name OR one baseline reject bucket (a case matching either is selected). */
+  readonly target: string | null
 }
 
 /** Compact per-case replay outcome: the cassette identity + verdict, never the (multi-MB) snapshot. */
@@ -294,7 +296,8 @@ export function replayCassetteRecord(
   const c = parseProofGtCassette(decodeJson(text.toString('utf8'), record.where), record.where)
   const selected =
     (select.apps === null || select.apps.includes(c.app)) &&
-    (select.bucket === null || c.baselineRejectReason === select.bucket)
+    (select.bucket === null || c.baselineRejectReason === select.bucket) &&
+    (select.target === null || c.app === select.target || c.baselineRejectReason === select.target)
   if (!selected) return { caseId: c.caseId, row: null }
   const { verdict, snapshot } = replayCassette(c)
   const { caseId, app, findingId, isDecoy, vulnClass, oracleId } = c

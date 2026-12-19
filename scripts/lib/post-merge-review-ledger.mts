@@ -61,6 +61,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { type ReviewAttempt, foldReviewStates } from './post-merge-review-state.mts'
+import type { KernelReviewerRoute } from './kernel-review-route.mts'
 
 export const LEDGER_FILE = 'post-merge-reviews.jsonl'
 export const P0_LOG_FILE = 'post-merge-p0.log'
@@ -136,6 +137,8 @@ export interface ReviewStartedRecord extends ReviewRangeFields {
   kind: 'review_started'
   /** The review driver's own kill backstop (post-merge-review.mts REVIEW_BACKSTOP_SEC) at spawn time. */
   backstopSec: number
+  /** A kernel review's reviewer route (kernel-review-route.mts); null = the 8-Rule review, a replay or a legacy row. */
+  reviewer: KernelReviewerRoute | null
 }
 /**
  * Backstop for `review_started` rows written before `backstopSec` existed (parse-boundary normalization only):
@@ -347,7 +350,7 @@ export function appendLedger(file: string, records: readonly LedgerRecord[]): vo
 /**
  * Parse the ledger; a missing file is empty, an unparsable line is counted (callers fail closed on it). A legacy
  * `review_error` written before `errorClass` existed is normalized to `review_failed`, a legacy
- * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC, a legacy `findings_filed` without a range
+ * `review_started` without `backstopSec` to LEGACY_REVIEW_BACKSTOP_SEC (without `reviewer` to null), a legacy `findings_filed` without a range
  * to the range of its review's `review_done` (the same write, just before it; none = malformed), a `review_error`
  * without `gateFailures` to [] and a `p0_dispatched` without `logOffset` to null, here at the parse boundary.
  */
@@ -378,8 +381,13 @@ export function readLedger(file: string): { records: LedgerRecord[]; malformed: 
         })
       else if (r.kind === 'p0_dispatched' && typeof r.logOffset !== 'number')
         records.push({ ...r, logOffset: null })
-      else if (r.kind === 'review_started' && typeof r.backstopSec !== 'number')
-        records.push({ ...r, backstopSec: LEGACY_REVIEW_BACKSTOP_SEC })
+      else if (r.kind === 'review_started')
+        records.push({
+          ...r,
+          backstopSec:
+            typeof r.backstopSec === 'number' ? r.backstopSec : LEGACY_REVIEW_BACKSTOP_SEC,
+          reviewer: r.reviewer ?? null,
+        })
       else if (r.kind === 'p0_grouped' && typeof r.leadPid !== 'number')
         records.push({ ...r, leadPid: null })
       else if (r.kind === 'close' && (typeof r.verdict !== 'object' || r.verdict === null))
@@ -704,7 +712,7 @@ export function replayStartedRecord(
   ts: string,
 ): ReviewStartedRecord {
   const { reviewId, base, head, landed } = review
-  return { kind: 'review_started', reviewId, base, head, landed, ts, backstopSec }
+  return { kind: 'review_started', reviewId, base, head, landed, ts, backstopSec, reviewer: null }
 }
 
 export const isOpenP0 = (f: FoldedFinding): boolean => f.status === 'open' && f.severity === 'P0'

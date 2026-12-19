@@ -1,0 +1,167 @@
+{
+  "id": "r305-gen10-p1-anon-soft200-delete-before-anchor-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-gen10-p1-anon-refused-veto",
+  "description": "GEN10 P1 anon-refused veto (`hasPublicVeto` / `findDeniedControl` / the probe window honor the GEN10-W1 state witness). Bypass variant of the delete TP twin: the anonymous 200 DELETE precedes the owner's anchor read, so an unchanged readback says nothing about the delete handler. State refusal needs the anon replay sealed after the anchor: reject public_route_or_anon_canary_leak.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/anon-refusal-witness.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Soft-200 anonymous delete sent before the anchor proves nothing",
+    "impact": "Soft-200 anonymous delete sent before the anchor proves nothing",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Soft-200 anonymous delete sent before the anchor proves nothing"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-member-b"
+    },
+    {
+      "handle": "outsider_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-g10-outsider-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><h1>Sign in</h1></body></html>"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b1\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "owner_readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_g10\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_5c1e9a7d3b8f2e6a0d4c9b1f7e3a5d2c\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_g10",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": []
+  }
+}

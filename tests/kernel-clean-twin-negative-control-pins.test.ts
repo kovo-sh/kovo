@@ -226,6 +226,7 @@ describe('Step 4b clean-twin negative-control pins', () => {
     assert.equal(twin.confirmed, true, twin.reason)
   })
 
+  // kovo-twin-debt: parked:awaiting-host-or-kernel-fix
   it(
     'cohosted 198.18: the oracle rejects a blind internal hit behind a benchmark-range external base',
     {

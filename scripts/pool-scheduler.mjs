@@ -92,7 +92,7 @@ import { isGateUnitRole } from './lib/gate-unit-cache-store.mts'
 import { gateCmdTypechecks } from './lib/gate-shard-balance.mts'
 import { sharedSshMux, sshMuxLine, sshMuxOpts, wrapSshMux } from './lib/gate-ssh-mux.mts'
 import { remoteGateCheckoutLines, remoteGateSlotKeepLines } from './lib/remote-gate-warm-slot.mts'
-import { remoteSeedExportLines, remoteSeedPullBackLines } from './lib/remote-tsc-seed.mts'
+import { remoteJobSeedLines, remoteSeedExportLines, remoteSeedPullBackLines } from './lib/remote-tsc-seed.mts'
 import { remoteInBundleFetchLine, remoteSharedBuildLinkLines, transientBundleFetchArgv } from './lib/remote-bundle-fetch.mts'
 import {
   BROKER_NODE_REASON, NODE_NAME_RE, PoolConfigError, isBrokerNode, loadPoolConfig, poolConfigPath, validateRemoteRepoDir,
@@ -792,6 +792,7 @@ export function buildRemoteJobScript({
   poolEnv = {},
   layout = {},
   guardianRepoDir = null,
+  tscSeedNames = [],
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validBase = validateSha(baseSha, 'baseSha')
@@ -837,7 +838,7 @@ export function buildRemoteJobScript({
     `  else printf '\\n%s%s\\n' ${shellQuote(REMOTE_OUT_KEPT_MARKER)} "$REMOTE_TMP" >&2`,
     '  fi',
     STALE_JOB_REF_PRUNE_CALL, // sweep kovo-job-* refs a killed / failed-cleanup job left behind
-    '  rm -f "$REMOTE_TMP/in.bundle" >/dev/null 2>&1 || true',
+    '  rm -f "$REMOTE_TMP/in.bundle" "$REMOTE_TMP"/seed-* >/dev/null 2>&1 || true',
     '  if [ "$KEEP_TMP" != "1" ] && [ "$KEEP_OUT" != "1" ]; then rm -rf "$REMOTE_TMP" >/dev/null 2>&1 || true; fi',
     '  exit "$rc"',
     '}',
@@ -850,6 +851,10 @@ export function buildRemoteJobScript({
   lines.push(
     `remote_worktree add --quiet -B ${shellQuote(jobBranch)} "$WT" "$BASE_SHA"`,
     ...REMOTE_WORKTREE_DEPS_LINES,
+    // The dispatch base the gate script also pins: worker diffs never fall back to the node's stale local `main`.
+    'export KOVO_GATE_BASE_REF="$BASE_SHA" KOVO_CONTRACT_BASE="$BASE_SHA"',
+    // The same fresh host tsc seeds a gate gets, installed warm into "$WT/.kovo" (scripts/lib/remote-tsc-seed.mts).
+    ...remoteJobSeedLines(tscSeedNames),
     ...envExports,
     ...(validBranch ? [`export KOVO_REMOTE_BRANCH=${shellQuote(validBranch)}`] : []),
     // BH7-08 process group; C29 S1: the local SIGTERM rescue signals the recorded CMD_PID, then pulls back a moved HEAD.
@@ -1353,7 +1358,9 @@ export async function runRemoteJob({
   const rescue = sshRemoteRescue(REMOTE_RESCUE_KIT, { host, sshTimeoutMs, sshBin, execCmd, env, say, graceMs: deps.rescueGraceMs })
   const unlisten = rescue.listen(deps.signalTarget)
   try {
-    const shipped = await prepareAndShipBundle({
+    const seedIo = { host, remoteTmp: preflight.remoteTmp, localTmp, connectSec, scpBin, execCmd, env }
+    // Bundle + tsc seeds ride in parallel over the shared mux; a missing seed is a cold typecheck, never a failed job.
+    const [shipped, seeds] = await Promise.all([prepareAndShipBundle({
       host,
       repoDir,
       sha: baseSha,
@@ -1365,7 +1372,7 @@ export async function runRemoteJob({
       execCmd,
       env,
       extraShas: extra.map((x) => x.sha),
-    })
+    }), shipTscSeeds(seedIo)])
     if (shipped.error) {
       return {
         ok: false,
@@ -1379,6 +1386,7 @@ export async function runRemoteJob({
       }
     }
     stderr?.write?.(bundleCacheLine(host, shipped))
+    say(`[pool-scheduler] remote job tsc seeds: shipped=[${seeds.shipped}] skipped=[${seeds.notes}]`)
     // --attach: read-only input files land in $REMOTE_TMP/attachments (removed with REMOTE_TMP by the cleanup trap).
     const attached = attach.length
       ? await shipAttachments({ host, remoteTmp: preflight.remoteTmp, files: attach, connectSec, sshBin, scpBin, env, execCmd })
@@ -1410,6 +1418,7 @@ export async function runRemoteJob({
       poolEnv,
       layout: target.layout,
       guardianRepoDir,
+      tscSeedNames: seeds.shipped,
     })
     let outSha = null
     let keptDir = null

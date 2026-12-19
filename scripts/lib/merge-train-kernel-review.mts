@@ -21,11 +21,13 @@
  *   (merge-infra-verdict outcomeExitCode): 1 on a violation, INFRA_FAULT_EXIT (75) when the review never ran.
  */
 import { type SpawnSyncReturns, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { KernelReviewEvalResult } from '../check-kernel-review.ts'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { gitStepFault, trainGit } from './merge-infra-git.mts'
+import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
 import { outcomeExitCode, reviewOutcome } from './merge-infra-verdict.mts'
 import { runKernelCheck } from './kernel-check-offload.mts'
 import { wallClock } from './post-job-placement.mts'
@@ -221,26 +223,26 @@ export function reviewCandidateRange(opts: {
 }): TrainKernelReview {
   const script = opts.script ?? CHECK_KERNEL_REVIEW_SCRIPT
   if (!existsSync(script)) return infraFault(`kernel review script missing: ${script}`)
-  const diffArgs = [
-    '-C',
-    opts.worktree,
-    'diff',
-    '--name-only',
-    '--no-renames',
-    '-z',
-    `${opts.base}..HEAD`,
-  ]
-  const diff = spawnSync('git', diffArgs, { encoding: 'utf8', maxBuffer: 16 << 20 })
-  if (diff.status !== 0) return infraFault('could not read the candidate diff for R3-05')
-  const special = (diff.stdout || '').split('\0').filter(Boolean).filter(opts.isSpecial)
+  const diffArgs = ['diff', '--name-only', '--no-renames', '-z', `${opts.base}..HEAD`]
+  const diff = trainGit(opts.worktree, diffArgs, process.env)
+  const fault = gitStepFault(diff, 'git diff')
+  if (fault || diff.kind !== 'exited')
+    return infraFault(
+      `could not read the candidate diff for R3-05: ${fault?.detail ?? diff.kind} (${fault?.fault ?? 'no_verdict'})`,
+    )
+  const special = diff.stdout.split('\0').filter(Boolean).filter(opts.isSpecial)
   return trainKernelReview({ worktree: opts.worktree, baseRef: opts.base, special, script })
 }
+
+const LAND_WORKTREE_PREFIX = 'kovo-merge-batch-land-'
 
 /**
  * Land-time R3-05 binding (merge-batch `land()`): the preflight review only covered the start base, so every
  * tip about to land (a re-merge on a moved base, a bisect subset, an origin carry) is re-reviewed over
  * `<base>..<tip>` in a detached worktree AT the tip, so the checker reads the manifest from the landing tree.
  * Fails closed: an unbuildable worktree or a throwing review yields `infra_fault` (never lands; the train retries).
+ * The worktree is a merge-infra temp worktree (owner-pid lock, dead-owner sweep on the next open, `-f -f` remove),
+ * so a SIGKILLed / SIGTERMed merge-batch whose `finally` never ran does not leak the checkout.
  */
 export async function reviewLandingTip(opts: {
   readonly repo: string
@@ -248,20 +250,15 @@ export async function reviewLandingTip(opts: {
   readonly tip: string
   readonly review: (worktree: string) => TrainKernelReview | Promise<TrainKernelReview>
 }): Promise<TrainKernelReview> {
-  const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-merge-batch-land-'))
-  const wt = join(dir, 'wt')
-  const git = (args: readonly string[]) =>
-    spawnSync('git', ['-C', opts.repo, ...args], { encoding: 'utf8', maxBuffer: 16 << 20 })
+  const env = ensureKovoTmpEnv()
+  const opened = openTempWorktree(opts.repo, opts.tip, LAND_WORKTREE_PREFIX, env)
+  if (!opened.ok) return infraFault(`landing-tip worktree failed: ${opened.err}`)
   try {
-    const add = git(['worktree', 'add', '--quiet', '--detach', wt, opts.tip])
-    if (add.status !== 0)
-      return infraFault(`landing-tip worktree failed: ${(add.stderr || '').trim()}`)
-    return await opts.review(wt)
+    return await opts.review(opened.wt)
   } catch (err) {
     return infraFault(`landing-tip kernel review threw: ${(err as Error)?.message ?? err}`)
   } finally {
-    git(['worktree', 'remove', '--force', wt])
-    rmSync(dir, { recursive: true, force: true })
+    closeTempWorktree(opts.repo, opened.wt, env)
   }
 }
 

@@ -70,7 +70,7 @@ export function withExploreAutoMatrixRows(
       continue
     }
     spent += cost
-    swept.add(endpoint)
+    swept.add(row.sweepKey)
     core.onCounter?.('coding_prove.explore_auto_matrix.rows')
     rows.push({ owner, url, endpoint, verdict: { kind: 'pending' } })
   }

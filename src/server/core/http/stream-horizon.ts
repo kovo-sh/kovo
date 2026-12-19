@@ -13,8 +13,16 @@ declare const hostTickBrand: unique symbol
 /** Process-monotonic host observation stamp: strictly increasing in true host order, never wall-clock time. */
 export type HostTick = number & { readonly [hostTickBrand]: true }
 
-/** Every non-EOF stop is a capture cut: unread stream bytes remain. */
-export type StreamCutKind = 'idle_window' | 'event_budget' | 'byte_budget' | 'duration_window'
+/**
+ * Every non-EOF stop is a capture cut: unread stream bytes remain. `transport_error`: the connection failed or reset
+ * before any server end (an errored WebSocket conversation, a reset stream), so the server never ended it either.
+ */
+export type StreamCutKind =
+  | 'idle_window'
+  | 'event_budget'
+  | 'byte_budget'
+  | 'duration_window'
+  | 'transport_error'
 
 /** Why a bounded stream capture settled: `eof` is the only complete outcome. */
 export type StreamCaptureStop = 'eof' | StreamCutKind
@@ -61,15 +69,36 @@ function unhandled(value: never, what: string): never {
 export function streamHorizonAttestsAbsence(horizon: StreamHorizon): boolean {
   switch (horizon.kind) {
     case 'complete_eof':
-      return !horizon.trailingFragment
+      return horizon.trailingFragment === false
     case 'event_budget':
     case 'byte_budget':
     case 'idle_window':
     case 'duration_window':
+    case 'transport_error':
       return false
     default:
       return unhandled(horizon, 'StreamHorizon')
   }
+}
+
+/**
+ * The one allow-list for a stream kind a sealed record names (a JSON-borne value: any other string declines): only a
+ * server-ended stream (`complete_eof`) can attest absence, every {@link StreamCutKind} declines.
+ */
+export function streamKindAttestsAbsence(kind: StreamHorizon['kind']): boolean {
+  return kind === 'complete_eof'
+}
+
+/**
+ * NDJSON / JSON Lines media types (lowercased, parameters stripped): the de-facto `application/x-ndjson`, its
+ * unprefixed `application/ndjson` spelling and the JSON Lines `application/jsonl` registration.
+ */
+export function isNdjsonMediaType(mediaType: string): boolean {
+  return (
+    mediaType === 'application/x-ndjson' ||
+    mediaType === 'application/ndjson' ||
+    mediaType === 'application/jsonl'
+  )
 }
 
 /**

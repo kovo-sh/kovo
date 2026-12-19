@@ -6,8 +6,8 @@
  * A wire event observes a causal effect. Two observations compose:
  *  - `async_poll` (bounded): the poll's carrier is an HTTP exchange the evaluator reads as the effect's observer.
  *    Control streams the proof cites as never carrying the event are admitted only on the strict `complete_eof`
- *    allow-list (a truncated, reset or still-open stream may yet carry it; a public stream that completed is still
- *    absence).
+ *    allow-list (a budget-cut, transport-errored or host-windowed stream may yet carry it; a public stream that
+ *    completed is still absence).
  *  - `event_plane` (`ws_frame` / `sse_event`, `effect_controlled`): the carrier is the actor's subscription exchange,
  *    the victim write the leaf names is a sealed served exchange whose request carries the canary, and the
  *    `event_plane` leaf judges the canary's delivery in a complete unit (a final WS message, a blank-line
@@ -19,6 +19,7 @@
  * aux-channel mail has no effect kind (a watcher notification never proves the probe's effect), so it is admitted
  * only as an absence stream.
  */
+import { streamKindAttestsAbsence, type StreamHorizon } from '../../../core/http/stream-horizon.ts'
 import {
   foldSealedOutcome,
   type CustodyArm,
@@ -44,14 +45,14 @@ import {
   type CausalAdapterFail,
 } from './non-authz-causal-adapter.ts'
 
-/** How the host-sealed stream that carried an event ended. */
-export type StreamTermination = 'complete_eof' | 'truncated' | 'reset' | 'open'
-
-/** A control stream the proof relies on never carrying the event; `carrier` is its projected exchange. */
+/**
+ * A control stream the proof relies on never carrying the event; `carrier` is its projected exchange. `termination` is
+ * the canonical stream horizon kind (`core/http/stream-horizon.ts`): only `complete_eof` attests absence.
+ */
 export interface SealedAbsenceStream {
   readonly kind: 'ws_frame' | 'sse_event' | 'aux_mail'
   readonly carrier: CustodyArm
-  readonly termination: StreamTermination
+  readonly termination: StreamHorizon['kind']
 }
 
 export type StreamWireEventEvidence<D extends BoundaryDimension> =
@@ -279,7 +280,7 @@ export function adaptStreamWireEvent<D extends BoundaryDimension>(
           'poll_unserved',
           'witness_dispatched_event',
         )
-      if (!e.absences.every(a => a.termination === 'complete_eof'))
+      if (!e.absences.every(a => streamKindAttestsAbsence(a.termination)))
         return adapterMiss(
           'causal_effect_unwitnessed',
           FAM,

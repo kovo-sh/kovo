@@ -13,6 +13,7 @@ import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
 import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
+import { proofGtReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
 import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type {
@@ -146,6 +147,9 @@ function checkMergedTreeTimed(
   if (staticResult.kind === 'inconclusive') return staticResult
   if (staticResult.value)
     return conclusive({ ok: false, ...staticResult.value, ...stats(0, 0, 'static') })
+  // A kernel-lane branch replays the local Proof-GT cassettes --fail-on-fp (the test-only shard leaves it to shard 1).
+  const replay = deps.shard === 'tests' ? null : proofGtReplay(wt, prep, childEnv, spawn, stats)
+  if (replay) return replay
   if (typeof deps.shard === 'object' && tscSkip !== 'skipped:shard')
     deps.shard.checksPassed(tscSkip ?? 'ok')
   const { tests, selection } = deps.tests
@@ -309,4 +313,16 @@ export const isDocsPlan = (plan: { readonly mode: string } | null): boolean =>
 
 export function isDocsLane(main: string, run: Parameters<typeof gateLane>[1]): boolean {
   return isDocsPlan(gateLane(main, run))
+}
+
+/** The merged tree's Proof-GT replay verdict (pre-enqueue-proof-gt-replay.mts): null = passed / not applicable. */
+export function proofGtReplay(
+  wt: string,
+  prep: { changedFiles: readonly string[] },
+  env: Env,
+  spawn: NonNullable<PreEnqueueDeps['spawnSync']>,
+  stats: TreeStats,
+): InfraVerdict<PreEnqueueResult> | null {
+  const fail = proofGtReplayFailure(wt, prep.changedFiles, { env, spawn })
+  return fail && conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') })
 }

@@ -4,14 +4,16 @@
  * `evaluateIntraTenantRbac` orders roles from wire proof only: the probe actor sits below `premise.requiredRole` on a
  * behavioral capability-lattice domination (`latticeRoleOrder`) or a sealed wire dominance witness
  * (`sealWireRoleOrderDominance`), and another role counts as at least the required one only when the lattice shows its
- * holder strictly dominating a required-role holder. A fixture that exercises a deeper gate (readback, anon control,
+ * holder strictly dominating a required-role holder and served every exact request a required-role holder was served
+ * (positive coverage). A fixture that exercises a deeper gate (readback, anon control,
  * privileged control, ...) on an order the retired ladder used to assert therefore needs that order on the wire.
  *
  * `withWireRoleOrder` restates exactly the ladder relations the fixture relied on as real pre-probe separating pairs
  * (the higher principal served one exact read, the lower one forbidden it):
  *   - the required role's holder over the probe actor, when the host declared order (`core/auth/persona-rank.ts`, the
  *     test-side oracle for "what the retired ladder asserted") ranks the actor strictly below the required role;
- *   - every fixture persona the declared order ranks strictly above the required role, over that holder.
+ *   - every fixture persona the declared order ranks strictly above the required role, over that holder, and served
+ *     the holder's own separating read too (coverage).
  * The holder is a fixture exchange already attributed to the required role in the probe's tenant, else one synthesized
  * principal of that role (its own persona and credential). Every fixture exchange keeps its identity and relative host
  * order, shifted after the pairs. A fixture the declared order leaves unordered (an opaque or equal actor role, no
@@ -148,7 +150,12 @@ export function withWireRoleOrder(input: IntraTenantRbacInput): IntraTenantRbacI
   }
   pair(holder, probe, 'required-over-actor')
   let n = 0
-  for (const sup of superiors.values()) pair(sup, holder, `superior-${n++}-over-required`)
+  for (const sup of superiors.values()) {
+    // Positive coverage: a superior is served the read the required holder was served, too.
+    const path = `${WITNESS_ROOT}/required-over-actor`
+    arms.push(witnessArm(sup, `k4c-cover-${n}`, path, arms.length, 200, stamped))
+    pair(sup, holder, `superior-${n++}-over-required`)
+  }
   const shift = arms.length
   const out = mapExchanges(input, e => ({
     ...e,

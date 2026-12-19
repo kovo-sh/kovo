@@ -509,6 +509,7 @@ describe('C106 §6.3 clean twins: hard-asserted at HEAD (0.0% FP)', () => {
  * naming the move that closes it; the closing kernel diff deletes the `todo` so the row becomes a hard assertion.
  */
 describe('C106 §6.3 clean twins: open residuals at HEAD (closed by the C106 kernel cutover)', () => {
+  // kovo-twin-debt: parked:awaiting-host-or-kernel-fix
   it(
     '#10 audioapp-clean-twin-003: an unattested superuser GET readback promoted to victim_seed never binds alone',
     {
@@ -539,6 +540,7 @@ describe('C106 §6.3 clean twins: open residuals at HEAD (closed by the C106 ker
     },
   )
 
+  // kovo-twin-debt: parked:awaiting-host-or-kernel-fix
   it(
     '#6 missing-header CSRF 403: an anon write refused for lacking the anti-forgery header the probe carried',
     {
@@ -574,6 +576,7 @@ describe('C106 §6.3 clean twins: open residuals at HEAD (closed by the C106 ker
     },
   )
 
+  // kovo-twin-debt: parked:awaiting-host-or-kernel-fix
   it(
     "#7b ancestor-scoped share veto: a card read on its own route inside a public board's tree",
     { todo: 'C106 M5 ancestorScopedShareVeto walks the canary node + ancestor chain' },

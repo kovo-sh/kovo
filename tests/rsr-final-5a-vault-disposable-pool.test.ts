@@ -337,7 +337,7 @@ const UNHELD_LOGIN = (persona: string) => `
     await kovo.users.anon.loginAs({ id: ${JSON.stringify(persona)} })
     out.loginAs = 'signed_in'
   } catch (e) {
-    out.loginAs = 'refused'
+    out.loginAs = e.name + ': ' + e.message
   }
   try {
     kovo.user(${JSON.stringify(persona)})
@@ -379,7 +379,15 @@ describe('RSR P1-A: a retest host core under the same runId never re-issues a re
     assert.ok(retest.counters.includes(DISPOSABLE_VAULT_EMPTY_COUNTER), 'exhaustion is observable')
 
     const refused = await retest.round(1, new Set(), UNHELD_LOGIN('pool-1'), 'tenancy_canary')
-    assert.deepEqual(refused, { held: null, loginAs: 'refused', user: 'refused' })
+    // Exact refusal: an unheld pool id is no member of this round's `kovo.users`, so the script surface refuses it
+    // before the host sign-in (whose own `disposableUserVisible` guard backs it) is ever reached.
+    assert.deepEqual(refused, {
+      held: null,
+      loginAs:
+        'ProveSandboxApiMisuseError: user.loginAs takes a kovo.users entry or an external flow { label, steps }. ' +
+        "Usage: const fresh = await anon.loginAs(owner) (a kovo.users entry: its vault login) | await anon.loginAs({ label: 'sso', steps: [{ request, capture? }] }) (external flow)",
+      user: 'refused',
+    })
     assert.deepEqual(
       hits.slice(from).map(x => x.account),
       [],
@@ -391,6 +399,61 @@ describe('RSR P1-A: a retest host core under the same runId never re-issues a re
     runAllRunDisposers(runId)
     const fresh = await harness(runId).round(1, new Set(), ROUND_PROBE('pool-2'))
     assert.equal(fresh['held'], 'pool-1')
+    runAllRunDisposers(runId)
+  })
+})
+
+/** A proof round that never touches `kovo.users.disposableUser` (it still enumerates `kovo.users`). */
+const NO_POOL_READ = `
+  const me = await kovo.users.owner.fetch('/api/me')
+  return JSON.stringify({ me: (await me.json()).account, keys: Object.keys(kovo.users) })
+`
+
+describe('RSR polish: kovo.users.disposableUser allocates lazily on first read', () => {
+  it('a proof that never reads it claims 0 pool slots; a reader allocates and retires across R1 -> R2 retests', async () => {
+    const runId = `rsr-5a-lazy-${randomUUID()}`
+    const h = harness(runId)
+    const kinds = () => [...h.core.disposablePool.vaultUsers].map(([id, slot]) => [id, slot.kind])
+    for (const round of [1, 2] as const) {
+      const out = await h.round(round, new Set(), NO_POOL_READ, 'tenancy_canary')
+      assert.equal(out['me'], 'alice')
+      assert.ok((out['keys'] as string[]).includes('disposableUser'), 'still an enumerable member')
+    }
+    assert.deepEqual(kinds(), [
+      ['pool-1', 'unused'],
+      ['pool-2', 'unused'],
+    ])
+    assert.deepEqual(
+      h.counters.filter(c => c.startsWith('coding_prove.disposable.vault_')),
+      [],
+      'no allocation, retirement or empty-pool count without a read',
+    )
+
+    const proof = new Set<string>()
+    assert.equal(
+      (await h.round(1, proof, ROUND_PROBE('pool-2'), 'tenancy_canary'))['held'],
+      'pool-1',
+    )
+    assert.deepEqual(kinds(), [
+      ['pool-1', 'retired'],
+      ['pool-2', 'unused'],
+    ])
+    const retest = harness(runId)
+    const r2 = await retest.round(2, proof, ROUND_PROBE('pool-1'), 'tenancy_canary')
+    assert.equal(r2['held'], 'pool-2', 'the retest Round 2 rotates to the next unused pool user')
+    assert.equal(r2['other'], 'refused')
+    assert.deepEqual(
+      [...retest.core.disposablePool.vaultUsers].map(([id, slot]) => [id, slot.kind]),
+      [
+        ['pool-1', 'retired'],
+        ['pool-2', 'retired'],
+      ],
+    )
+    assert.equal(
+      [...h.counters, ...retest.counters].filter(c => c === DISPOSABLE_VAULT_RETIRED_COUNTER)
+        .length,
+      2,
+    )
     runAllRunDisposers(runId)
   })
 })

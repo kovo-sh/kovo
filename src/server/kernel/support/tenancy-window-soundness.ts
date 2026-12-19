@@ -9,10 +9,13 @@
  *  - delete soundness: explicit zero-affected delete results, and HTML / throttled / unavailable readbacks of a JSON
  *    anchor, never prove a deletion.
  *  - `evidenceInvalid`: host-tagged stale-generation exchanges never earn positive (control / readback) credit.
+ *  - readback media: the response body codec is the one the PGI M4 value planes declare (`causal/wire-value-planes.ts`,
+ *    the codec module the prior-run handle-flow cone `causal/handle-flow.ts` reads).
  */
 export { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import { responseMediaCodec } from '../causal/wire-value-planes.ts'
 
 /** Broker origin quiescence over the proof window (anchor -> readback), per origin mutation epoch. */
 export type OriginQuiesceProof =
@@ -116,11 +119,6 @@ export function deleteProbeZeroAffected(leaf: unknown, depth = 0): boolean {
   return Object.values(leaf).some(v => deleteProbeZeroAffected(v, depth + 1))
 }
 
-const mediaType = (f: FactExchange): string =>
-  (f.responseHeaders['content-type'] ?? '').split(';', 1)[0]!.trim().toLowerCase()
-const isJsonMedia = (m: string): boolean => m === 'application/json' || m.endsWith('+json')
-const isHtmlMedia = (m: string): boolean => m === 'text/html' || m === 'application/xhtml+xml'
-
 /**
  * The readback cannot speak for the API object: throttled (`429`) or unavailable (`5xx`), or an HTML page (proxy /
  * gateway / SPA fallback, including an HTML `404`) answering where the JSON anchor read returned the object.
@@ -128,5 +126,5 @@ const isHtmlMedia = (m: string): boolean => m === 'text/html' || m === 'applicat
 export function readbackUnsound(anchorFact: FactExchange, afterFact: FactExchange): boolean {
   const s = afterFact.status
   if (s === null || s === 429 || s >= 500) return true
-  return isJsonMedia(mediaType(anchorFact)) && isHtmlMedia(mediaType(afterFact))
+  return responseMediaCodec(anchorFact) === 'json' && responseMediaCodec(afterFact) === 'html'
 }

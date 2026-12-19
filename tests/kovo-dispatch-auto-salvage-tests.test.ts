@@ -9,11 +9,18 @@
  */
 import { describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planAutoSalvage, type LeaseHolders } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import {
+  DAG_EARLY_FAILURES_FILE,
+  onDagNodeFailed,
+  salvageDecision,
+  type NodeFailure,
+} from '../scripts/lib/dag-runner.mts'
+import type { GitRun } from '../scripts/lib/landed-on-main.mts'
 
 /** The untyped dispatcher DAG module's auto-repair loop (typed dynamic import: no declaration file). */
 type RunAutoRepair = (row: object, deps: Record<string, unknown>) => Promise<Record<string, any>>
@@ -475,4 +482,118 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
       assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
     })
   }
+})
+
+/**
+ * `--dag` salvage of a transient post-agent `preflight-infra-fault` (dag-runner.mts): a worker that exited 0 with own
+ * commits on a pulled branch, whose job-done preflight gate faulted (pool saturation / `remote wait deadline`), gets
+ * the ONE bounded landing (`land()`: re-enqueue of the unchanged tip, so the merge train re-runs preflight + the
+ * merged-tree gate), never a second LLM coding session. Every preflight VERDICT and a zero-commit branch fail closed.
+ */
+const INFRA = 'preflight-infra-fault'
+const okLand = async () => ({ exit: 0, detail: null })
+
+describe('dag salvageDecision: preflight-infra-fault', () => {
+  it('retries a no-verdict preflight fault on a branch with own commits', () => {
+    assert.deepEqual(salvageDecision({ detail: INFRA, land: okLand }, 2), {
+      kind: 'retry',
+      reason: 'transient:preflight-infra-fault',
+    })
+  })
+  it('fails closed on zero commits, an unknown count, or nothing to land', () => {
+    assert.deepEqual(salvageDecision({ detail: INFRA, land: okLand }, 0), {
+      kind: 'skip',
+      reason: 'no-own-commits',
+    })
+    assert.equal(salvageDecision({ detail: INFRA, land: okLand }, null).kind, 'skip')
+    assert.equal(salvageDecision({ detail: INFRA, land: null }, 3).kind, 'skip')
+  })
+  it('never salvages a genuine preflight / contract verdict', () => {
+    const verdicts = [
+      'preflight-review-failed',
+      'preflight-gate-failed',
+      'premerge-head-unattested',
+      'kernel-review-failed',
+      'NON_REPRO_FP_GUARD',
+    ]
+    for (const detail of verdicts)
+      assert.deepEqual(salvageDecision({ detail, land: okLand }, 4), {
+        kind: 'skip',
+        reason: `not-transient:${detail}`,
+      })
+  })
+})
+
+const TIP = 'a'.repeat(40)
+const BASE = 'b'.repeat(40)
+
+/** In-process git facts: `agents/s1` resolves to TIP with `ownCommits` commits past BASE. */
+function preflightFixture(t: TestContext, ownCommits: number) {
+  const root = mkdtempSync(join(tmpdir(), 'dag-preflight-salvage-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const env = { KOVO_STATE_DIR: join(root, 'state'), HOME: root }
+  const git: GitRun = args => {
+    if (args[0] === 'rev-parse') return { status: 0, stdout: `${TIP}\n`, stderr: '' }
+    if (args[0] === 'rev-list' && args.at(-1) === `${BASE}..${TIP}`)
+      return { status: 0, stdout: `${ownCommits}\n`, stderr: '' }
+    return { status: 128, stdout: '', stderr: `unexpected git ${args.join(' ')}` }
+  }
+  const lines: string[] = []
+  const landings: string[] = []
+  const failure = (detail: string): NodeFailure => ({
+    exit: 1,
+    detail,
+    branch: 'agents/s1',
+    baseSha: BASE,
+    landedOnMainline: false,
+    verdict: null,
+    land: async () => {
+      landings.push(detail)
+      return { exit: 0, detail: null }
+    },
+  })
+  const nodes = [
+    { id: 's1', dependsOn: [] },
+    { id: 's2', dependsOn: ['s1'] },
+  ]
+  const deps = { nodes, runId: () => 'run-1', git, env, say: (l: string) => lines.push(l) }
+  return { env, lines, landings, failure, deps }
+}
+
+describe('dag onDagNodeFailed: preflight-infra-fault salvage', () => {
+  it('re-lands the pulled tip once (no LLM session) and turns the node ok', async t => {
+    const fx = preflightFixture(t, 2)
+    const out = await onDagNodeFailed('s1', fx.failure(INFRA), fx.deps)
+    assert.deepEqual(out, { exit: 0, detail: null, salvaged: true })
+    assert.deepEqual(fx.landings, [INFRA])
+    const log = fx.lines.join('\n')
+    assert.match(log, /salvage=retry:transient:preflight-infra-fault/)
+    assert.match(
+      log,
+      /PREFLIGHT_INFRA_SALVAGE_RETRY id=s1 branch=agents\/s1 sha=a{12} commits_ahead=2/,
+    )
+    const ledger = readFileSync(join(fx.env.KOVO_STATE_DIR, DAG_EARLY_FAILURES_FILE), 'utf8')
+    assert.equal(JSON.parse(ledger.trim()).reason, INFRA)
+  })
+  it('keeps the node failed when the retried landing is red', async t => {
+    const fx = preflightFixture(t, 1)
+    const red = { ...fx.failure(INFRA), land: async () => ({ exit: 1, detail: 'merge-failed' }) }
+    const out = await onDagNodeFailed('s1', red, fx.deps)
+    assert.deepEqual(out, { exit: 1, detail: INFRA, salvaged: false })
+  })
+  it('a zero-commit branch is never salvaged (fail closed)', async t => {
+    const fx = preflightFixture(t, 0)
+    const out = await onDagNodeFailed('s1', fx.failure(INFRA), fx.deps)
+    assert.deepEqual(out, { exit: 1, detail: INFRA, salvaged: false })
+    assert.deepEqual(fx.landings, [])
+    assert.match(fx.lines.join('\n'), /salvage=skip:no-own-commits/)
+    assert.doesNotMatch(fx.lines.join('\n'), /PREFLIGHT_INFRA_SALVAGE_RETRY/)
+  })
+  it('a genuine preflight-review failure is never salvaged', async t => {
+    const fx = preflightFixture(t, 3)
+    const out = await onDagNodeFailed('s1', fx.failure('preflight-review-failed'), fx.deps)
+    assert.deepEqual(out, { exit: 1, detail: 'preflight-review-failed', salvaged: false })
+    assert.deepEqual(fx.landings, [])
+    assert.match(fx.lines.join('\n'), /salvage=skip:not-transient:preflight-review-failed/)
+  })
 })

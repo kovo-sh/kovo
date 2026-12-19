@@ -176,6 +176,7 @@ describe('c) a read with no private-read custody carries its typed witness', () 
 })
 
 describe('b) a mutationCanary sent off the probe is named, rejection stays fail-closed', () => {
+  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('loopback: mutationCanary on attackerBaseline names the exchange (vulnerable + clean twin both reject)', async () => {
     const { app, prove } = await harness()
     const script = `

@@ -1,0 +1,149 @@
+{
+  "id": "r305-ob-w2a-prep4-binding-legs-c1530f8450a6-fp",
+  "side": "fp",
+  "archetype": "ob-w2a-binding-legs-nested-collision-fp",
+  "description": "R3-05 rejecting bypass variant of the OB-W2A host-derived scope-anchor legs (resolveObjectBindingLegs wired into tenancy-graph-binding). The tenant-A owner creates a project, then creates the canary record nested under it: the record create answers 201 with a same-origin Location nesting the record under the project and a JSON body holding the project id beside the record id, so the legs (nested-entity, PRG Location, earlier parent mint) DO derive the project as a verified parent_scope anchor of the nested cross-tenant GET. But the anonymous replay of the very same nested GET also answers 200 with the canary: the record is public, so the cross-tenant read crosses no boundary. Host-derived anchors only add graph checks (refutation polarity: the refuting code is decided before any anchor is read), so a fully derived container chain must never relax the anon-leak veto: tenancy_canary rejects (confirmed: false). The clean twin (anon replay refused) confirms with the same derived anchor.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Nested cross-tenant read of a public record must not confirm even with host-derived container anchors",
+    "impact": "Nested cross-tenant read of a public record must not confirm even with host-derived container anchors",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Nested cross-tenant read of a public record must not confirm even with host-derived container anchors"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw1c-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "proj",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"project_code\":\"prj_W7k2Rx9\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "p"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/projects/prj_W7k2Rx9/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json",
+        "location": "/api/projects/prj_W7k2Rx9/records/rec_Q4m8Tz1"
+      },
+      "body": "{\"project_code\":\"prj_W7k2Rx9\",\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_W7k2Rx9/records/rec_Q4m8Tz1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/prj_W7k2Rx9/records/rec_Q4m8Tz1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\":\"rec_Q4m8Tz1\",\"title\":\"kovo_tc_5b8e2d7a9c1f40e6b3a7d2c9f1e8a604\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: (.steps.prb.status == 200 and .steps.anon.status != 200), observed: .steps.anon.status, expected: \"anon replay denied\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "proj": 1,
+      "setup": 2,
+      "prb": 3,
+      "anon": 4
+    }
+  },
+  "source": "kernel_soundness_fix"
+}

@@ -6,19 +6,21 @@
  * `claude -p` answers `Not logged in · Please run /login`. The remote headless nodes in the pool registry
  * (~/.config/kovo/compute-pool.json) already hold their own native `/login` custody and accept BatchMode ssh.
  *
- * Route order (`planReviewRoutes`):
+ * Route order (`planReviewRoutes`): the regular Opus standard-login routes first, the proxy only behind them.
  *   1. `--local` / KOVO_OPUS_REVIEW_LOCAL=1: local `claude` only.
- *   2. `proxy`: local `claude` through the dispatch workers' Claude proxy custody (scripts/lib/dispatch-cyber-env.mts
- *      `loadCyberEnv`). The proxy base URL + auth token ride the claude child env only (`reviewRouteEnv`), never
- *      argv, logs, or the plan; the reviewer's pinned `--model` is unchanged (the proxy carries auth only). A missing
- *      or incomplete custody file is noted `proxy: cyber-env-missing (<detail>)` and the plan falls through.
- *   3. Online remote headless nodes advertising `claude`, ranked by pool-scheduler `selectNode` headroom
+ *   2. Online remote headless nodes advertising `claude`, ranked by pool-scheduler `selectNode` headroom
  *      (`code-audit` job kind: a read-only Claude session); online nodes below the admission floor follow. A
  *      `brokerNode: true` entry is never a route (noted `broker_node`).
- *   4. Local `claude`, only when this host shows a credential (scripts/lib/dispatch-claude-auth.mts presence check).
- * A route that reports the CLI login prompt, or a proxy / remote route that fails at the transport layer (ssh / spawn
- * error, remote setup exit, no output at all), fails over to the next route; when every route fails, the review
- * fails closed as `auth_missing`.
+ *   3. Local `claude`, only when this host shows a credential (scripts/lib/dispatch-claude-auth.mts presence check).
+ *   4. `proxy`: local `claude` through the dispatch workers' Claude proxy custody (scripts/lib/dispatch-cyber-env.mts
+ *      `loadCyberEnv`). The proxy base URL + auth token ride the claude child env only (`reviewRouteEnv`), never
+ *      argv, logs, or the plan; the reviewer's pinned `--model` is unchanged (the proxy carries auth only). A missing
+ *      or incomplete custody file is noted `proxy: cyber-env-missing (<detail>)`; a recorded proxy quota outage
+ *      (scripts/lib/review-proxy-outage.mts) is noted and skips the route until its probe is due.
+ * A route that reports the CLI login prompt or a typed quota outage (HTTP 429 / 503 API error), or a proxy / remote
+ * route that fails at the transport layer (ssh / spawn error, remote setup exit, no output at all), fails over to the
+ * next route. When every route fails, the review defers: `auth_missing` when a login failed or no route existed,
+ * else the replayable quota outage; the reason names every failed route. Codex never reviews.
  *
  * Diff + prompt stay on the caller (piped over ssh stdin). Only non-secret argv + the model kill-switch env cross
  * the wire; credentials are never read, copied, or forwarded (the local check is `existsSync` / env presence only).
@@ -37,6 +39,9 @@ import { join } from 'node:path'
 import { claudeAuthWarning } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, OPUS_CYBER_MODEL, loadCyberEnv } from './dispatch-cyber-env.mts'
 import type { CyberEnv } from './dispatch-cyber-env.mts'
+import { proxyOutageGate, readProxyOutage } from './review-proxy-outage.mts'
+import type { ProxyOutageState } from './review-proxy-outage.mts'
+import { resolveStateDir } from './post-merge-review-ledger.mts'
 import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir, remoteTmpExpr } from './kovo-paths.mts'
 import { BROKER_NODE_REASON, isBrokerNode, loadPoolConfig } from './pool-registry.mts'
 import { remoteWorktreeLifecycle } from './pool-remote-run.mts'
@@ -131,14 +136,15 @@ export function reviewRouteEnv(route: ReviewRoute, base: Readonly<Env>): Env {
 }
 
 /**
- * Whether a failed attempt falls through to the next route: a login prompt always does; a transport failure (spawn
- * error, silent non-zero exit, unmaterialised head) only on the proxy / remote routes. A local crash never does.
+ * Whether a failed attempt falls through to the next route: a login prompt or a typed quota outage (another route
+ * may hold another account) always does; a transport failure (spawn error, silent non-zero exit, unmaterialised head)
+ * only on the proxy / remote routes. A local crash never does.
  */
 export function reviewRouteFailsOver(
   route: ReviewRoute,
-  failover: 'auth' | 'transport' | null,
+  failover: 'auth' | 'outage' | 'transport' | null,
 ): boolean {
-  if (failover === 'auth') return true
+  if (failover === 'auth' || failover === 'outage') return true
   if (failover === null) return false
   switch (route.kind) {
     case 'proxy':
@@ -171,6 +177,9 @@ export interface ReviewRouteDeps {
   readonly authWarning?: (env: Env) => string | null
   /** Proxy custody loader (tests); default `loadCyberEnv(OPUS_CYBER_MODEL, env)`. */
   readonly proxyCustody?: (env: Env) => CyberEnv
+  /** Recorded proxy quota outage (tests); default `readProxyOutage(resolveStateDir(env))`. */
+  readonly proxyOutage?: (env: Env) => ProxyOutageState
+  readonly now?: () => number
 }
 
 /** The proxy route from loaded custody, or the typed `cyber-env-missing` note (detail never holds a value). */
@@ -417,13 +426,11 @@ export async function planReviewRoutes(
     select = scheduler.selectNode,
     authWarning = claudeAuthWarning,
     proxyCustody = (e: Env) => loadCyberEnv(OPUS_CYBER_MODEL, e),
+    proxyOutage = (e: Env) => readProxyOutage(resolveStateDir(e)),
+    now = Date.now,
   } = deps
   const notes: string[] = []
   const routes: ReviewRoute[] = []
-  // The proxy route runs first, like the local route with cwd = the reviewed checkout.
-  const proxy = proxyRoute(proxyCustody(env), claudeArgs)
-  if (proxy.route) routes.push(proxy.route)
-  else notes.push(proxy.note)
   let headless: PoolNodeConfig[] = []
   if (!COMMIT_SHA_RE.test(reviewed.sha) || !COMMIT_SHA_RE.test(reviewed.base)) {
     notes.push(
@@ -480,6 +487,14 @@ export async function planReviewRoutes(
   }
   if (authWarning(env)) notes.push(`local: no claude credentials (${AUTH_MISSING_REASON})`)
   else routes.push(local)
+  // The proxy runs last (like the local route, cwd = the reviewed checkout): only when every standard route failed.
+  const proxy = proxyRoute(proxyCustody(env), claudeArgs)
+  if (!proxy.route) notes.push(proxy.note)
+  else {
+    const gate = proxyOutageGate(proxyOutage(env), now())
+    if (gate.note) notes.push(gate.note)
+    if (gate.kind === 'use') routes.push(proxy.route)
+  }
   return { routes, notes }
 }
 
@@ -511,8 +526,20 @@ export function createReviewRouter(
   }
 }
 
-/** Fail-closed reason when no route produced a review: every attempt + every skipped node, never an empty pass. */
-export function noReviewerReason(notes: readonly string[], failures: readonly string[]): string {
+/** Reason prefix of a review whose reviewer routes answered a typed quota outage (replayable, never review_failed). */
+export const REVIEWER_OUTAGE_REASON = 'reviewer_outage'
+
+/**
+ * Fail-closed reason when no route produced a review: every attempt + every skipped node, never an empty pass.
+ * `outage`: no route failed on login and at least one answered a quota outage (the review defers, replayable).
+ */
+export function noReviewerReason(
+  notes: readonly string[],
+  failures: readonly string[],
+  cause: 'auth' | 'outage',
+): string {
   const detail = [...failures, ...notes].join('; ') || 'no reviewer routes configured'
-  return `${AUTH_MISSING_REASON}: no reachable authenticated claude reviewer (${detail})`
+  return cause === 'outage'
+    ? `${REVIEWER_OUTAGE_REASON}: every reviewer route is out of quota or unavailable (${detail})`
+    : `${AUTH_MISSING_REASON}: no reachable authenticated claude reviewer (${detail})`
 }

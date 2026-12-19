@@ -6,7 +6,10 @@
  * runner's one longest-first partitioner (`static-check-lanes.mts`), beside one parse of the branch's changed scripts
  * through the node-local gate daemon (`gate-daemon-client.mts`: warm blob ASTs, its own cold fallback on liveness
  * timeout / checker skew). A parse diagnostic is a static failure. `settle` blocks on a FIFO every launch signals on
- * exit (bounded, no polling).
+ * exit (no polling), bounded by a deadline derived from the per-check `--check-timeout-ms` (the longest lane's checks,
+ * plus one unit for runner boot and the daemon parse). The bound is required: an in-process check cannot be
+ * pre-empted, the daemon client's cold fallback has no timer, and a SIGKILLed launch never signals
+ * (`launch-signal-wait.mts`); past it the run is `inconclusive('timeout')`, never a hang.
  *
  * A failing check is a verdict on the branch, carrying the check's own output. A crash, a timeout, a group that
  * names no per-check result, or an unreadable registry is `inconclusive` (merge-infra-verdict.mts): the merge gate
@@ -34,6 +37,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { GateDaemonRun } from './gate-daemon-client.mts'
+import { waitForLaunchSignals } from './launch-signal-wait.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import {
   conclusive,
@@ -71,8 +75,6 @@ const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
   'check-contract-change',
   'check-verdict-flip',
 ])
-/** Wall clock of the whole static phase (the parallel runner lanes beside the gate-daemon parse). */
-const PRE_ENQUEUE_STATIC_TIMEOUT_MS = 180_000
 /** Per-check wall clock inside the runner (run-static-checks `--check-timeout-ms`). */
 const CHECK_TIMEOUT_MS = 60_000
 const TAIL_LINES = 40
@@ -349,7 +351,6 @@ export function startPreEnqueueStaticRatchets(
   const parse = existsSync(DAEMON_CLIENT) ? daemonParseRequest(wt, main, run) : null
   if (parse?.kind === 'inconclusive') return parse
   const request = parse?.value.paths.length ? parse.value : null
-  const deadline = Date.now() + PRE_ENQUEUE_STATIC_TIMEOUT_MS
   const root = mkdtempSync(join(env.TMPDIR || tmpdir(), 'kovo-pre-enqueue-static-'))
   const launches: Launch[] = []
   let signal: number | null = null
@@ -376,6 +377,11 @@ export function startPreEnqueueStaticRatchets(
   const logs = join(root, 'logs')
   const n = Math.min(STATIC_LANE_CONCURRENCY, specs.length)
   const laneOf = staticCheckLanes(specs, n)
+  const longestLane = Math.max(...laneOf.map(k => laneOf.filter(l => l === k).length))
+  // Derived, not invented: a lane runs its checks sequentially, each bounded by CHECK_TIMEOUT_MS; one more unit covers
+  // runner boot and the daemon parse beside the lanes.
+  const budgetMs = (longestLane + 1) * CHECK_TIMEOUT_MS
+  const deadline = Date.now() + budgetMs
   const lanes = Array.from({ length: n }, (_, k) => ({
     k: k + 1,
     dir: join(root, `lane-${k + 1}`),
@@ -405,7 +411,7 @@ export function startPreEnqueueStaticRatchets(
     cancel,
     settle: () => {
       try {
-        const settled = settleLaunches(signal!, launches.length, deadline, () => [
+        const settled = settleLaunches(signal!, launches.length, deadline, budgetMs, () => [
           settleLanes(lanes, logs, specs, laneOf),
           request ? settleDaemonParse(join(root, 'daemon'), request) : conclusive([]),
         ])
@@ -457,23 +463,19 @@ function killGroup(pid: number): void {
   }
 }
 
-/** Block (bounded by `deadline`) until `count` launches signalled the FIFO, then fold their per-launch verdicts. */
+/** Block (until the derived `deadline`) for `count` launch signals on the FIFO, then fold per-launch verdicts. */
 function settleLaunches(
   fifo: number,
   count: number,
   deadline: number,
+  budgetMs: number,
   verdicts: () => Array<InfraVerdict<CheckFailure[]>>,
 ): InfraVerdict<StaticRatchetFailure | null> {
-  const wait = spawnSync('head', ['-c', String(count)], {
-    stdio: [fifo, 'pipe', 'ignore'],
-    encoding: 'utf8',
-    timeout: Math.max(1, deadline - Date.now()),
-    killSignal: 'SIGKILL',
-  })
-  if (wait.error || wait.status !== 0 || wait.stdout.length !== count) {
-    const ms = PRE_ENQUEUE_STATIC_TIMEOUT_MS
-    return inconclusive('timeout', `static ratchets: no result within ${ms}ms`)
-  }
+  const wait = waitForLaunchSignals(fifo, count, deadline)
+  if (wait.kind === 'timeout')
+    return inconclusive('timeout', `static ratchets: no result within ${budgetMs}ms`)
+  if (wait.kind === 'failed')
+    return inconclusive('spawn', `static ratchets: launch signal wait failed: ${wait.detail}`)
   const failed: CheckFailure[] = []
   for (const v of verdicts()) {
     if (v.kind === 'inconclusive') return v

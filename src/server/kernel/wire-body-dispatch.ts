@@ -1,17 +1,19 @@
 /**
  * Wire body dispatch (R3-05 confirmation kernel; extracted from `wire-leaves.ts`): the leaf sink, the bounded JSON leaf
- * walk and every body decoder (JSON, Next.js Flight, SSE, XML / SVG, form, multipart) behind one exhaustive
+ * walk and every body decoder (JSON, NDJSON, Next.js Flight, SSE, XML / SVG, form, multipart) behind one exhaustive
  * {@link decodeBody} dispatch. {@link decodeWireBody} tries the declared media type first, then the strict-first sniff
  * order. HTML is deliberately absent from the sniff order and from body leaves: it is decoded only as veto-direction text
  * (`wire-html-leaves.ts`). Pure, synchronous, zero I/O; every recursion / size dimension sets `truncated` on overflow.
  */
 import { frameFlightLines } from '../core/http/flight-framing.ts'
 import { isFlightMediaType } from '../core/http/next-flight.ts'
+import { isNdjsonMediaType } from '../core/http/stream-horizon.ts'
 import { xmlRefusedForStrictness, tokenizeXml } from '../core/http/xml-wire-codec.ts'
 import { parseSseStream, sseCreditEvents } from './wire-event-leaves.ts'
 
 export type WireLeafFormat =
   | 'json'
+  | 'ndjson'
   | 'flight'
   | 'form'
   | 'multipart'
@@ -186,11 +188,74 @@ const decodeJson: Decoder = (body, sink) => {
   return true
 }
 
+/**
+ * NDJSON / JSON Lines (declared media type only, never sniffed), the same unit rule as the gateway's stream capture: a
+ * record is one LF-terminated non-blank line (one trailing CR stripped). Records are independent JSON documents (an
+ * escaped JSON text never holds a raw LF), so framing is unambiguous. An unterminated last line is a trailing fragment:
+ * never read, and it marks the set `truncated`. A record `JSON.parse` refuses is unreadable: never a leaf, and it marks
+ * the set `truncated` too (absence fails closed). A record that repeats a key inside one object is lossy: `JSON.parse`
+ * folds it last-wins and drops the shadowed value a first-wins server may read, so the set is `truncated` (no consumer
+ * may treat that value as absent from the request; post-merge P0 bf053cbe22ee). A full sink stops the walk (`truncated`).
+ */
+const decodeNdjson: Decoder = (body, sink) => {
+  const lines = body.split('\n')
+  const fragment = lines.pop() ?? ''
+  let records = 0
+  for (const line of lines) {
+    const t = (line.endsWith('\r') ? line.slice(0, -1) : line).trim()
+    if (t === '') continue
+    if (room(sink) === 0) {
+      sink.truncated = true
+      break
+    }
+    const parsed = looksJson(t) ? parseJson(t) : { ok: false as const }
+    if (parsed.ok) walkInto(sink, parsed.value, `ndjson:${records}:`, 'ndjson')
+    if (!parsed.ok || repeatsJsonKey(t)) sink.truncated = true
+    records++
+  }
+  if (fragment.trim() !== '') sink.truncated = true
+  return records > 0 || fragment.trim() !== ''
+}
+
+/**
+ * True when a raw JSON body text repeats a decoded key inside one object. The codec's `JSON.parse` folds it last-wins,
+ * while a first-wins server or gateway may route on the shadowed value (an operation selector such as `method`,
+ * `operationName`, or `query`), so the body names no single observed operation. Keys are JSON-decoded, so an escaped
+ * spelling of the same key also counts; an undecodable key literal fails closed as a repeat.
+ */
+export function repeatsJsonKey(body: unknown): boolean {
+  if (typeof body !== 'string') return false
+  const s = body.trim()
+  if (!s.startsWith('{') && !s.startsWith('[')) return false
+  const stack: Array<Set<string> | null> = []
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]
+    if (ch === '{') stack.push(new Set<string>())
+    else if (ch === '[') stack.push(null)
+    else if (ch === '}' || ch === ']') stack.pop()
+    else if (ch === '"') {
+      let j = i + 1
+      while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1
+      let k = j + 1
+      while (s[k] === ' ' || s[k] === '\t' || s[k] === '\n' || s[k] === '\r') k += 1
+      const keys = stack[stack.length - 1]
+      if (s[k] === ':' && keys) {
+        const key = parseJson(s.slice(i, j + 1))
+        if (!key.ok || typeof key.value !== 'string' || keys.has(key.value)) return true
+        keys.add(key.value)
+      }
+      i = j
+    }
+  }
+  return false
+}
+
 function assertNeverFrame(f: never): never {
   throw new Error(`unhandled Flight frame: ${JSON.stringify(f)}`)
 }
 
-/** Flight rows through the shared framer: every non-blank line must frame as an `<id>:` row; `T` chunks are text. */
+/** Flight rows through the shared framer: every non-blank line must frame as an `<id>:` row; `T` chunks are text. A row
+ * that repeats a JSON key is lossy (last-wins fold, as in {@link decodeNdjson}) and marks the set `truncated`. */
 const decodeFlight: Decoder = (body, sink) => {
   const framed = frameFlightLines(body)
   let decoded = 0
@@ -206,6 +271,7 @@ const decodeFlight: Decoder = (body, sink) => {
         const parsed = parseJson(f.payload)
         if (!parsed.ok) break
         walkInto(sink, parsed.value, `flight:${f.id}:`, 'flight')
+        if (repeatsJsonKey(f.payload)) sink.truncated = true
         decoded++
         break
       }
@@ -222,7 +288,8 @@ const decodeFlight: Decoder = (body, sink) => {
 
 /**
  * WHATWG `text/event-stream`, credit polarity (`wire-event-leaves.ts`): only blank-line-dispatched events become leaves
- * (the last event id persists). A trailing fragment is never read and marks the set `truncated` (absence fails closed).
+ * (the last event id persists). A trailing fragment is never read and marks the set `truncated` (absence fails closed), as
+ * does JSON `data` that repeats a key (last-wins fold, as in {@link decodeNdjson}).
  */
 const decodeSse: Decoder = (body, sink) => {
   const parse = parseSseStream(body)
@@ -234,7 +301,8 @@ const decodeSse: Decoder = (body, sink) => {
     const t = data.trim(),
       parsed = t && looksJson(t) ? parseJson(t) : { ok: false as const }
     if (parsed.ok) walkInto(sink, parsed.value, `sse:${n}:`, 'sse')
-    else push(sink, stringLeaf(`sse:${n}:$`, 'sse', 'data', data))
+    if (parsed.ok && repeatsJsonKey(t)) sink.truncated = true
+    if (!parsed.ok) push(sink, stringLeaf(`sse:${n}:$`, 'sse', 'data', data))
   })
   if (credit.dropped !== null) sink.truncated = true
   return true
@@ -358,6 +426,8 @@ function decodeBody(
   switch (fmt) {
     case 'json':
       return decodeJson(body, sink, null)
+    case 'ndjson':
+      return decodeNdjson(body, sink, null)
     case 'flight':
       return decodeFlight(body, sink, null)
     case 'sse':
@@ -370,7 +440,7 @@ function decodeBody(
       return decodeForm(body, sink, null)
   }
 }
-/** Sniff order: strict grammars first; form (the loosest) last. */
+/** Sniff order: strict grammars first; form (the loosest) last. NDJSON is declared-only (never sniffed). */
 const SNIFF_ORDER: readonly WireBodyFormat[] = Object.freeze([
   'json',
   'flight',
@@ -383,6 +453,7 @@ const SNIFF_ORDER: readonly WireBodyFormat[] = Object.freeze([
 export function declaredBodyFormat(mediaType: string): WireBodyFormat | null {
   if (mediaType === 'application/json' || mediaType === 'text/json' || mediaType.endsWith('+json'))
     return 'json'
+  if (isNdjsonMediaType(mediaType)) return 'ndjson'
   if (isFlightMediaType({ 'content-type': mediaType })) return 'flight'
   if (mediaType === 'text/event-stream') return 'sse'
   if (mediaType === 'application/xml' || mediaType === 'text/xml' || mediaType.endsWith('+xml'))

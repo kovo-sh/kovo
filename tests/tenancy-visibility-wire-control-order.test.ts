@@ -216,6 +216,50 @@ test('B1: an issuer the run axis proves sent after the probe completed issued no
   )
 })
 
+test('R3-05 420ee1d401a1: B1 orders response planes only; post-probe carried planes stay issuers', () => {
+  // A sibling worker's later owner read carrying the victim's own static key in a non-credential header.
+  const ownerKeyRead = (more: Partial<Ex> = {}): Ex => ({
+    id: 'prior_owner_key_read',
+    at: AFTER,
+    path: '/api/v1/notes',
+    persona: 'owner_a',
+    status: 200,
+    body: { results: [] },
+    headers: { 'x-access-key': TOKEN },
+    ...more,
+  })
+  vetoes(
+    { witness: 'self', probeHeaders: KEY_PROBE, prior: [ownerKeyRead()] },
+    'post-probe victim request header carries the key',
+  )
+  vetoes(
+    {
+      witness: 'self',
+      probeHeaders: KEY_PROBE,
+      prior: [ownerKeyRead({ method: 'POST', headers: {}, body: { ok: true } })].map(e => ({
+        ...e,
+        path: `/api/v1/keys?k=${TOKEN}`,
+      })),
+    },
+    'post-probe victim request target carries the key',
+  )
+  vetoes(
+    {
+      witness: 'self',
+      probeHeaders: KEY_PROBE,
+      prior: [
+        session(AFTER, { body: { ok: true }, headers: { authorization: `Bearer ${TOKEN}` } }),
+      ],
+    },
+    'post-probe credential plane carries the key',
+  )
+  // Clean twin: the later owner read never carried the key, and its response may not have issued it (B1 holds).
+  credits(
+    { witness: 'self', probeHeaders: KEY_PROBE, prior: [ownerKeyRead({ headers: {} })] },
+    'post-probe owner read without the key',
+  )
+})
+
 test('B1 fail closed: straddling, unstamped and mixed-axis pairs stay pre-probe issuers', () => {
   const cases: ReadonlyArray<readonly [string, Scenario]> = [
     // Sent before the probe completed (probe done = 26), done after it.
@@ -283,6 +327,40 @@ test('gate: run-wide issuers are never read without a self-denied candidate (out
     { witness: 'outsider', prior: [session(3, { rawBody: false })] },
     'blind prior, outsider witness',
   )
+})
+
+test('end to end: a post-probe owner read carrying the key rejects the canary as anchor public or shared', () => {
+  const ownerKeyRead: Ex = {
+    id: 'prior_owner_key_read',
+    at: AFTER,
+    path: '/api/v1/notes',
+    persona: 'owner_a',
+    status: 200,
+    body: { results: [] },
+    headers: { 'x-access-key': TOKEN },
+  }
+  const r = round({ witness: 'self', probeHeaders: KEY_PROBE, prior: [ownerKeyRead] })
+  const v = evaluateTenancyCanary({
+    priorRunGrants: r.prior,
+    mode: 'read',
+    victimCanary: CANARY,
+    hostMintLedger: [
+      {
+        canary: CANARY,
+        ownerPersona: 'owner_a',
+        ownerTenant: 'tenant-a',
+        purpose: 'victim_seed',
+        mintedInExchangeId: 'setup',
+      },
+    ],
+    victimSetupExchange: r.setup,
+    probeExchange: r.probe,
+    anonExchanges: [...r.pre, ...r.rest].filter(e => e.actorPersona === null),
+    controlExchanges: r.pre.filter(e => e.actorPersona !== null),
+    transcript: [...r.pre, ...r.rest],
+  })
+  assert.equal(v.confirmed, false)
+  assert.equal(v.rejectedBy, SHARED, `${v.rejectedBy ?? ''} ${v.reason}`)
 })
 
 test('end to end: a pre-probe run-wide key issuer still rejects the canary as anchor public or shared', () => {

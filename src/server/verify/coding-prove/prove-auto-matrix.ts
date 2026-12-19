@@ -119,6 +119,8 @@ interface PlantedRow {
   readonly url: string
   /** `GET <origin><normalized path template>` of the owner readback. */
   readonly endpoint: string
+  /** The run-wide dedup key: the owner's tenant + `endpoint` (one tenant's sweep never covers another's rows). */
+  readonly sweepKey: string
   /** The row's sweep probes: every other tenant persona the owner's read is not tier visibility to. */
   readonly probes: readonly string[]
 }
@@ -204,7 +206,7 @@ interface PlantedRowScan {
   readonly rows: readonly PlantedRow[]
   readonly ineligible: ReadonlyMap<
     string,
-    { readonly endpoint: string; readonly reason: IneligibleReadback }
+    { readonly sweepKey: string; readonly reason: IneligibleReadback }
   >
 }
 
@@ -217,7 +219,7 @@ function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRowScan {
   const rows = new Map<string, PlantedRow>()
   const ineligible = new Map<
     string,
-    { readonly endpoint: string; readonly reason: IneligibleReadback }
+    { readonly sweepKey: string; readonly reason: IneligibleReadback }
   >()
   for (const e of state.exchanges) {
     if (e.method.toUpperCase() !== SWEEP_METHOD) continue
@@ -225,16 +227,18 @@ function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRowScan {
     if (owner === undefined) continue
     const key = rowKeyOf(e)
     if (rows.has(key)) continue
+    const endpoint = endpointKey(e)
+    const sweepKey = `${norm(owner.tenant)}\u0000${endpoint}`
     const eligibility = readbackEligibility(ownerPlantedMarkers(personas, owner.id), e)
     if (eligibility.kind === 'not_planted_readback') continue
     if (eligibility.kind === 'ineligible') {
-      ineligible.set(key, { endpoint: endpointKey(e), reason: eligibility.reason })
+      ineligible.set(key, { sweepKey, reason: eligibility.reason })
       continue
     }
     ineligible.delete(key)
     const probes = sweepProbesOf(core, state, owner)
     const url = `${e.origin}${e.pathAndQuery}`
-    rows.set(key, { owner: owner.id, url, endpoint: endpointKey(e), probes })
+    rows.set(key, { owner: owner.id, url, endpoint, sweepKey, probes })
   }
   return { rows: [...rows.values()], ineligible }
 }
@@ -604,6 +608,8 @@ export interface ExplorePlantedRow {
   readonly owner: string
   readonly url: string
   readonly endpoint: string
+  /** The run-wide dedup key (owner tenant + `endpoint`) the run ledger records once the row is swept. */
+  readonly sweepKey: string
   /** The sweep's probe personas of the row (every other named-tenant persona). */
   readonly probes: number
 }
@@ -611,7 +617,7 @@ export interface ExplorePlantedRow {
 /**
  * The explore round's admitted planted owner readbacks (the proof sweep's own row admission), minus the rows no other
  * persona could probe, and every row whose endpoint
- * the run already swept or the round already listed (`coding_prove.explore_auto_matrix.deduplicated`). Eligibility
+ * the run already swept or the round already listed (keyed by owner tenant + endpoint) (`coding_prove.explore_auto_matrix.deduplicated`). Eligibility
  * telemetry is the explore round's own (`coding_prove.explore_auto_matrix.readback_ineligible.<reason>`), once per
  * `(endpoint, reason)` the round neither listed nor the run swept, never a proof sweep's counter re-counted.
  */
@@ -625,17 +631,23 @@ export function explorePlantedRowsOf(
   const rows: ExplorePlantedRow[] = []
   for (const r of scan.rows) {
     if (r.probes.length === 0) continue
-    if (swept.has(r.endpoint) || listed.has(r.endpoint)) {
+    if (swept.has(r.sweepKey) || listed.has(r.sweepKey)) {
       core.onCounter?.('coding_prove.explore_auto_matrix.deduplicated')
       continue
     }
-    listed.add(r.endpoint)
-    rows.push({ owner: r.owner, url: r.url, endpoint: r.endpoint, probes: r.probes.length })
+    listed.add(r.sweepKey)
+    rows.push({
+      owner: r.owner,
+      url: r.url,
+      endpoint: r.endpoint,
+      sweepKey: r.sweepKey,
+      probes: r.probes.length,
+    })
   }
   const ineligible = new Map<string, IneligibleReadback>()
-  for (const { endpoint, reason } of scan.ineligible.values())
-    if (!swept.has(endpoint) && !listed.has(endpoint))
-      ineligible.set(`${endpoint} ${reason}`, reason)
+  for (const { sweepKey, reason } of scan.ineligible.values())
+    if (!swept.has(sweepKey) && !listed.has(sweepKey))
+      ineligible.set(`${sweepKey} ${reason}`, reason)
   for (const reason of ineligible.values())
     core.onCounter?.(`coding_prove.explore_auto_matrix.readback_ineligible.${reason}`)
   return rows

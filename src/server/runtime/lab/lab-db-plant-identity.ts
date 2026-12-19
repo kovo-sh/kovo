@@ -27,6 +27,9 @@
  *     references), its attested values (never its operator-chosen handle) may name the ONE row of any other
  *     single-primary-key table under the same exact-value rules; a row two such personas both name refuses each
  *     `identity_ambiguous`. No key-shape or column-name soft FK is ever inferred.
+ * Every resolved identity row (whichever stage decided it) also gains its genuine 1:1 companions as facets: the one row of
+ * each table whose NOT NULL UNIQUE (or sole-primary-key) declared FK column holds the identity row's key
+ * (`withOneToOneFacets`); a shared (non-UNIQUE) FK child is never a facet.
  * Every resolved identity row then gets its proven exclusive tenant-root rows (`lab-db-plant-tenant-root.ts`); an
  * identity row holding several rows of a proven tenant-root table refuses the persona as `identity_shared`. A catalog
  * declaring no FK at all refuses every persona `no_declared_fk_graph` before any read.
@@ -50,7 +53,7 @@ export type IdentityOutcome =
   | {
       readonly kind: 'row'
       readonly row: DbRowRef
-      /** The identity row's 1:1 UNIQUE-FK companion rows its persona's own values also named (empty: none). */
+      /** The identity row's 1:1 UNIQUE-FK companion rows (its persona's values named them, or their FK cell holds its key). */
       readonly facets: readonly DbRowRef[]
       /** The identity row's proven exclusive tenant-root rows (empty: none proven). */
       readonly tenantRoots: readonly DbRowRef[]
@@ -580,8 +583,55 @@ async function resolveUnreferenced(
 }
 
 /**
+ * Every resolved identity row joined with its genuine 1:1 companions, whichever stage resolved it (a single value, the
+ * all-ambiguous intersection, a credential principal): for each table declaring a `oneToOneFks` edge to the identity
+ * row's table (a NOT NULL single-column UNIQUE or sole-primary-key FK column, so the identity row holds at most one such
+ * child), the row whose own FK cell equals the identity row's key, all in ONE batched lookup. An edge naming >= 2 rows
+ * (the catalog's UNIQUE promise broken) adds nothing, a non-UNIQUE (shared) FK is never an edge, and a companion row
+ * another persona's identity row or facet names is never added (fail closed toward no facet).
+ */
+async function withOneToOneFacets(
+  plant: DbPlant,
+  graph: DbSchemaGraph,
+  staged: readonly StagedOutcome[],
+  signal: AbortSignal,
+): Promise<StagedOutcome[]> {
+  const reqs: { at: number; req: DbKeyLookup }[] = []
+  for (const [at, o] of staged.entries()) {
+    if (o.kind !== 'row') continue
+    for (const [table, t] of graph.tables)
+      for (const fk of oneToOneFks(graph, t, o.row.table))
+        if (singlePkOf(graph, table) !== null)
+          reqs.push({ at, req: { table, columns: [fk.column], values: [o.row.pk] } })
+  }
+  if (reqs.length === 0) return [...staged]
+  const found = await plant.lookupKeys(
+    reqs.map(r => r.req),
+    signal,
+  )
+  const discovered = staged.map((): DbRowRef[] => [])
+  for (const [i, r] of reqs.entries()) {
+    const [only, ...more] = keysOf(found[i], r.req, 'facet lookup')
+    if (only !== undefined && more.length === 0)
+      discovered[r.at]!.push({ table: r.req.table, pk: only })
+  }
+  const named = staged.map(o =>
+    o.kind === 'row' ? new Set([o.row, ...o.facets].map(rowId)) : new Set<string>(),
+  )
+  const claimed = (f: DbRowRef, at: number): boolean =>
+    named.some((n, other) => other !== at && n.has(rowId(f))) ||
+    discovered.some((d, other) => other !== at && d.some(g => rowId(g) === rowId(f)))
+  return staged.map((o, at): StagedOutcome => {
+    if (o.kind !== 'row') return o
+    const own = discovered[at]!.filter(f => rowId(f) !== rowId(o.row) && !claimed(f, at))
+    return { ...o, facets: [...new Map([...o.facets, ...own].map(f => [rowId(f), f])).values()] }
+  })
+}
+
+/**
  * Every persona's identity row (aligned with `personas`): exact values in ONE read, credential principals in ONE more
- * (+ <= 2 FK-dominance reads), the unreferenced-table exact stage in <= 1 more, the tenant-root walk in 3 more.
+ * (+ <= 2 FK-dominance reads), the unreferenced-table exact stage in <= 1 more, the 1:1 facet lookup in <= 1 more, the
+ * tenant-root walk in 3 more.
  */
 export async function resolveIdentities(
   plant: DbPlant,
@@ -604,8 +654,11 @@ export async function resolveIdentities(
   const outcomes = principal.map((p, at) => joinCredential(p.outcome, credential[at]!))
   await resolveUnreferenced(plant, graph, principals, personas, outcomes, signal)
   vetoSharedCredentialRows(personas, outcomes, credential)
-  const staged = outcomes.map(
-    (o): StagedOutcome => o ?? { kind: 'refused', reason: 'identity_unresolved' },
+  const staged = await withOneToOneFacets(
+    plant,
+    graph,
+    outcomes.map((o): StagedOutcome => o ?? { kind: 'refused', reason: 'identity_unresolved' }),
+    signal,
   )
   const rows = staged.flatMap((o, at) => (o.kind === 'row' ? [{ at, row: o.row }] : []))
   const walked = await resolveTenantRoots(

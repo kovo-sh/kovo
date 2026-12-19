@@ -8,12 +8,15 @@
  *    with `poisons()`'s pre-anchor excuse); an unsealed, 5xx, throttled, ambiguous or cookie-minting refusal is
  *    `unobserved` (it may have taken effect); a redirect is `redirected`; a sealed `ok` is `served`. `refused` only
  *    ever exempts: the single-use veto reads every not-served replay, so a tighter refusal never lifts a veto.
- *  - `sent.held`: decoded path segments, query values, whole JSON request body leaves, non-volatile header values and
- *    every credential value the broker does not attest it injected from a persona vault (`wireAuthCustody`): the values
- *    the request literally carries, the only plane the kernel's exemptions read. `sent.readings`: the link closure of
- *    the target and of every string leaf, and every credential value's base64 (RFC 7617 Basic `user-id:password`)
- *    readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy or non-JSON request
- *    body, or an unreadable (masked, malformed) unattested credential.
+ *  - `sent.held`: decoded path segments, query values, whole JSON request body leaves (PGI W1: an
+ *    `application/x-www-form-urlencoded` body's decoded field values, read through the shared lossless value planes
+ *    `../wire-value-planes.ts`), non-volatile header values and every credential value the broker does not attest it
+ *    injected from a persona vault (`wireAuthCustody`): the values the request literally carries, the only plane the
+ *    kernel's exemptions read. `sent.readings`: the link closure of the target, of every string leaf and of every form
+ *    field value, every form field name, and every credential value's base64 (RFC 7617 Basic `user-id:password`)
+ *    readings, relay candidates only. `blind` (fail closed) on an undecodable segment, query, lossy, undecodable or
+ *    non-JSON non-form request body (a repeated form key or malformed escape too), or an unreadable (masked,
+ *    malformed) unattested credential.
  *  - `issued`: JSON response body leaves (wire numerals plus their decoded reading), `Location` target values and `Set-Cookie` values; `null` on a partial,
  *    repeated-key or non-JSON response body or an unobserved header plane.
  *  - A JSON string leaf on a relay plane also contributes its link closure (path segments, query values and fragment,
@@ -54,6 +57,9 @@ import {
 } from '../../support/request-credentials.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import type { CodecPath } from '../entity-binding.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../../evidence-view/custody-view.ts'
+import type { FactExchange } from '../../fact-graph/types.ts'
+import { exchangeValuePlanes } from '../wire-value-planes.ts'
 import {
   bodyText,
   isCleanClientRejection,
@@ -294,17 +300,59 @@ function addCredentialReadings(value: string, out: Set<string>): void {
 
 const BLIND: GrantHopSent = Object.freeze({ kind: 'blind' })
 
+/** The request custody view the shared value planes read form bodies through (`null`: the seal refused, fail closed). */
+type FormView = () => FactCustodyView | null
+
+/**
+ * The request's declared media type, read as the shared value planes read it (the ordered `content-type` entry), so
+ * the codec chosen here is the codec the planes decoded with.
+ */
+function requestMediaType(f: FactExchange): string {
+  let contentType = ''
+  for (const [name, value] of Object.entries(f.requestHeaders))
+    if (name === 'content-type') contentType = value
+  return contentType.split(';', 1)[0]!.trim().toLowerCase()
+}
+
+/**
+ * A form body's decoded field values into `held` (with their link closure into `readings`) and its field names into
+ * `readings` (`false`: the request side is not whole, e.g. a repeated key or malformed escape, fail closed).
+ */
+function formBodyValues(
+  view: FactCustodyView | null,
+  f: FactExchange,
+  held: Set<string>,
+  readings: Set<string>,
+): boolean {
+  if (view === null) return false
+  const request = exchangeValuePlanes(view, f).request
+  if (request.kind === 'blind') return false
+  for (const v of request.values) {
+    // The form codec's own reading only (`form:` keys): never the fact graph's derived operation args.
+    if (v.plane !== 'request_body' || v.role === 'raw' || !v.key.startsWith('form:')) continue
+    if (v.role === 'key') {
+      readings.add(v.value)
+      continue
+    }
+    held.add(v.value)
+    addStringLeaf(v.value, readings)
+  }
+  return true
+}
+
 /**
  * What the request sends, minus only the host-attested injected credential: the literal `held` values and their
  * speculative decoder `readings` (`blind`: an unreadable request, fail closed).
  */
-function sentPlanes(p: FactEvidenceProjection, arm: CustodyArm): GrantHopSent {
+function sentPlanes(p: FactEvidenceProjection, arm: CustodyArm, forms: FormView): GrantHopSent {
   const [held, readings] = [new Set<string>(), new Set<string>()]
   const target = arm.fact.pathAndQuery
   if (!targetValues(target, readings) || !heldTargetValues(target, held)) return BLIND
   const body = bodyText(p, arm, 'request')
   if (body === null) return BLIND
-  if (body !== '') {
+  if (body !== '' && requestMediaType(arm.fact) === 'application/x-www-form-urlencoded') {
+    if (!formBodyValues(forms(), arm.fact, held, readings)) return BLIND
+  } else if (body !== '') {
     const read = eachWireJsonLeaf(body, leaf => {
       held.add(leaf.spelling)
       addRelayLeaf(leaf, readings)
@@ -360,6 +408,7 @@ function grantWindowHop(
   arm: CustodyArm,
   prober: string | null,
   grantor: string | null,
+  forms: FormView,
 ): GrantWindowHop {
   const actor = arm.fact.isAnonymous ? null : arm.fact.canonicalActor
   const principal =
@@ -377,7 +426,7 @@ function grantWindowHop(
     principal,
     effect: op.ok && op.value.isReadOperation ? 'safe_read' : 'write',
     outcome: hopOutcome(p, arm),
-    sent: sentPlanes(p, arm),
+    sent: sentPlanes(p, arm, forms),
     issued: issuedValues(p, arm),
     setCookie: 'kind' in cookies || cookies.length !== 0 ? 'issued' : 'none',
   })
@@ -405,8 +454,19 @@ export function crossTenantGrantWindow(
   const actorOf = (arm: CustodyArm): string | null =>
     arm.fact.isAnonymous ? null : arm.fact.canonicalActor
   const [prober, grantor] = [actorOf(input.probe), actorOf(input.anchor)]
+  // One custody seal over every window arm, taken only when a form body needs the shared value planes.
+  let formView: FactCustodyView | null | undefined
+  const forms: FormView = () => {
+    if (formView === undefined) {
+      const facts = new Map(
+        [input.anchor, input.probe, ...input.ledger].map(a => [a.fact.exchangeId, a.fact] as const),
+      )
+      formView = sealFactCustodyView([...facts.values()])
+    }
+    return formView
+  }
   const hop = (arm: CustodyArm): GrantWindowHop => {
-    const h = grantWindowHop(p, arm, prober, grantor)
+    const h = grantWindowHop(p, arm, prober, grantor, forms)
     const value = input.issuedExemptions.get(h.id)
     if (value === undefined || h.principal !== 'prober' || h.issued === null) return h
     return Object.freeze({ ...h, issued: new Set([...h.issued].filter(v => v !== value)) })

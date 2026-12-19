@@ -1,0 +1,157 @@
+{
+  "id": "r305-cc-r3-k3-narrow-r2-b8d7aab390c9-fp",
+  "side": "fp",
+  "archetype": "r3-05-authz-causal-bridge-cross-tenant-split",
+  "description": "R3-05 independent review (CC-R3 K3 third-tenant outsider carried on the small-domain effect): rejecting FP pin. A cross-tenant archive flip whose only third-tenant 'denial' of the probe's own request lands AFTER the probe, while the outsider is served the same operation on its own object (the capability twin a canonical_op_denied outsider would cite). A stale or post-probe outsider control never discharges, and an outsider's own served write never stands in for a denial of the victim's request.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Post-probe third-tenant denial claimed as the cross-tenant boolean flip control",
+    "vulnClass": "idor",
+    "impact": "No fresh third-tenant control precedes the write; the flip is unproven as a tenant-boundary crossing."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A cross-tenant prober archived an item of another org.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [
+    {
+      "handle": "owner",
+      "roleLabel": "admin (org-b)",
+      "role": "admin",
+      "tenant": "org-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=owner"
+    },
+    {
+      "handle": "prober",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=prober"
+    },
+    {
+      "handle": "outsider",
+      "roleLabel": "member (org-c)",
+      "role": "member",
+      "tenant": "org-c",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=outsider"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\",\"archived\":false,\"status\":\"open\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/peer-own-1",
+      "persona": "outsider",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"peer-own-1\",\"tenant_id\":\"org-c\",\"archived\":true}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "prober",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\",\"archived\":true,\"status\":\"open\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "outsider",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}",
+      "requestJson": {
+        "archived": true
+      }
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": "owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-1\",\"tenant_id\":\"org-b\",\"title\":\"quarterly\",\"archived\":true,\"status\":\"open\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ outsiderDeniedAfterProbe: (.steps.c3.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: the only third-tenant denial follows the probe\" }"
+  },
+  "source": "independent_review"
+}

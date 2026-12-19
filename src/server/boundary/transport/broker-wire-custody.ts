@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
-import { hasDuplicateJsonKey } from '../../core/ports/recorded-exchange.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { type NamedSecret, redact } from '../../redact.ts'
 import type { BrokerRequestBodyProjection } from './broker-types.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
@@ -70,13 +70,9 @@ function decodeSegment(segment: string): Buffer | null {
 
 function parseJsonObject(bytes: Buffer): Record<string, unknown> | null {
   const text = bytes.toString('utf8')
-  if (hasDuplicateJsonKey(text)) return null
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return null
-  }
+  const wire = parseWireJsonText(text)
+  if (wire.kind !== 'unique') return null
+  const parsed = wire.value
   return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
     ? (parsed as Record<string, unknown>)
     : null

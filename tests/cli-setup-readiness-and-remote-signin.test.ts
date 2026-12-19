@@ -2,7 +2,7 @@
  * `kovo setup` readiness and remote sign-in (hermetic: recorded fakes, jobs inline, temp homes, fake env):
  * - an engine switch never reports ready before the lab is probed again after the new server started;
  * - the ready envelope carries a fresh sign-in link when the browser did not open, and over SSH names the port forward;
- * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/profile route and never a localhost link;
+ * - a rejected OPENROUTER_API_KEY over SSH leads with the new-key/key-prompt route and never a localhost link;
  * - `--app-url` is checked from this computer, registered as a project, and never silently ignored later.
  */
 import assert from 'node:assert/strict'
@@ -70,14 +70,15 @@ test('the ready envelope carries a fresh one-time sign-in link when the browser 
   assert.doesNotMatch(result.data.message, /ssh -L/)
 })
 
-test('over SSH the ready envelope says the dashboard port must be forwarded', async t => {
+test('over SSH the ready envelope gives the exact forward first and spends no sign-in link', async t => {
   const { cli, setup } = harness(t)
   setup.presentDashboard = async () => false
   const result = await cli(['setup', '--json', '--app-current'], { env: SSH })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.remote, true)
-  assert.match(result.data.message, /ssh -L 8000:127\.0\.0\.1:8000/)
-  assert.ok(result.data.message.includes(pairing))
+  assert.equal(result.data.signInUrl, null)
+  assert.match(result.data.message, /ssh -N -L 8000:127\.0\.0\.1:8000 \S+@10\.0\.0\.3`/)
+  assert.ok(!result.data.message.includes(pairing))
 })
 
 function signInHome(t: TestContext) {
@@ -86,10 +87,11 @@ function signInHome(t: TestContext) {
   return dir
 }
 
-test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the profile line', async () => {
+test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the key-prompt line', async () => {
   const ctx = util.createContext({
     env: { ...SSH, OPENROUTER_API_KEY: 'sk-or-v1-rejected-key' },
     homedir: '/nonexistent',
+    platform: 'linux',
     request: async () => ({ status: 401, headers: {}, text: '{}' }),
   })
   const result = await auth.prepareOpenRouter(ctx, {
@@ -98,10 +100,12 @@ test('a rejected OPENROUTER_API_KEY over SSH leads with the new key and the prof
   assert.equal(result.kind, 'remote')
   assert.match(result.reason, /rejected the key in OPENROUTER_API_KEY/)
   assert.ok(result.reason.includes(auth.OPENROUTER_KEYS_URL))
-  assert.match(
-    result.reason,
-    /replace the export OPENROUTER_API_KEY=\.\.\. line in your shell profile/,
+  assert.ok(
+    result.reason.includes(
+      'run this in your own terminal (not through the agent): ~/.kovo/bin/kovo setup --key-prompt',
+    ),
   )
+  assert.equal(result.command, '~/.kovo/bin/kovo setup --key-prompt')
   assert.ok(!result.reason.includes('sk-or-v1-rejected-key'))
   const outcome = recovery.modelOutcome(result, null)
   assert.deepEqual(outcome.data, { signInUrl: null, remote: true })

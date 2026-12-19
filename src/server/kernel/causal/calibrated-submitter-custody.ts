@@ -19,7 +19,12 @@
  * calibration write inside it (a cycle that could have flipped or regranted the victim never calibrates).
  */
 import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
-import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
+import {
+  foldSealedOutcome,
+  outcomeAdmits,
+  type CustodyArm,
+  type FactEvidenceProjection,
+} from '../support/typed-outcome.ts'
 
 /** The owner's calibration cycle on its independent entity (`A`: a cited id before sealing, a custody arm after). */
 export interface CalibrationCycleArms<A> {
@@ -194,7 +199,12 @@ export interface CalibratedVictimArms {
 
 /**
  * `null` when the cited calibration arms hold their custody tree (`CALIBRATION_CUSTODY` for an action-button submitter,
- * `COMMAND_CUSTODY` for a REST/JSON command), else the first failed obligation.
+ * `COMMAND_CUSTODY` for a REST/JSON command), else the first failed obligation. A REST/JSON calibration credits a
+ * command as the cause of its entity's move only when that command was executed: each cited owner command must be a
+ * served substantive `2xx` (`ok` / `credit`, the probe's own bar), else `calibration_command_unserved` (a refused
+ * command beside an organic, e.g. scheduled, flip never calibrates). An action-button calibration submission owes the
+ * probe's own bar too (`smallDomainStage`: a served `2xx` or a non-auth-sink redirect, a PRG candidate its `calAfter`
+ * re-read witnesses), else `calibration_submission_unserved` (a refused or auth-sunk submission never calibrates).
  */
 export function calibrationCustodyMiss(
   p: FactEvidenceProjection,
@@ -221,7 +231,10 @@ export function calibrationCustodyMiss(
       after2: id(second.after),
     }
     const r = evaluateObligationTree(COMMAND_CUSTODY, p.view, { arms, groups: {} })
-    return r.ok ? null : r.code
+    if (!r.ok) return r.code
+    const served = (c: CommandCycleArms<CustodyArm>) =>
+      outcomeAdmits(foldSealedOutcome(p.view, c.submission.ref), 'ok', 'credit')
+    return served(first) && served(second) ? null : 'calibration_command_unserved'
   }
   const arms = {
     ...victim,
@@ -229,5 +242,9 @@ export function calibrationCustodyMiss(
     calAfter: id(f.calibration.after),
   }
   const r = evaluateObligationTree(CALIBRATION_CUSTODY, p.view, { arms, groups: {} })
-  return r.ok ? null : r.code
+  if (!r.ok) return r.code
+  const o = foldSealedOutcome(p.view, f.calibration.submission.ref)
+  const served =
+    outcomeAdmits(o, 'ok', 'credit') || (o.kind === 'other' && o.outcome.kind === 'redirect')
+  return served ? null : 'calibration_submission_unserved'
 }

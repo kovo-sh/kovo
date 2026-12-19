@@ -1,7 +1,8 @@
 /**
  * DEVEX-FRICTION-FIX a: scripts/worker-self-check.sh ends a failed run with `worker-self-check: FAILED_STEPS=<steps>`
- * and the last 15 log lines of each failed command; a passing run (cold tsc buildinfo included) prints neither. The
- * real script runs in a temp git checkout whose step commands are stubs (node scripts printing known output).
+ * and the last 15 log lines of each failed command; a passing run (cold tsc buildinfo included) prints neither. A
+ * static-ratchet exit 75 (no verdict) is reported as INCONCLUSIVE: never OK, never a failed step. The real script
+ * runs in a temp git checkout whose step commands are stubs (node scripts printing known output).
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -93,4 +94,27 @@ test('real process: a green run (cold tsc buildinfo) prints a note, no FAILED_ST
   assert.match(r.stdout, /note: cold \.kovo\/tsc\.tsbuildinfo/)
   assert.doesNotMatch(r.stdout, /FAILED/)
   assert.match(r.stdout, /worker-self-check: OK in \d+s\s*$/)
+})
+
+test('real process: a ratchet exit 75 is INCONCLUSIVE (deferred to merge gate): exit 0, neither OK nor FAILED', t => {
+  const r = selfCheck(checkout(t, { oxfmt: 0, ratchets: 75 }))
+  assert.equal(r.status, 0, r.stdout + r.stderr)
+  assert.match(
+    r.stdout,
+    /^worker-self-check: static ratchets INCONCLUSIVE \(deferred to merge gate\): not a pass, not a branch failure$/m,
+  )
+  assert.match(
+    r.stdout,
+    /^worker-self-check: INCONCLUSIVE_STEPS=static ratchets \(pre-enqueue registry\) \(deferred to merge gate/m,
+  )
+  assert.doesNotMatch(r.stdout, /FAILED/)
+  assert.doesNotMatch(r.stdout, /worker-self-check: OK in/)
+  assert.match(r.stdout, /worker-self-check: INCONCLUSIVE in \d+s\s*$/)
+})
+
+test('real process: a ratchet exit 75 beside a failed step still fails the self-check', t => {
+  const r = selfCheck(checkout(t, { oxfmt: 1, ratchets: 75 }))
+  assert.equal(r.status, 1, r.stdout + r.stderr)
+  assert.match(r.stdout, /^worker-self-check: FAILED_STEPS=oxfmt \(changed files\)$/m)
+  assert.match(r.stdout, /worker-self-check: FAILED in \d+s\s*$/)
 })

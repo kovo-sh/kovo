@@ -74,6 +74,7 @@ import {
   type LabProvisioningMetadata,
 } from '../runtime/lab/lab-persona-provisioner.ts'
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
+import { memoizedStaticPass } from './session-static-memo.ts'
 import type { Run } from '../store.ts'
 import {
   buildHostRolePremisesFromPolicy,
@@ -252,27 +253,19 @@ function repoPolicyPass(input: RepoPolicyIndexInput, host: PolyglotSyntaxIndex):
   return { policyStage, sinkIndexStage, walkedRels }
 }
 
-/** Build the session's static surface ONCE (empty on black-box runs or an aborted graph). */
-export function buildSessionStaticSurface(
-  input: BuildSessionStaticSurfaceInput,
-): SessionStaticSurface {
-  const { graph, run, assignmentId, repoDir } = input
-  if (!repoDir || graph.signal.aborted) return emptySurface()
-  const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
-    graph.storage.event(run.id, kind, message, { assignmentId, ...detail })
-  }
-  const attempt = gatedAttempt(graph.signal, input.deadlineMs)
-
+/** The repo-derived part of the static pass (route IR, policy walk + index, obligations), memoizable by content. */
+function analyzeRepoStatics(
+  repoDir: string,
+  input: Pick<BuildSessionStaticSurfaceInput, 'runtimeServerActions' | 'deadlineMs'>,
+  signal: AbortSignal,
+) {
+  const attempt = gatedAttempt(signal, input.deadlineMs)
   const routeIrStage = degradeTo(
     attempt('session.route_ir', () =>
-      extractDeclaredRouteIR({
-        source: { kind: 'root', root: repoDir },
-        signal: graph.signal,
-      }),
+      extractDeclaredRouteIR({ source: { kind: 'root', root: repoDir }, signal }),
     ),
     null,
   )
-  const routeIr = routeIrStage.value?.records ?? []
   // Repo-relative files each bounded walk reached (repo topology for `reposIndexed`; never emitted as telemetry).
   const walkedRels: string[] = []
   // ONE syntax phase for the policy walk and the obligation stage: ORM adapters reuse the policy walk's lowered IR.
@@ -282,7 +275,7 @@ export function buildSessionStaticSurface(
         repoDir,
         runtimeServerActions: input.runtimeServerActions,
         deadlineMs: input.deadlineMs,
-        signal: graph.signal,
+        signal,
       },
       host,
     )
@@ -298,7 +291,7 @@ export function buildSessionStaticSurface(
         return collectDataAccessObligations(repoDir, {
           adapters: SESSION_ORM_ADAPTERS,
           scopingDiff: diffOrmQueryScoping,
-          signal: graph.signal,
+          signal,
           budgets,
           index,
           syntax: { kind: 'syntax_index', host, repoRoot: repoDir },
@@ -308,7 +301,47 @@ export function buildSessionStaticSurface(
     )
     return { pass, data }
   })
-  if (shared.parse.calls > 0)
+  return { routeIrStage, walkedRels, shared }
+}
+type RepoStaticAnalysis = ReturnType<typeof analyzeRepoStatics>
+
+/**
+ * A complete, deterministic analysis: every stage ok, no grammar fault / breaker trip (a call timeout is wall-clock
+ * shaped) and no index file the deadline skipped. Anything else is re-analysed by the next run (never reused).
+ */
+function reusableAnalysis(a: RepoStaticAnalysis): boolean {
+  const { pass, data } = a.shared.value
+  const stages = [a.routeIrStage, pass.policyStage, pass.sinkIndexStage, data]
+  return (
+    stages.every(s => s.status === 'ok') &&
+    a.shared.parse.faults === 0 &&
+    a.shared.parse.breakerTrips === 0 &&
+    (pass.sinkIndexStage.value?.counts.filesSkipped ?? 0) === 0
+  )
+}
+
+/** Build the session's static surface ONCE (empty on black-box runs or an aborted graph). */
+export function buildSessionStaticSurface(
+  input: BuildSessionStaticSurfaceInput,
+): SessionStaticSurface {
+  const { graph, run, assignmentId, repoDir } = input
+  if (!repoDir || graph.signal.aborted) return emptySurface()
+  const event = (kind: string, message: string, detail: Record<string, unknown>): void => {
+    graph.storage.event(run.id, kind, message, { assignmentId, ...detail })
+  }
+  const memo = memoizedStaticPass({
+    repoDir,
+    options: { runtimeServerActions: input.runtimeServerActions, env: defaultRuntimeEnv().env },
+    live: !graph.signal.aborted && Date.now() < input.deadlineMs,
+    compute: () => analyzeRepoStatics(repoDir, input, graph.signal),
+    reusable: reusableAnalysis,
+  })
+  if (memo.outcome.kind !== 'off')
+    event('session.static_surface.memo', 'session static pass memo consulted', memo.outcome)
+  const { routeIrStage, walkedRels, shared } = memo.value
+  const routeIr = routeIrStage.value?.records ?? []
+  // A hit ran no grammar phase: its cached counts are never re-reported as this run's grammar work.
+  if (memo.outcome.kind !== 'hit' && shared.parse.calls > 0)
     event('session.polyglot_parse', 'polyglot grammar worker phase closed', shared.parse)
   const { policyStage, sinkIndexStage } = shared.value.pass
   const dataStage = shared.value.data

@@ -61,7 +61,9 @@ import {
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
+  classifyCapabilityOutcome,
   evaluateSuperiorTargetMutation,
+  exactKey,
   unobservedCapabilityLattice,
   type CapabilityLattice,
 } from '../support/capability-lattice.ts'
@@ -939,16 +941,42 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
   }
   /**
    * C68-W1-K1 / WRU-K4c: one authoritative `>= requiredRole` predicate shared across privileged-control checks, dynamic
-   * premises and `lowerRoleControlServed`: the exact attested role, or a role whose holder the pre-probe lattice shows
-   * strictly dominating a holder of the required role (wire proof, never a role-name ladder); a past-ceiling lattice
-   * credits only the exact role.
+   * premises and `lowerRoleControlServed`: the exact attested role, or a role proven on the pre-probe lattice (wire
+   * proof, never a role-name ladder) dominating a required-role holder that no required-role holder refutes and served
+   * every exact pre-probe request a required-role holder was served (positive coverage: one separating cell, such as an
+   * address-free self-scoped read, never ranks a role it never showed holding the required role's capabilities). The
+   * probe actor sits below `requiredRole`, so its own role, or any role the actor itself holds, is never credited; a
+   * past-ceiling lattice credits only the exact role.
    */
+  const unrefuted = (w: ReturnType<typeof latticeRoleOrder>) =>
+    w.kind !== 'refuted' && w.kind !== 'unobserved'
+  const servedKeys = (who: readonly string[]): ReadonlySet<string | null> =>
+    new Set(
+      prior.flatMap(f =>
+        f.tenant === tenant &&
+        f.canonicalActor !== null &&
+        who.includes(f.canonicalActor) &&
+        classifyCapabilityOutcome(f) === 'success'
+          ? [exactKey(f)]
+          : [],
+      ),
+    )
+  // An unkeyable served request (`null`) is never provably covered: fail closed.
+  const covers = (above: readonly string[], req: readonly string[]): boolean => {
+    const need = servedKeys(req),
+      have = servedKeys(above)
+    return need.size > 0 && !need.has(null) && [...need].every(k => have.has(k))
+  }
   const atLeast = (reqRole: string) => (r: string | null) => {
     const x = normStr(r)
     if (x === reqRole) return true
-    if (!x || gap !== null) return false
-    const above = holders(x)
-    return holders(reqRole).some(g => above.some(h => h !== g && rank(g, h)))
+    if (!x || x === role || gap !== null) return false
+    const above = holders(x),
+      req = holders(reqRole)
+    if (!actor || above.includes(actor)) return false
+    if (!req.every(g => unrefuted(latticeRoleOrder(lat, tenant, g, above)))) return false
+    if (!covers(above, req)) return false
+    return req.some(g => above.some(h => h !== g && rank(g, h)))
   }
   return { actor, over, order, lat, atLeast }
 }

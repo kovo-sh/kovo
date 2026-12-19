@@ -27,13 +27,14 @@
  * `--fail-on-accounting-broken` and `accountingHealth` is broken, 2 usage / fail-closed cassette error.
  */
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { availableParallelism, homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { redact } from '../src/server/redact.ts'
 import { atomicWriteJsonSync } from './lib/atomic-json.mts'
+import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './lib/kovo-paths.mts'
 import { auditSnapshotArmDemands, renderArmDemandLine } from './lib/proof-gt-arm-demand.mts'
 import {
   bundleProvenance,
@@ -55,8 +56,8 @@ import {
 import { replayCassettesParallel } from './lib/proof-gt-replay-worker.mts'
 
 const USAGE =
-  'Usage: node scripts/proof-gt-replay.mts --cassettes <path> [--baseline <prev.json>] [--bucket <reason>] ' +
-  '[--apps <a,b>] [--jobs <n>] [--fail-on-fp] [--fail-on-accounting-broken] [--json <out.json>] ' +
+  'Usage: node scripts/proof-gt-replay.mts [--cassettes <path>] [--baseline <prev.json>] [--bucket <reason>] ' +
+  '[--apps <a,b>] [--target <bucket-or-app>] [--summary] [--jobs <n>] [--fail-on-fp] [--fail-on-accounting-broken] [--json <out.json>] ' +
   '[--write-live-md <path>] [--max-age-hours <h>]'
 
 class UsageError extends Error {}
@@ -286,11 +287,44 @@ function atomicWriteText(path: string, text: string): void {
   }
 }
 
-function renderText(r: Report): string {
+const renderHeadline = (r: Report): string =>
+  `proof-gt-replay: provable0fp=${r.provable0fp}/${r.totalFindings} ceiling=${r.ceilingPct}% ` +
+  `decoys=${r.decoysChecked} fpP0=${r.fpP0} rejectedTwins=${r.explicitlyRejectedTwins} ` +
+  `gate=${r.gatePassed ? 'pass' : 'FAIL'} replayed=${r.replayed} elapsedMs=${r.elapsedMs}`
+
+const renderDeltaLine = (d: Delta): string =>
+  `delta: newlyUnlocked=${d.newlyUnlocked.length} regressed=${d.regressed.length} ` +
+  `newFpDecoys=${d.newFpDecoys.length}`
+
+/**
+ * Explicit `--cassettes` wins; otherwise `$KOVO_PROOF_GT_CASSETTES_DIR/latest.jsonl.gz` (default
+ * `~/.cache/kovo/proof-gt-cassettes`). A missing default fails closed, never a silent empty replay.
+ */
+function resolveCassettes(explicit: string | undefined): string {
+  if (explicit) return resolve(explicit)
+  const dir = process.env[PROOF_GT_CASSETTES_ENV]?.trim() || join(homedir(), PROOF_GT_CASSETTES_REL)
+  const path = resolve(dir, 'latest.jsonl.gz')
+  if (!existsSync(path)) {
+    throw new UsageError(
+      `no --cassettes given and default bundle ${path} does not exist ` +
+        '(run scripts/sync-proof-gt-cassettes.sh, or pass --cassettes <path>)',
+    )
+  }
+  return path
+}
+
+function renderText(r: Report, summary: boolean): string {
+  if (summary) {
+    const out = [
+      renderHeadline(r),
+      `pairs: ${PAIR_DISPOSITION_KINDS.map(k => `${k}=${r.pairs[k]}`).join(' ')}`,
+    ]
+    if (r.delta) out.push(renderDeltaLine(r.delta))
+    for (const d of r.fpDecoys) out.push(`FP_DECOY ${d.caseId} oracle=${d.oracleId}`)
+    return `${out.join('\n')}\n`
+  }
   const out = [
-    `proof-gt-replay: provable0fp=${r.provable0fp}/${r.totalFindings} ceiling=${r.ceilingPct}% ` +
-      `decoys=${r.decoysChecked} fpP0=${r.fpP0} rejectedTwins=${r.explicitlyRejectedTwins} ` +
-      `gate=${r.gatePassed ? 'pass' : 'FAIL'} replayed=${r.replayed} elapsedMs=${r.elapsedMs}`,
+    renderHeadline(r),
     `pairs: ${PAIR_DISPOSITION_KINDS.map(k => `${k}=${r.pairs[k]}`).join(' ')}`,
     `provable0fp breakdown: externalPaired=${r.provableBreakdown.externalPaired} ` +
       `selfTwinned=${r.provableBreakdown.selfTwinned} externalKeyOverlap=${r.accountingHealth.externalKeyOverlap} ` +
@@ -298,12 +332,7 @@ function renderText(r: Report): string {
     renderArmDemandLine(r.armDemandCoverage),
   ]
   if (r.accountingHealth.status === 'zero_twin_key_overlap') out.push(accountingBrokenText(r))
-  if (r.delta) {
-    out.push(
-      `delta: newlyUnlocked=${r.delta.newlyUnlocked.length} regressed=${r.delta.regressed.length} ` +
-        `newFpDecoys=${r.delta.newFpDecoys.length}`,
-    )
-  }
+  if (r.delta) out.push(renderDeltaLine(r.delta))
   for (const [reason, n] of Object.entries(r.rejectBuckets)) out.push(`  bucket ${reason}: ${n}`)
   for (const d of r.fpDecoys) out.push(`FP_DECOY ${d.caseId} oracle=${d.oracleId}`)
   return `${out.join('\n')}\n`
@@ -343,6 +372,7 @@ async function buildReport(opts: {
   readonly cassettes: string
   readonly apps: ReadonlySet<string> | null
   readonly bucket: string | null
+  readonly target: string | null
   readonly baseline: string | null
   readonly jobs: number
 }) {
@@ -350,6 +380,7 @@ async function buildReport(opts: {
   const run = await replayCassettesParallel(opts.cassettes, opts.jobs, {
     apps: opts.apps === null ? null : [...opts.apps],
     bucket: opts.bucket,
+    target: opts.target,
   })
   const rows = run.rows.map(caseRow)
   const summary = summarize(rows)
@@ -357,7 +388,11 @@ async function buildReport(opts: {
   const report = {
     schema: PROOF_GT_REPORT_SCHEMA,
     cassettes: opts.cassettes,
-    filters: { apps: opts.apps === null ? null : [...opts.apps].sort(), bucket: opts.bucket },
+    filters: {
+      apps: opts.apps === null ? null : [...opts.apps].sort(),
+      bucket: opts.bucket,
+      target: opts.target,
+    },
     cassettesLoaded: run.loaded,
     replayed: rows.length,
     ...summary,
@@ -378,6 +413,8 @@ function parseCliArgs() {
         baseline: { type: 'string' },
         bucket: { type: 'string' },
         apps: { type: 'string' },
+        target: { type: 'string' },
+        summary: { type: 'boolean' },
         jobs: { type: 'string' },
         'fail-on-fp': { type: 'boolean' },
         'fail-on-accounting-broken': { type: 'boolean' },
@@ -399,7 +436,7 @@ async function main(): Promise<number> {
     process.stdout.write(`${USAGE}\n`)
     return 0
   }
-  if (!values.cassettes) throw new UsageError('--cassettes <path> is required')
+  const cassettes = resolveCassettes(values.cassettes)
   const apps = values.apps
     ? new Set(
         values.apps
@@ -411,9 +448,10 @@ async function main(): Promise<number> {
   const maxAgeHours = parseMaxAgeHours(values['max-age-hours'])
   const jobs = parseJobs(values.jobs) ?? defaultJobs(values['write-live-md'] !== undefined)
   const { report, replayProcessMaxRssBytes } = await buildReport({
-    cassettes: resolve(values.cassettes),
+    cassettes,
     apps,
     bucket: values.bucket ?? null,
+    target: values.target ?? null,
     baseline: values.baseline ? resolve(values.baseline) : null,
     jobs,
   })
@@ -429,7 +467,13 @@ async function main(): Promise<number> {
     }
     atomicWriteText(resolve(values['write-live-md']), renderMarkdown(report, live))
   }
-  process.stdout.write(renderText(report))
+  process.stdout.write(renderText(report, values.summary === true))
+  if (values.target !== undefined && report.replayed === 0) {
+    process.stderr.write(
+      `proof-gt-replay: WARNING: --target ${JSON.stringify(values.target)} matched 0 of ` +
+        `${report.cassettesLoaded} cassette(s) (typo? a 0-case replay is not a green 0-FP run)\n`,
+    )
+  }
   // Peak RSS telemetry for the live-doc updater's 1 GiB cap (nondeterministic, so never in the `--json` report): the
   // largest replay process, and a process-tree upper bound (this process + every replay process's own peak). `ru_maxrss`
   // survives exec, so a spawner's own footprint can inflate these (never deflate them): a conservative bound.

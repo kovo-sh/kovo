@@ -163,10 +163,17 @@ describe('kovo-db-plant --auto: cookie persona identity from the app current-use
       { handle: 'tenant_a_member', kind: 'attested' },
       { handle: 'tenant_b_member', kind: 'attested' },
     ])
-    // Each readback carried only its own persona cookie; nothing credential- or identity-valued is echoed.
+    // Each readback carried only its own persona cookie (pre-plant identity, then the post-plant re-login liveness
+    // re-check); nothing credential- or identity-valued is echoed.
     assert.deepEqual(seen, [
       `GET /session/current ${COOKIES.tenant_a_member}`,
       `GET /session/current ${COOKIES.tenant_b_member}`,
+      `GET /session/current ${COOKIES.tenant_a_member}`,
+      `GET /session/current ${COOKIES.tenant_b_member}`,
+    ])
+    assert.deepEqual(report['liveness'], [
+      { handle: 'tenant_a_member', kind: 'live' },
+      { handle: 'tenant_b_member', kind: 'live' },
     ])
     for (const needle of [...Object.values(COOKIES), ...Object.values(EMAILS), 'kovo_tc_'])
       assert.ok(!res.stdout.includes(needle) && !res.stderr.includes(needle), needle)

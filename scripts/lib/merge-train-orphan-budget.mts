@@ -9,10 +9,11 @@
  * (`ORPHAN_REPAIR_REARMED`) and the next attempt records afresh. Main moving only other files never re-arms it, so the
  * budget is one attempt per (branch head, conflicting-file set) and ORPHAN_REPAIR_EXHAUSTED fires once per such pair
  * (`exhaustedSurfaced`). Fails closed to a spent budget: an attempt whose main or conflict set was unreadable records
- * nothing (never re-armed), and an unreadable main diff drops the record once (`ORPHAN_REPAIR_REARM_UNREADABLE`).
+ * nothing (never re-armed), and a main diff git names no verdict for keeps the record and the ticket spent for that
+ * sweep (`ORPHAN_REPAIR_REARM_UNREADABLE`; an infra fault, retried on the next sweep, never settled).
  * GATE_FAILED keeps its bounded repair-and-escalate decision; the other statuses keep the one-per-branch budget.
  */
-import { spawnSync } from 'node:child_process'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { git, recordOrphanRepairFailure } from './merge-train-orphan-lock.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import { MERGE_STATUS } from './merge-status.mts'
@@ -44,19 +45,11 @@ const REARM_CLEARS = [
  * own reader (not merge-train-manifest-conflict `mergeTreeConflictPaths`): that module's imports reach this sweep.
  */
 function conflictPaths(repo: string, main: string, head: string): string[] | null {
-  const argv = [
-    '-C',
-    repo,
-    'merge-tree',
-    '--write-tree',
-    '--name-only',
-    '--no-messages',
-    main,
-    head,
-  ]
-  const r = spawnSync('git', argv, { encoding: 'utf8', maxBuffer: 64 << 20 })
-  if (r.status === 0) return []
-  if (r.status !== 1) return null
+  const argv = ['merge-tree', '--write-tree', '--name-only', '--no-messages', main, head]
+  // merge-tree --write-tree: 0 clean, 1 conflicts; any other end names no verdict.
+  const r = gitVerdict(trainGit(repo, argv, process.env), 'git merge-tree', [0, 1])
+  if (r.kind !== 'verdict') return null
+  if (r.code === 0) return []
   return [...new Set(r.stdout.split('\n').filter(Boolean).slice(1))].sort() // line 1: the tree id
 }
 
@@ -128,24 +121,22 @@ export function rearmConflictRepairs(o: {
 }
 
 /** Conflicting files (recorded at the attempt or conflicting `now`) main changed since the attempt's main sha. */
-function mainTouched(
-  o: { repo: string; file: string; withQueue: WithQueue; say: Say },
-  e: Entry,
-  now: readonly string[],
-): string[] {
+function mainTouched(o: { repo: string; say: Say }, e: Entry, now: readonly string[]): string[] {
   const attempt = e.orphanRepairConflict
   if (!attempt) return [] // attempted before the record existed, or its main was unreadable: stays spent
-  const changed = git(o.repo, ['diff', '--name-only', '-z', '--no-renames', attempt.mainSha, MAIN])
-  if (changed === null) {
-    // Unreadable once is unreadable every sweep (e.g. a rewritten main): drop the record, say it once, stay spent.
-    o.withQueue(o.file, q => {
-      const cur = q.entries.find(x => x.branch === e.branch)
-      if (cur?.orphanRepairConflict?.mainSha === attempt.mainSha) delete cur.orphanRepairConflict
-    })
+  const args = ['diff', '--name-only', '-z', '--no-renames', attempt.mainSha, MAIN]
+  // `git diff` (no --exit-code) documents exit 0 only: any other end is an infra fault, never "main changed nothing".
+  const r = gitVerdict(trainGit(o.repo, args, process.env), 'git diff', [0])
+  if (r.kind !== 'verdict') {
+    // No verdict this sweep: the record stays (retried next sweep) and the ticket stays spent meanwhile.
     const range = `${attempt.mainSha.slice(0, 12)}..main`
-    o.say(`merge-train: ORPHAN_REPAIR_REARM_UNREADABLE branch=${e.branch} main_diff=${range}`)
+    o.say(
+      `merge-train: ORPHAN_REPAIR_REARM_UNREADABLE branch=${e.branch} main_diff=${range} ` +
+        `fault=${r.fault} detail=${JSON.stringify(r.detail)}`,
+    )
     return []
   }
+  const changed = r.stdout.trim()
   const conflicting = new Set([...attempt.files, ...now])
   return changed
     .split('\0')

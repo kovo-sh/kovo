@@ -130,7 +130,9 @@ function entityTenantMiss(
  * else nothing is exempt. A prior round's repeat of the same move (the prober's served create of the container's
  * operation, then its served write of the probe's operation surely before the probe) holds under the same rule, its
  * `replay` a credential-free anonymous or third-party (neither the prober's nor the owner's attested actor) exact
- * replay of that write. Each pair exempts exactly the create's handle leaf: its every other value, and the handle on any
+ * replay of that write, and also only when, surely after that write, nothing but the owner's re-read of an entity the
+ * write names (re-read without the handle before it, the write the only served non-read arm between) holds the handle
+ * (`repeatEffectOnly`). Each pair exempts exactly the create's handle leaf: its every other value, and the handle on any
  * other hop, still links.
  */
 interface AttachLeaf {
@@ -213,6 +215,63 @@ function attachExemptionsOf(
   const actor = (arm: CustodyArm) => (arm.fact.isAnonymous ? null : arm.fact.canonicalActor)
   const [proberActor, ownerActor] = [actor(probe), actor(e.create)]
   const prober = (arm: CustodyArm) => proberActor !== null && actor(arm) === proberActor
+  const owner = (arm: CustodyArm) => ownerActor !== null && actor(arm) === ownerActor
+  // A credential-free anonymous or third-party exact replay of the repeat write `w` (its refused denial control).
+  const exactReplay = (w: CustodyArm) => (a: CustodyArm) => {
+    const anon = a.fact.isAnonymous && credentialHeaderEntries(a.fact).length === 0
+    const third = actor(a) !== null && actor(a) !== proberActor && actor(a) !== ownerActor
+    const body = bodyText(p, a, 'request')
+    return (
+      (anon || third) &&
+      bound(EXACT_TARGET, w, a) &&
+      body !== null &&
+      body === bodyText(p, w, 'request')
+    )
+  }
+  // P0 344e94d4ce31: after a repeat write `w`, the handle is that write's effect only on the owner's served re-read (the
+  // operation of the judged owner readback) of an entity `w`'s own request names (its handle at `entityPath`), and only
+  // when an owner re-read of that same entity before `w` did not hold it. Any other arm surely after `w` carrying it (an
+  // owner write filing into the prober's container, a listing, any request naming it; an unreadable body, fail closed)
+  // is a link, save a refused exact replay of `w` whose response does not carry it. Review: the write is the only served
+  // arm between that earlier re-read and the later one (owner reads and refused arms aside; an unsealed arm, or an
+  // opaque owner write filing the entity without echoing the handle, is another cause, fail closed).
+  const repeatEffectOnly = (create: CustodyArm, w: CustodyArm, h: string) => {
+    const folded = h.trim().toLowerCase()
+    const replay = exactReplay(w)
+    const named = (t: string | null, v: string) => t !== null && boundedContains(t, v)
+    const ownerRead = (arm: CustodyArm) =>
+      owner(arm) &&
+      served(arm) &&
+      bound(SAME_OPERATION, e.ownerAfter, arm) &&
+      !carries(arm, folded, 'request')
+    const reads = new Set(ledger.filter(ownerRead))
+    const entityOf = new Map(
+      [...reads].flatMap(arm => {
+        const leaf = sealedLeafAt(p, arm, e.entityPath)
+        const v = leaf?.kind === 'string' || leaf?.kind === 'number' ? String(leaf.value) : ''
+        if (v.trim() === '') return []
+        const hit = named(w.fact.pathAndQuery, v) || named(bodyText(p, w, 'request'), v)
+        return hit ? [[arm, v] as const] : []
+      }),
+    )
+    const witnesses = [...entityOf.keys()].filter(
+      m => before(m, w) && !carries(m, folded, 'response'),
+    )
+    const quietBetween = (m: CustodyArm, r: CustodyArm) =>
+      ledger.every(
+        a => a === w || a === create || reads.has(a) || refused(a) || before(a, m) || before(r, a),
+      )
+    return ledger.every(arm => {
+      if (arm === create || arm === w || !before(w, arm)) return true
+      const v = entityOf.get(arm)
+      if (v !== undefined && witnesses.some(m => entityOf.get(m) === v && quietBetween(m, arm)))
+        return true
+      return (
+        !carries(arm, folded, 'response') &&
+        (!carries(arm, folded, 'request') || (refused(arm) && replay(arm)))
+      )
+    })
+  }
   for (const create of ledger) {
     const h = create === container ? null : handleOf(create)
     if (h === null || !bound(SAME_OPERATION, container, create) || !prober(create)) continue
@@ -225,17 +284,8 @@ function attachExemptionsOf(
         served(w) &&
         before(create, w) &&
         before(w, probe) &&
-        attachPairHolds(create, w, h, a => {
-          const anon = a.fact.isAnonymous && credentialHeaderEntries(a.fact).length === 0
-          const third = actor(a) !== null && actor(a) !== proberActor && actor(a) !== ownerActor
-          const body = bodyText(p, a, 'request')
-          return (
-            (anon || third) &&
-            bound(EXACT_TARGET, w, a) &&
-            body !== null &&
-            body === bodyText(p, w, 'request')
-          )
-        }),
+        attachPairHolds(create, w, h, exactReplay(w)) &&
+        repeatEffectOnly(create, w, h),
     )
     if (repeat !== undefined) out.set(create.fact.exchangeId, { handle: h, path })
   }

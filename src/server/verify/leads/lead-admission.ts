@@ -187,6 +187,13 @@ const suppresses = (v: RowView): boolean => {
   const cls = classifyKernelRejectCode(rowCode(v.row.snapshot))
   return cls === 'refuted' || cls === 'integrity' || wireEffectRefutes(v.row.snapshot)
 }
+/**
+ * The refutation scope of a row: its operation, probing persona, and concrete probed path. A refutation (e.g. an
+ * entitled admin, or a canary absent from one object) speaks only for that persona on that object, never for every
+ * other persona / object of the same route template.
+ */
+const refutationKey = (v: RowView): string =>
+  JSON.stringify([v.op, v.probe.actorPersona ?? null, v.probe.path])
 /** A sealed anonymous 2xx on the row's operation: its own same-operation facts, or the capsule's anon arm. */
 const anonServed = (v: RowView): boolean => {
   const s = v.row.snapshot
@@ -206,7 +213,7 @@ export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelectio
   const views = input.rows.map(viewOf)
   const live = views.filter((v): v is RowView => v !== null)
   const refuting = live.filter(suppresses)
-  const refuted = new Set(refuting.map(v => v.op))
+  const refuted = new Set(refuting.map(refutationKey))
   const anonPublic = new Set(live.filter(anonServed).map(v => v.op))
   const kernelConfirmed = new Set(
     live.filter(v => v.row.snapshot.outcome === 'confirmed').map(v => v.op),
@@ -223,7 +230,7 @@ export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelectio
     if (isHardDropRejectClass(cls)) return count('reject_class_not_admissible')
     if (kernelConfirmed.has(v.op) || input.confirmed.some(c => coveredBy(c, v)))
       return count('operation_already_confirmed')
-    if (refuted.has(v.op)) return count('operation_kernel_refuted')
+    if (refuted.has(refutationKey(v))) return count('operation_kernel_refuted')
     if (anonPublic.has(v.op)) return count('operation_anon_2xx')
     if (selected.has(v.op)) return count('duplicate_operation')
     if (leads.length >= input.maxLeads) return count('tier2_budget_exhausted')

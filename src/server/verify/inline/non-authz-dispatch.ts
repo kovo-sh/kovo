@@ -44,7 +44,7 @@ import {
 import type { TranscriptStore } from '../../verify-claims.ts'
 import { raceBatchStateOf, type RaceStateCustody } from './non-authz-custody-observations.ts'
 import { raceArmRequestIdentity } from './race-twin-request-identity.ts'
-import { stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
+import { stepUpFactorOmissionAttested, stepUpFactorTwinAttested } from './step-up-factor-twin.ts'
 
 export type NonAuthzOracleFamily =
   | 'compute_expr'
@@ -369,10 +369,15 @@ export interface FactorRemovalJarCustodyArms {
   readonly credentialFingerprintOf: (persona: string | null) => string | null
 }
 
-/** Shape the two-stage jar `step_up_bypass` request (protocol-state family) from host-recorded, host-sealed arms. */
+/**
+ * Shape the two-stage jar `step_up_bypass` request (protocol-state family) from host-recorded, host-sealed arms;
+ * `null` = the `'omitted'` factor tags are unattested (no wrong-factor twin locates the carrier, so the probe or guard
+ * wire presents a field / header that could carry a step-up factor), so nothing reaches the kernel.
+ */
 export function factorRemovalJarCustodyRequest(
   a: FactorRemovalJarCustodyArms,
-): NonAuthzCustodyRequest {
+): NonAuthzCustodyRequest | null {
+  if (![a.guardedFactorless, a.factorlessProbe].every(stepUpFactorOmissionAttested)) return null
   const fp = a.credentialFingerprintOf
   const jarArm = (j: JarArmFact, vaultPresented: boolean | null) => ({
     ...stepUpArmOf(j.fact, fp),

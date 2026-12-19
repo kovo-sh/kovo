@@ -48,6 +48,8 @@
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
     "src/server/kernel/causal/authority-edge.ts::evaluateAuthorityEdge",
+    "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
+    "src/server/kernel/causal/run-grant-isolation.ts::evaluateRunGrantIsolation",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
@@ -209,6 +211,18 @@
       "key": "src/server/kernel/causal/authority-edge.ts::evaluateAuthorityEdge",
       "owner": "pgi-w0-causal-authority-edge",
       "ticket": "PGI-W1-UNIFIED-ISOLATION-COMPOSE",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/handle-flow.ts::traceCausalHandleFlow",
+      "owner": "pgi-w0-causal-planes-flow",
+      "ticket": "PGI-W1-UNIFIED-ISOLATION-COMPOSE",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/causal/run-grant-isolation.ts::evaluateRunGrantIsolation",
+      "owner": "pgi-w1-unified-isolation-compose",
+      "ticket": "PGI-W2-CUTOVER-DELETE-LEGACY",
       "expires": "2027-01-31"
     },
     {

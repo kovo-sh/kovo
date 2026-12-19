@@ -1,7 +1,8 @@
 /**
  * Strict round-isolated provenance for a forced-session-invalidation (FSI) actor's logout: a `kovo-run --prove` round
  * that rides its OWN minted isolated login generation may end that session carrying a selector value its own login
- * response handed it (a refresh / storage token, `loginResponseValues`), or an unsigned `alg: none` JWT whose `sub` is
+ * response handed it (a refresh / storage token, `loginResponseValues`), or an unverified JWT (`alg: none` or a dummy
+ * signature) whose `sub` is
  * the principal id that login's own minted JWT attests. Everything else stays denied before the wire: a sibling session
  * id, an arbitrary unattested value, a sibling round's login value, a shared vault persona logout, `{all:true}`, a
  * foreign principal id, and any JWT arm whose principal collides with a shared persona's principal.
@@ -106,6 +107,8 @@ test('admitted: hint-free isolated logout and own-login values / own-principal u
       method: 'POST',
       pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL }, 'None')}`,
     },
+    // A dummy-signature JWT naming the own principal: the host never verifies signatures, so it is judged like `alg: none`.
+    { method: 'POST', pathAndQuery: `/auth/logout?token=${signedJwt({ sub: ISO_PRINCIPAL })}` },
     { method: 'POST', pathAndQuery: '/auth/logout', headers: { 'X-Session-Token': own.refresh } },
   ]
   for (const req of reqs) {
@@ -158,8 +161,6 @@ test('denied (0 FP): sibling / arbitrary / foreign-principal / bulk carriers nev
         method: 'POST',
         pathAndQuery: `/auth/logout?token=${unsignedJwt({ sub: ISO_PRINCIPAL, sid: sibling.observedSid })}`,
       },
-      // A signed-shape JWT naming the principal is not this login's own value: unproven.
-      { method: 'POST', pathAndQuery: `/auth/logout?token=${signedJwt({ sub: ISO_PRINCIPAL })}` },
     ]
   for (const req of denied) {
     await assert.rejects(h.send('a1', { ...req, ...ROUND }), BrokerDenied, JSON.stringify(req))

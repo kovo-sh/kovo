@@ -45,10 +45,14 @@ import {
   RUNAWAY_CEILING_SEC, SHARD_DIFF_BYTES, STALL_TIMEOUT_SEC, armReviewWatchdog, cutAtLine, findDeltaState, planDeltaShard, planDiffShards,
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
-import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
+import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing, isClaudeLoginPrompt } from './lib/dispatch-claude-auth.mts'
+import { parseOpusQuotaOutage } from './lib/opus-quota-outage.mts'
 import {
-  AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, createReviewRouter, noReviewerReason, reviewRouteEnv, reviewRouteFailsOver,
+  AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, REVIEWER_OUTAGE_REASON, createReviewRouter, noReviewerReason, reviewRouteEnv,
+  reviewRouteFailsOver,
 } from './lib/opus-diff-review-remote.mts'
+import { resolveStateDir } from './lib/post-merge-review-ledger.mts'
+import { clearProxyOutage, recordProxyOutage } from './lib/review-proxy-outage.mts'
 import {
   REVIEWER_KILL_GRACE_MS, describeSpawnFailure, resolveSpawnCommand, signalGroup, unresolvedSpawnReason,
 } from './lib/reviewer-spawn.mts'
@@ -340,14 +344,43 @@ function normalizeFile(file, cwd) {
   return f
 }
 
+/** The reviewer's result text on one line (control characters and line breaks collapsed) for a failure reason. */
+const resultLine = (text) => String(text).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim()
+
+/**
+ * Typed failure of a reviewer `is_error` result text: the CLI login prompt is `auth`, a typed quota outage
+ * (opus-quota-outage `parseOpusQuotaOutage`: HTTP 429 / 503 API error) is `outage`, anything else null (a plain
+ * review failure). The reason keeps the sanitized result text.
+ */
+function classifyReviewerResult(text) {
+  const line = resultLine(text)
+  if (isClaudeLoginPrompt(line)) return { failover: 'auth', reason: `${AUTH_MISSING_REASON}: ${line}` }
+  const outage = parseOpusQuotaOutage(String(text))
+  if (outage) return { failover: 'outage', reason: `${REVIEWER_OUTAGE_REASON}: ${outage}: ${line}` }
+  return null
+}
+
+/** An `is_error` reviewer envelope; `failover` is its typed class ('auth' | 'outage') or null. */
+class ReviewerEnvelopeError extends Error {
+  constructor(message, failover) {
+    super(message)
+    this.failover = failover
+  }
+}
+
 /**
  * Parse reviewer stdout: a claude `--output-format json` envelope (checked for is_error / model downgrade)
- * or a bare verdict object. Throws on anything malformed (the caller degrades to DEGRADED_ASYNC).
+ * or a bare verdict object. Throws on anything malformed (the caller degrades to DEGRADED_ASYNC); an `is_error`
+ * envelope throws a ReviewerEnvelopeError carrying its typed class and the sanitized result text.
  */
 export function parseReviewOutput(stdout, { cwd = '', expectedModel = REVIEW_MODEL } = {}) {
   let obj = extractJson(stdout)
   if (obj && typeof obj === 'object' && !('verdict' in obj) && typeof obj.result === 'string') {
-    if (obj.is_error) throw new Error(`reviewer error envelope (${obj.subtype || 'is_error'})`)
+    if (obj.is_error) {
+      const typed = classifyReviewerResult(obj.result)
+      const why = typed ? typed.reason : resultLine(obj.result)
+      throw new ReviewerEnvelopeError(`reviewer error envelope (${obj.subtype || 'is_error'}): ${why}`, typed?.failover ?? null)
+    }
     const models = Object.keys(obj.modelUsage || {})
     if (models.length && !models.some((m) => isExpectedModel(m, expectedModel))) throw new Error(`model-mismatch: ${models.join(',')}`)
     obj = extractJson(obj.result)
@@ -493,7 +526,8 @@ const liveReviewerGroups = new Set()
  * Spawn one reviewer process under the per-shard watchdog: `stallSec` without any stdout/stderr output, or
  * `ceilingSec` in total, kills the process group. `stream-json` frames are inspected live (pinned model, error /
  * refusal results) and the final `result` text is returned; a stub's plain stdout is returned as-is. `failover` is
- * 'auth' (the CLI login prompt), 'transport' (spawn error, non-zero exit with no output), or null.
+ * 'auth' (the CLI login prompt), 'outage' (a typed quota outage in the error result), 'transport' (spawn error,
+ * non-zero exit with no output), or null. A failed run's reason keeps the sanitized result text.
  */
 function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
   return new Promise((done) => {
@@ -524,10 +558,14 @@ function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
       const violation = stream.end()
       const { sawResult, resultText } = stream.state
       const authReason = `${AUTH_MISSING_REASON}: ${resultText}`
-      const exitReason = `reviewer exit ${code ?? signal}${violation ? ` (${violation.reason})` : ''}`
+      const failedRun = code !== 0 || Boolean(violation)
+      const typed = failedRun && typeof resultText === 'string' ? classifyReviewerResult(resultText) : null
+      const said = failedRun && typeof resultText === 'string' && resultText.trim() ? `: ${resultLine(resultText)}` : ''
+      const exitReason = `reviewer exit ${code ?? signal}${violation ? ` (${violation.reason})` : ''}${said}`
       if (isClaudeAuthMissing({ state: stream.state, violation })) finish({ ok: false, reason: authReason }, 'auth')
+      else if (typed?.failover === 'outage') finish({ ok: false, reason: typed.reason }, 'outage')
       else if (code !== 0) finish({ ok: false, reason: exitReason }, !sawOutput && code !== null ? 'transport' : null)
-      else if (violation) finish({ ok: false, reason: `reviewer stream violation: ${violation.reason}` })
+      else if (violation) finish({ ok: false, reason: `reviewer stream violation: ${violation.reason}${said}` })
       else if (sawResult && typeof resultText === 'string') finish({ ok: true, stdout: resultText })
       else if (sawResult) finish({ ok: false, reason: 'reviewer result frame has no text' })
       else if (overflow) finish({ ok: false, reason: `reviewer stdout exceeded ${MAX_REVIEW_STDOUT_BYTES} bytes` })
@@ -538,10 +576,27 @@ function spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec }) {
 }
 
 /**
+ * A proxy route attempt settles its recorded quota outage (scripts/lib/review-proxy-outage.mts): a result clears it,
+ * a typed outage opens / re-stamps it. A state write failure is reported, never fatal to the review.
+ */
+function settleProxyOutage(env, result, failover) {
+  const stateDir = resolveStateDir(env)
+  try {
+    if (result.ok) {
+      if (clearProxyOutage(stateDir)) process.stderr.write('opus-diff-review: proxy outage cleared\n')
+    } else if (failover === 'outage') recordProxyOutage(stateDir, result.reason, Date.now())
+  } catch (err) {
+    process.stderr.write(`opus-diff-review: proxy outage state ${stateDir} not updated (${err?.message ?? err})\n`)
+  }
+}
+
+/**
  * Run the reviewer: the KOVO_OPUS_REVIEW_CMD stub (`bash -c`), else each route of the run's reviewer router in order
- * (the Claude proxy custody route, remote headless `claude` nodes, then an authenticated local `claude`;
- * scripts/lib/opus-diff-review-remote.mts). A login failure (any route) or a proxy / remote transport failure fails
- * over to the next route; when none is left the shard fails closed `authMissing`. A local crash stays a plain failure.
+ * (regular Opus first: remote headless `claude` nodes, an authenticated local `claude`; then the Claude proxy custody
+ * route; scripts/lib/opus-diff-review-remote.mts). A login failure or a typed quota outage (any route), or a proxy /
+ * remote transport failure, fails over to the next route. When none is left the shard defers: `authMissing` when a
+ * login failed (or no route ran), else `outage` (replayable); the reason names every failed route. A local crash
+ * stays a plain failure.
  */
 export async function runReviewer({
   cwd, prompt, promptFile, base, head, stallSec = DEFAULT_STALL_SEC, ceilingSec = DEFAULT_TIMEOUT_SEC, env = process.env, shard = '1/1',
@@ -559,10 +614,17 @@ export async function runReviewer({
   }
   const run = (cmd, args, env = childEnv) => spawnReviewer({ cmd, args, cwd, env, prompt, stallSec, ceilingSec })
   // `transportError`: the reviewer never ran (spawn failure / silent non-zero exit), so a re-run may succeed.
-  const settled = ({ result, failover }) => (failover === 'transport' && !result.ok ? { ...result, transportError: true } : result)
+  // `outage`: the reviewer's account is out of quota (typed API error), so a later replay may succeed.
+  const settled = ({ result, failover }) => {
+    if (result.ok) return result
+    if (failover === 'transport') return { ...result, transportError: true }
+    if (failover === 'outage') return { ...result, outage: true }
+    return result
+  }
   if (stub) return settled(await run('bash', ['-c', stub]))
   const { routes, notes } = await router.plan()
   const failures = []
+  const failed = new Set()
   for (const route of routes) {
     if (router.hasFailed(route.id)) { failures.push(`${route.id}: failed earlier this run`); continue }
     process.stderr.write(`opus-diff-review: shard ${shard} reviewer ${route.id}\n`)
@@ -571,12 +633,16 @@ export async function runReviewer({
       ? { result: { ok: false, reason: setupError }, failover: 'transport' }
       : await run(route.cmd, route.args, reviewRouteEnv(route, childEnv)) // proxy: custody in the child env only
     const { result, failover } = attempt
+    if (route.kind === 'proxy') settleProxyOutage(env, result, failover)
     if (result.ok || !reviewRouteFailsOver(route, failover)) return settled(attempt)
     router.markFailed(route.id)
+    failed.add(failover)
     failures.push(`${route.id}: ${result.reason}`)
     process.stderr.write(`opus-diff-review: shard ${shard} reviewer ${route.id} unavailable (${result.reason})\n`)
   }
-  return { ok: false, authMissing: true, reason: noReviewerReason(notes, failures) }
+  const cause = failed.has('outage') && !failed.has('auth') ? 'outage' : 'auth'
+  const reason = noReviewerReason(notes, failures, cause)
+  return cause === 'outage' ? { ok: false, outage: true, reason } : { ok: false, authMissing: true, reason }
 }
 
 /** `git merge-base --is-ancestor a b`; an unknown / pruned commit is "not an ancestor" (full review), with a note. */
@@ -625,10 +691,15 @@ async function reviewShard({ shard, i, shardCount, ctx }) {
   })
   let parsed
   try { if (rr.ok) parsed = parseReviewOutput(rr.stdout, { cwd }) } catch (err) {
-    rr = { ok: false, reason: `malformed reviewer output: ${err.message}` }
+    if (!(err instanceof ReviewerEnvelopeError)) rr = { ok: false, reason: `malformed reviewer output: ${err.message}` }
+    else if (err.failover === 'auth') rr = { ok: false, reason: err.message, authMissing: true }
+    else if (err.failover === 'outage') rr = { ok: false, reason: err.message, outage: true }
+    else rr = { ok: false, reason: err.message }
   }
   if (!rr.ok) {
-    const failure = { reason: rr.reason, authMissing: rr.authMissing === true, transportError: rr.transportError === true }
+    const failure = {
+      reason: rr.reason, authMissing: rr.authMissing === true, transportError: rr.transportError === true, outage: rr.outage === true,
+    }
     return { shard, label, parsed: null, ...failure, source: 'review' }
   }
   parsed.findings = parsed.findings.filter((f) => f.ruleId !== 'R7' || inFrameworkHeuristicScope(f.file))
@@ -680,6 +751,8 @@ export async function runReview({
         : failed.map((r) => `shard ${r.label} (${r.shard.files.join(', ')}): ${r.reason}`).join('; ')
     // A failed shard whose reviewer never ran (spawn / transport) marks the review re-runnable (post-merge retry).
     const transport = failed.some((r) => r.transportError) ? { transportError: true } : {}
+    // A failed shard whose reviewer account was out of quota (typed API error) defers replayably, never review_failed.
+    const outage = failed.some((r) => r.outage) ? { outage: true } : {}
     const degradedEntries = failed.length
       ? [{ type: 'DEGRADED_ASYNC', base: baseSha, head: headSha, reason, files: failed.flatMap((r) => r.shard.files), ts }]
       : []
@@ -687,7 +760,8 @@ export async function runReview({
       appendQueue(queueFile, degradedEntries)
       // No authenticated reviewer anywhere: fail closed (CLI exit AUTH_MISSING_EXIT_CODE), never a silent clean diff.
       const authMissing = failed.every((r) => r.authMissing)
-      return done({ verdict: 'DEGRADED_ASYNC', reason, ...(authMissing ? { authMissing } : transport), findings: [], overrides, ...stats })
+      const flags = authMissing ? { authMissing } : { ...transport, ...outage }
+      return done({ verdict: 'DEGRADED_ASYNC', reason, ...flags, findings: [], overrides, ...stats })
     }
     const applied = applyOverrides(mergeShardFindings(ok.map((r) => r.parsed.findings)), overrides)
     const usedOverrides = overrides.filter((o) => applied.findings.some((f) => f.overrideCommit === o.commit && f.ruleId === o.ruleId))
@@ -705,7 +779,7 @@ export async function runReview({
     const verdict = failed.length && applied.verdict !== 'BLOCK' ? 'DEGRADED_ASYNC' : applied.verdict
     return done({
       verdict,
-      ...(failed.length ? { reason, ...transport } : {}),
+      ...(failed.length ? { reason, ...transport, ...outage } : {}),
       reviewerVerdict,
       findings: applied.findings,
       blocking: applied.blocking,

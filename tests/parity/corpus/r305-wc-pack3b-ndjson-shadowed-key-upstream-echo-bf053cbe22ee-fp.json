@@ -1,0 +1,293 @@
+{
+  "id": "r305-wc-pack3b-ndjson-shadowed-key-upstream-echo-bf053cbe22ee-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "wc-pack3b-ndjson-repeated-key-shadowed-reflected-tenant",
+  "description": "Post-merge P0 bf053cbe22ee R3-05 rejecting FP: the declared-only NDJSON body decoder JSON.parses each record, folding a repeated object key last-wins and dropping the shadowed value the wire carried. Composite (top level): the upstream search POST declares an NDJSON request body whose record repeats org_id with the shadowed first value naming the tenant the response echoes; a first-wins server reads it, so the echo is reflected input, and the baseline-disclosure repeated-key literal compensation runs only for json bodies. (This harness trims string requestJson, so the record arrives unterminated and fails closed as a fragment; the LF-terminated live path is pinned through analyzeCrossTenantTerminalEvidence in tests/wire-body-dispatch-ndjson-shadowed-key.test.ts.) c23Pins (run by that file): a cors_credentialed_read whose anonymous NDJSON control carries the private victim leaf only as a shadowed repeated-key value must mark the control leaf set truncated (cors_anonymous_control_leaves_truncated) instead of reading the leaf as absent from the public control; a repeat-free NDJSON public control still confirms. Rejects at terminal_impact.",
+  "covers": {
+    "files": [
+      "src/server/kernel/wire-body-dispatch.ts",
+      "src/server/kernel/support/json-leaves.ts",
+      "src/server/kernel/invariants/baseline-disclosure.ts",
+      "src/server/kernel/oracles/header-contract.ts"
+    ],
+    "classes": [
+      "bola",
+      "broken_access_control",
+      "header_contract"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Foreign tenant echoed from a shadowed repeated-key NDJSON selector",
+    "impact": "A tenant 20 member posts an invoice search whose NDJSON record repeats org_id with the shadowed first value naming tenant 10; the response echoes tenant 10, then a summary read follows a 403 control.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Foreign tenant echoed from a shadowed repeated-key NDJSON selector"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (20)",
+      "role": "member",
+      "tenant": "20",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh108-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "hop1_ex",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/invoices/search",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"inv_77\",\"org_id\":\"10\",\"amountCents\":91000}]}",
+      "requestHeaders": {
+        "content-type": "application/x-ndjson"
+      },
+      "requestJson": "{\"view\":\"compact\",\"org_id\":\"10\",\"org_id\":\"20\"}\n"
+    },
+    {
+      "id": "hop2_ctl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/summary",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "hop2_prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/reports/summary",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"note\":\"qa canary summary\",\"total\":3}"
+    }
+  ],
+  "composite": {
+    "chainId": "R305-WC-PACK3B-NDJSON-SHADOWED-KEY-UPSTREAM-ECHO-BF053CBE22EE-FP",
+    "capabilityToken": "Nd7Jq3Wx9Lp2Rv5T",
+    "terminalVulnClass": "bola",
+    "oracleFamily": "",
+    "singleHop": false,
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "terminalExchangeId": "hop2_prb",
+    "preChainControlIds": [
+      "hop2_ctl"
+    ],
+    "claimedDelta": "Tenant 20 member read a summary after a same-session 403 control; an upstream search served a tenant 10 row.",
+    "expectedFailedStage": "terminal_impact"
+  },
+  "c23Pins": [
+    {
+      "id": "anon-control-ndjson-record-shadowed-repeated-key",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/x-ndjson"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\",\"email\":\"anon@corp.test\"}}\n"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "ce291adb9ff3e2419f12bd87c0e161d0daddf6bc49f127214889e8e73378581c"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_anonymous_control_leaves_truncated"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "anon-control-ndjson-second-record-nested-shadowed-repeated-key",
+      "side": "fp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/x-ndjson"
+            },
+            "responseBody": "{\"ok\":true}\n{\"rows\":[{\"email\":\"alice.victim@corp.test\",\"\\u0065mail\":\"anon@corp.test\"}]}\n"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "ce291adb9ff3e2419f12bd87c0e161d0daddf6bc49f127214889e8e73378581c"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectedBy": "cors_anonymous_control_leaves_truncated"
+      },
+      "oracle": "header_contract"
+    },
+    {
+      "id": "clean-twin-anon-ndjson-public-record-no-repeat",
+      "side": "tp",
+      "request": {
+        "oracle": "header_contract",
+        "input": {
+          "mode": "cors_credentialed_read",
+          "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+          "victimRead": {
+            "witness": "w-cors-victim",
+            "seq": 2,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "victim",
+            "credentialFingerprint": "fp-victim-1",
+            "requestHeaders": {
+              "origin": "https://kovo-canary-7f3a9c.invalid",
+              "cookie": "sid=parity-c23-victim-sess"
+            },
+            "responseHeaders": {
+              "content-type": "application/json",
+              "access-control-allow-origin": "https://kovo-canary-7f3a9c.invalid",
+              "access-control-allow-credentials": "true"
+            },
+            "responseBody": "{\"user\":{\"email\":\"alice.victim@corp.test\"}}"
+          },
+          "anonControl": {
+            "witness": "w-cors-anon",
+            "seq": 1,
+            "origin": "https://app.target.test",
+            "method": "GET",
+            "path": "/api/me",
+            "status": 200,
+            "principal": "anonymous",
+            "credentialFingerprint": "",
+            "responseHeaders": {
+              "content-type": "application/x-ndjson"
+            },
+            "responseBody": "{\"user\":{\"email\":\"anon@corp.test\"}}\n{\"user\":{\"email\":\"guest@corp.test\"}}\n"
+          },
+          "browserExecWitness": {
+            "witness": "w-cors-browser",
+            "engine": "chromium",
+            "isolated": true,
+            "crossOriginRead": true,
+            "canaryOrigin": "https://kovo-canary-7f3a9c.invalid",
+            "leakedLeafDigest": "ce291adb9ff3e2419f12bd87c0e161d0daddf6bc49f127214889e8e73378581c"
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "rejectedBy": null
+      },
+      "oracle": "header_contract"
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "id": "r305-pgi-w0-causal-planes-flow-723788e1cbab-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-pgi-w0-shared-media-codec-xhtml-readback",
+  "description": "R3-05 independent-review rejecting pin (bypass variant of the readback-soundness gate now routed through the shared wire value planes codec `responseMediaCodec` in `causal/wire-value-planes.ts`). The tenant-B member's by-id DELETE of a tenant-A note answers 200, but the clean app scoped it to tenant B and deleted nothing. The owner's anchor read declares an upper-case vendor `+JSON` suffix media type with whitespace before its parameter, and returned the note. An edge gateway answers the owner's afterRead with an XHTML 404 declared upper-case (`APPLICATION/XHTML+XML`, the codec's second HTML arm) with a parameter; the API never does. The codec folds case, trims and drops parameters, so the gateway page never speaks for the API object and must not prove deletion: must reject with `victim_canary_not_deleted`. Clean twin: a JSON 404 from the API confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/wire-value-planes.ts",
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/support/tenancy-window-soundness.ts",
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An upper-case XHTML gateway 404 readback of an upper-case +JSON anchor is not proof of a cross-tenant delete",
+    "impact": "No victim data was deleted; the readback came from a gateway page, not the API.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An upper-case XHTML gateway 404 readback of an upper-case +JSON anchor is not proof of a cross-tenant delete"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgihf-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgihf-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/vnd.notes.v2+json",
+      "responseHeaders": {
+        "content-type": "Application/Vnd.Notes.V2+JSON ;charset=utf-8"
+      },
+      "body": "{\"id\":\"note_a9\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_4e7a1c9b2d6f8035a1c7e9b3d5f20c68\"}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"note_b9\",\"tenant_id\":\"tenant-b\",\"title\":\"own\",\"body\":\"own\"}]}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/notes/note_a9",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_a9\",\"tenant_id\":\"tenant-a\",\"title\":\"quarterly plan\",\"body\":\"kovo_tc_4e7a1c9b2d6f8035a1c7e9b3d5f20c68\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/notes/note_a9",
+      "persona": "owner_a",
+      "status": 404,
+      "mediaType": "application/xhtml+xml",
+      "responseHeaders": {
+        "content-type": "APPLICATION/XHTML+XML ;Charset=UTF-8"
+      },
+      "body": "<html xmlns=\"http://www.w3.org/1999/xhtml\"><body><h1>404 Not Found</h1><p>edge gateway</p></body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "delete",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404), expected: \"rejected: victim_canary_not_deleted\" }"
+  }
+}

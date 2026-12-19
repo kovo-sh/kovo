@@ -61,13 +61,13 @@
  * this process's event loop under that gate's async placement probe (a stall past the probe's ssh timeout reads every
  * remote as offline). Once placed, any lane (full included) overlaps: pool admission, not a static freeze, decides.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { passRateLane, type PassRate, type PassRateLane } from './merge-train-batch-size.mts'
 import { entryPriority } from './merge-train-priority.mts'
 import type { CriticalScope } from './merge-train-critical-scope.mts'
 import type { ClaimWindow } from './merge-batch-landing-timing.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import type {
   TipSelection,
@@ -129,12 +129,15 @@ export function parityPinShardRequest(
   )
     return asked
   const args = ['diff', '--name-status', '--no-renames', '-z', req.baseSha, req.tipSha]
-  const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8' })
-  if (r.status !== 0) {
-    log(`PARITY_PIN_GATE full reason=git_diff_exit_${r.status ?? r.signal} tip=${req.tipSha}`)
+  // `git diff` (no --exit-code) documents exit 0 only; any other end is a fault: the full gate runs (never scoped).
+  const r = gitVerdict(trainGit(repo, args, process.env), 'git diff', [0])
+  if (r.kind !== 'verdict') {
+    log(
+      `PARITY_PIN_GATE full reason=git_diff_${r.fault} tip=${req.tipSha} detail=${JSON.stringify(r.detail)}`,
+    )
     return DEFAULT_SHARD_REQUEST
   }
-  const parts = String(r.stdout).split('\0').filter(Boolean)
+  const parts = r.stdout.split('\0').filter(Boolean)
   const suites = new Set<string>()
   for (let i = 0; i + 1 < parts.length; i += 2) {
     const [status, file] = [parts[i]!, parts[i + 1]!]

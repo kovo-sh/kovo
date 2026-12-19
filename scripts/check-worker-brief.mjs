@@ -25,7 +25,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } fro
 import { basename, join, resolve } from 'node:path'
 import {
   DELIVERABLE_CHECK_HEADING,
-  isCutoverStream,
+  deliverableCheckRequirement,
   parseDeliverableCheck,
 } from './lib/cutover-manifest-check.mts'
 import { fileURLToPath } from 'node:url'
@@ -232,7 +232,7 @@ const UNWAIVABLE_RULE_IDS = new Set([
 function deliverableCheckFindings(brief, requireDeliverableCheck) {
   const parsed = parseDeliverableCheck(brief)
   const rationale =
-    'Cutover briefs pre-author a fenced ```json manifest (must_exist / must_not_exist typed rules) that ' +
+    'Cutover / Design-Jam briefs pre-author a fenced ```json manifest (must_exist / must_not_exist typed rules) that ' +
     'scripts/check-cutover-manifest.mts executes fail-closed before enqueue.'
   if (parsed.kind === 'invalid') {
     return parsed.errors.map(e => ({
@@ -357,7 +357,8 @@ export function formatBriefLintFailure(
  * makes wording findings non-blocking. An unreadable prompt file is reported as `unreadable`
  * (with its error code); the dispatcher's plan step owns that usage error (--dag dry-runs never read briefs).
  * `isClaudeJob(job)` (kovo-dispatch: not a codex model) gates the `claudeOnly` rules. A cutover-shaped stream
- * (`isCutoverStream`: `*-cutover*`, `*-delete-*`, `*-retire-*`) must carry a `## Deliverable Check` block.
+ * (`*-cutover*`, `*-delete-*`, `*-retire-*`) or a brief citing a `DESIGN-JAM-<ID>: <option>` authority in a heading
+ * must carry a `## Deliverable Check` block (`deliverableCheckRequirement`).
  */
 export function lintDispatchJobs(
   jobs,
@@ -377,7 +378,9 @@ export function lintDispatchJobs(
     }
     const verdict = lintWorkerBrief(text, {
       claudeBackend: Boolean(isClaudeJob(job)),
-      requireDeliverableCheck: isCutoverStream(String(job.stream ?? '')),
+      requireDeliverableCheck:
+        deliverableCheckRequirement({ stream: String(job.stream ?? ''), brief: text }).kind ===
+        'required',
     })
     const allowed = Boolean(allowAll || job.allowRawSecurityTerms)
     const hasUnwaivable = verdict.findings.some(f => UNWAIVABLE_RULE_IDS.has(f.id))
@@ -601,7 +604,11 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
     )
     return 2
   }
-  const verdict = lintWorkerBrief(text, { requireDeliverableCheck: opts.requireDeliverableCheck })
+  const verdict = lintWorkerBrief(text, {
+    requireDeliverableCheck:
+      opts.requireDeliverableCheck ||
+      deliverableCheckRequirement({ stream: '', brief: text }).kind === 'required',
+  })
   if (json) stdout.write(`${JSON.stringify(verdict, null, 2)}\n`)
   else if (verdict.ok) stdout.write(`[check-worker-brief] OK ${files[0]}\n`)
   else {

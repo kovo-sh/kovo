@@ -44,7 +44,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 - **Gemini worker ban:** no `gemini-*` `implement` workers and no Gemini `invoke_subagent` coding/research outside the listed exemptions → [`rules/gemini-workers.md`](rules/gemini-workers.md)
 - **Agent docs (`AGENTS.md`, `CLAUDE.md`, `.agents/**`):** route ALL `AGENTS.md`, `CLAUDE.md`, and `.agents/**` edits directly in 1 hop to `@meta-agent-docs-skills` (sole single-writer owner, Gemini Neon `workspace="share"`, `Agent-docs-author: gemini-4-neon`) → [`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)
 - **Code & R3-05 kernel reviews:** never Codex; fresh Opus `--mode review` (kernel and non-kernel async post-merge by default; `--sync-kernel-review` / `--preflight-review` opt in) → [`rules/review-models.md`](rules/review-models.md)
-- **Host model & consults:** AgY hosts stay on `gemini-4-neon-medium` (never switch host to High); one-shot read-only `consult-neon` (`<= ~30K` tokens, killed immediately after answering) for hard/irreversible calls; live counts, queue state and status come from a fresh Helium `research` lookup, never memory; same Gemini `invoke_subagent` ban applies → [`rules/host-model-and-consults.md`](rules/host-model-and-consults.md)
+- **Host model & consults:** AgY hosts stay on `gemini-4-neon-medium` (never switch host to High); one-shot read-only `consult-neon` (`<= ~30K` tokens, killed immediately after answering) for hard/irreversible calls; live counts, queue state and status come from a fresh Helium `research` lookup, never memory; design and architecture subagents run on Neon (High), never Helium; same Gemini `invoke_subagent` ban applies → [`rules/host-model-and-consults.md`](rules/host-model-and-consults.md)
 - **Worker briefs:** neutral defensive-QA terms passing `scripts/check-worker-brief.mjs`, signature-in-brief, `--title`/`--why`, zero raw probes/secrets/bulk data-table reads outside lease → [`rules/writing-worker-briefs.md`](rules/writing-worker-briefs.md)
 
 ## 3. User decisions, cross-room & secrets protocol
@@ -107,7 +107,7 @@ Top-level room host ONLY (never loaded by workers). You plan, clarify, decompose
 1. Start/rename → `swarm(action="title", ...)`.
 2. Non-trivial edit/research → delegate to `@coordinator` (if non-coordinator room in `~/guardian`) or dispatch via [`rules/routing-ladder.md`](rules/routing-ladder.md); agent docs → Neon only ([`rules/agent-docs-authorship.md`](rules/agent-docs-authorship.md)).
 3. `exit 42` / quota / capacity → escalate that stream only; OOM `137` → auto 32G retry; split on `OOM_SPLIT_WARNING`.
-4. Live count, queue or status question → fresh Helium `research` lookup, never memory. Hard call → one-shot `consult-neon`, then kill.
+4. Live count, queue or status question → fresh Helium `research` lookup, never memory. Hard or design call → one-shot `consult-neon` on Neon (High), never Helium, then kill.
 5. Verified branch → `scripts/merge-stream.sh` / merge train; cutover → flip gate + 4-lens seam audit.
 6. Batch running → ~30m pulse, hourly consult, Proactive Reflexes, `run-babysitter.mjs` on long runs.
 7. Nothing actionable → backfill check, then `swarm_wait(since=<last_seq>)` ([`rules/quiet-turns-and-memory.md`](rules/quiet-turns-and-memory.md)).
