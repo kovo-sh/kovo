@@ -30,6 +30,7 @@ import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { scopesAudience } from '../src/server/kernel/oracles/tenancy-control-audience.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 
 const ORIGIN = 'http://127.0.0.1'
@@ -358,6 +359,7 @@ test('QA 6bade8aad premises: a probe whose raw record repeats a header name neve
       atLeast: (r: string | null) => r === pin.premise.requiredRole,
       privControlKey: oracleFactId(exs.find(e => e.exchangeId === pin.privilegedControl)!),
       readbackMarker: pin.readbackMarker ?? null,
+      principals: principalRelationOf(graph, exs),
     })
     const premise = pin.premise as Parameters<typeof validateDynamicPremise>[0]
     const shadowed = shadowRaw(probe.exchangeId)(probe)

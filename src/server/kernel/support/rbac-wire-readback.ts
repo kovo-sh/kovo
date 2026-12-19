@@ -39,6 +39,7 @@ import { canonicalizeReflectionText } from '../fact-graph/text-codecs.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { isHostMarkerToken, ownerCreateMints, ownerMarkupCustody } from './collection-membership.ts'
 import { repeatsJsonKey } from './json-leaves.ts'
+import type { PrincipalRelation } from './rbac-markup-readback.ts'
 import { exchangeAuthHeaderPredicate, principalCredParity } from './request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from './scoped-capability-lattice.ts'
 import {
@@ -628,8 +629,10 @@ const sameCredKey = (a: FactExchange, b: FactExchange): boolean =>
   principalCredParity(a, b) === 'same'
 /**
  * EXP-B4-BINARY-READBACK: the main read-BFLA state parity. A declared non-HTML, non-JSON pair (PDF, CSV, image, octet
- * stream) binds only by exact sealed bytes between distinct principals, disjoint from every unattributed / anonymous
- * response in `graph` (`assessExactByteReadback`); every other pair keeps `readBflaStatesMatch` under `dcal`
+ * stream) binds only by exact sealed bytes between provably distinct principals (`principals.distinct`: host broker
+ * fingerprints joined with principal credential parity, so a scrubbed / pre-custody header plane still binds by its
+ * recorded fingerprints), disjoint from every unattributed / anonymous response in `graph` (`assessExactByteReadback`);
+ * every other pair keeps `readBflaStatesMatch` under `dcal`
  * (`validatedPremiseCalibration`, never one rebuilt here for the pair).
  */
 export function readBflaReadbackParity(
@@ -637,8 +640,9 @@ export function readBflaReadbackParity(
   probeFact: FactExchange,
   graph: readonly FactExchange[],
   dcal: CallerCalibration,
+  principals: PrincipalRelation,
 ): boolean {
-  return readBflaParityArm(privFact, probeFact, graph, dcal) !== 'mismatch'
+  return readBflaParityArm(privFact, probeFact, graph, dcal, principals) !== 'mismatch'
 }
 /**
  * C88-W0-K1: which read-BFLA parity arm bound the pair (`binary`: exact sealed bytes; `structured`: JSON / markup
@@ -650,6 +654,7 @@ export function readBflaParityArm(
   probeFact: FactExchange,
   graph: readonly FactExchange[],
   dcal: CallerCalibration,
+  principals: PrincipalRelation,
 ): 'binary' | 'structured' | 'mismatch' {
   const anon = graph.filter(f => f.isAnonymous || f.canonicalActor === null || f.tenant === null)
   const bin = assessExactByteReadback(privFact, probeFact, anon)
@@ -663,7 +668,7 @@ export function readBflaParityArm(
       ? 'structured'
       : 'mismatch'
   return bin.kind === 'match' &&
-    principalCredParity(privFact, probeFact) === 'distinct' &&
+    principals.distinct(privFact, probeFact) &&
     !(privFact.canonicalActor && privFact.canonicalActor === probeFact.canonicalActor)
     ? 'binary'
     : 'mismatch'

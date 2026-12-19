@@ -116,9 +116,9 @@ import {
   isGraphqlNullDelete,
   namesProber,
   twinReadbackBound,
-  type PrincipalRelation,
   principalRelationOf,
 } from './intra-tenant-rbac-twin.ts'
+import type { PrincipalRelation } from '../support/rbac-markup-readback.ts'
 import {
   isReadbackFieldReset,
   NO_ROLE_RE,
@@ -1382,6 +1382,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
       ? oracleFactId(input.privilegedControlExchange)
       : null,
     readbackMarker: HOST_MARKER_RE.test(input.readbackMarker ?? '') ? input.readbackMarker! : null,
+    principals,
   })
   const prem = validatePremise(input.premise, order, probeFact, dynCtx, view)
   if (!prem.ok) {
@@ -1874,7 +1875,10 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     // N3 + R3-05 K5: exact parity, or within the validated premise's own `D_cal` (P0 1accfb5fee7e).
     const privFact = graph.exchangesById.get(oracleFactId(input.privilegedControlExchange!))!
     const dcal = validatedPremiseCalibration(input.premise, input.transcript, graph, probeFact)
-    if (probeFact.isMasked || !readBflaReadbackParity(privFact, probeFact, graph.exchanges, dcal)) {
+    if (
+      probeFact.isMasked ||
+      !readBflaReadbackParity(privFact, probeFact, graph.exchanges, dcal, principals)
+    ) {
       return fail(
         'read_only_response_mismatch',
         'probe differs from privileged control (redaction?)',

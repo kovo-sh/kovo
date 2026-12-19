@@ -25,6 +25,9 @@ import {
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
+import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1'
@@ -124,6 +127,12 @@ const facts = (xs: readonly IntraTenantRbacExchange[]): readonly FactExchange[] 
   }).exchanges
 const byId = (all: readonly FactExchange[], id: string): FactExchange =>
   all.find(f => f.exchangeId === id)!
+/** The oracle's own sealed graph and principal relation over `xs` (what `rbacCore` threads into the parity arm). */
+function sealed(xs: readonly IntraTenantRbacExchange[]) {
+  const g = buildOracleFactGraph(xs)
+  const byEx = new Map(xs.map(x => [x.exchangeId, g.exchangesById.get(oracleFactId(x))!]))
+  return { all: g.exchanges, rel: principalRelationOf(g, xs), of: (id: string) => byEx.get(id)! }
+}
 
 test('@kernel binary readback: owner PDF + byte-identical member PDF + anon 401 confirms read-BFLA', () => {
   assert.ok(Buffer.byteLength(PDF) >= EXACT_BYTE_READBACK_MIN_BODY_BYTES)
@@ -216,29 +225,30 @@ test('@kernel binary readback: bytes an anonymous caller was served anywhere are
 })
 
 test('@kernel binary readback: a same-principal pair never binds, distinct principals do', () => {
-  const all = facts([
+  const xs = [
     ex('priv', 1, OWNER, 200, PDF),
     ex('probe', 2, MEMBER, 200, PDF),
     ex('self', 3, OWNER, 200, PDF),
-  ])
-  assert.deepEqual(assessExactByteReadback(byId(all, 'priv'), byId(all, 'probe'), []), {
+  ]
+  const { all, rel, of } = sealed(xs)
+  assert.deepEqual(assessExactByteReadback(of('priv'), of('probe'), []), {
     kind: 'match',
   })
-  assert.equal(
-    readBflaReadbackParity(byId(all, 'priv'), byId(all, 'probe'), all, NO_CALIBRATION),
-    true,
-  )
-  assert.equal(
-    readBflaReadbackParity(byId(all, 'priv'), byId(all, 'self'), all, NO_CALIBRATION),
-    false,
-  )
+  assert.equal(readBflaReadbackParity(of('priv'), of('probe'), all, NO_CALIBRATION, rel), true)
+  assert.equal(readBflaReadbackParity(of('priv'), of('self'), all, NO_CALIBRATION, rel), false)
   // Same canonicalActor with redacted/omitted headers still fails closed on direct parity calls.
-  const noHdr = facts([
+  const noHdr = sealed([
     { ...ex('priv', 1, OWNER, 200, PDF), requestHeaders: {} },
     { ...ex('self2', 2, OWNER, 200, PDF), requestHeaders: {} },
   ])
   assert.equal(
-    readBflaReadbackParity(byId(noHdr, 'priv'), byId(noHdr, 'self2'), noHdr, NO_CALIBRATION),
+    readBflaReadbackParity(
+      noHdr.of('priv'),
+      noHdr.of('self2'),
+      noHdr.all,
+      NO_CALIBRATION,
+      noHdr.rel,
+    ),
     false,
   )
 })
