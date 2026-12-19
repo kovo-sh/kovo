@@ -1,0 +1,162 @@
+/**
+ * A P0 fix-forward is admitted to the critical lane by its commit trailers, never its branch or stream name:
+ * merge-train-queue.mjs `branchLaneFacts` reads every `Fixes-post-merge:` / `Closes-post-review:` id of the real
+ * `main..head` commits (`claimedP0s`, stored on the ticket) and `admitTicketLane` raises the first open, non-deferred
+ * P0 among them. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
+ * P0 id). Hermetic: temp state dir / queue file / repo.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import * as ledger from '../scripts/lib/post-merge-review-ledger.mts'
+import { seedThisHostTrainRecord } from './helpers/merge-train-host-record.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const QUEUE_CLI = join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')
+const OPEN_ID = 'kernel-r305-fix-p0-readonly-fb5b93e03fed-p0-d20b86ccd9'
+const CLOSED_ID = 'pmr-0123456789ab'
+const DEFERRED_ID = 'pmr-ba9876543210'
+const BRANCH = 'agents/fix-p0-d20b86ccd9-nr1'
+const HERMETIC = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => !/^KOVO_(?:GATE_)?STATE_DIR$/.test(k)),
+)
+
+function setup(t: TestContext) {
+  const stateDir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-p0-trailers-')))
+  t.after(() => rmSync(stateDir, { recursive: true, force: true }))
+  const env = {
+    ...HERMETIC,
+    KOVO_GATE_STATE_DIR: stateDir,
+    KOVO_STATE_DIR: seedThisHostTrainRecord(stateDir),
+    GIT_CONFIG_GLOBAL: '/dev/null',
+  }
+  const ts = new Date().toISOString()
+  const finding = (id: string) => ({
+    kind: 'finding' as const,
+    id,
+    reviewId: 'r1',
+    severity: 'P0' as const,
+    ruleId: 'R1',
+    file: 'src/server/x.ts',
+    line: 1,
+    edge: null,
+    proof: 'p',
+    branch: null,
+    blame: '',
+    landed: [],
+    base: 'a'.repeat(40),
+    head: 'b'.repeat(40),
+    status: 'open' as const,
+    ts,
+  })
+  ledger.appendLedger(ledger.ledgerPath(stateDir), [
+    finding(OPEN_ID),
+    finding(CLOSED_ID),
+    finding(DEFERRED_ID),
+    { kind: 'close', id: CLOSED_ID, by: 'b'.repeat(40), verdict: { kind: 'fix' }, ts },
+    { kind: 'p0_deferred', id: DEFERRED_ID, ticket: 'T-1', reason: 'r', ts },
+  ])
+  const repo = join(stateDir, 'repo')
+  const git = (...a: string[]) => {
+    const r = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], {
+      encoding: 'utf8',
+      env,
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return r.stdout.trim()
+  }
+  spawnSync('git', ['init', '-q', '-b', 'main', repo], { env })
+  git('commit', '-q', '--allow-empty', '-m', 'base')
+  const branchWith = (branch: string, message: string) => {
+    git('checkout', '-q', '-b', branch, 'main')
+    git('commit', '-q', '--allow-empty', '-m', message)
+  }
+  const enqueue = (branch: string, priority: string) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        QUEUE_CLI,
+        'enqueue',
+        '--branch',
+        branch,
+        '--repo',
+        repo,
+        '--priority',
+        priority,
+        '--skip-check',
+      ],
+      { cwd: repo, encoding: 'utf8', env, timeout: 30_000 },
+    )
+    assert.equal(r.status, 0, r.stderr)
+    return {
+      ticket: JSON.parse(r.stdout) as {
+        priority: string
+        claimedP0s: string[]
+        laneAdmission: { kind: string; via?: { kind: string; id?: string } }
+      },
+      stderr: r.stderr,
+    }
+  }
+  return { branchWith, enqueue }
+}
+
+const trailers = (...lines: string[]) =>
+  `fix\n\nbody\n\n${lines.join('\n')}\nCo-Authored-By: t <t@t>`
+
+describe('critical lane admission from commit trailers', () => {
+  test('a branch named without a P0 id whose commit Closes-post-review an open P0 rides critical', t => {
+    const s = setup(t)
+    s.branchWith(BRANCH, trailers(`Closes-post-review: ${OPEN_ID}`))
+    const { ticket, stderr } = s.enqueue(BRANCH, 'critical')
+    assert.equal(ticket.priority, 'critical')
+    assert.deepEqual(ticket.claimedP0s, [OPEN_ID])
+    assert.deepEqual(ticket.laneAdmission.via, { kind: 'open_p0', id: OPEN_ID })
+    assert.doesNotMatch(stderr, /PRIORITY_CAPPED/)
+  })
+
+  test('the first OPEN claim wins over closed / deferred ones (Fixes-post-merge too)', t => {
+    const s = setup(t)
+    s.branchWith(
+      'agents/multi',
+      trailers(`Fixes-post-merge: ${CLOSED_ID}`, `Closes-post-review: ${OPEN_ID}`),
+    )
+    const { ticket, stderr } = s.enqueue('agents/multi', 'normal')
+    assert.equal(ticket.priority, 'critical')
+    assert.deepEqual(ticket.laneAdmission.via, { kind: 'open_p0', id: OPEN_ID })
+    assert.match(
+      stderr,
+      new RegExp(
+        `PRIORITY_FLOOR branch=agents/multi from=normal to=critical reason=open_p0 id=${OPEN_ID}`,
+      ),
+    )
+  })
+
+  test('a closed or deferred claimed id stays capped', t => {
+    const s = setup(t)
+    s.branchWith('agents/closed', trailers(`Fixes-post-merge: ${CLOSED_ID}`))
+    const closed = s.enqueue('agents/closed', 'critical')
+    assert.equal(closed.ticket.priority, 'high')
+    assert.equal(closed.ticket.laneAdmission.kind, 'capped')
+    s.branchWith('agents/deferred', trailers(`Closes-post-review: ${DEFERRED_ID}`))
+    const deferred = s.enqueue('agents/deferred', 'critical')
+    assert.equal(deferred.ticket.priority, 'high')
+    assert.match(
+      deferred.stderr,
+      /PRIORITY_CAPPED branch=agents\/deferred from=critical to=high reason=not_fix_forward/,
+    )
+  })
+
+  test('a branch with no trailers is unchanged: capped when asking critical, as requested otherwise', t => {
+    const s = setup(t)
+    s.branchWith('agents/plain', 'plain change')
+    const asked = s.enqueue('agents/plain', 'critical')
+    assert.equal(asked.ticket.priority, 'high')
+    assert.deepEqual(asked.ticket.claimedP0s, [])
+    s.branchWith('agents/plain-normal', 'another plain change')
+    assert.equal(s.enqueue('agents/plain-normal', 'normal').ticket.priority, 'normal')
+  })
+})

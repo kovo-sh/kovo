@@ -85,6 +85,7 @@ import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as reslice from './merge-train-reslice.mts'
 import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { remergeFacts } from './merge-train-remerge-facts.mts'
+import { claimedP0sOf } from './merge-train-claimed-p0s.mts'
 import {
   coalesceSingleTicket as coalesceTickets,
   coalesceWindowMs,
@@ -353,6 +354,9 @@ export function enqueueBranch(
     throw new Error('enqueueBranch: trainTooling must be a boolean')
   if (![undefined, true, false].includes(ticket.docsOnly))
     throw new Error('enqueueBranch: docsOnly must be a boolean')
+  const claimedP0s = ticket.claimedP0s ?? [] // absent = the head claims no P0 (branchLaneFacts computes it)
+  if (!Array.isArray(claimedP0s) || !claimedP0s.every(id => typeof id === 'string'))
+    throw new Error('enqueueBranch: claimedP0s must be a string array')
   const gateLane = gateHint.ticketGateLane(ticket) // enqueue-time --print-plan hint; null = unclassified
   const rearm = ticket.rearm ?? MAIN_MOVED_REARM
   if (rearm !== MAIN_MOVED_REARM && rearm !== FLAKE_RETRY_REARM)
@@ -388,7 +392,12 @@ export function enqueueBranch(
       priority ?? lane.entryPriority(cur ?? {}),
       same.facts.priority,
     )
-    const floor = lane.admitTicketLane(ticket, base, priority === null ? cur : null, env)
+    const floor = lane.admitTicketLane(
+      { ...ticket, claimedP0s },
+      base,
+      priority === null ? cur : null,
+      env,
+    )
     if (lane.laneAdmissionLine(branch, floor)) log(lane.laneAdmissionLine(branch, floor))
     const drum = drumLane.resolveTicketDrum(
       ticket.drum,
@@ -411,6 +420,7 @@ export function enqueueBranch(
       preflightVerified: ticket.preflightVerified === true,
       skipPreflightReview: ticket.skipPreflightReview === true,
       nonKernel: ticket.nonKernel === true, // isNonKernelBranch at enqueue (fast lane); absent = kernel
+      claimedP0s, // Fixes-post-merge / Closes-post-review ids of the head's commits (branchLaneFacts)
       docsOnly: ticket.docsOnly === true, // gate classifier at enqueue (merge-batch-docs-lane.mts); absent = code
       gateLane, // lane-homogeneous claims (merge-train-lane-hint.mts); null = rides either lane
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || '')) ? ticket.opusReviewSha : null,
@@ -431,6 +441,7 @@ export function enqueueBranch(
       cur.preflightVerified = cur.preflightVerified || fields.preflightVerified
       if (fields.skipPreflightReview) cur.skipPreflightReview = true
       cur.nonKernel = fields.nonKernel
+      cur.claimedP0s = fields.claimedP0s
       cur.docsOnly = fields.docsOnly || cur.docsOnly === true // same head: an unclassified re-enqueue keeps it
       cur.gateLane = fields.gateLane ?? gateHint.ticketGateLane(cur) // same head: an unhinted re-enqueue keeps it
       cur.opusReviewSha = fields.opusReviewSha || cur.opusReviewSha
@@ -839,14 +850,19 @@ function changedPaths(repo, range) {
 }
 
 /**
- * Lane facts from the real `base...head` diff: `nonKernel` (fast lane) and `trainTooling` (a non-kernel diff wholly
- * inside the merge-train tooling set: a requested `critical` is admitted, `lane.admitTicketLane`). Every enqueuer
- * of a real head computes them here (the DAG landing, the queue CLI, merge-train-requeue-moved-head.mts).
+ * Lane facts from the real `base...head` diff: `nonKernel` (fast lane), `trainTooling` (a non-kernel diff wholly
+ * inside the merge-train tooling set: a requested `critical` is admitted, `lane.admitTicketLane`) and `claimedP0s`
+ * (the `Fixes-post-merge:` / `Closes-post-review:` ids of the `base..head` commits: an open one rides critical).
+ * Every enqueuer of a real head computes them here (the DAG landing, the queue CLI, merge-train-requeue-moved-head.mts).
  */
 export function branchLaneFacts(repo, base, head) {
   const changed = changedPaths(repo, `${base}...${head}`)
   const nonKernel = isNonKernelBranch(repo, base, head, changed)
-  return { nonKernel, trainTooling: nonKernel && lane.isTrainToolingDiff(changed) }
+  return {
+    nonKernel,
+    trainTooling: nonKernel && lane.isTrainToolingDiff(changed),
+    claimedP0s: claimedP0sOf(repo, base, head),
+  }
 }
 
 function isNonKernelBranch(repo, base, head, changed) {
@@ -1118,7 +1134,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
     const prior = tickets.get(branch)
     // A preflight attestation covers only the tree it reviewed: a rebased / repaired tip re-earns it.
     const verified = preflightVerified && (!prior || prior.sha === sha)
-    const { nonKernel, trainTooling } = branchLaneFacts(repo, 'main', sha)
+    const { nonKernel, trainTooling, claimedP0s } = branchLaneFacts(repo, 'main', sha)
     const skipPreflightReview = !verified && nonKernel
     if (prior && prior.sha !== sha)
       say(
@@ -1155,6 +1171,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
           skipPreflightReview,
           nonKernel,
           trainTooling,
+          claimedP0s,
           mainSha: mainHead(repo),
           repairBinding,
           remergeBinding,

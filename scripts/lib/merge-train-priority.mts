@@ -28,8 +28,8 @@
  * run-batch job `priority`). Age boost: a ticket/job that has waited `KOVO_PRIORITY_AGE_BOOST_SEC` (default 20m;
  * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood.
  *
- * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue.mjs `enqueueBranch`): a branch that owns
- * an OPEN post-merge P0 (stream `fix-p0-<id>`, post-merge-p0-superseded.mts) is always enqueued `critical`, whatever
+ * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue.mjs `enqueueBranch`): a branch whose
+ * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` / `Closes-post-review:` trailers) is always enqueued `critical`, whatever
  * lane the caller passed (stall re-own, orphan repair, manual re-dispatch), so a fix-forward never waits behind
  * feature work. A requested `critical` is admitted only while `main-red.lock` is present, with an operator
  * `--critical-reason`, or for a merge-train tooling fix (`isTrainToolingDiff`, LINE-SKIP: a); any other (e.g. a wave
@@ -40,7 +40,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
-import { p0IdOfBranch, p0IdOfStream } from './post-merge-p0-superseded.mts'
 import {
   foldLedger,
   isOpenP0,
@@ -48,7 +47,6 @@ import {
   readLedger,
   resolveStateDir,
 } from './post-merge-review-ledger.mts'
-import { streamKeyOf } from './merge-train-stream-key.mts'
 import { entryDrum } from './merge-train-drum.mts'
 import { gateLaneOrder, sameGateLane, ticketGateLane } from './merge-train-lane-hint.mts'
 import type { PassRateLane } from './merge-train-batch-size.mts'
@@ -646,17 +644,19 @@ function assertNever(x: never): never {
   throw new Error(`merge-train lane admission: unexpected ${JSON.stringify(x)}`)
 }
 
-/** The OPEN, non-deferred post-merge P0 id owned by `branch` / `stream` (`fix-p0-<id>`), else null. */
-function openP0Of(
-  ticket: { readonly branch: string; readonly stream: string | null },
-  env: NodeJS.ProcessEnv,
-): string | null {
-  const id =
-    p0IdOfBranch(ticket.branch) ?? (ticket.stream ? p0IdOfStream(streamKeyOf(ticket.stream)) : null)
-  if (!id) return null
+/**
+ * The first P0 id the ticket's commits claim (`claimedP0s`: `Fixes-post-merge:` / `Closes-post-review:` trailers,
+ * computed by the enqueuer from the real commits) that is an OPEN, non-deferred post-merge P0, else null.
+ */
+function openP0Of(claimedP0s: readonly string[], env: NodeJS.ProcessEnv): string | null {
+  if (claimedP0s.length === 0) return null
   const { findings, deferrals } = foldLedger(readLedger(ledgerPath(resolveStateDir(env))).records)
-  const f = findings.find(x => x.id === id)
-  return f && isOpenP0(f) && !deferrals.has(id) ? id : null
+  return (
+    claimedP0s.find(id => {
+      const f = findings.find(x => x.id === id)
+      return !!f && isOpenP0(f) && !deferrals.has(id)
+    }) ?? null
+  )
 }
 
 /** The operator reason a lane-less re-enqueue keeps from the ticket's stored `laneAdmission` (else null). */
@@ -671,7 +671,9 @@ function keptOperatorReason(
 /**
  * The single critical-lane admission point (applied by merge-train-queue.mjs `enqueueBranch` to every enqueue path).
  * `requested` is the already-resolved lane (explicit, kept, or `normal`). Critical = fix-forwards that repair main:
- *   (a) the branch owns an OPEN, non-deferred post-merge P0 — raised to critical whatever lane was requested;
+ *   (a) the head's commits claim an OPEN, non-deferred post-merge P0 (`ticket.claimedP0s`: `Fixes-post-merge:` /
+ *       `Closes-post-review:` trailers, computed by the enqueuer from the real commits, never from the branch or
+ *       stream name) — raised to critical whatever lane was requested;
  *   (b) `critical` requested while `main-red.lock` is present in the gate state dir (a main-red fix-forward);
  *   (c) `critical` requested with an explicit operator `criticalReason` (queue CLI `--critical-reason`); a
  *       lane-less re-enqueue (`kept` = the current ticket) keeps a stored operator reason;
@@ -681,10 +683,9 @@ function keptOperatorReason(
  */
 export function admitTicketLane(
   ticket: {
-    readonly branch: string
-    readonly stream?: string | null
     readonly criticalReason?: unknown
     readonly trainTooling?: boolean
+    readonly claimedP0s: readonly string[]
   },
   requested: TicketPriority,
   kept: { readonly laneAdmission?: unknown } | null,
@@ -692,7 +693,7 @@ export function admitTicketLane(
 ): LaneAdmission {
   const criticalReason =
     parseCriticalReason(ticket.criticalReason ?? null) ?? keptOperatorReason(kept)
-  const p0 = openP0Of({ branch: ticket.branch, stream: ticket.stream ?? null }, env)
+  const p0 = openP0Of(ticket.claimedP0s, env)
   if (p0)
     return {
       kind: 'critical',
