@@ -46,8 +46,8 @@ function scratch(t: TestContext): string {
 }
 const jsonl = (rows: readonly object[]): string =>
   `${rows.map(r => JSON.stringify(r)).join('\n')}\n`
-const run = (t: TestContext, args: readonly string[]) =>
-  spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal })
+const run = (t: TestContext, args: readonly string[], env: NodeJS.ProcessEnv = process.env) =>
+  spawnAsync(t, process.execPath, [CLI, ...args], { cwd: REPO_ROOT, signal: t.signal, env })
 const readJson = (p: string): Record<string, any> => JSON.parse(readFileSync(p, 'utf8'))
 
 /**
@@ -184,18 +184,72 @@ describe('proof-gt-replay CLI (independent cases)', { concurrency: true }, () =>
     assert.equal(existsSync(parity), false)
   })
 
+  test('zero-flag default resolves $KOVO_PROOF_GT_CASSETTES_DIR/latest.jsonl.gz', async t => {
+    const dir = scratch(t)
+    writeFileSync(join(dir, 'latest.jsonl.gz'), gzipSync(jsonl([TP, DECOY])))
+    const out = join(dir, 'report.json')
+    const env = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir }
+    const r = await run(t, ['--fail-on-fp', '--json', out], env)
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(readJson(out).cassettes, join(dir, 'latest.jsonl.gz'))
+    assert.equal(readJson(out).replayed, 2)
+  })
+
+  test('--target matches an app or a reject bucket; 0 matches warns on stderr', async t => {
+    const dir = scratch(t)
+    const path = join(dir, 'c.jsonl')
+    const other = { ...TP, caseId: 'beta-tp', app: 'app-b', baselineRejectReason: 'other' }
+    writeFileSync(path, jsonl([TP, DECOY, other]))
+    const [byApp, byBucket, none] = await Promise.all(
+      [['app-b'], ['old_veto'], ['no-such-target']].map(([target]) =>
+        run(t, ['--cassettes', path, '--target', target!, '--json', join(dir, `${target}.json`)]),
+      ),
+    )
+    assert.equal(byApp!.status, 0, byApp!.stderr)
+    assert.deepEqual(
+      readJson(join(dir, 'app-b.json')).cases.map((c: { caseId: string }) => c.caseId),
+      ['beta-tp'],
+    )
+    assert.doesNotMatch(byApp!.stderr, /WARNING/)
+    assert.equal(byBucket!.status, 0, byBucket!.stderr)
+    assert.deepEqual(
+      readJson(join(dir, 'old_veto.json')).cases.map((c: { caseId: string }) => c.caseId),
+      ['alpha-tp'],
+    )
+    assert.equal(none!.status, 0, none!.stderr)
+    assert.match(none!.stderr, /WARNING: --target "no-such-target" matched 0 of 3 cassette\(s\)/)
+  })
+
+  test('--summary keeps headline, pairs, delta and FP_DECOY lines; drops histogram lines', async t => {
+    const dir = scratch(t)
+    const path = join(dir, 'c.jsonl')
+    writeFileSync(path, jsonl([TP, DECOY, FP_DECOY]))
+    const baseline = join(dir, 'baseline.json')
+    writeFileSync(baseline, JSON.stringify({ schema: 'proof_gt_replay_report_v2', cases: [] }))
+    const r = await run(t, ['--cassettes', path, '--summary', '--baseline', baseline])
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /^proof-gt-replay: provable0fp=/)
+    assert.match(r.stdout, /\npairs: /)
+    assert.match(r.stdout, /\ndelta: newlyUnlocked=/)
+    assert.match(r.stdout, /FP_DECOY alpha-fp-decoy oracle=/)
+    assert.doesNotMatch(r.stdout, /bucket |provable0fp breakdown|armDemand/)
+  })
+
   test('exit 2 stderr: Usage line only on CLI argument errors, never after a runtime/cassette error', async t => {
     const dir = scratch(t)
     const bad = join(dir, 'bad.jsonl')
     writeFileSync(bad, '{not json\n')
     const [missing, unknown, invalid, unreadable] = await Promise.all([
-      run(t, []),
+      run(t, [], { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: join(dir, 'empty-default') }),
       run(t, ['--cassettes', dir, '--bogus']),
       run(t, ['--cassettes', bad]),
       run(t, ['--cassettes', join(dir, 'absent.jsonl')]),
     ])
     assert.equal(missing.status, 2, missing.stdout)
-    assert.match(missing.stderr, /^proof-gt-replay: --cassettes <path> is required\nUsage: /)
+    assert.match(
+      missing.stderr,
+      /^proof-gt-replay: no --cassettes given and default bundle .*empty-default\/latest\.jsonl\.gz does not exist .*sync-proof-gt-cassettes\.sh.*\nUsage: /,
+    )
     assert.equal(unknown.status, 2, unknown.stdout)
     assert.match(
       unknown.stderr,
