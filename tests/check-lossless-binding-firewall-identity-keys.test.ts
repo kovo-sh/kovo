@@ -2,8 +2,8 @@
  * Rules 13-15 of `scripts/check-lossless-binding-firewall.ts` (QA lossy-identity-keys): planted negative controls.
  * The AST scan flags a parsed-number identity set (`ids.add(String(n))` under `typeof n === 'number'`), a decoded
  * query pair re-joined as `${k}=${v}`, and a regex capture joined bare beside a delimiter; it accepts the migrated
- * twins (safe-integer check, `encodeURIComponent` pairs, an escaped part), ignores files outside the kernel /
- * protocol trees, and passes the three real sites migrated onto lossless keys. The real script process fails a
+ * twins (safe-integer check, `encodeURIComponent` pairs, an escaped part), scans the kernel-exchange builders
+ * (`verify/**`, `boundary/**`, §4), ignores files outside those trees, and passes the three real sites migrated onto lossless keys. The real script process fails a
  * planted fixture outside its ratchet, holds a baselined one, and passes the migrated twin.
  */
 import assert from 'node:assert/strict'
@@ -83,6 +83,13 @@ describe('rules 13-15 lossy identity keys: AST scan', () => {
     assert.deepEqual(hits('src/server/engine/planted.ts', PLANTED), [])
   })
 
+  it('scans the kernel-exchange builders (verify/**, boundary/**) too (§4)', () => {
+    assert.equal(hits('src/server/verify/inline/planted.ts', PLANTED).length, 4)
+    assert.equal(hits('src/server/boundary/browser/planted.ts', PLANTED).length, 4)
+    const rel = 'src/server/verify/inline/race-twin-request-identity.ts'
+    assert.deepEqual(hits(rel, readFileSync(join(REPO_ROOT, rel), 'utf8')), [], rel)
+  })
+
   it('the three migrated real sites scan clean', () => {
     for (const rel of [
       'src/server/kernel/support/tenancy-third-party-reach.ts',
@@ -142,6 +149,19 @@ describe('rules 13-15 lossy identity keys: real script process', () => {
     const grown = run(fixture(PLANTED, { [KERNEL_FILE]: 3 }))
     assert.equal(grown.status, 1, grown.stderr)
     assert.ok(grown.stderr.includes('lossy identity keys grew 3 -> 4'), grown.stderr)
+  })
+
+  it('walks a kernel-exchange builder outside the rule 1-12 scope (§4)', () => {
+    const root = fixture(MIGRATED, null)
+    const adapter = 'src/server/verify/inline/planted-adapter.ts'
+    mkdirSync(join(root, dirname(adapter)), { recursive: true })
+    writeFileSync(join(root, adapter), `${PLANTED}\n`)
+    const r = run(root)
+    assert.equal(r.status, 1, r.stderr)
+    assert.ok(
+      r.stderr.includes(`${adapter}: 4 lossy identity key(s) in a file outside the ratchet`),
+      r.stderr,
+    )
   })
 
   it('passes the migrated twin', () => {
