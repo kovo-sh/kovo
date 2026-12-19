@@ -30,12 +30,14 @@ import fs, {
 } from 'node:fs'
 import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
 import { gateToolchain, type GateToolchain } from './gate-tree-cache.mts'
 import {
   ENTRY_VERSION,
   gateUnitStoreRoot,
   lookupReplica,
   producerOf,
+  shadowFaultLine,
   unitIndexDigest,
   type Producer,
 } from './gate-unit-cache-store.mts'
@@ -490,25 +492,82 @@ export function openGateUnitSession(o: {
     summary() {
       const count = (w: Lookup['would']) => samples.filter(s => s.would === w).length
       const deltaS = simulatedDeltaS(samples, overheadMs, o.jobs)
-      const history = join(store, 'shadow-runs.jsonl')
-      appendFileSync(
-        history,
-        `${JSON.stringify({ lane: o.lane, deltaS, at: new Date().toISOString() })}\n`,
+      const { runs, truncatedBytes } = laneHistory(
+        join(store, 'shadow-runs.jsonl'),
+        o.lane,
+        deltaS,
+        log,
       )
-      const runs = readFileSync(history, 'utf8')
-        .split('\n')
-        .filter(Boolean)
-        .map(l => JSON.parse(l) as { lane: string; deltaS: number })
-        .filter(r => r.lane === o.lane)
+      const cut = truncatedBytes > 0 ? ` history_truncated_bytes=${truncatedBytes}` : ''
       const hitMs = samples.filter(s => s.would === 'hit').reduce((a, s) => a + s.wallMs, 0)
       return (
         `GATE_UNIT_SHADOW_SUMMARY lane=${o.lane} units=${samples.length} hit=${count('hit')} miss=${count('miss')} ` +
         `fresh=${count('fresh')} uncacheable=${count('uncacheable')} unsound=${unsound} hit_wall_ms=${Math.round(hitMs)} ` +
         `overhead_ms=${Math.round(overheadMs)} delta_s=${deltaS} p50_delta_s=${median(runs.map(r => r.deltaS))} ` +
-        `runs=${runs.length}`
+        `runs=${runs.length}${cut}`
       )
     },
   }
+}
+
+interface ShadowRun {
+  readonly lane: string
+  readonly deltaS: number
+}
+const isShadowRun = (v: unknown): v is ShadowRun =>
+  typeof v === 'object' &&
+  v !== null &&
+  typeof (v as ShadowRun).lane === 'string' &&
+  typeof (v as ShadowRun).deltaS === 'number'
+
+/**
+ * Append this run to the local p50 history and read back `lane`'s runs from its last
+ * `GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES` (the partial first line dropped). Shadow telemetry never fails a gate: a torn
+ * / foreign line is skipped (one counted `GATE_UNIT_SHADOW_HISTORY_SKIPPED` line) and an I/O fault is one
+ * `GATE_UNIT_SHADOW_FAULT` line with no history.
+ */
+function laneHistory(
+  path: string,
+  lane: string,
+  deltaS: number,
+  log: (line: string) => void,
+): { readonly runs: readonly ShadowRun[]; readonly truncatedBytes: number } {
+  let text: string
+  let truncatedBytes: number
+  try {
+    appendFileSync(path, `${JSON.stringify({ lane, deltaS, at: new Date().toISOString() })}\n`)
+    const fd = fs.openSync(path, 'r')
+    try {
+      const size = fs.fstatSync(fd).size
+      truncatedBytes = Math.max(0, size - GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES)
+      const buf = Buffer.alloc(size - truncatedBytes)
+      const got = fs.readSync(fd, buf, 0, buf.length, truncatedBytes)
+      text = buf.subarray(0, got).toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch (err) {
+    log(shadowFaultLine('summary_history', err))
+    return { runs: [], truncatedBytes: 0 }
+  }
+  const lines = text.split('\n')
+  if (truncatedBytes > 0) lines.shift()
+  const runs: ShadowRun[] = []
+  let skipped = 0
+  for (const line of lines) {
+    if (line === '') continue
+    let row: unknown
+    try {
+      row = JSON.parse(line)
+    } catch {
+      skipped += 1
+      continue
+    }
+    if (!isShadowRun(row)) skipped += 1
+    else if (row.lane === lane) runs.push(row)
+  }
+  if (skipped > 0) log(`GATE_UNIT_SHADOW_HISTORY_SKIPPED lines=${skipped} file=${path}`)
+  return { runs, truncatedBytes }
 }
 
 function bedrockFresh(spec: GateUnitSpec): Lookup | null {
