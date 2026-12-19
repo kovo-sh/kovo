@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { defaultMaxRpsPerOrigin } from '../../../domain.ts'
+import { headerCI } from '../../core/http/header-read.ts'
 import {
   attestVaultCookieSameSite,
   type injectPersonaHeadersOntoOutbound,
@@ -788,7 +789,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       rawResponseHeaders: response.headers,
       nowMs: this.now(),
       vault: vaultCredentialValuesOf({
-        ...{ includePersona: s.includePersona, personaHandle, personaHeaders: s.personaHeaders },
+        ...{ includePersona: s.includePersona, personaHandle },
+        personaHeaderValue: name => headerCI(s.personaHeaders, name),
         ...{ vaultCookies: s.vaultCookies, provenance: s.wireCredentialProvenance },
       }),
     })

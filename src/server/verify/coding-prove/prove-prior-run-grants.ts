@@ -54,7 +54,10 @@ import {
   type FactCredentialCustody,
 } from '../fact-credential-custody.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { PRIOR_RUN_WIRE_AUTH_PROJECTED, priorRunCustodyFieldsOf } from './prove-prior-run-custody.ts'
+import {
+  PRIOR_RUN_WIRE_AUTH_PROJECTED,
+  priorRunCustodyFieldsOf,
+} from './prove-prior-run-custody.ts'
 
 export interface ProvePriorRunGrantPersonas {
   /**

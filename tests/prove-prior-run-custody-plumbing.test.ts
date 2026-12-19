@@ -30,6 +30,7 @@ import {
   type WireAuthCustodyInput,
 } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
+import { headerCI } from '../src/server/core/http/header-read.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   noteRunGrantIsolationCustody,
@@ -112,7 +113,7 @@ describe('broker per-atom vaultOrigin stamp (PGI M2)', () => {
     const vault = vaultCredentialValuesOf({
       includePersona: true,
       personaHandle: 'alice',
-      personaHeaders: { Authorization: VAULT_A, 'X-Routing': 'eu' },
+      personaHeaderValue: name => headerCI({ Authorization: VAULT_A, 'X-Routing': 'eu' }, name),
       vaultCookies: new Map([
         ['sid', SID_A],
         ['superseded', 'old-vault-value'],
@@ -148,7 +149,11 @@ describe('broker per-atom vaultOrigin stamp (PGI M2)', () => {
     const vaultSid = out.wireCredentialAtoms.find(
       a => a.name === 'sid' && a.vaultOrigin === 'pre_run_vault',
     )
-    assert.equal(vaultSid?.valueHmac, custody.bind(RUN, SID_A), 'stamped under the one run HMAC key')
+    assert.equal(
+      vaultSid?.valueHmac,
+      custody.bind(RUN, SID_A),
+      'stamped under the one run HMAC key',
+    )
     assert.equal(events[0]?.preRunVaultAtoms, 2)
     assert.equal(JSON.stringify(out).includes(SID_A), false, 'no credential value leaves custody')
   })
@@ -157,7 +162,7 @@ describe('broker per-atom vaultOrigin stamp (PGI M2)', () => {
     const prov = provenance('alice', ['authorization'], [])
     const base = {
       personaHandle: 'alice',
-      personaHeaders: { authorization: VAULT_A },
+      personaHeaderValue: (name: string) => headerCI({ authorization: VAULT_A }, name),
       vaultCookies: new Map<string, string>(),
     }
     assert.deepEqual(
@@ -258,7 +263,11 @@ test('a real loopback broker hop stamps its vault header pre_run_vault and its j
   const stamps = stampsOf(second.wireAuth)
   assert.ok(stamps.includes('header:x-custom-session:pre_run_vault'), stamps.join(','))
   const jar = stamps.filter(s => s.startsWith('cookie:jar_sid:'))
-  assert.deepEqual(jar, ['cookie:jar_sid:in_run_jar'], 'a server-minted jar cookie is never vault custody')
+  assert.deepEqual(
+    jar,
+    ['cookie:jar_sid:in_run_jar'],
+    'a server-minted jar cookie is never vault custody',
+  )
   const host = hostWireAuthCustodyOf(second.wireAuth, second.wireCredentialProvenance ?? null)
   assert.equal(host.hostPersonaBinding.kind, 'persona')
   assert.equal(
@@ -347,7 +356,11 @@ describe('prior-run projection carries the broker custody plane (unfiltered)', (
       { kind: 'persona', personaHandle: 'bob', atomHmacs: [custody.bind(RUN, VAULT_B)] },
     )
     assert.deepEqual(bob.attestedAuthHeaders, ['authorization'])
-    assert.equal(bob.credentialFingerprint, 'fp-bob', 'the broker fingerprint, never a host atom digest')
+    assert.equal(
+      bob.credentialFingerprint,
+      'fp-bob',
+      'the broker fingerprint, never a host atom digest',
+    )
     const anon = byId.get('anon')!
     assert.equal(anon.wireAuthCustody?.kind, 'projected')
     assert.equal(anon.attestedAuthHeaders, undefined, 'no recorded provenance: no attested names')
@@ -401,12 +414,30 @@ describe('per-persona pre_run_vault custody and prober identity ports', () => {
 
   it('binds per-persona identities write-once and attests only the probe persona own values', () => {
     const jwt = (sub: string) =>
-      [{ alg: 'HS256' }, { sub }, 'sig'].map(p => Buffer.from(JSON.stringify(p)).toString('base64url')).join('.')
+      [{ alg: 'HS256' }, { sub }, 'sig']
+        .map(p => Buffer.from(JSON.stringify(p)).toString('base64url'))
+        .join('.')
     const persona = (over: Partial<ResolvedPersona>) =>
-      ({ id: 'p', handle: 'h', roleLabel: 'member', originAllowlist: [], authKind: 'bearer', headerName: null, secret: '', canaryMarkers: [], ...over }) as ResolvedPersona
+      ({
+        id: 'p',
+        handle: 'h',
+        roleLabel: 'member',
+        originAllowlist: [],
+        authKind: 'bearer',
+        headerName: null,
+        secret: '',
+        canaryMarkers: [],
+        ...over,
+      }) as ResolvedPersona
     const identities = deriveVaultProberIdentities(
       new Map([
-        ['alice', persona({ loginConfig: { adapter: 'json', email: 'alice@org-a.test' }, secret: `Bearer ${jwt('u-17')}` })],
+        [
+          'alice',
+          persona({
+            loginConfig: { adapter: 'json', email: 'alice@org-a.test' },
+            secret: `Bearer ${jwt('u-17')}`,
+          }),
+        ],
         ['opaque', persona({ secret: 'opaque-cookie-value' })],
       ]),
     )
@@ -422,7 +453,10 @@ describe('per-persona pre_run_vault custody and prober identity ports', () => {
     assert.equal(bindProberIdentityPort(factLog, new Map([['alice', ['forged']]])), false)
     const alice = proberIdentityAttestationOf(factLog, 'alice')
     assert.equal(alice.kind, 'attested')
-    assert.deepEqual(alice.kind === 'attested' && [...alice.identities], ['alice@org-a.test', 'u-17'])
+    assert.deepEqual(alice.kind === 'attested' && [...alice.identities], [
+      'alice@org-a.test',
+      'u-17',
+    ])
     assert.deepEqual(proberIdentityAttestationOf(factLog, 'opaque'), {
       kind: 'unattested',
       persona: 'opaque',

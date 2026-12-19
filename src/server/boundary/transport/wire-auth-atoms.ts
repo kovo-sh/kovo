@@ -83,20 +83,18 @@ const NO_VAULT_CREDENTIAL: VaultCredentialValues = Object.freeze({ kind: 'no_vau
 export function vaultCredentialValuesOf(hop: {
   readonly includePersona: boolean
   readonly personaHandle: string | null | undefined
-  readonly personaHeaders: Readonly<Record<string, string>> | undefined
+  /** Case-insensitive read of the persona header the hop injected (`headerCI` semantics: `''` when absent). */
+  readonly personaHeaderValue: (name: string) => string
   readonly vaultCookies: ReadonlyMap<string, string>
   readonly provenance: Pick<WireCredentialProvenance, 'vaultHeaderNames' | 'vaultCookieNames'>
 }): VaultCredentialValues {
   const personaHandle = hop.personaHandle ?? null
   if (!hop.includePersona || personaHandle === null) return NO_VAULT_CREDENTIAL
-  const injected = new Map<string, string>()
-  for (const [name, value] of Object.entries(hop.personaHeaders ?? {}))
-    injected.set(name.trim().toLowerCase(), value.trim())
   const headers = new Map<string, string>()
   for (const raw of hop.provenance.vaultHeaderNames) {
     const name = raw.trim().toLowerCase()
-    const value = injected.get(name)
-    if (value !== undefined && value !== '') headers.set(name, value)
+    const value = hop.personaHeaderValue(name).trim()
+    if (value !== '') headers.set(name, value)
   }
   const cookies = new Map<string, string>()
   for (const name of hop.provenance.vaultCookieNames) {
@@ -205,7 +203,11 @@ function credentialAtoms(
 ): VaultStampedAtom[] {
   const attested = new Set(input.attestedHeaderNames.map(n => n.trim().toLowerCase()))
   const atoms: VaultStampedAtom[] = []
-  const stamp = (carrier: WireCredentialCarrier, name: string, value: string): VaultStampedAtom => ({
+  const stamp = (
+    carrier: WireCredentialCarrier,
+    name: string,
+    value: string,
+  ): VaultStampedAtom => ({
     carrier,
     name,
     valueHmac: custody.bind(runKey, value),
@@ -228,8 +230,7 @@ function credentialAtoms(
   }
   const custodyValues = new Set(input.secrets.map(s => s.value.trim()).filter(v => v.length > 0))
   for (const [name, value] of input.url.searchParams) {
-    if (custodyValues.has(value.trim()))
-      atoms.push(stamp('query', name, value.trim()))
+    if (custodyValues.has(value.trim())) atoms.push(stamp('query', name, value.trim()))
   }
   return atoms.sort(byAtom)
 }
