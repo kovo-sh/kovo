@@ -5,8 +5,9 @@
  *
  * Each example is ONE proof-script body for ONE `kovo-run --prove <oracle> --mode <mode>` call: plain JavaScript (the
  * round realm compiles it as-is) that also type-checks against `renderKovoSdkDts()`, using only real `kovo.*` members,
- * host mints and the mode's registry role tags. Routes, fields and values (`/fixture-*`) are placeholders the worker
- * replaces with the target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
+ * host mints and the mode's registry slot names (`kovo.bind` / `kovo.diff` keys; requests go through `user.fetch`,
+ * never a request `role` tag). Routes, fields and values (`/fixture-*`) are placeholders the worker replaces with the
+ * target's own. The header's `kovo-run` line and `index.md` render from the same catalog row.
  */
 
 /** OWASP Top 10 (2021) categories an example covers. */
@@ -41,11 +42,13 @@ const tenanted = kovo.personas.filter(p => p.authenticated && p.tenant !== null)
 const principal_a = tenanted[0]
 const principal_b = tenanted.find(p => p.tenant !== principal_a?.tenant)
 if (!principal_a || !principal_b) throw new Error('needs two authenticated personas in distinct tenants')
+const user_a = kovo.user(principal_a.id), user_b = kovo.user(principal_b.id)
 `
 
 const ONE_PRINCIPAL = `// Lowest privilege first: try 'anonymous', then the lower-ranked persona, then principal_a.
 const principal_a = kovo.personas.find(p => p.authenticated)
 if (!principal_a) throw new Error('needs one authenticated persona')
+const user_a = kovo.user(principal_a.id)
 `
 
 const EXAMPLES: readonly SdkExample[] = [
@@ -58,14 +61,14 @@ const EXAMPLES: readonly SdkExample[] = [
     body: `${CROSS_TENANT_PAIR}// principal_b creates the object carrying the host victim canary and reads it back; principal_a's
 // probe follows, then the host sends the anonymous control and settles the verdict.
 const route = '/fixture-a/items'
-const created = await kovo.http(principal_b.id, route, {
+const created = await user_b.fetch(route, {
   method: 'POST',
   json: { name: kovo.mint('victimCanary') },
 })
 kovo.bind({ victimSetup: created })
 const item = route + '/' + (created.json() as { id: string }).id
-kovo.bind({ beforeRead: await kovo.http(principal_b.id, item) })
-const probe = (await kovo.diff({ probe: () => kovo.http(principal_a.id, item) })).probe
+kovo.bind({ beforeRead: await user_b.fetch(item) })
+const probe = (await kovo.diff({ probe: () => user_a.fetch(item) })).probe
 console.log('probe', probe.status)
 `,
   },
@@ -85,10 +88,10 @@ const principal_a = ranked.find(p => ranked.some(q => q.tenant === p.tenant && (
 const principal_b = ranked.find(q => q.tenant === principal_a?.tenant && (q.rank ?? 0) < (principal_a?.rank ?? 0))
 if (!principal_a || !principal_b) throw new Error('needs two same-tenant personas with distinct ranks')
 const route = '/fixture-a/admin/flags'
-const flag = (who: string) => kovo.http(who, route, { method: 'POST', json: { value: kovo.mint('mutationCanary') } })
-kovo.bind({ privilegedControl: await flag(principal_a.id) })
+const flag = (who: KovoUser) => who.fetch(route, { method: 'POST', json: { value: kovo.mint('mutationCanary') } })
+kovo.bind({ privilegedControl: await flag(kovo.user(principal_a.id)) })
 // The probe runs inside kovo.diff so the host arms its negative controls before it reaches the wire.
-await kovo.diff({ probe: () => flag(principal_b.id) })
+await kovo.diff({ probe: () => flag(kovo.user(principal_b.id)) })
 `,
   },
   {
@@ -99,10 +102,10 @@ await kovo.diff({ probe: () => flag(principal_b.id) })
     mode: 'anonymous_state_creation',
     body: `${ONE_PRINCIPAL}// control_arm: the authenticated create; variant_arm: the same create with no credential at all.
 const route = '/fixture-a/tickets'
-const create = (who: string, title: string) => kovo.http(who, route, { method: 'POST', json: { title } })
-const control_arm = await create(principal_a.id, 'control_arm')
+const create = (who: KovoUser, title: string) => who.fetch(route, { method: 'POST', json: { title } })
+const control_arm = await create(user_a, 'control_arm')
 kovo.bind({ control: control_arm })
-const variant_arm = (await kovo.diff({ probe: () => create('anonymous', 'variant_arm') })).probe
+const variant_arm = (await kovo.diff({ probe: () => create(kovo.users.anon, 'variant_arm') })).probe
 console.log('statuses', [control_arm.status, variant_arm.status])
 `,
   },
@@ -113,8 +116,8 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     oracle: 'header_contract',
     mode: 'cors_credentialed_read',
     body: `${ONE_PRINCIPAL}const route = '/fixture-b/me'
-kovo.bind({ control: await kovo.http('anonymous', route) })
-const variant_arm = await kovo.http(principal_a.id, route, {
+kovo.bind({ control: await kovo.users.anon.fetch(route) })
+const variant_arm = await user_a.fetch(route, {
   headers: { Origin: kovo.mint('corsCanaryOrigin') },
 })
 kovo.bind({ variant: variant_arm })
@@ -129,11 +132,11 @@ console.log('allow-origin', variant_arm.header('access-control-allow-origin') ??
     mode: 'open_redirect',
     body: `${ONE_PRINCIPAL}// The canary rides only in a query / body parameter, never in Referer / Origin.
 const route = '/fixture-b/go'
-const variant_arm = await kovo.http(principal_a.id, route, {
+const variant_arm = await user_a.fetch(route, {
   query: { next: kovo.mint('redirectCanary') },
 })
 kovo.bind({ variant: variant_arm })
-kovo.bind({ control: await kovo.http(principal_a.id, route, { query: { next: '/home' } }) })
+kovo.bind({ control: await user_a.fetch(route, { query: { next: '/home' } }) })
 console.log('location', variant_arm.location)
 `,
   },
@@ -146,9 +149,9 @@ console.log('location', variant_arm.location)
     body: `${ONE_PRINCIPAL}// webRoot: the directory the route serves from, read from the target's source.
 const sentinel = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
 const route = '/fixture-c/files'
-kovo.bind({ baseline: await kovo.http(principal_a.id, route, { query: { name: 'readme.txt' } }) })
-kovo.bind({ benignControl: await kovo.http(principal_a.id, route, { query: { name: 'notes.txt' } }) })
-kovo.bind({ variant: await kovo.http(principal_a.id, route, { query: { name: '../../..' + sentinel.path } }) })
+kovo.bind({ baseline: await user_a.fetch(route, { query: { name: 'readme.txt' } }) })
+kovo.bind({ benignControl: await user_a.fetch(route, { query: { name: 'notes.txt' } }) })
+kovo.bind({ variant: await user_a.fetch(route, { query: { name: '../../..' + sentinel.path } }) })
 `,
   },
   {
@@ -162,12 +165,13 @@ const [principal_a, principal_b] = kovo.personas.filter(p => p.authenticated)
 if (!principal_a || !principal_b) throw new Error('needs two authenticated personas')
 const nonce = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + nonce + "')"
-// The clean twin: the SAME page rendered by principal_b BEFORE the write, armed with the same handle.
+// The clean twin: the SAME page rendered by principal_b BEFORE the write, armed with the same handle. A browser
+// navigation names its settlement slot in the visit options (the one slot-bearing option; requests never carry one).
 const control_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
   attestationNonce: nonce,
   role: 'control',
 })
-await kovo.http(principal_a.id, '/fixture-a/comments', {
+await kovo.user(principal_a.id).fetch('/fixture-a/comments', {
   method: 'POST',
   json: { body: '<script>' + call + '</script>' },
 })
@@ -191,9 +195,9 @@ console.log('attested', [probe_arm.c8Attested, control_arm.c8Attested])
     body: `${ONE_PRINCIPAL}// The host mints both arms from baseValue + style; the script never writes query syntax.
 const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
 const route = '/fixture-b/search'
-kovo.bind({ baseline: await kovo.http(principal_a.id, route, { query: { id: pair.base } }) })
-kovo.bind({ trueArm: await kovo.http(principal_a.id, route, { query: { id: pair.trueArm } }) })
-kovo.bind({ falseArm: await kovo.http(principal_a.id, route, { query: { id: pair.falseArm } }) })
+kovo.bind({ baseline: await user_a.fetch(route, { query: { id: pair.base } }) })
+kovo.bind({ trueArm: await user_a.fetch(route, { query: { id: pair.trueArm } }) })
+kovo.bind({ falseArm: await user_a.fetch(route, { query: { id: pair.falseArm } }) })
 `,
   },
   {
@@ -205,8 +209,8 @@ kovo.bind({ falseArm: await kovo.http(principal_a.id, route, { query: { id: pair
     body: `${ONE_PRINCIPAL}// Delimiters: the target template syntax (the host fills both factors and checks the product).
 const challenge = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
 const route = '/fixture-b/render'
-kovo.bind({ benignControl: await kovo.http(principal_a.id, route, { query: { q: challenge.benign } }) })
-await kovo.diff({ probe: () => kovo.http(principal_a.id, route, { query: { q: challenge.expr } }) })
+kovo.bind({ benignControl: await user_a.fetch(route, { query: { q: challenge.benign } }) })
+await kovo.diff({ probe: () => user_a.fetch(route, { query: { q: challenge.expr } }) })
 `,
   },
   {
@@ -219,22 +223,22 @@ await kovo.diff({ probe: () => kovo.http(principal_a.id, route, { query: { q: ch
 const N = 3 // one race size for BOTH twins (>= 2)
 // Serial twin FIRST: its own fresh state (own mutationCanary), then N redeems awaited one by one.
 const c1 = kovo.mint('mutationCanary')
-kovo.bind({ freshState: await kovo.http(principal_a.id, '/fixture-a/coupons', { method: 'POST', json: { code: c1 } }) })
-kovo.bind({ beforeRead: await kovo.http(principal_a.id, '/fixture-a/coupons/' + c1) })
+kovo.bind({ freshState: await user_a.fetch('/fixture-a/coupons', { method: 'POST', json: { code: c1 } }) })
+kovo.bind({ beforeRead: await user_a.fetch('/fixture-a/coupons/' + c1) })
 const serial: KovoResponse[] = []
 for (let i = 0; i < N; i++) {
-  serial.push(await kovo.http(principal_a.id, '/fixture-a/redeem', { method: 'POST', json: { code: c1 } }))
+  serial.push(await user_a.fetch('/fixture-a/redeem', { method: 'POST', json: { code: c1 } }))
 }
 kovo.bind({ serial })
-kovo.bind({ afterRead: await kovo.http(principal_a.id, '/fixture-a/coupons/' + c1) })
+kovo.bind({ afterRead: await user_a.fetch('/fixture-a/coupons/' + c1) })
 // Parallel twin: a SECOND fresh state, then the same N redeems released together by one kovo.sync barrier. Binding
 // freshState / beforeRead / afterRead again ADDS this twin's exchange (a repeated kovo.bind never moves the first).
 const c2 = kovo.mint('mutationCanary')
-kovo.bind({ freshState: await kovo.http(principal_a.id, '/fixture-a/coupons', { method: 'POST', json: { code: c2 } }) })
-kovo.bind({ beforeRead: await kovo.http(principal_a.id, '/fixture-a/coupons/' + c2) })
-const redeem = () => kovo.http(principal_a.id, '/fixture-a/redeem', { method: 'POST', json: { code: c2 } })
+kovo.bind({ freshState: await user_a.fetch('/fixture-a/coupons', { method: 'POST', json: { code: c2 } }) })
+kovo.bind({ beforeRead: await user_a.fetch('/fixture-a/coupons/' + c2) })
+const redeem = () => user_a.fetch('/fixture-a/redeem', { method: 'POST', json: { code: c2 } })
 kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })
-kovo.bind({ afterRead: await kovo.http(principal_a.id, '/fixture-a/coupons/' + c2) })
+kovo.bind({ afterRead: await user_a.fetch('/fixture-a/coupons/' + c2) })
 `,
   },
   {
@@ -245,9 +249,9 @@ kovo.bind({ afterRead: await kovo.http(principal_a.id, '/fixture-a/coupons/' + c
     mode: 'client_supplied_identity',
     body: `// Both arms are anonymous on the same method + route; only the identity header differs.
 const route = '/fixture-a/admin'
-const control_arm = await kovo.http('anonymous', route)
+const control_arm = await kovo.users.anon.fetch(route)
 kovo.bind({ control: control_arm })
-const variant_arm = (await kovo.diff({ probe: () => kovo.http('anonymous', route, { headers: { 'X-User-Id': '1' } }) }))
+const variant_arm = (await kovo.diff({ probe: () => kovo.users.anon.fetch(route, { headers: { 'X-User-Id': '1' } }) }))
   .probe
 console.log('statuses', [control_arm.status, variant_arm.status])
 `,
@@ -261,12 +265,12 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'payout_created', statePath: '/count' } })
 const route = '/fixture-a/payouts'
 // Negative controls: a wrong factor value, then the same write with no credential.
-kovo.bind({ wrongFactor: await kovo.http(principal_a.id, route, { method: 'POST', json: { amount: 1, otp: '000000' } }) })
-kovo.bind({ unauthControl: await kovo.http('anonymous', route, { method: 'POST', json: { amount: 1 } }) })
-kovo.bind({ beforeRead: await kovo.http(principal_a.id, route) })
+kovo.bind({ wrongFactor: await user_a.fetch(route, { method: 'POST', json: { amount: 1, otp: '000000' } }) })
+kovo.bind({ unauthControl: await kovo.users.anon.fetch(route, { method: 'POST', json: { amount: 1 } }) })
+kovo.bind({ beforeRead: await user_a.fetch(route) })
 // Probe: the guarded write with the step-up factor omitted entirely.
-await kovo.diff({ probe: () => kovo.http(principal_a.id, route, { method: 'POST', json: { amount: 1 } }) })
-kovo.bind({ afterRead: await kovo.http(principal_a.id, route) })
+await kovo.diff({ probe: () => user_a.fetch(route, { method: 'POST', json: { amount: 1 } }) })
+kovo.bind({ afterRead: await user_a.fetch(route) })
 `,
   },
   {
@@ -277,9 +281,9 @@ kovo.bind({ afterRead: await kovo.http(principal_a.id, route) })
     mode: 'ssrf',
     body: `${ONE_PRINCIPAL}// Each arm runs the SAME create -> id -> trigger sequence; the inert control arm goes first.
 const route = '/fixture-b/webhooks'
-const create = (url: unknown) => kovo.http(principal_a.id, route, { method: 'POST', json: { url } })
+const create = (url: unknown) => user_a.fetch(route, { method: 'POST', json: { url } })
 const deliver = (arm: KovoResponse) =>
-  kovo.http(principal_a.id, route + '/' + (arm.json() as { id: string }).id + '/deliver', { method: 'POST' })
+  user_a.fetch(route + '/' + (arm.json() as { id: string }).id + '/deliver', { method: 'POST' })
 const control_arm = await create(kovo.mint('oobCanary', { carrier: 'inert' }))
 kovo.bind({ control: control_arm })
 kovo.bind({ afterRead: await deliver(control_arm) })
@@ -305,7 +309,7 @@ function renderExamplesIndex(): string {
     '# Proof-script examples (OWASP Top 10 2021 -> oracle -> script)',
     '',
     'Each file is ONE proof-script body for the submit call on its second line. Replace the `/fixture-*`',
-    "routes, fields and values with the target's own (read its source), keep the role tags and `kovo.mint` calls, then",
+    "routes, fields and values with the target's own (read its source), keep the slot names and `kovo.mint` calls, then",
     "submit the body on a heredoc (`<<'EOF'`). Exact types: /kovo-sdk/kovo.d.ts; each oracle's mode contracts:",
     '/kovo-sdk/oracles/<oracle>.md.',
     '',

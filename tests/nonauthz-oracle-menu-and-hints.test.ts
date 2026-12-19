@@ -115,7 +115,7 @@ describe('worker --prove oracle menu is rendered from the host oracle manifest',
 })
 
 describe('protocol_state rejections lead with the concrete arm / canary gap', () => {
-  test('serial_twin_race with only a parallel burst names every missing arm tag', () => {
+  test('serial_twin_race with only a parallel burst names every missing slot as its tag-free fill', () => {
     const out = settleProtocolState(core, roundState([exchange('parallel')]), {
       oracle: 'protocol_state',
       mode: 'serial_twin_race',
@@ -123,10 +123,11 @@ describe('protocol_state rejections lead with the concrete arm / canary gap', ()
     })
     assert.equal(out.confirmed, false)
     assert.ok(out.hint?.startsWith('Fix first (serial_twin_race): missing '), String(out.hint))
+    const fixFirst = out.hint!.split('. ')[0]!
     for (const role of ['freshState', 'beforeRead', 'serial', 'afterRead']) {
-      assert.ok(out.hint!.includes(`role:'${role}'`), role)
+      assert.ok(fixFirst.includes(`kovo.bind({ ${role}: await user.fetch(url, init) })`), role)
     }
-    assert.ok(!out.hint!.includes("missing role:'parallel'"), String(out.hint))
+    assert.ok(!fixFirst.includes('parallel'), String(out.hint))
   })
 
   test('csrf_bypass probe without its minted canary handle is told to carry kovo.mint(mutationCanary)', () => {
@@ -138,10 +139,15 @@ describe('protocol_state rejections lead with the concrete arm / canary gap', ()
       script: '',
     })
     assert.equal(bare.confirmed, false)
-    assert.match(bare.hint ?? '', /^Fix first \(csrf_bypass\): missing role:'control'/)
+    assert.ok(
+      (bare.hint ?? '').startsWith(
+        'Fix first (csrf_bypass): missing kovo.diff({ control: () => user.fetch(url, init), ... })',
+      ),
+      String(bare.hint),
+    )
     assert.ok(
       bare.hint!.includes(
-        "each role:'probe' request body must carry its own kovo.mint('mutationCanary')",
+        "each `probe` slot request body must carry its own kovo.mint('mutationCanary')",
       ),
     )
 

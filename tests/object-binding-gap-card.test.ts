@@ -8,8 +8,9 @@
  *      `docs:` pointer on a repeat;
  *   3. the card's repair is pure SDK v2 code (`kovo.users` / `user.fetch` / `kovo.bind` / `kovo.diff`): no v1
  *      `kovo.http`, no `role:` tag, no `adoptRecordedValue`;
- *   4. the rendered card teaches Pattern A (`L0 -> victimSetup -> L1` + unissued-int refusal), Pattern B (container /
- *      query-slot baseline + named outsider denial) and guards `if (!owner || !outsider)` before any send;
+ *   4. the rendered card teaches Pattern A (`L0 -> victimSetup -> L1`), Pattern B (query-slot baseline + named outsider
+ *      denial) and guards `if (!owner || !outsider)` before any send (the host arms the anonymous control in
+ *      `kovo.diff`; small-int id controls are the `small_int_fk_unproven` card's, keeping this card within budget);
  *   5. the cards of host-controlled rounds (tenancy `grant_veto` / `object_binding_gap`, RBAC `role_premise_gap`) never
  *      coach a hand-coded anonymous control: the host synthesizes it, so no `anon` user and no `control:` diff arm.
  */
@@ -154,7 +155,6 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     for (const lesson of [
       'Pattern A',
       'L0 -> victimSetup -> L1',
-      'unissued int must be refused',
       'Pattern B',
       'query slot',
       'attackerBaseline: await outsider.fetch(scoped)',
@@ -181,7 +181,6 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
         /kovo\.diff\(\{[^]*\bprobe: \(\) =>/,
         `${card.kind}: the probe runs inside kovo.diff`,
       )
-      assert.match(example, /\bthe host\b/i, `${card.kind}: names the host-sent anonymous control`)
     }
   })
 })
