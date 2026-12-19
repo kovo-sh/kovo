@@ -26,6 +26,10 @@ import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
 import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
+import {
+  KOVO_EVENT_SOURCE_DECLARATIONS,
+  KOVO_WEB_PLATFORM_DECLARATIONS,
+} from './sdk-web-platform-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
@@ -463,51 +467,7 @@ interface KovoHttpOptions {
 
 /** \`path\` is an alias of \`url\` (pass one). */
 type KovoHttpRequest = KovoHttpOptions & ({ url: string } | { path: string })
-/** Fetch \`Headers\` reads (case-insensitive) over a lowercase-keyed record (\`headers['content-type']\` also reads). */
-type KovoResponseHeaders = Readonly<Record<string, string>> & {
-  get(name: string): string | null; has(name: string): boolean; getSetCookie(): string[]
-  forEach(cb: (value: string, name: string) => void): void
-  entries(): [string, string][]; keys(): string[]; values(): string[]
-}
-/**
- * Web Platform \`Response\` (read-only, mint-scrubbed; body reads are repeatable, \`clone()\` optional): \`await res.text()\`,
- * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`, \`await res.blob()\`.
- * Read HTML with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with
- * \`res.headers.get('location')\` (redirects are never followed: \`redirected\` is false, a 3xx is the response).
- * \`user.fetch()\` returns this Response-compatible subset plus \`trailers\`, \`bodyTruncated\` and \`exchangeId\`: type a helper
- * \`(res: KovoResponse)\` (or let TypeScript infer it), never \`(res: Response)\`: DOM \`Response\` has no \`.trailers\` and
- * \`KovoResponse\` (no \`body\` / \`bodyUsed\` / \`formData\`) is not assignable to it.
- */
-interface KovoResponse {
-  readonly status: number; readonly ok: boolean
-  /** Always \`''\` (no recorded reason phrase; HTTP/2 has none). */
-  readonly statusText: string; readonly type: 'basic'; readonly redirected: boolean
-  /** The request URL (origin + path and query). */
-  readonly url: string
-  readonly headers: KovoResponseHeaders
-  /** Trailer fields (HTTP/1.1 chunked / HTTP/2 trailing HEADERS; send \`te: 'trailers'\` to ask for them); empty if none. */
-  readonly trailers: KovoResponseHeaders
-  text(): Promise<string>; json(): Promise<any>
-  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>; blob(): Promise<Blob>
-  clone(): KovoResponse
-  /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
-  readonly bodyTruncated: boolean
-  /** Pass to \`kovo.bind\` / \`kovo.hop\`. */
-  readonly exchangeId: string
-}
-/** Fetch \`BodyInit\`: a string, \`URLSearchParams\`, \`FormData\`, or bytes (\`Blob\` / \`ArrayBuffer\` / any view, byte-exact). */
-type KovoBodyInit = string | Blob | ArrayBuffer | ArrayBufferView | FormData | URLSearchParams
-/** Fetch \`HeadersInit\`: a record or \`[name, value]\` pairs (repeated names join with \`, \`). */
-type KovoHeadersInit = Record<string, string | number | boolean> | ReadonlyArray<readonly [string, string]>
-/**
- * \`user.fetch\` init: the Fetch \`RequestInit\` fields (\`method\`, \`headers\`, \`body\`, \`redirect\`) plus the kovo carriers
- * (\`json\`, \`form\`, \`multipart\`, ...). \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'follow'\` is
- * explore-only (a proof exchange pairs one request with its own response).
- */
-type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'> & {
-  headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: 'manual' | 'follow'
-}
-
+${KOVO_WEB_PLATFORM_DECLARATIONS}
 /** Pass the url once: \`(persona, url | 'METHOD /path', opts?)\`, \`(persona, req)\` or \`({ persona, url, ... })\`. */
 interface KovoHttp {
   (persona: KovoPersonaId, url: string, opts?: KovoHttpOptions): Promise<KovoResponse>
@@ -539,16 +499,7 @@ interface KovoUser extends KovoPersona, KovoJar {
    */
   readonly EventSource: new (url: string | URL, init?: { withCredentials?: boolean }) => KovoEventSource
 }
-/** A \`MessageEvent\` of a \`user.EventSource\` (\`type\` is \`'message'\` or the stream's \`event:\` name). */
-interface KovoMessageEvent { readonly type: string; readonly data: string; readonly lastEventId: string; readonly origin: string }
-interface KovoEventSource {
-  readonly url: string; readonly withCredentials: boolean; readonly readyState: 0 | 1 | 2
-  onopen: ((ev: { readonly type: 'open' }) => unknown) | null; onmessage: ((ev: KovoMessageEvent) => unknown) | null
-  onerror: ((ev: { readonly type: 'error' }) => unknown) | null
-  addEventListener(type: string, listener: (ev: KovoMessageEvent) => unknown, options?: { once?: boolean }): void
-  removeEventListener(type: string, listener: (ev: KovoMessageEvent) => unknown): void
-  close(): void
-}
+${KOVO_EVENT_SOURCE_DECLARATIONS}
 interface KovoUsers {
   readonly owner: KovoUser | undefined; readonly outsider: KovoUser | undefined; readonly peer: KovoUser | undefined
   readonly admin: KovoUser | undefined

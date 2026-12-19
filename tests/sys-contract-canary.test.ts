@@ -2210,7 +2210,7 @@ test('Check 33: the Web Response surface is ONE contract across the runtime view
     t => t,
   )
   const dts = renderKovoSdkDts()
-  const decl = dts.slice(dts.indexOf('interface KovoResponse {'), dts.indexOf('type KovoBodyInit'))
+  const decl = dts.slice(dts.indexOf('interface KovoResponse extends Response {'), dts.indexOf('type KovoBodyInit'))
   for (const key of Object.keys(view)) {
     const member = typeof (view as unknown as Record<string, unknown>)[key] === 'function' ? `${key}(` : `readonly ${key}:`
     assert.ok(decl.includes(member), `kovo.d.ts KovoResponse declares ${member}`)

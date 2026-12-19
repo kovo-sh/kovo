@@ -25,6 +25,11 @@ import {
   type RealmEventSourceFactory,
 } from './prove-realm-event-source.ts'
 import {
+  installProveFetchWebRealm,
+  isProveFetchMarker,
+  type ProveFetchWebRealm,
+} from './prove-realm-fetch-web.ts'
+import {
   carrierSearchParamsOf,
   HTTP_CARRIER_HANDLES,
   realmBodyCarrierOf,
@@ -553,6 +558,8 @@ function createRealmMembrane(
   shims: Set<unknown>,
   /** The realm `EventSource` factory a host `RealmEventSourceSpec` (a `kovo.users` entry's member) crosses into. */
   eventSourceOf: RealmEventSourceFactory,
+  /** The realm fetch pieces the `res.body` / `headers.entries()` / `res.formData()` markers cross into. */
+  web: ProveFetchWebRealm,
 ) {
   const [seen, hostMethods] = [new WeakMap<object, unknown>(), new WeakSet<object>()]
   /** Guarded realm response view -> its plain realm copy (host code reads the copy, never the fail-fast trap). */
@@ -649,16 +656,19 @@ function createRealmMembrane(
       out = tk.newBlob(v.bytes, v.type)
     } else if (v instanceof RealmEventSourceSpec) {
       out = eventSourceOf(wrapFn(v.fetch as (...a: unknown[]) => unknown), v.baseUrl)
+    } else if (isProveFetchMarker(v)) {
+      out = web.markerToRealm(v, toRealm, wrapFn)
     } else {
       const copy = Array.isArray(v) ? tk.newArray() : tk.newObject()
       seen.set(v, copy)
       for (const key of Object.keys(v)) {
         ;(copy as Record<string, unknown>)[key] = toRealm((v as Record<string, unknown>)[key])
       }
-      // A host record's coercion guard (structured mints) crosses as a wrapped realm arrow, still non-enumerable.
-      const coerce = Object.getOwnPropertyDescriptor(v, Symbol.toPrimitive)?.value as unknown
-      if (typeof coerce === 'function')
-        Object.defineProperty(copy, Symbol.toPrimitive, { value: toRealm(coerce) })
+      // A host record's coercion guard (structured mints) and fetch-`Headers` iterator cross as wrapped realm arrows.
+      for (const sym of [Symbol.toPrimitive, Symbol.iterator]) {
+        const fn = Object.getOwnPropertyDescriptor(v, sym)?.value as unknown
+        if (typeof fn === 'function') Object.defineProperty(copy, sym, { value: toRealm(fn) })
+      }
       // Non-enumerable host methods (fetch-style response `headers.get` / `forEach`) cross as non-enumerable wrapped
       // realm arrows, so key enumeration of the copy still lists only the record's data.
       for (const key of Object.getOwnPropertyNames(v)) {
@@ -666,8 +676,10 @@ function createRealmMembrane(
         if (desc && !desc.enumerable && typeof desc.value === 'function')
           Object.defineProperty(copy, key, { value: toRealm(desc.value) })
       }
+      const view = isProveResponseView(v)
+      if (view) web.defineBodyUsed(copy as object)
       out = Object.isFrozen(v) ? Object.freeze(copy) : copy
-      if (isProveResponseView(v)) {
+      if (view) {
         const guarded = tk.guardView(out as object, responseViewShapeOf(v))
         unguarded.set(guarded, out as object)
         out = guarded
@@ -728,7 +740,8 @@ export function buildProveSandboxGlobals(
   const tk = factory(bridge)
   const shims = new Set<unknown>()
   const eventSourceOf = installProveEventSourceRealm(sandbox, tk.globals['URL'])
-  const membrane = createRealmMembrane(tk, drain, shims, eventSourceOf)
+  const web = installProveFetchWebRealm(sandbox)
+  const membrane = createRealmMembrane(tk, drain, shims, eventSourceOf, web)
   Object.assign(
     bridge,
     realmShimBridge(membrane, {
@@ -745,12 +758,16 @@ export function buildProveSandboxGlobals(
   for (const [name, value] of Object.entries({
     ...classes,
     ...installProveResponseRealm(sandbox, membrane, classes),
+    ...web.bind(membrane, classes),
   }))
     sandbox[name] = value
-  for (const g of Object.values(sandbox)) {
-    if (typeof g !== 'function' || g.prototype === null || typeof g.prototype !== 'object') continue
-    shims.add(g.prototype)
-    registerRealmShimPrototype(g.prototype as object)
+  const protos = Object.values(sandbox).flatMap(g =>
+    typeof g === 'function' ? [(g as { readonly prototype?: unknown }).prototype] : [],
+  )
+  for (const proto of [...protos, ...web.shimPrototypes]) {
+    if (proto === null || typeof proto !== 'object') continue
+    shims.add(proto)
+    registerRealmShimPrototype(proto)
   }
   return sandbox
 }

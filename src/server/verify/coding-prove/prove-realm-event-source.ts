@@ -3,7 +3,9 @@
  * `new user.EventSource(url, { withCredentials? })` opens ONE brokered `user.fetch` (`Accept: text/event-stream`, the
  * persona's host-custodied jar) and replays the captured stream with WHATWG `text/event-stream` semantics: `open`, one
  * `message` / named event per blank-line-terminated block (`data` lines joined by `\n`, `id` -> `lastEventId`, comments
- * and `retry` ignored, a block cut off by the end of the stream discarded), then the end of the stream.
+ * and `retry` ignored, a block cut off by the end of the stream discarded), then the end of the stream. Listeners are
+ * DOM-shaped: a function or a `{ handleEvent }` object (looked up at dispatch), keyed by (listener, capture); every
+ * event carries `type`, `target`, `bubbles` / `cancelable` / `composed` (all `false`) and `timeStamp`.
  *
  * The host captures one bounded stream (the broker's event / byte / idle budgets end it; `bodyTruncated` marks a cut),
  * so the end of the stream never reconnects: `readyState` becomes `CLOSED` and one `error` event fires. A non-200 or
@@ -36,6 +38,13 @@ const REALM_EVENT_SOURCE_SOURCE = String.raw`'use strict';
 (URL) => (fetchFn, baseUrl) => {
   const CONNECTING = 0, OPEN = 1, CLOSED = 2
   const freeze = Object.freeze
+  const timeOrigin = Date.now()
+  /** A dispatched event: the standard read-only fields of an event no DOM tree carries (never bubbles / cancels). */
+  const eventOf = (fields, target) => freeze({
+    ...fields, target, bubbles: false, cancelable: false, composed: false, timeStamp: Date.now() - timeOrigin,
+  })
+  const captureOf = options => (typeof options === 'boolean' ? options : !!(options != null && options.capture))
+  const isListener = l => typeof l === 'function' || (l !== null && typeof l === 'object')
   /** WHATWG text/event-stream blocks of a captured body (a trailing block the stream cut off is discarded). */
   const blocksOf = text => {
     const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r\n|\r|\n/)
@@ -98,21 +107,26 @@ const REALM_EVENT_SOURCE_SOURCE = String.raw`'use strict';
       this.#handlers[type] = typeof fn === 'function' ? fn : null
       const list = this.#listeners.get(type) ?? []
       const slot = list.find(l => l.handler)
-      if (this.#handlers[type] !== null && !slot) list.push({ handler: true, listener: null, once: false })
+      if (this.#handlers[type] !== null && !slot) list.push({ handler: true, listener: null, capture: false, once: false })
       if (this.#handlers[type] === null && slot) list.splice(list.indexOf(slot), 1)
       this.#listeners.set(type, list)
     }
     close() { this.#readyState = CLOSED }
+    /** DOM semantics: a function or a { handleEvent } object, keyed by (listener, capture); null is ignored. */
     addEventListener(type, listener, options = undefined) {
-      if (typeof listener !== 'function') return
+      if (!isListener(listener)) return
+      const capture = captureOf(options)
       const once = typeof options === 'object' && options !== null && !!options.once
       const list = this.#listeners.get(String(type)) ?? []
-      if (!list.some(l => l.listener === listener)) list.push({ handler: false, listener, once })
+      if (!list.some(l => l.listener === listener && l.capture === capture)) {
+        list.push({ handler: false, listener, capture, once })
+      }
       this.#listeners.set(String(type), list)
     }
-    removeEventListener(type, listener) {
+    removeEventListener(type, listener, options = undefined) {
+      const capture = captureOf(options)
       const list = this.#listeners.get(String(type))
-      if (list) this.#listeners.set(String(type), list.filter(l => l.listener !== listener))
+      if (list) this.#listeners.set(String(type), list.filter(l => l.listener !== listener || l.capture !== capture))
     }
     #dispatch(event) {
       for (const l of [...(this.#listeners.get(event.type) ?? [])]) {
@@ -121,14 +135,16 @@ const REALM_EVENT_SOURCE_SOURCE = String.raw`'use strict';
           if (handler !== null) handler.call(this, event)
           continue
         }
-        if (l.once) this.removeEventListener(event.type, l.listener)
-        l.listener.call(this, event)
+        if (l.once) this.removeEventListener(event.type, l.listener, l.capture)
+        if (typeof l.listener === 'function') l.listener.call(this, event)
+        else if (typeof l.listener.handleEvent === 'function') l.listener.handleEvent(event)
+        else throw new TypeError('EventSource listener object has no handleEvent(event) method')
       }
     }
     #fail() {
       if (this.#readyState === CLOSED) return
       this.#readyState = CLOSED
-      this.#dispatch(freeze({ type: 'error', target: this }))
+      this.#dispatch(eventOf({ type: 'error' }, this))
     }
     async #consume(res, origin) {
       if (this.#readyState === CLOSED) return
@@ -137,10 +153,10 @@ const REALM_EVENT_SOURCE_SOURCE = String.raw`'use strict';
       const blocks = blocksOf(await res.text())
       if (this.#readyState === CLOSED) return
       this.#readyState = OPEN
-      this.#dispatch(freeze({ type: 'open', target: this }))
+      this.#dispatch(eventOf({ type: 'open' }, this))
       for (const b of blocks) {
         if (this.#readyState === CLOSED) return
-        this.#dispatch(freeze({ ...b, origin, target: this }))
+        this.#dispatch(eventOf({ ...b, origin }, this))
       }
       this.#fail()
     }

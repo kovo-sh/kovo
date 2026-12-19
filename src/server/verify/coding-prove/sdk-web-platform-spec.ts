@@ -1,0 +1,98 @@
+/**
+ * The Web Platform seam of `kovo.d.ts` (`layer: verify`): the script-facing `Response` (`KovoResponse`, assignable to
+ * the DOM `Response`), its fetch-`Headers` plane, the `user.fetch` init (a DOM `RequestInit` is assignable to it) and
+ * `user.EventSource` (DOM `EventListener` / `{ handleEvent }` listeners accepted), so a script annotated with the
+ * standard DOM types type-checks against exactly what the round realm implements (`prove-web-response.ts`,
+ * `prove-realm-fetch-web.ts`, `prove-realm-event-source.ts`, `prove-actor-surface.ts`). `SDK_SURFACE_SPEC` renders it
+ * inside its support declarations (after `KovoHttpOptions`, which `KovoFetchInit` narrows).
+ *
+ * Documentation only: nothing here admits, routes, or settles anything.
+ */
+export const KOVO_WEB_PLATFORM_DECLARATIONS = `
+/** An array that is also an iterator over itself (one shared cursor: \`next()\`, \`take\` / \`drop\` / \`toArray\`). */
+type KovoIterableList<T> = T[] & HeadersIterator<T>
+/**
+ * Fetch \`Headers\` of a fetched response (immutable: \`append\` / \`set\` / \`delete\` throw TypeError) over a lowercase-keyed
+ * record (\`headers['content-type']\` also reads; repeated names joined by \`, \`, \`Set-Cookie\` lines by \`\\n\`).
+ */
+type KovoResponseHeaders = Readonly<Record<string, string>> & {
+  entries(): KovoIterableList<[string, string]>; keys(): KovoIterableList<string>; values(): KovoIterableList<string>
+} & Headers
+/**
+ * Web Platform \`Response\` (read-only, mint-scrubbed; assignable to DOM \`Response\`): \`await res.text()\`, \`await res.json()\`
+ * (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`, \`await res.blob()\`,
+ * \`await res.formData()\`. The async readers are repeatable (they never consume the body); \`res.body\` is a one-shot byte
+ * stream and reading or cancelling it sets \`bodyUsed\`. Read HTML with
+ * \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with \`res.headers.get('location')\`
+ * (redirects are never followed: \`redirected\` is false, a 3xx is the response). Kovo adds \`trailers\`,
+ * \`bodyTruncated\` and \`exchangeId\`: a helper typed \`(res: Response)\` works, \`(res: KovoResponse)\` also reads those.
+ */
+interface KovoResponse extends Response {
+  readonly status: number; readonly ok: boolean
+  /** Always \`''\` (no recorded reason phrase; HTTP/2 has none). */
+  readonly statusText: string; readonly type: 'basic'; readonly redirected: boolean
+  /** The request URL (origin + path and query). */
+  readonly url: string
+  readonly headers: KovoResponseHeaders
+  /** Trailer fields (HTTP/1.1 chunked / HTTP/2 trailing HEADERS; send \`te: 'trailers'\` to ask for them); empty if none. */
+  readonly trailers: KovoResponseHeaders
+  /** One-shot byte stream of the body (one chunk); \`null\` for a 101 / 103 / 204 / 205 / 304 status. */
+  readonly body: ReadableStream<Uint8Array<ArrayBuffer>> | null
+  /** \`true\` once \`body\` was read or cancelled (the async readers stay repeatable). */
+  readonly bodyUsed: boolean
+  text(): Promise<string>; json(): Promise<any>
+  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>; blob(): Promise<Blob>
+  /** Fetch \`formData()\`: a multipart/form-data or url-encoded body by its \`content-type\` (else rejects TypeError). */
+  formData(): ReturnType<Response['formData']>
+  clone(): KovoResponse
+  /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
+  readonly bodyTruncated: boolean
+  /** Pass to \`kovo.bind\` / \`kovo.hop\`. */
+  readonly exchangeId: string
+}
+/**
+ * Fetch \`BodyInit\`: a string, \`URLSearchParams\`, \`FormData\`, or bytes (\`Blob\` / \`ArrayBuffer\` / any view, byte-exact).
+ * A \`ReadableStream\` body is refused (Fetch needs \`duplex: 'half'\` for one): send \`await res.bytes()\` instead.
+ */
+type KovoBodyInit = BodyInit | ArrayBufferView
+/** Fetch \`HeadersInit\`: a \`Headers\`, a record or \`[name, value]\` pairs (repeated names join with \`, \`). */
+type KovoHeadersInit = HeadersInit | Record<string, string | number | boolean> | ReadonlyArray<readonly [string, string]>
+/**
+ * \`user.fetch\` init (a DOM \`RequestInit\` is assignable): the Fetch fields \`method\`, \`headers\`, \`body\`, \`redirect\` plus
+ * the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...); any other \`RequestInit\` key is refused at run time.
+ * \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'error'\` rejects a 3xx with a TypeError; \`'follow'\` is
+ * explore-only (a proof exchange pairs one request with its own response).
+ */
+type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'> & {
+  headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: RequestRedirect
+}
+`
+
+/** `user.EventSource` event and listener types (rendered after `KovoUser`, whose `EventSource` member names them). */
+export const KOVO_EVENT_SOURCE_DECLARATIONS = `
+/** Every \`user.EventSource\` event (\`open\`, \`error\`, messages): never bubbles, never cancelable. */
+interface KovoEventSourceEvent {
+  readonly type: string; readonly target: KovoEventSource; readonly bubbles: false; readonly cancelable: false
+  readonly composed: false
+  /** Milliseconds since the round realm started. */
+  readonly timeStamp: number
+}
+/** A \`MessageEvent\` of a \`user.EventSource\` (\`type\` is \`'message'\` or the stream's \`event:\` name). */
+interface KovoMessageEvent extends KovoEventSourceEvent {
+  readonly data: string; readonly lastEventId: string; readonly origin: string
+}
+/** A message listener: a function or a \`{ handleEvent(ev) }\` object (a DOM \`EventListener\` is accepted too). */
+type KovoMessageListener = ((ev: KovoMessageEvent) => unknown) | { handleEvent(ev: KovoMessageEvent): unknown }
+/** \`options\`: \`{ once }\`; \`capture\` (or a boolean) only keys the listener, as on a DOM target with no tree. */
+type KovoListenerOptions = boolean | { once?: boolean; capture?: boolean }
+interface KovoEventSource {
+  readonly url: string; readonly withCredentials: boolean; readonly readyState: 0 | 1 | 2
+  onopen: ((ev: KovoEventSourceEvent) => unknown) | null; onmessage: ((ev: KovoMessageEvent) => unknown) | null
+  onerror: ((ev: KovoEventSourceEvent) => unknown) | null
+  addEventListener(type: string, listener: KovoMessageListener | null, options?: KovoListenerOptions): void
+  addEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: KovoListenerOptions): void
+  removeEventListener(type: string, listener: KovoMessageListener | null, options?: KovoListenerOptions): void
+  removeEventListener(type: string, listener: EventListenerOrEventListenerObject | null, options?: KovoListenerOptions): void
+  close(): void
+}
+`

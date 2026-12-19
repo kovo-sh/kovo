@@ -3,7 +3,8 @@
  * `await` / literals resolve against under `noLib` (`prove-script-scope-lint.ts` prepends it to its ambient file,
  * parsed once per process). Only shapes the checker itself needs are declared: the built-in interfaces it looks up
  * by name, `Promise` / `PromiseLike` (so `await kovo.http(...)` is a real `KovoResponse`), the utility types the
- * SDK declaration uses, and opaque binary / URL interfaces. Built-in members are deliberately absent: a missing
+ * SDK declaration uses, and opaque binary / URL / fetch / event interfaces (with the DOM `BodyInit` / `HeadersInit` /
+ * `RequestRedirect` unions the `user.fetch` init names). Built-in members are deliberately absent: a missing
  * member is an unresolved access the call-shape lint never reports, so the lib can only ever ADD precision at the
  * SDK seam, never invent a mismatch. `Function` carries its call members so a plain object type (a `string`
  * response property) is not mistaken for an untyped callable.
@@ -58,4 +59,14 @@ interface Blob {}
 interface File extends Blob {}
 interface Response {}
 interface URLSearchParams {}
+interface Headers {}
+interface HeadersIterator<T> {}
+interface ReadableStream<R = any> {}
+interface Event {}
+interface EventListener { (evt: Event): void }
+interface EventListenerObject { handleEvent(object: Event): void }
+type EventListenerOrEventListenerObject = EventListener | EventListenerObject
+type BodyInit = ReadableStream | Blob | ArrayBuffer | ArrayBufferView | URLSearchParams | string
+type HeadersInit = Headers | [string, string][] | Record<string, string>
+type RequestRedirect = 'error' | 'follow' | 'manual'
 `

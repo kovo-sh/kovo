@@ -4,8 +4,9 @@
  * `redirected`, a fetch-`Headers` plane, `clone()`, and the standard async body readers `text()` / `json()` /
  * `bytes()` / `arrayBuffer()` / `blob()` with exact standard semantics
  * (`json()` is `JSON.parse` of the body text and rejects with a `SyntaxError` on non-JSON; XML / CSV / HTML bodies are
- * read with `text()` plus `DOMParser`). Kovo adds only `exchangeId` (the `kovo.bind` / `kovo.hop` reference) and
- * `bodyTruncated` (the broker cut the body at its response-size cap). Body reads are repeatable.
+ * read with `text()` plus `DOMParser`), `formData()` (the native parser), and `body` / `bodyUsed` (a realm one-shot
+ * byte stream, `prove-realm-fetch-web.ts`). Kovo adds only `exchangeId` (the `kovo.bind` / `kovo.hop` reference) and
+ * `bodyTruncated` (the broker cut the body at its response-size cap). The async body readers are repeatable.
  *
  * Pure and read-only: nothing here touches the wire, the verdict, or custody.
  */
@@ -14,6 +15,12 @@ import type { HeaderBag } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { RuntimeResponseBinaryCustody } from '../../core/ports/kovo-scan-runtime.ts'
 import { BROKER_CUT_MARK_HEADER, carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
+import {
+  ProveFormSnapshot,
+  ProveIterableList,
+  ProveResponseBody,
+  proveFormSnapshotOf,
+} from './prove-realm-fetch-web.ts'
 
 /** The reserved truncation header for a transport response (empty when the body arrived whole). */
 export function bodyTruncatedMark(res: {
@@ -37,15 +44,20 @@ declare const proveResponseHeadersBrand: unique symbol
 export type ProveResponseHeaders = Readonly<Record<string, string>> &
   ProveFetchHeaderReads & { readonly [proveResponseHeadersBrand]: true }
 
-/** The fetch-`Headers` read methods of the header plane (non-enumerable on the record). */
+/** The fetch-`Headers` methods of the header plane (non-enumerable on the record; immutable, so writes throw). */
 interface ProveFetchHeaderReads {
   get(name: string): string | null
   has(name: string): boolean
   getSetCookie(): string[]
   forEach(cb: (value: string, name: string) => unknown): void
+  /** Arrays that the realm membrane turns into arrays that are also iterators (`ProveIterableList`). */
   entries(): [string, string][]
   keys(): string[]
   values(): string[]
+  append(name: string, value: string): never
+  set(name: string, value: string): never
+  delete(name: string): never
+  [Symbol.iterator](): [string, string][]
 }
 
 /**
@@ -82,6 +94,12 @@ export interface ProveResponseView {
   /** `true` = the broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
   readonly exchangeId: string
+  /** The realm one-shot byte `ReadableStream` marker; `null` for a null-body status (101 / 103 / 204 / 205 / 304). */
+  readonly body: ProveResponseBody | null
+  /** `false` here; the realm copy reads it live from its `body` stream (read or cancelled). */
+  readonly bodyUsed: boolean
+  /** Fetch `formData()` over the native parser (the realm membrane rebuilds a realm `FormData`). */
+  formData(): Promise<ProveFormSnapshot>
   text(): Promise<string>
   json(): Promise<unknown>
   bytes(): Promise<Uint8Array>
@@ -103,6 +121,9 @@ const RESPONSE_VIEW_KEYS = Object.keys({
   trailers: 0,
   bodyTruncated: 0,
   exchangeId: 0,
+  body: 0,
+  bodyUsed: 0,
+  formData: 0,
   text: 0,
   json: 0,
   bytes: 0,
@@ -126,7 +147,7 @@ function normalizeHeaders(raw: HeaderBag): ProveResponseHeaders {
   defineFetchHeaderMethods(out)
   const frozen = Object.freeze(out)
   return new Proxy(frozen, {
-    get: (t, p) => (typeof p === 'string' ? t[p.toLowerCase()] : undefined),
+    get: (t, p) => (typeof p === 'string' ? t[p.toLowerCase()] : Reflect.get(t, p)),
     has: (t, p) =>
       typeof p === 'string' && Object.prototype.hasOwnProperty.call(t, p.toLowerCase()),
   }) as ProveResponseHeaders
@@ -134,15 +155,20 @@ function normalizeHeaders(raw: HeaderBag): ProveResponseHeaders {
 
 /**
  * Fetch-`Headers` reads (`get` / `has` case-insensitive, `getSetCookie()`, `forEach(cb(value, name))`, `entries` /
- * `keys` / `values` as arrays) as NON-enumerable members, so `Object.keys` / `JSON.stringify` of the record still list
- * only header names. A header literally named like a method keeps its value. Callbacks receive only primitives.
+ * `keys` / `values` as arrays that are also iterators, `[Symbol.iterator]`) as NON-enumerable members, so
+ * `Object.keys` / `JSON.stringify` of the record still list only header names; `append` / `set` / `delete` throw
+ * `TypeError` (a fetched response's `Headers` guard is immutable). A header literally named like a method keeps its
+ * value. Callbacks receive only primitives.
  */
 function defineFetchHeaderMethods(out: Record<string, string>): void {
   const lookup = (name: unknown): string | undefined =>
     typeof name === 'string' && Object.prototype.hasOwnProperty.call(out, name.toLowerCase())
       ? out[name.toLowerCase()]
       : undefined
-  const pairs = (): [string, string][] => Object.entries(out)
+  const pairs = (): [string, string][] => ProveIterableList.from(Object.entries(out))
+  const immutable = (name: string) => (): never => {
+    throw new TypeError(`headers.${name}(): a fetched response's Headers are immutable`)
+  }
   const methods: Record<string, (...a: never[]) => unknown> = {
     get: (name: unknown): string | null => lookup(name) ?? null,
     has: (name: unknown): boolean => lookup(name) !== undefined,
@@ -153,12 +179,16 @@ function defineFetchHeaderMethods(out: Record<string, string>): void {
       for (const [k, v] of pairs()) cb(v, k)
     },
     entries: pairs,
-    keys: (): string[] => Object.keys(out),
-    values: (): string[] => Object.values(out),
+    keys: (): string[] => ProveIterableList.from(Object.keys(out)),
+    values: (): string[] => ProveIterableList.from(Object.values(out)),
+    append: immutable('append'),
+    set: immutable('set'),
+    delete: immutable('delete'),
   }
   for (const [name, fn] of Object.entries(methods))
     if (!Object.prototype.hasOwnProperty.call(out, name))
       Object.defineProperty(out, name, { value: fn, enumerable: false })
+  Object.defineProperty(out, Symbol.iterator, { value: pairs, enumerable: false })
 }
 
 /**
@@ -237,6 +267,9 @@ function jsonOfBody(body: string): unknown {
   }
 }
 
+/** Fetch null-body statuses: their `Response.body` is `null`. */
+const NULL_BODY_STATUSES: ReadonlySet<number> = new Set([101, 103, 204, 205, 304])
+
 /** Frozen Web Platform `Response` view (each body reader returns a fresh promise; reads are repeatable). */
 function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
   const headers = normalizeHeaders(raw.headers)
@@ -253,6 +286,10 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
     redirected: false,
     bodyTruncated: carriesBodyTruncatedMark(headers),
     exchangeId: raw.exchangeId,
+    body: NULL_BODY_STATUSES.has(raw.status) ? null : new ProveResponseBody(() => raw.bytes()),
+    bodyUsed: false,
+    formData: (): Promise<ProveFormSnapshot> =>
+      settle(() => raw.bytes()).then(b => proveFormSnapshotOf(b, headers.get('content-type'))),
     text: (): Promise<string> => settle(() => body),
     json: (): Promise<unknown> => settle(() => jsonOfBody(body)),
     bytes: (): Promise<Uint8Array> => settle(() => new Uint8Array(raw.bytes())),
