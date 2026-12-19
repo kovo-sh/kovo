@@ -4,7 +4,11 @@
  * opaque declared writer role is surfaced as `writerRoleGap` (its `elevated` tier is a fail-closed default only).
  */
 import { attestHostVerifiedPremise } from '../../../../core/host-verified-premise.ts'
-import { isScalar, readPath, type Scalar } from '../../../../kernel/oracles/protocol-state-helpers.ts'
+import {
+  isScalar,
+  readPath,
+  type Scalar,
+} from '../../../../kernel/oracles/protocol-state-helpers.ts'
 import { decodeOp } from '../../../../kernel/oracles/protocol-state-mass-premise.ts'
 import type { NonAuthzCustodyRequest } from '../../../inline/non-authz-dispatch.ts'
 import { isPlainRecord, requestJsonOf } from '../../prove-csrf-token-carrier.ts'
@@ -12,7 +16,10 @@ import { personaInfoOf } from '../../prove-host-core.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import { resolveBenignReadPath } from '../../prove-mass-assign-read-path.ts'
 import { sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
-import { declaredPersonaPrivilege, writerAuthorityPrivilege } from '../../prove-persona-privilege.ts'
+import {
+  declaredPersonaPrivilege,
+  writerAuthorityPrivilege,
+} from '../../prove-persona-privilege.ts'
 import {
   firstRoleOf,
   NO_CONFIRMED_VETO,
