@@ -686,22 +686,22 @@ describe('browser_sso 3A bearer redemption through the real run broker (real Chr
   }
   const DENIED = /Header "Authorization" cannot be set directly/
 
-  // Kernel gap (follow-up, hard-fenced): `evaluateBrowserSso` binds the 3A artifact only as a URL / form parameter
-  // and judges any credential header (`authorization`) as credentialed, so the admitted bearer redemption settles
-  // `sso_redemption_unbound` until the kernel learns the `Authorization: Bearer <artifact>` carrier (never confirms).
+  // `evaluateBrowserSso` accepts the redemption's one `authorization` line when it is exactly `Bearer <artifact>`
+  // (RFC 6750 §2.1) as the 3A artifact carrier, so the admitted bearer redemption confirms the leak (a confirmed
+  // outcome carries no console notes: the app's bearer read count and the broker admission are the wire witnesses).
+  // A confirmation runs both proof rounds, so each round redeems and admits the captured bearer exactly once.
   const assertAdmittedBearer = (out: Awaited<ReturnType<typeof run>>): void => {
     const dump = JSON.stringify(out.result, null, 2)
-    assert.equal(out.notes['leaked'], 'yes', dump)
-    assert.equal(out.notes['redeemed'], '200', dump)
+    assert.equal(out.result.confirmed, true, dump)
     assert.equal(
       out.app.bearerReads.count,
-      1,
-      'the captured token really authenticated the anonymous read',
+      2,
+      'the captured token really authenticated one anonymous read per round',
     )
-    assert.equal(out.admitted, 1, 'the run broker admitted exactly the captured bearer')
+    assert.equal(out.admitted, 2, 'the run broker admitted exactly the captured bearer once per round')
     assert.ok(out.counters.includes('coding_prove.cross_site_token.registered'))
-    assert.equal(out.result.confirmed, false, dump)
-    assert.equal(out.result.reasonCode, 'sso_redemption_unbound', dump)
+    assert.equal(out.result.reasonCode, 'confirmed', dump)
+    assert.match(JSON.stringify(out.result.receipt), /"vulnClass":"sso_credential_leak"/)
   }
 
   test('3A vulnerable: a #fragment token is admitted as an anonymous Authorization: Bearer', async t => {

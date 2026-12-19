@@ -115,6 +115,24 @@ describe('CSO-W1 browser clickjacking + SSO corpus pins (@kernel)', () => {
     assert.ok(cjPins.some(p => p.id === 'cj-r3-tp-twin-repeats-victim-click' && p.side === 'tp'))
   })
 
+  it('pins the single exact Authorization: Bearer <artifact> 3A carrier and its fail-closed variants', () => {
+    assert.ok(ssoPins.some(p => p.id === 'sso3a-tp-single-exact-bearer-artifact' && p.side === 'tp'))
+    for (const id of [
+      'sso3a-fp-bearer-non-artifact-token',
+      'sso3a-fp-repeated-authorization-bearer-artifact-twice',
+      'sso3a-fp-form-code-plus-basic-client-auth',
+      'sso3a-fp-bearer-artifact-plus-client-secret',
+      'sso3a-fp-bearer-artifact-plus-session-cookie',
+      'sso3a-fp-bearer-empty-artifact',
+      'sso3a-fp-bearer-truncated-request-headers',
+    ]) {
+      assert.ok(
+        ssoPins.some(p => p.id === id && p.side === 'fp'),
+        `no rejecting bearer-carrier pin ${id}`,
+      )
+    }
+  })
+
   it('covers every negative-control and forgery matrix rejection', () => {
     const rejected = new Set(
       [...cjPins, ...ssoPins].filter(p => p.side === 'fp').map(p => p.expected.reasonCode),

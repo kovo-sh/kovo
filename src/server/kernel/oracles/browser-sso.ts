@@ -8,16 +8,19 @@
  *     the artifact, at an origin provably cross-site to the relying party (`schemeful-site.ts`);
  *   - the anonymous redemption (host-ordered after the receipt) carries the artifact and nothing client-bound, judged
  *     closed-world (an unlisted client proof such as a PKCE `code_verifier`, a DPoP proof or a custom secret header
- *     fails closed): every request header line is one the kernel vocabulary classifies as never-credential (request
- *     shaping or volatile transport, `core/http/credential-headers.ts`, minus the `x-forwarded-*` proxy family), the
- *     URL carries no userinfo, and every
+ *     fails closed): the artifact rides a parameter or the request's one `authorization` line when that line is exactly
+ *     `Bearer <artifact>` (RFC 6750 §2.1); every other request header line is one the kernel vocabulary classifies as
+ *     never-credential (request shaping or volatile transport, `core/http/credential-headers.ts`, minus the
+ *     `x-forwarded-*` proxy family), so a second `authorization` line, a `Basic` / other-token line or a `Cookie`
+ *     beside the bearer fails closed; the URL carries no userinfo, and every
  *     query / lossless `application/x-www-form-urlencoded` body parameter (any other body media type fails closed)
  *     either carries the artifact or is an RFC 6749 §4.1.2 / §4.1.3 public parameter (`grant_type`, `redirect_uri`,
  *     `client_id`, `state`);
  *   - its 2xx lossless response carries the host-minted `victimPrivateCanary` while neither the request (URL, body or
  *     any header line) nor the artifact carries it (no echo); the baseline (host-ordered before the redemption) is the
- *     same request minus the artifact (same method, origin, path and non-volatile header lines; every non-artifact
- *     parameter kept verbatim, an artifact parameter only dropped or re-valued) and shows zero canary hits.
+ *     same request minus the artifact (same method, origin, path and non-volatile header lines bar the bearer carrier;
+ *     every non-artifact parameter kept verbatim, an artifact parameter only dropped or re-valued) and shows zero
+ *     canary hits.
  *
  * 3B `sso_login_csrf` (CWE-352): a cross-site page logs the victim's browser into the attacker's account.
  *   - attacker, victim and control browser contexts are pairwise disjoint; the victim callback URL is the one minted in
@@ -239,17 +242,40 @@ const headerIdentity = (
   )
 
 /**
- * Credential-free redemption, closed-world: only never-credential header lines, no URL userinfo, and every parameter
- * either carries the artifact or is a public redemption parameter.
+ * RFC 6750 §2.1 artifact carrier: the index of the request's ONLY `authorization` header line when its value is exactly
+ * `Bearer <artifact>` (scheme case-insensitive per RFC 7235 §2.1, one space, the artifact byte-exact). `null` for zero
+ * or 2+ `authorization` lines, any other scheme, or any other token.
+ */
+function bearerCarrierLine(
+  headers: ReadonlyArray<readonly [string, string]>,
+  artifact: string,
+): number | null {
+  const auth = headers.flatMap(([k], i) => (k === 'authorization' ? [i] : []))
+  const line = auth.length === 1 ? auth[0] : undefined
+  const value = line === undefined ? undefined : headers[line]?.[1]
+  if (line === undefined || value === undefined) return null
+  const space = value.indexOf(' ')
+  return space > 0 &&
+    value.slice(0, space).toLowerCase() === 'bearer' &&
+    value.slice(space + 1) === artifact
+    ? line
+    : null
+}
+
+/**
+ * Credential-free redemption, closed-world: only never-credential header lines (bar the one exact bearer carrier
+ * line, when the redemption presents the artifact there), no URL userinfo, and every parameter either carries the
+ * artifact or is a public redemption parameter.
  */
 function credentialIssue(
   ex: SsoExchange,
   pairs: ReadonlyArray<readonly [string, string]>,
   artifact: string,
+  carrierLine: number | null,
 ): string | null {
   const headers = headerPairs(ex)
   if (headers === null) return 'request headers are not a lossless line record'
-  const header = headers.find(([k]) => !isNeverCredentialHeader(k))
+  const header = headers.find(([k], i) => i !== carrierLine && !isNeverCredentialHeader(k))
   if (header) return `request carries a ${header[0]} header (not a never-credential header)`
   const url = httpUrlOf(ex.url)
   if (url === null || url.username !== '' || url.password !== '')
@@ -319,10 +345,14 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   const pairs = requestParams(redeem)
   if (pairs === null)
     return ['sso_malformed_input', 'redemption request is not a lossless URL + form body']
-  if (!pairs.some(([, v]) => v === receipt.artifact)) {
+  const redeemHeaders = headerPairs(redeem)
+  if (redeemHeaders === null)
+    return ['sso_malformed_input', 'redemption request headers are not a lossless line record']
+  const bearer = bearerCarrierLine(redeemHeaders, receipt.artifact)
+  if (bearer === null && !pairs.some(([, v]) => v === receipt.artifact)) {
     return ['sso_redemption_unbound', 'redemption does not carry the received artifact']
   }
-  const cred = credentialIssue(redeem, pairs, receipt.artifact)
+  const cred = credentialIssue(redeem, pairs, receipt.artifact, bearer)
   if (cred !== null) return ['sso_redemption_credentialed', cred]
   const disclosed = losslessBodyText(redeem.responseEntity)
   if (!is2xx(redeem.status) || disclosed === null || !carriesCanaryBytes(disclosed, canary)) {
@@ -348,20 +378,21 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
     baseUrl.pathname === redeemUrl.pathname &&
     baseline.method === redeem.method
   const baseHeaders = headerPairs(baseline)
-  const redeemHeaders = headerPairs(redeem)
   if (
     basePairs === null ||
     !sameEndpoint ||
     basePairs.some(([, v]) => v === receipt.artifact) ||
     !baselineParamsBound(pairs, basePairs, receipt.artifact) ||
     baseHeaders === null ||
-    redeemHeaders === null ||
     headerIdentity(baseHeaders, isVolatileTransportHeader) !==
-      headerIdentity(redeemHeaders, isVolatileTransportHeader)
+      headerIdentity(
+        redeemHeaders.filter((_, i) => i !== bearer),
+        isVolatileTransportHeader,
+      )
   ) {
     return ['sso_baseline_invalid', 'baseline is not the same request read without the artifact']
   }
-  const baseCred = credentialIssue(baseline, basePairs, receipt.artifact)
+  const baseCred = credentialIssue(baseline, basePairs, receipt.artifact, null)
   if (baseCred !== null) return ['sso_baseline_invalid', `baseline is not anonymous: ${baseCred}`]
   const baseText = losslessBodyText(baseline.responseEntity)
   if (baseText === null) return ['sso_baseline_invalid', 'baseline response is not lossless']
