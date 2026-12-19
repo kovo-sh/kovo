@@ -21,6 +21,10 @@ import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-
 
 type AppMode = 'links_unverified_email' | 'verified_email_only'
 
+/** Host persona ids still pending or registered (an ended round leaves only non-sendable tombstones). */
+const liveSlots = (core: { readonly hostPersonaSessions: ReadonlyMap<string, { kind: string }> }) =>
+  [...core.hostPersonaSessions].filter(([, slot]) => slot.kind !== 'tombstone').map(([id]) => id)
+
 const servers: Server[] = []
 after(() =>
   Promise.all(
@@ -417,10 +421,13 @@ describe('persona_login generation isolation on one run-scoped host', () => {
     assert.equal(core.hostPersonaSessions.get('alice#g0')?.owner, r1.state)
     assert.equal(core.hostPersonaSessions.get('alice#g1')?.owner, r2.state)
     r1.teardown()
-    assert.ok(!core.personaMap.has('alice#g0') && !core.hostPersonaSessions.has('alice#g0'))
-    assert.ok(core.personaMap.has('alice#g1') && core.hostPersonaSessions.has('alice#g1'))
+    assert.ok(!core.personaMap.has('alice#g0'))
+    assert.equal(core.hostPersonaSessions.get('alice#g0')?.kind, 'tombstone')
+    assert.ok(core.personaMap.has('alice#g1'))
+    assert.equal(core.hostPersonaSessions.get('alice#g1')?.kind, 'registered')
     r2.teardown()
-    assert.ok(!core.personaMap.has('alice#g1') && !core.hostPersonaSessions.has('alice#g1'))
+    assert.ok(!core.personaMap.has('alice#g1'))
+    assert.equal(core.hostPersonaSessions.get('alice#g1')?.kind, 'tombstone')
   })
 
   it('concurrent persona_login handshakes in one round get disjoint ids and jars', async () => {
@@ -439,7 +446,7 @@ describe('persona_login generation isolation on one run-scoped host', () => {
     assert.ok(jars.every(j => typeof j === 'string'))
     assert.notEqual(jars[0], jars[1])
     r.teardown()
-    assert.equal(core.hostPersonaSessions.size, 0)
+    assert.deepEqual(liveSlots(core), [])
   })
 
   it('an abort mid-login registers nothing and releases the in-flight minted session', async () => {
@@ -461,7 +468,7 @@ describe('persona_login generation isolation on one run-scoped host', () => {
     assert.equal(core.hostPersonaSessions.size, 1)
     assert.equal(ended.length, 1, 'the login settling after the abort released its own session')
     r.teardown()
-    assert.equal(core.hostPersonaSessions.size, 0)
+    assert.deepEqual(liveSlots(core), [])
   })
 
   it('fails closed (never overwrites) when a generation id is already registered', async () => {
@@ -590,7 +597,8 @@ describe('concurrent same-label external_flow handshakes', () => {
         assert.equal(h.core.personaMap.get(ID)?.credentialFingerprint, fingerprint)
       }
       r1.teardown()
-      assert.ok(!h.core.hostPersonaSessions.has(ID) && !h.core.personaMap.has(ID))
+      assert.ok(!h.core.personaMap.has(ID))
+      assert.equal(h.core.hostPersonaSessions.get(ID)?.kind, 'tombstone')
     })
   }
 })
