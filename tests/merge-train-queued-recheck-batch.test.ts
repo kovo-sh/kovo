@@ -17,6 +17,7 @@ const ticket = (id: string, files: string[]) => ({
   id,
   rev: `${id}-rev`,
   files,
+  deleted: [],
   conflicted: [],
 })
 
