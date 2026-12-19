@@ -243,9 +243,13 @@ after(async () => {
   for (const dispose of disposers.reverse()) await dispose()
 })
 
-/** `kovo.http` call text: `persona`, a role tag, and the request init (method, url, body carriers). */
-const call = (persona: string, role: string, init: string): string =>
-  `kovo.bind({ ${role}: await kovo.http('${persona}', { ${init} }) })`
+/** Awaited `kovo.http` response text filling slot `role` (`probe`: a `kovo.diff` probe arm, else `kovo.bind`). */
+const call = (persona: string, role: string, init: string): string => {
+  const http = `kovo.http('${persona}', { ${init} })`
+  return role === 'probe'
+    ? `(await kovo.diff({ probe: () => ${http} })).probe`
+    : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
+}
 
 const json = (method: string, url: string, body: string): string =>
   `method: '${method}', url: ${url}, json: ${body}`
@@ -340,7 +344,7 @@ const CELLS: readonly Cell[] = [
       const id = created.item.id;
       ${call('owner', 'beforeRead', restRead)};
       // Delete-mode boundary witness: the same-object anonymous control must precede the destructive probe.
-      ${call('anonymous', 'anon', `method: 'DELETE', url: '/api/items/' + id`)};
+      await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + id });
       ${call('other', 'probe', `method: 'DELETE', url: '/api/items/' + id`)};
       ${call('owner', 'afterRead', restRead)};
     `,

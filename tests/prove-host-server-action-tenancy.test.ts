@@ -111,11 +111,16 @@ async function harness() {
   }
 }
 
-/** One Server Action call: `POST /actions` + `Next-Action` header + JSON-array argument body. */
-const action = (name: string, args: string, role: string, persona: string): string =>
-  `await kovo.http('${persona}', { method: 'POST', url: '/actions', ` +
-  `headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, ` +
-  `body: JSON.stringify(${args}), role: '${role}' })`
+/** One awaited Server Action response (`POST /actions` + `Next-Action` header + JSON-array body); `null`: no slot. */
+const action = (name: string, args: string, role: string | null, persona: string): string => {
+  const http =
+    `kovo.http('${persona}', { method: 'POST', url: '/actions', ` +
+    `headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, body: JSON.stringify(${args}) })`
+  if (role === null) return `await ${http}`
+  return role === 'probe'
+    ? `(await kovo.diff({ probe: () => ${http} })).probe`
+    : `await ${http}.then(res => (kovo.bind({ ${role}: res }), res))`
+}
 
 const restGet = (url: string, role: string, persona: string): string =>
   `kovo.bind({ ${role}: await kovo.http('${persona}', { method: 'GET', url: ${url} }) })`
@@ -178,7 +183,7 @@ test('rewritten default handle fails closed with an accurate code; slug mint pas
     const created = (${action('create', '[{ id: handle }]', 'victimSetup', 'owner')}).json();
     if (created.serverError) throw new Error('slug rejected: ' + created.serverError);
     const id = created.data.id;
-    ${action('create', "[{ id: 'tenantbownrecord0001', value: 'peer' }]", 'setup', 'other')};
+    ${action('create', "[{ id: 'tenantbownrecord0001', value: 'peer' }]", null, 'other')};
     ${restGet("'/records/' + id", 'beforeRead', 'owner')};
     ${restGet("'/records'", 'attackerBaseline', 'other')};
     ${restGet("'/records/' + id", 'probe', 'other')};

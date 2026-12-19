@@ -640,8 +640,8 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
     const counters = new Map<string, number>()
     const host = makeTwoPersonaHost(counters)
     const arm = (persona: string, value: string, role: string) =>
-      `await kovo.http('${persona}', { method: 'POST', url: '/api/persona/search', ` +
-      `json: { category: ${value}, limit: 10 }, role: '${role}' })`
+      `kovo.bind({ ${role}: await kovo.http('${persona}', { method: 'POST', url: '/api/persona/search', ` +
+      `json: { category: ${value}, limit: 10 } }) })`
     const switched = await host.runProofScript({
       oracle: 'query_differential',
       mode: 'nosqli',
@@ -705,8 +705,8 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       mode: 'nosqli',
       script: `
         const ops = kovo.mint('booleanOperands')
-        const send = (category, role) =>
-          kovo.http('anonymous', { method: 'POST', url: '/api/mongo/search', json: { category, limit: 10 }, role })
+        const send = async (category, role) =>
+          kovo.bind({ [role]: await kovo.http('anonymous', { method: 'POST', url: '/api/mongo/search', json: { category, limit: 10 } }) })
         await send("news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1", 'trueArm')
         await send("news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1", 'falseArm')
         await send('news', 'baseline')
@@ -725,8 +725,8 @@ describe('W0-F open-ended booleanOperands + strict byte-envelope arm parity', ()
       script: `
         const ops = kovo.mint('booleanOperands')
         kovo.mint('booleanOperands')
-        const send = (category, role) =>
-          kovo.http('anonymous', { method: 'POST', url: '/api/mongo/search', json: { category, limit: 10 }, role })
+        const send = async (category, role) =>
+          kovo.bind({ [role]: await kovo.http('anonymous', { method: 'POST', url: '/api/mongo/search', json: { category, limit: 10 } }) })
         await send('news', 'baseline')
         await send("news' && " + ops.a + " == " + ops.bEqual + " && '1'=='1", 'trueArm')
         await send("news' && " + ops.a + " == " + ops.bUnequal + " && '1'=='1", 'falseArm')

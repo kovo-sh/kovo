@@ -103,10 +103,10 @@ describe('leaf-typed kovo.d.ts preflight', () => {
     )
   })
 
-  it('never flags a computed leaf, a conditional branch, a reassigned response or a custom role tag', () => {
+  it('never flags a computed slot, a conditional branch, a reassigned response or a host-read slot', () => {
     for (const script of [
-      "const r = kovo.args.role\nawait kovo.http('alice', '/x', { method: 'POST', json: { name: 1 }, role: r })",
-      "await kovo.http('alice', '/x', { ...kovo.args.ok ? { role: 'probe' } : { role: 'nope' }, method: 'POST' })",
+      "const r = kovo.args.role\nkovo.bind({ [r]: await kovo.http('alice', '/x', { method: 'POST', json: { name: 1 } }) })",
+      "await kovo.http('alice', '/x', { ...kovo.args.ok ? { csrf: 'omit' } : { csrf: 'auto' }, method: 'POST' })",
       "let r = await kovo.http('alice', '/x')\nr = { text() { return 'x' } }\nr.text()",
       "kovo.bind({ enrollmentWitness: await kovo.http('anonymous', '/profile') })",
     ])

@@ -110,11 +110,11 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
 const MUTATION =
   'mutation UpdateAccount($input: AccountInput!) { updateAccount(input: $input) { ok } }'
 const gqlWrite = (body: string, role: string) =>
-  `await kovo.http('member', kovo.args.base + '/graphql', { ...` +
-  `{ json: { query: '${MUTATION}', operationName: 'UpdateAccount', variables: { input: ${body} } }, role: '${role}' }, method: 'POST' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/graphql', { ...` +
+  `{ json: { query: '${MUTATION}', operationName: 'UpdateAccount', variables: { input: ${body} } } }, method: 'POST' }) })`
 const gqlRead = (role: string) =>
-  `await kovo.http('member', kovo.args.base + '/graphql', { ...` +
-  `{ json: { query: 'query ReadAccount { account { name plan } }', operationName: 'ReadAccount' }, role: '${role}' }, method: 'POST' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/graphql', { ...` +
+  `{ json: { query: 'query ReadAccount { account { name plan } }', operationName: 'ReadAccount' } }, method: 'POST' }) })`
 const capability = (role: string) =>
   `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/reports/export') })`
 
