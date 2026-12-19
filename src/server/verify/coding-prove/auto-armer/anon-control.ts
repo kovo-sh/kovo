@@ -13,6 +13,16 @@
  * - Server-error anchor read: an unsafe control the target answered `500` (a crash may precede any auth check) is
  *   followed by the anonymous `GET` of the round owner's (`principal_b`) read anchor (`ownerReadAnchorOf`), with that
  *   read's own non-credential headers, on the same `control` jar; the kernel judges it like any anonymous exchange.
+ * - Write-canary leaf swap (P1-1): a write probe's own mutation canary `M` (the plan's kept `mutationCanary` mint) is
+ *   never echoed. The host mints a distinct same-shape value `V !== M` (`synthesizeChainDecoy`, registered as a round
+ *   mint) and swaps exactly that one leaf (the one occurrence of `M` across target, headers and body; zero or several
+ *   occurrences, or no mintable `V`, send no control: the kernel judges the missing control fail closed). The paired
+ *   owner readback is the one existing post-probe arm (`after_read_replay`, sent after this control), so `V` there is
+ *   a live anonymous write and `M` an inert one. Body parity never lets a script's `M`-bearing anon call stand in for
+ *   the swapped post-probe control. Only a body that cannot address the object is swapped (none, or a JSON / form body
+ *   whose one scalar leaf is `M`): any other body may carry the victim id, and the kernel's same-object parity
+ *   (`sameConcreteObject`) then reads the control's body verbatim against the probe's, so the `M`-bearing control
+ *   stays (GraphQL variables, tRPC input, Server Action arguments).
  */
 import {
   attestedCsrfDigestOf,
@@ -33,6 +43,8 @@ import {
   type RoundEphemeralJarClass,
 } from '../../../boundary/transport/broker-jar-csrf-preflight.ts'
 import { anonControlPlacedFor, type AnonControlPlan } from '../prove-arm-plan.ts'
+import { synthesizeChainDecoy } from '../prove-chain-ablation.ts'
+import { mintHandle } from '../prove-host-mints-nonauthz.ts'
 import { probeAnonReplayHeaders } from '../prove-anon-replay-headers.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { anonReplayBodyOf } from '../prove-pre-probe-arms.ts'
@@ -51,6 +63,49 @@ export type AnonControlSend = (
   req: ProveHttpRequest,
   jar: RoundEphemeralJarClass,
 ) => Promise<RecordedRoundExchange>
+
+/**
+ * The write probe's own mutation canary `M` to swap (`none`: no leaf to swap; `body_addressed`: the body may carry an
+ * object locator, see the module doc, and keeps `M`).
+ */
+function writeCanaryToSwap(
+  state: RoundState,
+  plan: AnonControlPlan,
+  probe: RecordedRoundExchange,
+  read: boolean,
+):
+  | { readonly kind: 'swap'; readonly canary: string }
+  | { readonly kind: 'none' | 'body_addressed' } {
+  if (read) return { kind: 'none' }
+  const kept = new Set(plan.keepSecrets)
+  const mint = state.canaries.find(c => c.kind === 'mutationCanary' && kept.has(c.plaintext))
+  if (mint === undefined) return { kind: 'none' }
+  return bodyCarriesOnly(probe, mint.plaintext)
+    ? { kind: 'swap', canary: mint.plaintext }
+    : { kind: 'body_addressed' }
+}
+
+/**
+ * Whether the probe's body carries no value but `m`: absent, or a JSON / form-urlencoded body whose scalar leaves are
+ * all `m`. Any other body (multipart, binary, unparseable, or a second leaf) may carry the object id: false.
+ */
+function bodyCarriesOnly(probe: RecordedRoundExchange, m: string): boolean {
+  const text = probe.requestBody
+  if (text === undefined || text === '') return true
+  if (hasMediaType(probe.requestHeaders, 'application/x-www-form-urlencoded'))
+    return [...new URLSearchParams(text).values()].every(v => v === m)
+  const stack: unknown[] = [safeJsonParse<unknown>(text, undefined)]
+  if (stack[0] === undefined) return false
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (node !== null && typeof node === 'object') stack.push(...Object.values(node))
+    else if (node !== m) return false
+  }
+  return true
+}
+
+const occurrencesOf = (text: string, needle: string): number =>
+  needle === '' ? 0 : text.split(needle).length - 1
 
 /** What closing a control's redirect did (telemetry; the kernel judges the recorded reprobe itself). */
 type RedirectClosure =
@@ -82,6 +137,10 @@ export async function runIsolatedAnonControl(
   // Every host-minted secret blanked except `keepSecrets` (the victim object id and the probe's own attacker mutation
   // canary, which same-object controls need byte-identical).
   const blank = (t: string): string => blankSecretsExcept(t, state, plan.keepSecrets) ?? t
+  const toSwap = writeCanaryToSwap(state, plan, probe, read)
+  if (toSwap.kind === 'body_addressed')
+    count('coding_prove.anon_control.write_canary_swap_skipped.body_addressed')
+  const writeCanary = toSwap.kind === 'swap' ? toSwap.canary : null
   // The parity body is the replay's own text body: the probe's, blanked and stripped of its foreign anti-forgery
   // carriers exactly as the host control sends it (a script anon call presenting the prober's token is no control).
   const parityBody =
@@ -105,11 +164,18 @@ export async function runIsolatedAnonControl(
       e.pathAndQuery === probe.pathAndQuery &&
       proveOperationKeyOf(e) === targetOp,
   )
-  if (sameOp.some(e => read || e.requestBody === parityBody)) return
+  // A post-probe swapped control is host-fresh (`V` never sat on the wire): a script's `M`-bearing call never stands in.
+  const parityStandsIn = writeCanary === null || plan.placement === 'before_probe'
+  if (parityStandsIn && sameOp.some(e => read || e.requestBody === parityBody)) return
   if (sameOp.length > 0) count('coding_prove.anon_control.body_parity_resent')
   if (plan.placement === 'before_probe') {
     // The destructive probe already ran: a replay now can never witness the object; the kernel judges the gap.
     count('coding_prove.anon_control.pre_probe_missing')
+    return
+  }
+  const swap = writeCanary === null ? null : mintWriteCanarySwap(state, writeCanary)
+  if (writeCanary !== null && swap === null) {
+    count('coding_prove.anon_control.write_canary_swap_refused.decoy_unmintable')
     return
   }
   // Protocol-faithful control: the probe's headers minus credentials (static auth/bypass names, broker-attested
@@ -117,19 +183,32 @@ export async function runIsolatedAnonControl(
   // checks still pass on a public endpoint.
   const replay = probeAnonReplayHeaders(core, probe)
   count(`coding_prove.anon_control.${replay.attested ? 'attested' : 'unattested'}_replay`)
+  // The single write-canary leaf `M` becomes `V` wherever it sits; every occurrence is counted (one leaf exactly).
+  let leaves = 0
+  const swapped = (t: string): string => {
+    if (swap === null) return t
+    leaves += occurrencesOf(t, swap.from)
+    return t.replaceAll(swap.from, swap.to)
+  }
+  const pathAndQuery = swapped(probe.pathAndQuery)
+  const headers = asRawCallerHeaders(
+    Object.fromEntries(Object.entries(replay.headers).map(([k, v]) => [k, swapped(v)])),
+  )
   // The probe's structured wire body (multipart parts / base64 bytes) is replayed as such, never its text transcript.
   const { body: text, ...wire } = read
     ? {}
-    : anonReplayBodyOf(replayProveWireBody(probe), probe.requestBody, blank, count)
+    : anonReplayBodyOf(replayProveWireBody(probe), probe.requestBody, t => swapped(blank(t)), count)
+  if (swap !== null && leaves !== 1) {
+    count(
+      `coding_prove.anon_control.write_canary_swap_refused.${leaves === 0 ? 'leaf_absent' : 'leaf_repeated'}`,
+    )
+    return
+  }
+  if (swap !== null) count('coding_prove.anon_control.write_canary_swapped')
   const plane = read
-    ? { headers: replay.headers, body: text }
-    : await withoutForeignAntiForgery(
-        state,
-        probe.origin,
-        { headers: replay.headers, body: text },
-        count,
-      )
-  const url = `${probe.origin}${probe.pathAndQuery}`
+    ? { headers, body: text }
+    : await withoutForeignAntiForgery(state, probe.origin, { headers, body: text }, count)
+  const url = `${probe.origin}${pathAndQuery}`
   const body = plane.body === undefined ? {} : { body: plane.body }
   const req: ProveHttpRequest = {
     method: targetMethod,
@@ -150,6 +229,18 @@ export async function runIsolatedAnonControl(
       ? `coding_prove.anon_control.redirect_closure_refused.${closure.reason}`
       : `coding_prove.anon_control.redirect_closure_${closure.outcome}`,
   )
+}
+
+/** `V`: a distinct same-shape value of `M`, registered as a round mint (blanked / scrubbed like every host mint). */
+function mintWriteCanarySwap(
+  state: RoundState,
+  from: string,
+): { readonly from: string; readonly to: string } | null {
+  const to = synthesizeChainDecoy(from)
+  if (to === null || to === from) return null
+  const handle = mintHandle(to)
+  state.mints.set(handle, { handle, kind: 'mutationCanary', plaintext: to })
+  return { from, to }
 }
 
 /**
