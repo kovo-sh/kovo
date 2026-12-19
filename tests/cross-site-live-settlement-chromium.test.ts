@@ -88,7 +88,12 @@ function grantFor(origin: string, sameSite: 'None' | 'Lax' | 'Strict'): Grant {
     sameSite,
     issuedSameSite: sameSite,
   }
-  const session = { headerType: 'cookie', value: '', adapterUsed: 'test', bundle: { cookies: [cookie] } }
+  const session = {
+    headerType: 'cookie',
+    value: '',
+    adapterUsed: 'test',
+    bundle: { cookies: [cookie] },
+  }
   return {
     tier: 1,
     canRead: (o: string) => o === origin,
@@ -181,7 +186,11 @@ describe('browser_csrf live settlement (real Chromium)', () => {
     if (chromiumGap) return t.skip(chromiumGap)
     const { app, judged } = await judge('none', 'session', 'Lax', post)
     assert.equal(judged.confirmed, false)
-    assert.equal(judged.reasonCode, 'browser_csrf_ambient_cookie_unattested', JSON.stringify(judged))
+    assert.equal(
+      judged.reasonCode,
+      'browser_csrf_ambient_cookie_unattested',
+      JSON.stringify(judged),
+    )
     assert.equal(app.state.email, 'victim@example.test')
   })
 

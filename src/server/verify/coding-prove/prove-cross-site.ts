@@ -39,7 +39,8 @@ const misuse = (problem: string): ProveSandboxApiMisuseError =>
 
 /** A persona id: a `kovo.users` entry (its `id`) or a persona id string. */
 function personaOf(v: unknown): string {
-  const id = typeof v === 'string' ? v : typeof v === 'object' && v !== null ? Reflect.get(v, 'id') : null
+  const id =
+    typeof v === 'string' ? v : typeof v === 'object' && v !== null ? Reflect.get(v, 'id') : null
   if (typeof id !== 'string' || id.length === 0)
     throw misuse('victim must be a kovo.users entry or persona id')
   return id
@@ -72,13 +73,16 @@ function forgeryOf(raw: unknown, deps: KovoCrossSiteDeps) {
   const url = new URL(deps.resolveHandles(opts.url), deps.targetOrigin).href
   const carried = [url, ...form.flat()]
   if (carried.some(v => v.includes(REDACTED_MARKER)))
-    throw misuse('the forgery carries a host-redacted secret: an attacker page never holds the victim token')
+    throw misuse(
+      'the forgery carries a host-redacted secret: an attacker page never holds the victim token',
+    )
   return { persona: personaOf(opts.victim), method, url, form, read: opts.read } as const
 }
 
 /** The response view fields a readback needs (`kovo.http` frames them). */
 function readbackView(view: unknown): { body: string; lossless: boolean; exchangeId: string } {
-  const field = (k: string) => (typeof view === 'object' && view !== null ? Reflect.get(view, k) : undefined)
+  const field = (k: string) =>
+    typeof view === 'object' && view !== null ? Reflect.get(view, k) : undefined
   const body = field('body')
   const exchangeId = field('exchangeId')
   if (typeof body !== 'string' || typeof exchangeId !== 'string')
@@ -110,7 +114,8 @@ export function kovoCrossSiteApi(deps: KovoCrossSiteDeps): (raw: unknown) => Pro
         },
         readback,
       )
-      if (outcome.kind === 'unavailable') throw new Error(`cross_site_unavailable: ${outcome.reason}`)
+      if (outcome.kind === 'unavailable')
+        throw new Error(`cross_site_unavailable: ${outcome.reason}`)
       const record: CrossSiteCsrfRecord = outcome.record
       deps.record({ record, readbackExchangeIds: readbackIds })
       const judged = judgeCrossSiteCsrf(record)

@@ -17,7 +17,11 @@ import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { BROWSER_CSRF_ORACLE } from './oracle-spec-cross-site-rows.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
-import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
 const STAGE = BROWSER_CSRF_ORACLE
@@ -60,7 +64,11 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
     attached.some(a => a.name === c.name && a.valueHmac === c.valueHmac),
   )
   // None rode: the first attested cookie is judged (the kernel names it unattested), else an empty custody.
-  const fallback = record.sessionCookies[0] ?? { name: '', valueHmac: '', sameSite: 'omitted' as const }
+  const fallback = record.sessionCookies[0] ?? {
+    name: '',
+    valueHmac: '',
+    sameSite: 'omitted' as const,
+  }
   const candidates = rode.length > 0 ? rode : [fallback]
   const verdicts = candidates.map(sessionCookie =>
     evaluateBrowserCsrf({

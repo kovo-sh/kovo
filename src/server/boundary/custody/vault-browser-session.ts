@@ -122,7 +122,9 @@ export function normalizePlaywrightStorageState(input: unknown): PlaywrightStora
         httpOnly: c.httpOnly === true,
         secure: c.secure === true,
         sameSite,
-        ...(typeof c.partitionKey === 'string' || c.partitioned === true ? { partitioned: true } : {}),
+        ...(typeof c.partitionKey === 'string' || c.partitioned === true
+          ? { partitioned: true }
+          : {}),
       })
     }
   }
