@@ -517,6 +517,27 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "split"
+    },
+    {
+      "from": "src/server/kernel/support/missing-authentication.ts",
+      "to": "src/server/kernel/causal/anon-create-entitlement.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/missing-authentication-prg.ts",
+      "to": "src/server/kernel/causal/anon-read-entitlement.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/missing-authentication-helpers.ts",
+      "to": "src/server/kernel/support/missing-authentication-anon-carriers.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
     }
   ]
 }

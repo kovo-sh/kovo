@@ -5,6 +5,7 @@
   "pins": {
     "anonLabelTable": {
       "src/server/composite-terminal.ts": 2,
+      "src/server/kernel/causal/anon-create-entitlement.ts": 1,
       "src/server/kernel/invariants/credential-provenance.ts": 2,
       "src/server/kernel/invariants/state-witness.ts": 1,
       "src/server/kernel/invariants/victim-setup-idor.ts": 1,
@@ -12,7 +13,6 @@
       "src/server/kernel/oracles/flow-canary.ts": 2,
       "src/server/kernel/oracles/tenancy-visibility.ts": 1,
       "src/server/kernel/receipts/composite-receipt-1.ts": 2,
-      "src/server/kernel/support/missing-authentication.ts": 1,
       "src/server/kernel/support/signed-url-exchange.ts": 1,
       "src/server/kernel/support/stale-privilege-guard.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1,

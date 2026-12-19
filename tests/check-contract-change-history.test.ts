@@ -13,12 +13,18 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { isPureReexportShim, liveShimSplits, loadLiveShimPooling, loadRepoMoveLedger } from '../scripts/lib/path-aliases.ts'
+import {
+  isPureReexportShim,
+  liveShimSplits,
+  loadLiveShimPooling,
+  loadRepoMoveLedger,
+  resolveCanonicalPath,
+} from '../scripts/lib/path-aliases.ts'
 import { loadKernelManifestStrict } from '../scripts/kernel-manifest-membership.ts'
 import {
   checkKernelManifestFreshness,
@@ -361,6 +367,14 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
   // shim) stays valid, and its verbatim split targets inherit that coverage. Only `from -> targets`: a split target never
   // lends coverage sideways, and a genuinely new non-split kernel file still needs its own corpus case.
   const liveSplits = validatedLiveSplits()
+  // Conserved move coverage: a covers.files entry citing the deleted source of a `scripts/path-moves.json` move stays
+  // valid and lends its coverage to the recorded move target (a verbatim move is no genuinely new kernel file). Only a
+  // source that no longer exists on disk and resolves to a manifest file: an unrecorded move still fails closed.
+  const movedTarget = (f: string): string | null => {
+    if (existsSync(join(REPO_ROOT, f))) return null
+    const target = resolveCanonicalPath(f, moveLedger)
+    return target !== f && manifestFiles.has(target) ? target : null
+  }
 
   const coveredKernelFiles = new Set<string>()
   for (const [id, meta] of cases) {
@@ -373,10 +387,13 @@ test('R3-04 corpus covers: all 40 corpus files declare valid covers.files/classe
           liveSplits.has(f) ||
           isLiveDemotionShim(f) ||
           C2_EJECTED_KERNEL_FILES.has(f) ||
-          DELETED_KERNEL_FILES.has(f),
+          DELETED_KERNEL_FILES.has(f) ||
+          movedTarget(f) !== null,
         `corpus case ${id} covers.files entry "${f}" is not in scripts/kernel-manifest.json`,
       )
       for (const covered of [f, ...(liveSplits.get(f) ?? [])]) coveredKernelFiles.add(covered)
+      const moved = movedTarget(f)
+      if (moved !== null) coveredKernelFiles.add(moved)
     }
   }
 

@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { assessMissingAuthenticationDifferential } from '../src/server/kernel/support/missing-authentication.ts'
+import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import {
   receiptRuleFor,
   verifyReceipt,

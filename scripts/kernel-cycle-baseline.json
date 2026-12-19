@@ -6,6 +6,8 @@
       "src/server/composite-terminal.ts",
       "src/server/evidence-provenance.ts",
       "src/server/host-fact-log.ts",
+      "src/server/kernel/causal/anon-create-entitlement.ts",
+      "src/server/kernel/causal/anon-read-entitlement.ts",
       "src/server/kernel/evidence-view/custody-view.ts",
       "src/server/kernel/evidence-view/seal.ts",
       "src/server/kernel/evidence-view/types.ts",
@@ -61,8 +63,6 @@
       "src/server/kernel/support/conversion-guards.ts",
       "src/server/kernel/support/econ-binding.ts",
       "src/server/kernel/support/evidence-binding.ts",
-      "src/server/kernel/support/missing-authentication-prg.ts",
-      "src/server/kernel/support/missing-authentication.ts",
       "src/server/kernel/support/observed-operation.ts",
       "src/server/kernel/support/protocol-operation-agree.ts",
       "src/server/kernel/support/resource-identity.ts",
@@ -171,13 +171,6 @@
         "typeOnly:src/server/composite-receipt.ts",
         "value:src/server/composite-terminal.ts",
         "value:src/server/kernel/oracles/sca-corroborated-cve.ts"
-      ],
-      "src/server/kernel/support/missing-authentication-prg.ts": [
-        "typeOnly:src/server/proof-receipt.ts"
-      ],
-      "src/server/kernel/support/missing-authentication.ts": [
-        "typeOnly:src/server/composite-receipt.ts",
-        "typeOnly:src/server/proof-receipt.ts"
       ],
       "src/server/kernel/support/protocol-operation-agree.ts": [
         "typeOnly:src/server/composite-receipt.ts"

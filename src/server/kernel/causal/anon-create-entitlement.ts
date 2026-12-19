@@ -1,5 +1,8 @@
 /**
- * Pure R3-05 confirmation-kernel `missing_authentication` (`CWE-306`) auth-state differential.
+ * WRU-K5: the credential-free CREATE entitlement (`layer: kernel` k2), the pure R3-05 confirmation-kernel
+ * `missing_authentication` (`CWE-306`) auth-state differential (formerly `support/missing-authentication.ts`). Its
+ * siblings judge the other anonymous arms: `anon-mutation-entitlement.ts` (update / delete of an existing entity) and
+ * `anon-read-entitlement.ts` (credential-free read entitlement veto, PRG and 2xx canary readback witnesses).
  *
  * A protected, state-creating operation that an authenticated actor and a credential-free anonymous caller can BOTH
  * execute is missing authentication. An `auth_bypass` proof needs a denied control. This shape has no denial on the
@@ -17,7 +20,7 @@
  *      distinct from the control's id under the same key, absent from the probe request, and absent from every
  *      exchange recorded before the probe (a static `{ok:true}` or an echoed id is not persistence);
  *      or, for a same-target Post-Redirect-Get pair (both arms 302/303), an authenticated readback of the probe's
- *      host canary (`missing-authentication-prg.ts`); or, for a 2xx probe, the same sealed, strictly host-ordered
+ *      host canary (`anon-read-entitlement.ts` `prgPersistenceWitness`); or, for a 2xx probe, the same sealed, strictly host-ordered
  *      before/after authenticated readback of the probe's own exact route path (`anonCanaryReadback`);
  *   5. non-public premise: a host-recorded credential-free 401/403 or 302/303/307/308 login/SSO bounce that is
  *      auth-dependent (a wire-authenticated replay of that same request apart from host-attested credentials is
@@ -27,7 +30,7 @@
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
  *      anonymous same-verb 2xx on the operation proves it public, and WRU-K3's `causal/anon-read-entitlement.ts`: a
  *      credential-free served read of the probe's own path showing the control's minted object proves it open intake).
- * Rules 2 (out-of-band carriers) and 3 live in `missing-authentication-lifecycle.ts`; a probe `Set-Cookie` is judged
+ * Rules 2 (out-of-band carriers) and 3 live in `support/missing-authentication-lifecycle.ts`; a probe `Set-Cookie` is judged
  * only by the anon-carrier rule 8 post-probe witness (the minted session must stay refused as unauthenticated).
  * R3-05 review: "credential-free" is structural, never header-name based. The probe has no query, URL userinfo or
  * non-transport header, and no principal credential value (any request header value of a credentialed exchange, or any
@@ -36,13 +39,11 @@
  * `DELETE` rejects `existing_entity_mutation`: an anonymous update or delete of an existing entity confirms only through
  * the causal `missing_authentication` family (`causal/anon-mutation-entitlement.ts`).
  */
-import type { HostTranscriptEntry } from '../../composite-receipt.ts'
 import { PUBLIC_ROUTE_RE } from '../../oracle-invariants.ts'
 import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../oracle-spec.ts'
 import { evaluateMustBeNonPublicStage } from '../../proof-kernel/publicness.ts'
 import { TRANSPORT_HEADERS } from '../../proof-kernel/reflection.ts'
-import type { ReceiptTranscriptEntry, ReceiptVerification } from '../../proof-receipt.ts'
 import { isHttp2xx, isHttpAuthDenied } from '../fact-graph/predicates.ts'
 import { isCredentiallessEntry } from '../invariants/credential-provenance.ts'
 import {
@@ -51,8 +52,8 @@ import {
   stepBodyText,
   UNREAD_BODY,
 } from '../invariants/impact-step-custody.ts'
-import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
-import { isCredentialIssuanceSegments } from './conversion-guards.ts'
+import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
 import {
   anonymousCarriers,
   type AnonCarrierEntry,
@@ -61,21 +62,6 @@ import {
   type AnonymousCarriers,
   type SealedBody,
   originKeyOf,
-} from './missing-authentication-anon-carriers.ts'
-import { missingAuthLifecycle } from './missing-authentication-lifecycle.ts'
-import { clockSpanOf, strictlyBeforeByHostOrder } from './host-order.ts'
-import {
-  prgPersistenceWitness,
-  prgRedirectPair,
-  type PrgPersistence,
-  type PrgTarget,
-} from './missing-authentication-prg.ts'
-import { bindEvidence, entryOperationRequirement } from './evidence-binding.ts'
-import { decodeResponse, structureContained, type DecodedResponse } from './response-skeleton.ts'
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
-import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
-import { foldTranscriptEntryOutcome, outcomeIsOk, type TypedOutcomeKind } from './typed-outcome.ts'
-import {
   MISSING_AUTHENTICATION_LABEL,
   MUTATING_METHODS,
   ANON_MUTATION_METHODS,
@@ -95,13 +81,33 @@ import {
   VOLATILE_HEADERS,
   type MissingAuthenticationAssessment,
   type ProbeDeniedBy,
-} from './missing-authentication-helpers.ts'
-import { anonReadEntitlement } from '../causal/anon-read-entitlement.ts'
-export { isMissingAuthenticationLabel } from './missing-authentication-helpers.ts'
+} from '../support/missing-authentication-anon-carriers.ts'
+import { missingAuthLifecycle } from '../support/missing-authentication-lifecycle.ts'
+import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
+import {
+  decodeResponse,
+  structureContained,
+  type DecodedResponse,
+} from '../support/response-skeleton.ts'
+import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
+import {
+  foldTranscriptEntryOutcome,
+  outcomeIsOk,
+  type TypedOutcomeKind,
+} from '../support/typed-outcome.ts'
+import {
+  anonCanaryReadback,
+  anonReadEntitlement,
+  prgPersistenceWitness,
+  prgRedirectPair,
+  type AnonReadbackEntry,
+} from './anon-read-entitlement.ts'
+export { isMissingAuthenticationLabel } from '../support/missing-authentication-anon-carriers.ts'
 export type {
   MissingAuthenticationRejectCode,
   MissingAuthenticationAssessment,
-} from './missing-authentication-helpers.ts'
+} from '../support/missing-authentication-anon-carriers.ts'
 
 const ANON_HANDLE_RE = /^(?:anon(?:ymous)?|guest|unauth(?:enticated)?|public)$/i
 const MAX_JSON_DEPTH = 3
@@ -114,9 +120,19 @@ const ERROR_ENVELOPE_KEY_RE = /^(?:error|errors)$/i
 /** Credential-free redirects that may bounce an anonymous caller to a login sink (RFC 9110 302/303/307/308). */
 const AUTH_BOUNCE_STATUSES: ReadonlySet<number> = new Set([302, 303, 307, 308])
 
+/**
+ * The receipt transcript entry fields this differential reads (structurally a `ReceiptTranscriptEntry`: kernel.k2 never
+ * imports the receipt modules upward): the anonymous-carrier and readback-witness entry shapes.
+ */
+interface AnonCreateEntry extends AnonCarrierEntry, AnonReadbackEntry {
+  readonly sessionId?: string | null
+}
+/** The shared credentialless predicate's host-signed entry shape (the same cast as before WRU-K5). */
+type CredentiallessEntry = Parameters<typeof isCredentiallessEntry>[0]
+
 export interface MissingAuthenticationInput {
   /** Every host-recorded exchange of the attempt (the sibling-guard premise may sit outside the cited pair). */
-  readonly entries: readonly ReceiptTranscriptEntry[]
+  readonly entries: readonly AnonCreateEntry[]
   readonly controlId?: string
   readonly probeId?: string
   readonly target?: { readonly method?: string; readonly pathAndQuery?: string }
@@ -145,7 +161,7 @@ const {
   requestBodyText,
 } = missingAuthLifecycle({
   anonymousHandle: isAnonymousHandle,
-  credentialless: e => isCredentiallessEntry(e as HostTranscriptEntry),
+  credentialless: e => isCredentiallessEntry(e as CredentiallessEntry),
   transportHeaderName: name => TRANSPORT_HEADERS.has(name),
   responseJson: parsedJson,
   bodyFields: stepBodyFields,
@@ -155,10 +171,9 @@ const {
   publicRoute: route => PUBLIC_ROUTE_RE.test(route),
 })
 
-const originOfEntry = (e: ReceiptTranscriptEntry): string | null =>
-  e.origin ?? e.step.origin ?? null
+const originOfEntry = (e: AnonCreateEntry): string | null => e.origin ?? e.step.origin ?? null
 
-function sameOrigin(a: ReceiptTranscriptEntry, b: ReceiptTranscriptEntry): boolean {
+function sameOrigin(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
   const ao = originKey(a.origin ?? a.step.origin),
     bo = originKey(b.origin ?? b.step.origin)
   return !ao || !bo || ao === bo
@@ -208,7 +223,7 @@ function headerNames(headers: Record<string, string> | null | undefined): Set<st
   return new Set(Object.keys(headers ?? {}).map(k => k.trim().toLowerCase()))
 }
 
-function isAuthenticated(entry: ReceiptTranscriptEntry, anon: AnonymousCarriers): boolean {
+function isAuthenticated(entry: AnonCreateEntry, anon: AnonymousCarriers): boolean {
   if (isCredentialFree(entry, anon)) return false
   const wire = entry.wireCredentialProvenance
   return (
@@ -235,18 +250,18 @@ function isSoftDenied(step: ImpactStep): boolean {
     k => ERROR_ENVELOPE_KEY_RE.test(k) && carriesError((json as Record<string, unknown>)[k]),
   )
 }
-const foldsOk = (e: ReceiptTranscriptEntry): boolean => outcomeIsOk(foldTranscriptEntryOutcome(e))
+const foldsOk = (e: AnonCreateEntry): boolean => outcomeIsOk(foldTranscriptEntryOutcome(e))
 /** Decoded response structure (`null` = empty body or past a registered walk ceiling: never contains anything). */
 const skeletonOf = (step: ImpactStep): DecodedResponse | null =>
   decodeResponse(step.body ?? '', parsedJson(step))
 /** A 2xx served to an authenticated reader: wire success, fold success and not soft-denied. */
-const isServed2xx = (e: ReceiptTranscriptEntry): boolean =>
+const isServed2xx = (e: AnonCreateEntry): boolean =>
   isHttp2xx(e.step.status) && foldsOk(e) && !isSoftDenied(e.step)
-const wireAuthed = (a: ReceiptTranscriptEntry): boolean =>
+const wireAuthed = (a: AnonCreateEntry): boolean =>
   !!a.wireCredentialProvenance?.authenticated && !a.wireCredentialProvenance.authMutated
 const authed2xx =
   (anon: AnonymousCarriers) =>
-  (e: ReceiptTranscriptEntry): boolean =>
+  (e: AnonCreateEntry): boolean =>
     isAuthenticated(e, anon) && isServed2xx(e)
 
 /** Rule-8 class of a typed-outcome kind (exhaustive: a 3xx may be a successful PRG, a 5xx a late commit). */
@@ -309,7 +324,7 @@ const ANON_KERNEL_PRIMITIVES: Pick<
   AnonCarrierRules,
   'credentialless' | 'wire2xx' | 'sameTarget' | 'issuesForProbe' | 'witnessOutcome' | 'sealedBodies'
 > = {
-  credentialless: e => isCredentiallessEntry(e as HostTranscriptEntry),
+  credentialless: e => isCredentiallessEntry(e as CredentiallessEntry),
   wire2xx: isHttp2xx,
   sameTarget: (a, b) =>
     originKeyOf(a) === originKeyOf(b) &&
@@ -340,7 +355,7 @@ const ANON_KERNEL_PRIMITIVES: Pick<
 }
 
 /** Credential-free 302/303/307/308 whose `Location` the shared protocol codec folds to a login/SSO sink. */
-const isAuthSinkBounce = (e: ReceiptTranscriptEntry): boolean => {
+const isAuthSinkBounce = (e: AnonCreateEntry): boolean => {
   if (!AUTH_BOUNCE_STATUSES.has(e.step.status ?? 0)) return false
   const o = foldTranscriptEntryOutcome(e)
   return o.kind === 'redirect' && o.redirect === 'auth_sink'
@@ -360,10 +375,7 @@ const headerMap = (s: ImpactStep): Map<string, string> =>
  * and the witness is wire-authenticated (host provenance, unmutated) with every other header a host-attested carrier:
  * a persona-vault header, a non-caller-supplied wire auth header, or a cookie whose pair names are all vault/jar names.
  */
-function sameRequestModuloCredentials(
-  a: ReceiptTranscriptEntry,
-  e: ReceiptTranscriptEntry,
-): boolean {
+function sameRequestModuloCredentials(a: AnonCreateEntry, e: AnonCreateEntry): boolean {
   const target = (x: ImpactStep): string => (x.pathAndQuery ?? '').replace(/\/+(?=$|[?#])/, '')
   const ao = originKey(a.origin ?? a.step.origin)
   if (!ao || ao !== originKey(e.origin ?? e.step.origin) || !target(a.step)) return false
@@ -406,8 +418,8 @@ function sameRequestModuloCredentials(
  * dispatched to another handler, proves nothing).
  */
 function isGuardDenial(
-  e: ReceiptTranscriptEntry,
-  entries: readonly ReceiptTranscriptEntry[],
+  e: AnonCreateEntry,
+  entries: readonly AnonCreateEntry[],
   anon: AnonymousCarriers,
 ): boolean {
   if (!isHttpAuthDenied(e.step.status) && !isAuthSinkBounce(e)) return false
@@ -424,10 +436,10 @@ function isGuardDenial(
  * route wording, so only a same-verb sibling denial proves the namespace guards this kind of operation.
  */
 function findSiblingAuthGuard(
-  entries: readonly ReceiptTranscriptEntry[],
-  probe: ReceiptTranscriptEntry,
+  entries: readonly AnonCreateEntry[],
+  probe: AnonCreateEntry,
   anon: AnonymousCarriers,
-): ReceiptTranscriptEntry | null {
+): AnonCreateEntry | null {
   const route = routeOf(probe.step),
     parent = parentOf(route),
     method = probe.step.method.toUpperCase()
@@ -449,7 +461,7 @@ function findSiblingAuthGuard(
 function pickArm(
   input: MissingAuthenticationInput,
   arm: 'control' | 'probe',
-): ReceiptTranscriptEntry | undefined {
+): AnonCreateEntry | undefined {
   const id = arm === 'control' ? input.controlId : input.probeId
   return id !== undefined
     ? input.entries.find(e => e.exchangeId === id)
@@ -480,7 +492,7 @@ export function assessMissingAuthenticationDifferential(
     method,
     route,
   }
-  // A same-target PRG pair (`missing-authentication-prg.ts`) stands in for 2xx arms; rule 4 then needs a canary readback.
+  // A same-target PRG pair (`anon-read-entitlement.ts`) stands in for 2xx arms; rule 4 then needs a canary readback.
   const prg = prgRedirectPair(control, probe)
   const probeDenied = (by: ProbeDeniedBy): MissingAuthenticationAssessment =>
     reject(
@@ -670,9 +682,9 @@ export function assessMissingAuthenticationDifferential(
 
 /** Rule 4: key path of a fresh anonymous minted id distinct from the control's under the same key, else undefined. */
 function mintedResourceKey(
-  entries: readonly ReceiptTranscriptEntry[],
-  control: ReceiptTranscriptEntry,
-  probe: ReceiptTranscriptEntry,
+  entries: readonly AnonCreateEntry[],
+  control: AnonCreateEntry,
+  probe: AnonCreateEntry,
 ): string | undefined {
   const probeIds = mintedIds(probe.step),
     controlIds = mintedIds(control.step)
@@ -692,133 +704,4 @@ function mintedResourceKey(
       !prior.some(text => containsToken(text, value))
     )
   })?.[0]
-}
-
-const READBACK_EPOCH: TimelineEpoch = Object.freeze({ id: 'missing-auth-canary-readback' })
-
-/**
- * Rule 4, C70-SIGNOFF c (a non-PRG 2xx probe without a distinct minted id): an authenticated readback of the probe's
- * fresh host canary, judged by the one shared canary witness (`prgPersistenceWitness`: a high-entropy `kovo.mint`
- * canary no other exchange ever sent in any decoded spelling, returned by no exchange before the probe, absent from a
- * pre-probe authenticated 2xx GET and returned by a later one of the SAME exact target). Candidate targets are plain
- * GETs of the probe's own exact route path on the probe's origin (never a descendant or another namespace: either may
- * be an activity / audit page echoing a refused attempt, the 2xx twin of the PRG exact-Location rule). Every
- * cited read is admitted by one sealed EvidenceView with a complete observed response envelope (a truncated or unsealed
- * baseline proves no absence) and is strictly host-ordered against the probe (`host-order.ts`, view order as the
- * legacy fallback): a read in flight while the probe was (concurrent) is never a baseline or a readback.
- */
-function anonCanaryReadback(
-  entries: readonly ReceiptTranscriptEntry[],
-  probe: ReceiptTranscriptEntry,
-  authedRead: (e: ReceiptTranscriptEntry) => boolean,
-): Extract<PrgPersistence, { kind: 'persisted' }> | null {
-  const at = entries.indexOf(probe)
-  const originRaw = (e: ReceiptTranscriptEntry): string => (e.origin ?? e.step.origin ?? '').trim()
-  let view: EvidenceView, probeOrigin: string
-  try {
-    probeOrigin = new URL(originRaw(probe)).origin
-    view = sealLiveEvidenceView({
-      kind: 'outcome_oracle_exchanges',
-      epoch: READBACK_EPOCH,
-      custody: 'legacy_host_window',
-      exchanges: entries.map((e, i) => ({
-        exchangeId: `${i}`,
-        seq: i,
-        origin: e.origin ?? e.step.origin ?? null,
-        method: e.step.method,
-        pathAndQuery: e.step.pathAndQuery ?? '',
-        status: e.step.status,
-        responseHeaders: e.step.responseHeaders ?? null,
-        responseBody: e.step.body ?? null,
-        responseJson: e.step.json,
-      })),
-    })
-  } catch (err) {
-    if (err instanceof TypeError) return null // no probe origin, or a refused seal: no readback is observed
-    throw err
-  }
-  if (at < 0) return null
-  const refOf = (i: number) => view.ref(`${i}`)
-  const arms = entries.map((e, i) => ({ i, span: clockSpanOf(e) }))
-  const viewBefore = (a: { readonly i: number }, b: { readonly i: number }): boolean => {
-    const [ra, rb] = [refOf(a.i), refOf(b.i)]
-    return !('kind' in ra) && !('kind' in rb) && view.order(ra, rb) === 'before'
-  }
-  const sealedRead = (e: ReceiptTranscriptEntry): boolean => {
-    const i = entries.indexOf(e),
-      ref = refOf(i)
-    return (
-      i >= 0 &&
-      !('kind' in ref) &&
-      !('kind' in view.rawBodyText(ref, 'response')) &&
-      (strictlyBeforeByHostOrder(arms[i]!, arms[at]!, viewBefore) ||
-        strictlyBeforeByHostOrder(arms[at]!, arms[i]!, viewBefore)) &&
-      authedRead(e)
-    )
-  }
-  const route = routeOf(probe.step),
-    targets = new Map<string, PrgTarget>()
-  for (const e of entries) {
-    const raw = e.step.pathAndQuery
-    if (e === probe || e.step.method.toUpperCase() !== 'GET' || !raw?.startsWith('/')) continue
-    if (route === '/' || !isPlainPath(pathOf(raw))) continue // a root route scopes nothing: fail closed
-    let url: URL
-    try {
-      url = new URL(raw, new URL(originRaw(e)))
-    } catch {
-      continue // unparseable read target: never a readback
-    }
-    // The probe's own exact route path on the probe's bound origin only (R3-05: a descendant may be the route's
-    // activity / audit log echoing a refused attempt).
-    const ownRoute =
-      pathOf(raw) === route &&
-      bindEvidence([{ dimension: 'origin', claim: probeOrigin, citation: url.origin }]).bound
-    if (!ownRoute) continue
-    targets.set(`${url.pathname}${url.search}`, {
-      origin: url.origin,
-      pathname: url.pathname,
-      search: url.search,
-    })
-  }
-  for (const target of targets.values()) {
-    const w = prgPersistenceWitness(entries, probe, target, sealedRead)
-    if (w.kind === 'persisted') return w
-  }
-  return null
-}
-
-/**
- * Receipt-layer verifier for `missing_authentication` receipts, dispatched from `verifyReceipt`'s `auth_bypass` rule.
- * Returns null for any other label so `verifyAuthBypassReceipt` keeps its denied-control contract unchanged.
- */
-export function verifyMissingAuthenticationReceipt(
-  receipt: {
-    readonly vulnClass: string
-    readonly claimedDelta: string
-    readonly exchangeIds: readonly string[]
-    readonly target: { readonly method?: string; readonly pathAndQuery?: string }
-  },
-  entries: readonly ReceiptTranscriptEntry[],
-): ReceiptVerification | null {
-  if (!isMissingAuthenticationLabel(receipt.vulnClass)) return null
-  const cited = receipt.exchangeIds.flatMap(id => entries.filter(e => e.exchangeId === id))
-  const citedArm = (arm: ImpactStep['arm']): string =>
-    cited.find(e => e.step.arm === arm)?.exchangeId ?? ''
-  const res = assessMissingAuthenticationDifferential({
-    entries,
-    controlId: citedArm('control'),
-    probeId: citedArm('probe'),
-    target: receipt.target,
-  })
-  return {
-    confirmed: res.confirmed,
-    vulnClass: receipt.vulnClass,
-    rule: 'auth_bypass',
-    ...(res.confirmed ? {} : { failureCode: 'oracle_disagreement' as const }),
-    reason: res.reason,
-    observed: receipt.claimedDelta,
-    expected:
-      'an anonymous caller is denied (401/403) on the protected state-creating operation an authenticated actor may execute',
-    evidence: res.evidence,
-  }
 }
