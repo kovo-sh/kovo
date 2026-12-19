@@ -1,0 +1,159 @@
+{
+  "id": "r305-ob-r5-bracket-prober-scope-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-ob-r5-list-bracket-prober-scope-shared-list",
+  "description": "OB R5 rejecting clean twin for the live list-bracket (Primitive 2: bracket_span -> list_bracket_created) and swapped-scope (Primitive 3: prober_scope) producers. The tenant-a owner creates an item through an HTML form whose response names no id; two owner reads of the SAME list page bracket the create (L0 without the canary, L1 with the new item link and the canary). The tenant-b member then reads the item under its OWN tenant scope (/orgs/tenant-b/items/<id>: the prober_scope slot shape) and the page shows the canary while the anonymous replay is refused. Before the probe the same tenant-b member was also served the tenant-a list page itself (2xx, canary and item link included), so the item was already shared to the prober's tenant and the swapped-scope read is entitled. Base and head reject it identically (proof_receipt oracle_disagreement), and so does the same transcript without the shared list arm: an id-less create binds nothing outside the PRG leg, and the bracket / prober_scope producers only name checks the object-binding graph fails closed on (consumed in refutation polarity), never a binding. A producer that bought a binding from the bracket or the prober's own scope slot would confirm this claim; it must stay unconfirmed through the proof-receipt and replay entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A swapped-scope read of an item already shared to the prober tenant never binds the victim object",
+    "impact": "A list page the prober tenant was served pre-probe is no proven cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A swapped-scope read of an item already shared to the prober tenant never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant read of the owner's form-created item under the prober's own tenant scope returned the owner's canary while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/orgs/tenant-b/items/itm3x9q"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/orgs/tenant-a/items/itm1a7p\">quarterly plan</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f"
+      }
+    },
+    {
+      "id": "list_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/orgs/tenant-a/items/itm1a7p\">quarterly plan</a></li><li><a href=\"/orgs/tenant-a/items/itm3x9q\">kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f</a></li></ul></body></html>"
+    },
+    {
+      "id": "shared_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/orgs/tenant-a/items/itm1a7p\">quarterly plan</a></li><li><a href=\"/orgs/tenant-a/items/itm3x9q\">kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f</a></li></ul></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-b/items/itm3x9q",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>item itm3x9q</h1><p>kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f</p></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-b/items/itm3x9q",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"tenant-b was served the tenant-a list pre-probe: the swapped-scope read is entitled\" }"
+  }
+}
