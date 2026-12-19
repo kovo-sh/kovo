@@ -150,14 +150,20 @@ function flagValues(argv: readonly string[], names: readonly string[]): string[]
   return vals
 }
 
-function manifestJobs(file: string, cwd: string): { path: string; jobs: Record<string, unknown>[] } {
+function manifestJobs(
+  file: string,
+  cwd: string,
+): { path: string; jobs: Record<string, unknown>[] } {
   const { path, list } = readDispatchManifest(file, {
     cwd,
     readFile: f => readFileSync(f, 'utf8'),
     UsageError: Error,
   })
   if (!Array.isArray(list)) throw new Error('job list is not an array')
-  return { path, jobs: list.filter((j): j is Record<string, unknown> => !!j && typeof j === 'object') }
+  return {
+    path,
+    jobs: list.filter((j): j is Record<string, unknown> => !!j && typeof j === 'object'),
+  }
 }
 
 function manifestStreams(file: string, cwd: string): string[] {

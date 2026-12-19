@@ -65,7 +65,12 @@ function fixture(t: TestContext) {
   git('checkout', '-q', 'main')
   const lease = { kind: 'owner', globs: ['src/**'], allowLedgers: false }
   q.enqueueBranch({ branch: BRANCH, sha, stream: STREAM, lease }, { file, env })
-  q.markFailed(BRANCH, sha, { file, status: 'STATIC_COLLISION', reason: 'collision', mainSha: base })
+  q.markFailed(BRANCH, sha, {
+    file,
+    status: 'STATIC_COLLISION',
+    reason: 'collision',
+    mainSha: base,
+  })
 
   const launches: DispatchLaunch[] = []
   const says: string[] = []
@@ -129,7 +134,10 @@ test("the original brief's Deliverable Check is copied verbatim from a live disp
   const f = fixture(t)
   const dag = join(f.root, 'wave')
   mkdirSync(dag)
-  writeFileSync(join(dag, 'orig.md'), `# Cut over\n\nDo it.\n\n${ORIGINAL_CHECK}\n\n## Exit\n- done\n`)
+  writeFileSync(
+    join(dag, 'orig.md'),
+    `# Cut over\n\nDo it.\n\n${ORIGINAL_CHECK}\n\n## Exit\n- done\n`,
+  )
   writeFileSync(
     join(dag, 'wave.dag.json'),
     JSON.stringify({ jobs: [{ stream: STREAM, promptFile: 'orig.md' }] }),

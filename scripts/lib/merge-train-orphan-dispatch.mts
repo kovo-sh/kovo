@@ -98,4 +98,3 @@ export function spawnDetachedDispatch({
     closeSync(fd)
   }
 }
-

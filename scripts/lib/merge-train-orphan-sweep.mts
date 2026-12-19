@@ -82,7 +82,11 @@ import {
   spawnDetachedDispatch,
 } from './merge-train-orphan-dispatch.mts'
 import { orphanDeliverableCheck } from './merge-train-orphan-deliverable.mts'
-import { liveRebuildOf, type RebuildSkip, settleRebuildSkip } from './merge-train-orphan-rebuild.mts'
+import {
+  liveRebuildOf,
+  type RebuildSkip,
+  settleRebuildSkip,
+} from './merge-train-orphan-rebuild.mts'
 import {
   branchHead,
   handOffMovedHead,
@@ -469,7 +473,9 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     const rebuild = liveRebuildOf(entry, { live, entries: queue.entries })
     if (rebuild) {
       if (settleRebuildSkip(file, entry, rebuild, withQueue))
-        say(`merge-train: ORPHAN_REPAIR_SKIPPED reason=rebuild_live stream=${entry.stream} rebuild=${rebuild}`)
+        say(
+          `merge-train: ORPHAN_REPAIR_SKIPPED reason=rebuild_live stream=${entry.stream} rebuild=${rebuild}`,
+        )
       continue
     }
     // A declaring dispatcher may still repair it itself: only an idle ticket is taken from it.
@@ -504,7 +510,12 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
           spendUnpreparable(entry, ticket.reason) // fails the same on every sweep: one spent round, surfaced once
           continue
         }
-        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), { env, repo, say, processes })
+        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), {
+          env,
+          repo,
+          say,
+          processes,
+        })
         if (prepared.kind === 'escalate') {
           escalateOrphan(entry, prepared) // under the claim: concurrent sweepers escalate once
           continue
