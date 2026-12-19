@@ -133,6 +133,10 @@ import {
 } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
+import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-bracket.ts'
+import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
@@ -372,6 +376,46 @@ test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, o
   })
   assert.equal(fill.length, 1, fill.join('\n'))
   assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
+})
+
+test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A1 nc-diff-preprobe)', async () => {
+  const dts = renderKovoSdkDts()
+  // SDK: `control?` is optional, `probe` required; a control-less call's result types `control: null`.
+  const diffOptions = dts.slice(dts.indexOf('interface KovoDiffOptions<S>'), dts.indexOf('type KovoDiffArm<S>'))
+  assert.ok(diffOptions.includes('control?: KovoDiffArm<S>'), diffOptions)
+  assert.ok(diffOptions.includes('  probe: KovoDiffArm<S>'), diffOptions)
+  assert.ok(
+    dts.includes('interface KovoDiffHostControlResult<S> {\n  readonly setup: Awaited<S>; readonly control: null;'),
+    'host-control-only result',
+  )
+  // Runtime: the same call shape runs; the control slot is never bound and is recorded `null`.
+  const calls: DiffCallRecord[] = []
+  const bound: Record<string, string>[] = []
+  const diff = kovoDiffApi({
+    gate: op => op(),
+    callScript: async (fn, args) => fn(...args),
+    onCounter: undefined,
+    bind: slots => void bound.push({ ...slots }),
+    view: recorded => recorded.exchangeId,
+    isOwnerCanary: () => false,
+    record: call => void calls.push(call),
+  })
+  const probeEx = { exchangeId: 'p1', method: 'DELETE', usedHandles: [] }
+  const out = await diff({
+    probe: async () => recordScopedExchange(probeEx as unknown as RecordedProveExchange),
+  })
+  assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
+  assert.deepEqual(bound, [{ probe: 'p1' }])
+  assert.equal(calls[0]?.control, null)
+  assert.throws(() => diff({ control: () => 1 }), /kovo\.diff: probe is required/)
+  // Auto-settle reads a control-less call as no cross-principal match: never a promote (fail closed).
+  const settle = autoSettleOfExploreRound(
+    { personaMap: new Map() },
+    { exchanges: [{ ...probeEx, status: 200, actorPersona: 'bob' } as unknown as RecordedProveExchange], mints: new Map() },
+    { ok: true, cleanupWarnings: 0 },
+    calls,
+  )
+  assert.equal(settle.kind, 'none')
 })
 
 test('live session heads have deterministic SHA-256 prefixes across run facts', () => {
@@ -2070,7 +2114,12 @@ test('Check 30: kovo.matrix is ONE spec schema across kovo.d.ts, the bash inline
 test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
   const dts = renderKovoSdkDts()
   assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'diff'), 'kovo.diff is a sandbox member')
-  assert.ok(dts.includes('readonly diff: <S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>'))
+  assert.ok(
+    dts.includes(
+      'readonly diff: { <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): ' +
+        'Promise<KovoDiffResult<S>>; <S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
+    ),
+  )
   // user.fetch has no `role` (kovo.diff / kovo.bind attribute slots); kovo.http keeps its send-time `role` tag.
   assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>)"))
   assert.ok(dts.includes('role?: KovoExchangeRole | (string & {})'))
