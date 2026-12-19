@@ -146,6 +146,7 @@ const PINS = [
   ['r305-rehome-paginated-list-slide-fp', 'collection_removal'],
   ['r305-rehome-public-collection-detach-fp', 'collection_removal'],
   ['r305-rehome-owner-open-unread-drop-cdad57d45491-fp', 'collection_removal'],
+  ['r305-rehome-member-line-post-unbound-fp', 'collection_removal'],
 ] as const
 
 for (const [id, move] of PINS) {
