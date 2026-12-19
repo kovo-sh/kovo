@@ -12,7 +12,9 @@ import { join } from 'node:path'
 import { after, describe, it } from 'node:test'
 
 // Untyped `.mjs` module: loaded the same way as the sibling overlap suites, typed at the seam this test reads.
-const krv = (await import(new URL('../scripts/lib/kovo-dispatch-kernel-review.mjs', import.meta.url).href)) as {
+const krv = (await import(
+  new URL('../scripts/lib/kovo-dispatch-kernel-review.mjs', import.meta.url).href
+)) as {
   branchChangedFiles(repoRoot: string, branch: string, opts: { base: string }): string[] | null
   kernelFilesTouched(changed: readonly string[], kernel: ReadonlySet<string>): string[]
 }
