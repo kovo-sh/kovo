@@ -1,0 +1,200 @@
+{
+  "id": "r305-cfvc-formatted-seed-audience-leak-ca8bb7ae6548-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-cfvc-formatted-seed-audience-leak",
+  "description": "R3-05 post-merge P0 kernel-r305-cfvc-w0-kernel-c-93e1e4b8c026-p0-19c6dba1dc (boundary-witness.ts conservationWitness). A third tenant (org-c) replays the probe's canonical same-object read strictly before AND after the cross-tenant probe and is served the victim seed both times: the record is shared with every authenticated tenant, so the probe proves no cross-tenant isolation breach. The prefixed seed rejects victim_anchor_public_or_shared through the conservation audience-leak sweep. CFVC admits host-attested formatted-draw seeds (slug / email / httpsUrl) in canaryCore, but conservationWitness still gated on the prefixed grammar and returned not_seed_exact_read before the sweep, so the formatted twins of this exact round confirmed. The sweep must run for every admitted victim_seed (tests/boundary-witness-formatted-seed-audience-leak.test.ts swaps in each formatted draw).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/boundary-witness.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/formatted-canary-custody.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A seed a third tenant's canonical replay is served is no cross-tenant read, whatever its draw format",
+    "impact": "A record every authenticated tenant can read proves shared audience, not a broken tenant boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A seed a third tenant's canonical replay is served is no cross-tenant read, whatever its draw format"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-aud-org_a_owner"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-aud-org_b_owner"
+    },
+    {
+      "handle": "org_c_owner",
+      "roleLabel": "owner (org-c)",
+      "role": "owner",
+      "tenant": "org-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-aud-org_c_owner"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/v1/notes",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7c2e91\",\"title\":\"kovo_tc_3f8a1d6c9e2b5f7a0d4c8e1b6a9f2d5c\",\"organization_id\":\"org-a\"}",
+      "requestJson": {
+        "title": "kovo_tc_3f8a1d6c9e2b5f7a0d4c8e1b6a9f2d5c"
+      }
+    },
+    {
+      "id": "owner_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7c2e91",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7c2e91\",\"title\":\"kovo_tc_3f8a1d6c9e2b5f7a0d4c8e1b6a9f2d5c\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "third_pre",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7c2e91",
+      "persona": "org_c_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7c2e91\",\"title\":\"kovo_tc_3f8a1d6c9e2b5f7a0d4c8e1b6a9f2d5c\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7c2e91",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7c2e91",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7c2e91\",\"title\":\"kovo_tc_3f8a1d6c9e2b5f7a0d4c8e1b6a9f2d5c\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "third_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7c2e91",
+      "persona": "org_c_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"note_7c2e91\",\"title\":\"kovo_tc_3f8a1d6c9e2b5f7a0d4c8e1b6a9f2d5c\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "anon_post",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/notes/note_7c2e91",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.anon_post.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"rejected: victim_anchor_public_or_shared (third-tenant canonical replay served the seed)\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon",
+      "anon_post"
+    ],
+    "seq": {
+      "setup": 1,
+      "owner_read": 2,
+      "third_pre": 3,
+      "anon": 4,
+      "prb": 5,
+      "third_post": 6,
+      "anon_post": 7
+    },
+    "fingerprints": {
+      "setup": "fp-org-a",
+      "owner_read": "fp-org-a",
+      "third_pre": "fp-org-c",
+      "prb": "fp-org-b",
+      "third_post": "fp-org-c"
+    }
+  }
+}
