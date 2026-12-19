@@ -30,7 +30,7 @@
     "src/server/protocol/codecs/socketio.ts": 3,
     "src/server/protocol/codecs/trpc.ts": 4,
     "src/server/protocol/operation-args.ts": 4,
-    "src/server/verify/coding-prove/prove-authz-settlement-dispatch.ts": 2,
+    "src/server/verify/coding-prove/oracles/intra-tenant-rbac/self-role-grant.variant.ts": 2,
     "src/server/verify/coding-prove/prove-byte-parity.ts": 1,
     "src/server/verify/coding-prove/prove-exchange-views.ts": 1,
     "src/server/verify/coding-prove/prove-host-dispatch.ts": 2,

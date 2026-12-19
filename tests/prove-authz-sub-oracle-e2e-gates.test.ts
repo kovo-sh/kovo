@@ -1,6 +1,6 @@
 /**
  * C59 Wave 3 (stream gate `c59-e2e-paired-and-fuzz-gates`) Rung-1 (<10s, $0) hermetic loopback gates: a REAL `CodingProveHost` (`kovo-run --prove self_role_grant` /
- * `resource_scoped_rbac`, routed through `intra_tenant_rbac` -> `prove-authz-settlement-dispatch.ts`) against a
+ * `resource_scoped_rbac`, routed through `intra_tenant_rbac` -> `oracles/intra-tenant-rbac.settle.ts`) against a
  * 127.0.0.1 target, recorded into a bound run fact log under the run's origin quiesce barrier, judged by the untouched
  * C59 kernels.
  *
