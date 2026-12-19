@@ -56,6 +56,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { bindLiveSeamBrowser } from '../src/server/engine/live-seam-browser.ts'
 import { makeLabGrant } from './v4-tier-helpers.ts'
+import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../src/server/core/budgets/run-safety-budgets-witness.ts'
 
 const RUN_ID = 'run-live-witness'
 const ORIGIN = 'http://127.0.0.1:9'
@@ -253,6 +254,7 @@ async function liveRound(
     helpers: attestor.helpers,
     scrub: t => t,
     signal: new AbortController().signal,
+    sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
   await lease.attach(fakePage)
   const custody = custodyDouble()
@@ -350,6 +352,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
       helpers: attestorHelper(1).helpers,
       scrub: t => t,
       signal: new AbortController().signal,
+      sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
     })
     const custody = custodyDouble()
     lease.register(custody)
