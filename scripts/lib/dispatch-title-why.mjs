@@ -15,7 +15,7 @@ export const WORKER_TITLE_ENV = 'KOVO_JOB_TITLE'
 export const WORKER_WHY_ENV = 'KOVO_JOB_WHY'
 export const LABEL_KEYS = Object.freeze(['title', 'why'])
 const LABEL_ENV = Object.freeze({ title: WORKER_TITLE_ENV, why: WORKER_WHY_ENV })
-const MANIFEST_OBJECT_KEYS = new Set(['title', 'jobs'])
+const MANIFEST_OBJECT_KEYS = new Set(['title', 'jobs', 'allowDeepDagReason'])
 
 /** One display line: control chars / newlines -> single space, whitespace collapsed, trimmed. */
 export function sanitizeLabel(value) {
@@ -88,7 +88,8 @@ export function labelEnvShellLines(labels = {}, shellQuote) {
 }
 
 /**
- * Read a DAG manifest as a bare job array or as jobs with an optional display title.
+ * Read a DAG manifest as a bare job array or as jobs with an optional display title and DAG-wide
+ * `allowDeepDagReason` (the audited dag-parallelism-gate override).
  */
 export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
   const path = resolve(cwd, file)
@@ -103,10 +104,13 @@ export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
   const unknown = Object.keys(parsed).filter(k => !MANIFEST_OBJECT_KEYS.has(k))
   if (unknown.length) {
     throw new UsageError(
-      `--dag manifest object has unknown key(s): ${unknown.join(', ')} (allowed: title, jobs)`,
+      `--dag manifest object has unknown key(s): ${unknown.join(', ')} (allowed: title, jobs, allowDeepDagReason)`,
     )
   }
   if (parsed.title !== undefined && typeof parsed.title !== 'string')
     throw new UsageError('--dag manifest title must be a string')
-  return { path, list: parsed.jobs, waveTitle: sanitizeLabel(parsed.title) }
+  const deep = parsed.allowDeepDagReason
+  if (deep !== undefined && typeof deep !== 'string')
+    throw new UsageError('--dag manifest allowDeepDagReason must be a string')
+  return { path, list: parsed.jobs, waveTitle: sanitizeLabel(parsed.title), allowDeepDagReason: deep }
 }

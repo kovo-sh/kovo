@@ -65,6 +65,7 @@ import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output
 import { CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
 import { CLAUDE_EFFORT_LEVELS, effortChoiceError } from './lib/dispatch-velocity-preamble.mts'
 import { analyzeDagCriticalPath, dagDefaultEffort, formatCriticalPathSummary } from './lib/dag-parallelism-lint.mts'
+import { ALLOW_DEEP_DAG_FLAG, DAG_PARALLELISM_VIOLATION, dagParallelismGate } from './lib/dag-parallelism-lint.mts'
 import { formatDagParallelismHint, lintDagParallelism } from './lib/dag-parallelism-lint.mts'
 import { WORKER_SELF_CHECK_STREAM_ENV, WORKER_STREAM_ENV } from './lib/worker-registry.mjs'
 import { labelArgv, labelEnvShellLines, labelLogFields, labelsFromEnv, normalizeLabels } from './lib/dispatch-title-why.mjs'
@@ -392,6 +393,9 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --sync-kernel-review-reason <text>  Required with --sync-kernel-review (>= 8 chars, e.g. the human approval or
                          release-cut gate); per job: "syncKernelReviewReason". Missing: SYNC_KERNEL_REVIEW_REQUIRES_REASON
                          exits ${USAGE_EXIT_CODE} (AGENTS.md R3-05 defaults to the async post-merge review: --kernel-review alone).
+  --allow-deep-dag <reason>  --dag only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
+                         src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars,
+                         logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
   --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-5). Kernel reviews
@@ -661,6 +665,7 @@ export function parseDispatchArgs(
     else if (flag === '--effort') opts.effort = take()
     else if (flag === '--review-effort') opts.reviewEffort = take()
     else if (flag === SYNC_KERNEL_REVIEW_REASON_FLAG) opts.syncKernelReviewReason = take()
+    else if (flag === ALLOW_DEEP_DAG_FLAG) opts.allowDeepDagReason = take()
     else if (flag === '--review-model') opts.reviewModel = choice(flag, take(), REVIEW_MODEL_CHOICES)
     else if (flag === MERGE_PRIORITY_FLAG) opts.mergePriority = parseLane(take(), flag)
     else if (flag === CRITICAL_REASON_FLAG) opts.criticalReason = criticalReasonOf(take())
@@ -691,6 +696,9 @@ export function parseDispatchArgs(
     else throw new KovoDispatchUsageError(flag.startsWith('-') ? `unknown option ${flag}` : `unexpected argument ${JSON.stringify(flag)}`)
   }
   if (opts.help) return opts
+  if (opts.allowDeepDagReason !== undefined && manifest === undefined) {
+    throw new KovoDispatchUsageError(`${ALLOW_DEEP_DAG_FLAG} only applies to --dag dispatches`)
+  }
   const effortError = opts.effort === undefined ? null : effortChoiceError('--effort', opts.effort)
   const reviewEffortError = opts.reviewEffort === undefined ? null : effortChoiceError('--review-effort', opts.reviewEffort)
   if (effortError || reviewEffortError) throw new KovoDispatchUsageError(effortError ?? reviewEffortError)
@@ -701,10 +709,12 @@ export function parseDispatchArgs(
     }
     if (opts.drum !== undefined) throw new KovoDispatchUsageError('--dag cannot be combined with --drum (put "drum" on the DAG job)')
     if (opts.allowPlanDoc) throw new KovoDispatchUsageError('--dag cannot be combined with --allow-plan-doc (DAG "allowPlanDoc")')
-    const { path, list, waveTitle } = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
+    const { path, list, waveTitle, allowDeepDagReason } = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
     assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError, isGeminiAgentDocsAuthor)
+    opts.allowDeepDagReason ??= allowDeepDagReason // the CLI flag wins over the manifest's
+    opts.dagCriticalPath = gateDagParallelism(opts, notice)
     opts.jobs = opts.dag.filter((n) => n.job).map((n) => n.job)
   } else {
     if (!single.stream || !single.promptFile) throw new KovoDispatchUsageError('need --stream <name> --prompt-file <path>, or --dag <file>')
@@ -732,6 +742,20 @@ export function parseDispatchArgs(
   const opsConflict = opsFlagConflict({ ...opts, autoMerge: explicitAutoMerge })
   if (opsConflict) throw new KovoDispatchUsageError(opsConflict)
   return opts
+}
+
+/** ENCODE-ANTI-SEQUENCING a: a structurally serial DAG fails closed (exit 2) unless an audited override names why. */
+function gateDagParallelism(opts, notice) {
+  let analysis
+  try {
+    analysis = analyzeDagCriticalPath(opts.dag, opts.afterBranches ?? [])
+  } catch (err) {
+    throw new KovoDispatchUsageError(err instanceof Error ? err.message : String(err)) // a wait-edge cycle deadlocks
+  }
+  const verdict = dagParallelismGate(analysis, opts.allowDeepDagReason)
+  if (verdict.kind === 'reject') throw Object.assign(new KovoDispatchUsageError(verdict.message), { code: DAG_PARALLELISM_VIOLATION })
+  if (verdict.kind === 'override') notice?.(verdict.line)
+  return analysis
 }
 
 function validateTargetOpts(opts) {
@@ -2122,7 +2146,7 @@ export async function runKovoDispatch(argv, deps = {}) {
       stdout.write(USAGE)
       return 0
     }
-    const dagPath = opts.dag ? analyzeDagCriticalPath(opts.dag, opts.afterBranches ?? []) : null // advisory only
+    const dagPath = opts.dagCriticalPath ?? null // gated fail-closed in parseDispatchArgs (DAG_PARALLELISM_VIOLATION)
     const dagHints = dagPath ? [...lintDagParallelism(opts.dag, { targetBranch: opts.targetBranch }), ...dagPath.warnings] : []
     for (const h of dagHints) say(formatDagParallelismHint(h))
     if (dagPath && opts.dryRun) say(formatCriticalPathSummary(dagPath))
