@@ -5,7 +5,10 @@
  * 3A `sso_credential_leak` (CWE-522 / CWE-601 class): the authorization response's artifact reached a cross-site page
  * and redeems, credential-free, into the victim's private data.
  *   - the cross-site receiver's isolated-world listener recorded a trusted (`e.isTrusted === true`) callback carrying
- *     the artifact, at an origin provably cross-site to the relying party (`schemeful-site.ts`);
+ *     the artifact, at an origin provably cross-site to the relying party (`schemeful-site.ts`), delivered by the
+ *     relying party itself: the host-attested sender origin (`MessageEvent.origin`, or the sealed 3xx hop /
+ *     navigation initiator landing on the receiver) is the relying-party origin, so a receiver-authored value (an
+ *     opaque-origin `"null"` frame the receiver hosts, a foreign hop the receiver controls) never confirms;
  *   - the anonymous redemption (host-ordered after the receipt) carries the artifact and nothing client-bound, judged
  *     closed-world (an unlisted client proof such as a PKCE `code_verifier`, a DPoP proof or a custom secret header
  *     fails closed): the artifact rides a parameter or the request's one `authorization` line when that line is exactly
@@ -84,6 +87,11 @@ export interface SsoCallbackReceipt {
   readonly world: 'isolated' | 'main'
   readonly isTrusted: boolean
   readonly receiverOrigin: string
+  /**
+   * Host-attested origin that delivered the callback: a `postMessage`'s `MessageEvent.origin` (`"null"` for an opaque
+   * sender), or the origin of the sealed 3xx hop / navigation initiator that landed on the receiver.
+   */
+  readonly senderOrigin: string
   readonly artifact: string
   readonly hostSpan: HostSpanRecord
 }
@@ -306,6 +314,16 @@ function baselineParamsBound(
   )
 }
 
+/**
+ * 3A callback provenance: the callback was delivered by the relying party itself (sender exactly the relying-party
+ * origin). An opaque (`"null"`), malformed, foreign or merely same-site sender fails closed, so a value the receiver
+ * authored (its own sandboxed frame, a foreign hop it controls) is never treated as an app-delivered artifact.
+ */
+export const ssoCallbackFromRelyingParty = (
+  receipt: Pick<SsoCallbackReceipt, 'senderOrigin'>,
+  rpOrigin: string,
+): boolean => compareSchemefulSite(receipt.senderOrigin, rpOrigin).kind === 'same-origin'
+
 function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
   const {
     callbackReceipt: receipt,
@@ -327,6 +345,12 @@ function credentialLeak(input: SsoCredentialLeakInput): ClassVerdict {
     return [
       'sso_callback_untrusted',
       'callback was not a trusted event seen by the isolated-world listener',
+    ]
+  }
+  if (!ssoCallbackFromRelyingParty(receipt, input.rpOrigin)) {
+    return [
+      'sso_callback_untrusted',
+      'callback sender is not the relying-party origin (a receiver-authored or opaque-origin callback)',
     ]
   }
   const site = compareSchemefulSite(receipt.receiverOrigin, input.rpOrigin)
