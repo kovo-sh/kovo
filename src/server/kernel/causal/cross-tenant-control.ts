@@ -659,15 +659,36 @@ export function classifyCrossTenantControl(
   }
 }
 
-/** Every arm a cross-tenant control cites (the evaluator quiets them against the probe). */
+/** Every arm a cross-tenant control cites (owned and named: its denials, then its capability witnesses). */
 export function crossTenantControlArms(control: CrossTenantControl): readonly CustodyArm[] {
+  return [...crossTenantDenialArms(control), ...crossTenantWitnessArms(control)]
+}
+
+/**
+ * The denial arms a cross-tenant control cites (the evaluator quiets them against the probe). A `canonical_op_denied`
+ * capability twin is no denial: the peer's served write on its own object is never write-quiet against the probe
+ * (`crossTenantWitnessArms` orders it instead, before the probe and the owner's re-read).
+ */
+export function crossTenantDenialArms(control: CrossTenantControl): readonly CustodyArm[] {
   switch (control.kind) {
     case 'peer_denied':
-      return [control.ctrl]
     case 'canonical_op_denied':
-      return [control.ctrl, control.peerOwn]
+      return [control.ctrl]
     case 'scope_partition':
       return partitionArms(control.partition)
+    default:
+      return assertNeverCrossTenant(control)
+  }
+}
+
+/** A control's served capability witnesses (cited and owned, ordered before the probe, never quieted). */
+export function crossTenantWitnessArms(control: CrossTenantControl): readonly CustodyArm[] {
+  switch (control.kind) {
+    case 'canonical_op_denied':
+      return [control.peerOwn]
+    case 'peer_denied':
+    case 'scope_partition':
+      return []
     default:
       return assertNeverCrossTenant(control)
   }

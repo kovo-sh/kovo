@@ -30,6 +30,7 @@ import { readCodecPath, sameCodecPath } from './entity-binding.ts'
 import { readFormBodyField } from './form-request-body.ts'
 import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
 import {
+  controlWitnessArms,
   originEntityCustody,
   probeIntent,
   ROUND_REQUEST,
@@ -40,6 +41,7 @@ import {
   boundaryMiss,
   fail,
   freshControls,
+  witnessOrderMiss,
   primitiveMiss,
   smallDomainArmOrder,
   type Fail,
@@ -164,6 +166,9 @@ export function smallDomainStage(
     acceptance,
   )
   if (!outsider.ok) return boundaryMiss(outsider.reject)
+  // CC-R3 K3: a discharged capability twin precedes the probe and the owner's re-read (cited, so never write-quiet).
+  const twin = witnessOrderMiss(p, probe, controlWitnessArms(e.outsider), order)
+  if (twin !== null) return twin
   return entity.slotted ? { entropyBits: 0, acceptance } : miss('entity_slot_unbound')
 }
 

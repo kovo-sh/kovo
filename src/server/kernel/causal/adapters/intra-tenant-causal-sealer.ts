@@ -26,6 +26,7 @@ import {
   type CalibratedSubmitterField,
 } from '../calibrated-submitter-custody.ts'
 import type { BoundaryDimension, NegControl, PersonaTenancy } from '../neg-control.ts'
+import { crossTenantControlArms, type ThirdTenantControl } from '../cross-tenant-control.ts'
 import type { EpochRestoreReading } from '../policy-toggle.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
 import type { RoleWithheldEntitlement, SameRequestWithheldControl } from '../role-entitlement.ts'
@@ -71,11 +72,8 @@ export interface CitedPolicyToggle {
 }
 interface CitedNegControlsByDimension {
   readonly authn: { readonly kind: 'anon_denied'; readonly ctrl: ArmId }
-  readonly cross_tenant: {
-    readonly kind: 'peer_denied'
-    readonly ctrl: ArmId
-    readonly tenancy: PersonaTenancy
-  }
+  /** CC-R3 K3: a same-request third-tenant denial, `peer_denied` or its capability-witnessed `canonical_op_denied`. */
+  readonly cross_tenant: ThirdTenantControl<ArmId>
   readonly intra_tenant_role:
     | { readonly kind: 'role_denied'; readonly ctrl: ArmId; readonly tenancy: PersonaTenancy }
     | { readonly kind: 'sibling_op_denied'; readonly ctrl: ArmId }
@@ -144,24 +142,33 @@ type SmallDomainArm = 'create' | 'ownerBefore' | 'ownerAfter' | 'anonControl' | 
 export type CitedSmallDomainTransition = Omit<
   SmallDomainTransitionEffect,
   SmallDomainArm | 'outsider' | 'stability' | 'write' | 'entityOrigin' | 'target' | 'probeField'
-> & { readonly [K in SmallDomainArm]: ArmId } & {
-  /** The cited outsider's host persona tenancy (the sealer binds it to `outsiderControl` as the effect's `outsider`). */
-  readonly outsiderTenancy: PersonaTenancy
-  readonly stability: { readonly kind: 're_read'; readonly arm: ArmId }
-  /** Track 3: a dependent-child existence cites its child, twin creates and twin read (`../linked-existence.ts`). */
-  readonly target: SmallDomainTarget<ArmId>
-  /**
-   * Gap 2A W2 (Move 6): a calibrated action-button probe cites the owner's calibration arms. The sealer never names
-   * them, so the calibration's create and submission stay in the write group every quiet window vetoes.
-   */
-  readonly probeField:
-    | Exclude<
-        SmallDomainTransitionEffect['probeField'],
-        { readonly kind: 'calibrated_submitter' | 'calibrated_command' }
-      >
-    | CalibratedSubmitterField<ArmId>
-    | CalibratedCommandField<ArmId>
-}
+> & { readonly [K in SmallDomainArm]: ArmId } & CitedOutsiderCapability & {
+    /** The cited outsider's host persona tenancy (the sealer binds it to `outsiderControl` as the effect's `outsider`). */
+    readonly outsiderTenancy: PersonaTenancy
+    readonly stability: { readonly kind: 're_read'; readonly arm: ArmId }
+    /** Track 3: a dependent-child existence cites its child, twin creates and twin read (`../linked-existence.ts`). */
+    readonly target: SmallDomainTarget<ArmId>
+    /**
+     * Gap 2A W2 (Move 6): a calibrated action-button probe cites the owner's calibration arms. The sealer never names
+     * them, so the calibration's create and submission stay in the write group every quiet window vetoes.
+     */
+    readonly probeField:
+      | Exclude<
+          SmallDomainTransitionEffect['probeField'],
+          { readonly kind: 'calibrated_submitter' | 'calibrated_command' }
+        >
+      | CalibratedSubmitterField<ArmId>
+      | CalibratedCommandField<ArmId>
+  }
+/**
+ * CC-R3 K3: the outsider's kind, tagged by key (as `crossTenant` tags the request): no `outsiderPeerOwn` seals the
+ * bare `peer_denied`; `outsiderPeerOwn` (the same peer served the same operation on its own object) seals the
+ * capability-witnessed `canonical_op_denied` (`./cross-tenant-control.ts`), its twin named, never a window poisoner.
+ */
+type CitedOutsiderCapability =
+  | { readonly outsiderPeerOwn?: never }
+  | { readonly outsiderPeerOwn: ArmId }
+
 /** A premise handoff (already id-addressed; a seal-minted re-observation has no cited form). */
 export type CitedPremise = Extract<PremiseHandoff, { readonly kind: 'same_epoch_union' }>
 
@@ -344,7 +351,7 @@ export function withBoundary<R>(
     case 'cross_tenant':
       return use<'cross_tenant'>({
         claim: { dimension: 'cross_tenant', probe },
-        control: { ...b.control, ctrl: cite.arm(b.control.ctrl) },
+        control: citedThirdTenant(b.control, cite),
         // Gap 2A Blocker 2: an id-addressed cited claim confirms alone (no owner canary stands behind it).
         entitlement: {
           ...b.entitlement,
@@ -360,6 +367,18 @@ export function withBoundary<R>(
       })
     default:
       return assertNever(b)
+  }
+}
+
+/** CC-R3 K3: a cited third-tenant control, every arm (the denial and any capability twin) cited. */
+function citedThirdTenant(c: ThirdTenantControl<ArmId>, cite: Citation): ThirdTenantControl {
+  switch (c.kind) {
+    case 'peer_denied':
+      return { ...c, ctrl: cite.arm(c.ctrl) }
+    case 'canonical_op_denied':
+      return { ...c, ctrl: cite.arm(c.ctrl), peerOwn: cite.arm(c.peerOwn) }
+    default:
+      return assertNever(c)
   }
 }
 
@@ -527,12 +546,17 @@ export function smallDomainTransition(
     anonControl: cite.arm(e.anonControl),
   }
   // The cited grammar's outsider is a same-request third-tenant denial; the stage discharges this control verbatim.
-  const { outsiderControl, outsiderTenancy, ...citedEffect } = e
-  const outsider = {
-    kind: 'peer_denied',
-    ctrl: cite.arm(outsiderControl),
-    tenancy: outsiderTenancy,
-  } as const
+  const { outsiderControl, outsiderTenancy, outsiderPeerOwn, ...citedEffect } = e
+  const ctrl = cite.arm(outsiderControl)
+  const outsider: ThirdTenantControl =
+    outsiderPeerOwn === undefined
+      ? { kind: 'peer_denied', ctrl, tenancy: outsiderTenancy }
+      : {
+          kind: 'canonical_op_denied',
+          ctrl,
+          peerOwn: cite.arm(outsiderPeerOwn),
+          tenancy: outsiderTenancy,
+        }
   const check = cite.arm(e.stability.arm)
   const target = mapTargetArms(e.target, id => cite.arm(id))
   const f = e.probeField
@@ -559,7 +583,8 @@ export function smallDomainTransition(
     return { ...citedEffect, ...arms, ...sealed }
   }
   const linked = targetLinkArms(target)
-  const cited = [probe, check, ...Object.values(arms), outsider.ctrl, ...linked].map(
+  const outsiderArms = crossTenantControlArms(outsider)
+  const cited = [probe, check, ...Object.values(arms), ...outsiderArms, ...linked].map(
     a => a.fact.exchangeId,
   )
   if ('crossTenant' in req) {
