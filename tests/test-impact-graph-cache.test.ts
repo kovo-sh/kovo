@@ -8,17 +8,21 @@
  *  3. A repo-guard scan with a FAILED derivation is never stored; a cold-cache scan (fresh, successful) is.
  *  4. The machinery slot keys on the selector's `scripts/` subtree: identical machinery hits across different trees.
  *  5. End to end: the real `test-impact.ts` CLI selects identically cold vs warm over a git fixture repo.
+ *  6. The real gate plan (`worker-gate.sh --print-plan`, the merge-train coordinator's plan call) keeps its stdout one
+ *     JSON plan and carries every graph_cache lookup line on stderr (forwarded by remote-sharded-gate.mts).
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { buildImportGraph, type ImportGraph } from '../scripts/lib/test-impact-graph.ts'
 import { treeGraphCache } from '../scripts/lib/test-impact-graph-cache.mts'
 import type { RepoGuardScan } from '../scripts/lib/test-impact-repo-guards.mts'
+import { gateLaneFixture } from './helpers/gate-lane-fixture.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const SELECTOR = join(REPO_ROOT, 'scripts/lib/test-impact.ts')
@@ -345,5 +349,39 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
         `the selector checkout changed between runs\n${warm.stderr}`,
       )
     }
+  })
+
+  test('real gate plan: worker-gate.sh --print-plan stdout stays one JSON plan; graph_cache lines ride stderr', async t => {
+    const fx = gateLaneFixture(t, {
+      'scripts/lib/gate-worker-health.mts': 'export const health = 1\n',
+      'tests/pool-health.test.ts':
+        "import { health } from '../scripts/lib/gate-worker-health.mts'\nvoid health\n",
+    })
+    fx.put('scripts/lib/gate-worker-health.mts', 'export const health = 2\n')
+    const env: NodeJS.ProcessEnv = {
+      ...GIT_ENV,
+      KOVO_GATE_FULL: '0',
+      KOVO_GATE_SLICED: '1',
+      KOVO_GATE_SHARD_NODES: '0',
+      KOVO_GATE_BASE_REF: 'main',
+      KOVO_MERGE_STREAM_BASE: 'main',
+      KOVO_CACHE_DIR: cacheDir(t),
+    }
+    delete env.NODE_TEST_CONTEXT
+    const { stdout, stderr } = await promisify(execFile)(
+      'bash',
+      ['scripts/worker-gate.sh', '--print-plan'],
+      { cwd: fx.repo, env, timeout: 30_000, encoding: 'utf8' },
+    )
+    const plan = JSON.parse(stdout) as { mode: string; reason: string; scopedTestFiles: string[] }
+    assert.equal(plan.mode, 'graph', plan.reason)
+    assert.ok(plan.scopedTestFiles.includes('tests/pool-health.test.ts'), plan.reason)
+    assert.doesNotMatch(stdout, /graph_cache/)
+    // The fixture's dirty working tree bypasses its slots; the line names the slot, outcome and the reason.
+    const lines = stderr.split('\n').filter(l => l.startsWith('test-impact: graph_cache '))
+    const graph = lines.find(l => l.startsWith('test-impact: graph_cache slot=graph '))
+    assert.ok(graph, stderr)
+    assert.match(graph, /^test-impact: graph_cache slot=graph outcome=bypass reason="/, stderr)
+    assert.ok(graph.includes(fx.repo), graph)
   })
 })

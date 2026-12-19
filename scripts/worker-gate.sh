@@ -616,8 +616,13 @@ PREFLIGHT_TEST_REASON="gate plan unavailable"
 PREFLIGHT_TEST_FILES=()
 PREFLIGHT_DEFERRED_COUNT=0
 
-if SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" PREFLIGHT="$PREFLIGHT" \
-  SHARD="$GATE_SHARD" SLICE_COUNT="${#SLICE_ARGS[@]}" node - <<'EOF'
+# The plan's `test-impact: graph_cache` lookup lines (test-impact-graph-cache.mts) are lifted into the gate scope
+# header; every other plan stderr line passes through. --print-plan passes all stderr through (its callers read it).
+GRAPH_CACHE_LINES=()
+PLAN_ERR="$(mktemp "$KOVO_TMPDIR/kovo-gate-plan-err-XXXXXX")" || exit 2
+SCOPE_PLAN_RC=0
+SCOPE_PLAN="$(FORCE_FULL_SCOPE="$FORCE_FULL_SCOPE" PRINT_PLAN="$PRINT_PLAN" PREFLIGHT="$PREFLIGHT" \
+  SHARD="$GATE_SHARD" SLICE_COUNT="${#SLICE_ARGS[@]}" node - 2>"$PLAN_ERR" <<'EOF'
 const { execFileSync } = require('node:child_process');
 const { lstatSync, readFileSync } = require('node:fs');
 const { basename, extname, join } = require('node:path');
@@ -840,7 +845,14 @@ function render(plan) {
 }
 classify().then(withStaticBase).then(withPreflight).then((plan) => process.stdout.write(render(plan)));
 EOF
-)"; then
+)" || SCOPE_PLAN_RC=$?
+if (( PRINT_PLAN == 1 )); then cat -- "$PLAN_ERR" >&2
+else
+  grep -v '^test-impact: graph_cache ' -- "$PLAN_ERR" >&2
+  mapfile -t GRAPH_CACHE_LINES < <(grep '^test-impact: graph_cache ' -- "$PLAN_ERR")
+fi
+rm -f -- "$PLAN_ERR"
+if (( SCOPE_PLAN_RC == 0 )); then
   if (( PRINT_PLAN == 1 )); then
     printf '%s\n' "$SCOPE_PLAN"
     exit 0
@@ -973,6 +985,8 @@ case "$SCOPE_MODE" in
       echo "worker-gate: FAST_LANE=coordinator-shard (tests=${#SCOPED_TEST_FILES[@]}; lane in the merge gate log)"
     else echo "worker-gate: FAST_LANE=full (${SCOPE_REASON})"; fi;;
 esac
+echo "worker-gate: GRAPH_CACHE lookups=${#GRAPH_CACHE_LINES[@]}"
+(( ${#GRAPH_CACHE_LINES[@]} == 0 )) || printf '%s\n' "${GRAPH_CACHE_LINES[@]}"
 echo "parallelism: cpus=${GATE_CPUS} mem=${GATE_MEM_MB}MB ci=${GATE_CI} low_cpu=${GATE_LOW_CPU} fast_jobs=${GATE_FAST_JOBS:-auto} (${GATE_FAST_JOBS_SOURCE}) tsc_heap=${GATE_TSC_HEAP_MB:-inherit}MB (${GATE_TSC_HEAP_SOURCE})"
 [[ -z "$GATE_SHARD" ]] || gate_role_banner
 if (( PREFLIGHT == 1 )); then
