@@ -371,13 +371,28 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
   test('clean twin: unattested distinct labels are never distinct principals (fail closed)', async () => {
     // Neither alice (no host identity, no wire fingerprint on her write) nor bob carries an attested credential.
     const none: CredentialOf = () => null
-    const neither = await liveRound('bob', 1, () => undefined, { credentialOf: none, writerWire: null })
-    assert.equal(neither.out.confirmed, false, 'two labels with no attested credential never confirm')
+    const neither = await liveRound('bob', 1, () => undefined, {
+      credentialOf: none,
+      writerWire: null,
+    })
+    assert.equal(
+      neither.out.confirmed,
+      false,
+      'two labels with no attested credential never confirm',
+    )
     assert.equal(neither.out.reasonCode, 'xss_missing_clean_twin')
-    assert.deepEqual(neither.visits, [], 'no attested principal_b: the host renders no pre-write twin')
+    assert.deepEqual(
+      neither.visits,
+      [],
+      'no attested principal_b: the host renders no pre-write twin',
+    )
     // Only the writer is attested (on the wire); the viewer label rides an unknown credential.
     const oneSided = await liveRound('bob', 1, () => undefined, { credentialOf: none })
-    assert.equal(oneSided.out.confirmed, false, 'an unattested viewer is never a distinct principal')
+    assert.equal(
+      oneSided.out.confirmed,
+      false,
+      'an unattested viewer is never a distinct principal',
+    )
     assert.equal(oneSided.out.reasonCode, 'xss_missing_clean_twin')
     assert.deepEqual(oneSided.visits, [])
     // Twin: the same round with both sides attested on distinct credentials confirms.
