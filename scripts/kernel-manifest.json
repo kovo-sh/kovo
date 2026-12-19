@@ -36,6 +36,7 @@
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
+    "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
     "src/server/kernel/causal/credential-custody.ts",
     "src/server/kernel/causal/delta-witness.ts",
@@ -60,6 +61,7 @@
     "src/server/kernel/causal/principal-echo.ts",
     "src/server/kernel/causal/role-entitlement.ts",
     "src/server/kernel/causal/role-order-witness.ts",
+    "src/server/kernel/causal/sealed-owner-read.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
     "src/server/kernel/causal/visibility-denial.ts",
     "src/server/kernel/causal/visibility-entitlement.ts",
@@ -1090,6 +1092,14 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/calibrated-submitter-custody.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/count-dose.ts",
       "reasons": [
         "kernel_directory"
@@ -1287,6 +1297,14 @@
     },
     {
       "file": "src/server/kernel/causal/role-order-witness.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/sealed-owner-read.ts",
       "reasons": [
         "kernel_directory"
       ],
