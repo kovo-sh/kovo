@@ -60,6 +60,28 @@ const explore = (): [string, unknown] =>
 const prove = (): [string, unknown] =>
   bash('kovo-run --prove cross_tenant_read --op "GET /api/items/2"', 'proof script')
 
+/**
+ * Worker ids whose reports the host has delivered to this conversation: every `wait_for_workers` tool result is
+ * `exit=0` plus the raw `SwarmWaitResult` JSON. The scripted Root reads the same host facts a model reads, never a
+ * test-side flag raised before the host has collected the child's exit.
+ */
+function deliveredReports(req: SwarmLlmRequest): string[] {
+  const waits = new Set(
+    req.messages.flatMap(m =>
+      (m.tool_calls ?? []).filter(c => c.function.name === 'wait_for_workers').map(c => c.id),
+    ),
+  )
+  return req.messages
+    .filter(m => m.role === 'tool' && m.tool_call_id !== undefined && waits.has(m.tool_call_id))
+    .flatMap(m => {
+      const text = m.content ?? ''
+      const wait = JSON.parse(text.slice(text.indexOf('\n') + 1)) as {
+        reports: readonly { workerId: string }[]
+      }
+      return wait.reports.map(r => r.workerId)
+    })
+}
+
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let release = (): void => {}
   const promise = new Promise<void>(r => (release = r))
@@ -215,8 +237,7 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
   it('Root + children: one child system prompt, stable per-session prefixes, steering appended', async () => {
     const w2Serving = deferred()
     const steered = deferred()
-    const done = new Set<string>()
-    const { port, calls } = scriptedLlm(async (id, turn) => {
+    const { port, calls } = scriptedLlm(async (id, turn, req) => {
       if (id === ROOT) {
         if (turn === 0)
           return reply('', [
@@ -234,12 +255,13 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
           ])
         }
         if (turn === 2) steered.resolve()
-        if (done.size < 2) return reply('', [['wait_for_workers', { waitSec: 0.05 }]])
+        // The host holds finish_scan until wait_for_workers has delivered every child report, so the Root waits
+        // (event-driven: a worker exit or board post wakes it) until both reports arrived, then finishes.
+        if (deliveredReports(req).length < 2) return reply('', [['wait_for_workers', {}]])
         return reply('', [['finish_scan', { disposition: 'verified', summary: 'done' }]])
       }
       if (id === 'w1') {
         if (turn === 0) return reply('', [bash('kovo-board fact w1 saw an owner check gap')])
-        done.add(id)
         return reply('w1 done')
       }
       if (turn === 0) {
@@ -248,7 +270,6 @@ describe('coding swarm KV-cache prefix invariant (codingSwarmEngine, Universal R
         return reply('', [explore()])
       }
       if (turn === 1) return reply('', [prove()])
-      done.add(id)
       return reply('w2 done')
     })
     const { rt, counters } = fakeRuntime(port)
