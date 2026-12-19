@@ -2,9 +2,8 @@
  * Merge-stage readers of the merge train's generated-JSON conflict resolver (merge-train-manifest-conflict.mts): the
  * stage-1/2/3 blob of a conflicted path and the fast-test timing seed's per-key union. A stage that is absent or a
  * side that is no timing seed throws `MergeContentConflict` (the conflict verdict); any other throw is an infra fault
- * (merge-train-thrown-fail.mts).
+ * (merge-train-thrown-fail.mts). Git runs through merge-infra-git.mts: a faulted git is never "stage absent".
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
@@ -12,22 +11,22 @@ import {
   parseTimingsSeed,
   writeTimingsSeedAtomic,
 } from './fast-test-timings-refresh.mts'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { trainGitEnv } from './merge-batch-landing.mts'
+import { gitOut } from './merge-infra-git.mts'
 import { MergeContentConflict } from './merge-train-thrown-fail.mts'
 
 type Env = Record<string, string | undefined>
 
-/** Stage-1/2/3 blob text of a conflicted path; throws the conflict verdict when a stage is absent (add/add, delete). */
+/**
+ * Stage-1/2/3 blob text of a conflicted path. The stage is absent (add/add, delete: the conflict verdict,
+ * `MergeContentConflict`) only when `git ls-files -u` exited 0 without it; a faulted listing or a faulted read of a
+ * listed stage throws `MergeInfraFault` (retried, never the branch's conflict).
+ */
 export function stageText(wt: string, stage: 1 | 2 | 3, path: string, env: Env): string {
-  const r = spawnSync('git', ['show', `:${stage}:${path}`], {
-    cwd: wt,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
-    maxBuffer: 64 << 20,
-  })
-  if (r.status !== 0) throw new MergeContentConflict(`${path}: merge stage ${stage} unavailable`)
-  return r.stdout
+  const entries = gitOut(wt, ['ls-files', '-u', '-z', '--', path], env).split('\0')
+  // `<mode> <oid> <stage>\t<path>`
+  if (!entries.some(e => e.split('\t')[0]?.split(' ')[2] === String(stage)))
+    throw new MergeContentConflict(`${path}: merge stage ${stage} unavailable`)
+  return gitOut(wt, ['show', `:${stage}:${path}`], env)
 }
 
 /**

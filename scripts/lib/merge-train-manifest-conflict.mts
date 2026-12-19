@@ -45,7 +45,7 @@ import { pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { withTempWorktree } from './merge-infra-temp-worktree.mts'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
-import { trainGitEnv } from './merge-batch-landing.mts'
+import { blobAt, gitOut, gitStepFault, trainGit } from './merge-infra-git.mts'
 import { mergeJsonByStrategy } from './merge-driver-generated-json.mts'
 import {
   type ChildExit,
@@ -181,13 +181,8 @@ export function trackedRegenRows<R extends { readonly path: string }>(
   rows: readonly R[],
   env: Env = process.env,
 ): readonly R[] {
-  const r = git(
-    repo,
-    ['ls-tree', '-r', '-z', '--name-only', rev, '--', ...rows.map(x => x.path)],
-    env,
-  )
-  if (!r.ok) throw new Error(`git ls-tree ${rev} failed: ${r.err}`)
-  const tracked = new Set(r.out.split('\0'))
+  const args = ['ls-tree', '-r', '-z', '--name-only', rev, '--', ...rows.map(x => x.path)]
+  const tracked = new Set(gitOut(repo, args, env).split('\0'))
   return rows.filter(x => tracked.has(x.path))
 }
 
@@ -196,28 +191,11 @@ export function isGeneratedJsonOnlyConflict(paths: readonly string[]): boolean {
   return paths.length > 0 && paths.every(p => REGISTRY_PATHS.has(p) || isPlansLedgerPath(p))
 }
 
-/** Every git call runs with the train git env (rerere off) overlaid, whatever env the caller passes. */
-function git(cwd: string, args: readonly string[], env: Env = process.env) {
-  const r = spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
-    maxBuffer: 64 << 20,
-  })
-  return {
-    ok: r.status === 0,
-    status: r.status,
-    out: (r.stdout || '').trim(),
-    err: (r.stderr || '').trim(),
-  }
-}
 const lines = (s: string) => s.split('\n').filter(Boolean)
 
 /** Conflicted paths of an in-progress worktree merge. */
 export function worktreeConflictPaths(worktree: string): readonly string[] {
-  const r = git(worktree, ['diff', '--name-only', '--diff-filter=U'])
-  if (!r.ok) throw new Error(`git diff --diff-filter=U failed: ${r.err}`)
-  return lines(r.out)
+  return lines(gitOut(worktree, ['diff', '--name-only', '--diff-filter=U'], process.env))
 }
 
 /** One tool run: how it ended (merge-infra-verdict ChildExit) and its failure text ('' = pass). */
@@ -375,17 +353,6 @@ function toolFail(out: RowToolOutcome): MergeFail | null {
   }
 }
 
-/** `git show <rev>:<path>`, or null when `rev` lacks the path (the fence then treats every key as new). */
-function blobAt(wt: string, rev: string, path: string, env: Env): string | null {
-  const r = spawnSync('git', ['show', `${rev}:${path}`], {
-    cwd: wt,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
-    maxBuffer: 64 << 20,
-  })
-  return r.status === 0 ? r.stdout : null
-}
-
 /**
  * Run a regen row's generator on the copy in `c.wt`; a `shrink-only` row's output must not exceed (per key) the copy
  * the generator started from nor `c.base`'s copy (ratchet-regen-fence.mts), else the regen is rejected and ledgered.
@@ -406,7 +373,7 @@ function runFencedRegen(row: RegistryRow, res: RegenResolution, c: MergeCtx): Me
 }
 
 const unmerged = (wt: string, path: string, env: Env) =>
-  git(wt, ['ls-files', '-u', '--', path], env).out !== ''
+  gitOut(wt, ['ls-files', '-u', '--', path], env) !== ''
 
 function threeWay(row: RegistryRow, wt: string, env: Env): string {
   const [base, ours, theirs] = ([1, 2, 3] as const).map(n => stageText(wt, n, row.path, env))
@@ -422,9 +389,8 @@ function resolveRow(row: RegistryRow, c: MergeCtx): MergeFail | null {
   const res = row.resolution
   switch (res.kind) {
     case 'regen': {
-      if (!git(wt, ['checkout', '--ours', '--', row.path], env).ok)
-        return rejected(`${row.path}: checkout --ours failed`)
-      return runFencedRegen(row, res, c)
+      const ours = trainGit(wt, ['checkout', '--ours', '--', row.path], env)
+      return gitStepFault(ours, `${row.path}: checkout --ours`) ?? runFencedRegen(row, res, c)
     }
     case 'union-regen': {
       const err = unmerged(wt, row.path, env) ? threeWay(row, wt, env) : ''
@@ -453,8 +419,8 @@ type RegenFailed = Extract<ManifestRegenOutcome, { readonly ok: false }>
 /** Abort the merge, reset the worktree to `base`, print the REJECTED line (an infra fault appends its fault kind). */
 function rejectMerge(c: MergeCtx, fail: MergeFail | string): RegenFailed {
   const f: MergeFail = typeof fail === 'string' ? { kind: 'violation', note: fail } : fail
-  git(c.wt, ['merge', '--abort'], c.env)
-  git(c.wt, ['reset', '--hard', '-q', c.base], c.env)
+  trainGit(c.wt, ['merge', '--abort'], c.env) // best-effort cleanup: the verdict is already `fail`
+  trainGit(c.wt, ['reset', '--hard', '-q', c.base], c.env)
   const tag = f.kind === 'infra_fault' ? ` infra_fault=${f.fault}` : ''
   const reason = failText(f)
   process.stderr.write(`MANIFEST_AUTO_REGEN_REJECTED ${c.branch} (${reason})${tag}\n`)
@@ -481,8 +447,9 @@ function completeMerge(
       [
         'stage',
         () =>
-          rejected(
-            git(wt, ['add', '--', ...resolveRows.map(r => r.path)], env).ok ? '' : 'git add failed',
+          gitStepFault(
+            trainGit(wt, ['add', '--', ...resolveRows.map(r => r.path)], env),
+            'git add',
           ),
       ],
       [
@@ -494,10 +461,7 @@ function completeMerge(
       ],
       [
         'commit',
-        () => {
-          const m = git(wt, ['commit', '--no-edit', '-q'], env)
-          return rejected(m.ok ? '' : `git commit failed: ${m.err}`)
-        },
+        () => gitStepFault(trainGit(wt, ['commit', '--no-edit', '-q'], env), 'git commit'),
       ],
       ...checks.map(
         ([path, tool]) => [`check ${path}`, () => toolFail(runRowTool(tool, wt, env))] as const,
@@ -513,7 +477,7 @@ function completeMerge(
       const err = step()
       if (err) return rejectMerge(c, prefixed(err, name))
     }
-    const sha = git(wt, ['rev-parse', 'HEAD'], env).out
+    const sha = gitOut(wt, ['rev-parse', 'HEAD'], env).trim()
     const resolved = resolveRows.map(r => r.path)
     process.stderr.write(`MANIFEST_AUTO_REGEN ${c.branch} ${sha} resolved=${resolved.join(',')}\n`)
     return { ok: true, sha }
@@ -587,8 +551,15 @@ function withDetachedMerge<T>(
     head,
     env,
     wt => {
-      const m = git(wt, ['merge', '--no-commit', '--no-ff', '-q', '-m', message, branch.sha], env)
-      return run(wt, m.ok)
+      // git merge: 0 merged, 1 conflicted (its documented verdicts); any other end is a fault, never a conflict
+      const m = trainGit(
+        wt,
+        ['merge', '--no-commit', '--no-ff', '-q', '-m', message, branch.sha],
+        env,
+      )
+      if (m.kind === 'fault' || m.code > 1)
+        return addFailed(gitStepFault(m, `git merge ${branch.name}`)?.detail ?? '')
+      return run(wt, m.code === 0)
     },
     addFailed,
   )
@@ -636,9 +607,9 @@ export type CleanMergeRegen =
 
 /** Paths changed between two revs under `specs`; throws when git fails. */
 function changedPaths(repo: string, from: string, to: string, specs: readonly string[], env: Env) {
-  const r = git(repo, ['diff', '--name-only', '-z', from, to, '--', ...specs], env)
-  if (!r.ok) throw new Error(`git diff ${from} ${to} failed: ${r.err}`)
-  return r.out.split('\0').filter(Boolean)
+  return gitOut(repo, ['diff', '--name-only', '-z', from, to, '--', ...specs], env)
+    .split('\0')
+    .filter(Boolean)
 }
 
 /** Tracked regen rows whose file or train scope changed on BOTH sides of merging `theirs` into `head` (registry order). */
@@ -648,11 +619,10 @@ function rowsChangedOnBothSides(repo: string, head: string, theirs: string, env:
   const candidates = generatedJsonRegenCommands(env).filter(r => probePaths.has(r.path))
   const rows = trackedRegenRows(repo, head, candidates, env)
   if (rows.length === 0) return []
-  const mb = git(repo, ['merge-base', head, theirs], env)
-  if (!mb.ok) throw new Error(`git merge-base failed: ${mb.err}`)
-  const scoped = trainTriggerRows(rows, p => blobAt(repo, mb.out, p, env)) // scope: merge-base manifest members
+  const mb = gitOut(repo, ['merge-base', head, theirs], env).trim()
+  const scoped = trainTriggerRows(rows, p => blobAt(repo, mb, p, env)) // scope: merge-base manifest members
   const specs = [...new Set(scoped.flatMap(r => [r.path, ...r.inputs]))]
-  const [ours, their] = [head, theirs].map(rev => changedPaths(repo, mb.out, rev, specs, env))
+  const [ours, their] = [head, theirs].map(rev => changedPaths(repo, mb, rev, specs, env))
   const both = (r: GeneratedJsonRegen) =>
     ours!.some(p => regenTriggeredBy(r, p)) && their!.some(p => regenTriggeredBy(r, p))
   const paths = new Set(scoped.filter(both).map(r => r.path))

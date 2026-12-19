@@ -38,15 +38,13 @@
  *   (the tip is treated as a `branch` tip: never re-issued) prints the (possibly new) tip sha; exit 0, or the fault table's `setup` exit (INFRA_FAULT_EXIT, tip printed
  *   unchanged) on an infra fault.
  */
-import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
-import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
-import { trainGitEnv } from './merge-batch-landing.mts'
+import { blobAt, gitOut } from './merge-infra-git.mts'
 import {
   exitStatus,
   faultOutcome,
@@ -111,28 +109,6 @@ type Ctx = {
 }
 
 const say = (line: string) => void process.stderr.write(`${line}\n`)
-
-function git(cwd: string, args: readonly string[], env: Env) {
-  const r = spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
-    maxBuffer: 64 << 20,
-  })
-  return { status: r.status, out: r.stdout || '', err: (r.stderr || '').trim() }
-}
-
-function gitOk(cwd: string, args: readonly string[], env: Env): string {
-  const r = git(cwd, args, env)
-  if (r.status !== 0) throw new Error(`git ${args.slice(0, 2).join(' ')} failed: ${r.err}`)
-  return r.out
-}
-
-/** `rev:path` blob text, or null when `rev` does not track the path. */
-function blobAt(repo: string, rev: string, path: string, env: Env): string | null {
-  const r = git(repo, ['show', `${rev}:${path}`], env)
-  return r.status === 0 ? r.out : null
-}
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -422,7 +398,7 @@ function foldRebuilt(
   body: string,
 ): GeneratedTip {
   const commit = { subject: GENERATED_RESET_SUBJECT, body }
-  const sha = foldBlobsIntoTip(gitOk, { ...c, owner: c.tipOwner }, files, commit)
+  const sha = foldBlobsIntoTip(gitOut, { ...c, owner: c.tipOwner }, files, commit)
   const names = files.map(f => f.path).join(',')
   say(`GENERATED_RESET ${sha} base=${c.base.slice(0, 12)} files=${names} inline=${c.tipOwner}`)
   return { kind: 'normalized', tip: sha }
@@ -462,9 +438,13 @@ export function normalizeGeneratedTip(opts: {
     )
   }
   const specs = [...new Set(triggers.flatMap(r => [r.path, ...r.inputs]))]
-  const diff = git(c.repo, ['diff', '--name-only', '-z', c.base, c.tip, '--', ...specs], c.env)
-  if (diff.status !== 0) return failed(c, '-', `git diff failed: ${diff.err}`)
-  const changed = diff.out.split('\0').filter(Boolean)
+  let changed: readonly string[]
+  try {
+    const diff = gitOut(c.repo, ['diff', '--name-only', '-z', c.base, c.tip, '--', ...specs], c.env)
+    changed = diff.split('\0').filter(Boolean)
+  } catch (err) {
+    return failed(c, '-', `git diff failed: ${(err as Error)?.message ?? err}`)
+  }
   const hit = triggers.filter(r => changed.some(p => regenTriggeredBy(r, p)))
   if (hit.length === 0) return unchanged
   let tracked: readonly (typeof hit)[number][]

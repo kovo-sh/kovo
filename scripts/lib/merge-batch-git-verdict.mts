@@ -6,13 +6,8 @@
  * for a generated-JSON resolution that faulted (`ManifestRegenOutcome` `infra_fault`).
  */
 import { git } from './merge-batch-default-gate.mts'
-import {
-  type ChildExit,
-  childVerdict,
-  type InfraFault,
-  type InfraVerdict,
-  inconclusive,
-} from './merge-infra-verdict.mts'
+import { gitExitVerdict } from './merge-infra-git.mts'
+import type { InfraFault } from './merge-infra-verdict.mts'
 import {
   isGeneratedJsonOnlyConflict,
   type ManifestRegenOutcome,
@@ -21,21 +16,6 @@ import {
 
 type Env = Record<string, string | undefined>
 type Member = { readonly name: string; readonly sha: string }
-
-/**
- * One git run -> git's own exit code when it is one of `verdicts` (the command's documented verdict codes), else
- * inconclusive: a run with no exit status of its own (spawn / timeout / signal) or an undocumented exit.
- */
-export function gitExitVerdict(
-  r: { readonly exit: ChildExit; readonly err: string },
-  label: string,
-  verdicts: readonly number[],
-): InfraVerdict<number> {
-  const v = childVerdict(r.exit, label, code => (verdicts.includes(code) ? code : null))
-  if (v.kind === 'conclusive') return v
-  const stderr = r.err.trim().split('\n')[0]
-  return stderr ? inconclusive(v.fault, `${v.detail}: ${stderr}`) : v
-}
 
 /** How one member's merge step ended: merged (clean tree / resolved commit), a conflict verdict, or an infra fault. */
 export type MergeStep =
