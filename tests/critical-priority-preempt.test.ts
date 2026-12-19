@@ -10,6 +10,7 @@
  *    live merge-gate lease reserves (`gate_cores_reserved` for normal), and still waits on the RAM ceiling.
  *  - pool-scheduler `pickWithLeases`: a waiting critical pick posts itself on the admission board, a non-critical
  *    pre-enqueue-check yields its node (`priority_yield`), and the critical pick takes itself down once placed.
+ *  - pool-scheduler-priority `withPlacementLane`: the job-done pre-enqueue env carries a critical lane to its picks.
  * Pure in-process (temp state dir, in-memory lease store + board); no child processes.
  */
 import assert from 'node:assert/strict'
@@ -23,6 +24,7 @@ import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
 import {
   memoryBoard,
   placementLane,
+  withPlacementLane,
   type WaiterBoard,
 } from '../scripts/lib/pool-scheduler-priority.mts'
 
@@ -161,6 +163,14 @@ describe('pool-scheduler P0 placement', () => {
     assert.equal(placementLane(undefined, { KOVO_JOB_PRIORITY: 'P0' }), 'critical')
     assert.equal(placementLane('high', { KOVO_JOB_PRIORITY: 'critical' }), 'high')
     assert.throws(() => placementLane('urgent', {}), /priority must be/)
+  })
+
+  it('withPlacementLane hands a critical job lane to its job-done pre-enqueue picks', () => {
+    const env = { PATH: '/bin' }
+    const lane = placementLane(undefined, withPlacementLane(env, 'critical'))
+    assert.equal(lane, 'critical')
+    assert.equal(withPlacementLane(env, undefined), env)
+    assert.equal(placementLane(undefined, withPlacementLane(env, null)), 'normal')
   })
 
   it('a critical coding-worker / pre-enqueue-check is placed past gate_cores_reserved; normal waits', () => {

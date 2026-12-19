@@ -46,6 +46,7 @@ import { MERGE_STATUS } from './merge-status.mts'
 import { classifyGatePhases, KERNEL_REVIEW } from './merge-gate-phases.mts'
 import { redMainVerdict, structuredMergeVerdict } from './kovo-dispatch-red-main.mts'
 import { formatPreEnqueueFailure, preEnqueueCheckJob } from './pre-enqueue-check.mts'
+import { withPlacementLane } from './pool-scheduler-priority.mts'
 import { runProofGtEnqueueGates } from './proof-gt-enqueue-gates.mts'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
@@ -685,7 +686,13 @@ export async function runJobDone(argv, deps = {}) {
     const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
     const runReview = () =>
       (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
-    const preDeps = { repoRoot: ctx.repoRoot, git, say, env }
+    // A critical job's pre-enqueue picks take the P0 placement path (pool-scheduler-priority `withPlacementLane`).
+    const preDeps = {
+      repoRoot: ctx.repoRoot,
+      git,
+      say,
+      env: withPlacementLane(env, job.mergePriority),
+    }
     // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR. One
     // verdict per failed result: the R3-05 overlap's pre-review recheck and failPre never re-run the same files.
     const recheckFn = deps.recheckPreEnqueueFlake ?? recheckPreEnqueueFlake
