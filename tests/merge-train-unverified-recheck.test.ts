@@ -34,7 +34,6 @@ const FAIL: PreEnqueueResult = {
   detail: 'tests/a.test.ts failed',
   failedFiles: ['tests/a.test.ts'],
   firstError: 'not ok 1',
-  tsc: 'ok',
   elapsedMs: 0,
   selected: 1,
   deferredBuild: 0,

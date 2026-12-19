@@ -22,7 +22,7 @@ import { dirname } from 'node:path'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
-import { markFailed, withQueue } from './merge-train-queue.mjs'
+import * as queueLib from './merge-train-queue.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
   deferredResult,
@@ -53,6 +53,12 @@ export interface RecheckTally {
   readonly skipped: number
 }
 
+// `withQueue` is a queue internal outside the typed `.d.mts` surface (as in merge-train-orphan-sweep.mts).
+const { markFailed } = queueLib
+const { withQueue } = queueLib as unknown as {
+  withQueue<T>(file: string, mutate: (q: { entries: QueueEntry[] }) => T): T
+}
+
 const TAG = 'PRE_ENQUEUE_RECHECK'
 const at = (h: { readonly branch: string; readonly sha: string }) =>
   `branch=${h.branch} sha=${h.sha.slice(0, 12)}`
@@ -67,7 +73,7 @@ interface QueueEntry {
 
 /** Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid`) under one lock. */
 function startRechecks(file: string, pid: number, since: string): RecheckHead[] {
-  return withQueue(file, (q: { entries: QueueEntry[] }) => {
+  return withQueue(file, q => {
     const heads: RecheckHead[] = []
     for (const e of q.entries) {
       if (e.state !== 'queued' || !isUnverifiedTicket(e)) continue
@@ -82,7 +88,7 @@ function startRechecks(file: string, pid: number, since: string): RecheckHead[] 
 
 /** CAS: the fact lands only on the same head still queued (a claim / new head meanwhile is left alone). */
 function settleFact(file: string, head: RecheckHead, fact: PreEnqueueFact): boolean {
-  return withQueue(file, (q: { entries: QueueEntry[] }) => {
+  return withQueue(file, q => {
     const e = q.entries.find(x => x.branch === head.branch)
     if (!e || e.sha !== head.sha || e.state !== 'queued') return false
     e.preEnqueue = fact
