@@ -23,7 +23,8 @@ import {
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
-import { buildOracleFactGraph, gqlSurvivingData, isEffectiveGrant } from './tenancy-visibility.ts'
+import * as TV from './tenancy-visibility.ts'
+import { isPriorRoundSetupGrant } from '../support/round-setup-grant.ts'
 import { scopeGrantAblated } from '../support/grant-ablation-witness.ts'
 import {
   type OracleExchangeLike,
@@ -93,7 +94,7 @@ import {
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr, PUBLIC_TENANTS } from '../support/tenant-identity.ts'
 const factOf = (x: OracleExchangeLike): FactExchange =>
-  buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
+  TV.buildOracleFactGraph([x]).exchangesById.get(oracleFactId(x))!
 function sealScope(exs: readonly OracleExchangeLike[]): ScopeCustody {
   const facts = new Map<OracleExchangeLike, FactExchange>()
   const prints = new Map<OracleExchangeLike, string>()
@@ -211,7 +212,7 @@ function grantRedeemed(
   const containers = segs.filter(idSeg)
   return ctx.proberLike.some(x => {
     const f = ctx.cv.fact(x),
-      grant = isEffectiveGrant(f, x.isShareOrGrantMutation)
+      grant = TV.isEffectiveGrant(f, x.isShareOrGrantMutation)
     // R3-05 review: same redeemer notion as the canary's handoff scan (a GET / redirect accept still redeems).
     const landed =
       (isMethodOverridden(f) || x.method.toUpperCase() !== 'DELETE') &&
@@ -390,7 +391,7 @@ function outsideGrantVetoes(
   sameObject: boolean,
   ctx: () => ScopeCtx,
 ): boolean {
-  if (!isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
+  if (!TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
   const fp = probe.credentialFingerprint ?? null
   if (
     sameObject ||
@@ -421,7 +422,7 @@ export function windowGrantVetoes(
 ): boolean {
   // EP-PROBE-ISO P0-3 (also run-wide): an undeclared bare `GET` action on the proof route vetoes (fail closed).
   const bare = bareObjectActionGet(ex, f, i.probeExchange.path, () => sealScope([ex]).response(ex))
-  if (!bare && !isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
+  if (!bare && !TV.isEffectiveGrant(f, ex.isShareOrGrantMutation)) return false
   // C60: host order through one sealed view (unsequenced / straddling / mixed-stamp arms are never `before`).
   const pool = proofPool(i),
     cv = sealScope([ex, w.end, w.anchor, ...pool, ...(i.priorRunGrants ?? [])])
@@ -446,7 +447,7 @@ export function windowGrantVetoes(
         !inWindowLeafSiblingGrant(ex, f, owner, sameObject, i.victimCanary ?? '', ctx(), {
           proof: pool.filter(x => !pre(x) && x !== ex),
         })) &&
-      !scopeGrantAblated(i, cv, [...pool, ...run], isEffectiveGrant, ex)
+      !scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex)
     )
   return outsideGrantVetoes(ex, f, owner, i.probeExchange, sameObject, ctx)
 }
@@ -542,11 +543,7 @@ function inWindowLeafSiblingGrant(
 }
 
 /** C108-W0: typed reject citations moved to `support/kernel-citations.ts` (re-exported until W2). */
-export {
-  citationOf,
-  type KernelCitationRole,
-  type KernelCitations,
-} from '../support/kernel-citations.ts'
+export { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
 
 /** R305-GRANT-01: a run-wide effective grant (no proof copy, not `sentAfterProofWindow`) vetoes `v` per `outsideGrantVetoes`. */
 export function priorRunGrantVeto<
@@ -565,7 +562,8 @@ export function priorRunGrantVeto<
       !TPR.sentAfterProofWindow(cv, pool, ex) &&
       (bareObjectActionGet(ex, cv.fact(ex), i.probeExchange.path, () => cv.response(ex)) ||
         (outsideGrantVetoes(ex, cv.fact(ex), owner, i.probeExchange, false, () => ctx) &&
-          !scopeGrantAblated(i, cv, [...pool, ...run], isEffectiveGrant, ex))),
+          !scopeGrantAblated(i, cv, [...pool, ...run], TV.isEffectiveGrant, ex) &&
+          !isPriorRoundSetupGrant(i, ex, cv, ctx, owner, TV.isShareOrGrantFact))),
   )
   // C69 M5: tenancy-canary reads only (a squatted handle IS a prober-issued value the victim anchor names).
   const causal =
@@ -632,7 +630,7 @@ function causalVeto(
           ? 'public'
           : 'outsider'
   const hasGqlData = (f: FactExchange): boolean =>
-    f.transport === 'graphql' && isHttp2xx(f.status) && gqlSurvivingData(f.responseJson)
+    f.transport === 'graphql' && isHttp2xx(f.status) && TV.gqlSurvivingData(f.responseJson)
   const refusedOf = (f: FactExchange): boolean =>
     !hasGqlData(f) &&
     (isDeniedOrNotFoundFact(f) ||
