@@ -210,7 +210,12 @@ function userFetchInit(init: unknown): unknown {
     )
   if (Object.hasOwn(rest, 'followRedirects'))
     throw userFetchMisuse("followRedirects is a kovo.http option; pass redirect: 'follow'")
-  if (redirect !== undefined && !REDIRECT_MODES.has(redirect as string))
+  if (
+    redirect !== undefined &&
+    redirect !== 'manual' &&
+    redirect !== 'error' &&
+    redirect !== 'follow'
+  )
     throw userFetchMisuse(
       `redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`,
     )
@@ -221,7 +226,6 @@ function userFetchInit(init: unknown): unknown {
   }
 }
 
-const REDIRECT_MODES: ReadonlySet<string> = new Set(['manual', 'error', 'follow'])
 /** Fetch redirect statuses (a `redirect: 'error'` fetch rejects on one). */
 const REDIRECT_STATUSES: ReadonlySet<unknown> = new Set([301, 302, 303, 307, 308])
 
