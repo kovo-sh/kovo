@@ -118,4 +118,21 @@ describe('post-job placement wakes on lease release', () => {
     const mark = wallClock.mark({ KOVO_POOL_EVENTS_PATH: path })
     assert.equal(wallClock.wake(mark, 300), 'timeout')
   })
+
+  it('an exhausted bound (ms <= 0) returns at once instead of blocking unbounded on the watcher', () => {
+    const path = join(scratch(), 'pool-events.jsonl')
+    writeFileSync(path, PROBE)
+    const mark = wallClock.mark({ KOVO_POOL_EVENTS_PATH: path })
+    // Pre-fix each call spawned a watcher with no timer: it never returned `timeout` (only a later release ended it).
+    for (const ms of [0, -1, -250]) assert.equal(wallClock.wake(mark, ms), 'timeout', `ms=${ms}`)
+    // Structurally: no watcher child is spawned (one on an absent directory would fail as `watch_failed`).
+    const absent = { path: join(scratch(), 'missing', 'pool-events.jsonl'), offset: 0 }
+    assert.equal(wallClock.wake(absent, 0), 'timeout', 'answered in-process, no watcher spawned')
+    appendFileSync(path, RELEASE)
+    assert.equal(
+      wallClock.wake(mark, 0),
+      'release',
+      'a release already journaled past the mark still wins',
+    )
+  })
 })

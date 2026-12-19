@@ -62,8 +62,11 @@ function wakeOnRelease(since: ReleaseMark, ms: number): WakeReason {
     sleepSync(ms)
     return 'journal_off'
   }
+  // An exhausted bound never spawns: spawnSync arms no timer for `timeout: 0`, so the watcher would block unbounded
+  // (until another process journals a release; a TTL- or dead-pid-dropped lease never does). Answer in-process.
+  if (ms <= 0) return releasedSince(since.path, since.offset) ? 'release' : 'timeout'
   const args = [SELF, since.path, String(since.offset)]
-  const r = spawnSync(process.execPath, args, { timeout: Math.max(0, ms), stdio: 'ignore' })
+  const r = spawnSync(process.execPath, args, { timeout: ms, stdio: 'ignore' })
   if (r.status === RELEASED_EXIT) return 'release'
   if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT') return 'timeout'
   sleepSync(ms - (Date.now() - t0))
