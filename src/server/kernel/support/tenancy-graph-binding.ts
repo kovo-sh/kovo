@@ -1,22 +1,24 @@
 /**
- * OB-W1C (`DECISION: OBJ-BIND-SCOPE: a`): the tenancy canary's victim-node binding, cut over onto the k2 object-binding
- * graph (`resolveObjectBindingGraph`, `object-binding-graph.ts`).
+ * OB-W1C (`DECISION: OBJ-BIND-SCOPE: a`) / OB-B1: the tenancy canary's victim-node binding on the k2 object-binding
+ * selector and graph.
  *
- * The legacy chain still picks the bound victim id: the canary resolves the fallback id (created-object binding (W10),
- * sub-resource / unauth fallback; CC-W1D: no seed-planted row pk), then this module applies the nested-entity anchor
- * binding (R3-05) and the own-ID alias (GEN10-W2). The graph then replays that node on the sealed transcript as a
- * `wire_created` node minted at the victim's mint exchange, and its verdict is consumed in REFUTATION polarity only: a
- * graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`, a refuted
- * lattice code) rejects the claim. Every other graph verdict (bound, or a leg that lacks evidence) leaves the legacy
- * verdict untouched, so the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober
- * principal) carry no node the graph can refute. OB-W2A: the node's scope-anchor claims come from host custody
- * (`resolveObjectBindingLegs`: nested-entity, PRG / HTML, earlier parent mint and binding-ledger containment legs); the
- * graph verifies them, and its refuting code is decided before any anchor is read. OB-W2A prep 5: the pure selector
- * (`selectBoundObjectLeg`) resolves the legacy node's own leg: its anchors, and its own owner mint when the legacy chain
- * promoted an ancestor minted earlier than the anchor (the graph then replays that node at its true mint). A selected
- * owner mint first-sights as the owner's server mint, so it never adds a refutation: the polarity stays refutation-only.
+ * OB-B1 anchor cutover: the pure selector (`selectBoundObjectLeg`) is the sole authority on WHICH object a probe binds.
+ * The binding starts from the innermost canary record of the owner anchor's response (or, when it has none, the
+ * oracle's fallback id: the S6 sub-resource, the W10 created object, the CWE-306 claim's id). A read-mode selection of
+ * another object (a nested-entity ancestor, a same-response minted FK, an earlier-round parent, a B10a listing FK)
+ * promotes the binding to it; every other outcome (the start node itself, a veto, an unsealable transcript) leaves the
+ * start node bound, so a probe that addresses no object the selector admits faces the oracle's own target gates as an
+ * unpromoted claim. A `listed_fk` promotion also needs the oracle's B10a listing audience witness.
  *
- * k2 module: every k3 oracle primitive it reads (the canary's anchor binding, `tenancy-created-id.ts`'s own-ID alias,
+ * OB-B2 PRG cutover: a server-rendered Post-Redirect-Get node binds ONLY through the k2 PRG leg (`prgNodeBinding`, over
+ * the same sealed view): the oracle's W10 created-object binding reads its verdict, and no legacy PRG binding remains.
+ *
+ * The graph then replays the bound node on the sealed transcript at its selected mint, consumed in REFUTATION polarity
+ * only: a graph proof that the prober is the owner or minted the object id itself (`owner_is_probe_principal`) rejects
+ * the claim; every other graph verdict leaves the binding untouched, so the graph never buys recall. Baseline ids (no
+ * wire mint) and credential-free probes (no prober principal) carry no node the graph can refute.
+ *
+ * k2 module: every k3 oracle primitive it reads (the canary's anchor reads, `tenancy-created-id.ts`'s own-ID alias,
  * `tenancy-location-id.ts`'s transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters
  * the support layer.
  *
@@ -33,14 +35,21 @@ import type { AddressRequest } from './object-address-planes.ts'
 import type { ShareFlagPredicate } from './object-binding-audience.ts'
 import { resolveObjectBindingGraph } from './object-binding-graph.ts'
 import { selectBoundObjectLeg } from './object-binding-legs.ts'
-import type { ObjectBindingLegsCase } from './object-binding-legs.ts'
-import type { PrgClaim } from './object-binding-prg-legs.ts'
+import type { ObjectBindingLegsCase, PriorRunExchange } from './object-binding-legs.ts'
+import type { AttestedObjectId } from '../../../shared/brands.ts'
+import type { ScopeAnchorClaim } from './object-binding-scope.ts'
+import { prgObjectLeg, prgStartIds } from './object-binding-prg-legs.ts'
+import type { PrgArm, PrgClaim } from './object-binding-prg-legs.ts'
+import { sealedResponseHeaderValues } from './object-binding-types.ts'
 import type {
   BindingExchange,
   EffectClaim,
   ObjectBindingRejectCode,
 } from './object-binding-types.ts'
+import type { BoundObjectLeg } from './object-binding-legs.ts'
+import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from './tenancy-types.ts'
+import { isStaleGenerationEvidence } from './tenancy-window-soundness.ts'
 
 /** One tenancy evaluation's victim-node facts (every member required: an absent fact is an explicit `null`). */
 export interface VictimNodeCase {
@@ -49,8 +58,10 @@ export interface VictimNodeCase {
   readonly mintedFactKey: string
   /** The legacy fallback id: the S6 sub-resource, the W10 created object, or the CWE-306 claim's id (`null` = none). */
   readonly fallbackId: string | null
-  /** The canary's sequenced exchange pool (anchor, probe, readbacks, controls, transcript) the R3-05 port reads. */
+  /** The canary's sequenced exchange pool (anchor, probe, readbacks, controls, transcript). */
   readonly pending: readonly TenancyCanaryExchange[]
+  /** OB-B1: the prior-run grants' OWN fact graph (an independent timeline, sealed apart, never merged into `graph`). */
+  readonly priorRun: EvidenceFactGraph
 }
 
 /** The claim shape: a baseline id (no wire mint), a credential-free probe (CWE-306), a same-tenant peer probe. */
@@ -60,30 +71,54 @@ export interface VictimClaimShape {
   readonly peer: boolean
 }
 
-/** A legacy anchor binding: its bound victim id (`null` = unbound). */
+/** A bound victim node: its id (`null` = unbound). */
 export interface BoundNode {
   readonly id: string | null
 }
 
-/** R3-05 nested-entity anchor binding over the resolved fallback id (the canary's own `anchorBinding`). */
-export type AnchorBindingPort<A extends BoundNode> = (
-  graph: EvidenceFactGraph,
-  anchor: TenancyCanaryExchange,
-  input: TenancyCanaryInput,
-  isBaseline: boolean,
-  fallbackId: string | null,
-  pool: readonly TenancyCanaryExchange[],
-  peerProbe: boolean,
-) => A
+/**
+ * The selector-bound victim node the oracle's gates read: the bound id, every id its vetoes cover (the innermost canary
+ * record is kept beside a promoted id), and the probe audience (`b10a_listing`: a listing probe bound an FK).
+ */
+export interface AnchoredNode extends BoundNode {
+  readonly vetoIds: readonly string[]
+  readonly extraIds: readonly string[]
+  readonly audience: 'exact' | 'b10a_listing'
+}
 
-/** GEN10-W2 own-ID alias of the anchor-bound node (`tenancy-created-id.ts`). */
+/** GEN10-W2 own-ID alias of the selector-bound node (`tenancy-created-id.ts`). */
 export type OwnIdAliasPort<A extends BoundNode> = (
   graph: EvidenceFactGraph,
   input: TenancyCanaryInput,
   anchor: TenancyCanaryExchange,
   closed: boolean,
-  bound: A,
+  bound: AnchoredNode,
 ) => A & { readonly ownIds: readonly string[] }
+
+/** The canary's own reads of the anchor and the probe (k3 oracle primitives; every member required). */
+export interface AnchorReadPort {
+  /** The id of the innermost record holding the canary in the anchor's response (`null`: none). */
+  readonly innermostRecord: (
+    graph: EvidenceFactGraph,
+    anchor: TenancyCanaryExchange,
+    input: TenancyCanaryInput,
+  ) => string | null
+  /** C10 cliff 5: bound id `id` unless the probe lists the canary off it (`null`: an off-target listed canary). */
+  readonly listedTarget: (
+    graph: EvidenceFactGraph,
+    input: TenancyCanaryInput,
+    id: string | null,
+    inner: string | null,
+  ) => string | null
+  /** B10a: a post-probe named stranger's denial scopes the listing probe's audience of FK `fk`. */
+  readonly listingAudience: (
+    graph: EvidenceFactGraph,
+    anchor: TenancyCanaryExchange,
+    input: TenancyCanaryInput,
+    pool: readonly TenancyCanaryExchange[],
+    fk: string,
+  ) => boolean
+}
 
 /** The canary's sealed-transcript primitives (`tenancy-location-id.ts`; every member required). */
 export interface TranscriptSealPort {
@@ -97,7 +132,7 @@ export interface TranscriptSealPort {
 
 /** Every k3 oracle primitive the victim-node binding reads, injected by the canary (every member required). */
 export interface VictimNodePort<A extends BoundNode> {
-  readonly anchorBinding: AnchorBindingPort<A>
+  readonly anchor: AnchorReadPort
   readonly withOwnIdAlias: OwnIdAliasPort<A>
   readonly seal: TranscriptSealPort
 }
@@ -108,7 +143,7 @@ export interface VictimNodeRefutation {
   readonly detail: string
 }
 
-/** The bound legacy node (the anchor binding with its own-ID aliases), or the graph's refutation of it. */
+/** The selector-bound node (with its own-ID aliases), or the graph's refutation of it. */
 export type VictimNodeBinding<A extends BoundNode> =
   | ({ readonly kind: 'bound' } & A & { readonly ownIds: readonly string[] })
   | VictimNodeRefutation
@@ -116,7 +151,7 @@ export type VictimNodeBinding<A extends BoundNode> =
 /** The graph rejections that refute the claim (prober = owner / prober's own mint); the rest never judged it. */
 const GRAPH_REFUTES: ReadonlySet<ObjectBindingRejectCode> = new Set(['owner_is_probe_principal'])
 
-/** Binds the victim node (legacy chain), then lets the object-binding graph refute it (see the module header). */
+/** Binds the victim node on the selector, then lets the object-binding graph refute it (see the module header). */
 export function victimNodeBinding<A extends BoundNode>(
   graph: EvidenceFactGraph,
   input: TenancyCanaryInput,
@@ -126,28 +161,89 @@ export function victimNodeBinding<A extends BoundNode>(
 ): VictimNodeBinding<A> {
   const { isBaseline, unauth, peer } = shape
   const closed = isBaseline || unauth || peer
-  const anchored = port.anchorBinding(
-    graph,
-    c.anchor,
-    input,
-    isBaseline,
-    c.fallbackId,
-    c.pending,
-    peer,
-  ) // R3-05
+  if (isBaseline) {
+    const canary = input.victimCanary
+    const node = { id: canary, vetoIds: [canary], extraIds: [], audience: 'exact' } as const
+    return { kind: 'bound', ...port.withOwnIdAlias(graph, input, c.anchor, closed, node) }
+  }
+  const inner = port.anchor.innermostRecord(graph, c.anchor, input)
+  const start = inner ?? c.fallbackId
+  const inputs =
+    start === null
+      ? null
+      : victimLegsInputs(
+          graph,
+          input,
+          c.anchor,
+          c.mintedFactKey,
+          c.pending,
+          start,
+          port.seal,
+          c.priorRun,
+        )
+  const leg = inputs === null ? null : selectBoundObjectLeg(inputs.legs)
+  const promoted =
+    inputs === null || leg === null || input.mode !== 'read' || inner === null
+      ? null
+      : promotionOf(inputs.legs, leg, raw =>
+          port.anchor.listingAudience(graph, c.anchor, input, c.pending, raw),
+        )
+  const id = port.anchor.listedTarget(graph, input, promoted?.id ?? start, inner)
+  const extraIds = id !== null && inner !== null && inner !== id ? [inner] : []
+  const anchored: AnchoredNode = {
+    id,
+    vetoIds: id === null ? [] : [id, ...extraIds],
+    extraIds,
+    audience: promoted?.leg.leg === 'listed_fk' ? 'b10a_listing' : 'exact',
+  }
   const bind = port.withOwnIdAlias(graph, input, c.anchor, closed, anchored) // GEN10-W2
   const refuted =
-    isBaseline || unauth || bind.id === null
+    unauth || bind.id === null || inputs === null || leg === null
       ? null
-      : graphRefutation(graph, input, c, bind.id, port.seal)
+      : graphRefutation(input, inputs, replayOf(inputs, leg, bind.id))
   return refuted ?? { kind: 'bound', ...bind }
+}
+
+type SelectedLeg = Extract<BoundObjectLeg, { readonly kind: 'selected' }>
+
+/**
+ * The selection's promotion of the start node to another object, with that object's id exactly as the probe sends it
+ * (`null`: the selection is the start node itself, a veto, or a B10a listing FK without its audience witness).
+ */
+function promotionOf(
+  legs: ObjectBindingLegsCase,
+  leg: BoundObjectLeg,
+  listingAudience: (raw: string) => boolean,
+): { readonly id: string; readonly leg: SelectedLeg } | null {
+  if (leg.kind !== 'selected' || leg.node === legs.node) return null
+  const at = resolveScopedAddress(legs.probe.request, leg.node, [])
+  const raw = at.kind === 'scoped' ? at.slots.find(s => s.folded === leg.node)?.exact : undefined
+  if (raw === undefined || (leg.leg === 'listed_fk' && !listingAudience(raw))) return null
+  return { id: raw, leg }
+}
+
+/** The graph replay of bound id `id`: the selection's own mint and claims when it selected `id`, else none. */
+function replayOf(
+  inputs: VictimLegsInputs,
+  leg: BoundObjectLeg,
+  id: string,
+): {
+  readonly node: AttestedObjectId
+  readonly mint: BindingExchange
+  readonly anchors: readonly ScopeAnchorClaim[]
+} | null {
+  const node = objectBindingKey(victimPrivateObjectHandle(id))
+  if (node === null) return null
+  return leg.kind === 'selected' && leg.node === node && leg.nodeMint !== null
+    ? { node, mint: leg.nodeMint, anchors: leg.anchors }
+    : { node, mint: inputs.mintRow, anchors: [] }
 }
 
 /** `f` as one sealed graph ledger row of view `v` (`null` = the seal refused it: unobservable). */
 function bindingExchange(
   v: EvidenceView,
   f: FactExchange,
-  fingerprints: ReadonlyMap<string, string | null>,
+  custody: PoolCustody,
   seal: TranscriptSealPort,
 ): BindingExchange | null {
   const ref = v.ref(f.exchangeId)
@@ -155,12 +251,62 @@ function bindingExchange(
   return {
     ref,
     principal: seal.factPrincipalKey(f),
-    credentialFingerprint: fingerprints.get(f.exchangeId) ?? null,
+    credentialFingerprint: custody.fingerprints.get(f.exchangeId) ?? null,
     tenant: hostTenantHandle(f.tenant),
     roleTier: f.role === null ? { kind: 'absent' } : { kind: 'host_attested', tier: f.role },
     origin: f.origin,
     request: seal.sealedAddressRequest(v, f),
+    generation: custody.current.get(f.exchangeId) === true ? 'current' : 'superseded',
+    responseHeaderValues: sealedResponseHeaderValues(v, ref, Object.keys(f.responseHeaders)),
   }
+}
+
+/** The pooled exchanges' host custody by fact id: credential fingerprint and broker generation. */
+interface PoolCustody {
+  /** A blank fingerprint is unrecorded; a transcript repeat wins (it is later). */
+  readonly fingerprints: ReadonlyMap<string, string | null>
+  /** `true`: every pooled exchange of the fact id carries no `evidenceInvalid` tag (no pool match: superseded). */
+  readonly current: ReadonlyMap<string, boolean>
+}
+
+function poolCustody(pool: readonly TenancyCanaryExchange[]): PoolCustody {
+  const fingerprints = new Map<string, string | null>()
+  const current = new Map<string, boolean>()
+  for (const x of pool) {
+    const id = oracleFactId(x)
+    fingerprints.set(id, x.credentialFingerprint?.trim() || null)
+    current.set(id, current.get(id) !== false && !isStaleGenerationEvidence(x))
+  }
+  return { fingerprints, current }
+}
+
+/**
+ * The prior-run grants as their own sealed view (`ObjectBindingLegsCase.priorRun`): `none` without grants;
+ * `unsealable` when the seal refuses the timeline, a grant never entered its fact graph, or a row cannot be sealed.
+ */
+function priorRunView(
+  prior: EvidenceFactGraph,
+  grants: readonly TenancyCanaryExchange[],
+  seal: TranscriptSealPort,
+): ObjectBindingLegsCase['priorRun'] {
+  if (grants.length === 0 && prior.exchanges.length === 0) return { kind: 'none' }
+  if (grants.some(x => !prior.exchangesById.has(oracleFactId(x)))) return { kind: 'unsealable' }
+  const view = seal.sealFactTranscript(prior.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
+  if (view === null) return { kind: 'unsealable' }
+  const custody = poolCustody(grants)
+  const ledger: PriorRunExchange[] = []
+  for (const f of prior.exchanges) {
+    const row = bindingExchange(view, f, custody, seal)
+    if (row === null) return { kind: 'unsealable' }
+    const body = view.rawBodyText(row.ref, 'response')
+    const lossy =
+      'kind' in body && body.suffix === 'pre_parsed_lossy' && f.responseJson !== undefined
+    ledger.push({
+      row,
+      preParsed: lossy ? { kind: 'json', value: f.responseJson } : { kind: 'none' },
+    })
+  }
+  return { kind: 'sealed', view, ledger }
 }
 
 /** The probe's claimed effect on the node, with its owner-side readbacks (`null` = no graph effect claim). */
@@ -195,22 +341,6 @@ function factIdsByHostId(
     const id = oracleFactId(x)
     const had = out.get(x.exchangeId)
     out.set(x.exchangeId, had === undefined || had === id ? id : null)
-  }
-  return out
-}
-
-/** Every sealed response header value of `ref` under the fact's recorded header names (`null`: unobservable). */
-function sealedHeaderValues(
-  view: EvidenceView,
-  ref: BindingExchange['ref'],
-  names: readonly string[] | undefined,
-): readonly string[] | null {
-  if (names === undefined) return null
-  const out: string[] = []
-  for (const name of names) {
-    const lines = view.wireHeaders(ref, 'response', name)
-    if ('kind' in lines) return null
-    out.push(...lines.map(l => view.read(l)))
   }
   return out
 }
@@ -254,7 +384,7 @@ function lazyShareFlags(build: () => ShareFlagPredicate): ShareFlagPredicate {
 
 /** The PRG claim of the probe over sealed ledger rows (`ref`: the row of one canary exchange, `null` = absent). */
 function prgClaimOf(
-  input: TenancyCanaryInput,
+  input: PrgRunInput,
   row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null,
 ): PrgClaim {
   switch (input.mode) {
@@ -281,6 +411,47 @@ export interface VictimLegsInputs {
   readonly rowOfFact: (factId: string) => BindingExchange | null
 }
 
+/** ONE sealed view of the graph's facts with the probe and mint rows (`null`: unsealable, or the probe / mint absent). */
+interface SealedRun {
+  readonly view: EvidenceView
+  readonly ledger: readonly BindingExchange[]
+  readonly owner: PrincipalCustodyKey
+  readonly probeRow: BindingExchange
+  readonly mintRow: BindingExchange
+  readonly pool: readonly TenancyCanaryExchange[]
+  readonly refOf: (factId: string) => BindingExchange['ref'] | null
+  readonly rowOfFact: (factId: string) => BindingExchange | null
+  readonly row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null
+}
+
+function sealedRun(
+  graph: EvidenceFactGraph,
+  input: PrgRunInput,
+  mintKey: string,
+  pending: readonly TenancyCanaryExchange[],
+  seal: TranscriptSealPort,
+): SealedRun | null {
+  const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
+  const mint = graph.exchangesById.get(mintKey)
+  const owner = mint ? seal.factPrincipalKey(mint) : null
+  if (view === null || mint === undefined || owner === null) return null
+  const pool = [...pending, ...(input.transcript ?? [])]
+  const custody = poolCustody(pool)
+  const rows = graph.exchanges.map(f => bindingExchange(view, f, custody, seal))
+  const ledger = rows.filter((r): r is BindingExchange => r !== null)
+  const refOf = (id: string) => ledger.find(r => r.ref === view.ref(id))?.ref ?? null
+  const rowOfFact = (id: string) => {
+    const ref = refOf(id)
+    return ref === null ? null : (ledger.find(x => x.ref === ref) ?? null)
+  }
+  const row = (x: TenancyCanaryExchange | undefined) =>
+    x === undefined ? null : rowOfFact(oracleFactId(x))
+  const probeRow = row(input.probeExchange)
+  const mintRow = rowOfFact(mintKey)
+  if (ledger.length !== rows.length || probeRow === null || mintRow === null) return null
+  return { view, ledger, owner, probeRow, mintRow, pool, refOf, rowOfFact, row }
+}
+
 /**
  * The bound-object selector case of node `victimId` minted at fact `mintKey`, over ONE sealed view of the graph's facts
  * (`null`: the seal refused the transcript, an exchange is unsealable, or the probe / mint / effect claim is absent).
@@ -293,33 +464,16 @@ export function victimLegsInputs(
   pending: readonly TenancyCanaryExchange[],
   victimId: string,
   seal: TranscriptSealPort,
+  priorRun: EvidenceFactGraph,
 ): VictimLegsInputs | null {
-  const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
-  const mint = graph.exchangesById.get(mintKey)
   const mintedId = objectBindingKey(victimPrivateObjectHandle(victimId))
-  const owner = mint ? seal.factPrincipalKey(mint) : null
-  if (view === null || mint === undefined || mintedId === null || owner === null) return null
-  const pool = [...pending, ...(input.transcript ?? [])]
-  // Every pooled exchange's host credential fingerprint (a blank one is unrecorded; a transcript repeat wins: it is later).
-  const fingerprints = new Map(
-    pool.map(x => [oracleFactId(x), x.credentialFingerprint?.trim() || null] as const),
-  )
-  const rows = graph.exchanges.map(f => bindingExchange(view, f, fingerprints, seal))
-  const ledger = rows.filter((r): r is BindingExchange => r !== null)
-  const refOf = (id: string) => ledger.find(r => r.ref === view.ref(id))?.ref ?? null
-  const rowOf = (r: BindingExchange['ref'] | null) => ledger.find(x => x.ref === r) ?? null
-  const rowOfFact = (id: string) => rowOf(refOf(id))
+  const run = mintedId === null ? null : sealedRun(graph, input, mintKey, pending, seal)
+  if (run === null || mintedId === null) return null
+  const { view, ledger, owner, probeRow, mintRow, pool, refOf, rowOfFact } = run
   const effect = effectClaim(input, x => (x === undefined ? null : refOf(oracleFactId(x))))
-  const probeRow = rowOfFact(oracleFactId(input.probeExchange)),
-    mintRow = rowOfFact(mintKey),
-    anchorRow = rowOfFact(oracleFactId(anchor))
-  if (ledger.length !== rows.length || probeRow === null || mintRow === null || effect === null)
-    return null
+  const anchorRow = run.row(anchor)
+  if (effect === null) return null
   const hostIds = factIdsByHostId(pool)
-  const headerNamesOf = (r: BindingExchange['ref']): readonly string[] | undefined => {
-    const f = graph.exchanges.find(x => view.ref(x.exchangeId) === r)
-    return f === undefined ? undefined : Object.keys(f.responseHeaders)
-  }
   const legs: ObjectBindingLegsCase = {
     view,
     ledger,
@@ -337,50 +491,99 @@ export function victimLegsInputs(
       const fact = hostIds.get(id)
       return fact === undefined || fact === null ? null : refOf(fact)
     },
-    responseHeaderValues: x => sealedHeaderValues(view, x.ref, headerNamesOf(x.ref)),
-    prg: prgClaimOf(input, x => (x === undefined ? null : rowOfFact(oracleFactId(x)))),
+    priorRun: priorRunView(priorRun, input.priorRunGrants ?? [], seal),
+    prg: prgClaimOf(input, run.row),
   }
   return { legs, effect, mintRow, pool, rowOfFact }
 }
 
-/** The graph's refutation of the legacy-bound node `victimId` minted at `c.mintedFactKey`, or `null` (never a credit). */
-function graphRefutation(
+/** The canary input fields the sealed PRG run reads (every exchange the canary pools, plus the PRG claim). */
+export type PrgRunInput = Pick<
+  TenancyCanaryInput,
+  | 'mode'
+  | 'victimCanary'
+  | 'mutationCanary'
+  | 'victimSetupExchange'
+  | 'attackerBaselineExchange'
+  | 'beforeReadExchange'
+  | 'probeExchange'
+  | 'afterReadExchange'
+  | 'controlExchanges'
+  | 'anonExchanges'
+  | 'transcript'
+>
+
+/**
+ * The PRG-created node the k2 PRG leg binds (`id`: exactly as the create's `Location` / show page spells it), or a write
+ * that addresses it while its owner after-read never rendered the mutation canary (the id stands, the effect is unproven).
+ */
+export type PrgNodeBinding =
+  | { readonly kind: 'bound'; readonly id: string; readonly arm: PrgArm }
+  | { readonly kind: 'write_unlanded'; readonly id: string }
+
+/**
+ * OB-B2: the sole PRG binding of the probe over ONE sealed view of the graph's facts. The mint's PRG start id
+ * (`prgStartIds`) is judged in full by the k2 PRG leg; exactly ONE bound (or write-unlanded) node binds, and anything
+ * else (none, two, an unsealable transcript) binds nothing (fail closed).
+ */
+export function prgNodeBinding(
   graph: EvidenceFactGraph,
-  input: TenancyCanaryInput,
-  c: VictimNodeCase,
-  victimId: string,
+  input: PrgRunInput,
+  mintKey: string,
   seal: TranscriptSealPort,
+): PrgNodeBinding | null {
+  const opt = (x: TenancyCanaryExchange | undefined) => (x === undefined ? [] : [x])
+  const pending = [
+    ...opt(input.victimSetupExchange),
+    input.probeExchange,
+    ...opt(input.attackerBaselineExchange),
+    ...opt(input.beforeReadExchange),
+    ...opt(input.afterReadExchange),
+    ...(input.controlExchanges ?? []),
+    ...(input.anonExchanges ?? []),
+  ]
+  const run = sealedRun(graph, input, mintKey, pending, seal)
+  if (run === null) return null
+  const sealed = {
+    view: run.view,
+    ledger: run.ledger,
+    probe: run.probeRow,
+    owner: run.owner,
+    nodeMint: run.mintRow,
+    canary: input.victimCanary,
+    responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
+    prg: prgClaimOf(input, run.row),
+  }
+  const hits = prgStartIds(sealed).flatMap((id): PrgNodeBinding[] => {
+    const node = objectBindingKey(victimPrivateObjectHandle(id))
+    const leg = node === null ? null : prgObjectLeg({ ...sealed, node })
+    if (leg?.kind === 'bound') return [{ kind: 'bound', id, arm: leg.arm }]
+    return leg?.kind === 'refused' && leg.refusal === 'write_unlanded'
+      ? [{ kind: 'write_unlanded', id }]
+      : []
+  })
+  return hits.length === 1 ? hits[0]! : null
+}
+
+/** The graph's refutation of the bound node replayed at `replay`, or `null` (never a credit). */
+function graphRefutation(
+  input: TenancyCanaryInput,
+  inputs: VictimLegsInputs,
+  replay: ReturnType<typeof replayOf>,
 ): VictimNodeRefutation | null {
-  const inputs = victimLegsInputs(
-    graph,
-    input,
-    c.anchor,
-    c.mintedFactKey,
-    c.pending,
-    victimId,
-    seal,
-  )
-  if (inputs === null) return null
-  const { legs, effect, mintRow, pool, rowOfFact } = inputs
-  const { view, ledger, owner, node: mintedId } = legs
-  const leg = selectBoundObjectLeg(legs)
-  // The graph replays the legacy-bound node only: a selection of another object (a promoted container the legacy chain
-  // did not bind) or a veto leaves the node at its legacy mint with no claims; the refuting code precedes every claim.
-  const replay =
-    leg.kind === 'selected' && leg.node === mintedId && leg.nodeMint !== null
-      ? { mint: leg.nodeMint, anchors: leg.anchors }
-      : { mint: mintRow, anchors: [] }
+  if (replay === null) return null
+  const { legs, effect, pool, rowOfFact } = inputs
   const verdict = resolveObjectBindingGraph({
-    view,
-    ledger,
+    view: legs.view,
+    ledger: legs.ledger,
     probe: legs.probe.ref,
-    owner,
-    // The graph never reads a wire-created node's slot role; the id is the legacy-bound victim id.
+    owner: legs.owner,
+    // The graph never reads a wire-created node's slot role; the id is the bound victim id.
     origin: {
       kind: 'wire_created',
       mintRef: replay.mint.ref,
       slot: { plane: 'body_json', slotPath: '' },
-      mintedId,
+      mintedId: replay.node,
     },
     canary: input.victimCanary,
     anchors: replay.anchors,

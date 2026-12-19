@@ -1,17 +1,14 @@
 /**
- * OB-W2A prep 8: the tenancy canary's created-object binding with the PRG leg shadowed (test-only spy).
+ * OB-B2: the tenancy canary's created-object binding with the k2 PRG binding recorded (test-only spy).
  *
  * `prg-leg-spy-hooks.ts` resolves ONLY `tenancy-canary.ts`'s import of `tenancy-created-id.ts` to this module, so the real
- * canary runs unchanged while every `createdObjectBinding` call it makes is recorded here: the legacy PRG decision
- * (`prgHtmlReadBinding` for a read, `prgHtmlWriteBinding` for a non-peer write over a non-JSON create, the write's
- * after-read `holds` included) beside the k2 `prgObjectLeg` started STANDALONE from the PRG created id the create's own
- * sealed `Location` names (`prgCreatedId`), never from the legacy pick. Every other export is the real module's.
+ * canary runs unchanged while every PRG-eligible `createdObjectBinding` call it makes (a read, or a non-peer write over a
+ * non-JSON create) is recorded here: the authoritative k2 PRG binding (`prgNodeBinding`, the sole PRG authority since the
+ * legacy bindings were deleted), the created-object id the canary actually received, and the k2 PRG leg replayed
+ * STANDALONE from EVERY segment of the create's sealed `Location` and every PRG start id (an adversarial start: no start
+ * may bind a node other than the authoritative one). Every other export is the real module's.
  */
-import {
-  createdObjectBinding as realBinding,
-  prgHtmlReadBinding,
-  prgHtmlWriteBinding,
-} from '../../src/server/kernel/oracles/tenancy-created-id.ts'
+import { createdObjectBinding as realBinding } from '../../src/server/kernel/oracles/tenancy-created-id.ts'
 import { isNonJsonCreate } from '../../src/server/kernel/oracles/tenancy-created-id-html-read.ts'
 import * as locationId from '../../src/server/kernel/oracles/tenancy-location-id.ts'
 import { oracleFactId } from '../../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
@@ -19,11 +16,17 @@ import {
   objectBindingKey,
   victimPrivateObjectHandle,
 } from '../../src/server/kernel/support/entity-handle.ts'
+import { prgLocationSegments } from '../../src/server/kernel/support/object-binding-prg-arms.ts'
 import {
-  prgLocationSegments,
   prgObjectLeg,
+  prgStartIds,
 } from '../../src/server/kernel/support/object-binding-prg-legs.ts'
-import { victimLegsInputs } from '../../src/server/kernel/support/tenancy-graph-binding.ts'
+import { buildOracleFactGraph } from '../../src/server/kernel/oracles/tenancy-visibility.ts'
+import {
+  prgNodeBinding,
+  victimLegsInputs,
+} from '../../src/server/kernel/support/tenancy-graph-binding.ts'
+import type { BindingExchange } from '../../src/server/kernel/support/object-binding-types.ts'
 import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
@@ -31,54 +34,46 @@ import type {
 
 export * from '../../src/server/kernel/oracles/tenancy-created-id.ts'
 
-/** One shadowed call: the legacy PRG id (`null`: refused) and the standalone k2 PRG leg. */
+/** One recorded PRG-eligible call: the authoritative k2 PRG binding beside every adversarial standalone start. */
 export interface PrgShadow {
   readonly canary: string
   readonly mode: string
   readonly peer: boolean
-  readonly legacy: { readonly id: string; readonly collection: boolean } | null
-  /** `not_prg`, `bound:<arm>` or `refused:<refusal>`. */
+  /** `not_prg`, `bound:<arm>`, `write_unlanded` or `refused:<refusal>` (the leg from the PRG start id). */
   readonly k2: string
-  /** The node the k2 leg started from (the create's `Location` id; `null`: none). */
-  readonly start: string | null
-  /** `same` | `lost` | `promoted` | `refused` (both refuse) | `other` (k2 bound another node than the legacy id). */
-  readonly cls: 'same' | 'lost' | 'promoted' | 'refused' | 'other'
+  /** The authoritative PRG id (`null`: none bound). */
+  readonly id: string | null
+  /** The created-object id the canary received from the real binding (`null`: none). */
+  readonly made: string | null
+  /** Every node an adversarial start bound that is not the authoritative PRG node (must stay empty). */
+  readonly rogue: readonly string[]
   /** The probe's method and target (names the call in a failure message). */
   readonly probe: string
 }
 
 const recorded: PrgShadow[] = []
 
-function legacyPrg(
+/** The call is PRG-eligible exactly where the canary asks the k2 PRG leg (a read, or a non-peer non-JSON-create write). */
+function eligible(
   graph: Parameters<typeof realBinding>[0],
   mintKey: string,
   w: TenancyCanaryInput,
   peer: boolean,
-): { readonly id: string; readonly collection: boolean } | null | 'skip' {
-  const mf = graph.exchangesById.get(mintKey),
-    pf = graph.exchangesById.get(oracleFactId(w.probeExchange))
-  if (!mf || !pf) return 'skip'
-  if (w.mode === 'read') return prgHtmlReadBinding(graph, mf, pf, w, peer)
-  if (w.mode !== 'write' || peer || !isNonJsonCreate(mf)) return 'skip'
-  const b = prgHtmlWriteBinding(graph, mf, pf, w)
-  const af = w.afterReadExchange && graph.exchangesById.get(oracleFactId(w.afterReadExchange))
-  const holds = !!b && !!af && !!w.mutationCanary && b.holds(af, b.id, w.mutationCanary)
-  return b && holds ? b : null
+): boolean {
+  const mf = graph.exchangesById.get(mintKey)
+  if (!mf || !graph.exchangesById.get(oracleFactId(w.probeExchange))) return false
+  return w.mode === 'read' || (w.mode === 'write' && !peer && isNonJsonCreate(mf))
 }
 
-/**
- * The k2 PRG leg standalone: from the legacy PRG id when legacy bound one (its TP start), else from EVERY segment of the
- * create's sealed `Location` (an adversarial start: no candidate may bind where legacy refused). The first bound start
- * wins; otherwise the legacy start's (or the terminal segment's) outcome is reported.
- */
-function k2Prg(
+/** The k2 PRG leg standalone from every sealed `Location` segment and PRG start id: the bound node keys and the start id's outcome. */
+function standalone(
   graph: Parameters<typeof realBinding>[0],
   mintKey: string,
   w: TenancyCanaryInput,
-  legacyId: string | null,
-): { readonly outcome: string; readonly start: string | null; readonly node: string | null } {
+): { readonly bound: ReadonlySet<string>; readonly outcome: string } {
   const opt = (x: TenancyCanaryExchange | undefined) => (x === undefined ? [] : [x])
-  const anchor = w.victimSetupExchange ?? w.probeExchange
+  const anchor =
+    (w.mode === 'read' ? w.victimSetupExchange : w.beforeReadExchange) ?? w.probeExchange
   const pending = [
     anchor,
     w.probeExchange,
@@ -89,61 +84,55 @@ function k2Prg(
     ...(w.anonExchanges ?? []),
     ...(w.transcript ?? []),
   ]
-  const at = victimLegsInputs(graph, w, anchor, mintKey, pending, 'prg', locationId)
-  if (at === null) return { outcome: 'not_prg', start: null, node: null }
-  const starts =
-    legacyId !== null
-      ? [legacyId]
-      : [...(prgLocationSegments(at.legs.view, at.mintRow) ?? [])].reverse()
-  const runs = starts.flatMap(start => {
+  const prior = buildOracleFactGraph(w.priorRunGrants ?? [])
+  const at = victimLegsInputs(graph, w, anchor, mintKey, pending, 'prg', locationId, prior)
+  if (at === null) return { bound: new Set(), outcome: 'not_prg' }
+  const sealed = {
+    ...at.legs,
+    responseHeaderValues: (x: BindingExchange) => x.responseHeaderValues,
+  }
+  const startIds = prgStartIds(sealed)
+  const starts = [...startIds, ...(prgLocationSegments(at.legs.view, at.mintRow) ?? [])]
+  const bound = new Set<string>()
+  let outcome = 'not_prg'
+  for (const [i, start] of starts.entries()) {
     const node = objectBindingKey(victimPrivateObjectHandle(start))
-    if (node === null) return []
-    const leg = prgObjectLeg({ ...at.legs, node })
-    const outcome =
-      leg.kind === 'bound'
-        ? `bound:${leg.arm}`
-        : leg.kind === 'refused'
-          ? `refused:${leg.refusal}`
-          : 'not_prg'
-    return [{ outcome, start, node }]
-  })
-  return (
-    runs.find(r => r.outcome.startsWith('bound:')) ??
-    runs.find(r => r.outcome !== 'not_prg') ??
-    runs[0] ?? { outcome: 'not_prg', start: null, node: null }
-  )
+    if (node === null) continue
+    const leg = prgObjectLeg({ ...sealed, node })
+    if (leg.kind === 'bound') bound.add(node)
+    if (i === 0 && startIds.length > 0)
+      outcome =
+        leg.kind === 'bound'
+          ? `bound:${leg.arm}`
+          : leg.kind === 'refused'
+            ? leg.refusal === 'write_unlanded'
+              ? 'write_unlanded'
+              : `refused:${leg.refusal}`
+            : 'not_prg'
+  }
+  return { bound, outcome }
 }
 
 export const createdObjectBinding: typeof realBinding = (graph, mintKey, w, peer) => {
   const input = w as TenancyCanaryInput
-  const legacy = legacyPrg(graph, mintKey, input, peer)
-  if (legacy !== 'skip') {
-    const k2 = k2Prg(graph, mintKey, input, legacy === null ? null : legacy.id)
-    const bound = k2.outcome.startsWith('bound:')
-    const legacyKey =
-      legacy === null ? null : objectBindingKey(victimPrivateObjectHandle(legacy.id))
-    const cls: PrgShadow['cls'] =
-      legacy === null
-        ? bound
-          ? 'promoted'
-          : 'refused'
-        : !bound
-          ? 'lost'
-          : k2.node === legacyKey
-            ? 'same'
-            : 'other'
+  const made = realBinding(graph, mintKey, w, peer)
+  if (eligible(graph, mintKey, input, peer)) {
+    const k2 = prgNodeBinding(graph, input, mintKey, locationId)
+    const id = k2?.id ?? null
+    const key = id === null ? null : objectBindingKey(victimPrivateObjectHandle(id))
+    const shadow = standalone(graph, mintKey, input)
     recorded.push({
       canary: input.victimCanary,
       mode: input.mode,
       peer,
-      legacy: legacy && { id: legacy.id, collection: legacy.collection },
-      k2: k2.outcome,
-      start: k2.start,
-      cls,
+      k2: shadow.outcome,
+      id,
+      made: made?.id ?? null,
+      rogue: [...shadow.bound].filter(n => n !== key),
       probe: `${input.probeExchange.method} ${input.probeExchange.path}`,
     })
   }
-  return realBinding(graph, mintKey, w, peer)
+  return made
 }
 
 /** The shadowed calls recorded since the last call (the buffer is cleared). */

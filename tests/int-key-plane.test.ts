@@ -78,6 +78,8 @@ function seal(arms: readonly Arm[]) {
       tenant: hostTenantHandle(a.tenant),
       roleTier: { kind: 'host_attested', tier: 'member' } as const,
       origin: ORIGIN,
+      generation: 'current' as const,
+      responseHeaderValues: null,
       request: {
         method: 'GET',
         target: a.target,

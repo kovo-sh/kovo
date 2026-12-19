@@ -3,7 +3,8 @@
  * (scripts/pool-scheduler.mjs runRemoteGate), so a merge gate on node B hits the PASSes a pre-enqueue run recorded on
  * node A (or on the coordinator), and the coordinator learns every remote PASS.
  *
- *   ship:  the coordinator's fresh entries for the gated tree ride INSIDE the gate script (ssh stdin, no extra scp):
+ *   ship:  the coordinator's fresh entries (and their `toolchains/` sidecars) for the gated tree ride INSIDE the gate
+ *          script (ssh stdin, no extra scp):
  *          `remoteGateMemoSeedLines` writes each into the node's memo dir (tmp + rename) before the gate runs, then
  *          stamps `$REMOTE_TMP/gate-memo.since`.
  *   pull:  after a green gate, `remoteGateMemoPullLines` prints every entry for the gated tree written after that
@@ -30,8 +31,8 @@
  * Every record and memo entry rides base64 (`printf '%s' '<b64>' | base64 -d`): any valid JSON ships verbatim.
  */
 import { spawnSync } from 'node:child_process'
-import { createHash, randomBytes } from 'node:crypto'
-import { installMemoEntry, memoEntriesForTree } from './gate-memo.mts'
+import { randomBytes } from 'node:crypto'
+import { installMemoEntry, memoEntriesForTree, memoLinePath } from './gate-memo.mts'
 import { gateUnitCacheMode } from './gate-unit-cache.mts'
 import { GATE_UNIT_CONSULT_ENV, readConsultLatch } from './gate-unit-cache-latch.mts'
 import {
@@ -56,49 +57,42 @@ const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
 const writeLine = (text: string, tmp: string, dest: string): string =>
   `printf '%s' ${quote(b64(`${text}\n`))} | base64 -d > ${tmp} && mv -f ${tmp} ${dest} 2>/dev/null || rm -f ${tmp}`
 
-/** The memo key name of an entry line (null: not a JSON object with a key). */
-function memoName(entry: string): string | null {
-  let key: unknown
-  try {
-    key = (JSON.parse(entry) as { key?: unknown } | null)?.key
-  } catch {
-    return null
-  }
-  return key === undefined
-    ? null
-    : `${createHash('sha256').update(JSON.stringify(key)).digest('hex')}.json`
-}
-
 /** The coordinator's fresh memo entry lines for `sha`'s tree in `repoDir` (none when the tree is unresolvable). */
 export function remoteGateMemoEntries(repoDir: string, sha: string, env: Env): string[] {
   const r = spawnSync('git', ['-C', repoDir, 'rev-parse', '--verify', '--quiet', `${sha}^{tree}`], {
     encoding: 'utf8',
   })
   const tree = r.status === 0 ? String(r.stdout).trim() : ''
-  return tree ? memoEntriesForTree(tree, env).filter(l => memoName(l) !== null) : []
+  return tree ? memoEntriesForTree(tree, env).filter(l => memoLinePath(l) !== null) : []
 }
 
 /** POSIX sh lines (gate script, before the gate runs): install `entries` into the node's memo dir, stamp the start. */
 export function remoteGateMemoSeedLines(entries: readonly string[]): string[] {
   const lines = [
     'GATE_MEMO_DIR="${KOVO_GATE_MEMO_DIR:-$HOME/.cache/kovo-gate-memo}"',
-    'mkdir -p "$GATE_MEMO_DIR" 2>/dev/null || true',
+    'mkdir -p "$GATE_MEMO_DIR/toolchains" 2>/dev/null || true',
   ]
   for (const entry of entries) {
-    const name = memoName(entry)
-    if (name === null) continue
-    lines.push(writeLine(entry, `"$GATE_MEMO_DIR/.${name}.$$"`, `"$GATE_MEMO_DIR/${name}"`))
+    // `<hex>.json` or `toolchains/<hex>.json`: a content address, never a path taken from the line.
+    const path = memoLinePath(entry)
+    if (path === null) continue
+    const tmp = `"$GATE_MEMO_DIR/${path.replace(/[^/]+$/, n => `.${n}`)}.$$"`
+    lines.push(writeLine(entry, tmp, `"$GATE_MEMO_DIR/${path}"`))
   }
   lines.push(`: > ${SINCE}`)
   return lines
 }
 
-/** POSIX sh lines (after a green gate): print each entry for the gated tree written since the stamp, one per line. */
+/**
+ * POSIX sh lines (after a green gate): print each entry and `toolchains/` sidecar for the gated tree written since the
+ * stamp, one per line.
+ */
 export function remoteGateMemoPullLines(): string[] {
   return [
     'GATE_MEMO_TREE="$(git -C "$WT" rev-parse --verify --quiet "HEAD^{tree}" 2>/dev/null || true)"',
     `if [ -n "$GATE_MEMO_TREE" ] && [ -f ${SINCE} ]; then`,
-    `  find "$GATE_MEMO_DIR" -maxdepth 1 -name '*.json' -newer ${SINCE} 2>/dev/null | while read -r f; do`,
+    `  find "$GATE_MEMO_DIR" "$GATE_MEMO_DIR/toolchains" -maxdepth 1 -type f -name '*.json' -newer ${SINCE} 2>/dev/null |`,
+    '  while read -r f; do',
     '    if grep -q -F "\\"tree\\":\\"$GATE_MEMO_TREE\\"" "$f" 2>/dev/null; then',
     `      printf '%s%s\\n' '${REMOTE_GATE_MEMO_MARKER}' "$(cat "$f")" >&2`,
     '    fi',

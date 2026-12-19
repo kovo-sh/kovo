@@ -10,9 +10,13 @@
 #   3. the directly changed / nearest impacted fast tests (scripts/lib/preflight-test-select.ts within
 #      KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000; deferred suites are printed, never silently dropped);
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
-#   5. per-commit `Parity-case:` trailers (scripts/self-check-kernel-parity.sh -> the merge gate's own
-#      scripts/check-contract-change.ts against the same resolved base), only when the diff touches
-#      src/server/kernel/** or a manifest file;
+#   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
+#      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
+#      alone decides which commits need a trailer);
+#   5b. merge-enqueue hygiene guards (always run, ~1s): the pre-enqueue STALE_REVERT guard over the commits
+#      (scripts/lib/stale-revert-guard.mts --target <base>, exit 75 = INCONCLUSIVE) and the gate's zero-contention
+#      registries + legacy-oracle-freeze ratchet (scripts/check-zero-contention-registries.ts --base <base>), run
+#      directly so a memoized or inconclusive step 7 never hides the 0.1s bounce they cause at enqueue;
 #   6. the brief's `## Deliverable Check` manifest incl. argv-only exit_commands (scripts/check-cutover-manifest.mts
 #      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
 #      the dispatched brief (kovo-dispatch worker-exec exports it; a cutover-shaped $KOVO_WORKER_STREAM requires one);
@@ -41,7 +45,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,32p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -84,6 +88,18 @@ run() {
   "$@" 2>&1 | tee "$log"
   rc="${PIPESTATUS[0]}"
   ((rc == 0)) || { echo "worker-self-check: FAILED: $* (exit $rc)"; failed_step "$log"; }
+}
+# run_verdict <cmd...>: `run`, except exit 75 (INFRA_FAULT_EXIT: no verdict) is INCONCLUSIVE, never a pass or failure.
+run_verdict() {
+  RUN_N=$((RUN_N + 1))
+  local log="$LOG_DIR/run-$RUN_N.log" rc
+  "$@" 2>&1 | tee "$log"
+  rc="${PIPESTATUS[0]}"
+  if ((rc == 75)); then
+    echo "worker-self-check: INCONCLUSIVE: $* (deferred to merge gate)"; INCONCLUSIVE_STEPS+=("$STEP")
+  elif ((rc != 0)); then
+    echo "worker-self-check: FAILED: $* (exit $rc)"; failed_step "$log"
+  fi
 }
 # The failed steps (deduplicated, in order) and the last 15 non-blank lines of each failed command's log.
 failure_summary() {
@@ -158,8 +174,12 @@ else
   echo "no kernel files touched"
 fi
 
-step "per-commit Parity-case trailers (kernel diffs only)"
-run bash scripts/self-check-kernel-parity.sh --base "$BASE" < <(printf '%s\n' "${CHANGED[@]}")
+step "per-commit Parity-case / Contract-change trailers"
+run bash scripts/self-check-kernel-parity.sh --base "$BASE"
+
+step "merge-enqueue hygiene (stale-revert, zero-contention registries)"
+run_verdict node scripts/lib/stale-revert-guard.mts --repo "$ROOT" --target "$BASE"
+run node scripts/check-zero-contention-registries.ts --root "$ROOT" --base "$BASE"
 
 step "deliverable check (dispatched brief manifest)"
 if [[ -n "${KOVO_WORKER_BRIEF:-}" ]]; then

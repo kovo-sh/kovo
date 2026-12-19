@@ -586,8 +586,18 @@ When a scan of the lab app finishes, Kovo writes readable results into the repo,
 `findings.json`, `findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the
 full evidence stays in the dashboard. `kovo scan --json` reports the result in `data.export`: when `data.export.kind`
 is `written`, give the user the `data.export.report` path in your reply. To (re)write any run, use
-`kovo run export <run-id> --json` (its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is
+`kovo runs export <run-id> --json` (its `data.export.report` is the path); add `--repo <path>` when `data.export.kind` is
 `skipped` and the user names the repo.
+
+A waiting `kovo scan --json` also stops with `needs_human` (exit 3) when the run waits for the user, and the run keeps
+waiting meanwhile. `data.hold.kind` says why: `awaiting_approval` (Kovo wants to send a risky request to the app; each
+step is in `data.pendingApprovals`), `budget_paused` (the spend cap is used up) or `paused`. Relay `message` to the
+user word for word and wait for their own answer; never approve a step or raise a budget on your own. Then run the
+matching `remediation[].command` (also in `data.nextCommands`): `kovo runs approve <run-id> <approval-id> --json` or
+`kovo runs deny <run-id> <approval-id> --json`, `kovo runs budget <run-id> --budget-usd <n> --resume --json`, or
+`kovo runs resume <run-id> --json`; `kovo runs stop <run-id> --json` ends the run and keeps its findings. Check on
+the run with `kovo runs inspect <run-id> --json`: its `data.hold` and `data.nextCommands` give the next step, and
+once it ends, `kovo runs export <run-id> --json` writes the report.
 
 **What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.
 

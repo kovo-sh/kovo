@@ -1,0 +1,192 @@
+{
+  "id": "r305-ob-b2-prg-arms-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-b2-prg-alias-route-foreign-sighting",
+  "description": "OB-B2 PRG cutover rejecting near-miss for the k2 cross-surface alias arm (`object-binding-prg-arms.ts` `aliasRoute`, bound through `prgObjectLeg` / `prgNodeBinding`). The victim's server-rendered create `POST /records` answers `303 Location: /records/rec_MTAwMQ` (a fresh digit-free id directly below the POST path), the owner reads the show page twice and the anonymous reads are refused; tenant-B reads the record on an alias route that only adds a leading static namespace (`/portal/records/rec_MTAwMQ`) and is served the victim canary. Without the third-tenant page this is the alias-route TP. Here a named third tenant (tenant-c) was served a page linking `/records/rec_MTAwMQ` before the probe: the id is not the owner's exclusive handle (a shared or published record), so the alias arm must refuse (`foreign_sighting`), no PRG binding stands and the canary rejects with `victim_object_binding_missing`. An alias arm that drops the foreign-sighting veto binds the alias route and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/object-binding-prg-arms.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A PRG alias route to an id a third tenant already saw never binds",
+    "impact": "A record id a third tenant was already shown is no owner-exclusive handle, so an alias-route read of it is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A PRG alias route to an id a third tenant already saw never binds"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-objbind-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/records",
+      "persona": "owner_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/records/rec_MTAwMQ"
+      },
+      "body": "",
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "read1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_MTAwMQ",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">rec_MTAwMQ</p><p>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</p></body></html>"
+    },
+    {
+      "id": "anon1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/portal/records/rec_MTAwMQ",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    },
+    {
+      "id": "read2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/records/rec_MTAwMQ",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">rec_MTAwMQ</p><p>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</p></body></html>"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/directory",
+      "persona": "member_c",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/records/rec_MTAwMQ\">shared record</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/portal/records/rec_MTAwMQ",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><p class=\"id\">rec_MTAwMQ</p><p>kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92</p></body></html>"
+    },
+    {
+      "id": "anon2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/portal/records/rec_MTAwMQ",
+      "persona": null,
+      "status": 403,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>forbidden</body></html>"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon1",
+      "anon2"
+    ],
+    "rawRequestBodies": {
+      "setup": "body=kovo_tc_3c8e1a7f5b2d9e4c6a0f8b1d7e3a5c92"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-a",
+      "read1": "fp-owner-a",
+      "read2": "fp-owner-a",
+      "prb": "fp-member-b",
+      "third": "fp-member-c"
+    }
+  }
+}

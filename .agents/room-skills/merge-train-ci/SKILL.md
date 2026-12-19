@@ -2,7 +2,7 @@
 name: merge-train-ci
 description: >-
   Use in the Merge Ops room (@merge-ops) only. Owns the merge train end to end as a CI engineer — throughput,
-  latency and first-try land rate at a fixed quality bar (main green, R3-05 untouched, 0 gate bypass). Covers the
+  latency and first-try land rate at a fixed quality bar (main green, R3-05 untouched, 0 gate circumvention). Covers the
   operate loop (drain, triage, single-owner repair, fix-forward post-merge P0s) and the improve loop (measure the
   bottleneck, ship one guarded speedup at a time, prove the delta).
 ---
@@ -17,7 +17,7 @@ Maximise **landed commits/hour** and minimise **enqueue→land latency** without
 
 - `origin/main` green and pushed (fast-forward only, never force-push); `main-red.lock` stops the train.
 - R3-05 kernel review per [`r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6: async after landing by default (`Post-review: pending <id>`, started by `scripts/post-land-orchestrator.mts`), pre-merge only with `--sync-kernel-review`; deterministic kernel gates still block admission; pending reviews block release cuts only (`check-kernel-review --fail-on-pending`). Never weakened for speed.
-- Gate (tests / static / typecheck) is never skipped, sampled, or bypassed; speed comes from selection, sharding,
+- Gate (tests / static / typecheck) is never skipped or sampled; speed comes from selection, sharding,
   pipelining, caching — not from running less of what matters. The only exception is operator force-land (`node scripts/lib/merge-train-queue.mjs force-land`, rules in `scripts/lib/merge-train-force-land.mts`): a failed ticket touching only `scripts/**` and `tests/**` (no kernel path) with a passing pre-enqueue receipt, whose every gate failure is base-red or flaky.
 - Non-kernel Opus review is post-merge; open P0s are auto-owned (§1) and block release cuts only (`check-post-merge-review --fail-on-open`).
 - Held branches stay held; caps only from `run-safety-budgets.ts`; governance items escalate to `@coordinator`.

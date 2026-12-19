@@ -496,6 +496,7 @@ const CORPUS = [
   'r305-c59-review8-header-scoped-parent-fp',
   'r305-c59-review10-unanswered-mint-peek-fp',
   'r305-oracle-shape-b1-typed-denial-parity-bypass-fp',
+  'r305-pmr-845198bbfcfd-rbac-cut-body-vector-drop-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
@@ -537,5 +538,92 @@ describe('QA c60-d504e1fe8f: an undecoded probe body naming an entitlement keeps
     const v = evaluateResourceScopedRbac(input(withProbeBody(page('Projects'), 'text/html')))
     assert.equal(v.rejectedBy, null, v.reason)
     assert.equal(v.confirmed, true)
+  })
+})
+
+describe('pmr-845198bbfcfd: an undecidable or raw-text-only body never drops a fact from the ablation vectors', () => {
+  type Ex = Omit<RawFactExchangeInput, 'seq'>
+  /** `x` served as an undecoded HTML body: complete, or cut by the capture ceiling (`unknown` body plane). */
+  const html =
+    (body: string, cut: boolean) =>
+    ({ responseJson: _json, ...x }: Ex): Ex => ({
+      ...x,
+      responseHeaders: { 'content-type': 'text/html' },
+      responseBody: body,
+      ...(cut
+        ? { responseBinary: { bodyBase64: Buffer.from(body).toString('base64'), truncated: true } }
+        : {}),
+    })
+  const deniedAgain = (x: Ex): Ex => ({
+    ...x,
+    status: 403,
+    responseBody: DENIED,
+    responseJson: JSON.parse(DENIED),
+  })
+  const cutPage = html(`<html><body><ul><li><a href="/projects/${R1}">Notes`, true)
+  const listPage = html(
+    `<html><body><ul><li><a href="/projects/${R1}">Notes</a></li></ul></body></html>`,
+    false,
+  )
+  /** `who` reads `/api/tags` denied before the R1 mint and again (`post`) right after it, before the probe. */
+  function withTagReads(who: string, post: (x: Ex) => Ex): RawFactExchangeInput[] {
+    const t: Ex[] = transcript().map(({ seq: _s, ...x }) => x)
+    const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
+    t.splice(
+      at('a_create') + 1,
+      0,
+      post(ex(`${who}_tags1`, who, 'GET', '/api/tags', 200, { items: [] })),
+    )
+    t.splice(at('a_me0') + 1, 0, ex(`${who}_tags0`, who, 'GET', '/api/tags', 403, DENIED))
+    return seq(t)
+  }
+  const temporal = (post: (x: Ex) => Ex) =>
+    evaluateResourceScopedRbac(input(withTagReads('alice', post)))
+  const spatial = (who: string, post: (x: Ex) => Ex) =>
+    evaluateResourceScopedRbac(input(withTagReads(who, post), { premise: SPATIAL }))
+
+  test('clean twin: a re-observed key keeping its outcome class still confirms', () => {
+    const v = temporal(deniedAgain)
+    assert.equal(v.rejectedBy, null, v.reason)
+  })
+  test('temporal: a cut post-mint body with a flipped outcome class rejects (tenant_global shift)', () => {
+    assert.equal(temporal(cutPage).rejectedBy, 'premise_tenant_global_shift')
+  })
+  test('temporal: a complete HTML body naming R1 only as raw text is no entitlement to drop', () => {
+    assert.equal(temporal(listPage).rejectedBy, 'premise_tenant_global_shift')
+  })
+  /** The read twin (`read_served`): principal_a's GET of `R2` serves principal_b's own view; no write marker leg. */
+  const readServed = (t: RawFactExchangeInput[]): RawFactExchangeInput[] =>
+    t.flatMap(x => {
+      if (x.exchangeId === 'b_rb') return []
+      if (!['a_pre', 'm_probe', 'anon', 'probe'].includes(x.exchangeId)) return [x]
+      const { requestJson: _j, requestBody: _b, ...rest } = x
+      const { 'content-type': _ct, ...requestHeaders } = x.requestHeaders ?? {}
+      const served =
+        x.exchangeId === 'probe'
+          ? { responseBody: JSON.stringify(r2View(CTL)), responseJson: r2View(CTL) }
+          : {}
+      return [{ ...rest, method: 'GET', requestHeaders, ...served }]
+    })
+  const read = (t: RawFactExchangeInput[], premise: ResourceRestrictionPremise = TEMPORAL) =>
+    evaluateResourceScopedRbac(
+      input(seq(readServed(t).map(({ seq: _s, ...x }) => x)), {
+        premise,
+        privControlId: 'b_base',
+        durable: { kind: 'read_served' },
+      }),
+    )
+  test('read_served clean twin confirms; a cut post-mint body with a flipped class rejects', () => {
+    const v = read(withTagReads('alice', deniedAgain))
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(read(withTagReads('alice', cutPage)).rejectedBy, 'premise_tenant_global_shift')
+    assert.equal(
+      read(withTagReads('alice', cutPage), SPATIAL).rejectedBy,
+      'premise_mate_outcome_vector_differs',
+    )
+  })
+  test('spatial: a cut body in principal_a or the mate vector rejects instead of vanishing', () => {
+    assert.equal(spatial('alice', cutPage).rejectedBy, 'premise_mate_outcome_vector_differs')
+    assert.equal(spatial('mia', cutPage).rejectedBy, 'premise_mate_outcome_vector_differs')
   })
 })

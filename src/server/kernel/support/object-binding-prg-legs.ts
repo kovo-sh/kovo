@@ -12,29 +12,21 @@
  * carrying a character reference (`&`: its raw and decoded spellings differ) or a reference that names the node in no
  * single path slot yields no candidate. No key name, route word or id shape is read.
  *
- * OB-W2A prep 8 (`prgObjectLeg`): the PRG leg itself, the host-custody successor of the legacy `prgHtmlReadBinding` /
- * `prgHtmlWriteBinding`. Started from the PRG created id, it verifies on the sealed ledger that the owner's non-JSON
- * create minted the node (its own `Location` id, or 1a: the one show-path id below a collection `Location`; fresh under
- * the id's custody scope, never reissued), that an owner credential-lineage read outside a flash slot rendered the canary
- * on the node's page, and that the probe addresses the node by a ported arm: path (`tenant_ref` swap included), the
- * owner's one query pair, the third-tenant query-pk control, or (write) the owner before / after readbacks. Every arm
- * the legacy binding has beyond those (peer owner-exclusive denials, alias routes, scope / compound swaps, the baseline
- * query delta, filled / wizard PRG objects, alias actions) refuses: the leg is strictly narrower than the legacy one.
+ * OB-W2A prep 8 / OB-B2 (`prgObjectLeg`): the PRG leg itself, the sole authority on server-rendered PRG bindings (the
+ * legacy `prgHtmlReadBinding` / `prgHtmlWriteBinding` are deleted). Started from the PRG created id (`prgStartIds`), it
+ * verifies on the sealed ledger that the owner's non-JSON create minted the node (its own `Location` id, or 1a: the one
+ * show-path id below a collection `Location`; fresh under the id's custody scope, never reissued), that an owner
+ * credential-lineage read outside a flash slot rendered the canary on the node's page, and that the probe addresses
+ * the node by one arm of `object-binding-prg-arms.ts` (path, alias routes / actions, scope / compound swaps, the owner
+ * query pair, the third-tenant query-pk control, the baseline query delta; a same-tenant probe only beside the
+ * owner-exclusive denial witness) or (write) the owner before / after readbacks.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
-import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-import { carriesCanaryBytes } from './canary-bytes.ts'
-import { carriesToken } from './carries-token.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
-import type { PrincipalCustodyKey } from './first-sight.ts'
-import { bindEvidence, operationRequirement } from './evidence-binding.ts'
-import type { RecordedRequest } from './evidence-binding.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
-import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { prgLocation } from './object-binding-containment.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
 import type { ScopedAddress } from './object-binding-scope.ts'
@@ -47,23 +39,46 @@ import {
   surelyBefore,
 } from './object-binding-types.ts'
 import type { BindingExchange, BindingView } from './object-binding-types.ts'
-import {
-  foldRequestHeaders,
-  htmlAttrAddressSlots,
-  responseUriLocal,
-} from './object-address-planes.ts'
-import type { AddressRequest } from './object-address-planes.ts'
+import { foldRequestHeaders } from './object-address-planes.ts'
 import {
   URL_ATTRS,
   freshPrgMint,
-  isPrgRouteWord,
   requestNamesHandle,
   responseNamesHandle,
 } from './object-binding-controls.ts'
-import type { PrgIdSite } from './object-binding-controls.ts'
 import { queryPkKey, queryPkWitnesses } from './planted-row-target.ts'
-import type { QueryPkFact, QueryPkPorts } from './planted-row-target.ts'
-import { foldStatus, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
+import {
+  aliasAction,
+  aliasRoute,
+  compoundSwap,
+  foreignSighted,
+  hasDigit,
+  inheritedScope,
+  isRead,
+  isRouteWord,
+  isStaticWord,
+  listingArm,
+  pathOf,
+  peerDenials,
+  pkFact,
+  pkPorts,
+  prgLocationSegments,
+  queryPairsOf,
+  redirectSite,
+  refuse,
+  sameSegments,
+  scopeSwap,
+  tenantRefMatch,
+} from './object-binding-prg-arms.ts'
+import type {
+  PrgArm,
+  PrgClaim,
+  PrgCreated,
+  PrgObjectLeg,
+  PrgPage,
+  PrgRefusal,
+  PrgSealedCase,
+} from './object-binding-prg-arms.ts'
 
 /** `node`'s ONE path slot in the URI reference `ref` resolved against `base`'s request (same origin only), or `null`. */
 function uriNodeSlot(
@@ -143,94 +158,118 @@ export function htmlPageLegs(
   )
 }
 
-/**
- * OB-W2A prep 8: what the probe claims of a PRG-created node (the legacy `prgHtmlReadBinding` / `prgHtmlWriteBinding`
- * inputs, as sealed ledger rows; an absent fact is an explicit `null`). `delete` is never judged by the PRG leg.
- */
-export type PrgClaim =
-  | { readonly kind: 'read'; readonly baseline: BindingExchange | null }
-  | {
-      readonly kind: 'write'
-      readonly ownerBefore: BindingExchange | null
-      readonly ownerAfter: BindingExchange | null
-      readonly mutationCanary: string | null
-    }
-  | { readonly kind: 'delete' }
+export type { PrgArm, PrgClaim, PrgObjectLeg } from './object-binding-prg-arms.ts'
 
-/** The host custody the PRG leg reads (a structural subset of `ObjectBindingLegsCase`). */
-export interface PrgLegCase {
-  readonly view: BindingView
-  /** Every sealed exchange of the run, in host order. */
-  readonly ledger: readonly BindingExchange[]
-  readonly probe: BindingExchange
-  readonly owner: PrincipalCustodyKey
+/** The PRG leg's case: the sealed custody plus the node it is started from. */
+export interface PrgLegCase extends PrgSealedCase {
   readonly node: AttestedObjectId
-  readonly nodeMint: BindingExchange | null
-  readonly canary: string
-  /** Every sealed response header value of `x` in recorded order (`null`: unobservable, read as holding anything). */
-  readonly responseHeaderValues: (x: BindingExchange) => readonly string[] | null
-  readonly prg: PrgClaim
 }
 
-/** How a PRG-created node binds the probe: by path, by the owner's one query pair, by a third-tenant control, by write. */
-export type PrgArm = 'path' | 'query_pk' | 'third_tenant_query_pk' | 'write_readback'
-
-export type PrgRefusal =
-  /** The create is no clean PRG mint of the node (canary custody, freshness, origin or target shape). */
-  | 'unattested_create'
-  /** No owner lineage read rendered the canary on the node's page outside a flash slot. */
-  | 'no_owner_readback'
-  /** A non-owner sent the canary at a point not surely after the owner readback. */
-  | 'foreign_canary_sender'
-  /** A same-tenant probe: the owner-exclusive peer denial witness is not ported to the PRG leg (fail closed). */
-  | 'peer_unwitnessed'
-  /** The probe addresses the node by no ported arm. */
-  | 'not_addressed'
-  /** A named non-owner principal sighted the node at a point not surely after the probe. */
-  | 'foreign_sighting'
-
-/** The PRG leg's verdict: not a PRG flow (other legs decide), the node bound by one arm, or a fail-closed refusal. */
-export type PrgObjectLeg =
-  | { readonly kind: 'not_prg' }
-  | { readonly kind: 'bound'; readonly arm: PrgArm; readonly readback: BindingExchange }
-  | { readonly kind: 'refused'; readonly refusal: PrgRefusal }
+/** The arms whose probe reads a listing of the node (the oracle judges it as a collection read: B10a audience). */
+export const PRG_ARM_LISTS: Readonly<Record<PrgArm, boolean>> = {
+  path: false,
+  alias_route: false,
+  scope_swap: false,
+  compound_swap: false,
+  query_pk: false,
+  third_tenant_query_pk: false,
+  query_token: true,
+  tenant_selector: true,
+  write_readback: false,
+  alias_action: false,
+}
 
 const NOT_PRG: PrgObjectLeg = { kind: 'not_prg' }
-const refuse = (refusal: PrgRefusal): PrgObjectLeg => ({ kind: 'refused', refusal })
+const bound = (arm: PrgArm, readback: BindingExchange): PrgObjectLeg => ({
+  kind: 'bound',
+  arm,
+  readback,
+})
 
-/** The created node's page: the `Location` (or owner show path) segments and the node's ONE slot index in them. */
-type PrgPage = PrgIdSite
+/** The probe's audience: another tenant, or a same-tenant peer beside its owner-exclusive denial witnesses. */
+type PrgAudience =
+  | { readonly kind: 'cross_tenant' }
+  | { readonly kind: 'peer'; readonly witnesses: ReadonlySet<BindingExchange> }
 
-const isRead = (x: BindingExchange): boolean => isReplaySafeReadMethod(x.request.method)
-const hasDigit = (s: string): boolean => [...s].some(ch => ch >= '0' && ch <= '9')
-const isRouteWord = isPrgRouteWord
-const sameSegments = (a: readonly string[], b: readonly string[]): boolean =>
-  a.length === b.length && a.every((s, i) => s === b[i])
-const pathOf = (x: BindingExchange): readonly string[] | null =>
-  x.request.target.split('?', 1)[0]!.includes('%') ? null : requestPathSegments(x.request.target)
+/** The probe path addresses the node at its page index: a `tenant_ref`-equivalent prefix, the node, then route words. */
+const addressesByPath = (c: PrgSealedCase, o: PrgCreated, segs: readonly string[]): boolean =>
+  segs[o.page.index] === o.id &&
+  tenantRefMatch(
+    o.page.segments.slice(0, o.page.index),
+    segs.slice(0, o.page.index),
+    o.mint,
+    c.probe,
+  ) &&
+  segs.slice(o.page.index + 1).every(isRouteWord)
 
-/** `x`'s decoded query pairs, or `null` (a fragment, an empty pair or an undecodable escape: fail closed). */
-function queryPairsOf(x: BindingExchange): readonly (readonly [string, string])[] | null {
-  const target = x.request.target
-  if (target.includes('#')) return null
-  const at = target.indexOf('?')
-  if (at < 0 || at === target.length - 1) return []
-  const out: (readonly [string, string])[] = []
-  for (const part of target.slice(at + 1).split('&')) {
-    if (part === '') return null
-    const eq = part.indexOf('=')
-    const raw = eq < 0 ? [part, ''] : [part.slice(0, eq), part.slice(eq + 1)]
-    try {
-      out.push([
-        decodeURIComponent(raw[0]!.replaceAll('+', ' ')),
-        decodeURIComponent(raw[1]!.replaceAll('+', ' ')),
-      ])
-    } catch (err) {
-      if (err instanceof URIError) return null
-      throw err
-    }
-  }
-  return out
+/** B3: `x`'s ONE query pair when `x` reads the node's collection route and that pair's value is exactly the node. */
+function queryPkPair(o: PrgPage, id: string, x: BindingExchange): readonly [string, string] | null {
+  const q = queryPairsOf(x)
+  const segs = pathOf(x)
+  return q?.length === 1 &&
+    q[0]![1] === id &&
+    segs !== null &&
+    sameSegments(segs, o.segments.slice(0, o.index))
+    ? q[0]!
+    : null
+}
+
+/**
+ * WAVE5-L2 (legacy `prgQueryPkBound`): the probe carries the node as the ONE whole value of a query parameter of any
+ * route, bound ONLY by the third-tenant denial control: an owner readback surely before the probe shares its exact
+ * target, a named third tenant is refused that target while served the same route with only that value changed, no
+ * outsider was served it, and no other named principal sighted the node (the witnesses exempt).
+ */
+function thirdTenantQueryPk(c: PrgSealedCase, o: PrgCreated): BindingExchange | null {
+  const ledger = c.ledger.map(pkFact)
+  const probe = pkFact(c.probe)
+  const ports = pkPorts(c, o.id)
+  const hit = o.reads.find(r => {
+    const anchor = pkFact(r)
+    const key = surelyBefore(c.view, r, c.probe)
+      ? queryPkKey(anchor, probe, o.id, ports.queryPairs)
+      : null
+    const witnesses = key === null ? null : queryPkWitnesses(ledger, anchor, probe, key, ports)
+    return witnesses !== null && !foreignSighted(c, o.id, new Set([...witnesses].map(w => w.x)))
+  })
+  return hit ?? null
+}
+
+/**
+ * The read arms over a PRG-created node, in the legacy order (any doubt refuses): `path` (a peer also needs no foreign
+ * sighting), `alias_route`, then cross-tenant only `scope_swap` and `compound_swap`; the owner's B3 query pair
+ * (`query_pk`), the third-tenant query-pk control; then, cross-tenant only, the listing arms (`query_token`,
+ * `tenant_selector`). A peer's denial witnesses are exempt from the foreign-sighting veto.
+ */
+function readArm(
+  c: PrgSealedCase,
+  o: PrgCreated,
+  segs: readonly string[],
+  audience: PrgAudience,
+): PrgObjectLeg {
+  const cross = audience.kind === 'cross_tenant'
+  const exempt: ReadonlySet<BindingExchange> = cross ? new Set() : audience.witnesses
+  const unseen = (arm: PrgArm, by: ReadonlySet<BindingExchange> = exempt): PrgObjectLeg =>
+    foreignSighted(c, o.id, by) ? refuse('foreign_sighting') : bound(arm, o.at)
+  if (addressesByPath(c, o, segs)) return cross ? bound('path', o.at) : unseen('path')
+  if (aliasRoute(c, o, segs)) return unseen('alias_route')
+  if (cross && scopeSwap(c, o, segs)) return unseen('scope_swap')
+  const cs = cross ? compoundSwap(c, o) : null
+  if (cs !== null) return unseen('compound_swap', cs)
+  const own = queryPkPair(o.page, o.id, o.at)
+  const prb = queryPairsOf(c.probe)
+  if (
+    own !== null &&
+    prb?.length === 1 &&
+    prb[0]![0] === own[0] &&
+    prb[0]![1] === o.id &&
+    tenantRefMatch(o.page.segments.slice(0, o.page.index), segs, o.mint, c.probe)
+  )
+    return unseen('query_pk')
+  const third = thirdTenantQueryPk(c, o)
+  if (third !== null) return bound('third_tenant_query_pk', third)
+  const listing = cross ? listingArm(c, o, segs) : null
+  return listing === null ? refuse('not_addressed') : bound(listing, o.at)
 }
 
 /** The response is complete non-JSON text (an HTML / text page); a cut, absent or JSON body is not. */
@@ -258,62 +297,6 @@ function isHtmlDocument(view: BindingView, x: BindingExchange): boolean {
   return type === 'text/html' || type === 'application/xhtml+xml'
 }
 
-/** OB-W2A prep 8: the decoded path segments of `mint`'s sole same-origin, fragment- and escape-free PRG `Location`. */
-export function prgLocationSegments(
-  view: BindingView,
-  mint: BindingExchange,
-): readonly string[] | null {
-  const location = prgLocation(view, mint)?.trim() ?? null
-  // A comma or whitespace inside the value is a folded or multi-valued `Location`: two readers may pick two targets.
-  if (location === null || [...location].some(ch => ch === ',' || ch.trim() === '')) return null
-  const from = URL.parse(mint.request.target, mint.origin)
-  const url = from === null ? null : URL.parse(location, from)
-  if (url === null || url.origin !== from!.origin || url.hash !== '' || url.pathname.includes('%'))
-    return null
-  const segments = requestPathSegments(url.pathname)
-  return segments === null || segments.length === 0 ? null : segments
-}
-
-/** The create's request path and the count of leading `Location` segments it shares (inherited scope). */
-function inheritedScope(
-  mint: BindingExchange,
-  segments: readonly string[],
-): { readonly post: readonly string[]; readonly p: number } | null {
-  const post = requestPathSegments(mint.request.target)
-  if (post === null || mint.request.method.toUpperCase() !== 'POST') return null
-  let p = 0
-  while (p < post.length && p < segments.length && segments[p] === post[p]) p++
-  return { post, p }
-}
-
-/**
- * The node's PRG page from the create's own `Location` (legacy `extractPrgRedirectId`, read structurally): the sole
- * same-origin PRG `Location` names the node in exactly ONE path slot; below the inherited scope the node is the only
- * digit-bearing segment and every other one is a route word; a digit-free node is the terminal segment directly below the
- * whole request path (`POST /records -> /records/<id>`). `null`: the `Location` names no such node.
- */
-function directPage(c: PrgLegCase, mint: BindingExchange): PrgPage | null {
-  const segments = prgLocationSegments(c.view, mint)
-  const scope = segments === null ? null : inheritedScope(mint, segments)
-  if (segments === null || scope === null) return null
-  const { post, p } = scope
-  const hits = segments.flatMap((s, i) => (foldIdentityText(s) === c.node ? [i] : []))
-  if (hits.length !== 1) return null
-  const index = hits[0]!
-  const id = segments[index]!
-  const n = segments.length
-  const below =
-    post.length > 0 &&
-    n > post.length &&
-    post.every((s, i) => segments[n - 1 - post.length + i] === s)
-  return index >= p &&
-    !post.includes(id) &&
-    (hasDigit(id) || (below && index === n - 1)) &&
-    segments.every((s, i) => i === index || i < p || isRouteWord(s))
-    ? { segments, index }
-    : null
-}
-
 /** One owner lineage read rendering the canary, and whether it sits in a flash slot (it then anchors nothing). */
 interface Sighting {
   readonly x: BindingExchange
@@ -325,10 +308,10 @@ interface Sighting {
  * 1a (legacy `collectionLocationObject`): the create's PRG `Location` names a collection (route words below the inherited
  * scope, ending on one), and the owner's lineage reads rendering the canary below it agree on ONE show path id: each
  * such read carries exactly one digit-bearing segment below the collection amid route words (any other id-bearing read
- * below it fails closed), every one names the same id, which folds to the node, and a non-flash one anchors it.
+ * below it fails closed), every one names the same id, and a non-flash one anchors it.
  */
 function collectionPage(
-  c: PrgLegCase,
+  view: BindingView,
   mint: BindingExchange,
   sightings: readonly Sighting[],
 ): {
@@ -336,7 +319,7 @@ function collectionPage(
   readonly at: BindingExchange
   readonly sites: readonly PrgPage[]
 } | null {
-  const base = prgLocationSegments(c.view, mint)
+  const base = prgLocationSegments(view, mint)
   const scope = base === null ? null : inheritedScope(mint, base)
   if (base === null || scope === null) return null
   const n = base.length
@@ -354,9 +337,7 @@ function collectionPage(
   const hit = hits.find(h => !h.r.flash)
   if (hit === undefined || new Set(hits.map(h => h.r.segs[h.k])).size !== 1) return null
   const sites = hits.map(h => ({ segments: h.r.segs, index: h.k }))
-  return foldIdentityText(hit.r.segs[hit.k]) === c.node
-    ? { page: { segments: hit.r.segs, index: hit.k }, at: hit.r.x, sites }
-    : null
+  return { page: { segments: hit.r.segs, index: hit.k }, at: hit.r.x, sites }
 }
 
 /**
@@ -365,7 +346,7 @@ function collectionPage(
  * after a host-observed `Set-Cookie` on the previous, and each precedes every later one; the walk stops at the first
  * doubt (missing fingerprint, unattested change, unsequenced pair). `[]`: the create itself has no recorded credential.
  */
-function ownerLineage(c: PrgLegCase, mint: BindingExchange): readonly BindingExchange[] {
+function ownerLineage(c: PrgSealedCase, mint: BindingExchange): readonly BindingExchange[] {
   const chain = c.ledger.filter(
     x => x.principal === c.owner && x.ref !== mint.ref && !surelyBefore(c.view, x, mint),
   )
@@ -387,7 +368,7 @@ function ownerLineage(c: PrgLegCase, mint: BindingExchange): readonly BindingExc
 }
 
 /** `x` renders the canary as a page: a 2xx non-JSON read on an escape-free path whose body shows it and request does not. */
-const rendersCanary = (c: PrgLegCase, x: BindingExchange): boolean =>
+const rendersCanary = (c: PrgSealedCase, x: BindingExchange): boolean =>
   isRead(x) &&
   isSuccess(statusOf(c.view, x)) &&
   pathOf(x) !== null &&
@@ -414,7 +395,7 @@ function prgLanding(view: BindingView, m: BindingExchange, e: BindingExchange): 
  * owner mutation on the lineage, an HTML page that is that mutation's PRG landing or an earlier render of the same page
  * already rendered the canary. A flash slot never anchors a binding.
  */
-function flashSlot(c: PrgLegCase, line: readonly BindingExchange[], i: number): boolean {
+function flashSlot(c: PrgSealedCase, line: readonly BindingExchange[], i: number): boolean {
   const r = line[i]!
   let k = i - 1
   while (k > 0 && isRead(line[k]!)) k--
@@ -436,51 +417,181 @@ const idAddressedPage = (segs: readonly string[], o: PrgPage, id: string): boole
   segs.lastIndexOf(id) === o.index &&
   segs.slice(o.index + 1).every(isRouteWord)
 
-/** B3: `x`'s ONE query pair when `x` reads the node's collection route and that pair's value is exactly the node. */
-function queryPkPair(o: PrgPage, id: string, x: BindingExchange): readonly [string, string] | null {
-  const q = queryPairsOf(x)
-  const segs = pathOf(x)
-  return q?.length === 1 &&
-    q[0]![1] === id &&
-    segs !== null &&
-    sameSegments(segs, o.segments.slice(0, o.index))
-    ? q[0]!
-    : null
-}
-
-/** The PRG-created node with its owner lineage and anchoring readback (legacy `prgCreatedObject`, direct redirect id). */
-interface PrgCreated {
-  readonly page: PrgPage
-  readonly id: string
-  readonly mint: BindingExchange
+/** An owner credential lineage from a create, its canary sightings, and the non-flash ones (the anchoring readbacks). */
+interface LineageReads {
   readonly lineage: readonly BindingExchange[]
+  readonly sightings: readonly Sighting[]
   readonly reads: readonly BindingExchange[]
-  readonly at: BindingExchange
 }
 
-function prgCreated(c: PrgLegCase, mint: BindingExchange): PrgCreated | PrgRefusal | null {
-  const lineage = ownerLineage(c, mint)
-  const line = [mint, ...lineage]
+function lineageReads(c: PrgSealedCase, create: BindingExchange): LineageReads {
+  const lineage = ownerLineage(c, create)
+  const line = [create, ...lineage]
   const sightings = lineage.flatMap((x, i) => {
     const segs = pathOf(x)
-    return segs !== null && x.origin === mint.origin && rendersCanary(c, x)
+    return segs !== null && x.origin === create.origin && rendersCanary(c, x)
       ? [{ x, segs, flash: flashSlot(c, line, i + 1) }]
       : []
   })
-  const reads = sightings.flatMap(r => (r.flash ? [] : [r.x]))
-  const direct = directPage(c, mint)
-  const coll = direct === null ? collectionPage(c, mint, sightings) : null
-  const page = direct ?? coll?.page ?? null
-  if (page === null) return null
+  return { lineage, sightings, reads: sightings.flatMap(r => (r.flash ? [] : [r.x])) }
+}
+
+/** The node's PRG source: its id page, the lineage it is read on, and (1a / filled / wizard) its pinned readback. */
+interface PrgSource extends Omit<LineageReads, 'sightings'> {
+  readonly page: PrgPage
+  readonly at: BindingExchange | null
+}
+
+const siteId = (page: PrgPage): string => page.segments[page.index]!
+
+/** A named non-owner principal (anonymous included) named `id` at a point not surely after `at`. */
+const namedBeyond = (c: PrgSealedCase, id: string, at: BindingExchange): boolean =>
+  c.ledger.some(
+    e =>
+      e.principal !== c.owner &&
+      !surelyBefore(c.view, at, e) &&
+      (requestNamesHandle(e.request, id) ||
+        responseNamesHandle(c.view, e, id, c.responseHeaderValues(e))),
+  )
+
+/** `cf` is the owner's own create of a FRESH PRG id at `site` (legacy `extractPrgRedirectId` custody). */
+const freshOwnerSite = (c: PrgSealedCase, cf: BindingExchange): PrgPage | null => {
+  const site = cf.principal === c.owner ? redirectSite(c.view, cf) : null
+  return site !== null && freshPrgMint({ ...c, mint: cf, sites: [site] }) ? site : null
+}
+
+/**
+ * C10V4 chained PRG (legacy `filledPrgObject`): the canary write `mint` (a 2xx or a PRG bounce) fills the object ONE
+ * canary-free owner create surely before it minted by a fresh PRG redirect; the write's path is that `Location`'s id
+ * prefix plus static words and sits on the create's credential lineage, an owner lineage read surely after the write
+ * of an id-bearing `Location` prefix anchors it, and no other principal named the id not surely after that readback.
+ */
+function filledSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
+  const fill = pathOf(mint)
+  const settled = isSuccess(statusOf(c.view, mint)) || prgLocation(c.view, mint) !== null
+  if (fill === null || isRead(mint) || !settled) return null
+  const made = c.ledger.flatMap(cf => {
+    if (
+      cf.ref === mint.ref ||
+      sameAttestedTenant(cf.tenant, mint.tenant) === 'distinct' ||
+      !surelyBefore(c.view, cf, mint) ||
+      requestCarries(cf.request, c.canary) !== 'absent' ||
+      responseCarries(c.view, cf, c.canary) !== 'absent'
+    )
+      return []
+    const site = freshOwnerSite(c, cf)
+    const i = site?.index ?? -1
+    return site !== null &&
+      fill[i] === siteId(site) &&
+      sameSegments(fill.slice(0, i), site.segments.slice(0, i)) &&
+      fill.slice(i + 1).every(isStaticWord)
+      ? [{ cf, site }]
+      : []
+  })
+  if (made.length !== 1) return null
+  const { cf, site } = made[0]!
+  const { lineage, reads } = lineageReads(c, cf)
+  const at = reads.find(x => {
+    const segs = pathOf(x)
+    return (
+      segs !== null &&
+      surelyBefore(c.view, mint, x) &&
+      segs.length > site.index &&
+      sameSegments(segs, site.segments.slice(0, segs.length))
+    )
+  })
+  if (at === undefined || !lineage.includes(mint) || namedBeyond(c, siteId(site), at)) return null
+  return { page: site, lineage, reads, at }
+}
+
+/**
+ * PEEL-VOBM-PRG-WIZARD (legacy `wizardCommitPrgObject`): the canary step `mint` bounces to its own route, the NEXT owner
+ * mutation on its lineage is ONE canary-free non-JSON `POST` on that route (no other owner mutation between them)
+ * whose PRG redirect names a fresh id, and a later non-flash owner lineage read (never the commit's own landing) of that
+ * id's page anchors it; no other principal named the id at a point not surely after that readback.
+ */
+function wizardSource(
+  c: PrgSealedCase,
+  mint: BindingExchange,
+  line: LineageReads,
+): PrgSource | null {
+  const own = pathOf(mint)
+  const loc = prgLocationSegments(c.view, mint)
+  const post = (x: BindingExchange) => x.request.method.toUpperCase() === 'POST'
+  if (own === null || loc === null || !post(mint) || !sameSegments(loc, own)) return null
+  const cf = line.lineage.find(x => !isRead(x))
+  const at = cf === undefined ? null : pathOf(cf)
+  if (
+    cf === undefined ||
+    at === null ||
+    cf.origin !== mint.origin ||
+    !post(cf) ||
+    !sameSegments(at, own) ||
+    !nonJsonCreate(c.view, cf) ||
+    requestCarries(cf.request, c.canary) !== 'absent' ||
+    responseCarries(c.view, cf, c.canary) !== 'absent' ||
+    c.ledger.some(
+      e =>
+        e.ref !== mint.ref &&
+        e.ref !== cf.ref &&
+        e.principal === c.owner &&
+        !isRead(e) &&
+        !surelyBefore(c.view, e, mint) &&
+        !surelyBefore(c.view, cf, e),
+    )
+  )
+    return null
+  const site = freshOwnerSite(c, cf)
+  const read =
+    site === null
+      ? undefined
+      : line.reads.find(
+          x => surelyBefore(c.view, cf, x) && idAddressedPage(pathOf(x) ?? [], site, siteId(site)),
+        )
+  if (site === null || read === undefined || namedBeyond(c, siteId(site), read)) return null
+  return { page: site, lineage: line.lineage, reads: line.reads, at: read }
+}
+
+/**
+ * The node's ONE PRG source, in the legacy order (`prgCreatedObject`): the create's own fresh `Location` id, else the
+ * 1a fresh collection show page, else the C10V4 filled object, else the wizard commit (`null`: none).
+ */
+function prgSource(c: PrgSealedCase, mint: BindingExchange): PrgSource | null {
+  const line = lineageReads(c, mint)
+  const { lineage, reads } = line
+  const direct = redirectSite(c.view, mint)
+  if (direct !== null && freshPrgMint({ ...c, mint, sites: [direct] }))
+    return { page: direct, lineage, reads, at: null }
+  const coll = collectionPage(c.view, mint, line.sightings)
+  if (coll !== null && freshPrgMint({ ...c, mint, sites: coll.sites }))
+    return { page: coll.page, lineage, reads, at: coll.at }
+  return filledSource(c, mint) ?? wizardSource(c, mint, line)
+}
+
+/**
+ * OB-B2: the id the PRG leg starts from for the node's mint (its ONE PRG source), still judged in full by
+ * {@link prgObjectLeg} (`[]`: no non-JSON PRG create).
+ */
+export function prgStartIds(c: PrgSealedCase): readonly string[] {
+  const mint = c.nodeMint
+  if (mint === null || c.prg.kind === 'delete' || !nonJsonCreate(c.view, mint)) return []
+  const src = prgSource(c, mint)
+  return src === null ? [] : [siteId(src.page)]
+}
+
+/** The PRG-created node with its owner lineage and anchoring readback (legacy `prgCreatedObject`). */
+function prgCreated(c: PrgLegCase, mint: BindingExchange): PrgCreated | PrgRefusal | null {
+  const src = prgSource(c, mint)
+  if (src === null || foldIdentityText(siteId(src.page)) !== c.node) return null
+  const { page, lineage, reads } = src
   if (
     requestCarries(mint.request, c.canary) !== 'present' ||
-    responseCarries(c.view, mint, c.canary) !== 'absent' ||
-    !freshPrgMint({ ...c, mint, sites: coll?.sites ?? [page] })
+    responseCarries(c.view, mint, c.canary) !== 'absent'
   )
     return 'unattested_create'
-  const id = page.segments[page.index]!
+  const id = siteId(page)
   const at =
-    coll?.at ??
+    src.at ??
     reads.find(x => idAddressedPage(pathOf(x) ?? [], page, id)) ??
     reads.find(x => queryPkPair(page, id, x) !== null)
   if (at === undefined) return 'no_owner_readback'
@@ -494,169 +605,11 @@ function prgCreated(c: PrgLegCase, mint: BindingExchange): PrgCreated | PrgRefus
 }
 
 /**
- * Legacy `foreignSighting`: a named non-owner principal (never the probe, never a third-tenant denial witness) whose
- * exchange, not surely after the probe, names the node as an object handle in its request or response.
- */
-function foreignSighted(c: PrgLegCase, id: string, exempt: ReadonlySet<BindingExchange>): boolean {
-  return c.ledger.some(
-    e =>
-      e.ref !== c.probe.ref &&
-      !exempt.has(e) &&
-      e.principal !== null &&
-      e.principal !== c.owner &&
-      e.tenant.kind === 'host_attested' &&
-      !surelyBefore(c.view, c.probe, e) &&
-      (requestNamesHandle(e.request, id) ||
-        responseNamesHandle(c.view, e, id, c.responseHeaderValues(e))),
-  )
-}
-
-/** A query-pk fact over one sealed ledger row (the shared {@link queryPkWitnesses} shape). */
-interface PkFact extends QueryPkFact {
-  readonly x: BindingExchange
-}
-
-/** WAVE5-L2 ports over the sealed ledger: the third-tenant denial control of {@link queryPkWitnesses}. */
-/**
- * The {@link RecordedRequest} the `operation` binding decodes (legacy `qPorts` binds the same pair); `null` (unbound)
- * when custody lost the header plane (duplicate key) or kept only a lossy pre-parsed body.
- */
-function recordedRequestOf(x: BindingExchange): RecordedRequest | null {
-  const { headers, body } = x.request
-  if (headers.kind !== 'folded' || (body !== null && typeof body !== 'string')) return null
-  return {
-    origin: x.origin,
-    method: x.request.method,
-    pathAndQuery: x.request.target,
-    requestHeaders: Object.fromEntries(headers.entries),
-    requestBody: body,
-  }
-}
-
-function pkPorts(c: PrgLegCase, id: string): QueryPkPorts<PkFact> {
-  const tenantOf = (f: PkFact) => (f.x.tenant.kind === 'host_attested' ? f.x.tenant.id : null)
-  return {
-    sameOperation: (a, b) => {
-      const [ra, rb] = [recordedRequestOf(a.x), recordedRequestOf(b.x)]
-      return (
-        ra !== null &&
-        rb !== null &&
-        bindEvidence([
-          operationRequirement(ra, rb),
-          { dimension: 'origin', claim: ra.origin, citation: rb.origin },
-        ]).bound
-      )
-    },
-    queryPairs: f => queryPairsOf(f.x),
-    before: (a, b) => surelyBefore(c.view, a.x, b.x),
-    principal: f => {
-      const t = tenantOf(f)
-      return f.x.principal === null || t === null ? null : [f.x.principal, t]
-    },
-    denied: f => {
-      const status = foldStatus(statusOf(c.view, f.x))
-      return (
-        outcomeIsDeniedOrNotFound(status) &&
-        status.kind !== 'unauthenticated' &&
-        responseCarries(c.view, f.x, c.canary) === 'absent' &&
-        !responseNamesHandle(c.view, f.x, id, c.responseHeaderValues(f.x))
-      )
-    },
-    ok: f => statusOf(c.view, f.x) >= 200 && statusOf(c.view, f.x) < 300,
-    served: f =>
-      isSuccess(statusOf(c.view, f.x)) &&
-      requestCarries(f.x.request, c.canary) === 'absent' &&
-      responseCarries(c.view, f.x, c.canary) === 'absent',
-  }
-}
-
-const pkFact = (x: BindingExchange): PkFact => ({
-  x,
-  origin: x.origin,
-  pathAndQuery: x.request.target,
-  isReadOperation: isRead(x),
-})
-
-/**
- * WAVE5-L2 (legacy `prgQueryPkBound`): the probe carries the node as the ONE whole value of a query parameter of any
- * route, bound ONLY by the third-tenant denial control: an owner readback surely before the probe shares its exact
- * target, a named third tenant is refused that target while served the same route with only that value changed, no
- * outsider was served it, and no other named principal sighted the node (the witnesses exempt).
- */
-function thirdTenantQueryPk(c: PrgLegCase, o: PrgCreated): BindingExchange | null {
-  const ledger = c.ledger.map(pkFact)
-  const probe = pkFact(c.probe)
-  const ports = pkPorts(c, o.id)
-  const hit = o.reads.find(r => {
-    const anchor = pkFact(r)
-    const key = surelyBefore(c.view, r, c.probe)
-      ? queryPkKey(anchor, probe, o.id, ports.queryPairs)
-      : null
-    const witnesses = key === null ? null : queryPkWitnesses(ledger, anchor, probe, key, ports)
-    return witnesses !== null && !foreignSighted(c, o.id, new Set([...witnesses].map(w => w.x)))
-  })
-  return hit ?? null
-}
-
-/**
- * J-N1 `tenant_ref` (legacy `tenantRefSegmentsMatch`): equal-length prefixes, segment-wise equal except where the owner's
- * segment spells the owner's host-attested tenant and the probe's spells the prober's (two distinct attested tenants).
- */
-function tenantRefMatch(
-  own: readonly string[],
-  prb: readonly string[],
-  owner: BindingExchange,
-  prober: BindingExchange,
-): boolean {
-  const [ot, pt] = [owner.tenant, prober.tenant]
-  const swap = ot.kind === 'host_attested' && pt.kind === 'host_attested' && ot.id !== pt.id
-  return (
-    own.length === prb.length &&
-    own.every(
-      (s, i) =>
-        s === prb[i] ||
-        (swap && foldIdentityText(s) === ot.id && foldIdentityText(prb[i]) === pt.id),
-    )
-  )
-}
-
-/** The probe path addresses the node at its page index: a `tenant_ref`-equivalent prefix, the node, then route words. */
-const addressesByPath = (c: PrgLegCase, o: PrgCreated, segs: readonly string[]): boolean =>
-  segs[o.page.index] === o.id &&
-  tenantRefMatch(
-    o.page.segments.slice(0, o.page.index),
-    segs.slice(0, o.page.index),
-    o.mint,
-    c.probe,
-  ) &&
-  segs.slice(o.page.index + 1).every(isRouteWord)
-
-/** Read arms (non-peer): path, the owner's B3 query pair, the third-tenant query-pk control. */
-function readArm(c: PrgLegCase, o: PrgCreated, segs: readonly string[]): PrgObjectLeg {
-  if (addressesByPath(c, o, segs)) return { kind: 'bound', arm: 'path', readback: o.at }
-  const own = queryPkPair(o.page, o.id, o.at)
-  const prb = queryPairsOf(c.probe)
-  if (
-    own !== null &&
-    prb?.length === 1 &&
-    prb[0]![0] === own[0] &&
-    prb[0]![1] === o.id &&
-    tenantRefMatch(o.page.segments.slice(0, o.page.index), segs, o.mint, c.probe)
-  )
-    return foreignSighted(c, o.id, new Set())
-      ? refuse('foreign_sighting')
-      : { kind: 'bound', arm: 'query_pk', readback: o.at }
-  const third = thirdTenantQueryPk(c, o)
-  return third === null
-    ? refuse('not_addressed')
-    : { kind: 'bound', arm: 'third_tenant_query_pk', readback: third }
-}
-
-/**
  * J-N1b write arm (legacy `prgHtmlWriteBinding`): the owner before-read is a lineage read of the node's page (or its
  * node-bearing prefix when the rest is route words) rendering the canary in a non-JSON body, the write addresses the
- * node by path, no named non-owner sighted the node, and the owner after-read of the same page, surely after the probe,
- * renders the mutation canary that no owner-tenant exchange sent and no third principal was served.
+ * node by path (`write_readback`) or C10V3-RC3 one action segment below an alias of its page (`alias_action`), no named
+ * non-owner sighted the node, and the owner after-read of the same page, surely after the probe, renders the mutation
+ * canary that no owner-tenant exchange sent and no third principal was served.
  */
 function writeArm(
   c: PrgLegCase,
@@ -678,11 +631,16 @@ function writeArm(
     responseCarries(c.view, bf, c.canary) !== 'present'
   )
     return refuse('no_owner_readback')
-  if (!addressesByPath(c, o, segs)) return refuse('not_addressed')
+  const arm: PrgArm | null = addressesByPath(c, o, segs)
+    ? 'write_readback'
+    : aliasAction(c, o, bf, segs)
+      ? 'alias_action'
+      : null
+  if (arm === null) return refuse('not_addressed')
   if (foreignSighted(c, o.id, new Set())) return refuse('foreign_sighting')
   return writeLands(c, o, bf, bfSegs, claim)
-    ? { kind: 'bound', arm: 'write_readback', readback: bf }
-    : refuse('no_owner_readback')
+    ? { kind: 'bound', arm, readback: bf }
+    : refuse('write_unlanded')
 }
 
 /** Legacy `htmlReadbackHolds` over the after-read (the mutation canary landed on the owner's page). */
@@ -721,16 +679,15 @@ function writeLands(
 }
 
 /**
- * OB-W2A prep 8: the PRG leg of a node created by a server-rendered Post-Redirect-Get (the host-custody successor of the
- * legacy `prgHtmlReadBinding` / `prgHtmlWriteBinding`), started from the PRG created id the create's own `Location`
- * names. `not_prg` (the other legs decide) unless the node's mint is a non-JSON create whose sole PRG `Location` names
- * the node as its fresh terminal slot and (read) the probe answered a non-JSON page. Then, in order (any doubt refuses):
+ * OB-W2A prep 8 / OB-B2: the PRG leg of a node created by a server-rendered Post-Redirect-Get, started from a PRG
+ * created id ({@link prgStartIds}). `not_prg` (the other legs decide) unless the node's mint is a non-JSON create whose
+ * sole PRG `Location` names the node as its fresh terminal slot (or 1a its collection) and (read) the probe answered a
+ * non-JSON page. Then, in order (any doubt refuses):
  *   1. the create sent the canary and its response never shows it;
  *   2. an owner credential-lineage read, outside a flash slot, renders the canary on the node's page (or on its
  *      collection route under ONE query pair valued the node) and no non-owner sent the canary before that readback;
- *   3. a same-tenant probe refuses (`peer_unwitnessed`): the owner-exclusive denial witness is not ported yet;
- *   4. the probe (same origin, escape-free path) addresses the node by path, by the owner's query pair (no foreign
- *      sighting), or by a third-tenant query-pk control; a write also needs the owner before / after readbacks.
+ *   3. a write binds by the write arm; a same-tenant read needs the owner-exclusive denial witness (`peerDenials`);
+ *   4. the probe (same origin, escape-free path) addresses the node by one read arm (`readArm`).
  * Pure: it narrows what the graph is asked and never credits a binding on its own.
  */
 export function prgObjectLeg(c: PrgLegCase): PrgObjectLeg {
@@ -743,7 +700,10 @@ export function prgObjectLeg(c: PrgLegCase): PrgObjectLeg {
   const segs = pathOf(c.probe)
   if (segs === null || c.probe.origin !== mint.origin) return refuse('not_addressed')
   if (c.prg.kind === 'write') return writeArm(c, created, segs, c.prg)
-  return sameAttestedTenant(c.probe.tenant, mint.tenant) === 'distinct'
-    ? readArm(c, created, segs)
-    : refuse('peer_unwitnessed')
+  if (sameAttestedTenant(c.probe.tenant, mint.tenant) === 'distinct')
+    return readArm(c, created, segs, { kind: 'cross_tenant' })
+  const witnesses = peerDenials(c, created)
+  return witnesses === null
+    ? refuse('peer_unwitnessed')
+    : readArm(c, created, segs, { kind: 'peer', witnesses })
 }

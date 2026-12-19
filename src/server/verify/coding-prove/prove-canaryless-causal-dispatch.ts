@@ -82,6 +82,16 @@ export interface ConfirmedTenancyClaim {
  * The ONE custody veto of a kernel-confirmed tenancy verdict (module doc), else `null` (an unconfirmed result, a
  * mint-bound victim, a host mint plaintext and a write-minted or outsider-denied baseline are never touched). Facts
  * only: the custody class, the source step, the missing leg and the host remedy, never the id itself.
+ *
+ * Invariant (veto-only, pinned in `tests/prove-canaryless-host-dispatch.test.ts`): a confirmed verdict whose victim no
+ * host / seed / grant mint bound survives only when the round's EARLIEST pre-probe response carrying the baseline id
+ * is (a) an owner-tenant 2xx non-read whose request never carried the id (a `202` only once a later pre-probe
+ * same-persona 2xx read serves it), or (b) any other sighting beside a never-served same-operation third-tenant denial;
+ * otherwise it becomes `missing_same_operation_denied_control` (`missing_before_readback` for an unmaterialized `202`).
+ * Post-probe exchanges never rescue custody, and the veto never returns a confirmed result.
+ * Not a duplicate: the kernel judges the adopted id as the victim anchor and confirms a shared-catalog id every tenant
+ * is served (`tests/dbadopt-option-a-async202-and-cta.test.ts`, gallery clean twin); the former exported
+ * `baselineCustodyVeto` was folded into this function, the sole host custody veto of a no-mint baseline.
  */
 export async function vetoConfirmedTenancy(
   core: ProveHostCore,

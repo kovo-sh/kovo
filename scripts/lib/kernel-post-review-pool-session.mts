@@ -28,7 +28,7 @@ import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SESSION_FRAME } from './kernel-post-review-node-session.mts'
 import { CYBER_ENV_MISSING_REASON } from './dispatch-cyber-env.mts'
-import type { SessionLaunch, SessionPlacement } from './kernel-redblue-reviewer-launch.mts'
+import type { SessionLaunch } from './kernel-redblue-reviewer-launch.mts'
 import { REVIEWER_SAFETY_STOP_EXIT, parseOpusQuotaOutage } from './kernel-review-route.mts'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
 import {
@@ -65,12 +65,10 @@ const isJs = (bin: string): boolean => /\.(?:m?js|ts|mts)$/.test(bin)
 interface RedblueDispatchSpec {
   readonly command: string
   readonly prefix: readonly string[]
-  /** The repo-relative program the node runs (dispatch-worker, or the AgY review CLI of a Neon reviewer). */
+  /** The repo-relative program the node runs (dispatch-worker). */
   readonly program: string
   readonly route: SessionLaunch['route']
-  /** Any remote pool node, or exactly the Neon reviewer's AgY node. */
-  readonly placement: SessionPlacement
-  /** Program flags before `--worktree` (tier, mode / the AgY review CLI's model pin). */
+  /** Program flags before `--worktree` (tier, mode, Cyber's model pin). */
   readonly flags: readonly string[]
   /** Program flags after `--log` (the reviewer-only args). */
   readonly tail: readonly string[]
@@ -223,10 +221,9 @@ function shippedTarball(promptFile: string): string | { fault: string } {
 
 /**
  * The tier outage a failed Opus / Cyber session proved: a typed 429/503 API error, or (Cyber) the node has no cyber
- * custody file (dispatch-worker's own `cyber-env-missing` refusal). A Neon session's quota is the AgY registry's.
+ * custody file (dispatch-worker's own `cyber-env-missing` refusal).
  */
 function sessionOutage(route: SessionLaunch['route'], frame: SessionFrame): string | null {
-  if (route === 'neon') return null
   const text = `${frame.stdout}\n${frame.dispatchLog ?? ''}`
   const typed = parseOpusQuotaOutage(text)
   if (typed !== null || route === 'opus') return typed
@@ -271,8 +268,7 @@ function poolRedblueDispatch(o: {
       tag: 'R305_POOL_REVIEW',
       deadlineMs,
     }
-    const pin = spec.placement.kind === 'agy_node' ? spec.placement.node : null
-    const run = await poolRemoteRun(spec.worktree, o.pool, job, pin)
+    const run = await poolRemoteRun(spec.worktree, o.pool, job)
     if (run.kind === 'defer') return fault(`not placed (${run.reason})`)
     if (run.kind === 'error') return fault(run.detail)
     if (run.rc !== 0) return fault(`node session driver exited ${run.rc} on ${run.node}`)

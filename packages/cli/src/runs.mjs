@@ -13,6 +13,7 @@ import {
 import { labProjectName, readLabRecord } from './lab-boot.mjs'
 import { planScanPersonas } from './persona-scan.mjs'
 import { exportRunToRepo } from './run-export.mjs'
+import { holdQuestion, nextCommands, pendingApprovals, runHold } from './run-hold.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { onboardingCommand } from './setup.mjs'
 import { readState } from './stack.mjs'
@@ -108,7 +109,7 @@ const RUNS_LIST = 'kovo runs list --json'
 /** A usage error (exit 8). `hint` is the exact `kovo …` command to run instead, or advice. */
 const usage = (message, hint) => new CliError(message, { exitCode: 8, hint })
 
-function requireRunId(raw) {
+export function requireRunId(raw) {
   if (!raw || !UUID_RE.test(String(raw))) {
     throw usage(`A run id (UUID) is required (got "${raw ?? ''}"). List the runs and their ids with \`${RUNS_LIST}\`.`, RUNS_LIST)
   }
@@ -136,7 +137,7 @@ export function agentCommand(ctx, flags, command, body) {
   })
 }
 
-function connect(ctx, flags) {
+export function connect(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const state = readState(home)
   const fallback = state.port ? { url: `http://${state.bind && !['0.0.0.0', '::', 'localhost'].includes(state.bind) ? state.bind : '127.0.0.1'}:${state.port}`, origin: `http://127.0.0.1:${state.port}` } : undefined
@@ -243,9 +244,16 @@ async function listRuns(ctx, flags, emit) {
 export function cmdRunsInspect(ctx, flags, positionals) {
   return agentCommand(ctx, flags, 'runs inspect', async emit => {
     const runId = requireRunId(positionals[0])
-    const summary = summarizeRun(await rpcCall(ctx, connect(ctx, flags), 'runData', { runId }))
-    if (emit) return emit('ok', `Run ${runId} is ${summary.status} (phase ${summary.phase}).`, { runId, run: summary })
+    const data = await rpcCall(ctx, connect(ctx, flags), 'runData', { runId })
+    const summary = summarizeRun(data)
+    const hold = runHold(data)
+    const next = nextCommands(runId, summary.status, hold)
+    const question = holdQuestion(runId, hold)
+    const message = `Run ${runId} is ${summary.status} (phase ${summary.phase}).${question ? ` ${question}` : ''}`
+    if (emit) return emit('ok', message, { runId, run: summary, hold, pendingApprovals: pendingApprovals(data), nextCommands: next }, next)
     printSummary(ctx, summary)
+    if (question) ctx.out(`\n${question}`)
+    for (const fix of next) ctx.out(`Next      : ${fix.command}  (${fix.text})`)
     return 0
   })
 }
@@ -267,23 +275,6 @@ async function exportReport(ctx, conn, runId, format, data) {
     return { filename: res.filename, content: res.content }
   }
   throw usage(`--format must be sarif, markdown, or json (got "${format}").`, `kovo runs export ${runId} --format sarif`)
-}
-
-export async function cmdRunsExport(ctx, flags, positionals) {
-  const runId = requireRunId(positionals[0])
-  const format = flags.format ?? 'sarif'
-  if (!['sarif', 'markdown', 'json'].includes(format)) {
-    throw usage(`--format must be sarif, markdown, or json (got "${format}").`, `kovo runs export ${runId} --format sarif`)
-  }
-  const conn = connect(ctx, flags)
-  const report = await exportReport(ctx, conn, runId, format)
-  if (flags.out) {
-    const path = writeOutput(ctx, flags.out, report.content)
-    ctx.err(`[kovo] Wrote ${format} report to ${path}`)
-  } else {
-    ctx.write(report.content.endsWith('\n') ? report.content : `${report.content}\n`)
-  }
-  return 0
 }
 
 /**
@@ -314,27 +305,56 @@ function exportLine(result) {
   return `Report    : not written to a repo (${result.kind === 'failed' ? `export failed: ${result.reason}` : result.reason})`
 }
 
-/** `kovo run export <run-id> [--repo <path>] [--json]`: (re)write the readable copy of any run into its repo. */
-export function cmdRunExportToRepo(ctx, flags, positionals) {
-  const emitText = (status, message) => {
-    ;(status === 'ok' ? ctx.out : ctx.err)(message)
-    return status === 'ok' ? 0 : 1
-  }
-  return agentCommand(ctx, flags, 'run export', async agentEmit => {
-    const emit = agentEmit ?? ((status, message) => emitText(status, message))
+/**
+ * `kovo runs export <run-id> [--repo <path>] [--json]` (re)writes the readable copy of a run into its repo;
+ * `--format sarif|markdown|json [--out <path>]` instead prints one report (or writes it to --out).
+ */
+export function cmdRunsExport(ctx, flags, positionals) {
+  return agentCommand(ctx, flags, 'runs export', async emit => {
     const runId = requireRunId(positionals[0])
+    if (flags.format !== undefined || flags.out !== undefined) return exportOneReport(ctx, flags, emit, runId)
     const conn = connect(ctx, flags)
     const data = await rpcCall(ctx, conn, 'runData', { runId })
     const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
     const result = await exportToRepo(ctx, flags, conn, data, sarif.content, null)
+    if (!emit) {
+      if (result.kind === 'failed') {
+        throw new CliError(`Export of run ${runId} failed: ${result.reason}`, { hint: `kovo runs export ${runId}` })
+      }
+      ctx.out(result.kind === 'written'
+        ? `Wrote run ${runId} to ${result.dir}. Report: ${result.report}`
+        : `Run ${runId} was not written to a repo: ${result.reason}`)
+      return 0
+    }
     if (result.kind === 'written') {
       return emit('ok', `Wrote run ${runId} to ${result.dir}. Give the user the report path: ${result.report}`, { runId, export: result })
     }
     if (result.kind === 'skipped') return emit('ok', `Run ${runId} was not written to a repo: ${result.reason}`, { runId, export: result })
     return emit('error', `Export of run ${runId} failed: ${result.reason}`, { runId, export: result }, [
-      { text: 'Retry the export', command: `kovo run export ${runId} --json` },
+      { text: 'Retry the export', command: `kovo runs export ${runId}` },
     ])
   })
+}
+
+/** `runs export --format/--out`: one SARIF, Markdown or JSON summary report, on stdout or into --out. */
+async function exportOneReport(ctx, flags, emit, runId) {
+  const format = flags.format ?? 'sarif'
+  const fix = `kovo runs export ${runId} --format sarif --out kovo-${runId.slice(0, 8)}.sarif`
+  if (!['sarif', 'markdown', 'json'].includes(format)) throw usage(`--format must be sarif, markdown, or json (got "${format}").`, fix)
+  if (flags.repo !== undefined) {
+    throw usage('--repo writes the readable copy into a repo; drop --format/--out to use it.', `kovo runs export ${runId} --repo ${flags.repo}`)
+  }
+  // With --json stdout carries the one envelope, so the report itself has to go to a file.
+  if (emit && flags.out === undefined) throw usage('With --json, pass --out <path> for the report file.', fix)
+  const report = await exportReport(ctx, connect(ctx, flags), runId, format)
+  if (flags.out === undefined) {
+    ctx.write(report.content.endsWith('\n') ? report.content : `${report.content}\n`)
+    return 0
+  }
+  const path = writeOutput(ctx, flags.out, report.content)
+  if (emit) return emit('ok', `Wrote the ${format} report of run ${runId} to ${path}.`, { runId, report: { format, path } })
+  ctx.err(`[kovo] Wrote ${format} report to ${path}`)
+  return 0
 }
 
 function hostLabel(origin) {
@@ -521,10 +541,16 @@ async function scan(ctx, flags, emit) {
     return 0
   }
 
-  // 4. Wait for a terminal status.
+  // 4. Wait for a terminal status, or stop at the first hold only the user can lift (approval, budget, pause).
   let lastLine = ''
   data = await rpcCall(ctx, conn, 'runData', { runId })
-  while (!TERMINAL_STATUSES.includes(data?.run?.status)) {
+  for (;;) {
+    const hold = runHold(data)
+    if (hold.kind !== 'none') {
+      const extra = { projectId, budget, target: targetSummary, personas, url: `${conn.origin}/runs/${runId}` }
+      return runHeld(ctx, emit, runId, data, hold, extra)
+    }
+    if (TERMINAL_STATUSES.includes(data?.run?.status)) break
     const line = `${data?.run?.phase}/${data?.run?.status}`
     if (line !== lastLine) {
       log(`[kovo] ${runId.slice(0, 8)} ${line}`)
@@ -583,6 +609,24 @@ function personaHint(p) {
   if (p.approved.length || !p.available.length) return ''
   return ` This project has test accounts (${p.available.map(x => x.handle).join(', ')}) that this scan did not use; `
     + 'pass --persona <handle> (at least two, in different tenants) to test signed in.'
+}
+
+/**
+ * `kovo scan` stops waiting while the run is held: `needs_human` (exit 3) whose message carries the approval text or the
+ * spent budget for the agent to relay, and whose remediation names the exact `kovo runs …` command for each answer.
+ * @param {import('./run-hold.mjs').RunHold} hold a hold other than `none`
+ */
+function runHeld(ctx, emit, runId, data, hold, extra) {
+  const question = holdQuestion(runId, hold)
+  const next = nextCommands(runId, data?.run?.status, hold)
+  if (emit) {
+    const pending = pendingApprovals(data)
+    const payload = { runId, ...extra, status: data?.run?.status, hold, pendingApprovals: pending, nextCommands: next, question }
+    return emit('needs_human', question, payload, next)
+  }
+  ctx.err(question)
+  for (const fix of next) ctx.err(`  ${fix.text}: ${fix.command}`)
+  return AGENT_EXIT_CODES.needs_human
 }
 
 /** One line for the agent: the gate result and where the readable report is. */

@@ -361,7 +361,8 @@ interface WorkerSlot {
 }
 
 type WorkerMessage =
-  | { type: 'ready' }
+  /** `bootTainted`: the traced boot already holds a gate unit cache taint (`UnitSegmentApi.tainted`). */
+  | { type: 'ready'; bootTainted: boolean }
   | {
       type: 'result'
       taskId: number
@@ -537,7 +538,10 @@ function startWorker(
     history: freshUnitHistory(),
   }
   child.on('message', (msg: WorkerMessage) => {
-    if (msg.type === 'ready') markReady()
+    if (msg.type !== 'ready') return
+    // A boot-tainted process gains nothing from a recycle (a fresh one boots the same taint); a clean one does.
+    slot.history.clean = !msg.bootTainted
+    markReady()
   })
   child.on('error', (err: Error) => {
     slot.dead ??= `runner process error: ${err.stack ?? err.message}`

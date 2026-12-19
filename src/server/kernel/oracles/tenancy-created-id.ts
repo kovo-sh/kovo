@@ -23,15 +23,13 @@ import {
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
-  compoundTenantParentSwap,
-  type CompoundSwapMode,
   type CompoundSwapPorts,
   type ParentTenantPorts,
-  queryPkKey,
-  queryPkWitnesses,
   type QueryPkPorts,
 } from '../support/planted-row-target.ts'
-import { exchangeNamesCreatedLocation, foldStatus } from '../support/typed-outcome.ts'
+import { foldStatus } from '../support/typed-outcome.ts'
+import { PRG_ARM_LISTS } from '../support/object-binding-prg-legs.ts'
+import { prgNodeBinding, type PrgRunInput } from '../support/tenancy-graph-binding.ts'
 import { addressesObjectForCredit, targetsExactObject } from './tenancy-secondary-fk.ts'
 import {
   isIdScalar,
@@ -40,28 +38,21 @@ import {
 } from '../support/tenancy-response-leaf-primitives.ts'
 import { ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
 import {
-  attestedScopeSwap,
-  carriesFreshIdToken,
   collectionLocationObject,
   collectionPageBinding,
-  createsInto,
   filledPrgObject,
   foreignSighting,
   hostOrder,
   htmlAnchorReadId,
-  htmlReadbackHolds,
   htmlSeedPathBinding,
   htmlSeedReadBinding,
   idAddressedPage,
   isIdSegment,
   isNonJsonCreate,
-  isNonJsonText,
   isStaticTail,
   lineageAfter,
   ownerReads,
   prgHtmlDeleteBinding,
-  queryParams,
-  responseCarries,
   responseMayCarry,
   sealedRef,
   type CreatedObjectBinding,
@@ -97,13 +88,15 @@ import {
   exchangeMentions,
   extractPrgRedirectId,
   extractServerMintedLocationId,
+  factPrincipalKey,
   sealFactTranscript,
+  sealedAddressRequest,
   sealedRequestBody,
   sightingExchange,
 } from './tenancy-location-id.ts'
 import {
-  ownerExclusiveDenials,
   pathSegments,
+  sameBoundOperation,
   sameOwner,
   sameSegments,
 } from './tenancy-peer-denial-witness.ts'
@@ -362,7 +355,7 @@ function createdRecordHolds(
 export function createdObjectBinding(
   graph: EvidenceFactGraph,
   mintKey: string,
-  w: PrgBindingInput,
+  w: CreatedBindingInput,
   peer: boolean,
 ): CreatedObjectBinding | null {
   const asObject = (e: ReturnType<typeof echoedCreateBinding>) => e && { ...e, collection: false }
@@ -379,7 +372,7 @@ export function createdObjectBinding(
 function nonEchoingCreatedBinding(
   graph: EvidenceFactGraph,
   mintKey: string,
-  w: PrgBindingInput,
+  w: CreatedBindingInput,
   peer: boolean,
 ): CreatedObjectBinding | null {
   const { beforeReadExchange: b, probeExchange: p } = w
@@ -409,7 +402,7 @@ function nonEchoingCreatedBinding(
     )
     // A JSON probe stays on the record-owned binding; only a non-JSON (HTML / text) probe may bind via the PRG readback.
     if (id !== null && !(viaLocation && !holds(pf, id, w.victimCanary))) return bound(id)
-    const prg = prgHtmlReadBinding(graph, mf, pf, w, peer)
+    const prg = prgBinding(graph, mintKey, w) // OB-B2: the k2 PRG leg decides alone
     if (prg || peer) return prg
     const raw = [...(w.victimSetupExchange ? [w.victimSetupExchange] : []), ...(w.transcript ?? [])]
     const before = hostOrder(graph)
@@ -422,8 +415,7 @@ function nonEchoingCreatedBinding(
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
     return ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor
   }
-  const prgWrite =
-    !peer && w.mode === 'write' && viaLocation ? prgHtmlWriteBinding(graph, mf, pf, w) : null
+  const prgWrite = !peer && w.mode === 'write' && viaLocation ? prgBinding(graph, mintKey, w) : null
   if (prgWrite) return prgWrite
   const prgDelete =
     !peer && w.mode === 'delete' && viaLocation
@@ -454,6 +446,37 @@ function nonEchoingCreatedBinding(
       : null,
   )
 }
+/** The `tenancy_canary` input fields the W10 created-object binding reads (the raw transcript plus the PRG run). */
+type CreatedBindingInput = PrgBindingInput & PrgRunInput
+
+/** The k2 PRG run's sealed-transcript port over this oracle's own primitives (`tenancy-location-id.ts`). */
+const PRG_SEAL = { sealFactTranscript, factPrincipalKey, sealedAddressRequest }
+
+/**
+ * OB-B2: the server-rendered PRG binding of the probe, decided ONLY by the k2 PRG leg ({@link prgNodeBinding} over ONE
+ * sealed view: path, alias routes / actions, scope / compound swaps, query pk, third-tenant control, baseline query
+ * delta, the peer owner-exclusive denial witness). `collection`: a listing arm (the B10a collection audience). A landed
+ * write's `holds` admits exactly the after-read and mutation canary the leg proved; an unlanded write (as the legacy
+ * binding) keeps its id with `holds` never true, and a read's `holds` never is.
+ */
+function prgBinding(
+  graph: EvidenceFactGraph,
+  mintKey: string,
+  w: CreatedBindingInput,
+): CreatedObjectBinding | null {
+  const b = prgNodeBinding(graph, w, mintKey, PRG_SEAL)
+  if (b === null) return null
+  if (b.kind === 'write_unlanded') return { id: b.id, holds: () => false, collection: false }
+  const after = w.afterReadExchange && graph.exchangesById.get(oracleFactId(w.afterReadExchange))
+  const mut = w.mode === 'write' ? (w.mutationCanary ?? null) : null
+  return {
+    id: b.id,
+    holds: (f, fid, canary) =>
+      mut !== null && after !== undefined && f === after && fid === b.id && canary === mut,
+    collection: PRG_ARM_LISTS[b.arm],
+  }
+}
+
 /**
  * C-ANCHOR-TAG `read`: a JSON create whose generic root id key ({@link ID_KEY_RE}, `{resourceId: 42}`) is the probe's single id
  * ({@link createdObjectIdForProbe} `generic`) binds via the owner's readback, else null; the mint stays on the create. No other
@@ -558,266 +581,11 @@ function queryPkPair(
     ? q[0]!
     : null
 }
-/** The probe path addresses `obj.id` at its owner-path index: a `tenant_ref`-equivalent prefix, the id, then static segments. */
-const addressesByPath = (
-  o: PrgObject,
-  segs: readonly string[],
-  mf: FactExchange,
-  pf: FactExchange,
-) =>
-  segs[o.index] === o.id &&
-  tenantRefSegmentsMatch(o.segments.slice(0, o.index), segs.slice(0, o.index), mf, pf) &&
-  isStaticTail(segs.slice(o.index + 1))
-/** The probe path sits on `obj`'s collection route: the `tenant_ref`-equivalent prefix before the id, then static segments. */
-const onCollectionRoute = (
-  o: PrgObject,
-  segs: readonly string[],
-  mf: FactExchange,
-  pf: FactExchange,
-) =>
-  o.index > 0 &&
-  segs.length >= o.index &&
-  tenantRefSegmentsMatch(o.segments.slice(0, o.index), segs.slice(0, o.index), mf, pf) &&
-  isStaticTail(segs.slice(o.index))
-/**
- * COHORT-B-N2 cross-surface alias: the probe addresses `o.id` under ANOTHER digit-free static prefix than the owner's readback
- * (`/partners/requests/42` -> `/requests/42/cancelation/new`). The owner prefix is the create's server-attested collection (the
- * `POST` path or the 1a `Location`; never a verb segment, `/items/edit/42`), and the probe prefix only adds or drops LEADING
- * namespace segments, so the segment directly before the id is the owner's own collection segment: `/invoices/edit/42` is another
- * object, and a `/<collection>/<word>/<n>` route (N3-302 R3-05: `/expense/page/42`, a page / count / filter parameter that
- * coincides with the id over a team-visible list) never binds. Every other probe segment is digit-free static; neither path spells
- * a named tenant attested in the graph (J-N1 owns `tenant_ref` swaps, {@link addressesByPath}). Callers add {@link foreignSighting}.
- */
-function addressesByAlias(
-  g: EvidenceFactGraph,
-  mf: FactExchange,
-  o: PrgObject,
-  segs: readonly string[],
-): boolean {
-  const k = segs.indexOf(o.id),
-    tenants = new Set(g.exchanges.map(e => normStr(e.tenant)).filter(isNamedTenant))
-  const coll = o.segments.slice(0, o.index),
-    loc = exchangeNamesCreatedLocation(mf)?.target.pathname,
-    n = Math.min(coll.length, k)
-  return (
-    o.index > 0 &&
-    k > 0 &&
-    (createsInto(pathSegments(mf.pathAndQuery), coll) ||
-      (loc !== undefined && sameSegments(pathSegments(loc), coll))) &&
-    sameSegments(coll.slice(-n), segs.slice(k - n, k)) &&
-    isStaticTail(segs.slice(0, k)) &&
-    isStaticTail(segs.slice(k + 1)) &&
-    ![...o.segments, ...segs].some(s => tenants.has(normStr(s)))
-  )
-}
-/** PGT-A: the probe addresses `o.id` at its owner-path index under an attested parent-scope swap ({@link attestedScopeSwap}). */
-const addressesByScopeSwap = (
-  g: EvidenceFactGraph,
-  o: PrgObject,
-  segs: readonly string[],
-  mf: FactExchange,
-  pf: FactExchange,
-) =>
-  segs[o.index] === o.id &&
-  isStaticTail(segs.slice(o.index + 1)) &&
-  attestedScopeSwap(g, o.segments.slice(0, o.index), segs.slice(0, o.index), mf, pf)
-/** The ONE query parameter separating the probe from the prober's own bound canary-free same-target baseline, else null. */
-function baselineQueryDelta(
-  graph: EvidenceFactGraph,
-  mf: FactExchange,
-  pf: FactExchange,
-  w: PrgBindingInput,
-): { readonly value: string; readonly base: string | undefined } | null {
-  const b = w.attackerBaselineExchange,
-    bf = b && graph.exchangesById.get(oracleFactId(b))
-  const before = hostOrder(graph),
-    req = (f: FactExchange) => requestBodyOf(f)?.text ?? null
-  const sameTarget =
-    !!bf &&
-    bindEvidence([operationRequirement(pf, bf)]).bound &&
-    sameSegments(pathSegments(bf.pathAndQuery), pathSegments(pf.pathAndQuery))
-  if (
-    !bf ||
-    !sameTarget ||
-    bf === pf ||
-    !sameOwner(bf, pf) ||
-    !(before(mf, bf) && before(bf, pf)) ||
-    !bf.isReadOperation ||
-    !pf.isReadOperation ||
-    req(bf) === null ||
-    req(bf) !== req(pf) ||
-    exchangeMentions(bf, w.victimCanary, 'response')
-  )
-    return null
-  const bq = queryParams(bf),
-    pq = queryParams(pf)
-  if (!bq || !pq) return null
-  const keys = [...new Set([...bq.keys(), ...pq.keys()])].filter(k => bq.get(k) !== pq.get(k))
-  const key = keys.length === 1 ? keys[0]! : null,
-    value = key === null ? undefined : pq.get(key)
-  return value === undefined ? null : { value, base: bq.get(key!) }
-}
-/**
- * Server-rendered PRG binding for a `read` probe, else null: a non-JSON probe on the create's origin over {@link prgCreatedObject}
- * that addresses the id by path ({@link addressesByPath}, J-N1), or (COHORT-B-N2) on an alias route ({@link addressesByAlias})
- * absent a {@link foreignSighting}, or (`collection`) sits on its collection route ({@link onCollectionRoute}) and differs from the
- * prober's baseline ({@link baselineQueryDelta}) in ONE query parameter that (1c) carries the id as a whole token absent from the
- * baseline, or (1b) selects the owner's `tenant_ref` where the baseline named none or the prober's own (never naming the id).
- * PGT-A: a non-peer probe may also address the id under an attested parent-scope swap ({@link addressesByScopeSwap}), or carry
- * it (1c) in ONE query parameter of another all-static route absent a {@link foreignSighting} (cross-surface, `collection`).
- * WAVE5-L2: or carry it as ONE whole query value of any route under a third-tenant denial control ({@link prgQueryPkBound}).
- */
-export function prgHtmlReadBinding(
-  graph: EvidenceFactGraph,
-  mf: FactExchange,
-  pf: FactExchange,
-  w: PrgBindingInput,
-  peer: boolean,
-): CreatedObjectBinding | null {
-  const p = w.probeExchange
-  if (ambiguousTarget(p.path) || p.path.includes('%') || pf.origin !== mf.origin) return null
-  const obj = isNonJsonText(pf) ? prgCreatedObject(graph, mf, w) : null
-  const precedes = hostOrder(graph)
-  const deny =
-    obj && peer
-      ? ownerExclusiveDenials(after(graph, mf, pf), graph.exchanges, pf, obj, w, e =>
-          graph.exchanges.filter(x => precedes(e, x)),
-        )
-      : null
-  if (!obj || (peer && !deny)) return null
-  const segs = pathSegments(p.path),
-    seen = () => foreignSighting(graph, mf, pf, obj.id, deny ?? new Set()),
-    read = (collection: boolean) => ({ id: obj.id, holds: () => false, collection })
-  if (addressesByPath(obj, segs, mf, pf)) return peer && seen() ? null : read(false)
-  if (addressesByAlias(graph, mf, obj, segs)) return seen() ? null : read(false)
-  if (!peer && addressesByScopeSwap(graph, obj, segs, mf, pf)) return seen() ? null : read(false)
-  const cs = peer ? null : compoundSwap(graph, obj.at, pf, obj.id, 'read', [], w.victimCanary)
-  if (cs?.idIdx === obj.index)
-    return foreignSighting(graph, mf, pf, obj.id, cs.witnesses) ? null : read(false)
-  // B3 query PK: the probe repeats the owner show-page read's ONE query pair (same key, the id) on the collection route.
-  const ownQ = queryPkPair(obj, obj.at),
-    prbQ = sealedQueryPairs(pf)
-  if (
-    ownQ &&
-    prbQ?.length === 1 &&
-    prbQ[0]![0] === ownQ[0] &&
-    prbQ[0]![1] === obj.id &&
-    segs.length === obj.index &&
-    tenantRefSegmentsMatch(obj.segments.slice(0, obj.index), segs, mf, pf)
-  )
-    return seen() ? null : read(false)
-  // WAVE5-L2: the id as ONE query value of any route, bound only by a third-tenant denial control.
-  if (prgQueryPkBound(graph, mf, pf, obj, w.victimCanary)) return read(false)
-  const route = !peer && onCollectionRoute(obj, segs, mf, pf),
-    elsewhere = !peer && !route && isStaticTail(segs) // PGT-A cross-surface: an all-static other route
-  const d = route || elsewhere ? baselineQueryDelta(graph, mf, pf, w) : null
-  if (!d) return null
-  if (carriesFreshIdToken(d, obj.id)) return route || !seen() ? read(true) : null
-  const selectsOwner =
-    route &&
-    normStr(d.value) === normStr(mf.tenant) &&
-    (d.base === undefined || normStr(d.base) === normStr(pf.tenant))
-  return selectsOwner && !targetsExactObject(p, obj.id, pf) ? read(true) : null
-}
-/** Host-ordered exchanges recorded after the create `mf` and before the probe `pf` ({@link hostOrder}: never by `seq`). */
-const after = (g: EvidenceFactGraph, mf: FactExchange, pf: FactExchange) => {
-  const precedes = hostOrder(g)
-  return g.exchanges.filter(e => precedes(mf, e) && precedes(e, pf))
-}
-/**
- * J-N1b `write` over a PRG create: the before-read is an owner lineage readback of the {@link prgCreatedObject} path (or its
- * id-bearing prefix when the rest is static: `Location: /items/42/edit` binds `/items/42`; the after-read reads that path)
- * echoing the canary in a non-JSON body, the write addresses the id by path ({@link addressesByPath}) or (C10V3-RC3) an alias
- * action ({@link aliasAction}), no {@link foreignSighting} (a per-tenant id counter gives the prober its own same-id object); the
- * after-read holds the mutation canary ({@link htmlReadbackHolds}).
- */
-export function prgHtmlWriteBinding(
-  graph: EvidenceFactGraph,
-  mf: FactExchange,
-  pf: FactExchange,
-  w: PrgBindingInput,
-): CreatedObjectBinding | null {
-  const b = w.beforeReadExchange,
-    bf = b && graph.exchangesById.get(oracleFactId(b)),
-    path = w.probeExchange.path
-  if (!bf || ambiguousTarget(path) || path.includes('%') || pf.origin !== mf.origin) return null
-  const obj = prgCreatedObject(graph, mf, w),
-    bfSegs = pathSegments(bf.pathAndQuery),
-    segs = pathSegments(path)
-  if (
-    !obj ||
-    !obj.lineage.includes(bf) ||
-    !(bfSegs.length > obj.index && sameSegments(obj.segments.slice(0, bfSegs.length), bfSegs)) ||
-    !isStaticTail(obj.segments.slice(bfSegs.length)) ||
-    !isNonJsonText(bf) ||
-    !responseCarries(bf, w.victimCanary) ||
-    !(addressesByPath(obj, segs, mf, pf) || aliasAction(graph, mf, bf, pf, obj, segs)) ||
-    foreignSighting(graph, mf, pf, obj.id)
-  )
-    return null
-  return {
-    id: obj.id,
-    holds: htmlReadbackHolds(graph, bf, pf, bfSegs, obj.id),
-    collection: false,
-  }
-}
-/**
- * C10V3-RC3: a write probe on ONE static action segment of an alias route ({@link addressesByAlias}) of the created object page
- * (`/partners/requests/352` -> `POST /requests/352/cancelation`): the `302` / `303` `Location` is that `<collection>/<id>` page,
- * the before-read reads it, and the host orders the before-read before the probe (the after-read: {@link htmlReadbackHolds}).
- */
-function aliasAction(
-  g: EvidenceFactGraph,
-  mf: FactExchange,
-  bf: FactExchange,
-  pf: FactExchange,
-  o: PrgObject,
-  segs: readonly string[],
-): boolean {
-  const loc = exchangeNamesCreatedLocation(mf)?.target.pathname
-  return (
-    loc !== undefined &&
-    o.segments.length === o.index + 1 &&
-    sameSegments(pathSegments(loc), o.segments) &&
-    sameSegments(pathSegments(bf.pathAndQuery), o.segments) &&
-    segs.length === segs.indexOf(o.id) + 2 &&
-    addressesByAlias(g, mf, o, segs) &&
-    hostOrder(g)(bf, pf)
-  )
-}
-
 /** `f`'s lossless decoded query pairs through its sealed evidence view, or null (unsealed / undecodable / contradicted). */
 function sealedQueryPairs(f: FactExchange): readonly (readonly [string, string])[] | null {
   const s = sealedRef(f),
     q = s?.v.queryPairs(s.r)
   return q?.ok ? q.value : null
-}
-
-/**
- * WAVE5-L2 query-addressed PRG id (`read`): the probe carries the server-minted PRG id `o.id` (a small int included) as the
- * ONE whole value of a query parameter of any route ({@link queryPkKey}: never a path segment, no stray copy), corroborated
- * ONLY by the PGT-VOBM-1 third-tenant control ({@link queryPkWitnesses}): an owner lineage readback echoing the canary
- * ({@link ownerReads}), host-ordered before the probe, shares the probe's exact bound target; a named third tenant is
- * refused that target while served the same route with only that value changed; no outsider was served it. No other named
- * principal saw the id ({@link foreignSighting}, the denial witnesses exempt). A missing or succeeding third-tenant control,
- * or a same-tenant (peer) probe, fails closed.
- */
-function prgQueryPkBound(
-  graph: EvidenceFactGraph,
-  mf: FactExchange,
-  pf: FactExchange,
-  o: PrgObject,
-  canary: string,
-): boolean {
-  const before = hostOrder(graph)
-  return ownerReads(mf, o.lineage, canary).some(({ f }) => {
-    const key = before(f, pf) ? queryPkKey(f, pf, o.id, sealedQueryPairs) : null
-    const denials =
-      key === null
-        ? null
-        : queryPkWitnesses(graph.exchanges, f, pf, key, qPorts(graph, canary, o.id))
-    return denials !== null && !foreignSighting(graph, mf, pf, o.id, denials)
-  })
 }
 
 /** PGT-VOBM-1: the {@link queryPkWitnesses} wire predicates over `graph` for victim `canary` / object `pk`. */
@@ -826,11 +594,7 @@ const qPorts = (
   canary: string,
   pk: string,
 ): QueryPkPorts<FactExchange> => ({
-  sameOperation: (claim, cited) =>
-    bindEvidence([
-      operationRequirement(claim, cited),
-      { dimension: 'origin', claim: claim.origin, citation: cited.origin },
-    ]).bound,
+  sameOperation: sameBoundOperation,
   queryPairs: sealedQueryPairs,
   before: hostOrder(graph),
   principal: f => {
@@ -846,18 +610,6 @@ const qPorts = (
   served: f =>
     isSubstantiveSuccess(f) && !requestContainsLiteral(f, canary) && !responseMayCarry(f, canary),
 })
-/** {@link compoundTenantParentSwap} over `graph` for victim `canary` / object `pk` ({@link ptPorts} + refusal / segment shape). */
-function compoundSwap(
-  g: EvidenceFactGraph,
-  af: FactExchange,
-  pf: FactExchange,
-  pk: string,
-  mode: CompoundSwapMode,
-  span: readonly FactExchange[],
-  canary: string,
-) {
-  return compoundTenantParentSwap(g.exchanges, af, pf, pk, mode, span, swapPorts(g, canary, pk))
-}
 /** The {@link CompoundSwapPorts} over `g` for victim `canary` / object `pk` ({@link ptPorts} + refusal / segment shape). */
 const swapPorts = (
   g: EvidenceFactGraph,

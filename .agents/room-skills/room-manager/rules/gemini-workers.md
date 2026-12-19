@@ -1,6 +1,6 @@
 # Gemini Implementation Worker Ban & Exemptions
 
-Both `swarm(action="add", model="gemini-*")` AND `node scripts/kovo-dispatch.mjs --model neon|neon-xhigh|neon-medium|neon-low|carbon --mode implement` (including exact/passthrough `gemini-*` IDs via `scripts/lib/dispatch-agy.mts`) are **banned** for ANY implementation, coding, test, script, or non-agent-doc stream — including bypass-corpus authoring, gate repairs, and "quick", "tiny", "trivial", "user-doc", "copy", "test-only", or "non-kernel" tasks (no `gemini-4-hydrogen-*` or native `self` coding workers) — unless one of the exemptions below holds.
+Both `swarm(action="add", model="gemini-*")` AND `node scripts/kovo-dispatch.mjs --model neon|neon-xhigh|neon-medium|neon-low|carbon --mode implement` (including exact/passthrough `gemini-*` IDs via `scripts/lib/dispatch-agy.mts`) are **banned** for ANY implementation, coding, test, script, or non-agent-doc stream — including negative-control corpus authoring, gate repairs, and "quick", "tiny", "trivial", "user-doc", "copy", "test-only", or "non-kernel" tasks (no `gemini-4-hydrogen-*` or native `self` coding workers) — unless one of the exemptions below holds.
 
 **Direct Gemini dispatch (`scripts/lib/dispatch-agy.mts`; placement in [`routing-ladder.md`](routing-ladder.md#direct-gemini-dispatch-scriptslibdispatch-agymts)):**
 

@@ -135,7 +135,11 @@ import {
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
-const VICTIM_NODE_PORT = { anchorBinding, withOwnIdAlias, seal: locationId } // OB-W1C (k2 port)
+const VICTIM_NODE_PORT = {
+  anchor: { innermostRecord, listedTarget, listingAudience },
+  withOwnIdAlias,
+  seal: locationId,
+} // OB-B1 (k2 port)
 
 /** C111-W1: helpers moved to `kernel/support/`; re-exported until the c111 cutover deletes this oracle. */
 export type {
@@ -450,416 +454,61 @@ function isBoundAttackerBaseline(
   return seqs && baselineHostBound(anchorF, f, probeF) ? 'bound' : 'scan'
 }
 
-/**
- * FIX-C10V9-NESTED-ENTITY-ID-BINDING: the anchor object id `victimId` binds, plus any innermost record id kept for
- * downstream veto gates (`vetoIds`, `extraIds`) when nested-entity binding promotes `victimId` to an ancestor or FK.
- * Outside `read` mode, and whenever the probe addresses it (or nothing else qualifies), the innermost canary record's own
- * id binds. Otherwise, in order, the first probe-addressed id of: an ancestor on the canary's containment chain (never
- * across an array or JSON-RPC envelope) that the read anchor's own request addresses or a non-read anchor server-minted on
- * first sight (round + `priorRunGrants`); then the innermost record's ONE own entity FK (syntactic `<noun>_id`) a non-read
- * anchor server-minted on first sight and no non-victim response (bar the probe; any status, body or header, or any
- * prior-run exchange) ever served: PMR-E9AED9593BE3 (R2) binds on custody evidence, never on key vocabulary. A read
- * anchor never server-mints an id; a non-baseline-valid ancestor id must be path-addressed and on the probe's canary
- * chain, and a non-path high-entropy id must appear in the probe's data leaf. FIX-C10V17-P0-4B: a probe whose data may
- * list the canary (HTML, an array) binds no ancestor; only a cross-tenant authenticated probe of a 2xx write may bind
- * the canary record's ONE unique minted FK, as an exact path segment, and then faces the B10a audience witness
- * (`b10a_listing`). A prior-run broker-cut body still sights every id: first sight in the anchor never proves the id did
- * not already exist in the cut suffix. C10 cliff 5: an off-target listed canary binds none ({@link listedCanaryTarget}).
- */
-function anchorBinding(
+/** OB-B1 anchor read: the id of the innermost record holding the canary in the anchor's response (`null`: none). */
+function innermostRecord(
   graph: EvidenceFactGraph,
   anchor: TenancyCanaryExchange,
   input: TenancyCanaryInput,
-  isBaseline: boolean,
-  fallbackId: string | null | undefined,
-  pool: readonly TenancyCanaryExchange[],
-  peerProbe: boolean,
-): AnchorBinding {
-  if (isBaseline)
-    return {
-      id: input.victimCanary,
-      vetoIds: [input.victimCanary],
-      extraIds: [],
-      audience: 'exact',
-    }
-  const mode = input.mode as TenancyCanaryMode,
-    probe = input.probeExchange,
-    canary = input.victimCanary,
-    af = graph.exchangesById.get(oracleFactId(anchor))!,
-    pf = graph.exchangesById.get(oracleFactId(probe))!
-  const ids = canaryEntityIds(stripErrorSubtrees(responseLeaf(af)), canary)
-  const inner = ids?.chain[0] ?? null
-  let picked = inner
-  const listed = canaryMayBeListed(responseLeaf(pf), canary)
-  if (
-    ids &&
-    mode === 'read' &&
-    !targetsExactObject(probe, ids.chain[0], pf, true) &&
-    (!listed ||
-      (!peerProbe &&
-        !isAnonExchange(probe) &&
-        isSubstantiveSuccess(af) &&
-        !isMethodOverridden(af) &&
-        !isMethodOverridden(pf)))
-  ) {
-    const probeLeaf = stripErrorSubtrees(responseLeaf(pf))
-    const probeChain = canaryEntityIds(probeLeaf, canary)?.chain ?? []
-    const addresses = (
-      ex: TenancyCanaryExchange,
-      f: FactExchange,
-      id: string,
-      needChain: boolean,
-    ): boolean => {
-      if (!targetsExactObject(ex, id, f, true)) return false
-      const inPath = pathHasSegment(ex.path, id)
-      if (isValidBaselineObjectId(id)) return inPath || responseSpellsValue(probeLeaf, id)
-      return inPath && (!needChain || probeChain.includes(id))
-    }
-    const vp = normStr(anchor.actorPersona),
-      vt = normStr(anchor.actorTenant)
-    // R3-05 review: veto polarity. Any status and any served channel (sealed body, header values) counts, literal or
-    // percent-encoded, case-folded; the probe is excluded by fact id (`id#seq`). Sole exemption: the BODY of an
-    // anonymous exchange with a wire-status denial echoing an id its own request sent (an anon control on the FK path);
-    // envelope / partial-data denials and headers never exempt. Prior-run exchanges count from any persona.
-    const forms = (id: string): string[] => {
-      const enc = encodeURIComponent(id)
-      return [id, enc, enc.toLowerCase(), enc.toUpperCase()]
-    }
-    const bodyServed = (x: TenancyCanaryExchange, id: string): boolean =>
-      forms(id).some(t => servedMayHold(x, t))
-    const headerServed = (x: TenancyCanaryExchange, id: string): boolean =>
-      Object.values(x.responseHeaders ?? {}).some(h =>
-        forms(id).some(t => String(h).toLowerCase().includes(t.toLowerCase())),
-      )
-    const anonDenialEcho = (x: TenancyCanaryExchange, id: string): boolean => {
-      const f = graph.exchangesById.get(oracleFactId(x))
-      return (
-        isAnonExchange(x) &&
-        !!f &&
-        isHttpDeniedOrNotFound(f.status) &&
-        requestContainsLiteral(f, id)
-      )
-    }
-    const foreignHeld = (id: string): boolean =>
-      pool.some(
-        x =>
-          oracleFactId(x) !== oracleFactId(probe) &&
-          (isAnonExchange(x) || normStr(x.actorPersona) !== vp || normStr(x.actorTenant) !== vt) &&
-          (headerServed(x, id) || (bodyServed(x, id) && !anonDenialEcho(x, id))),
-      ) || (input.priorRunGrants ?? []).some(x => headerServed(x, id) || bodyServed(x, id))
-    const peer = !isAnonExchange(probe) && vt === normStr(probe.actorTenant)
-    // C10V11-P1-PARENT-FK-ANCHOR-BINDING: the anchor minted it, or the victim minted the parent earlier this round
-    // (`roundParentMinted`); a round-minted ancestor also needs `!foreignHeld` (the FK arm always checks it).
-    const firstSight = (id: string): boolean =>
-      serverMintedOnFirstSight(af, id, () => true, graph.exchanges)
-    const minted = (id: string): boolean =>
-      !af.isReadOperation &&
-      (firstSight(id) || roundParentMinted(graph, anchor, af, pf, id, inner, pool, peer)) &&
-      !timelineSightedValue(input.priorRunGrants ?? [], id, () => true)
-    const up = listed ? [] : ids.chain.slice(1).filter(id => addresses(probe, pf, id, true))
-    const anc = up.find(
-      id =>
-        (af.isReadOperation && addresses(anchor, af, id, false)) ||
-        (minted(id) && (firstSight(id) || !foreignHeld(id))),
-    )
-    // B10a: a listing binds its FK only beside a post-probe named stranger's 403 / not-found on the probe's exact
-    // request plane (`scopesAudience`); `findDeniedControl` re-checks the full witness (host order, op, outsider listing).
-    const b10a = (fk: string): boolean =>
-      pool.some(c => {
-        const cf = graph.exchangesById.get(oracleFactId(c)),
-          ct = normStr(c.actorTenant)
-        return (
-          !!cf &&
-          !isAnonExchange(c) &&
-          isNamedTenant(ct) &&
-          ct !== vt &&
-          ct !== normStr(probe.actorTenant) &&
-          pathHasSegment(c.path, fk) &&
-          placedBefore(sealFacts([af, pf, cf]), pf, cf) &&
-          scopesAudience(c, cf, pf, probe, anchor, af)
-        )
-      })
-    // Uniqueness first: a foreign-served sibling never resolves two minted FKs into one; a listing needs ONE FK at all.
-    const fks = [...new Set(ids.fks.filter(minted))]
-    const fk =
-      fks.length === 1 && !foreignHeld(fks[0]!) && (!listed || new Set(ids.fks).size === 1)
-        ? fks[0]!
-        : null
-    const fkAddressed =
-      fk !== null &&
-      (listed
-        ? pathHasSegment(probe.path, fk) && targetsExactObject(probe, fk, pf, true) && b10a(fk)
-        : addresses(probe, pf, fk, false))
-    picked = anc ?? (fkAddressed ? fk : inner)
-  }
-  const id = listedCanaryTarget(input, pf, picked ?? fallbackId ?? null, inner)
-  const extraIds = id !== null && inner !== null && inner !== id ? [inner] : []
-  const audience = listed && picked !== null && picked !== inner ? 'b10a_listing' : 'exact'
-  return { id, vetoIds: id === null ? [] : [id, ...extraIds], extraIds, audience }
+): string | null {
+  const af = graph.exchangesById.get(oracleFactId(anchor))
+  if (!af) return null
+  return canaryEntityIds(stripErrorSubtrees(responseLeaf(af)), input.victimCanary)?.chain[0] ?? null
 }
-/** Maximal `[A-Za-z0-9_.:-]` runs of `s` (the baseline-id alphabet; zero regexes). */
-function baselineIdPieces(s: string): string[] {
-  const out: string[] = []
-  let start = -1
-  for (let i = 0; i <= s.length; i++) {
-    const c = i < s.length ? s.charCodeAt(i) : 0
-    const ok =
-      (c >= 48 && c <= 57) ||
-      (c >= 65 && c <= 90) ||
-      (c >= 97 && c <= 122) ||
-      c === 45 ||
-      c === 46 ||
-      c === 58 ||
-      c === 95
-    if (ok && start < 0) start = i
-    else if (!ok && start >= 0) {
-      out.push(s.slice(start, i))
-      start = -1
-    }
-  }
-  return out
-}
-const hasAsciiDigit = (s: string): boolean => [...s].some(c => c >= '0' && c <= '9')
-/** `node` contains at least one record id within the wrapper depth budget (overflow fails closed). */
-function hasAnySubtreeId(node: unknown, d = 0): boolean {
-  if (!node || typeof node !== 'object') return false
-  if (d > 4) return true
-  if (Array.isArray(node)) return node.some(v => hasAnySubtreeId(v, d + 1))
-  const rec = node as Record<string, unknown>
-  return hasAnyRecordId(rec) || Object.values(rec).some(v => hasAnySubtreeId(v, d + 1))
-}
-/** `node` is a single created entity owning `id` (or a keyless wrapper with one id-bearing branch around it), never an array, an FK field on another record, or a nested sub-object of another id-bearing record. */
-function ownsCreatedId(node: unknown, id: string, d = 0): boolean {
-  if (d > 4 || !node || typeof node !== 'object' || Array.isArray(node)) return false
-  const rec = node as Record<string, unknown>
-  if (hasOwnId(rec, id)) return true
-  if (hasAnyRecordId(rec)) return false
-  const idBranches = Object.values(rec).filter(v => hasAnySubtreeId(v, d + 1))
-  return idBranches.length === 1 && ownsCreatedId(idBranches[0], id, d + 1)
+/** C10 cliff 5 ({@link listedCanaryTarget}): an off-target listed canary binds none. */
+function listedTarget(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  id: string | null,
+  inner: string | null,
+): string | null {
+  const pf = graph.exchangesById.get(oracleFactId(input.probeExchange))
+  return pf ? listedCanaryTarget(input, pf, id, inner) : null
 }
 /**
- * C10V11-P1-PARENT-FK-ANCHOR-BINDING (credit polarity, fail closed): `id` is a parent / ancestor FK the victim
- * server-minted EARLIER in this proof round. Some authenticated substantive-2xx, non-read, non-overridden, non-stale,
- * non-public/shared exchange `m` of the anchor's own origin, persona, and named tenant, sealed-placed strictly before
- * the anchor, actually returned `id` as its single created entity (`ownsCreatedId`, on the same REST parent collection
- * prefix for non-high-entropy ids) and server-minted `id` on first sight (never sent it; nothing not placed after `m`
- * sent or returned it in JSON, raw response body, or headers), with no committed-or-uncertain mutation mentioning or
- * targeting `id` between `m` and the anchor and no public/shared response for `id` (or `inner`) on `m`, the probe, or
- * any subsequent 2xx exchange referencing `id`.
- * The non-read, non-overridden substantive anchor addressed `id` (a non-high-entropy id only as a unique path segment
- * under the same collection prefix as `m` and the probe). No unissued probe ids: every id-shaped probe target (a path
- * segment the route template folds, or any high-entropy path segment / trimmed query value / REST or non-query token or
- * digit-bearing key / request JSON scalar or REST digit-bearing key / decoded protocol arg or digit-bearing token; an
- * unobservable or non-JSON body, undecodable protocol args, `%`, `;`, or `\` in path, or second `?` fails closed) is
- * `id` or spelled by an authenticated substantive 2xx, non-stale response of the anchor's origin + persona + tenant
- * sealed-placed before the probe. The caller still vetoes foreign custody (`foreignHeld`) and prior-run sightings, and
- * every downstream gate runs on `id` + inner id.
+ * FIX-C10V17-P0-4B B10a: a listing probe binds its selected FK only as a cross-tenant authenticated read of a
+ * substantive, non-overridden anchor, path-addressing the FK as an exact segment, beside a post-probe named stranger's
+ * 403 / not-found on the probe's exact request plane (`scopesAudience`); `findDeniedControl` re-checks the full witness
+ * (host order, op, outsider listing).
  */
-function roundParentMinted(
+function listingAudience(
   graph: EvidenceFactGraph,
   anchor: TenancyCanaryExchange,
-  af: FactExchange,
-  pf: FactExchange,
-  id: string,
-  inner: string | null,
+  input: TenancyCanaryInput,
   pool: readonly TenancyCanaryExchange[],
-  peer: boolean,
+  fk: string,
 ): boolean {
-  const vp = normStr(af.actorPersona),
-    vt = normStr(af.tenant),
-    vo = normStr(af.origin),
-    highEntropy = isValidBaselineObjectId(id)
-  const stale = (f: FactExchange): boolean =>
-    pool.some(x => oracleFactId(x) === f.exchangeId && isStaleGenerationEvidence(x))
-  const explicitShare = (f: FactExchange): boolean =>
-    pool.some(x => oracleFactId(x) === f.exchangeId && x.isShareOrGrantMutation === true)
-  const victimOk = (x: FactExchange): boolean =>
-    !x.isAnonymous &&
-    isSubstantiveSuccess(x) &&
-    normStr(x.origin) === vo &&
-    normStr(x.actorPersona) === vp &&
-    normStr(x.tenant) === vt &&
-    !stale(x)
-  if (
-    vp === '' ||
-    !isNamedTenant(vt) ||
-    af.isReadOperation ||
-    isMethodOverridden(af) ||
-    isMethodOverridden(pf) ||
-    !isSubstantiveSuccess(af)
-  )
-    return false
-  if (!targetsExactObject(anchor, id, af, true)) return false
-  const aSegs = (anchor.path.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean),
-    aIdx = aSegs.indexOf(id)
-  if (!highEntropy && (aIdx <= 0 || aSegs.lastIndexOf(id) !== aIdx)) return false
-  const noHash = pf.pathAndQuery.split('#')[0] ?? '',
-    qi = noHash.indexOf('?')
-  const rawPath = qi < 0 ? noHash : noHash.slice(0, qi),
-    rawQuery = qi < 0 ? '' : noHash.slice(qi + 1)
-  if (
-    rawPath.includes('%') ||
-    rawPath.includes(';') ||
-    rawPath.includes('\\') ||
-    rawQuery.includes('?')
-  )
-    return false
-  const raw = rawPath.split('/').filter(Boolean),
-    tpl = pf.pathTemplate.split('/').filter(Boolean)
-  if (
-    !highEntropy &&
-    (raw.indexOf(id) !== aIdx ||
-      raw.lastIndexOf(id) !== aIdx ||
-      !aSegs.slice(0, aIdx).every((s, i) => s === raw[i]))
-  )
-    return false
-  const pv = sealFacts([pf]),
-    body = pv && locationId.sealedRequestBody(pv, pf),
-    sels = selectorValues(pf)
-  if (raw.length !== tpl.length || !body || !sels || (body.json === undefined && body.text !== ''))
-    return false
-  const leaves = walkJsonLeaves(body.json ?? null, { onOverflow: 'fail' })
-  if (!leaves.ok) return false
-  const scopes = peer ? [] : [vt]
-  const factWithLeaf = (f: FactExchange, leaf: unknown): FactExchange =>
-    f.responseJson === undefined ? { ...f, responseJson: leaf } : f
-  const pfLeaf = stripErrorSubtrees(responseLeaf(pf))
-  const pfScopes = [id, ...(inner && inner !== id ? [inner] : [])].filter(
-    s => findObjectById(pfLeaf, s) !== null,
-  )
-  if (
-    (pfScopes.length > 0 ? pfScopes : [null]).some(s =>
-      isShareOrGrantFact(factWithLeaf(pf, pfLeaf), false, true, s, null, null, scopes),
-    )
-  )
-    return false
-  const vAll = sealFacts(graph.exchanges)
-  const rawServed = (x: TenancyCanaryExchange): boolean => {
-    const needle = highEntropy ? id : `/${id}`
-    const low = needle.toLowerCase()
+  const probe = input.probeExchange,
+    af = graph.exchangesById.get(oracleFactId(anchor)),
+    pf = graph.exchangesById.get(oracleFactId(probe))
+  const vt = normStr(anchor.actorTenant),
+    pt = normStr(probe.actorTenant)
+  if (!af || !pf || isAnonExchange(probe) || pt === vt || !isSubstantiveSuccess(af)) return false
+  if (isMethodOverridden(af) || isMethodOverridden(pf)) return false
+  if (!pathHasSegment(probe.path, fk) || !targetsExactObject(probe, fk, pf, true)) return false
+  return pool.some(c => {
+    const cf = graph.exchangesById.get(oracleFactId(c)),
+      ct = normStr(c.actorTenant)
     return (
-      servedMayHold(x, needle) ||
-      (highEntropy && (servedMayHold(x, id.toLowerCase()) || servedMayHold(x, id.toUpperCase()))) ||
-      Object.values(x.responseHeaders ?? {}).some(h => String(h).toLowerCase().includes(low))
+      !!cf &&
+      !isAnonExchange(c) &&
+      isNamedTenant(ct) &&
+      ct !== vt &&
+      ct !== pt &&
+      pathHasSegment(c.path, fk) &&
+      placedBefore(sealFacts([af, pf, cf]), pf, cf) &&
+      scopesAudience(c, cf, pf, probe, anchor, af)
     )
-  }
-  const sameSmallIntCollection = (m: FactExchange): boolean => {
-    if (highEntropy) return true
-    if (m.transport !== 'rest') return false
-    const mSegs = (m.pathAndQuery.split('#')[0] ?? '').split('?')[0]!.split('/').filter(Boolean)
-    return mSegs.length === aIdx && aSegs.slice(0, aIdx).every((s, i) => s === mSegs[i])
-  }
-  const cleanBetween = (m: FactExchange): boolean =>
-    !graph.exchanges.some(x => {
-      if (x.exchangeId === m.exchangeId || x.exchangeId === af.exchangeId) return false
-      if (placedBefore(vAll, x, m)) return false
-      const targetsId = pool.some(
-        e => oracleFactId(e) === x.exchangeId && targetsExactObject(e, id, x),
-      )
-      if (
-        !placedBefore(vAll, af, x) &&
-        !x.isReadOperation &&
-        mutationMayHaveCommitted(x) &&
-        (locationId.exchangeMentions(
-          x,
-          id,
-          highEntropy ? 'all' : 'url_targets',
-          highEntropy ? undefined : boundedContains,
-        ) ||
-          requestContainsLiteral(x, id) ||
-          targetsId)
-      )
-        return true
-      if (x.exchangeId !== pf.exchangeId && isHttp2xx(x.status)) {
-        const xl = stripErrorSubtrees(responseLeaf(x))
-        const owns = findObjectById(xl, id) !== null
-        if (
-          (owns || (highEntropy && responseSpellsValue(xl, id)) || targetsId) &&
-          isShareOrGrantFact(
-            factWithLeaf(x, xl),
-            explicitShare(x),
-            true,
-            owns ? id : null,
-            null,
-            null,
-            scopes,
-          )
-        )
-          return true
-      }
-      return false
-    })
-  const unseenBefore = (m: FactExchange): boolean =>
-    !pool.some(x => {
-      const xf = graph.exchangesById.get(oracleFactId(x))
-      if (!xf) return true
-      if (xf.exchangeId === m.exchangeId || placedBefore(vAll, m, xf)) return false
-      return rawServed(x)
-    })
-  const mintedBy = (m: FactExchange): boolean => {
-    if (!sameSmallIntCollection(m)) return false
-    const leaf = stripErrorSubtrees(responseLeaf(m))
-    if (leaf === undefined || !ownsCreatedId(leaf, id)) return false
-    return !isShareOrGrantFact(
-      factWithLeaf(m, leaf),
-      explicitShare(m),
-      true,
-      id,
-      null,
-      null,
-      scopes,
-    )
-  }
-  const parent = graph.exchanges.some(
-    m =>
-      m.exchangeId !== af.exchangeId &&
-      !m.isReadOperation &&
-      !isMethodOverridden(m) &&
-      victimOk(m) &&
-      mintedBy(m) &&
-      placedBefore(sealFacts([m, af]), m, af) &&
-      serverMintedOnFirstSight(m, id, () => true, graph.exchanges) &&
-      unseenBefore(m) &&
-      cleanBetween(m),
-  )
-  if (!parent) return false
-  const qEntries = [...new URLSearchParams(rawQuery).entries()]
-  const targets = [
-    ...raw.filter((seg, i) => seg !== tpl[i] || isValidBaselineObjectId(seg)),
-    ...[
-      ...qEntries.flatMap(([k, v]) =>
-        pf.transport === 'rest'
-          ? [v.trim(), ...baselineIdPieces(v), ...baselineIdPieces(k).filter(hasAsciiDigit)]
-          : [
-              v.trim(),
-              ...(k.toLowerCase() === 'query'
-                ? []
-                : [
-                    ...baselineIdPieces(v).filter(hasAsciiDigit),
-                    ...baselineIdPieces(k).filter(hasAsciiDigit),
-                  ]),
-            ],
-      ),
-      ...leaves.leaves.flatMap(l =>
-        pf.transport === 'rest'
-          ? [
-              l.value.trim(),
-              ...baselineIdPieces(l.value).filter(hasAsciiDigit),
-              ...baselineIdPieces(l.key).filter(hasAsciiDigit),
-            ]
-          : [l.value.trim()],
-      ),
-      ...sels.flatMap(v => [v.trim(), ...baselineIdPieces(v).filter(hasAsciiDigit)]),
-    ].filter(v => isValidBaselineObjectId(v)),
-  ]
-  const issued = (v: string): boolean =>
-    graph.exchanges.some(
-      x =>
-        victimOk(x) &&
-        placedBefore(sealFacts([x, pf]), x, pf) &&
-        responseSpellsValue(stripErrorSubtrees(responseLeaf(x)), v),
-    )
-  return targets.every(v => v === id || issued(v))
+  })
 }
 const probePublicOrShared = (
   pf: FactExchange,
@@ -1452,7 +1101,13 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const uc = unauth ? assessUnauthClaim(anchor, anchorFact, probe, probeFact, input) : null
   if (uc?.kind === 'reject') return fail(uc.code, 'unauth', ev)
   const made = unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input, peer) // W10
-  const node = { anchor, mintedFactKey, fallbackId: subId ?? made?.id ?? uc?.id ?? null, pending } // CC-W1D
+  const node = {
+    anchor,
+    mintedFactKey,
+    fallbackId: subId ?? made?.id ?? uc?.id ?? null, // CC-W1D
+    pending,
+    priorRun: buildOracleFactGraph(input.priorRunGrants ?? []), // OB-B1: sealed apart
+  }
   const bind = victimNodeBinding(graph, input, node, { isBaseline, unauth, peer }, VICTIM_NODE_PORT)
   if (bind.kind === 'refuted') return fail(bind.code, bind.detail, ev) // OB-W1C: graph refutation
   const victimId = bind.id

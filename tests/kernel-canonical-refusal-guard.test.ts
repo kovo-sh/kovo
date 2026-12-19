@@ -45,7 +45,7 @@ const RESIDUE: Readonly<Record<string, number>> = {
   // Delete-readback absence (`after` reads not-found on a structured code), not a refusal decision.
   'src/server/kernel/oracles/intra-tenant-rbac.ts': 1,
   'src/server/kernel/oracles/temporal-revocation.ts': 1,
-  'src/server/kernel/oracles/tenancy-canary.ts': 2,
+  'src/server/kernel/oracles/tenancy-canary.ts': 1,
   // `victimCanaryDeleted` readback absence, not a refusal decision.
   'src/server/kernel/oracles/tenancy-context-swap.ts': 1,
   // Wire-only `isHttpDeniedOrNotFound` swap / anon ports (narrower than the canonical reading).

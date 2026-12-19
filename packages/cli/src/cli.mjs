@@ -5,7 +5,10 @@ import { runDoctor } from './doctor.mjs'
 import { cmdTargetClear, cmdTargetConfirm, cmdTargetShow } from './live-target.mjs'
 import { cmdMcp } from './mcp.mjs'
 import { cmdPersonaAdd, cmdPersonaList, cmdPersonaRemove, cmdPersonaTest } from './persona.mjs'
-import { cmdRunExportToRepo, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
+import {
+  cmdRunsApprovals, cmdRunsApprove, cmdRunsBudget, cmdRunsDeny, cmdRunsPause, cmdRunsResume, cmdRunsStop,
+} from './run-control.mjs'
+import { cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
@@ -37,10 +40,9 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
 
 Scanning (Web-RPC against the running server):
   scan      Create a project + run for --origin URLs and wait for results
-  runs      list | inspect <run-id> | export <run-id>
+  runs      list | inspect | export | approvals | approve | deny | stop | pause | resume | budget <run-id>
   persona   add | list | remove | test: the test accounts Kovo signs in as (pass them to scan --persona)
   target    confirm <url> | show | clear: record the user's permission to scan a live staging/production app
-  run       export <run-id>: write the readable results into <repo>/.kovo/runs/<run-id>/
 
 Coding agents:
   mcp       Serve Kovo findings to Claude Code, Cursor, Windsurf, … as an MCP server (stdio)
@@ -51,7 +53,7 @@ Options:
 
 Upgrade:     npx @kovo-sh/cli@latest upgrade   (or: docker compose up -d --pull always)
 Environment: KOVO_HOME (default ~/.kovo), KOVO_URL, KOVO_TOKEN, KOVO_DISABLE_UPDATE_CHECK=1
-Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on`
+Exit codes:  0 ok · 1 error/timeout/auth · 2 scan found verified findings >= --fail-on · 3 needs the user's answer`
 
 const COMMANDS = {
   up: {
@@ -201,6 +203,10 @@ A live app (any origin that is not a lab Kovo booted) needs the user's permissio
 needs_human (exit 3) and a question to relay, answered with \`kovo target confirm\`. Live scans default to
 --max-rps 10 and --budget quick; production scans run read-only and refuse --tier 3.
 
+While waiting, the scan also stops with needs_human (exit 3) when the run waits for the user: a step to approve
+(answered with \`kovo runs approve|deny\`), a spent budget (\`kovo runs budget --resume\`) or a pause
+(\`kovo runs resume\`). The envelope names the exact command for each answer; the run keeps waiting meanwhile.
+
 Options:
   --origin <url>        Origin to scan (repeatable; at most one live app)
   --project <id>        Reuse an existing project (new --origin values are added to it)
@@ -221,34 +227,44 @@ Options:
   --url, --token        Server and session (default: saved session / KOVO_URL / KOVO_TOKEN)
 
 Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified findings >= --fail-on ·
-            1 error, timeout, auth failure, or incomplete run · 3 live app not confirmed yet ·
+            1 error, timeout, auth failure, or incomplete run · 3 live app not confirmed yet, or the run
+            waits for the user (approval, budget, pause) ·
             8 unknown --budget, or --budget with --budget-usd`,
   },
   runs: {
     subcommands: {
       list: { options: { ...DIR, ...CONN, project: str, limit: str, json: bool }, run: cmdRunsList },
       inspect: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsInspect },
-      export: { options: { ...DIR, ...CONN, format: str, out: str }, run: cmdRunsExport },
+      export: { options: { ...DIR, ...CONN, repo: str, format: str, out: str, json: bool }, run: cmdRunsExport },
+      approvals: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsApprovals },
+      approve: { options: { ...DIR, ...CONN, all: bool, scope: str, json: bool }, run: cmdRunsApprove, positionals: 2 },
+      deny: { options: { ...DIR, ...CONN, all: bool, json: bool }, run: cmdRunsDeny, positionals: 2 },
+      stop: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsStop },
+      pause: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsPause },
+      resume: { options: { ...DIR, ...CONN, json: bool }, run: cmdRunsResume },
+      budget: { options: { ...DIR, ...CONN, 'budget-usd': str, resume: bool, json: bool }, run: cmdRunsBudget },
     },
     help: `Usage:
   kovo runs list [--project <id>] [--limit <n>] [--json]
   kovo runs inspect <run-id> [--json]
-  kovo runs export <run-id> [--format sarif|markdown|json] [--out <path>]
-  (kovo run export <run-id> writes the readable results into the app's repo)
+  kovo runs export <run-id> [--repo <path>] [--json]
+  kovo runs export <run-id> --format sarif|markdown|json [--out <path>] [--json]
+  kovo runs approvals <run-id> [--json]
+  kovo runs approve <run-id> <approval-id> [--scope once|route|prefix] [--json]
+  kovo runs approve <run-id> --all [--json]
+  kovo runs deny <run-id> <approval-id>|--all [--json]
+  kovo runs stop|pause|resume <run-id> [--json]
+  kovo runs budget <run-id> --budget-usd <n> [--resume] [--json]
 
-Common options: --url <url>, --token <hex>, --dir <path>`,
-  },
-  run: {
-    subcommands: {
-      export: { options: { ...DIR, ...CONN, repo: str, json: bool }, run: cmdRunExportToRepo },
-    },
-    help: `Usage:
-  kovo run export <run-id> [--repo <path>] [--json]
-
-(Re)write the readable results of a run into <repo>/.kovo/runs/<run-id>/: report.md, findings.json,
-findings.sarif (SARIF 2.1.0) and run.json, secrets redacted. <repo>/.kovo/.gitignore keeps runs/
-out of git. Full evidence stays in the Kovo server. Without --repo, Kovo writes to the local repo it
-booted for the run's project (the setup app or the current git repo) and skips URL apps.
+inspect: status, findings, what holds the run (hold: awaiting_approval | budget_paused | paused | none), its
+pending approvals, and nextCommands (the exact commands that move it on).
+export: (re)write the readable results into <repo>/.kovo/runs/<run-id>/: report.md, findings.json,
+findings.sarif (SARIF 2.1.0) and run.json, secrets redacted; <repo>/.kovo/.gitignore keeps runs/ out of git.
+Without --repo, Kovo writes to the local repo it booted for the run's project and skips URL apps.
+--format/--out print one report instead (SARIF by default), or write it to --out (needed with --json).
+approvals/approve/deny: the steps a run waits on before sending them to the app. Approve or deny only with the
+user's own answer. --scope route|prefix also allows similar requests for a while (default once).
+budget: raise the run's spend cap (USD, up to 500); --resume continues a budget-paused run.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
   },
@@ -367,7 +383,7 @@ export async function runCli(argv, overrides = {}) {
   if (typeof overrides.latestRelease === 'function') ctx.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
   // Agent-facing commands: with --json, an argument error is one `usage` envelope too (never stderr text alone).
-  const onboardingJson = ['setup', 'status', 'lab', 'uninstall', 'scan', 'runs', 'run', 'target', 'persona'].includes(command) &&
+  const onboardingJson = ['setup', 'status', 'lab', 'uninstall', 'scan', 'runs', 'target', 'persona'].includes(command) &&
     rest.includes('--json')
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
@@ -396,7 +412,8 @@ export async function runCli(argv, overrides = {}) {
         return 0
       }
       if (sub === 'list' && positionals.length) throw new CliError(`Unexpected argument "${positionals[0]}".`)
-      if (sub !== 'list' && positionals.length > 1) throw new CliError(`Unexpected argument "${positionals[1]}".`)
+      const maxPositionals = subSpec.positionals ?? 1
+      if (positionals.length > maxPositionals) throw new CliError(`Unexpected argument "${positionals[maxPositionals]}".`)
       return await subSpec.run(ctx, normalizeFlags(values), command === 'lab' ? overrides.setup : positionals)
     }
 

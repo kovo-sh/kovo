@@ -19,12 +19,16 @@
  * target's CURRENT JSON (`isJsonShrinkOf`): removing a temporary entry may restore an older blob byte-for-byte without
  * restoring anything the target removed. Re-adding any entry the target dropped still flags (fail closed).
  *
- * Callers: the pre-enqueue check (scripts/lib/pre-enqueue-check.mts) and merge-batch's preflight before landing
- * (scripts/merge-batch.mjs). A git fault is `inconclusive` (merge-infra-verdict.mts): never landed, never blamed.
+ * Callers: the pre-enqueue check (scripts/lib/pre-enqueue-check.mts), merge-batch's preflight before landing
+ * (scripts/merge-batch.mjs), and the worker self-check (scripts/worker-self-check.sh) through the CLI below:
+ *   node scripts/lib/stale-revert-guard.mts --repo <checkout> --target <ref> [--tip <ref>]   (tip default HEAD)
+ * exit 0 = none, 1 = STALE_REVERT rows + remediation printed, INFRA_FAULT_EXIT = inconclusive, 2 = usage. A git fault is `inconclusive` (merge-infra-verdict.mts): never landed, never blamed.
  */
 import { spawnSync } from 'node:child_process'
+import { existsSync, realpathSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { conclusive, INFRA_FAULT_EXIT, type InfraVerdict } from './merge-infra-verdict.mts'
 
 /** Recent first-parent landings of the target whose content a branch may not silently restore. */
 const STALE_REVERT_WINDOW_COMMITS = 200 // kovo-cap: physical:STALE_REVERT_WINDOW_COMMITS
@@ -322,3 +326,39 @@ export function landingRevertedOn(input: {
   if (reverted.kind === 'inconclusive') return reverted
   return revertCovers(git, reverted.value, { sha: input.landing, parent: input.parent })
 }
+
+/** The self-check CLI (header): the pre-enqueue guard's own verdict over `target...tip`, with the exact remediation. */
+function cliMain(argv: readonly string[]): number {
+  const arg = (flag: string) => {
+    const at = argv.indexOf(flag)
+    return at >= 0 ? argv[at + 1] : undefined
+  }
+  const repo = arg('--repo')
+  const target = arg('--target')
+  const tip = arg('--tip') ?? 'HEAD'
+  if (!repo || !target) {
+    process.stderr.write(
+      'usage: stale-revert-guard.mts --repo <checkout> --target <ref> [--tip <ref>]\n',
+    )
+    return 2
+  }
+  const v = findStaleReverts({ repo, target, tip })
+  if (v.kind === 'inconclusive') {
+    process.stdout.write(`stale-revert: INCONCLUSIVE (${v.fault}): ${v.detail}\n`)
+    return INFRA_FAULT_EXIT
+  }
+  if (!v.value.length) {
+    process.stdout.write(`stale-revert: PASS (no superseded content restored vs ${target})\n`)
+    return 0
+  }
+  for (const r of v.value) process.stdout.write(`${formatStaleRevert(r)}\n`)
+  process.stdout.write(
+    `stale-revert: FAILED: ${v.value.length} path(s) restore content a recent ${target} landing superseded; ` +
+      `if unintended, restore each and amend: ${v.value.map(r => `git checkout ${target} -- ${r.path}`).join('; ')}\n`,
+  )
+  return 1
+}
+
+const argv1 = process.argv[1]
+if (argv1 && existsSync(argv1) && realpathSync(argv1) === fileURLToPath(import.meta.url))
+  process.exitCode = cliMain(process.argv.slice(2))
