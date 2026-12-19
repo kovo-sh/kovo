@@ -76,6 +76,8 @@ const same = (a: Verdict, b: Verdict): boolean =>
  * credential header carrying the handle is fingerprinted whole), so the sanitized capsule replays differently. Fixing
  * the sanitizer's per-value fingerprint consistency must delete entries here; a new member fails.
  */
+/** True unless the runtime runs with `--disable-proto=delete` (the gate's production node flags). */
+const PROTO_ACCESSOR = Object.hasOwn(Object.prototype, '__proto__')
 const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['fix-readonly-get-grant-home-setcookie-replays-custody-fp', GRANT_VETO],
   ['fix-readonly-get-grant-share-token-get-fp', GRANT_VETO],
@@ -99,16 +101,19 @@ const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ['r305-c10v16-p04-review-double-encoded-redirect-handle-fp', GRANT_VETO],
   ['r305-c10v3-rc1-review-json-escaped-capability-url-fp', GRANT_VETO],
   ['r305-c69-h1-review-prior-run-dotted-token-write-fp', 'victim_anchor_public_or_shared'],
-  ['r305-created-id-readback-proto-declared-id-fp', 'victim_object_binding_missing'],
   ['r305-handle-veto-clipped-json-value-token-fp', GRANT_VETO],
   ['r305-pmr-e9ae-attacker-header-served-scope-fk-fp', 'probe_target_object_mismatch'],
   ['r305-pmr-e9ae-denied-echo-header-served-fk-fp', 'probe_target_object_mismatch'],
   ['r305-review-derived-envelope-idless-array-blank-fp', 'cross_tenant_read_sanitized_subset'],
   ['r305-review-run-wide-grant-proof-id-collision-fp', GRANT_VETO],
-  [
-    'v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp',
-    'baseline_object_belongs_to_attacker',
-  ],
+  // `__proto__`-keyed capsules drift only while `Object.prototype.__proto__` exists; the production runtime
+  // (`PRODUCTION_NODE_FLAGS`: `--disable-proto=delete`, used by the fast-test gate) deletes it and they replay identically.
+  ...(PROTO_ACCESSOR
+    ? ([
+        ['r305-created-id-readback-proto-declared-id-fp', 'victim_object_binding_missing'],
+        ['v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp', 'baseline_object_belongs_to_attacker'],
+      ] as const)
+    : []),
 ])
 /**
  * Shrink-only: the confirmed capsule whose sanitized replay gains a grant veto (sanitizer fingerprint collision; surfaced
