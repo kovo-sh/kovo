@@ -45,6 +45,7 @@ import {
   scalarLeaves,
   tryParseJson,
 } from './support/json-leaves.ts'
+import { liveTenantOf, thirdTenantPeerOf } from './support/prove-armer-helpers.ts'
 
 /** The settlement facts the post-probe arms are planned from (the owner readbacks are the settlement's own picks). */
 export interface TenancyArmPlanInput {
@@ -526,8 +527,8 @@ export async function armForeignTenantPeerControl(
   const prober = tenantCustodyOf(deps.personaMap, input.proberPersona)
   if (!prober.ok) return { ok: false, reason: 'prober_tenant_unattested' }
   const isForeign = (persona: string): boolean => {
-    const c = tenantCustodyOf(deps.personaMap, persona)
-    return c.ok && c.tenant !== input.ownerTenantId && c.tenant !== prober.tenant
+    const tenant = liveTenantOf(deps.personaMap, persona)
+    return tenant !== null && tenant !== input.ownerTenantId && tenant !== prober.tenant
   }
   const settle = (
     source: 'recorded' | 'replayed',
@@ -566,8 +567,8 @@ export async function armForeignTenantPeerControl(
   if (served !== undefined) return settle('recorded', served.actorPersona, served)
   const denied = recorded.findLast(e => isControlFirstControlOf(e, input.probe)) ?? recorded[0]
   if (denied !== undefined) return settle('recorded', denied.actorPersona, denied)
-  const peer = [...deps.personaMap.keys()].filter(isForeign).sort()[0]
-  if (peer === undefined) return { ok: false, reason: 'no_foreign_tenant_persona' }
+  const peer = thirdTenantPeerOf(deps.personaMap, input.ownerTenantId, prober.tenant)
+  if (peer === null) return { ok: false, reason: 'no_foreign_tenant_persona' }
   let replayed: RecordedRoundExchange
   try {
     replayed = await deps.replayAsPersona(peer, input.probe)

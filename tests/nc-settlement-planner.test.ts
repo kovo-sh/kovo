@@ -12,12 +12,16 @@ import {
   planNegControls,
   type NegControlPorts,
 } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
+import { planRedirectBenignTwin } from '../src/server/verify/coding-prove/prove-redirect-benign-twin.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   isSmallIntFkId,
   mapFkLeaves,
+  planSmallIntFkControl,
   smallIntFkControlPremiseOf,
 } from '../src/server/verify/coding-prove/prove-secondary-fk-int-control.ts'
+import { rememberProveWireBody } from '../src/server/verify/coding-prove/prove-wire-body.ts'
 
 function exchange(over: Partial<RecordedProveExchange> = {}): RecordedProveExchange {
   return {
@@ -70,6 +74,8 @@ function recordingPorts(): { readonly ports: NegControlPorts; readonly log: stri
       slow({ kind: 'anon', persona: probe.actorPersona, detail: plan.placement })(),
     smallIntFk: (probe, premise) =>
       slow({ kind: 'int', persona: probe.actorPersona, detail: premise.kind })(),
+    redirectTwin: (variant, canaryOrigin) =>
+      slow({ kind: 'twin', persona: variant.actorPersona, detail: canaryOrigin })(),
   }
   return { ports, log }
 }
@@ -141,6 +147,21 @@ describe('planNegControls', () => {
     assert.equal(arm.plan.placement, 'any')
   })
 
+  test('open redirect: one frozen benign-twin arm of the variant against the minted canary origin', () => {
+    const variant = exchange({ exchangeId: 'ex-variant', method: 'GET' })
+    const arms = planNegControls({
+      family: 'open_redirect',
+      variant,
+      canaryOrigin: 'https://c1.canary.test',
+    })
+    assert.equal(arms.length, 1)
+    const [arm] = arms
+    assert.ok(arm?.kind === 'redirect_benign_twin')
+    assert.equal(arm.variant, variant)
+    assert.equal(arm.canaryOrigin, 'https://c1.canary.test')
+    assert.ok(Object.isFrozen(arm))
+  })
+
   test('planning is deterministic and its arms are frozen', () => {
     const req = {
       family: 'secondary_fk',
@@ -187,6 +208,9 @@ describe('armNegControls', () => {
       smallIntFk: async () => {
         sent.push('int')
       },
+      redirectTwin: async () => {
+        sent.push('twin')
+      },
     }
     const arms = planNegControls({
       family: 'secondary_fk',
@@ -232,5 +256,125 @@ describe('secondary-FK small-int premise (non-kernel int-control module)', () =>
     )
     assert.equal(truncated, false)
     assert.deepEqual(out, { team_id: 9001, title: 'x', items: [{ team_id: 9001 }, { team_id: 7 }] })
+  })
+})
+
+/** A round state carrying only the host mints the int-control blanks (`mutation` plaintext). */
+const mintState = (plaintexts: readonly string[]): RoundState =>
+  ({
+    mints: new Map(plaintexts.map((p, i) => [`h${i}`, { kind: 'mutationCanary', plaintext: p }])),
+  }) as unknown as RoundState
+
+describe('secondary-FK unissued-id control: form and multipart bodies', () => {
+  const draw = () => 555555
+  const premise = smallIntFkControlPremiseOf('42', ['team_id'])
+
+  test('a url-encoded form swaps only the fk field, keeps every other raw byte and blanks host mints', () => {
+    const form = 'title=a+b%21&team_id=42&note=MUTATIONxyz'
+    const probe = exchange({
+      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      rawRequestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestBody: form,
+      rawRequestBody: form,
+    })
+    const plan = planSmallIntFkControl(premise, probe, [probe], mintState(['MUTATIONxyz']), draw)
+    assert.ok(plan.kind === 'send', JSON.stringify(plan))
+    assert.equal(plan.request.body, 'title=a+b%21&team_id=555555&note=')
+    assert.equal(plan.request.role, 'control')
+    assert.equal(plan.persona, 'attacker')
+  })
+
+  test('a form without the victim id at the fk field is unrewritable (no control)', () => {
+    const probe = exchange({
+      requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+      requestBody: 'title=x&team_id=7',
+    })
+    const plan = planSmallIntFkControl(premise, probe, [probe], mintState([]), draw)
+    assert.deepEqual(plan, { kind: 'skipped', reason: 'leaf_unrewritable' })
+  })
+
+  test("a scripted refused form control carrying another small int suppresses the host's", () => {
+    const headers = { 'content-type': 'application/x-www-form-urlencoded' }
+    const probe = exchange({ requestHeaders: headers, requestBody: 'team_id=42' })
+    const scripted = exchange({
+      exchangeId: 'ex-scripted',
+      seq: 4,
+      status: 422,
+      requestHeaders: headers,
+      requestBody: 'team_id=9',
+    })
+    const plan = planSmallIntFkControl(premise, probe, [probe, scripted], mintState([]), draw)
+    assert.deepEqual(plan, { kind: 'skipped', reason: 'scripted_control' })
+  })
+
+  test('structured multipart swaps the fk text part only (file parts untouched, mints blanked)', () => {
+    const multipartParts = [
+      { name: 'team_id', value: '42' },
+      { name: 'note', value: 'keep MUTATIONxyz' },
+      { name: 'team_id', filename: 'a.txt', contentBase64: Buffer.from('42').toString('base64') },
+    ]
+    const probe = exchange({ requestBody: '--part name="team_id"\r\n42' })
+    rememberProveWireBody(probe, { multipartParts })
+    const plan = planSmallIntFkControl(premise, probe, [probe], mintState(['MUTATIONxyz']), draw)
+    assert.ok(plan.kind === 'send', JSON.stringify(plan))
+    assert.equal(plan.request.body, undefined)
+    assert.deepEqual(plan.request.multipartParts?.slice(0, 2), [
+      { name: 'team_id', value: '555555' },
+      { name: 'note', value: 'keep ' },
+    ])
+    assert.deepEqual(plan.request.multipartParts?.[2], multipartParts[2])
+  })
+
+  test('an opaque text body (neither JSON, form nor structured multipart) is skipped', () => {
+    const probe = exchange({ requestHeaders: { 'content-type': 'text/plain' }, requestBody: 'team_id 42' })
+    const plan = planSmallIntFkControl(premise, probe, [probe], mintState([]), draw)
+    assert.deepEqual(plan, { kind: 'skipped', reason: 'unrewritable_body' })
+  })
+})
+
+describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
+  const canary = 'https://c1.canary.test'
+  const redirect = (over: Partial<RecordedProveExchange>) =>
+    exchange({ method: 'GET', path: '/go', exchangeId: 'ex-variant', roleTag: 'variant', ...over })
+
+  test('every query parameter carrying the canary host becomes "/", every other raw byte kept', () => {
+    const pq = `/go?next=${encodeURIComponent(`${canary}/landing`)}&lang=en%20GB`
+    const plan = planRedirectBenignTwin(redirect({ pathAndQuery: pq }), canary)
+    assert.ok(plan.kind === 'send', JSON.stringify(plan))
+    assert.equal(plan.request.url, 'http://127.0.0.1:4000/go?next=%2F&lang=en%20GB')
+    assert.equal(plan.request.role, 'control')
+    assert.equal(plan.persona, 'attacker')
+  })
+
+  test('a url-encoded form field carrying the canary is rewritten in the body', () => {
+    const body = `return_to=${encodeURIComponent(canary)}&x=1`
+    const plan = planRedirectBenignTwin(
+      redirect({
+        method: 'POST',
+        pathAndQuery: '/go',
+        requestHeaders: { 'content-type': 'application/x-www-form-urlencoded' },
+        requestBody: body,
+      }),
+      canary,
+    )
+    assert.ok(plan.kind === 'send', JSON.stringify(plan))
+    assert.equal(plan.request.body, 'return_to=%2F&x=1')
+  })
+
+  test('a canary in the path, a header or no parameter at all sends no twin (fail closed)', () => {
+    const inPath = planRedirectBenignTwin(
+      redirect({ pathAndQuery: `/go/${encodeURIComponent(canary)}?next=${encodeURIComponent(canary)}` }),
+      canary,
+    )
+    assert.deepEqual(inPath, { kind: 'skipped', reason: 'canary_residual' })
+    const inHeader = planRedirectBenignTwin(
+      redirect({ pathAndQuery: `/go?next=${encodeURIComponent(canary)}`, rawRequestHeaders: { 'x-to': canary } }),
+      canary,
+    )
+    assert.deepEqual(inHeader, { kind: 'skipped', reason: 'canary_residual' })
+    const unplaced = planRedirectBenignTwin(redirect({ pathAndQuery: '/go?next=%2Fhome' }), canary)
+    assert.deepEqual(unplaced, { kind: 'skipped', reason: 'canary_unplaced' })
+    const invalid = planRedirectBenignTwin(redirect({ pathAndQuery: '/go?next=x' }), 'not a url')
+    assert.deepEqual(invalid, { kind: 'skipped', reason: 'canary_origin_invalid' })
   })
 })

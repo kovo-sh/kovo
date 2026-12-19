@@ -621,7 +621,7 @@ const REDIRECT_VARIANT = `
   const canary = kovo.mint.redirect()
   await kovo.http('anonymous', '/go?next=' + encodeURIComponent(canary + '/landing'), { role: 'variant' })
 `
-/** The benign same-path control (open_redirect has no host-synthesized control yet: see the `todo` row). */
+/** A scripted benign same-path control (a control-less round gets the host's benign `'/'` twin instead). */
 const REDIRECT_CONTROL = `
   await kovo.http('anonymous', '/go?next=%2Fhome', { role: 'control' })
 `
@@ -646,26 +646,24 @@ describe('A4.4 HTTP open redirect (header_contract open_redirect)', { concurrenc
     assert.equal(clean.out.reasonCode, 'redirect_location_not_canary_origin', brief(clean.out))
   })
 
-  it('a control-less round fails closed on both twins; the host sends no control of its own', async t => {
-    for (const twin of ['vulnerable', 'clean'] as const) {
-      const { out, hits, counters } = await proveRedirect(t, twin, REDIRECT_VARIANT)
-      assert.equal(out.confirmed, false, `${twin}: ${brief(out)}`)
-      assert.equal(out.reasonCode, 'missing_header_contract_arms', `${twin}: ${brief(out)}`)
-      assert.equal(hits.length, 1, `${twin}: only the scripted variant reached the wire`)
-      assert.equal(counters['coding_prove.neg_control.header_contract.anon_replay'] ?? 0, 0)
-    }
+  it("a control-less round gets the host's benign '/' twin: vulnerable confirms, clean rejects (0 FP)", async t => {
+    const vuln = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT)
+    assert.equal(vuln.out.confirmed, true, brief(vuln.out))
+    // One twin per settled round, each one sent (a proof call may settle more than one round).
+    const planned = vuln.counters['coding_prove.neg_control.open_redirect.redirect_benign_twin'] ?? 0
+    assert.ok(planned > 0, 'the host planned the twin')
+    assert.equal(vuln.counters['coding_prove.neg_control.open_redirect.benign_twin.sent'], planned)
+    assert.equal(vuln.counters['coding_prove.neg_control.header_contract.anon_replay'] ?? 0, 0)
+    const clean = await proveRedirect(t, 'clean', REDIRECT_VARIANT)
+    assert.equal(clean.out.confirmed, false, brief(clean.out))
+    assert.equal(clean.out.reasonCode, 'redirect_location_not_canary_origin', brief(clean.out))
   })
 
-  it(
-    'vulnerable twin confirms with zero control boilerplate',
-    {
-      todo:
-        'host move: a benign-rewrite negative-control arm for open_redirect (settleHeaderContract arms the planner ' +
-        'only on cors_credentialed_read; an anon_replay of the variant would carry the canary and self-veto)',
-    },
-    async t => {
-      const { out } = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT)
-      assert.equal(out.confirmed, true, brief(out))
-    },
-  )
+  it('a scripted benign control is never doubled: the twin round sends exactly what a scripted round sends', async t => {
+    const scripted = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT + REDIRECT_CONTROL)
+    assert.equal(scripted.out.confirmed, true, brief(scripted.out))
+    assert.equal(scripted.counters['coding_prove.neg_control.open_redirect.redirect_benign_twin'] ?? 0, 0)
+    const twin = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT)
+    assert.equal(twin.hits.length, scripted.hits.length, JSON.stringify(twin.hits))
+  })
 })

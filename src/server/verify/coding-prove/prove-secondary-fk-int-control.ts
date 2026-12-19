@@ -6,25 +6,33 @@
  * a DIFFERENT small integer no response ever served (`mintedIntFkReject` leg c): an app that ignores the FK, or accepts
  * any integer, never confirms. Scripts rarely send that control, so the host sends it once per round, strictly after the
  * probe and before the kernel runs: the probe persona's verbatim replay of the probe (same URL, headers, anti-forgery
- * binding and JSON body shape) with every `fkLeafPath` leaf carrying the victim id swapped to a freshly drawn integer
- * and every host-minted secret blanked (the control never carries the probe's mutation canary).
+ * binding and body shape) with every `fkLeafPath` leaf carrying the victim id swapped to a freshly drawn integer and
+ * every host-minted secret blanked (the control never carries the probe's mutation canary). The body is a JSON object,
+ * an `application/x-www-form-urlencoded` form (each field a one-key leaf, every other raw byte kept) or structured
+ * multipart (each text part a one-key leaf; file parts untouched); any other carrier is skipped.
  *
  * The host only supplies the wire fact; the kernel judges it like any scripted control (refusal class, shape, target,
  * origin, credential plane, never-served id). An accepted control, a non-refusal, or a drawn id any response carries
  * still rejects (0 FP); a failed send is counted and the kernel judges the missing control fail-closed.
  */
 import { randomInt } from 'node:crypto'
+import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import { hasMediaType } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
+import type { ProveMultipartWirePart } from './prove-http-body.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
+import { mapProveWireBodyText } from './prove-wire-body.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { foldStatus } from '../../kernel/support/typed-outcome.ts'
+import { assertNever } from '../../run-status.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.int_control'
 
@@ -116,6 +124,80 @@ export function mapFkLeaves(
   return { root: walk(root, new Set([0]), 0), truncated }
 }
 
+/**
+ * A request body whose `fkLeafPath` leaves the control can rewrite losslessly (closed): a plain JSON object (no repeated
+ * key, no inexact numeral), a url-encoded form (raw text, segments decoded one by one), or structured multipart parts.
+ */
+type FkBody =
+  | { readonly kind: 'json'; readonly root: object }
+  | { readonly kind: 'form'; readonly text: string }
+  | { readonly kind: 'multipart'; readonly parts: readonly ProveMultipartWirePart[] }
+
+/** `e`'s rewritable body (its resolved wire text, or its host-kept structured parts), else `null`. */
+function fkBodyOf(e: RecordedProveExchange): FkBody | null {
+  const wire = replayRequestOf(e, [])
+  if (wire.bodyBase64 !== undefined) return null
+  if (wire.multipartParts !== undefined) return { kind: 'multipart', parts: wire.multipartParts }
+  const sent = e.requestBody // the resolved wire text (the raw script body still carries mint handles)
+  if (typeof sent !== 'string') return null
+  if (hasMediaType(asRawCallerHeaders(e.requestHeaders), 'application/x-www-form-urlencoded'))
+    return parseDecodedFormUrlEncodedPlane(sent).kind === 'malformed_percent_encoding'
+      ? null
+      : { kind: 'form', text: sent }
+  // Lossless wire decode: a repeated key or a numeral a double cannot carry would change meaning on re-serialization.
+  const json = parseWireJsonText(sent)
+  if (json.kind !== 'unique' || json.exactNumerals.size > 0) return null
+  return json.value === null || typeof json.value !== 'object'
+    ? null
+    : { kind: 'json', root: json.value }
+}
+
+/**
+ * `body` with `fn` applied at every `fkLeafPath` leaf (`mapFkLeaves` semantics; a form field or a multipart text part
+ * is the one-key object `{ [name]: value }`); `truncated` when a budget clipped (the caller fails closed).
+ */
+function mapFkBody(
+  body: FkBody,
+  segs: readonly string[],
+  fn: (leaf: string | number) => unknown,
+): { readonly body: FkBody; readonly truncated: boolean } {
+  let truncated = false
+  const field = (name: string, value: string): string => {
+    const mapped = mapFkLeaves({ [name]: value }, segs, fn)
+    truncated ||= mapped.truncated
+    return String((mapped.root as Record<string, unknown>)[name])
+  }
+  switch (body.kind) {
+    case 'json': {
+      const mapped = mapFkLeaves(body.root, segs, fn)
+      return { body: { kind: 'json', root: mapped.root as object }, truncated: mapped.truncated }
+    }
+    case 'form': {
+      const segments = body.text.split('&').map(segment => {
+        const plane = parseDecodedFormUrlEncodedPlane(segment)
+        const entry = plane.kind === 'malformed_percent_encoding' ? undefined : plane.entries[0]
+        if (entry === undefined) return segment
+        const [name, value] = entry
+        const next = field(name, value)
+        if (next === value) return segment
+        const eq = segment.indexOf('=')
+        return `${eq === -1 ? segment : segment.slice(0, eq)}=${encodeURIComponent(next)}`
+      })
+      return { body: { kind: 'form', text: segments.join('&') }, truncated }
+    }
+    case 'multipart': {
+      const parts = body.parts.map(p =>
+        p.value === undefined || p.filename !== undefined
+          ? p
+          : { ...p, value: field(p.name, p.value) },
+      )
+      return { body: { kind: 'multipart', parts }, truncated }
+    }
+    default:
+      return assertNever(body)
+  }
+}
+
 /** Draws an integer in `[min, max)` (`crypto.randomInt` in production). */
 export type IntDraw = (min: number, max: number) => number
 
@@ -123,7 +205,7 @@ export type IntDraw = (min: number, max: number) => number
 export type SmallIntFkControlSkip =
   | 'not_small_int'
   | 'scripted_control'
-  | 'non_json_body'
+  | 'unrewritable_body'
   | 'leaf_unrewritable'
   | 'drawn_id_served'
 
@@ -166,7 +248,7 @@ function isFkRefusalClass(status: number): boolean {
 }
 
 /**
- * `e`'s JSON body carries, at an `fkLeafPath` leaf, a canonical small int other than `victimFkId`: the only shape the
+ * `e`'s rewritable body (JSON, form or multipart) carries, at an `fkLeafPath` leaf, a canonical small int other than `victimFkId`: the only shape the
  * kernel's leg c can judge as a scripted control. A refused same-op send that re-carries the victim id (a retried
  * probe), a non-integer leaf or an undecodable body is no control, so it never suppresses the host's.
  */
@@ -175,11 +257,10 @@ function carriesOtherSmallInt(
   fkLeafPath: readonly string[],
   victimFkId: string,
 ): boolean {
-  if (typeof e.requestBody !== 'string') return false
-  const wire = parseWireJsonText(e.requestBody)
-  if (wire.kind !== 'unique' || wire.value === null || typeof wire.value !== 'object') return false
+  const body = fkBodyOf(e)
+  if (body === null) return false
   let other = false
-  const scan = mapFkLeaves(wire.value, fkLeafPath, leaf => {
+  const scan = mapFkBody(body, fkLeafPath, leaf => {
     const t = String(leaf)
     if (t !== victimFkId && isSmallIntFkId(t)) other = true
     return leaf
@@ -190,9 +271,9 @@ function carriesOtherSmallInt(
 /**
  * The control request (pure). Skipped when the premise is not a small-int id, the prober already sent a same-operation
  * request in the kernel's FK refusal class carrying another small int at an `fkLeafPath` leaf (the script's control:
- * the kernel judges it), the probe's raw body is not a plain, losslessly
- * decodable JSON object (no repeated key, no inexact numeral), no `fkLeafPath` leaf carries the victim id, or the
- * drawn id appears in any recorded response.
+ * the kernel judges it), the probe's body is no rewritable carrier (`fkBodyOf`: a losslessly decodable JSON object, a
+ * url-encoded form or structured multipart), no `fkLeafPath` leaf carries the victim id, or the drawn id appears in any
+ * recorded response.
  */
 export function planSmallIntFkControl(
   premise: SmallIntFkControlPremise,
@@ -213,36 +294,44 @@ export function planSmallIntFkControl(
       carriesOtherSmallInt(e, fkLeafPath, victimFkId),
   )
   if (scripted) return skipped('scripted_control')
-  const verbatim = replayRequestOf(probe, [])
-  const sent = probe.requestBody // the resolved wire text (the raw script body still carries mint handles)
-  if (
-    typeof sent !== 'string' ||
-    verbatim.multipartParts !== undefined ||
-    verbatim.bodyBase64 !== undefined
-  )
-    return skipped('non_json_body')
-  // Lossless wire decode: a repeated key or a numeral a double cannot carry would change meaning on re-serialization.
-  const wire = parseWireJsonText(sent)
-  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return skipped('non_json_body')
-  if (wire.value === null || typeof wire.value !== 'object') return skipped('non_json_body')
+  const body = fkBodyOf(probe)
+  if (body === null) return skipped('unrewritable_body')
   const digits = drawDigits(victimFkId)
   const unissuedId = String(draw(10 ** (digits - 1), 10 ** digits))
   if (unissuedId === victimFkId || servedPlanes(exchanges).some(t => t.includes(unissuedId)))
     return skipped('drawn_id_served')
   let swapped = 0
-  const rewritten = mapFkLeaves(wire.value, fkLeafPath, leaf => {
+  const rewritten = mapFkBody(body, fkLeafPath, leaf => {
     if (String(leaf) !== victimFkId) return leaf
     swapped += 1
     return typeof leaf === 'number' ? Number(unissuedId) : unissuedId
   })
   if (rewritten.truncated || swapped === 0) return skipped('leaf_unrewritable')
-  const text = JSON.stringify(rewritten.root)
-  const body = blankSecretsExcept(text, state, []) ?? text
+  const blank = (t: string): string => blankSecretsExcept(t, state, []) ?? t
   return {
     kind: 'send',
     persona: probe.actorPersona,
-    request: { ...verbatim, body, role: 'control' },
+    request: { ...controlBodyOf(replayRequestOf(probe, []), rewritten.body, blank), role: 'control' },
     unissuedId,
+  }
+}
+
+/** The probe's verbatim replay carrying the rewritten `body`, every host-minted secret blanked by `blank`. */
+function controlBodyOf(
+  verbatim: ProveHttpRequest,
+  body: FkBody,
+  blank: (t: string) => string,
+): ProveHttpRequest {
+  const { body: _text, multipartParts: _parts, ...rest } = verbatim
+  switch (body.kind) {
+    case 'json':
+      return { ...rest, body: blank(JSON.stringify(body.root)) }
+    case 'form':
+      return { ...rest, body: blank(body.text) }
+    case 'multipart':
+      return { ...rest, ...mapProveWireBodyText({ multipartParts: body.parts }, blank) }
+    default:
+      return assertNever(body)
   }
 }
 
