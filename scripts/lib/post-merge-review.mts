@@ -44,7 +44,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-cyber-env.mts'
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
-import { parseOpusQuotaOutage } from './kernel-review-route.mts'
+import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
 import { REVIEWER_OUTAGE_REASON } from './opus-diff-review-remote.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
@@ -154,7 +154,7 @@ export function classifyReviewError(
     if (rv.outage === true || quota !== null) {
       const typed = reason.includes(REVIEWER_OUTAGE_REASON)
         ? reason
-        : `${REVIEWER_OUTAGE_REASON}: ${quota ?? "outage"}: ${reason}`
+        : `${REVIEWER_OUTAGE_REASON}: ${quota ?? 'outage'}: ${reason}`
       return { reason: typed, errorClass: 'transport_failed', gateFailures: [] }
     }
     const errorClass = rv.transportError === true ? 'transport_failed' : 'review_failed'

@@ -11,7 +11,7 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic-write.mts'
 import { withFileLockSync } from './file-lock.mts'
-import { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS } from './kernel-review-route.mts'
+import { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS } from './opus-quota-outage.mts'
 
 const FILE = 'review-proxy-outage.json'
 const SCHEMA = 'kovo.review-proxy-outage.v1'
@@ -25,7 +25,12 @@ const LOCK_OPTS = {
 
 export type ProxyOutageState =
   | { readonly kind: 'none' }
-  | { readonly kind: 'outage'; readonly since: string; readonly checkedAt: string; readonly detail: string }
+  | {
+      readonly kind: 'outage'
+      readonly since: string
+      readonly checkedAt: string
+      readonly detail: string
+    }
   | { readonly kind: 'unreadable'; readonly detail: string }
 
 const outagePath = (stateDir: string) => join(stateDir, FILE)
@@ -53,7 +58,9 @@ export function readProxyOutage(stateDir: string): ProxyOutageState {
 export function proxyOutageGate(
   state: ProxyOutageState,
   now: number,
-): { readonly kind: 'use'; readonly note: string | null } | { readonly kind: 'skip'; readonly note: string } {
+):
+  | { readonly kind: 'use'; readonly note: string | null }
+  | { readonly kind: 'skip'; readonly note: string } {
   switch (state.kind) {
     case 'none':
       return { kind: 'use', note: null }
@@ -63,7 +70,10 @@ export function proxyOutageGate(
       const due = Date.parse(state.checkedAt) + R305_GEMINI_SPILLOVER_OPUS_RETRY_MS
       if (!(now < due)) return { kind: 'use', note: `proxy: outage since ${state.since}; probing` }
       const next = new Date(due).toISOString()
-      return { kind: 'skip', note: `proxy: outage since ${state.since} (${state.detail}) next_probe=${next}` }
+      return {
+        kind: 'skip',
+        note: `proxy: outage since ${state.since} (${state.detail}) next_probe=${next}`,
+      }
     }
     default: {
       const never: never = state

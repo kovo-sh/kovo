@@ -46,7 +46,7 @@ import {
   readShardCache, resolveReviewCacheDir, reviewerIdentity, sha256, shardCacheKey, writeDeltaState, writeShardCache,
 } from './lib/opus-review-cache.mjs'
 import { AUTH_MISSING_EXIT_CODE, isClaudeAuthMissing, isClaudeLoginPrompt } from './lib/dispatch-claude-auth.mts'
-import { parseOpusQuotaOutage } from './lib/kernel-review-route.mts'
+import { parseOpusQuotaOutage } from './lib/opus-quota-outage.mts'
 import {
   AUTH_MISSING_REASON, LOCAL_REVIEW_ENV, REVIEWER_OUTAGE_REASON, createReviewRouter, noReviewerReason, reviewRouteEnv,
   reviewRouteFailsOver,
@@ -349,7 +349,7 @@ const resultLine = (text) => String(text).replace(/[\u0000-\u001f\u007f]+/g, ' '
 
 /**
  * Typed failure of a reviewer `is_error` result text: the CLI login prompt is `auth`, a typed quota outage
- * (kernel-review-route `parseOpusQuotaOutage`: HTTP 429 / 503 API error) is `outage`, anything else null (a plain
+ * (opus-quota-outage `parseOpusQuotaOutage`: HTTP 429 / 503 API error) is `outage`, anything else null (a plain
  * review failure). The reason keeps the sanitized result text.
  */
 function classifyReviewerResult(text) {
