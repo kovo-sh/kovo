@@ -16,9 +16,9 @@
  *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`).
  * Canary-less R3 (Item 1): a round with NO such plant may still read a PRE-SEEDED private record of another tenant with
  * no marker at all (no in-run create, no host secret). It is cited as a cross-tenant `projection_differential`, whose
- * `wire_attested_private` target ownership the kernel alone judges (`victimOwnsTarget`: every privileged read is the
- * victim's principal and every viewer canonical read of that target is a wire denial; R1-R6 privateness, the anonymous
- * control and non-owner taint, stay the effect stage's). The host derives the citation by structure and typed value only
+ * target ownership the kernel alone judges (`victimOwnsTarget`, R3-05: a wire denial of the viewer's canonical read never
+ * attests the owning tenant, since a pre-run grantee is denied the owner route yet entitled through a grantee route, so
+ * the kernel refuses it `victim_not_target_owner`). The host derives the citation by structure and typed value only
  * (`planPreSeededProjection`, never a key name):
  *  - a privileged read is another tenant's authenticated served bodiless read that the viewer also sent verbatim (its
  *    canonical read: the viewer's latest non-probe send of that exact request); the latest per (principal, request line)

@@ -648,7 +648,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     )
   })
 
-  test('[host] a cross-tenant wire_attested_private projection confirms; a masked canonical read owns no target', async () => {
+  test('[host] a cross-tenant projection_differential reaches the kernel, which refuses it: a reader owns no target', async () => {
     const steps: Step[] = [
       {
         id: 'priv-0',
@@ -726,25 +726,14 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
       exposureSite: site,
       targets: [target(0), target(1)],
     }
-    // The host arms the third-tenant `peer_denied` boundary; the kernel alone judges the victim entitlement. Every
-    // viewer canonical read is a wire 403 and every privileged read is the victim's: wire_attested_private custody.
+    // The host arms the third-tenant `peer_denied` boundary; the kernel alone refuses the victim entitlement (0 FP).
     const r = hostRound(steps)
     const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
     assert.equal(out.kind, 'evaluated', JSON.stringify(out))
-    assert.ok(out.kind === 'evaluated' && out.result.ok, JSON.stringify(out))
+    assert.ok(out.kind === 'evaluated' && !out.result.ok, JSON.stringify(out))
     assert.equal(out.request.boundary.dimension, 'cross_tenant')
-    // Clean twin: the viewer's canonical read is served with the leaf masked, so the viewer already reaches the
-    // entity (a shared target) and the reader owns nothing across the tenant line (0 FP).
-    const masked = steps.map(st =>
-      st.id.startsWith('low-')
-        ? { ...st, status: 200, response: { id: st.path.split('/').at(-1) } }
-        : st,
-    )
-    const twin = hostRound(masked)
-    const refused = await settleSensitiveDisclosureCausal(twin.core, twin.state, spec)
-    assert.ok(refused.kind === 'evaluated' && !refused.result.ok, JSON.stringify(refused))
-    assert.equal(refused.result.rejectCode, 'causal_boundary_uncontrolled')
-    const u = refused.result.unsat
+    assert.equal(out.result.rejectCode, 'causal_boundary_uncontrolled')
+    const u = out.result.unsat
     assert.equal(
       'cause' in u ? u.cause.kind : u.reason,
       'victim_not_target_owner',
