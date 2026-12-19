@@ -172,7 +172,8 @@ describe('check-worker-brief CLI (real process)', () => {
 // `production_caller` + Design-Jam Deliverable Check enforcement
 // ---------------------------------------------------------------------------------------------
 
-const EXPORTER = 'export function mintWidget(): number {\n  return 1\n}\nexport type WidgetT = { a: 1 }\n'
+const EXPORTER =
+  'export function mintWidget(): number {\n  return 1\n}\nexport type WidgetT = { a: 1 }\n'
 const PC_RULE = { kind: 'production_caller', file: 'src/widget.ts', export: 'mintWidget' }
 const JAM_HEAD = '# Stream: feat-widget (`DESIGN-JAM-WIDGET: a` — widget)'
 
@@ -228,15 +229,22 @@ describe('Deliverable Check production_caller rule', () => {
     const dir = writeTree({
       'src/widget.ts': EXPORTER,
       'src/a.ts': "import { mintWidget } from './widget.ts'\nexport const z = 1\n",
-      'src/b.ts': "import type { WidgetT } from './widget.ts'\nexport const w: WidgetT = { a: 1 }\n",
+      'src/b.ts':
+        "import type { WidgetT } from './widget.ts'\nexport const w: WidgetT = { a: 1 }\n",
     })
     assert.match((await evalRules(dir, [PC_RULE]))[0]!.detail, /no production caller/)
-    assert.match((await evalRules(dir, [{ ...PC_RULE, export: 'WidgetT' }]))[0]!.detail, /no production caller/)
+    assert.match(
+      (await evalRules(dir, [{ ...PC_RULE, export: 'WidgetT' }]))[0]!.detail,
+      /no production caller/,
+    )
     const unexported = writeTree({
       'src/widget.ts': 'function mintWidget() {}\nmintWidget()\n',
       'src/a.ts': "import { mintWidget } from './widget.ts'\nmintWidget()\n",
     })
-    assert.equal((await evalRules(unexported, [PC_RULE]))[0]?.detail, 'src/widget.ts does not export mintWidget')
+    assert.equal(
+      (await evalRules(unexported, [PC_RULE]))[0]?.detail,
+      'src/widget.ts does not export mintWidget',
+    )
   })
 
   it('honours callerGlob; schema stays strict and DAG `requires` never accepts the kind', async () => {
@@ -246,18 +254,33 @@ describe('Deliverable Check production_caller rule', () => {
     })
     const rule = { ...PC_RULE, file: 'scripts/lib/w.mts', callerGlob: 'scripts/**/*.mts' }
     assert.deepEqual(await evalRules(dir, [rule]), [])
-    assert.match((await evalRules(dir, [{ ...rule, callerGlob: 'src/**/*.ts' }]))[0]!.detail, /matched 0 non-test/)
-    assert.equal(parseDeliverableCheck(manifestBrief([{ ...PC_RULE, export: 'a-b', extra: 1 }])).kind, 'invalid')
+    assert.match(
+      (await evalRules(dir, [{ ...rule, callerGlob: 'src/**/*.ts' }]))[0]!.detail,
+      /matched 0 non-test/,
+    )
+    assert.equal(
+      parseDeliverableCheck(manifestBrief([{ ...PC_RULE, export: 'a-b', extra: 1 }])).kind,
+      'invalid',
+    )
     assert.equal(validateMustExistRules([PC_RULE], 'requires').length, 1)
   })
 })
 
 describe('Design-Jam Deliverable Check enforcement', () => {
   it('requires a block for cutover slugs and Design-Jam headings; legacy briefs stay optional', () => {
-    assert.equal(deliverableCheckRequirement({ stream: 'feat-widget', brief: JAM_HEAD }).kind, 'required')
-    assert.equal(deliverableCheckRequirement({ stream: 'app-cutover-r2', brief: '' }).kind, 'required')
+    assert.equal(
+      deliverableCheckRequirement({ stream: 'feat-widget', brief: JAM_HEAD }).kind,
+      'required',
+    )
+    assert.equal(
+      deliverableCheckRequirement({ stream: 'app-cutover-r2', brief: '' }).kind,
+      'required',
+    )
     const prose = '# Stream: feat-widget\n\nmentions `DESIGN-JAM-WIDGET: a` in prose only'
-    assert.equal(deliverableCheckRequirement({ stream: 'feat-widget', brief: prose }).kind, 'optional')
+    assert.equal(
+      deliverableCheckRequirement({ stream: 'feat-widget', brief: prose }).kind,
+      'optional',
+    )
   })
 
   it('check-cutover-manifest (real process) fails a jam brief missing its block or dropping a deliverable', () => {
@@ -269,12 +292,23 @@ describe('Design-Jam Deliverable Check enforcement', () => {
     const cli = (b: string) =>
       spawnSync(
         process.execPath,
-        [join(REPO_ROOT, 'scripts/check-cutover-manifest.mts'), '--brief', join(dir, b), '--repo', dir, '--stream', 'feat-widget'],
+        [
+          join(REPO_ROOT, 'scripts/check-cutover-manifest.mts'),
+          '--brief',
+          join(dir, b),
+          '--repo',
+          dir,
+          '--stream',
+          'feat-widget',
+        ],
         { encoding: 'utf8', timeout: 30_000 },
       )
     const absent = cli('absent.md')
     assert.equal(absent.status, 1, absent.stderr)
-    assert.match(absent.stderr, /Design-Jam stream \(`DESIGN-JAM-WIDGET: a`\) requires a "## Deliverable Check"/)
+    assert.match(
+      absent.stderr,
+      /Design-Jam stream \(`DESIGN-JAM-WIDGET: a`\) requires a "## Deliverable Check"/,
+    )
     const dropped = cli('dropped.md')
     assert.equal(dropped.status, 1, dropped.stderr)
     assert.match(dropped.stderr, /DELIVERABLE_MISSING production_caller of mintWidget/)
@@ -284,11 +318,15 @@ describe('Design-Jam Deliverable Check enforcement', () => {
   it('check-worker-brief (real process) rejects a jam brief without a Deliverable Check', () => {
     const file = join(tmp(), 'brief.md')
     writeFileSync(file, `${JAM_HEAD}\n\n## Goal\nship it\n`)
-    const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file], {
-      encoding: 'utf8',
-      env: { ...process.env, HOME: tmp() },
-      timeout: 30_000,
-    })
+    const r = spawnSync(
+      process.execPath,
+      [join(REPO_ROOT, 'scripts/check-worker-brief.mjs'), file],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, HOME: tmp() },
+        timeout: 30_000,
+      },
+    )
     assert.equal(r.status, 1, r.stderr)
     assert.match(`${r.stdout}${r.stderr}`, /\[deliverable-check-required\]/)
   })
