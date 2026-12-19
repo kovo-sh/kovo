@@ -342,7 +342,7 @@ describe('(c) runDepthZeroBrowserBootstrap', () => {
     assert.equal(proof!.oracle, 'tenancy_canary')
     assert.equal(proof!.mode, 'read')
     assert.deepEqual(proof!.args, { actor: 'bob', owner: 'alice', path: '/' })
-    assert.match(proof!.script, /role: 'victimSetup'[\s\S]*role: 'probe'/)
+    assert.match(proof!.script, /kovo\.bind\(\{ victimSetup: [\s\S]*kovo\.diff\(\{ probe: /)
     assert.deepEqual(r.confirmations, [
       {
         opId: 'GET /',

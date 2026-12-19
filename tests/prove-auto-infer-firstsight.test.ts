@@ -460,7 +460,13 @@ describe('Round 1 -> Round 2 round_diff', () => {
 describe('precedence mirrors settleTenancy: a seed-mint-settled read is never gated by round_diff', () => {
   const isolation = { deletePreProbeArm: false, quietWindow: null }
   const intent = { kind: 'tenancy', mode: 'read' } as const
-  const bindings = { explicit: false, adopted: [], cliArgs: {}, params: new Map(), boundSlots: new Map() }
+  const bindings = {
+    explicit: false,
+    adopted: [],
+    cliArgs: {},
+    params: new Map(),
+    boundSlots: new Map(),
+  }
   /** One settled read round: `seeded` mints a host victim canary on the owner create (else no mint is bound). */
   const settledRound = (
     id: string,

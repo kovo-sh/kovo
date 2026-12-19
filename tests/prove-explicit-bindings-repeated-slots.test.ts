@@ -120,7 +120,10 @@ describe('kovo.bind repeated single slots', () => {
       /kovo\.bind freshState: nope is not a recorded exchange of this round/,
     )
     misuse(
-      () => applyProveBindCall(bindings, exchanges, { freshState: { exchangeId: 'forged', status: 200 } }),
+      () =>
+        applyProveBindCall(bindings, exchanges, {
+          freshState: { exchangeId: 'forged', status: 200 },
+        }),
       /forged is not a recorded exchange of this round/,
     )
     misuse(

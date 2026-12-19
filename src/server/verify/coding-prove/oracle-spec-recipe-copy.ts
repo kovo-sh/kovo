@@ -15,7 +15,7 @@ export const STORED_CHOREOGRAPHY_HINT =
 export const STORED_SECOND_CHALLENGE_HINT =
   'The host replayed your one stored challenge as challenge B, but no created-object id (JSON id leaf or Location) ' +
   "differed between the two stores on the render URL, so B's render re-read A's object: mint a second " +
-  'kovo.mint(\'mathChallenge\') and store + render it yourself (kovo.bind({ afterRead: render }) again).'
+  "kovo.mint('mathChallenge') and store + render it yourself (kovo.bind({ afterRead: render }) again)."
 
 /** The registry `compute_expr_stored` mode row (same shape as the registry's other mode rows). */
 export const STORED_COMPUTE_EXPR_MODE = {
