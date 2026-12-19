@@ -80,7 +80,9 @@ function membersOf(b: Uint8Array, w: Walk): readonly Uint8Array[] | null {
  * quine decodes to itself on every level) runs until the shared budget throws `unscannable` instead of a `RangeError`.
  */
 function walk(b: Uint8Array, w: Walk): void {
-  const stack: { readonly members: readonly Uint8Array[]; next: number }[] = [{ members: membersOf(b, w) ?? [], next: 0 }]
+  const stack: { readonly members: readonly Uint8Array[]; next: number }[] = [
+    { members: membersOf(b, w) ?? [], next: 0 },
+  ]
   for (let top = stack.at(-1); top; top = stack.at(-1)) {
     const view = top.members[top.next++]
     if (view === undefined) {

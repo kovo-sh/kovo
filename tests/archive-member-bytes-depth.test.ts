@@ -45,9 +45,14 @@ function runInSmallStack(bytes: Uint8Array, limit: number): Promise<unknown> {
 }
 
 test('deep nesting within budget opens every level without a stack overflow', async () => {
-  assert.deepEqual(await runInSmallStack(nestedGzip(DEPTH), 512 * 1024 * 1024), { kind: 'members', count: DEPTH })
+  assert.deepEqual(await runInSmallStack(nestedGzip(DEPTH), 512 * 1024 * 1024), {
+    kind: 'members',
+    count: DEPTH,
+  })
 })
 
 test('deep nesting over budget is unscannable, never a RangeError', async () => {
-  assert.deepEqual(await runInSmallStack(nestedGzip(DEPTH), 96 * 1024 * 1024), { kind: 'unscannable' })
+  assert.deepEqual(await runInSmallStack(nestedGzip(DEPTH), 96 * 1024 * 1024), {
+    kind: 'unscannable',
+  })
 })
