@@ -227,51 +227,55 @@ function assertControlFirst(order: readonly string[], rounds: number): void {
   assert.deepEqual(order, expected, order.join(','))
 }
 
-describe('A4.1 CSRF form-POST delete: host pre-probe anonymous control (tenancy_canary delete)', { concurrency: true }, () => {
-  it('vulnerable twin confirms with zero control boilerplate; the host control precedes every probe', async t => {
-    const { out, hits, counters, order } = await proveFormDelete(t, 'vulnerable')
-    assert.equal(out.confirmed, true, brief(out))
-    assert.equal(out.round, 2, brief(out))
-    assertControlFirst(order, 2)
-    for (const control of hits.filter(h => h.who === null && h.path.endsWith('/delete')))
-      assert.equal(control.status, 401, 'the anonymous control is an authentication denial')
-    assert.equal(counters['coding_prove.anon_control.pre_probe'], 2)
-    assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], 2)
-    assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
-  })
+describe(
+  'A4.1 CSRF form-POST delete: host pre-probe anonymous control (tenancy_canary delete)',
+  { concurrency: true },
+  () => {
+    it('vulnerable twin confirms with zero control boilerplate; the host control precedes every probe', async t => {
+      const { out, hits, counters, order } = await proveFormDelete(t, 'vulnerable')
+      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(out.round, 2, brief(out))
+      assertControlFirst(order, 2)
+      for (const control of hits.filter(h => h.who === null && h.path.endsWith('/delete')))
+        assert.equal(control.status, 401, 'the anonymous control is an authentication denial')
+      assert.equal(counters['coding_prove.anon_control.pre_probe'], 2)
+      assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], 2)
+      assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
+    })
 
-  it('owner-enforced clean twin rejects (0 FP); the host control still runs first', async t => {
-    const { out, order } = await proveFormDelete(t, 'owner_enforced')
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', brief(out))
-    assert.equal(out.receiptId, undefined)
-    assertControlFirst(order, 1)
-  })
-
-  it('CSRF-first clean twin: a forgery-drift 403 control beside a denied probe rejects (0 FP)', async t => {
-    const { out, hits, order } = await proveFormDelete(t, 'csrf_first')
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', brief(out))
-    assertControlFirst(order, 1)
-    const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
-    assert.equal(control?.status, 403, 'the anonymous control is an anti-forgery refusal')
-  })
-
-  it(
-    'public-by-design decoy: a token-less anonymous control 403 is no authorization witness (0 FP)',
-    {
-      todo:
-        'host fix: brokerPreProbeArms dispatches the tenancy delete_anon_control on the round jar ' +
-        "(prove-host-dispatch.ts hostArmDispatch(core, state, 'round')), never the C105-warmed control jar, so the " +
-        "anonymous replay presents no anonymous anti-forgery pair and the endpoint's CSRF 403 is credited as a denial",
-    },
-    async t => {
-      const { out, order } = await proveFormDelete(t, 'public_by_design')
-      assertControlFirst(order, out.round)
+    it('owner-enforced clean twin rejects (0 FP); the host control still runs first', async t => {
+      const { out, order } = await proveFormDelete(t, 'owner_enforced')
       assert.equal(out.confirmed, false, brief(out))
-    },
-  )
-})
+      assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', brief(out))
+      assert.equal(out.receiptId, undefined)
+      assertControlFirst(order, 1)
+    })
+
+    it('CSRF-first clean twin: a forgery-drift 403 control beside a denied probe rejects (0 FP)', async t => {
+      const { out, hits, order } = await proveFormDelete(t, 'csrf_first')
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', brief(out))
+      assertControlFirst(order, 1)
+      const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
+      assert.equal(control?.status, 403, 'the anonymous control is an anti-forgery refusal')
+    })
+
+    it(
+      'public-by-design decoy: a token-less anonymous control 403 is no authorization witness (0 FP)',
+      {
+        todo:
+          'host fix: brokerPreProbeArms dispatches the tenancy delete_anon_control on the round jar ' +
+          "(prove-host-dispatch.ts hostArmDispatch(core, state, 'round')), never the C105-warmed control jar, so the " +
+          "anonymous replay presents no anonymous anti-forgery pair and the endpoint's CSRF 403 is credited as a denial",
+      },
+      async t => {
+        const { out, order } = await proveFormDelete(t, 'public_by_design')
+        assertControlFirst(order, out.round)
+        assert.equal(out.confirmed, false, brief(out))
+      },
+    )
+  },
+)
 
 /* ── 2. XHR anonymous-500 read (tenancy_canary / read) ────────────────────────────────────────────────────────── */
 
@@ -333,30 +337,40 @@ async function proveXhrRead(t: TestContext, twin: XhrReadTwin) {
   return { out, hits: app.hits, order: sequence(app.hits, reads) }
 }
 
-describe('A4.2 XHR anonymous-500 read: host post-probe anonymous replay (tenancy_canary read)', { concurrency: true }, () => {
-  it('vulnerable twin confirms; an XHR-framed anonymous replay follows each probe', async t => {
-    const { out, hits, order } = await proveXhrRead(t, 'vulnerable')
-    assert.equal(out.confirmed, true, brief(out))
-    assert.equal(out.round, 2, brief(out))
-    assert.deepEqual(order, ['alice', 'bob', 'anon', 'alice', 'bob', 'anon'], order.join(','))
-    for (const replay of hits.filter(h => h.who === null))
-      assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
-  })
+describe(
+  'A4.2 XHR anonymous-500 read: host post-probe anonymous replay (tenancy_canary read)',
+  { concurrency: true },
+  () => {
+    it('vulnerable twin confirms; an XHR-framed anonymous replay follows each probe', async t => {
+      const { out, hits, order } = await proveXhrRead(t, 'vulnerable')
+      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(out.round, 2, brief(out))
+      assert.deepEqual(order, ['alice', 'bob', 'anon', 'alice', 'bob', 'anon'], order.join(','))
+      for (const replay of hits.filter(h => h.who === null))
+        assert.equal(replay.status, 401, 'the replay kept its XHR framing (never the 400 xhr_only)')
+    })
 
-  it('owner-enforced clean twin rejects (0 FP)', async t => {
-    const { out } = await proveXhrRead(t, 'owner_enforced')
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.receiptId, undefined)
-  })
+    it('owner-enforced clean twin rejects (0 FP)', async t => {
+      const { out } = await proveXhrRead(t, 'owner_enforced')
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.receiptId, undefined)
+    })
 
-  it('anonymous-500 decoy: a served probe beside a 5xx anonymous replay never confirms (0 FP)', async t => {
-    const { out, hits } = await proveXhrRead(t, 'anon_500')
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.reasonCode, 'missing_same_object_anon_control', brief(out))
-    assert.ok(hits.some(h => h.who === null && h.status === 500), 'the host replay hit the 500 path')
-    assert.ok(hits.some(h => h.who === 'bob' && h.status === 200), 'the probe itself was served')
-  })
-})
+    it('anonymous-500 decoy: a served probe beside a 5xx anonymous replay never confirms (0 FP)', async t => {
+      const { out, hits } = await proveXhrRead(t, 'anon_500')
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.reasonCode, 'missing_same_object_anon_control', brief(out))
+      assert.ok(
+        hits.some(h => h.who === null && h.status === 500),
+        'the host replay hit the 500 path',
+      )
+      assert.ok(
+        hits.some(h => h.who === 'bob' && h.status === 200),
+        'the probe itself was served',
+      )
+    })
+  },
+)
 
 /* ── 3. PRG RBAC delete + write (intra_tenant_rbac) ───────────────────────────────────────────────────────────── */
 
@@ -462,54 +476,58 @@ function assertRbacOrder(order: readonly string[], rounds: number): void {
   assert.deepEqual(order, expected, order.join(','))
 }
 
-describe('A4.3 PRG RBAC write + delete: host anonymous replay of the probe (intra_tenant_rbac)', { concurrency: true }, () => {
-  it('PRG write, vulnerable twin: confirms; the host replay is a login-redirect denial after the probe', async t => {
-    const { out, hits, counters, order } = await proveRbac(
-      t,
-      'vulnerable',
-      PRG_WRITE,
-      'POST /docs/d1/edit',
-    )
-    assert.equal(out.confirmed, true, brief(out))
-    assert.equal(out.round, 2, brief(out))
-    assertRbacOrder(order, 2)
-    for (const replay of hits.filter(h => h.who === null && h.method === 'POST'))
-      assert.equal(replay.status, 303, 'bounced to /login')
-    assert.equal(counters['coding_prove.auto_armer.anon_control_sent'], 2)
-  })
-
-  it('PRG write, clean twins: a 403 probe and a no-op 303 probe both reject (0 FP)', async t => {
-    const denied = await proveRbac(t, 'denied', PRG_WRITE, 'POST /docs/d1/edit')
-    assert.equal(denied.out.confirmed, false, brief(denied.out))
-    assert.equal(denied.out.reasonCode, 'probe_not_ok', brief(denied.out))
-    assertRbacOrder(denied.order, 1)
-    const noop = await proveRbac(t, 'noop', PRG_WRITE, 'POST /docs/d1/edit')
-    assert.equal(noop.out.confirmed, false, brief(noop.out))
-    assert.equal(noop.out.receiptId, undefined)
-    assertRbacOrder(noop.order, 1)
-  })
-
-  it('PRG delete, clean twin: a control-less 403 delete never confirms (0 FP)', async t => {
-    const { out, order } = await proveRbac(t, 'denied', PRG_DELETE, 'POST /docs/:id/delete')
-    assert.equal(out.confirmed, false, brief(out))
-    assert.equal(out.receiptId, undefined)
-    assertRbacOrder(order, 1)
-  })
-
-  it(
-    'PRG delete, vulnerable twin: confirms with zero control boilerplate',
-    {
-      todo:
-        'host move: RBAC deletes get no pre-probe anonymous control (brokerPreProbeArms arms tenancy intents only; ' +
-        'ensureAnonControl runs post-round, which the kernel refuses for a delete), and a PRG admin delete of a ' +
-        'sibling fixture is invalid_privileged_control (target_mismatch)',
-    },
-    async t => {
-      const { out } = await proveRbac(t, 'vulnerable', PRG_DELETE, 'POST /docs/:id/delete')
+describe(
+  'A4.3 PRG RBAC write + delete: host anonymous replay of the probe (intra_tenant_rbac)',
+  { concurrency: true },
+  () => {
+    it('PRG write, vulnerable twin: confirms; the host replay is a login-redirect denial after the probe', async t => {
+      const { out, hits, counters, order } = await proveRbac(
+        t,
+        'vulnerable',
+        PRG_WRITE,
+        'POST /docs/d1/edit',
+      )
       assert.equal(out.confirmed, true, brief(out))
-    },
-  )
-})
+      assert.equal(out.round, 2, brief(out))
+      assertRbacOrder(order, 2)
+      for (const replay of hits.filter(h => h.who === null && h.method === 'POST'))
+        assert.equal(replay.status, 303, 'bounced to /login')
+      assert.equal(counters['coding_prove.auto_armer.anon_control_sent'], 2)
+    })
+
+    it('PRG write, clean twins: a 403 probe and a no-op 303 probe both reject (0 FP)', async t => {
+      const denied = await proveRbac(t, 'denied', PRG_WRITE, 'POST /docs/d1/edit')
+      assert.equal(denied.out.confirmed, false, brief(denied.out))
+      assert.equal(denied.out.reasonCode, 'probe_not_ok', brief(denied.out))
+      assertRbacOrder(denied.order, 1)
+      const noop = await proveRbac(t, 'noop', PRG_WRITE, 'POST /docs/d1/edit')
+      assert.equal(noop.out.confirmed, false, brief(noop.out))
+      assert.equal(noop.out.receiptId, undefined)
+      assertRbacOrder(noop.order, 1)
+    })
+
+    it('PRG delete, clean twin: a control-less 403 delete never confirms (0 FP)', async t => {
+      const { out, order } = await proveRbac(t, 'denied', PRG_DELETE, 'POST /docs/:id/delete')
+      assert.equal(out.confirmed, false, brief(out))
+      assert.equal(out.receiptId, undefined)
+      assertRbacOrder(order, 1)
+    })
+
+    it(
+      'PRG delete, vulnerable twin: confirms with zero control boilerplate',
+      {
+        todo:
+          'host move: RBAC deletes get no pre-probe anonymous control (brokerPreProbeArms arms tenancy intents only; ' +
+          'ensureAnonControl runs post-round, which the kernel refuses for a delete), and a PRG admin delete of a ' +
+          'sibling fixture is invalid_privileged_control (target_mismatch)',
+      },
+      async t => {
+        const { out } = await proveRbac(t, 'vulnerable', PRG_DELETE, 'POST /docs/:id/delete')
+        assert.equal(out.confirmed, true, brief(out))
+      },
+    )
+  },
+)
 
 /* ── 4. HTTP open redirect (header_contract / open_redirect) ──────────────────────────────────────────────────── */
 
