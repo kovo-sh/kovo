@@ -29,6 +29,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   createWarmRunnerPool,
   FAST_TEST_WORKER_HEAP_RECYCLE_BYTES,
+  spawnIsolatedFastTest,
   type WarmAffinity,
   type WarmFileResult,
   warmVerdict,
@@ -93,7 +94,9 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     const chdir = fixture('chdir.test.mjs', `${HEAD}test('moves', () => { ${PCHDIR}('/') })\n`)
     const failing = fixture(
       'fail.test.mjs',
-      `${HEAD}test('green case', () => {})\ntest('red case', () => { assert.equal(1, 2) })\n`,
+      `${HEAD}test('green case', () => {})\ntest('red case', () => { assert.equal(1, 2) })\n` +
+        // node:test precedence: a failing `todo` and a `skip` never count as failures.
+        `test('open todo', { todo: 'tracked' }, () => { assert.equal(1, 2) })\ntest('later', { skip: true }, () => {})\n`,
     )
     const late = fixture(
       'late.test.mjs',
@@ -166,13 +169,21 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     const redWarm = completed(red.warm)
     assert.equal(warmVerdict(red.warm).kind, 'attributed', 'case failures are judged from the TAP')
     assert.equal(redWarm.ok, false)
-    assert.deepEqual([redWarm.counts.pass, redWarm.counts.fail, redWarm.fileErrors], [1, 1, []])
+    assert.deepEqual(redWarm.fileErrors, [])
+    assert.deepEqual(redWarm.failures.map(f => f.split(':')[0]), ['red case'])
+    // Exact parity with an isolated `node --test` run of the same file: counts and per-case TAP statuses.
+    const isolated = await spawnIsolatedFastTest(failing, 60_000)
+    assert.equal(isolated.kind, 'completed', JSON.stringify(isolated))
+    if (isolated.kind === 'completed') assert.deepEqual(redWarm.counts, isolated.counts)
+    assert.deepEqual(redWarm.counts, { tests: 4, pass: 1, fail: 1, cancelled: 0, skipped: 1, todo: 1 })
     const parsed = parseTapOutput(redWarm.tap)
     assert.deepEqual(
       parsed.cases.map(c => [c.name, c.status]),
       [
         ['green case', 'pass'],
         ['red case', 'fail'],
+        ['open todo', 'todo'],
+        ['later', 'skipped'],
       ],
     )
     assert.equal(

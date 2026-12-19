@@ -290,12 +290,12 @@ function tallyLeaf(tally: FileTally, passed: boolean, data: TestEventData): void
   }
   const c = tally.counts
   c.tests += 1
-  if (passed) {
-    if (data.skip) c.skipped += 1
-    else if (data.todo) c.todo += 1
-    else c.pass += 1
-    return
-  }
+  // node:test's own precedence: a skipped or todo test counts as such even when its body failed (a failing `todo`
+  // emits `test:fail` but never fails an isolated run).
+  if (data.skip) c.skipped += 1
+  else if (data.todo) c.todo += 1
+  else if (passed) c.pass += 1
+  if (data.skip || data.todo || passed) return
   if (data.details.error?.failureType === 'cancelledByParent') c.cancelled += 1
   else c.fail += 1
   const cause = data.details.error?.cause
