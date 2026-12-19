@@ -151,7 +151,7 @@ describe('kovo.ws anonymous control dedup is keyed on the ordered c2s operations
     )
     await runProveWebsocket(
       h.core,
-      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE], role: 'probe' }],
+      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE] }],
       h.state,
     )
     const probe = h.state.exchanges.at(-1)!
@@ -178,7 +178,7 @@ describe('kovo.ws anonymous control dedup is keyed on the ordered c2s operations
     )
     await runProveWebsocket(
       h.core,
-      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE], role: 'probe' }],
+      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE] }],
       h.state,
     )
     await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!, {
@@ -198,7 +198,7 @@ describe('kovo.ws anonymous control dedup is keyed on the ordered c2s operations
     )
     await runProveWebsocket(
       h.core,
-      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE], role: 'probe' }],
+      ['alice', { url: '/graphql', messages: [INIT, SUBSCRIBE] }],
       h.state,
     )
     await ensureAnonControl(h.core, h.state, h.state.exchanges.at(-1)!, {
@@ -276,7 +276,7 @@ describe('ticket handoff readbacks get an anonymous negative control', () => {
     const h = harness({ received: () => ['{"type":"queued","result":"/api/jobs/j-77/result"}'] })
     await runProveWebsocket(
       h.core,
-      ['alice', { url: '/socket', messages: [{ type: 'export' }], role: 'probe' }],
+      ['alice', { url: '/socket', messages: [{ type: 'export' }] }],
       h.state,
     )
     const probe = h.state.exchanges.at(-1)!
@@ -329,7 +329,7 @@ describe('kovo.ws event ids join the recorded evidence', () => {
 describe('retestProveScript: live kovo.ws port, fixed only on complete_eof or an unpatched positive control', () => {
   const SCRIPT = `
     const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-    await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+    kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
     await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
     await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
     await kovo.ws('anonymous', { url: '/feed', messages: [{ type: 'watch' }] });

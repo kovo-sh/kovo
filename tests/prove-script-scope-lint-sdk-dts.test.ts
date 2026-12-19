@@ -118,10 +118,10 @@ describe('valid literal kovo calls pass', () => {
 
   it('all three kovo.http / kovo.<verb> request forms and option-bearing calls', () => {
     const scripts = [
-      `await kovo.http('alice', '/api/items', { method: 'POST', json: { n: 1 }, role: 'probe' })`,
+      `await kovo.diff({ probe: () => kovo.http('alice', '/api/items', { method: 'POST', json: { n: 1 } }) })`,
       `await kovo.http('alice', { method: 'POST', url: '/api/items', json: { n: 1 } })`,
       `await kovo.http({ method: 'POST', persona: 'alice', path: '/api/items', json: [1, 'a', null] })`,
-      `await kovo.http('alice', 'GET /x', { role: 'customTag', csrf: 'omit', skipOrigin: true })`,
+      `await kovo.http('alice', 'GET /x', { csrf: 'omit', skipOrigin: true })`,
       `await kovo.http({ persona: 'anonymous', url: '/x', method: 'PUT', body: 'b' })`,
       `await kovo.ws('alice', { url: '/ws', timeoutMs: 500, untilFirstNext: true })`,
       `kovo.bindFromHop('ex1', '/id')`,

@@ -24,6 +24,7 @@ import {
   type CodecLeaf,
   type CodecPath,
   type EntityBinding,
+  type HtmlDomTextTarget,
 } from './entity-binding.ts'
 import { sameLeaf } from './delta-witness.ts'
 import { readFormBodyField, type FormBodyCodec, type ProbeBodyCodec } from './form-request-body.ts'
@@ -78,6 +79,7 @@ export type SmallDomainTarget<A = never> =
   | { readonly kind: 'existence'; readonly link: DependentChildLink<A> }
   /** CC-W1C: the entity's custody moves (attach, seizure) or it leaves the owner's collection. */
   | { readonly kind: 'rehome'; readonly move: RehomeMove<A> }
+  | HtmlDomTextTarget
 
 /**
  * A sealed owner read, folded by the evaluator: a served whole document (with the request target it was read at, the
@@ -206,6 +208,7 @@ export type SmallDomainTransitionReject =
   | 'calibration_field_unread'
   | 'linked_existence_unsealed'
   | 'rehome_unsealed'
+  | 'html_dom_text_unsealed'
   | 'probe_value_monotonic'
   | HtmlFormTransitionReject
   | CalibratedSubmitterReject
@@ -342,8 +345,7 @@ function judgeFieldTransition(
   }
   const after = readField(binding, w.ownerAfter, target.fieldPath, target.domain, AFTER)
   if (!after.ok) return no(after.reject)
-  // A nullable reference may move between `null` and a handle, never between handle kinds (`5` vs `"5"` is a
-  // serializer reading, not a transition).
+  // A nullable reference moves between `null` and a handle, never between kinds (`5` / `"5"` is a serializer).
   if (
     target.domain.kind === 'reference' &&
     before.leaf.kind !== 'null' &&
@@ -789,8 +791,9 @@ export function evaluateSmallDomainTransition(
         ? judgeExistenceTransition(w, bound.binding)
         : no('linked_existence_unsealed')
     case 'rehome':
-      // CC-W1C: a rehome is judged on its sealed arms (`./rehome-collection-value.ts`), never on this value layer.
-      return no('rehome_unsealed')
+    case 'html_dom_text':
+      // CC-W1C / CC-R3: judged on sealed arms (`./rehome-collection-value.ts`, `./state-transition-stage.ts`).
+      return no(w.target.kind === 'rehome' ? 'rehome_unsealed' : 'html_dom_text_unsealed')
     default:
       return assertNeverTarget(w.target)
   }

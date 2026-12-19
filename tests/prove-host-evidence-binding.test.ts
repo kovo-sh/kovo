@@ -31,8 +31,8 @@ const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
 const TERMINAL_SCRIPT = `
-  await kovo.http('anonymous', { url: '/api/me', role: 'control' })
-  await kovo.http('alice', { url: '/api/me', role: 'probe' })
+  kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
 `
 
 /** The real kernel with `evaluateTerminalOracle` spied (every call recorded, always rejecting). */
@@ -186,9 +186,9 @@ describe('only recorded exchange ids become terminal evidence', () => {
     await host.runProofScript({
       oracle: 'auth_state_machine',
       script: `
-        await kovo.http('anonymous', { url: '/api/me', role: 'control' })
+        kovo.bind({ control: await kovo.http('anonymous', { url: '/api/me' }) })
         await kovo.http('alice', { url: '/api/me' })
-        await kovo.http('alice', { url: '/api/me', role: 'probe' })
+        await kovo.diff({ probe: () => kovo.http('alice', { url: '/api/me' }) })
         await kovo.http('alice', { url: '/api/me' })
       `,
     })

@@ -150,16 +150,16 @@ async function harness(
 /** Seed in the victim org, then read the exact victim doc as the other tenant's member. */
 const readScript = (org = SLUG.victimOrg) => `
   const canary = kovo.mint('victimCanary');
-  const id = (await kovo.http('owner', { method: 'POST', url: '/orgs/${org}/docs', json: { title: canary }, role: 'victimSetup' })).json().id;
-  await kovo.http('other', { method: 'GET', url: '/orgs/${org}/docs/' + id, role: 'probe' });
+  const id = (await kovo.http('owner', { method: 'POST', url: '/orgs/${org}/docs', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json().id;
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/orgs/${org}/docs/' + id }) });
 `
 const READ_SCRIPT = readScript()
 
 /** Flat, session-scoped twin: seed a doc, then read it as the other tenant's member. */
 const FLAT_READ_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const id = (await kovo.http('owner', { method: 'POST', url: '/docs', json: { title: canary }, role: 'victimSetup' })).json().id;
-  await kovo.http('other', { method: 'GET', url: '/docs/' + id, role: 'probe' });
+  const id = (await kovo.http('owner', { method: 'POST', url: '/docs', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json().id;
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/docs/' + id }) });
 `
 
 /** Prober (`org-b` member) reads of the VICTIM org's collection — a victim-scoped "own listing" readback. */

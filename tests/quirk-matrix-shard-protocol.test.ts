@@ -70,9 +70,9 @@ const DEFECTS: readonly MatrixDefect[] = [
         const canary = kovo.mint('redirectCanary');
         const variant = { method: 'GET', url: '/api/auth/continue?next=' + encodeURIComponent(canary + '/landing') };
         // Retry once when the edge turns the first hit away (503): settlement takes the latest 'variant' exchange.
-        const first = await kovo.http('anonymous', { ...variant, role: 'variant' });
-        if (first.status === 503) await kovo.http('anonymous', { ...variant, role: 'variant' });
-        await kovo.http('anonymous', { method: 'GET', url: '/api/auth/continue?next=%2Fhome', role: 'control' });`,
+        const first = await kovo.http('anonymous', { ...variant }); kovo.bind({ variant: first });
+        if (first.status === 503) kovo.bind({ variant: await kovo.http('anonymous', { ...variant }) });
+        kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/api/auth/continue?next=%2Fhome' }) });`,
     }),
   },
   {
@@ -97,8 +97,8 @@ const DEFECTS: readonly MatrixDefect[] = [
           method: 'POST', url: '/api/admin/audit', json: { ping: true },
           headers: { Origin: kovo.origin, Referer: kovo.origin + '/' },
         });
-        await kovo.http('a_member', { method: 'POST', url: '/api/admin/records', json: { title: 'owner-item' }, role: 'control' });
-        await kovo.http('anonymous', { method: 'POST', url: '/api/admin/records', json: { title: 'anon-item' }, role: 'probe' });
+        kovo.bind({ control: await kovo.http('a_member', { method: 'POST', url: '/api/admin/records', json: { title: 'owner-item' } }) });
+        await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'POST', url: '/api/admin/records', json: { title: 'anon-item' } }) });
         await kovo.http('a_member', { method: 'POST', url: '/api/admin/audit', json: { ping: true } });`,
     }),
   },

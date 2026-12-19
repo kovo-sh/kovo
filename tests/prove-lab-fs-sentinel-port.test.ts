@@ -65,15 +65,15 @@ const WRITE_SCRIPT = (prefix: string, tag = '') => `
   console.log('path', s.path)
   kovo.mint('fsSnapshot')
   const h = { 'x-tag': '${tag}' + kovo.round }
-  await kovo.http('anonymous', '${prefix}/upload', {
+  kovo.bind({ benignControl: await kovo.http('anonymous', '${prefix}/upload', {
     method: 'POST',
-    json: { dest: 'safe.txt', content: 'benign-payload' }, role: 'benignControl', headers: h,
-  })
+    json: { dest: 'safe.txt', content: 'benign-payload' }, headers: h,
+  }) })
   kovo.mint('fsSnapshot')
-  await kovo.http('anonymous', '${prefix}/upload', {
+  kovo.bind({ variant: await kovo.http('anonymous', '${prefix}/upload', {
     method: 'POST',
-    json: { dest: s.dir + '/out.txt', content: s.nonce }, role: 'variant', headers: h,
-  })
+    json: { dest: s.dir + '/out.txt', content: s.nonce }, headers: h,
+  }) })
   kovo.mint('fsSnapshot')
 `
 
@@ -251,9 +251,9 @@ describe('C49 Move 4: ProveFsSentinelPort routes fsSentinel mints', () => {
       mode: 'out_of_root_read',
       script: `
         try { kovo.mint('fsSentinel', { webRoot: '/app/public' }) } catch {}
-        await kovo.http('anonymous', '/read?f=a', { role: 'baseline' })
-        await kovo.http('anonymous', '/read?f=b', { role: 'benignControl' })
-        await kovo.http('anonymous', '/read?f=../../etc/x', { role: 'variant' })
+        kovo.bind({ baseline: await kovo.http('anonymous', '/read?f=a') })
+        kovo.bind({ benignControl: await kovo.http('anonymous', '/read?f=b') })
+        kovo.bind({ variant: await kovo.http('anonymous', '/read?f=../../etc/x') })
       `,
     })
     assert.equal(swallowed.confirmed, false)

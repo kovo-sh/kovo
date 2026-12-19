@@ -419,8 +419,8 @@ function htmlPlantHost(origin: string, seedRows: readonly PersonaPlantedRow[]) {
 
 const htmlRead = (path: string, probePath = path) =>
   [
-    `await kovo.http('member_a', { url: '${path}', role: 'victimSetup' })`,
-    `await kovo.http('member_b', { url: '${probePath}', role: 'probe' })`,
+    `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${path}' }) })`,
+    `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${probePath}' }) })`,
   ].join('\n')
 
 describe('host custody: the grant seed hands its planted row to the kernel (prove-host round)', () => {

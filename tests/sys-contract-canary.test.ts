@@ -1701,8 +1701,10 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
       script: `
         const opts = ${mintOpts}; // non-literal: the host mint parser, not the kovo.d.ts preflight, judges it
         const bp = kovo.mint('booleanPair', opts);
-        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]])
-          await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h), ...(role ? { role } : {}) });
+        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]]) {
+          const res = await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h) });
+          if (role) kovo.bind({ [role]: res });
+        }
       `,
     })
   const framed = await run(`{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`)
@@ -1789,13 +1791,13 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
     oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/active' },
     script: `
-      await kovo.http('alice', '/profile', { role: 'enrollmentWitness' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' }, role: 'wrongFactor' })
-      await kovo.http('anonymous', '/profile', { role: 'wrongFactorReadback' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: {}, role: 'unauthControl' })
-      await kovo.http('anonymous', '/profile', { role: 'beforeRead' })
-      await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' }, role: 'probe' })
-      await kovo.http('alice', '/profile', { role: 'afterRead' })
+      kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
+      kovo.bind({ wrongFactor: await kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
+      kovo.bind({ wrongFactorReadback: await kovo.http('anonymous', '/profile') })
+      kovo.bind({ unauthControl: await kovo.http('anonymous', '/login', { method: 'POST', json: {} }) })
+      kovo.bind({ beforeRead: await kovo.http('anonymous', '/profile') })
+      await kovo.diff({ probe: () => kovo.http('anonymous', '/login', { method: 'POST', json: { user: 'alice' } }) })
+      kovo.bind({ afterRead: await kovo.http('alice', '/profile') })
     `,
   })
   assert.equal(withoutJar.confirmed, false)
@@ -1803,16 +1805,16 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   assert.ok(withoutJar.hint?.includes('kovo.jar()'), JSON.stringify(withoutJar))
 
   const jarScript = `
-    await kovo.http('alice', '/profile', { role: 'enrollmentWitness' })
+    kovo.bind({ enrollmentWitness: await kovo.http('alice', '/profile') })
     const wrongJar = kovo.jar()
-    await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' }, role: 'wrongFactor' })
-    await wrongJar.fetch('/profile', { role: 'wrongFactorReadback' })
+    kovo.bind({ wrongFactor: await wrongJar.fetch('/login', { method: 'POST', json: { user: 'alice', otp: '000000' } }) })
+    kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/profile') })
     const unauthJar = kovo.jar()
-    await unauthJar.fetch('/login', { method: 'POST', json: {}, role: 'unauthControl' })
+    kovo.bind({ unauthControl: await unauthJar.fetch('/login', { method: 'POST', json: {} }) })
     const jar = kovo.jar()
-    await jar.fetch('/profile', { role: 'beforeRead' })
-    await jar.fetch('/login', { method: 'POST', json: { user: 'alice' }, role: 'probe' })
-    await jar.fetch('/profile', { role: 'afterRead' })
+    kovo.bind({ beforeRead: await jar.fetch('/profile') })
+    await kovo.diff({ probe: () => jar.fetch('/login', { method: 'POST', json: { user: 'alice' } }) })
+    kovo.bind({ afterRead: await jar.fetch('/profile') })
   `
   // With a valid kovo.jar() transition, login-stage session_elevation confirms end to end through the kernel.
   const confirmed = await rt.kernel.runProofScript({
@@ -2144,9 +2146,11 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
         'Promise<KovoDiffResult<S>>; <S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
     ),
   )
-  // user.fetch has no `role` (kovo.diff / kovo.bind attribute slots); kovo.http keeps its send-time `role` tag.
-  assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>)"))
-  assert.ok(dts.includes('role?: KovoExchangeRole | (string & {})'))
+  // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
+  assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>)"))
+  const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
+  assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)
+  assert.doesNotMatch(httpOptions, /\brole\?:/)
   assert.ok(dts.includes('function afterEach(fn: () => unknown): void'))
   assert.ok(dts.includes('redirect(opts?: { format?: "url" | "protocolRelative" | "host" })'))
   const docs = renderProveSdkDocs()

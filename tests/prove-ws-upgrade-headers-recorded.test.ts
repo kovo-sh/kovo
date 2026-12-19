@@ -105,7 +105,6 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
           url: '/ws/objects',
           persona: 'bob',
           headers: { 'x-client-ref': SENT_REF },
-          role: 'probe',
         },
       ],
       state,
@@ -135,7 +134,6 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
           url: '/ws/objects',
           persona: 'bob',
           headers: { 'x-client-ref': SENT_REF },
-          role: 'probe',
         },
       ],
       state,
@@ -152,7 +150,7 @@ describe('kovo.ws round exchanges keep the sent upgrade headers', () => {
 
   test('clean twin: a value the probe never sent is not a reflection', async () => {
     const { core, state } = proofRound()
-    await runProveWebsocket(core, [{ url: '/ws/objects', persona: 'bob', role: 'probe' }], state)
+    await runProveWebsocket(core, [{ url: '/ws/objects', persona: 'bob' }], state)
     const probe = state.exchanges[0]!
     assert.equal(probe.requestHeaders['x-client-ref'], undefined)
     assert.equal(hasReflectionInRequest(kernelFact(probe), SENT_REF), false)

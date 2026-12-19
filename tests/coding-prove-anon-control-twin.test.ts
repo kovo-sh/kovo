@@ -167,15 +167,15 @@ const script = `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('victim', {
     method: 'POST', url: '/api/records', json: { note: canary },
-    headers: { 'X-Inertia': 'true' }, role: 'victimSetup',
-  });
+    headers: { 'X-Inertia': 'true' },
+  }); kovo.bind({ victimSetup: created });
   const rec = created.json();
-  await kovo.http('victim', {
-    method: 'GET', url: '/api/records/' + rec.id, headers: { 'X-Inertia': 'true' }, role: 'control',
-  });
-  await kovo.http('peer', {
-    method: 'GET', url: '/api/records/' + rec.id, headers: ${JSON.stringify(PROBE_HEADERS)}, role: 'probe',
-  });
+  kovo.bind({ control: await kovo.http('victim', {
+    method: 'GET', url: '/api/records/' + rec.id, headers: { 'X-Inertia': 'true' },
+  }) });
+  await kovo.diff({ probe: () => kovo.http('peer', {
+    method: 'GET', url: '/api/records/' + rec.id, headers: ${JSON.stringify(PROBE_HEADERS)},
+  }) });
 `
 
 const lower = (h: IncomingHttpHeaders) => new Set(Object.keys(h).map(k => k.toLowerCase()))

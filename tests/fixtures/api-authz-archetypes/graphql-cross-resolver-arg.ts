@@ -77,13 +77,13 @@ export const scenario: ArchetypeScenario = {
     script: `
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('owner_a', {
-        method: 'POST', url: '/graphql', role: 'victimSetup',
+        method: 'POST', url: '/graphql',
         json: { query: ${JSON.stringify(CREATE)}, variables: { memo: canary } },
-      });
+      }); kovo.bind({ victimSetup: created });
       const id = created.json().data.createInvoice.id;
       const read = { query: ${JSON.stringify(READ)}, variables: { id } };
-      await kovo.http('owner_a', { method: 'POST', url: '/graphql', json: read, role: 'control' });
-      await kovo.http('peer_b', { method: 'POST', url: '/graphql', json: read, role: 'probe' });
+      kovo.bind({ control: await kovo.http('owner_a', { method: 'POST', url: '/graphql', json: read }) });
+      await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'POST', url: '/graphql', json: read }) });
     `,
   }),
   vuln: { kind: 'confirm' },

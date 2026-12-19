@@ -4,9 +4,9 @@
  *   - `kovo.bind({ probe, variant, baseline, ..., controls, parallel, serial, fkLeafPath, params })` names WHICH
  *     recorded exchange of the round fills each kernel slot (an `exchangeId` string or the `kovo.http` response
  *     itself; `controls` / `parallel` / `serial` take arrays); `control: res` is the one-exchange spelling of
- *     `controls: [res]`. `role:` tags on `kovo.http` are the send-time spelling of the same slots: binding rewrites the
- *     round's slot tags, so tenancy, RBAC and secondary-FK settlement (and every rejection diagnostic) read ONE
- *     authoritative slot assignment. An id that is not a recorded exchange of the round, or an exchange already
+ *     `controls: [res]`. Binding (and a `kovo.diff` arm, which binds through this path) rewrites the round's slot
+ *     tags, so tenancy, RBAC and secondary-FK settlement (and every rejection diagnostic) read ONE authoritative slot
+ *     assignment. An id that is not a recorded exchange of the round, or an exchange already
  *     holding a different slot, fails closed at bind time (`ProveSandboxApiMisuseError`).
  *   - `fkLeafPath` (JSON pointer `/a/b`, dotted `a.b` or `['a', 'b']`) names the probe body leaf carrying the other
  *     tenant's foreign key; it becomes the kernel's `secondaryFkField` verbatim (no host name canonicalization).

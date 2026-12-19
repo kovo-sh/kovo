@@ -55,7 +55,7 @@ process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 // Script body only routes host-minted handles; the host owns every operand value.
 const PROOF_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+  kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
 `
@@ -400,8 +400,8 @@ async function tenantNotesTarget(t: test.TestContext) {
 
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary }, role: 'victimSetup' })).json();
-  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; clean twin still refutes', async t => {

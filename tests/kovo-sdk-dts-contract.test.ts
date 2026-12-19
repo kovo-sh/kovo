@@ -141,20 +141,21 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const canary: string = kovo.mint('victimCanary', { format: 'uuid' })
         const email: string = kovo.mint('mutationCanary', { format: 'email' })
         const cb: string = kovo.mint('mutationCanary', { format: 'httpsUrl' })
-        const setup = await kovo.http(victim, '/api/items', { method: 'POST', json: { name: canary }, role: 'victimSetup' })
+        const setup = await kovo.http(victim, '/api/items', { method: 'POST', json: { name: canary } })
+        kovo.bind({ victimSetup: setup })
         const id = String((setup.json() as { id: string }).id)
-        const probe = await kovo.http('attacker', 'GET /api/items/' + id, { role: 'probe' })
+        const probe = (await kovo.diff({ probe: () => kovo.http('attacker', 'GET /api/items/' + id) })).probe
         if (!probe.ok) console.log('status', probe.status)
         const owner = kovo.personas.find(p => p.authenticated && p.id !== victim)?.id ?? victim
-        await kovo.http(owner, '/api/items/' + id, { role: 'beforeRead' })
+        kovo.bind({ beforeRead: await kovo.http(owner, '/api/items/' + id) })
         await kovo.http('attacker', '/api/items/' + id, { method: 'PATCH', json: { pid: owner } })
-        await kovo.http('anonymous', '/api/items/' + id, { role: 'control' })
+        kovo.bind({ control: await kovo.http('anonymous', '/api/items/' + id) })
         // @ts-expect-error: the role / seed builders are gone (host-synthesized negative controls)
         kovo.principals('cross_tenant')
         // @ts-expect-error: the linear sugar is gone (user.fetch / kovo.users)
         await kovo.view(owner, '/api/items/' + id)
         const pair = kovo.mint('booleanPair', { baseValue: '42', style: 'numeric' })
-        await kovo.http(victim, '/search', { query: { q: pair.trueArm }, role: 'trueArm' })
+        kovo.bind({ trueArm: await kovo.http(victim, '/search', { query: { q: pair.trueArm } }) })
         const math = kovo.mint('mathChallenge', { mode: 'ssti' })
         const fs = kovo.mint('fsSentinel', { webRoot: '/srv/www' })
         const ops = kovo.mint('booleanOperands', { format: 'alphanumeric' })
@@ -196,7 +197,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         kovo.secret(victim, 'password')
         const page = await kovo.fetchPageBundles(victim, '/', { match: /api\\//, maxBundles: 4 })
         const visit = await kovo.browser.visit(victim, '/', { attest: true })
-        const ws = await kovo.ws(victim, { url: '/ws', role: 'control' })
+        const ws = await kovo.ws(victim, { url: '/ws' })
+        kovo.bind({ control: ws })
         console.log('seen', [page.bundleUrls.length, visit.c8Attested, ws.connected, kovo.state?.keys()])
         const hmac = await crypto.subtle.importKey('raw', new TextEncoder().encode('k'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
         const mac: ArrayBuffer = await crypto.subtle.sign('HMAC', hmac, new TextEncoder().encode('m'))
@@ -206,7 +208,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         console.log('archive', [zip.length, form.has('file')])
         // @ts-expect-error: archive entries are { name, data }
         archive.zip([{ path: 'a', data: 'x' }])
-        afterEach(async () => { await kovo.http(victim, '/api/items/' + id, { method: 'DELETE', role: 'cleanup' }) })
+        afterEach(async () => { await kovo.http(victim, '/api/items/' + id, { method: 'DELETE' }) })
         // @ts-expect-error: not a mint kind the host admits
         kovo.mint('notAMintKind')
         // @ts-expect-error: the top-level verbs are gone (user.fetch / kovo.http with { method })
@@ -243,7 +245,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     const moduleScript = `
       export async function proof(): Promise<number> {
         const c: string = kovo.mint('mutationCanary', { format: 'slug' })
-        const res = await kovo.http('alice', '/api/x', { method: 'POST', json: { c }, role: 'probe' })
+        const res = (await kovo.diff({ probe: () => kovo.http('alice', '/api/x', { method: 'POST', json: { c } }) })).probe
         return res.status
       }
     `

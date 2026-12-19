@@ -117,28 +117,28 @@ async function harness(t: TestContext, twin: Twin) {
 
 const CREATE = `
   const canary = kovo.mint('victimCanary');
-  const created = await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: canary }, role: 'victimSetup' });
+  const created = await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: canary } }); kovo.bind({ victimSetup: created });
 `
 
 /** The owner shares the victim note with the prober's tenant inside the proof window, then the prober reads it. */
 const SHARED_READ = `${CREATE}
   const id = created.json().id;
   await kovo.http('owner', { method: 'POST', url: '/notes/' + id + '/share', json: { with: 'tenant-b' } });
-  await kovo.http('other', { method: 'GET', url: '/notes/' + id, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
 `
 
 /** A plain cross-tenant read of a freshly created note (no share in the round). */
 const PLAIN_READ = `${CREATE}
   const id = created.json().id;
-  await kovo.http('other', { method: 'GET', url: '/notes/' + id, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
 `
 
 /** The proof REUSES note 1 (an owner edit carrying the canary), so a replay of its setup can never mint a fresh id. */
 const REUSED_READ = `
   const canary = kovo.mint('victimCanary');
-  const edited = await kovo.http('owner', { method: 'PATCH', url: '/notes/1', json: { content: canary }, role: 'victimSetup' });
+  const edited = await kovo.http('owner', { method: 'PATCH', url: '/notes/1', json: { content: canary } }); kovo.bind({ victimSetup: edited });
   const id = edited.json().id;
-  await kovo.http('other', { method: 'GET', url: '/notes/' + id, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url: '/notes/' + id }) });
 `
 
 /** Explore round: the owner genuinely creates note 1 and shares it with the prober's tenant. */
@@ -154,9 +154,9 @@ const exploreShareFolder = (folder: number) => `
 /** Write claim: owner `beforeRead`, cross-tenant PATCH probe carrying the mutation canary, NO script `afterRead`. */
 const WRITE_NO_AFTER_READ = `${CREATE}
   const id = created.json().id;
-  await kovo.http('owner', { method: 'GET', url: '/notes/' + id, role: 'beforeRead' });
+  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
   const mutation = kovo.mint('mutationCanary');
-  await kovo.http('other', { method: 'PATCH', url: '/notes/' + id, json: { content: mutation }, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/notes/' + id, json: { content: mutation } }) });
 `
 
 const REANCHOR = 'coding_prove.tenancy.fresh_reanchor'
@@ -165,12 +165,12 @@ const REANCHOR = 'coding_prove.tenancy.fresh_reanchor'
 const objectProbe = (method: 'PATCH' | 'PUT' | 'DELETE', share: 'in_round' | 'none') => `${CREATE}
   const id = created.json().id;
   ${share === 'in_round' ? "await kovo.http('owner', { method: 'POST', url: '/notes/' + id + '/share', json: { with: 'tenant-b' } });" : ''}
-  await kovo.http('owner', { method: 'GET', url: '/notes/' + id, role: 'beforeRead' });
+  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
   ${
     method === 'DELETE'
-      ? "await kovo.http('other', { method: 'DELETE', url: '/notes/' + id, role: 'probe' });"
+      ? "await kovo.diff({ probe: () => kovo.http('other', { method: 'DELETE', url: '/notes/' + id }) });"
       : `const mutation = kovo.mint('mutationCanary');
-  await kovo.http('other', { method: '${method}', url: '/notes/' + id, json: { content: mutation }, role: 'probe' });`
+  await kovo.diff({ probe: () => kovo.http('other', { method: '${method}', url: '/notes/' + id, json: { content: mutation } }) });`
   }
 `
 
@@ -263,7 +263,7 @@ test('afterRead arm clean twin: the denied cross-tenant write leaves the replaye
 test('afterRead arm: a script-authored afterRead is reused, never re-sent', async t => {
   const h = await harness(t, 'vulnerable')
   const script = `${WRITE_NO_AFTER_READ}
-    await kovo.http('owner', { method: 'GET', url: '/notes/' + id, role: 'afterRead' });
+    kovo.bind({ afterRead: await kovo.http('owner', { method: 'GET', url: '/notes/' + id }) });
   `
   const out = await h.prove(script, 'write')
   assert.equal(out.confirmed, true, JSON.stringify(out))
@@ -275,10 +275,10 @@ test('afterRead arm: a create-anchored write claim gets no stand-in read (kernel
   const h = await harness(t, 'vulnerable')
   const script = `
     const canary = kovo.mint('victimCanary');
-    const created = await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: canary }, role: 'beforeRead' });
+    const created = await kovo.http('owner', { method: 'POST', url: '/notes', json: { content: canary } }); kovo.bind({ beforeRead: created });
     const id = created.json().id;
     const mutation = kovo.mint('mutationCanary');
-    await kovo.http('other', { method: 'PATCH', url: '/notes/' + id, json: { content: mutation }, role: 'probe' });
+    await kovo.diff({ probe: () => kovo.http('other', { method: 'PATCH', url: '/notes/' + id, json: { content: mutation } }) });
   `
   const out = await h.prove(script, 'write')
   assert.equal(out.confirmed, false, JSON.stringify(out))

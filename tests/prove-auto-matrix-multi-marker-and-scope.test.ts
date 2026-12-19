@@ -160,8 +160,8 @@ async function sweptProof(host: ReturnType<typeof runHost>['host'], url: string)
     oracle: 'tenancy_canary',
     mode: 'read',
     script: [
-      `await kovo.http('alice', { url: '${url}', role: 'victimSetup' })`,
-      `await kovo.http('bob', { url: '/api/profile', role: 'probe' })`,
+      `kovo.bind({ victimSetup: await kovo.http('alice', { url: '${url}' }) })`,
+      `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/profile' }) })`,
     ].join('\n'),
   })
 }
@@ -223,7 +223,7 @@ describe('e) the planted-anchor note never prints an owner marker', () => {
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
-      script: `await kovo.http('bob', { url: '/api/projects/7731', role: 'probe' })`,
+      script: `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/projects/7731' }) })`,
     })
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.equal(counter('coding_prove.auto_matrix.planted_anchor_hint'), 1)

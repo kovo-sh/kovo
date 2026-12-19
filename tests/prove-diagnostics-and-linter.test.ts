@@ -196,7 +196,7 @@ describe('structured rejection facts on settled rejections', () => {
       oracle: 'tenancy_canary',
       script:
         `const c = kovo.mint('victimCanary')\n` +
-        `await kovo.http('alice', '/api/notes', { method: 'POST', json: { note: c }, role: 'victimSetup' })`,
+        `kovo.bind({ victimSetup: await kovo.http('alice', '/api/notes', { method: 'POST', json: { note: c } }) })`,
     })
     assert.equal(out.confirmed, false)
     const gaps = (out.rejectionFacts?.contractGaps ?? []) as readonly {

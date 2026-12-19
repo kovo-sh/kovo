@@ -89,7 +89,7 @@ test('Verify-Fix retest of a signed-URL artifact attests over the repos mount; n
     proof: {
       oracle: 'signed_url_upload_policy',
       script:
-        "await kovo.http('alice', '/presign', { method: 'POST', json: { filename: 'r.bin' }, role: 'probe' })",
+        "await kovo.diff({ probe: () => kovo.http('alice', '/presign', { method: 'POST', json: { filename: 'r.bin' } }) })",
       args: { handler: SIGNED_URL_HANDLER_REF, mintedMethod: 'PUT' },
     },
     targetOrigin: ORIGIN,

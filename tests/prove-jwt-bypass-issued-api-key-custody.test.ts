@@ -78,16 +78,16 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
     args: { tamperKind: 'tampered_claim', base: `/${variant}`, forged: FORGED_KEY },
   })
 
-const BASELINE = `await kovo.http('member', kovo.args.base + '/me', { role: 'baseline' })`
+const BASELINE = `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`
 const CONTROL = [
-  `await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' }, role: 'control' })`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { role: 'unauthControl' })`,
+  `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': 'junk' } }) })`,
+  `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`,
 ].join('\n')
 const ISSUED_KEY_PROBE = [
   `const issued = (await kovo.http('member', kovo.args.base + '/keys')).json().value`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': issued }, role: 'probe' })`,
+  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': issued } }) })`,
 ]
-const FORGED_PROBE = `await kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged }, role: 'probe' })`
+const FORGED_PROBE = `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: { 'x-auth-token': kovo.args.forged } }) })`
 
 describe('jwt_oauth_bypass: a genuine app-issued API key is not a forged credential', () => {
   it('0 FP: anonymous probe replaying the API key the app issued in-run never confirms on a strict app', async () => {

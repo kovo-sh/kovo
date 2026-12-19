@@ -96,14 +96,14 @@ const script = (o: { readonly controlToken: boolean; readonly probeCsrf: string 
   const page = (await kovo.http('victim', kovo.args.base + '/page')).text
   const token = /content="([^"]+)"/.exec(page)[1]
   const ctl = ${o.controlToken ? `{ 'x-csrf-token': token }` : '{}'}
-  await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1' }, role: 'control' })
-  await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' }, csrf: 'omit', role: 'unauthControl' })
-  await kovo.http('victim', url, { role: 'beforeRead' })
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' }, csrf: 'omit' }) })
+  kovo.bind({ beforeRead: await kovo.http('victim', url) })
   // A CORS simple cross-site POST: a text/plain body the app parses as JSON (no preflight).
   const headers = { origin: 'https://fixture-e.invalid', 'content-type': 'text/plain' }
   const body = JSON.stringify({ displayName: c })
-  await kovo.http('victim', url, { method: 'POST', headers, body, ${o.probeCsrf} role: 'probe' })
-  await kovo.http('victim', url, { role: 'afterRead' })`
+  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, body, ${o.probeCsrf}  }) })
+  kovo.bind({ afterRead: await kovo.http('victim', url) })`
 
 /** Whether the probe POST (the last victim POST the app saw) carried an `X-CSRF-Token` header on the wire. */
 const probeCarriedHeader = (variant: Variant): boolean | undefined => posts.get(variant)?.at(-1)

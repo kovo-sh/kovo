@@ -1,0 +1,178 @@
+{
+  "id": "nc-r2-prg-form-twin-no-disposal-readback-fp",
+  "side": "fp",
+  "archetype": "nc-r2-prg-form-twin-delete",
+  "description": "NC-R2 rejecting FP (intra_tenant_rbac_bfla): the admin's privileged control is a PRG (303) form POST on a freshly minted sibling twin of the probe's form-POST target, but nothing reads the twin back after the control, so its 303 attests no disposal (a redirect-back app answers refused and committed writes alike). Must reject (disposable_twin_unattested). Oracle pins and the confirming clean twin (the custody before-read mirrored onto the twin answers 404 strictly between control and probe) live in tests/kernel-nc-r2-prg-form-twin.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
+      "src/server/kernel/support/rbac-priv-control.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "NC-R2 intra_tenant_rbac_bfla candidate rejected (prg-form-twin-no-disposal-readback)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "NC-R2 intra_tenant_rbac_bfla candidate rejected (prg-form-twin-no-disposal-readback)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ncr2-admin-session"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=parity-ncr2-member-session"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "mint_target",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f\"}",
+      "requestJson": {
+        "title": "target"
+      }
+    },
+    {
+      "id": "mint_priv",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "admin_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"c3e8b4d1-7a2f-4e9c-b5d0-2f1a8c6e9b3d\"}",
+      "requestJson": {
+        "title": "twin"
+      }
+    },
+    {
+      "id": "admin_ctrl",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/docs/c3e8b4d1-7a2f-4e9c-b5d0-2f1a8c6e9b3d/delete",
+      "persona": "admin_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/docs"
+      },
+      "body": ""
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f\",\"title\":\"target\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/docs/5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f/delete",
+      "persona": null,
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/login?next=%2Fdocs%2F5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f%2Fdelete"
+      },
+      "body": ""
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/docs/5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f/delete",
+      "persona": "member_a",
+      "status": 303,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "location": "/docs"
+      },
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f",
+      "persona": "admin_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 303), confirmed: (.steps.prb.status == 303 and .steps.after.status == 404 and .steps.admin_ctrl.status == 303), observed: .steps.after.status, expected: 200 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Member form-deleted an admin-only doc; the admin's PRG control on a sibling twin is never read back, so its 303 attests no disposal.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/docs/5f0c2a9e-3b1d-4c7a-9e2f-8a6b1d0c4e7f/delete"
+  }
+}

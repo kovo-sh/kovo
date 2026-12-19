@@ -137,11 +137,11 @@ describe('compute_expr template slots over the wire', () => {
         mode: 'stored',
         script: `
           const m = kovo.mint('mathChallenge', { template: 'calc({a} | times:{b})' })
-          await kovo.http('anonymous', '/${board}/render', { role: 'afterRead' })
+          kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
           await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.benign })
-          await kovo.http('anonymous', '/${board}/render', { role: 'afterRead' })
+          kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
           await kovo.http('anonymous', '/${board}/note', { method: 'POST', body: m.expr })
-          await kovo.http('anonymous', '/${board}/render', { role: 'afterRead' })
+          kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render') })
         `,
       })
     const ok = await run('eval')

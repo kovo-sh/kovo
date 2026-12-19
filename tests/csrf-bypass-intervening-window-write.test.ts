@@ -94,20 +94,20 @@ const script = (midWindow: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
   const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
-  await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' }, role: 'control' })
-  await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' }, role: 'unauthControl' })
-  await kovo.http('victim', url, { role: 'beforeRead' })
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
+  kovo.bind({ beforeRead: await kovo.http('victim', url) })
   // csrf:'omit': the broker binds no jar token, so the probe carries only what the script wrote (a CORS simple form POST).
   const headers = { origin: 'https://fixture-d.invalid' }
-  await kovo.http('victim', url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit', role: 'probe' })
+  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', headers, form: { displayName: c }, csrf: 'omit' }) })
   ${midWindow}
-  await kovo.http('victim', url, { role: 'afterRead' })`
+  kovo.bind({ afterRead: await kovo.http('victim', url) })`
 
-/** Same-origin valid-token write of the probe's canary (`extra` adds e.g. a role tag). */
-const tokenWrite = (extra: string): string =>
-  `await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: c }${extra} })`
-const UNTAGGED_TOKEN_WRITE = tokenWrite('')
-const SECOND_CONTROL_WRITE = tokenWrite(", role: 'control'")
+/** Same-origin valid-token write of the probe's canary. */
+const TOKEN_WRITE =
+  "await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: c } })"
+const UNTAGGED_TOKEN_WRITE = TOKEN_WRITE
+const SECOND_CONTROL_WRITE = `kovo.bind({ control: ${TOKEN_WRITE} })`
 
 describe('csrf_bypass vetoes an uncited mutation inside the readback window', () => {
   it('clean-twin positive: the probe-only round confirms on the vulnerable twin, not on the clean twin', async t => {

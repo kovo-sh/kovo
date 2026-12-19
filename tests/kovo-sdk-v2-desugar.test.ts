@@ -87,7 +87,7 @@ describe('kovo-run --prove type_error (SDK v2 hop 1c)', () => {
 
   it('an unknown realm global carets the whole identifier; tab indentation stays aligned', async () => {
     const script =
-      "const r = await kovo.http('bob', '/x', { role: 'probe' })\n\tawait setTimeout(1)"
+      "const r = (await kovo.diff({ probe: () => kovo.http('bob', '/x') })).probe\n\tawait setTimeout(1)"
     const { out, doc } = await typeErrorDoc(script)
     assert.equal(doc['reasonCode'], 'preflight_undefined_global')
     assert.equal(out.typeError?.at, 'script:2:8')

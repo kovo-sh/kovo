@@ -33,8 +33,8 @@ import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-d
 const SCRIPT = (path: string) => `
   const live = kovo.mint('oobCanary')
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
-  await kovo.http('alice', { method: 'POST', url: '${path}', json: { url: inert }, role: 'control' })
-  await kovo.http('alice', { method: 'POST', url: '${path}', json: { url: live }, role: 'probe' })
+  kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '${path}', json: { url: inert } }) })
+  await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '${path}', json: { url: live } }) })
 `
 /** TEST-NET-1 origin: a non-loopback target origin the loopback send routes to the local fixture. */
 const REMOTE_HOST = '192.0.2.10'

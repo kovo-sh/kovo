@@ -72,17 +72,17 @@ function notesApp(renders: string[]): Handler {
 
 const queryScript = (board: string, idOf: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  await kovo.http('anonymous', '/${board}/render?signature=0', { role: 'afterRead' })
+  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=0') })
   const c = await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: m.benign } })
-  await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'c')}, { role: 'afterRead' })
+  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'c')}) })
   const r = await kovo.http('anonymous', '/${board}/notes', { method: 'POST', json: { body: m.expr } })
-  await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'r')}, { role: 'afterRead' })
+  kovo.bind({ afterRead: await kovo.http('anonymous', '/${board}/render?signature=' + ${idOf.replace('R', 'r')}) })
 `
 const prgScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
   const idOf = res => new URL(res.location, kovo.origin).pathname.split('/').filter(Boolean)[2]
-  const view = res => kovo.http('org_a', '/${board}/notes/' + idOf(res) + '/render', { role: 'afterRead' })
-  await kovo.http('org_a', '/${board}/notes/0/render', { role: 'afterRead' })
+  const view = res => kovo.http('org_a', '/${board}/notes/' + idOf(res) + '/render').then(x => (kovo.bind({ afterRead: x }), x))
+  kovo.bind({ afterRead: await kovo.http('org_a', '/${board}/notes/0/render') })
   await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.benign } }))
   await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.expr } }))
 `
@@ -153,9 +153,10 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
       mode: 'read',
       script: `
         const c = kovo.mint('victimCanary')
-        const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: c }, role: 'victimSetup' })
+        const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: c } })
+        kovo.bind({ victimSetup: r })
         const id = String(r.location).split('/').pop()
-        await kovo.http('org_b', '/items/' + id, { role: 'probe' })
+        await kovo.diff({ probe: () => kovo.http('org_b', '/items/' + id) })
       `,
     })
     const text = JSON.stringify(out)

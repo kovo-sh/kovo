@@ -33,8 +33,8 @@ const WHOLE_BYTES = 4 * 1024
 
 /** The script reports what its response view says about the cut through a follow-up hop the target observes. */
 const SCRIPT = `
-const r = await kovo.http('alice', '/report', { role: 'probe' })
-await kovo.http('alice', r.bodyTruncated ? '/signal/cut' : '/signal/whole', { role: 'benignControl' })
+const r = (await kovo.diff({ probe: () => kovo.http('alice', '/report') })).probe
+kovo.bind({ benignControl: await kovo.http('alice', r.bodyTruncated ? '/signal/cut' : '/signal/whole') })
 `
 
 async function reportTarget(t: test.TestContext, size: number) {

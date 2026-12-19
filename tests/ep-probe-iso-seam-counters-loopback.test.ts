@@ -92,11 +92,11 @@ const EXPLORE = `
 const PROOF = `
   const canary = kovo.mint('victimCanary');
   const created = await kovo.http('owner', {
-    method: 'POST', url: '/items', json: { name: canary }, role: 'victimSetup',
-  });
+    method: 'POST', url: '/items', json: { name: canary },
+  }); kovo.bind({ victimSetup: created });
   const url = '/items/' + created.json().id;
-  await kovo.http('owner', { method: 'GET', url, role: 'beforeRead' });
-  await kovo.http('other', { method: 'GET', url, role: 'probe' });
+  kovo.bind({ beforeRead: await kovo.http('owner', { method: 'GET', url }) });
+  await kovo.diff({ probe: () => kovo.http('other', { method: 'GET', url }) });
 `
 
 async function proveOverLoopback(t: TestContext, twin: Twin) {

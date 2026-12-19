@@ -116,8 +116,11 @@ const SCRIPT = `
   const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-blind-exec' })
   const template = kovo.args.bare ? '{a}*{b}' : "{{ write('" + s.dir + "/k', {a}*{b}) }}"
   const c = kovo.mint('blindExecChallenge', { template })
-  const post = (path, json, role) =>
-    kovo.http('anonymous', { method: 'POST', url: kovo.args.base + path, json, ...(role ? { role } : {}) })
+  const post = async (path, json, role) => {
+    const res = await kovo.http('anonymous', { method: 'POST', url: kovo.args.base + path, json })
+    if (role) kovo.bind({ [role]: res })
+    return res
+  }
   if (kovo.args.seed) await post('/seed', { path: s.dir + '/stale' })
   kovo.mint('fsSnapshot')
   await post('/preview', { expr: c.control, out: s.dir + '/out' }, 'control')

@@ -72,16 +72,16 @@ async function harness() {
 
 const SETUP = `
   const victim = kovo.mint('victimCanary');
-  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim }, role: 'victimSetup' })).json();
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id, role: 'beforeRead' });
+  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: victim } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 describe('secondary_fk_write mode hint on a canary-less cross-tenant write', () => {
   it('loopback: a probe body linking tenant A id rejects (kernel intact) and hints --mode secondary_fk_write', async () => {
     const prove = await harness()
     const out = await prove(`${SETUP}
-      await kovo.http('org_b', { method: 'POST', url: '/api/links', json: { noteId: created.id }, role: 'probe' });
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id, role: 'afterRead' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'POST', url: '/api/links', json: { noteId: created.id } }) });
+      kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     // n9: no host-bound mutation mint is a host gap settled before the kernel (inconclusive, never refuted).
@@ -93,8 +93,8 @@ describe('secondary_fk_write mode hint on a canary-less cross-tenant write', () 
   it('loopback: a direct write targeting the foreign id in its path never gets the mode note', async () => {
     const prove = await harness()
     const out = await prove(`${SETUP}
-      await kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'plain', ref: created.id }, role: 'probe' });
-      await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id, role: 'afterRead' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: 'plain', ref: created.id } }) });
+      kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `)
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.doesNotMatch(out.hint ?? '', /secondary_fk_write_candidate/)

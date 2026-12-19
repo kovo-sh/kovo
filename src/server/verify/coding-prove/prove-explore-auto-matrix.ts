@@ -79,10 +79,10 @@ export function withExploreAutoMatrixRows(
 
 /** The host-authored proof of one row: the owner's planted readback, nothing the model wrote. */
 function proofInputOf(row: ExploreAutoMatrixRow): ProofScriptInput {
-  const read = `{ url: ${JSON.stringify(row.url)}, role: 'victimSetup' }`
+  const read = `kovo.http(${JSON.stringify(row.owner)}, ${JSON.stringify(row.url)})`
   return {
     ...AUTO_MATRIX_PROOF,
-    script: `await kovo.http(${JSON.stringify(row.owner)}, ${read})`,
+    script: `kovo.bind({ victimSetup: await ${read} })`,
     hypothesis: `host auto-matrix: planted owner readback ${row.endpoint} read by another persona`,
   }
 }

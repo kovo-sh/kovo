@@ -147,6 +147,65 @@ export function decodeHtmlWireCharRefs(raw: string): string {
   })
 }
 
+/**
+ * The text of the one element whose decoded `id` is `id` (`getElementById`), read only on explicit opt-in: `absent` (no
+ * such live element), `ambiguous` (two or more, a self-closing, raw-text or non-leaf element, an unterminated one, a
+ * truncated document, or a character reference the decoder cannot read exactly), else its decoded text, ASCII
+ * whitespace trimmed at both ends. Inert `<template>` content never answers. Page text elsewhere has no position.
+ */
+export type HtmlDomTextReading =
+  | { readonly kind: 'text'; readonly value: string }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ambiguous' }
+
+const AMBIGUOUS_TEXT: HtmlDomTextReading = Object.freeze({ kind: 'ambiguous' })
+// @syntactic-regex: whatwg — void elements (HTML Standard 13.1.2): no content, so never a text leaf.
+const VOID_ELEMENTS: ReadonlySet<string> = new Set([
+  ...['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source'],
+  ...['track', 'wbr'],
+])
+
+export function htmlDomTextById(html: string, id: string): HtmlDomTextReading {
+  const { tokens, truncated } = htmlDomTokens(html)
+  if (truncated || id.length === 0) return AMBIGUOUS_TEXT
+  const live = tokens.filter(t => !t.inTemplate)
+  const named = live.flatMap((t, i) =>
+    (t.kind === 'startTag' || t.kind === 'rawText') &&
+    t.attributes.some(a => a.name === 'id' && decodeHtmlWireCharRefs(a.value) === id)
+      ? [i]
+      : [],
+  )
+  const [at] = named
+  if (at === undefined) return Object.freeze({ kind: 'absent' })
+  const open = live[at]
+  if (
+    named.length > 1 ||
+    open?.kind !== 'startTag' ||
+    open.selfClosing ||
+    VOID_ELEMENTS.has(open.name)
+  )
+    return AMBIGUOUS_TEXT
+  let raw = ''
+  for (const token of live.slice(at + 1)) {
+    if (token.kind === 'text') raw += token.raw
+    else if (token.kind !== 'endTag' || token.name !== open.name) return AMBIGUOUS_TEXT
+    // @syntactic-regex: whatwg-char-ref — an `&` the decoder cannot read exactly stays undecidable.
+    else if (raw.replace(HTML_CHAR_REF_RE, '').includes('&')) return AMBIGUOUS_TEXT
+    else return Object.freeze({ kind: 'text', value: trimAsciiSpace(decodeHtmlWireCharRefs(raw)) })
+  }
+  return AMBIGUOUS_TEXT
+}
+
+const isAsciiSpace = (c: string | undefined): boolean =>
+  c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
+
+function trimAsciiSpace(s: string): string {
+  let [start, end] = [0, s.length]
+  while (start < end && isAsciiSpace(s[start])) start++
+  while (end > start && isAsciiSpace(s[end - 1])) end--
+  return s.slice(start, end)
+}
+
 const isFoldSpace = (c: string | undefined): boolean => c === ' ' || c === '\t'
 
 /** RFC 2616 §2.2 `token` (the RFC 6265 §4.1.1 `cookie-name`): a visible US-ASCII char outside the separators. */

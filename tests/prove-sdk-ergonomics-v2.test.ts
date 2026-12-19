@@ -79,15 +79,29 @@ const misuse =
 describe('uniform HTTP verb call forms', () => {
   test('kovo.http(persona, url, opts) / (persona, { url, ... }) / ({ persona, url, ... }) normalize identically', () => {
     const calls: unknown[][] = [
-      ['alice', '/api/x', { method: 'POST', json: { a: 1 }, role: 'probe' }],
-      ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, role: 'probe' }],
-      [{ method: 'POST', persona: 'alice', url: '/api/x', json: { a: 1 }, role: 'probe' }],
+      ['alice', '/api/x', { method: 'POST', json: { a: 1 }, csrf: 'omit' }],
+      ['alice', { method: 'POST', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
+      [{ method: 'POST', persona: 'alice', url: '/api/x', json: { a: 1 }, csrf: 'omit' }],
     ]
     const normalized = calls.map(a => normalizeProveHttpCall(...a))
     assert.equal(normalized.length, 3)
     for (const n of normalized) assert.deepEqual(n, normalized[0])
     assert.equal(normalized[0]!.req.method, 'POST')
-    assert.equal(normalized[0]!.req.role, 'probe')
+    assert.equal(normalized[0]!.req.csrf, 'omit')
+  })
+
+  test('a script role option fails closed and names the slot primitives (no silent tag)', () => {
+    for (const call of [
+      ['alice', '/api/x', { role: 'probe' }],
+      ['alice', { url: '/api/x', role: 'control' }],
+      [{ persona: 'alice', url: '/api/x', role: 'afterRead' }],
+    ] as unknown[][])
+      assert.throws(
+        () => normalizeProveHttpCall(...call),
+        (err: unknown) =>
+          err instanceof ProveSandboxApiMisuseError &&
+          /no role option: slots are kovo\.diff arms or kovo\.bind/.test(err.message),
+      )
   })
 
   test('all three forms put the same request on the wire through a real round', async () => {
@@ -134,7 +148,7 @@ describe('res.text (property) vs res.json() (method)', () => {
 
 describe('kovo.ws call forms', () => {
   test('(persona, url, opts) normalizes like (persona, { url, ...opts }) and ({ persona, url, ...opts })', () => {
-    const opts = { protocol: 'graphql-transport-ws', role: 'probe', timeoutMs: 500 }
+    const opts = { protocol: 'graphql-transport-ws', timeoutMs: 500 }
     const a = normalizeProveWsCall('alice', '/ws', opts)
     assert.deepEqual(a, normalizeProveWsCall('alice', { url: '/ws', ...opts }))
     assert.deepEqual(a, normalizeProveWsCall({ persona: 'alice', url: '/ws', ...opts }))

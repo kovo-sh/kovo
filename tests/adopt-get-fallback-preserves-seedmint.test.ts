@@ -61,12 +61,12 @@ async function startHtmlNotesApp(t: Pick<TestContext, 'after'>, twin: 'vulnerabl
  */
 const PRG_HTML_ADOPT = `
   const v = kovo.mint('victimCanary');
-  const created = await kovo.http('org_a', { method: 'POST', url: '/notes', json: { body: v }, role: 'victimSetup' });
+  const created = await kovo.http('org_a', { method: 'POST', url: '/notes', json: { body: v } }); kovo.bind({ victimSetup: created });
   const path = created.headers['location'];
   await kovo.http('org_a', { method: 'GET', url: path });
-  const page = await kovo.http('org_a', { method: 'GET', url: path, role: 'victimSetup' });
+  const page = await kovo.http('org_a', { method: 'GET', url: path }); kovo.bind({ victimSetup: page });
   const id = new DOMParser().parseFromString(page.text, 'text/html').querySelector('[data-id]').getAttribute('data-id');
-  await kovo.http('org_b', { method: 'GET', url: '/notes/' + id, role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/notes/' + id }) });
 `
 
 async function proveOn(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {

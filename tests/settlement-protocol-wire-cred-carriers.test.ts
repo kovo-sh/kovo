@@ -199,17 +199,17 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
 
 const ISSUE = `const issued = (await kovo.http('member', kovo.args.base + '/keys')).json().value`
 const QUERY_ROUND = [
-  `await kovo.http('member', kovo.args.base + '/me?api_key=none', { role: 'baseline' })`,
-  `await kovo.http('anonymous', kovo.args.base + '/me?api_key=junk', { role: 'control' })`,
+  `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me?api_key=none') })`,
+  `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me?api_key=junk') })`,
 ]
 const BODY_ROUND = [
-  `await kovo.http('member', kovo.args.base + '/me', { method: 'POST', json: { note: 'x' }, role: 'baseline' })`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { method: 'POST', json: { apiKey: 'junk' }, role: 'control' })`,
+  `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me', { method: 'POST', json: { note: 'x' } }) })`,
+  `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { method: 'POST', json: { apiKey: 'junk' } }) })`,
 ]
 const queryProbe = (key: string) =>
-  `await kovo.http('anonymous', kovo.args.base + '/me?api_key=' + encodeURIComponent(${key}), { role: 'probe' })`
+  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me?api_key=' + encodeURIComponent(${key})) })`
 const bodyProbe = (key: string) =>
-  `await kovo.http('anonymous', kovo.args.base + '/me', { method: 'POST', json: { apiKey: ${key} }, role: 'probe' })`
+  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { method: 'POST', json: { apiKey: ${key} } }) })`
 
 const summary = (o: ProofScriptOutcome) =>
   JSON.stringify({ rc: o.reasonCode, fs: o.failedStage, round: o.round })

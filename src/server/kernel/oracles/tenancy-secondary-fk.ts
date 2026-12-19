@@ -17,11 +17,9 @@ import {
 } from '../fact-graph/predicates.ts'
 import { hasAmbiguousQuerySyntax, wireJsonHasCaseCollision } from '../support/capability-lattice.ts'
 import { foldTranscriptEntryOutcome } from '../support/typed-outcome.ts'
-import { objectScopeAdmits, type ObjectTouch } from '../support/object-address.ts'
 import { binaryExportCarries } from '../support/response-leaves.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { brokerCutMarked } from '../fact-graph/oracle-fact-adapter.ts'
-import { walkJsonLeaves } from '../wire-leaves.ts'
 import { evaluateObligationTree, need, quiet, type ObligationResult } from '../primitives/index.ts'
 import type {
   TenancyCanaryEvidence,
@@ -39,7 +37,6 @@ import {
   sameConcreteTarget,
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
-import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { buildOracleFactGraph, isEffectiveGrant, isShareOrGrantFact } from './tenancy-visibility.ts'
 import {
   canonicalBodyText,
@@ -87,12 +84,18 @@ import {
   isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
 } from '../support/value-provenance.ts'
+import {
+  namesTenantValue,
+  stripErrorSubtrees,
+  touchRefutesTargetCredit,
+  valueMatchesId,
+} from '../support/tenancy-response-leaf-primitives.ts'
 
 /** C69-W1-K1-FLOORS-AND-VSI: the entity-id floors live in the k2 leaf; re-exported for zero caller churn. */
 export { hasPeriodicBody, isHighEntropyTenancyCanary, isValidBaselineObjectId }
+/** OB-W2A prep3: the pure response-leaf primitives live in the k2 leaf; re-exported for zero caller churn. */
+export { stripErrorSubtrees, touchRefutesTargetCredit }
 
-type Rec = Record<string, unknown>
-const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
 /**
  * C60: `ex` as the pre-seal oracle fact adapter projects it (the cited fact when given), sealed alone. Bodies are read
  * only through that view, never from raw custody fields (`null` = the seal refused it: unobservable).
@@ -138,31 +141,6 @@ export interface CanonicalReadChecks {
   }) => boolean
 }
 
-const isErrorKey = (k: string): boolean => k === 'errors' || k === 'error'
-const OWN = { enumerable: true, writable: true, configurable: true } as const
-/**
- * Data view of a response with every `error` / `errors` subtree removed at any depth. Exact and total (iterative, linear,
- * shared / cyclic nodes memoized): error subtrees never earn positive data credit, and no data ever drops out of a veto view
- * (an `undefined` / truncated view would fail one of those two callers open).
- */
-export function stripErrorSubtrees(node: unknown): unknown {
-  const memo = new Map<object, Rec>(),
-    work: [Rec, Rec][] = []
-  const copy = (v: unknown): unknown => {
-    if (!v || typeof v !== 'object') return v
-    let out = memo.get(v)
-    if (!out) (memo.set(v, (out = (Array.isArray(v) ? [] : {}) as Rec)), work.push([v as Rec, out]))
-    return out
-  }
-  const root = copy(node)
-  for (let w = work.pop(); w; w = work.pop()) {
-    const arr = Array.isArray(w[0])
-    // Define, never assign: an own `__proto__` key stays an own data key (assignment re-parents the copy, hiding it).
-    for (const [k, v] of Object.entries(w[0]))
-      if (arr || !isErrorKey(k)) Object.defineProperty(w[1], k, { ...OWN, value: copy(v) })
-  }
-  return root
-}
 /**
  * C60: does `ex`'s response carry `canary`? Its pre-parsed JSON record, else the sealed raw response text: `unobserved`
  * when the view cannot show the whole body (a cut or length-mismatched envelope, an unsealed exchange).
@@ -373,14 +351,6 @@ export function creditsBetweenSeq(
   const p = seqWindowPlacement(cand, start, end)
   return p === 'inside' || (p === 'unplaced' && !sequenced(cand))
 }
-function valueMatchesId(node: unknown, id: string, d = 0): boolean {
-  if (d > 6) return false
-  if (isSc(node)) return String(node) === id || boundedContains(String(node), id)
-  if (!node || typeof node !== 'object') return false
-  return (Array.isArray(node) ? node : Object.values(node as Rec)).some(x =>
-    valueMatchesId(x, id, d + 1),
-  )
-}
 export function targetsExactObject(
   ex: TenancyCanaryExchange,
   id: string,
@@ -403,19 +373,6 @@ export function targetsExactObject(
   if (b && (valueMatchesId(b.text || null, id, 1) || valueMatchesId(b.json ?? null, id, 1)))
     return true
   return fact !== undefined && valueMatchesId(fact.args, id)
-}
-/**
- * C84-W2 (M4): the k2 refutation of an object-target credit. The request's sealed address surface proves it never carries
- * `id` in any decoded plane (`!objectScopeAdmits(touch, 'veto')` = `does_not_address`), or a plane repeats a name
- * (`duplicate_key`: a first-wins and a last-wins reader address different objects). Two slots carrying the same id
- * (`value_collision`, `/orgs/2/groups/2`) refute nothing here: the callers' positional bindings already decide which slot is
- * the target, and both slots name the same value.
- */
-export function touchRefutesTargetCredit(touch: ObjectTouch): boolean {
-  return (
-    !objectScopeAdmits(touch, 'veto') ||
-    (touch.kind === 'undecidable' && touch.gap === 'duplicate_key')
-  )
 }
 /**
  * Credit polarity only: {@link targetsExactObject} (`strict`) conjoined with {@link touchRefutesTargetCredit} over `fact`'s
@@ -476,14 +433,6 @@ export function hasPublicVeto(
  * (`extractServerMintedLocationId`: never reflected by the probe request, first appearance in the transcript). It only
  * stands in for a substantive probe body as the commit signal; the afterRead must still bind the attach.
  */
-/**
- * Veto walk, fail-closed: the victim anchor's data view names the attacker's host-attested tenant as one exact scalar
- * leaf (any key: the value, never a tenant-marker key name, attributes the record), or overflows the walk bounds.
- */
-function namesTenantValue(node: unknown, tenant: string): boolean {
-  const w = walkJsonLeaves(node, { onOverflow: 'fail' })
-  return !w.ok || w.leaves.some(l => normStr(l.value) === tenant)
-}
 const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
   isHttp2xx(f.status) && // with exchangeNamesCreatedLocation: exactly `201`
   (f.responseJson === undefined || f.responseJson === null) &&

@@ -541,10 +541,10 @@ describe('coding swarm seam bridge: kernel port', () => {
     // Every advertised tenancy oracle name persists its 2-round confirmation once, under the canonical route.
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup' });
+      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
       const rec = created.json();
-      await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
-      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
+      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
     for (const oracle of ['cross_tenant_read', 'tenancy_canary']) {
       const before = h.sunk.length
@@ -569,7 +569,7 @@ describe('coding swarm seam bridge: kernel port', () => {
         oracle: 'cross_tenant_read',
         mode: 'read',
         targetPath: '/api/records/101',
-        script: `await kovo.http('victim', { method: 'GET', url: '/api/records/101', role: 'control' });`,
+        script: `kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/101' }) });`,
       })
     }
     assert.equal(bridge.snapshot().counters['kernel.prove_calls'], 2)
@@ -586,7 +586,7 @@ describe('coding swarm seam bridge: kernel port', () => {
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/api/records/101',
-      script: `await kovo.http('victim', { method: 'GET', url: '/api/records/101', role: 'control' });`,
+      script: `kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/101' }) });`,
     })
     const proveHops = h.sent.slice(1) as (EngineHttpRequest & { followRedirects?: boolean })[]
     assert.ok(proveHops.length > 0, JSON.stringify(out))
@@ -604,7 +604,7 @@ describe('coding swarm seam bridge: kernel port', () => {
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/api/records/101',
-      script: `await kovo.http('mallory', { method: 'GET', url: '/api/records/101', role: 'probe' });`,
+      script: `await kovo.diff({ probe: () => kovo.http('mallory', { method: 'GET', url: '/api/records/101' }) });`,
     })
     assert.equal(out.confirmed, false)
     assert.equal(h.sent.length, 0, 'an invented persona is never sent uncredentialed')
@@ -616,10 +616,10 @@ describe('coding swarm seam bridge: kernel port', () => {
     const bridge = buildCodingSwarmRuntimeFromSeam(h.seam, { id: 'run-1' })
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup' });
+      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
       const rec = created.json();
-      await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
-      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
+      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
     const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
     const ok = await bridge.runtime.kernel.runProofScript(input)
@@ -1063,11 +1063,11 @@ function custodyHarness(runId: string, echo = false, opts: CustodyHarnessOptions
 const CALC_SCRIPT = `
   const m = kovo.mint('mathChallenge');
   await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.benign) });
-  await kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr), role: 'probe' });
+  await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/calc?v=' + encodeURIComponent(m.expr) }) });
 `
 const ROWS_SCRIPT = `
   const bp = kovo.mint('booleanPair', { baseValue: '1', style: 'numeric' });
-  await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base), role: 'baseline' });
+  kovo.bind({ baseline: await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.base) }) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.trueArm) });
   await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(bp.falseArm) });
 `
@@ -1185,11 +1185,11 @@ const RBAC_PRINCIPALS = [
 const RBAC_SCRIPT = `
   const url = '${PROJECT}/settings';
   afterEach(async () => { await kovo.http('ownerA', { method: 'PATCH', url, json: { visibility: 'private' } }); });
-  await kovo.http('ownerA', { method: 'PATCH', url, json: { visibility: 'private' }, role: 'privilegedControl' });
-  await kovo.http('ownerA', { method: 'GET', url, role: 'beforeRead' });
+  kovo.bind({ privilegedControl: await kovo.http('ownerA', { method: 'PATCH', url, json: { visibility: 'private' } }) });
+  kovo.bind({ beforeRead: await kovo.http('ownerA', { method: 'GET', url }) });
   const mc = kovo.mint('mutationCanary');
-  await kovo.http('memberA', { method: 'PATCH', url, json: { visibility: mc }, role: 'probe' });
-  await kovo.http('ownerA', { method: 'GET', url, role: 'afterRead' });
+  await kovo.diff({ probe: () => kovo.http('memberA', { method: 'PATCH', url, json: { visibility: mc } }) });
+  kovo.bind({ afterRead: await kovo.http('ownerA', { method: 'GET', url }) });
 `
 
 describe('coding swarm seam bridge: live role-denial premises', () => {
@@ -1397,7 +1397,7 @@ describe('coding swarm seam bridge: kovo.ws, explore rounds and the exact-value 
       oracle: 'cross_tenant_read',
       mode: 'read',
       targetPath: '/start',
-      script: `await kovo.http('victim', 'GET /start', { followRedirects: true, role: 'control' })`,
+      script: `kovo.bind({ control: await kovo.http('victim', 'GET /start', { followRedirects: true }) })`,
     })
     assert.equal(proof.confirmed, false)
     assert.equal(proof.reasonCode, 'sandbox_api_misuse')
@@ -1595,10 +1595,10 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
   it('taps coverage on the FINAL settled proof-script verdict: a FindingSink rejection never counts confirmed', async () => {
     const script = `
       const canary = kovo.mint('victimCanary');
-      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary }, role: 'victimSetup' });
+      const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
       const rec = created.json();
-      await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id, role: 'control' });
-      await kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id, role: 'probe' });
+      kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
+      await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
     const input = { oracle: 'tenancy_canary', mode: 'read', targetPath: '/api/records/101', script }
     const unbound = harness({ transport: recordStoreTransport(), bindSink: false })

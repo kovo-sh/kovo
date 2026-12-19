@@ -540,7 +540,9 @@ describe('settlement + --dry-run reject unknown revocation kinds fail closed', (
     'anonControl',
     'postRevokeReplay',
   ]
-  const body = roles.map(r => `await kovo.http(a.id, '/fixture-a/x', { role: '${r}' })`).join('\n')
+  const body = roles
+    .map(r => `kovo.bind({ ${r}: await kovo.http(a.id, '/fixture-a/x') })`)
+    .join('\n')
 
   it('--dry-run: an unknown literal or --args kind is a contract gap; known kinds stay ready', () => {
     const literal = dryRun(`kovo.bind({ params: { revocationKind: 'role_downgrade' } })\n${body}`)

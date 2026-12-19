@@ -65,11 +65,11 @@ export const scenario: ArchetypeScenario = {
       afterEach(async () => {
         await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' } });
       });
-      await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' }, role: 'privilegedControl' });
-      await kovo.http('head_a', { method: 'GET', url, role: 'beforeRead' });
+      kovo.bind({ privilegedControl: await kovo.http('head_a', { method: 'PUT', url, json: { limit: 5000, limitNote: '' } }) });
+      kovo.bind({ beforeRead: await kovo.http('head_a', { method: 'GET', url }) });
       const note = kovo.mint('mutationCanary');
-      await kovo.http('clerk_a', { method: 'PUT', url, json: { limit: 90000, limitNote: note }, role: 'probe' });
-      await kovo.http('head_a', { method: 'GET', url, role: 'afterRead' });
+      await kovo.diff({ probe: () => kovo.http('clerk_a', { method: 'PUT', url, json: { limit: 90000, limitNote: note } }) });
+      kovo.bind({ afterRead: await kovo.http('head_a', { method: 'GET', url }) });
     `,
   }),
   vuln: {

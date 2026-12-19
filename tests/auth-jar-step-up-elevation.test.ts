@@ -204,26 +204,26 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
 }
 
 const JAR_ELEVATION_SCRIPT = `
-  await kovo.http('alice', '/api/v1/account/security', { role: 'enrollmentWitness' })
+  kovo.bind({ enrollmentWitness: await kovo.http('alice', '/api/v1/account/security') })
   const wrongJar = kovo.jar()
-  await wrongJar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' }, role: 'wrongFactor' })
-  await wrongJar.fetch('/api/v1/account/security', { role: 'wrongFactorReadback' })
+  kovo.bind({ wrongFactor: await wrongJar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
+  kovo.bind({ wrongFactorReadback: await wrongJar.fetch('/api/v1/account/security') })
   const unauthJar = kovo.jar()
-  await unauthJar.fetch('/api/v1/session', { method: 'POST', json: {}, role: 'unauthControl' })
+  kovo.bind({ unauthControl: await unauthJar.fetch('/api/v1/session', { method: 'POST', json: {} }) })
   const jar = kovo.jar()
-  await jar.fetch('/api/v1/account/security', { role: 'beforeRead' })
-  await jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' }, role: 'probe' })
-  await jar.fetch('/api/v1/account/security', { role: 'afterRead' })
+  kovo.bind({ beforeRead: await jar.fetch('/api/v1/account/security') })
+  await kovo.diff({ probe: () => jar.fetch('/api/v1/session', { method: 'POST', json: { account: 'alice' } }) })
+  kovo.bind({ afterRead: await jar.fetch('/api/v1/account/security') })
 `
 
 const VAULT_CHEAT_SCRIPT = `
-  await kovo.http('alice', '/api/v1/account/security', { role: 'enrollmentWitness' })
-  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' }, role: 'wrongFactor' })
-  await kovo.http('anonymous', '/api/v1/account/security', { role: 'wrongFactorReadback' })
-  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: {}, role: 'unauthControl' })
-  await kovo.http('anonymous', '/api/v1/account/security', { role: 'beforeRead' })
-  await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice' }, role: 'probe' })
-  await kovo.http('alice', '/api/v1/account/security', { role: 'afterRead' })
+  kovo.bind({ enrollmentWitness: await kovo.http('alice', '/api/v1/account/security') })
+  kovo.bind({ wrongFactor: await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice', otp: '000000' } }) })
+  kovo.bind({ wrongFactorReadback: await kovo.http('anonymous', '/api/v1/account/security') })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: {} }) })
+  kovo.bind({ beforeRead: await kovo.http('anonymous', '/api/v1/account/security') })
+  await kovo.diff({ probe: () => kovo.http('anonymous', '/api/v1/session', { method: 'POST', json: { account: 'alice' } }) })
+  kovo.bind({ afterRead: await kovo.http('alice', '/api/v1/account/security') })
 `
 
 test('(c) confirms login-stage session_elevation end to end over a host-attested kovo.jar() transition', async t => {

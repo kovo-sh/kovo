@@ -83,15 +83,15 @@ after(async () => {
 // The tampered JWS is a quoted literal in a non-credential-named variable; both token headers are set by a bracket
 // assignment (an object-literal `'x-auth-token': ...` pair would itself be redacted into a syntax error -> inconclusive).
 const SCRIPT = [
-  `await kovo.http('member', kovo.args.base + '/me', { role: 'baseline' })`,
+  `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me') })`,
   `const controlHeaders = {};`,
   `controlHeaders['x-auth-token'] = 'junk';`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { headers: controlHeaders, role: 'control' })`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { role: 'unauthControl' })`,
+  `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me', { headers: controlHeaders }) })`,
+  `kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/me') })`,
   `const forgedJws = '${FORGED_JWS}';`,
   `const probeHeaders = {};`,
   `probeHeaders['x-auth-token'] = forgedJws;`,
-  `await kovo.http('anonymous', kovo.args.base + '/me', { headers: probeHeaders, role: 'probe' })`,
+  `await kovo.diff({ probe: () => kovo.http('anonymous', kovo.args.base + '/me', { headers: probeHeaders }) })`,
 ].join('\n')
 
 const proofInput = (variant: 'vuln' | 'clean') => ({

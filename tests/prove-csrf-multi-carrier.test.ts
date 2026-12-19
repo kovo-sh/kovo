@@ -162,13 +162,13 @@ const script = (probeFields: string): string => `
     return { csrftoken: value('csrftoken'), nonce: value('nonce') }
   }
   const ctl = await fields()
-  await kovo.http('victim', url, { method: 'POST', form: { ...ctl, bio: 'ctl-bio-1' }, role: 'control' })
-  await kovo.http('anonymous', url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit', role: 'unauthControl' })
-  await kovo.http('victim', url, { role: 'beforeRead' })
+  kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', form: { ...ctl, bio: 'ctl-bio-1' } }) })
+  kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { bio: 'anon-bio-1' }, csrf: 'omit' }) })
+  kovo.bind({ beforeRead: await kovo.http('victim', url) })
   const fresh = await fields()
   const headers = { origin: 'https://fixture-m.invalid' }
-  await kovo.http('victim', url, { method: 'POST', form: { ...(${probeFields}), bio: c }, headers, csrf: 'omit', role: 'probe' })
-  await kovo.http('victim', url, { role: 'afterRead' })`
+  await kovo.diff({ probe: () => kovo.http('victim', url, { method: 'POST', form: { ...(${probeFields}), bio: c }, headers, csrf: 'omit' }) })
+  kovo.bind({ afterRead: await kovo.http('victim', url) })`
 
 describe('csrf_bypass over a multi-carrier form through the prove host', () => {
   it('a probe that drops the token field but sends a valid fresh nonce never confirms (0 FP)', async t => {

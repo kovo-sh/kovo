@@ -341,11 +341,13 @@ describe('PGT-D clean twins: every one rejects (0 FP)', () => {
       after: null,
       afterOver: res(403, { error: 'forbidden' }),
     })
-    assert.equal(rejectedWhy(r), 'effect_no_delta')
+    // CC-R3: the REST custody bar no longer owes a JSON delta here; the value layer refuses the 403 as no absence.
+    assert.equal(rejectedWhy(r), 'after_not_absent')
   })
-  // R3-05 review: the custody bar binds the owner reads to the probe's own REST resource (the TYPED_ROUND delta leaf).
-  // Without it a served write to ANY other object (the actor's own item, a settings route) claimed the victim entity's
-  // organic flip, since both controls replay the probe's own request and deny it there.
+  // R3-05 review: the custody bar binds the owner reads to the probe's own REST resource (CC-R3: `restObjectUnbound`,
+  // the delta's resource-key binding lifted off its JSON state). Without it a served write to ANY other object (the
+  // actor's own item, a settings route) claimed the victim entity's organic flip, since both controls replay the
+  // probe's own request and deny it there.
   test("the probe writes the actor's own object while the victim field flips organically", () => {
     const r = transition({
       ...ARCHIVE,
@@ -356,7 +358,7 @@ describe('PGT-D clean twins: every one rejects (0 FP)', () => {
         served: { status: 200, body: { id: 'mine-7', archived: true } },
       },
     })
-    assert.equal(rejectedWhy(r), 'effect_no_delta')
+    assert.equal(rejectedWhy(r), 'readback_unbound')
   })
   test('the probe writes an unrelated route while the victim field flips organically', () => {
     const r = transition({
@@ -368,18 +370,19 @@ describe('PGT-D clean twins: every one rejects (0 FP)', () => {
         served: { status: 200, body: { archived: true } },
       },
     })
-    assert.equal(rejectedWhy(r), 'effect_no_delta')
+    assert.equal(rejectedWhy(r), 'readback_unbound')
   })
-  // Fail closed (recall gap): a bodyless probe records no request plane, so the own-target delta never binds it.
-  test('a bodyless archive POST or DELETE has no own-target delta binding', () => {
+  // CC-R3 (Item 8): the REST bar binds the probe's own resource key without a JSON state. A bodyless archive POST
+  // addresses another resource than its readback and stays unbound; the bodyless DELETE of the readback's own resource,
+  // whose owner readback is a wire-credited `404`, now discharges (formerly the `effect_no_delta` recall gap).
+  test('a bodyless archive POST stays unbound; the own-resource DELETE -> 404 now confirms', () => {
     const archive = transition({
       write: ARCHIVE_POST,
       target: field('archived', { kind: 'boolean' }),
       after: { archived: true },
     })
-    assert.equal(rejectedWhy(archive), 'effect_no_delta')
-    const del = transition({ write: DELETE_200, target: { kind: 'existence' }, after: null })
-    assert.equal(rejectedWhy(del), 'effect_no_delta')
+    assert.equal(rejectedWhy(archive), 'readback_unbound')
+    confirmedOk(transition({ write: DELETE_200, target: { kind: 'existence' }, after: null }))
   })
 })
 

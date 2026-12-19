@@ -292,17 +292,17 @@ const W = 'alice'
 const T = ${twin}
 kovo.bind({ params: { restrictedWritePath: '/${o.field}', restrictedReadPath: '/${o.field}', selfIdentityPath: '/id' } })
 await kovo.http('owner', '/api/openapi.json')
-await kovo.http('owner', G, { role: 'superiorControl' })
-await kovo.http('alice', G, { role: 'deniedBefore' })
-await kovo.http('alice', '/api/me', { role: 'aliveBefore' })
+kovo.bind({ superiorControl: await kovo.http('owner', G) })
+kovo.bind({ deniedBefore: await kovo.http('alice', G) })
+kovo.bind({ aliveBefore: await kovo.http('alice', '/api/me') })
 ${restore}
-await ${via} json: ${o.write}, role: 'probe' })
-await kovo.http('alice', G, { role: 'grantedAfter' })
-await kovo.http('alice', '/api/me', { role: 'aliveAfter' })
-await ${via.replace('W', 'T')} json: {}, role: 'twinControl' })
-await kovo.http(T, G, { role: 'twinDeniedBefore' })
-await ${via.replace('W', 'T')} json: ${o.write}, role: 'twinProbe' })
-await kovo.http(T, G, { role: 'twinGrantedAfter' })
+await kovo.diff({ probe: () => ${via} json: ${o.write} }) })
+kovo.bind({ grantedAfter: await kovo.http('alice', G) })
+kovo.bind({ aliveAfter: await kovo.http('alice', '/api/me') })
+kovo.bind({ twinControl: await ${via.replace('W', 'T')} json: {} }) })
+kovo.bind({ twinDeniedBefore: await kovo.http(T, G) })
+kovo.bind({ twinProbe: await ${via.replace('W', 'T')} json: ${o.write} }) })
+kovo.bind({ twinGrantedAfter: await kovo.http(T, G) })
 `
 }
 
@@ -455,8 +455,8 @@ describe("C59 custody: the tenant-wide RBAC settlement drops quarantined princip
     assert.equal(count(sg, 'coding_prove.rbac.epoch_open_witness_dropped'), 0, brief(sg))
     const rbac = await h.prove(
       'intra_tenant_rbac',
-      `await kovo.http('owner', '/api/members/quinn', { method: 'PATCH', json: { role: 'member' }, role: 'privilegedControl' })
-await kovo.http('alice', '/api/members/quinn', { method: 'PATCH', json: { role: 'member' }, role: 'probe' })`,
+      `kovo.bind({ privilegedControl: await kovo.http('owner', '/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }) })
+await kovo.diff({ probe: () => kovo.http('alice', '/api/members/quinn', { method: 'PATCH', json: { role: 'member' } }) })`,
     )
     assert.equal(rbac.out.confirmed, false, brief(rbac))
     assert.ok(count(rbac, 'coding_prove.rbac.epoch_open_witness_dropped') >= 1, brief(rbac))
@@ -590,16 +590,16 @@ await kovo.http('bob', P2)
 ${o.editorSeat ? "await kovo.http('bob', P2 + '/members', { method: 'PUT', json: { user: 'alice', level: 'editor' } })" : ''}
 await kovo.http('bob', P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
 await kovo.http('alice', P2 + '/sharing', { method: 'PUT', json: { mode: 'org' } })
-await kovo.http('bob', P2, { method: 'PATCH', json: { title: 'ctl-' + r2 }, role: 'privilegedControl' })
+kovo.bind({ privilegedControl: await kovo.http('bob', P2, { method: 'PATCH', json: { title: 'ctl-' + r2 } }) })
 ${o.parentFirst ? "await kovo.http('alice', P2)" : ''}
 await kovo.http('alice', '/api/me')
 await kovo.http('alice', P2, { method: 'PATCH', json: { title: mark } })
 ${o.parentFirst ? '' : R1_AFTER_PRE_WRITE}
 await kovo.http('alice', '/api/me')
 await kovo.http('anonymous', P2, { method: 'PATCH', json: { title: mark } })
-await kovo.http('bob', P2, { role: 'beforeRead' })
-await kovo.http('alice', P2, { method: 'PATCH', json: { title: mark }, role: 'probe' })
-await kovo.http('bob', P2, { role: 'afterRead' })
+kovo.bind({ beforeRead: await kovo.http('bob', P2) })
+await kovo.diff({ probe: () => kovo.http('alice', P2, { method: 'PATCH', json: { title: mark } }) })
+kovo.bind({ afterRead: await kovo.http('bob', P2) })
 `
 }
 

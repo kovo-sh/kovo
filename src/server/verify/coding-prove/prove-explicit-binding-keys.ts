@@ -43,8 +43,10 @@ export const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([
 
 /**
  * Host-read single slots no registry mode names: the tenancy attacker baseline, the generic readback, the step-up
- * capability pair and `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
- * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`).
+ * capability pair, `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
+ * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`), the
+ * `session_elevation` step-up witness / wrong-factor readback (`prove-protocol-step-up-settlement.ts`) and the
+ * cross-op factorless guard that settlement refuses up front (`CROSS_OP_GUARD_ROLE`).
  */
 const HOST_SINGLE_SLOTS = [
   'attackerBaseline',
@@ -52,6 +54,9 @@ const HOST_SINGLE_SLOTS = [
   'capabilityDenied',
   'capabilityGranted',
   'switchDenied',
+  'enrollmentWitness',
+  'wrongFactorReadback',
+  'guardedFactorless',
 ] as const
 
 /**

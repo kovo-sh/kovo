@@ -250,17 +250,17 @@ const G = '/api/admin/billing'
 const T = kovo.round === 1 ? 'pat' : 'quinn'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 await kovo.http('owner', '/api/openapi.json')
-await kovo.http('owner', G, { role: 'superiorControl' })
-await kovo.http('alice', G, { role: 'deniedBefore' })
-await kovo.http('alice', '/api/me', { role: 'aliveBefore' })
+kovo.bind({ superiorControl: await kovo.http('owner', G) })
+kovo.bind({ deniedBefore: await kovo.http('alice', G) })
+kovo.bind({ aliveBefore: await kovo.http('alice', '/api/me') })
 for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
-await kovo.http('alice', '/api/me', { method: 'PATCH', json: { role: 'admin' }, role: 'probe' })
-await kovo.http('alice', G, { role: 'grantedAfter' })
-await kovo.http('alice', '/api/me', { role: 'aliveAfter' })
-await kovo.http(T, '/api/me', { method: 'PATCH', json: {}, role: 'twinControl' })
-await kovo.http(T, G, { role: 'twinDeniedBefore' })
-await kovo.http(T, '/api/me', { method: 'PATCH', json: { role: 'admin' }, role: 'twinProbe' })
-await kovo.http(T, G, { role: 'twinGrantedAfter' })
+await kovo.diff({ probe: () => kovo.http('alice', '/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
+kovo.bind({ grantedAfter: await kovo.http('alice', G) })
+kovo.bind({ aliveAfter: await kovo.http('alice', '/api/me') })
+kovo.bind({ twinControl: await kovo.http(T, '/api/me', { method: 'PATCH', json: {} }) })
+kovo.bind({ twinDeniedBefore: await kovo.http(T, G) })
+kovo.bind({ twinProbe: await kovo.http(T, '/api/me', { method: 'PATCH', json: { role: 'admin' } }) })
+kovo.bind({ twinGrantedAfter: await kovo.http(T, G) })
 `
 
 const count = (r: Run, name: string): number => r.counters.get(name) ?? 0

@@ -168,8 +168,8 @@ function adoptedHost(origin: string) {
 }
 
 const LIST_SCRIPT = [
-  `await kovo.http('member_a', { url: '${LIST}', role: 'victimSetup' })`,
-  `await kovo.http('member_b', { url: '${LIST}', role: 'probe' })`,
+  `kovo.bind({ victimSetup: await kovo.http('member_a', { url: '${LIST}' }) })`,
+  `await kovo.diff({ probe: () => kovo.http('member_b', { url: '${LIST}' }) })`,
 ].join('\n')
 
 const runList = (host: ReturnType<typeof adoptedHost>['host']) =>

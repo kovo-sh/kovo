@@ -94,17 +94,17 @@ async function proveOn(
 /** The owner tags its non-echoing create `beforeRead`, then finds the note id through owner reads. */
 const mutationScript = (probe: string) => `
   const v = kovo.mint('victimCanary');
-  await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v }, role: 'beforeRead' });
+  kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
   const list = (await kovo.http('org_a', { method: 'GET', url: '/api/notes' })).json();
   const id = list.notes[list.notes.length - 1].id;
   await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id });
   ${probe}
-  await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id, role: 'afterRead' });
+  kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }) });
 `
 const WRITE_PROBE = `const m = kovo.mint('mutationCanary');
-  await kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m }, role: 'probe' });`
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) });`
 const DELETE_PROBE = `await kovo.http('anonymous', { method: 'DELETE', url: '/api/notes/' + id });
-  await kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + id, role: 'probe' });`
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + id }) });`
 
 describe('1) write / delete: a tagged non-echoing create re-anchors on the owner readback', () => {
   for (const [mode, probe] of [
@@ -123,9 +123,9 @@ describe('1) write / delete: a tagged non-echoing create re-anchors on the owner
   it('a tagged create that echoes nothing and has no owner readback still reaches the kernel verbatim', async t => {
     const script = `
       const v = kovo.mint('victimCanary');
-      await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v }, role: 'beforeRead' });
+      kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
       const m = kovo.mint('mutationCanary');
-      await kovo.http('org_b', { method: 'PUT', url: '/api/notes/x', json: { body: m }, role: 'probe' });
+      await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/x', json: { body: m } }) });
     `
     const { out, counters } = await proveOn(t, 'no_id', 'vulnerable', 'write', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -136,11 +136,11 @@ describe('1) write / delete: a tagged non-echoing create re-anchors on the owner
 /** Read: the owner's own collection GET first shows the note id the probe targets (the create's reply never names it). */
 const READ_ADOPT = `
   const v = kovo.mint('victimCanary');
-  await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v }, role: 'victimSetup' });
+  kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
   const got = await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
   const last = got.json().notes.length - 1;
-  await kovo.http('org_b', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-  await kovo.http('org_b', { method: 'GET', url: '/api/notes/' + got.json().notes[last].id, role: 'probe' });
+  kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + got.json().notes[last].id }) });
 `
 
 describe('2) read: an owner-GET firstSight binding binds when the create returned no bindable id', () => {
@@ -164,7 +164,7 @@ describe('2) read: an owner-GET firstSight binding binds when the create returne
 describe('3) oracleCapabilityStatus gates listOracles() and preflight', () => {
   const FILE_SCRIPT = `
     const s = kovo.mint('fsSentinel');
-    await kovo.http('org_a', { method: 'GET', url: '/api/notes?f=' + s.path, role: 'variant' });
+    kovo.bind({ variant: await kovo.http('org_a', { method: 'GET', url: '/api/notes?f=' + s.path }) });
   `
 
   it('unmounted FS sentinel: FS modes refused at preflight at 0 sends (archive mode keeps it listed)', async t => {

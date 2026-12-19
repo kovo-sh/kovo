@@ -40,7 +40,13 @@ export interface PrivControlExchange {
 type Ex = PrivControlExchange
 /** A disposable-twin control verdict (the oracle's twin evaluator owns the minting proof). */
 export type PrivControlTwin =
-  | { readonly ok: true; readonly targetId: string; readonly privId: string }
+  | {
+      readonly ok: true
+      readonly targetId: string
+      readonly privId: string
+      /** `readback`: the twin's disposal is read back on the wire (a PRG form `POST` control's commit witness). */
+      readonly disposal: 'method' | 'readback'
+    }
   | { readonly ok: false; readonly code: string }
 
 /** Why a privileged control is `invalid_privileged_control` (the typed sub-reason in the verdict reason). */
@@ -306,6 +312,8 @@ export function verifyPrivilegedControl(c: PrivControlContext): PrivControlResul
       responseHeaders: privF.responseHeaders,
     })
   if (!prg) return invalid('control_not_committed')
-  if (!controlCanaryLanded(c, privF)) return invalid('prg_control_canary_unverified')
+  // NC-R2: a PRG twin control's commit is its twin's read-back disposal; any other PRG control lands a fresh canary.
+  if (!(dt?.ok === true && dt.disposal === 'readback') && !controlCanaryLanded(c, privF))
+    return invalid('prg_control_canary_unverified')
   return { kind: 'ok', usedPeerControl: !sameTenant, twin: dt?.ok ? dt : null }
 }

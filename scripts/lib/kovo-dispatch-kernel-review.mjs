@@ -190,16 +190,23 @@ export function kernelFilesTouched(changed, kernel) {
   return [...new Set(changed.map(p => p.trim()).filter(p => p && kernel.has(p)))].sort()
 }
 
-/** Paths changed on `branch` since its merge-base with `base` (null when git fails). */
+/**
+ * Paths changed on `branch` since its merge-base with `base` (null when git fails). `--no-renames` reports a move as
+ * delete + add, so a kernel file moved out of the kernel tree still names its old kernel path and needs review.
+ */
 export function branchChangedFiles(
   repoRoot,
   branch,
   { base = KERNEL_REVIEW_BASE, spawnSync = nodeSpawnSync } = {},
 ) {
-  const r = spawnSync('git', ['-C', repoRoot, 'diff', '--name-only', `${base}...${branch}`], {
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  })
+  const r = spawnSync(
+    'git',
+    ['-C', repoRoot, 'diff', '--no-renames', '--name-only', `${base}...${branch}`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+    },
+  )
   if (r.status !== 0) return null
   return String(r.stdout ?? '')
     .split('\n')

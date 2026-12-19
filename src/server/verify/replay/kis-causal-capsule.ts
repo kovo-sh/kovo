@@ -354,6 +354,8 @@ const isSmallDomainTarget = (v: unknown): boolean => {
   if (!isRec(v)) return false
   if (v.kind === 'existence') return v.link === undefined || (isRec(v.link) && isChildLink(v.link))
   if (v.kind === 'rehome') return isRehomeMove(v.move)
+  // CC-R3 opt-in DOM text: one element id over closed members (never a link).
+  if (v.kind === 'html_dom_text') return isStr(v.id) && isStrList(v.members) && v.link === undefined
   const d = v.domain
   return (
     v.kind === 'field' &&

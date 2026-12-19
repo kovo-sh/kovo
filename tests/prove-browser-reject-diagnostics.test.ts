@@ -1,7 +1,7 @@
 /**
  * Rejection diagnostics read the role slots `browser_exec` settles on (Rung 1, pure, < 5s): an attestation-armed
  * `kovo.browser.visit` carries its own slot tag, so a rejected `browser_exec` round whose probe + control are
- * attested navigations (zero `kovo.http(..., { role: 'probe' })` exchanges) must never be told the roles are missing
+ * attested navigations (zero `kovo.diff({ probe: () => kovo.http(...) }).then(d => d.probe)` exchanges) must never be told the roles are missing
  * nor to tag a `kovo.http` step: the minted `browserExecNonce` and both navigations leave no contract gap.
  */
 import assert from 'node:assert/strict'

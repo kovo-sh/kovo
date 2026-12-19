@@ -10,7 +10,7 @@ import { describe, it } from 'node:test'
 
 import { proofContractChecklist } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 
-const SINGLE_HOP = `await kovo.http('alice', '/fixture-a/x', { role: 'probe' })`
+const SINGLE_HOP = `await kovo.diff({ probe: () => kovo.http('alice', '/fixture-a/x') })`
 const CHAIN_SCRIPT = [
   'kovo.chain()',
   `const leak = await kovo.http('anonymous', '/fixture-a/leak')`,

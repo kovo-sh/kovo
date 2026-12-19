@@ -85,9 +85,12 @@ async function harness() {
   }
 }
 
-const gql = (persona: string, query: string, variables: string, role?: string): string =>
-  `(await kovo.http('${persona}', { method: 'POST', url: '/graphql', ` +
-  `json: { query: '${query}', variables: ${variables} }${role ? `, role: '${role}'` : ''} })).json()`
+const gql = (persona: string, query: string, variables: string, role?: string): string => {
+  const http = `kovo.http('${persona}', { method: 'POST', url: '/graphql', json: { query: '${query}', variables: ${variables} } })`
+  if (role === undefined) return `(await ${http}).json()`
+  if (role === 'probe') return `(await kovo.diff({ probe: () => ${http} })).probe.json()`
+  return `(await ${http}.then(res => (kovo.bind({ ${role}: res }), res))).json()`
+}
 
 const LOGIN = gql('anonymous', 'mutation Login { login(user: \\"x\\") { ok } }', '{}')
 const CREATE = gql(
@@ -96,7 +99,7 @@ const CREATE = gql(
   '{ body: canary }',
   'victimSetup',
 )
-const READ = (persona: string, role: string) =>
+const READ = (persona: string, role?: string) =>
   gql(persona, 'query Note($id: ID!) { note(id: $id) { id tenant body } }', '{ id }', role)
 
 /** Proof rounds that ran: one cross-tenant (`tenant-b`) probe of `field` per round. */
@@ -164,7 +167,7 @@ test('a script-authored anonymous call of the SAME operation still satisfies the
     const canary = kovo.mint('victimCanary');
     const id = ${CREATE}.data.createNote.id;
     ${READ('other', 'probe')};
-    ${READ('anonymous', 'anon')};
+    ${READ('anonymous')};
   `,
     'read',
   )

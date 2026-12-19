@@ -1076,8 +1076,8 @@ http.createServer((req, res) => {
       bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
       const out = await bridge.runtime.kernel.runProofScript({ oracle: "compute_expr", mode: "ssti", script: `
         const m = kovo.mint("mathChallenge")
-        await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.benign), { role: "benignControl" })
-        await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.expr), { role: "probe" })` })
+        kovo.bind({ benignControl: await kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.benign)) })
+        await kovo.diff({ probe: () => kovo.http("anonymous", "GET /?v=" + encodeURIComponent(m.expr)) })` })
       if (out.confirmed !== false) fail("production prove spine confirmed a finding on the clean fixture")
       if (out.reasonCode !== "challenge_unsolved") fail(`kernel did not refute the benign canary (reason=${out.reasonCode})`)
       if (out.expectedRoles?.missing?.length !== 0) fail("prove settlement is missing required step roles")

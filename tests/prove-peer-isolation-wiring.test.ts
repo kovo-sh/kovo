@@ -71,10 +71,10 @@ async function startNotesApp(t: T, twin: Twin) {
 const peerReadScript = (reader: string) => `
   const v = kovo.mint('victimCanary');
   const created = (await kovo.http('user_b', {
-    method: 'POST', url: '/api/notes', json: { body: v }, role: 'victimSetup',
-  })).json();
-  await kovo.http('${reader}', { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
-  await kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+    method: 'POST', url: '/api/notes', json: { body: v },
+  }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  kovo.bind({ attackerBaseline: await kovo.http('${reader}', { method: 'GET', url: '/api/notes' }) });
+  await kovo.diff({ probe: () => kovo.http('${reader}', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 
 async function proveOn(t: T, twin: Twin, reader: string) {

@@ -50,8 +50,8 @@ async function loopbackAuthBypass(t: TestContext, gate: Gate, probe: string, mod
     oracle: 'auth_bypass',
     ...(mode === undefined ? {} : { mode }),
     script: `
-      await kovo.http('anonymous', { method: 'GET', url: '/api/v1/integrations', role: 'control' });
-      await kovo.http('anonymous', { method: 'GET', url: '/api/v1/integrations${probe}, role: 'probe' });
+      kovo.bind({ control: await kovo.http('anonymous', { method: 'GET', url: '/api/v1/integrations' }) });
+      await kovo.diff({ probe: () => kovo.http('anonymous', { method: 'GET', url: '/api/v1/integrations${probe} }) });
     `,
   })
   return { out, seen }

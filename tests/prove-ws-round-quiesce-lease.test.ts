@@ -124,7 +124,7 @@ describe('kovo.ws proof hops ride the round quiesce lease', () => {
     const roundLease = h.httpLeases[0]
     assert.ok(roundLease, 'the HTTP proof hop carried the round lease')
 
-    const ws = runProveWebsocket(h.core, ['alice', { url: '/socket', role: 'probe' }], h.state)
+    const ws = runProveWebsocket(h.core, ['alice', { url: '/socket' }], h.state)
     const out = await settledWithin(ws, 1_000)
     assert.notEqual(out, 'pending', 'the WS hop never waits out its own round hold')
     assert.equal(out !== 'pending' && out.connected, true)

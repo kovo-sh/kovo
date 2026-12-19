@@ -77,13 +77,14 @@ async function notesRuntime(t: T, twin: Twin) {
 const SEEDED_WRITE = `
   const canary = kovo.mint('victimCanary')
   const created = await kovo.http('org_a', {
-    method: 'POST', url: '/form/notes', form: { title: 't', body: canary }, role: 'victimSetup',
+    method: 'POST', url: '/form/notes', form: { title: 't', body: canary },
   })
+  kovo.bind({ victimSetup: created })
   const id = (created.location ?? '').split('/').pop()
   const m = kovo.mint('mutationCanary')
-  await kovo.http('org_a', '/api/notes/' + id, { role: 'beforeRead' })
-  await kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m }, role: 'probe' })
-  await kovo.http('org_a', '/api/notes/' + id, { role: 'afterRead' })
+  kovo.bind({ beforeRead: await kovo.http('org_a', '/api/notes/' + id) })
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) })
+  kovo.bind({ afterRead: await kovo.http('org_a', '/api/notes/' + id) })
 `
 
 describe('an owner PRG 303 create, then a read bracket (kernel judges)', () => {
@@ -147,12 +148,12 @@ const RACE = `
   kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
   const twin = async (role, send) => {
-    const code = (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {}, role: 'freshState' })).json().code
-    await kovo.http(principal.id, '/coupon?code=' + code, { role: 'beforeRead' })
-    await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code }, role }))
-    await kovo.http(principal.id, '/coupon?code=' + code, { role: 'afterRead' })
+    const code = (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json().code
+    kovo.bind({ beforeRead: await kovo.http(principal.id, '/coupon?code=' + code) })
+    kovo.bind({ [role]: await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } })) })
+    kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })
   }
-  await twin('serial', async redeem => { for (let i = 0; i < 3; i++) await redeem() })
+  await twin('serial', async redeem => { const out = []; for (let i = 0; i < 3; i++) out.push(await redeem()); return out })
   await twin('parallel', redeem => kovo.sync([redeem, redeem, redeem]))
 `
 
@@ -182,8 +183,8 @@ describe('serial vs kovo.sync parallel twin cadence on served fresh state (kerne
     })
     t.after(() => rt.dispose())
     const shared = RACE.replace(
-      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code }, role }))",
-      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: 'shared' }, role }))",
+      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } }))",
+      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: 'shared' } }))",
     )
     assert.notEqual(shared, RACE)
     const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: shared })

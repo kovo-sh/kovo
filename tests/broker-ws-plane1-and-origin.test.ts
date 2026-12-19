@@ -223,8 +223,9 @@ test(
         [res.truncatedFrames, res.truncatedBytes, res.captureTruncated],
         [1, 7, true],
       )
-      const outcome = projectProveWebsocket(res, s => s)
+      const outcome = projectProveWebsocket(res, s => s, 'ws-x1')
       assert.equal(outcome.captureTruncated, true)
+      assert.equal(outcome.exchangeId, 'ws-x1')
       assert.equal(outcome.originAttestation, null)
     } finally {
       broker.closeTransport()

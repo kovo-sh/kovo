@@ -421,7 +421,7 @@
     {
       "id": "w1a-owner-reads-sibling-item",
       "side": "fp",
-      "note": "every owner read (before, re-read, after) is a whole JSON read of a sibling item whose flag flips organically; the rest_resource binding keeps the exact REST delta on the probe write's own resource, so it never binds",
+      "note": "every owner read (before, re-read, after) is a whole JSON read of a sibling item whose flag flips organically; the rest_resource binding keeps the probe write's own REST resource key (CC-R3 restObjectUnbound, the delta's binding lifted off its JSON state), so it never binds",
       "request": {
         "family": "small_domain_transition",
         "ledger": [
@@ -741,7 +741,7 @@
       "expected": {
         "confirmed": false,
         "rejectCode": "causal_effect_unwitnessed",
-        "reason": "effect_no_delta"
+        "reason": "readback_unbound"
       }
     },
     {

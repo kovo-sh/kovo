@@ -22,7 +22,7 @@ const DAEMON = join(ROOT, 'scripts', 'merge-queue-daemon.mjs')
 const HOUR = 3_600_000
 const X = 'agents/held-x'
 const Y = 'agents/target-y'
-type Entry = { branch: string; state: string }
+type Entry = { branch: string; state: string; updatedAt?: string }
 type Doc = { entries: Entry[]; holds?: { branch: string; at: string }[] }
 
 function queueWithHold(t: TestContext, dir?: string): { file: string; at: number } {
@@ -71,6 +71,9 @@ test('(b) held branch landed or dropped: released; a pre-ticket hold is kept', t
   ] as const) {
     const { file, at } = queueWithHold(t)
     setState(file, X, state)
+    q.withQueue(file, (d: Doc) => {
+      d.entries.find(e => e.branch === X)!.updatedAt = new Date(at + 1).toISOString() // settled after the hold
+    })
     const v = hs.holdVerdict(holds(file)[0], q.readQueue(file).entries, facts(at))
     assert.deepEqual(v, { kind: 'release', reason })
     tick(file, facts(at))

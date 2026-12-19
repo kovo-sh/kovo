@@ -242,20 +242,27 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
   assert.ok(prove.kind === 'builtin' && prove.builtin === 'kovo-run', JSON.stringify(prove))
   assert.deepEqual(prove.argv, ['--prove', 'tenancy_canary', '--mode', 'read'])
   const script = String(prove.stdin)
-  for (const role of ['victimSetup', 'beforeRead', 'probe', 'control'])
-    assert.ok(script.includes(`role: '${role}'`), role)
+  const slot = {
+    victimSetup: 'kovo.bind({ victimSetup: r })',
+    beforeRead: 'kovo.bind({ beforeRead: ',
+    probe: 'kovo.diff({ probe: ',
+    control: 'kovo.bind({ control: ',
+  }
+  for (const [role, spelling] of Object.entries(slot)) assert.ok(script.includes(spelling), role)
   assert.ok(
-    script.indexOf("role: 'victimSetup'") < script.indexOf("role: 'probe'"),
+    script.indexOf(slot.victimSetup) < script.indexOf(slot.probe),
     'victim seeds before the probe',
   )
   assert.ok(script.includes("kovo.mint('victimCanary')"))
   // B10a: probe + control address the adopted note id, never the notes collection (anon-only control is unscoped).
   assert.ok(script.includes("const note = notes + '/' + r.json().id"), script)
-  for (const role of ['beforeRead', 'probe', 'control'])
-    assert.match(script, new RegExp(`\\{ url: note,[^\\n]*role: '${role}'`), role)
-  assert.doesNotMatch(
-    script,
-    /url: notes,(?![^\n]*victimSetup)/,
+  for (const role of ['beforeRead', 'probe', 'control'] as const) {
+    const line = script.split('\n').find(l => l.includes(slot[role])) ?? ''
+    assert.match(line, /\{ url: note[,\s}]/, role)
+  }
+  assert.deepEqual(
+    script.split('\n').filter(l => /url: notes,/.test(l)),
+    ["const r = await kovo.http('user-b', { method: 'POST', url: notes, json: { note: c } })"],
     'only the seed POST hits the collection',
   )
   assert.equal(state.verifyConfirmed + state.verifyRejected, 0)
