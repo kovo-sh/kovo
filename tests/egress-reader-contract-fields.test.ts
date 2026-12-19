@@ -59,8 +59,11 @@ const CAPPED_BODY_CONTRACT = [
   'headers',
   'trailers',
 ]
-/** Non-UTF-8 body: lossy through `toString('utf8')`, so only `rawBytes` keeps it. */
-const BINARY_BODY = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe, 0x80, 0xc3, 0x28])
+/**
+ * Non-UTF-8 body: lossy through `toString('utf8')`, so only `rawBytes` keeps it. No archive magic: a ZIP local-file
+ * header without a readable directory is an unscannable archive, whose custody the broker withholds (fail closed).
+ */
+const BINARY_BODY = Buffer.from([0x00, 0x01, 0x02, 0x03, 0xff, 0xfe, 0x80, 0xc3, 0x28])
 const LONG_HEADER = 'v'.repeat(4096)
 
 function undeclared(value: object, contract: ReadonlySet<string>): string[] {
