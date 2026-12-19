@@ -98,8 +98,11 @@ await kovo.http('anonymous', '/clients', { headers: await bearer(r) })`
 const assertForbiddenWithHint = (out: { reasonCode?: string; hint?: string }): void => {
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.ok(out.hint?.includes('forbidden_header'), JSON.stringify(out))
-  assert.ok(out.hint?.includes("kovo.bind({ params: { credentialPath: '/access_token' } })"), out.hint)
-  assert.ok(out.hint?.includes('kovo.bind({ redeem: res })'), out.hint)
+  assert.ok(
+    out.hint?.includes("kovo.bind({ params: { credentialPath: '/access_token' } })"),
+    String(out.hint),
+  )
+  assert.ok(out.hint?.includes('kovo.bind({ redeem: res })'), String(out.hint))
 }
 
 test('declared credentialPath: an anonymous 2xx redemption registers at commit, the Bearer probe is admitted', async t => {
@@ -141,7 +144,10 @@ test('credentialPath declared after the redemption: the bind registers the alrea
 
 for (const [label, script] of [
   ['no credentialPath declared', `const r = await ${redeemAs('anonymous')}\n${PROBE}`],
-  ['a non-2xx response', `${DECLARE}\nconst r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`],
+  [
+    'a non-2xx response',
+    `${DECLARE}\nconst r = await ${redeemAs('anonymous', 'refused')}\n${PROBE}`,
+  ],
   ['a persona-authenticated response', `${DECLARE}\nconst r = await ${redeemAs('cc')}\n${PROBE}`],
 ] as const) {
   test(`never registered: ${label}; the anonymous Bearer is forbidden_header with the actionable hint`, async t => {
@@ -191,13 +197,22 @@ function countersSink() {
 test('seam port: a commit-registered credential is admitted on its own origin only; vault custody never', async t => {
   const broker = new RequestBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-    transport: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }),
+    transport: async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
   })
   t.after(() => broker.closeTransport())
-  const seam = { v9ProveRoundBroker: { workerId: 'w-commit', broker } } as unknown as V9Option7ExecutionSeam
-  const rounds = createSeamRoundCustody({ runId: 'run-a', seam, bump: () => undefined }, async () => {
-    throw new Error('no prove send in this test')
-  })
+  const seam = {
+    v9ProveRoundBroker: { workerId: 'w-commit', broker },
+  } as unknown as V9Option7ExecutionSeam
+  const rounds = createSeamRoundCustody(
+    { runId: 'run-a', seam, bump: () => undefined },
+    async () => {
+      throw new Error('no prove send in this test')
+    },
+  )
   const sink = countersSink()
   const round = declaredRound('r1:1', [
     anonExchange('x1', ORIGIN, MINTED),
@@ -263,7 +278,11 @@ test('custody port: saturated / unavailable custody and foreign-role exchanges r
     handshakeHop as RecordedProveExchange,
   ])
   registerRoundRedeemedTokens(saturated, round, sink.count)
-  assert.deepEqual(calls, [{ origin: OTHER }], "registered only for the minting exchange's own origin")
+  assert.deepEqual(
+    calls,
+    [{ origin: OTHER }],
+    "registered only for the minting exchange's own origin",
+  )
   assert.equal(sink.counters[REGISTERED] ?? 0, 0)
   assert.equal(sink.counters[REFUSED], 1)
   const unavailable = countersSink()
