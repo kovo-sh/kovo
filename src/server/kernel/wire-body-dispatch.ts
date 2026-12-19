@@ -254,7 +254,8 @@ function assertNeverFrame(f: never): never {
   throw new Error(`unhandled Flight frame: ${JSON.stringify(f)}`)
 }
 
-/** Flight rows through the shared framer: every non-blank line must frame as an `<id>:` row; `T` chunks are text. */
+/** Flight rows through the shared framer: every non-blank line must frame as an `<id>:` row; `T` chunks are text. A row
+ * that repeats a JSON key is lossy (last-wins fold, as in {@link decodeNdjson}) and marks the set `truncated`. */
 const decodeFlight: Decoder = (body, sink) => {
   const framed = frameFlightLines(body)
   let decoded = 0
@@ -270,6 +271,7 @@ const decodeFlight: Decoder = (body, sink) => {
         const parsed = parseJson(f.payload)
         if (!parsed.ok) break
         walkInto(sink, parsed.value, `flight:${f.id}:`, 'flight')
+        if (repeatsJsonKey(f.payload)) sink.truncated = true
         decoded++
         break
       }
@@ -286,7 +288,8 @@ const decodeFlight: Decoder = (body, sink) => {
 
 /**
  * WHATWG `text/event-stream`, credit polarity (`wire-event-leaves.ts`): only blank-line-dispatched events become leaves
- * (the last event id persists). A trailing fragment is never read and marks the set `truncated` (absence fails closed).
+ * (the last event id persists). A trailing fragment is never read and marks the set `truncated` (absence fails closed), as
+ * does JSON `data` that repeats a key (last-wins fold, as in {@link decodeNdjson}).
  */
 const decodeSse: Decoder = (body, sink) => {
   const parse = parseSseStream(body)
@@ -298,7 +301,8 @@ const decodeSse: Decoder = (body, sink) => {
     const t = data.trim(),
       parsed = t && looksJson(t) ? parseJson(t) : { ok: false as const }
     if (parsed.ok) walkInto(sink, parsed.value, `sse:${n}:`, 'sse')
-    else push(sink, stringLeaf(`sse:${n}:$`, 'sse', 'data', data))
+    if (parsed.ok && repeatsJsonKey(t)) sink.truncated = true
+    if (!parsed.ok) push(sink, stringLeaf(`sse:${n}:$`, 'sse', 'data', data))
   })
   if (credit.dropped !== null) sink.truncated = true
   return true
