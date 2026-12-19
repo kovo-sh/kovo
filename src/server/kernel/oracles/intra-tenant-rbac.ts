@@ -105,7 +105,7 @@ export type {
 } from './intra-tenant-rbac-premises.ts'
 import {
   deleteReadbackBound,
-  disposableTwinProbe,
+  disposableTwinPair,
   evaluateDisposableTwin,
   namesProber,
   twinReadbackBound,
@@ -1207,7 +1207,8 @@ type PrivBinding = PrivControlScope & {
 /** K3 privileged control (support kernel) bound to this oracle's exact-target, peer-analog and twin readings. */
 function privControl(input: IntraTenantRbacInput, c: PrivBinding): PrivControlResult {
   const { view, graph, probe, pf, tenant } = c,
-    priv = input.privilegedControlExchange
+    priv = input.privilegedControlExchange,
+    br = input.beforeReadExchange
   return verifyPrivilegedControl({
     ...c,
     priv,
@@ -1219,7 +1220,7 @@ function privControl(input: IntraTenantRbacInput, c: PrivBinding): PrivControlRe
       bindEvidence([operationRequirement(f, pf)]).bound &&
       [f, pf].every(x => hasUnambiguousQuery(x.pathAndQuery) && unambiguousPeerBody(view, x)),
     disposableTwin: f =>
-      priv && disposableTwinProbe(pf)
+      priv && disposableTwinPair(f, pf)
         ? evaluateDisposableTwin(
             graph,
             priv,
@@ -1229,6 +1230,7 @@ function privControl(input: IntraTenantRbacInput, c: PrivBinding): PrivControlRe
             tenant,
             proberIdentityValues(graph, pf, tenant),
             c.principals,
+            (br && graph.exchangesById.get(oracleFactId(br))) ?? null,
           )
         : null,
     targetHint: extractTargetHint(probe, pf),

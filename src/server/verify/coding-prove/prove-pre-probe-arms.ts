@@ -5,7 +5,8 @@
  * that claim needs strictly BEFORE the probe, and only when the claim's typed custody premise already exists:
  *
  * - `delete_anon_control`: a tenancy `delete` probe's same-object anonymous control (afterwards the object is gone),
- *   for a victim object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`;
+ *   for a victim object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`
+ *   (RBAC: an HTTP `DELETE` probe, or a disposable-twin form `POST` probe with its `twin_disposal_read`);
  * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the victim owner's tenant, a
  *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires;
  * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created victim object (Residual Heuristic).
@@ -31,6 +32,7 @@ import {
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { rbacTwinProbeArms } from './prove-rbac-twin-arms.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
@@ -89,10 +91,14 @@ function armsOf(
   onCounter: CounterSink,
 ): CausalArm[] {
   switch (intent.kind) {
-    case 'intra_tenant_rbac':
-      // A destructive RBAC probe: the hop's own HTTP `DELETE` (an opaque Server Action is never host-readable).
-      if (canonicalMethod(hop.method) !== 'DELETE' || decoded.transport === 'next-action') return []
-      return [anonDeleteControlArm(core, state, hop, decoded, onCounter)]
+    case 'intra_tenant_rbac': {
+      // A destructive RBAC probe: the hop's own HTTP `DELETE` (an opaque Server Action is never host-readable), or a
+      // form `POST` whose round holds a disposable-twin privileged control (`prove-rbac-twin-arms.ts`).
+      if (decoded.transport === 'next-action') return []
+      const anon = () => anonDeleteControlArm(core, state, hop, decoded, onCounter)
+      if (canonicalMethod(hop.method) === 'DELETE') return [anon()]
+      return rbacTwinProbeArms(state, hop, decoded, anon)
+    }
     case 'tenancy':
       return tenancyArmsOf(core, state, hop, decoded, intent.mode, onCounter)
     default:
