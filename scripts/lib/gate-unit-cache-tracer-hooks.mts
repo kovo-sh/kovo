@@ -578,10 +578,11 @@ export function patchChildren(st: UnitState): void {
     }
   }
   Reflect.set(workerThreads, 'Worker', TracedWorker)
+  // Forward the loader's arguments exactly: an explicit `undefined` flags argument is `invalid mode for dlopen()`.
   const dlopen = process.dlopen
-  process.dlopen = (module: object, filename: string, flags?: number) => {
-    taint(st, { kind: 'native_addon', name: basename(filename) })
-    return dlopen(module, filename, flags)
+  process.dlopen = (...args: Parameters<typeof dlopen>) => {
+    taint(st, { kind: 'native_addon', name: basename(args[1]) })
+    return Reflect.apply(dlopen, process, args) as ReturnType<typeof dlopen>
   }
 }
 

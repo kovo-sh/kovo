@@ -179,3 +179,17 @@ test('runner-owned /dev/shm temp root is the unit own under its realpath; a fore
     reason: `outside_tree:${foreignFile}`,
   })
 })
+
+test('native addon: the traced process.dlopen keeps the loader 2-argument call valid and taints the unit', () => {
+  // Node's loader calls `process.dlopen(module, filename)`; a wrapper forwarding an explicit `undefined` flags
+  // argument fails every addon with `invalid mode for dlopen()` (shadow tracing must not change behaviour).
+  const unit = [
+    'try {',
+    "  process.dlopen({ exports: {} }, '/nonexistent/kovo-addon.node')",
+    '} catch (err) {',
+    '  if (/invalid mode/.test(String(err))) process.exit(3)',
+    '}',
+  ].join('\n')
+  const tw = twin(scratch, 'addon-app', unit)
+  assert.deepEqual(tw.run(), { would: 'uncacheable', reason: 'native_addon:kovo-addon.node' })
+})
