@@ -12,9 +12,11 @@
  * shard its explicit file list (`worker-gate.sh --shard k/K --shard-files <csv>`), so shards on unequally busy
  * nodes finish together instead of the busiest node setting the gate time.
  *
- * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`).
- * A missing or corrupt store is tolerated (every file then weighs the median: count balancing); files the
- * store does not know are estimated at the median of the known ones. Timings only steer placement, never
+ * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`). Planners read
+ * it through `readPlacementTimings`: the checked-in seed, then this store, then the host's live EMA overlay
+ * (`fast-test-timings-live.mts`), minus deleted test files. A missing or corrupt layer is tolerated (no layer at
+ * all: every file weighs the median, count balancing); files no layer knows are estimated at the median of the
+ * known ones. Timings only steer placement, never
  * which files run: the partition is always an exact disjoint cover of the selection (checked by the caller).
  *
  * Harvest: run-fast-tests.sh prints one `GATE_FILE_MS {"tests/x.test.ts":123,...}` line per fast-test run;
@@ -27,6 +29,11 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  liveTimingsLocation,
+  readLiveTimings,
+  TIMINGS_SEED_REL,
+} from './fast-test-timings-live.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const GATE_TIMINGS_FILE = 'gate-test-timings.json'
@@ -128,6 +135,25 @@ function writeStore(path: string, store: GateTimingStore): void {
 /** Known per-file wall times; a missing, unreadable, or malformed store yields an empty map (never throws). */
 export function readGateTimings(path: string): Map<string, number> {
   return readStore(path).files
+}
+
+/**
+ * Placement timings (every shard planner's input): the checked-in seed under `repoRoot`, overlaid by the gate store
+ * at `storePath`, overlaid by this host's live EMA overlay (`fast-test-timings-live.mts`; freshest wins), restricted
+ * to test files that still exist under `repoRoot`, so a deleted test never skews the unknown-file median.
+ */
+export function readPlacementTimings(
+  storePath: string,
+  repoRoot: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Map<string, number> {
+  const out = new Map(readGateTimings(join(repoRoot, TIMINGS_SEED_REL)))
+  for (const [file, ms] of readGateTimings(storePath)) out.set(file, ms)
+  const live = liveTimingsLocation(env)
+  if (live.kind === 'enabled')
+    for (const [file, ms] of readLiveTimings(live.path).files) out.set(file, ms)
+  for (const file of out.keys()) if (!existsSync(join(repoRoot, file))) out.delete(file)
+  return out
 }
 
 /** Learned shard-1 static-phase pre-load (summed per-file ms); 0 with no sharded history or a corrupt store. */
