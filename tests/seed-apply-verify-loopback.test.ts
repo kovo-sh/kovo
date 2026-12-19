@@ -17,6 +17,7 @@ import {
   readSeedManifest,
   runLabSeedGeneration,
 } from '../src/server/runtime/lab/lab-seed-orchestrator.ts'
+import type { SeedRecipePin } from '../src/server/runtime/lab/seed-apply.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 
 const PIN = {
@@ -138,11 +139,20 @@ function signup(handle: string, tenant: string) {
   }
 }
 
-function recipe(overrides: { signupStatus?: number } = {}): Record<string, unknown> {
+/** A recipe committed inside the repo it seeds pins only the lab compose bytes and registry image digests. */
+const LAB_INPUTS_PIN = {
+  scope: 'lab_inputs',
+  composeSha256: PIN.composeSha256,
+  registryBaseImageDigests: PIN.registryBaseImageDigests,
+} as const
+
+function recipe(
+  overrides: { signupStatus?: number; pin?: Record<string, unknown> } = {},
+): Record<string, unknown> {
   const alice = signup('alice', 'acme')
   return {
     version: 1,
-    pin: PIN,
+    pin: overrides.pin ?? PIN,
     boot: { env: { APP_SECRET: '$ref(mint:secret:app)' } },
     personas: [persona('alice', 'acme'), persona('bob', 'globex')],
     objects: [
@@ -239,7 +249,7 @@ async function fixture(
   opts: {
     flags?: Partial<AppFlags>
     recipe?: Record<string, unknown>
-    pin?: typeof PIN
+    pin?: SeedRecipePin
     applyKey?: string
   } = {},
 ): Promise<Fixture> {
@@ -385,6 +395,50 @@ describe('c57 seed apply + verify loopback', () => {
   it('pin mismatch fails closed before any lab mutation', async t => {
     const f = await fixture(t, { pin: { ...PIN, composeSha256: 'c'.repeat(64) } })
     await assertDrift(f, 'pin', 'PIN_MISMATCH')
+    assert.equal(f.app.requests(), 0)
+  })
+
+  it('a lab_inputs pin re-verifies a drifted work tree instead of refusing it', async t => {
+    const f = await fixture(t, {
+      recipe: recipe({ pin: LAB_INPUTS_PIN }),
+      pin: { ...PIN, baseTreeSha256: 'e'.repeat(64) },
+    })
+    const gen = await runLabSeedGeneration(f.input)
+    assert.deepEqual(
+      gen.manifest.personas.map(p => p.handle),
+      ['alice', 'bob'],
+    )
+    assert.deepEqual(gen.manifest.pin, LAB_INPUTS_PIN)
+  })
+
+  it('a lab_inputs pin still refuses compose and image drift before any lab mutation', async t => {
+    for (const pin of [
+      { ...PIN, composeSha256: 'c'.repeat(64) },
+      { ...PIN, registryBaseImageDigests: { 'postgres:16': `sha256:${'f'.repeat(64)}` } },
+      { ...PIN, registryBaseImageDigests: {} },
+    ]) {
+      const f = await fixture(t, { recipe: recipe({ pin: LAB_INPUTS_PIN }), pin })
+      await assertDrift(f, 'pin', 'PIN_MISMATCH')
+      assert.equal(f.app.requests(), 0)
+    }
+  })
+
+  it('a lab_inputs pin never weakens verification: a drifted tree that breaks whoami fails closed', async t => {
+    const f = await fixture(t, {
+      recipe: recipe({ pin: LAB_INPUTS_PIN }),
+      pin: { ...PIN, baseTreeSha256: 'e'.repeat(64) },
+      flags: { constantPrincipal: true },
+    })
+    await assertDrift(f, 'whoami', 'PRINCIPAL_COLLISION')
+  })
+
+  it('a work-tree pin is never satisfied by a lab-inputs-only observation', async t => {
+    const f = await fixture(t, { pin: LAB_INPUTS_PIN })
+    await assert.rejects(runLabSeedGeneration(f.input), (err: Error & { path?: string }) => {
+      assert.match(err.message, /PIN_MISMATCH/)
+      assert.equal(err.path, '$.pin.baseTreeSha256')
+      return true
+    })
     assert.equal(f.app.requests(), 0)
   })
 

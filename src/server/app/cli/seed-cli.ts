@@ -56,10 +56,10 @@ import {
   type SeedSynthTurnDriver,
 } from '../../runtime/lab/seed-synthesizer.ts'
 import { verifySeededState } from '../../runtime/lab/seed-verify.ts'
+import { loadApplyKey } from './seed-apply-key.ts'
 import {
   formatSeedCliHelp,
   parseSeedCliArgs,
-  type SeedApplyKeySource,
   type SeedCliArgs,
   type SeedCliTimeout,
   SeedCliUsageError,
@@ -278,25 +278,6 @@ function boundedSignal(operator: AbortSignal, timeout: SeedCliTimeout): AbortSig
       return AbortSignal.any([operator, AbortSignal.timeout(timeout.sec * 1000)])
     default:
       return assertNever(timeout, 'Unhandled seed CLI timeout')
-  }
-}
-
-async function loadApplyKey(source: SeedApplyKeySource): Promise<string> {
-  switch (source.kind) {
-    case 'argv':
-      return source.key
-    case 'file': {
-      const stat = await lstat(source.path)
-      if (!stat.isFile() || (stat.mode & 0o077) !== 0)
-        throw new SeedCliUsageError(
-          `--apply-key-file must be a regular file with mode 0600 (got ${(stat.mode & 0o777).toString(8)}).`,
-        )
-      const key = (await readFile(source.path, 'utf8')).replace(/\r?\n$/, '')
-      if (key.trim().length === 0) throw new SeedCliUsageError('--apply-key-file is empty.')
-      return key
-    }
-    default:
-      return assertNever(source, 'Unhandled apply key source')
   }
 }
 

@@ -294,6 +294,7 @@ const FROZEN: Record<string, FrozenSurface> = {
       'httpMethod',
       'httpStatus',
       'jsonPointer',
+      'labInputsPinSchema',
       'objectCore',
       'personaSchema',
       'readbackSchema',
@@ -307,7 +308,7 @@ const FROZEN: Record<string, FrozenSurface> = {
       'stepId',
       'whoamiSchema',
     ],
-    localClosureSha256: '174a3e46efed577ed1802206c0bb01dc4c293fd4b74e17c764dbcbe8ce9da7bc',
+    localClosureSha256: '20564e0e1b148047ea971e0793656a169c4e4c4552b3717f3da24f76fb7cb2c7',
   },
 }
 

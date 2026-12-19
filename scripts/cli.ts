@@ -45,9 +45,10 @@ import {
 } from './lib/cli-args.ts'
 import { cliPersonaCreateInput, loadPersonaSpecs, type ParsedPersonaConfig } from './lib/cli-persona-file.ts'
 import {
-  admitCliSeedPersonas, assertCliReposNotFrozenBlind, ensureCliRuntimeModelProfiles, openCliLabSeed, type CliLabSeed,
+  assertCliReposNotFrozenBlind, ensureCliRuntimeModelProfiles, openCliLabSeed, type CliLabSeed,
   resolveOperatorLabBoot, type CliLabSeedReport, type CliModelProfileSource,
 } from './lib/cli-lab-seed.ts'
+import { admitCliSeedPersonas } from '../src/server/app/cli/seed-persona-admit.ts'
 import { determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 import { computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 import { assertCliObjectPrototypeIntegrity, hardenCliProcess } from './lib/cli-process-hardening.ts'
@@ -57,9 +58,6 @@ export { loadPersonaFile, type ParsedPersonaConfig } from './lib/cli-persona-fil
 export { determineExitCode, determineExitCodeFromSarif, projectCliFindings, sarifReportableFindings } from './lib/cli-exit-code.ts'
 export { CLI_LOCAL_REPO_OWNER, cliLocalRepoName, computeGitDiffScope, mountLocalReposReadOnlyCopy } from './lib/cli-repo-mount.ts'
 export { assertCliObjectPrototypeIntegrity, hardenCliProcess, type CliHardeningStatus } from './lib/cli-process-hardening.ts'
-export {
-  admitCliSeedPersonas, loadCliSeedGeneration, type CliSeedBootObserver, type CliSeedGeneration,
-} from './lib/cli-lab-seed.ts'
 
 /**
  * Operator-requested engine wall-clock budget for an explicit `--timeout-sec`: the timeout minus a finalize margin

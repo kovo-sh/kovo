@@ -49,7 +49,9 @@ unprivileged container on an isolated network), never directly on the host.
    ```
 
    Replays the secret-free `seed-recipe.json` at `$0` model cost, verifies each persona, and publishes the
-   generation. Use `kovo seed synthesize ... --json` (model-backed, needs `--budget-usd` and `--timeout-sec`) when
+   generation. The apply key never goes on argv: the first `apply` generates it into `--apply-key-file` (mode 0600)
+   and later applies and `verify` reuse it; never print or copy that file. A recipe committed in the repo it seeds
+   pins `{"scope": "lab_inputs", "composeSha256": …, "registryBaseImageDigests": {…}}` instead of a work-tree hash. Use `kovo seed synthesize ... --json` (model-backed, needs `--budget-usd` and `--timeout-sec`) when
    the repo has no recipe yet, and `kovo seed verify ... --json` to re-check a seeded lab.
 
 4. **Scan the lab.**
