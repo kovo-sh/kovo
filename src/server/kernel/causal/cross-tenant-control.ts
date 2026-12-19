@@ -10,9 +10,9 @@
  *    operation, request plane, principal) on another object (`peerOwn`). The peer holds the operation's capability, so
  *    its denial is an object boundary, not a role or feature gate. It only ever narrows `peer_denied`.
  *
- * Two tenants (only the owner and the prober): every 2-tenant asymmetry is also what a legitimate grant puts on the wire
- * while the prober may READ the target, so a structurally valid `scope_partition` holds as the Bedrock
- * `2t_shared_workspace_ambiguous` unless it carries BOTH completions below (a readable or flat write never discharges):
+ * Two tenants (only the owner and the prober): every 2-tenant asymmetry is also what a legitimate grant puts on the wire,
+ * so a structurally valid `scope_partition` holds as the Bedrock `2t_shared_workspace_ambiguous`. Each completion
+ * below is still wire-checked (an incomplete one rejects), but none discharges (see `ownerSlot`):
  *  - Tier `2T-1` `scope_swap_denied`: the owner is wire-`403`-denied the probe's operation on the prober's own object
  *    (`swap`), which the prober is served (`proberOwn`, the P_cal parity twin). A one-way share into the prober's
  *    workspace, a maker-checker approval route, a `/edit` or `/flag` review route and an allow-listed drop inbox all
@@ -28,7 +28,9 @@
  *  - `ownerSlot: item_internal` (not `flat`): a keys-only path inside the item's own JSON body whose scalar the owner
  *    reads unchanged before and after the probe on the probe's exact target (an in-place transition: every container
  *    keeps its keys and length, so a collection append is no transition) and the prober reads different on its own
- *    P_cal object: the app's own data puts the two items in different partitions and the probe left it in place.
+ *    P_cal object. The path is caller-named and no host fact binds it to tenancy: an item-unique key (`id`), a
+ *    per-user creator key or a free-text field differs between any two items of one shared workspace exactly as a
+ *    tenant key does. So a complete partition still holds (Bedrock) until a host primitive attests the slot's tenancy.
  * Tenancy of a control principal is host persona custody (`PersonaTenancy`), never a model claim.
  */
 import { all, evaluateObligationTree, need } from '../primitives/obligation-core.ts'
@@ -275,7 +277,11 @@ export type CrossTenantReject =
   | { readonly reason: ForgeryPlaneCode }
 
 export type CrossTenantVerdict =
-  | { readonly kind: 'discharged'; readonly control: CrossTenantControl['kind'] }
+  | {
+      readonly kind: 'discharged'
+      /** A `scope_partition` never discharges (module doc: it is at best the Bedrock hold). */
+      readonly control: Exclude<CrossTenantControl['kind'], 'scope_partition'>
+    }
   | {
       readonly kind: 'held'
       readonly hold: '2t_shared_workspace_ambiguous'
@@ -592,7 +598,10 @@ function slotCompletion(
   }
 }
 
-/** A sound partition: discharged only read-isolated with an item-internal owner slot, else the Bedrock hold. */
+/**
+ * A sound partition is at best the Bedrock hold: a caller-named owner slot binds no tenancy (an item-unique `id` key
+ * differs across one shared workspace too), so even a read-isolated item-internal partition never discharges.
+ */
 function partitionVerdict(
   p: FactEvidenceProjection,
   w: TwoTenantPartition,
@@ -604,19 +613,17 @@ function partitionVerdict(
     isolationCompletion(p, probe, anchors, w.isolation) ??
     slotCompletion(p, probe, anchors, w.ownerSlot)
   if (miss !== null) return rejected(miss)
-  if (w.isolation.kind === 'readable' || w.ownerSlot.kind === 'flat')
-    return Object.freeze({
-      kind: 'held',
-      hold: '2t_shared_workspace_ambiguous',
-      tier: w.tier,
-      witness: w.kind,
-    })
-  return Object.freeze({ kind: 'discharged', control: 'scope_partition' })
+  return Object.freeze({
+    kind: 'held',
+    hold: '2t_shared_workspace_ambiguous',
+    tier: w.tier,
+    witness: w.kind,
+  })
 }
 
 /**
  * Classifies one cross-tenant control against the served probe (the probe's own acceptance is the caller's,
- * `dischargeNegControl`). A readable or flat 2-tenant partition is at best the Bedrock hold (module doc).
+ * `dischargeNegControl`). A 2-tenant partition is at best the Bedrock hold (module doc).
  */
 export function classifyCrossTenantControl(
   p: FactEvidenceProjection,

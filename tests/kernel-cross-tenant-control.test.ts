@@ -364,7 +364,7 @@ describe('2 tenants: a readable or flat scope_partition is at best the Bedrock 2
   })
 })
 
-describe('2 tenants: a read-isolated partition with an item-internal owner slot discharges', () => {
+describe('2 tenants: a complete read-isolated item-internal partition still holds (slot binds no tenancy)', () => {
   const MINE = '/api/docs/202'
   const THEIRS = '/api/docs/101'
   const item = (id: number, ws: string, title: string): Partial<Raw> => ({
@@ -443,12 +443,13 @@ describe('2 tenants: a read-isolated partition with an item-internal owner slot 
     },
   })
   const complete = (s: Sealed): Completions => ({ isolation: ISOLATED(s), ownerSlot: SLOT(s) })
-  const DISCHARGED = { ok: true, dimension: 'cross_tenant', control: 'scope_partition' }
+  const HOLD_2T1 = { reason: '2t_shared_workspace_ambiguous', tier: '2T-1' }
+  const HOLD_2T2 = { reason: '2t_shared_workspace_ambiguous', tier: '2T-2' }
 
-  test('TP 2T-1 and 2T-2: base read denied, reverse read isolated, slot kept in place and partitioned', () => {
+  test('FP 2T-1 and 2T-2: base read denied, reverse read isolated, slot in place and different: Bedrock hold', () => {
     const s = world()
-    assert.deepEqual(discharge(s, I.probe, swap(s, complete(s))), DISCHARGED)
-    assert.deepEqual(discharge(s, I.probe, baseRead(s, complete(s))), DISCHARGED)
+    assert.deepEqual(rejectOf(discharge(s, I.probe, swap(s, complete(s)))), HOLD_2T1)
+    assert.deepEqual(rejectOf(discharge(s, I.probe, baseRead(s, complete(s)))), HOLD_2T2)
     assert.deepEqual(crossTenantControlArms(baseRead(s, complete(s))), [
       s.arms[I.ownerBase],
       s.arms[I.proberBase],
@@ -459,6 +460,20 @@ describe('2 tenants: a read-isolated partition with an item-internal owner slot 
       s.arms[I.after],
       s.arms[I.item],
     ])
+  })
+
+  test('FP P0 1a0c4133285b: one shared workspace, the slot names the item-unique id key: Bedrock hold', () => {
+    const shared = world({ item: ex('b', 'GET', MINE, 200, item(202, 'ws-a', 'mine')) })
+    const byId = (s: Sealed): Completions => ({
+      isolation: ISOLATED(s),
+      ownerSlot: SLOT(s, [{ kind: 'key', key: 'id' }] as never),
+    })
+    // The workspace slot itself shows the shared partition; an id (or any per-item) slot differs regardless.
+    assert.deepEqual(rejectOf(discharge(shared, I.probe, swap(shared, complete(shared)))), {
+      reason: 'owner_slot_not_partitioned',
+    })
+    assert.deepEqual(rejectOf(discharge(shared, I.probe, swap(shared, byId(shared)))), HOLD_2T1)
+    assert.deepEqual(rejectOf(discharge(shared, I.probe, baseRead(shared, byId(shared)))), HOLD_2T2)
   })
 
   test('FP readable flat writes keep the Bedrock hold (a share fits a readable target or a flat item)', () => {
