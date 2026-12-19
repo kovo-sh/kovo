@@ -860,7 +860,8 @@ test('kovo scan: creates project + run, approves scope, waits, writes SARIF/Mark
   const fake = await scanServer(t, [HIGH_CONFIRMED, HIGH_CANDIDATE])
   const sarif = join(dir, 'reports', 'kovo.sarif')
   const markdown = join(dir, 'reports', 'kovo.md')
-  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, '--sarif', sarif, '--markdown', markdown, '--json'])
+  const reports = ['--sarif', sarif, '--markdown', markdown, '--json']
+  const r = await cli(['scan', ...SCAN_ARGS, '--url', fake.url, '--token', TOKEN, '--dir', home, ...reports])
   assert.equal(r.code, 2, r.stderr)
   const out = JSON.parse(r.stdout)
   assert.equal(out.exitCode, 2)

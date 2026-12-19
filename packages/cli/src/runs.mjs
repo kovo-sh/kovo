@@ -6,7 +6,9 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
 import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { assertModelCredit } from './model-credit.mjs'
-import { LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, normalizeOrigin } from './live-target.mjs'
+import {
+  LIVE_DEFAULT_BUDGET_PRESET, LIVE_DEFAULT_MAX_RPS, confirmationQuestion, confirmationRemediation, gateScanTarget, normalizeOrigin,
+} from './live-target.mjs'
 import { exportRunToRepo } from './run-export.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { readState } from './stack.mjs'
@@ -320,7 +322,9 @@ function hostLabel(origin) {
 function emitNeedsConfirmation(ctx, flags, started, target, limits) {
   const question = confirmationQuestion(target.origin, limits)
   const remediation = confirmationRemediation(target.origin)
-  const message = `${target.origin} is a live app, not Kovo's local lab. Ask the user this question word for word and wait for their own answer: ${question}`
+  const message =
+    `${target.origin} is a live app, not Kovo's local lab. ` +
+    `Ask the user this question word for word and wait for their own answer: ${question}`
   if (!flags.json) {
     ctx.err(message)
     for (const fix of remediation) ctx.err(fix.command ? `  ${fix.text} ${fix.command}` : `  ${fix.text}`)
@@ -369,12 +373,14 @@ export async function cmdScan(ctx, flags) {
   const budgetUsd = budget.usd
   const maxRps = maxRpsFlag ?? (live ? LIVE_DEFAULT_MAX_RPS : undefined)
   if (target.kind === 'too_many_live') {
-    throw new CliError(`Scan one live app at a time (got ${target.origins.join(', ')}).`, { exitCode: 8, hint: `kovo scan --origin ${target.origins[0]}` })
+    const hint = `kovo scan --origin ${target.origins[0]}`
+    throw new CliError(`Scan one live app at a time (got ${target.origins.join(', ')}).`, { exitCode: 8, hint })
   }
   if (target.kind === 'needs_confirmation') return emitNeedsConfirmation(ctx, flags, started, target, { maxRps, budgetUsd })
   const production = target.kind === 'live' && target.confirmation.kind === 'production'
   if (production && tierRaw === 3) {
-    throw new CliError('Production scans run read-only, so --tier 3 (which changes data) is refused.', { exitCode: 8, hint: 'Drop --tier 3, or test staging.' })
+    const hint = 'Drop --tier 3, or test staging.'
+    throw new CliError('Production scans run read-only, so --tier 3 (which changes data) is refused.', { exitCode: 8, hint })
   }
   // The server derives its read-only `prod_readonly` mode for a public project below tier 3 without `yolo`.
   const policy = production ? { approvalPolicy: 'strict' } : {}
@@ -452,7 +458,8 @@ export async function cmdScan(ctx, flags) {
   }
 
   if (flags.wait === false) {
-    if (flags.json) ctx.out(JSON.stringify({ runId, projectId, budget, target: targetSummary, url: `${conn.origin}/runs/${runId}` }, null, 2))
+    const url = `${conn.origin}/runs/${runId}`
+    if (flags.json) ctx.out(JSON.stringify({ runId, projectId, budget, target: targetSummary, url }, null, 2))
     else ctx.out(runId)
     return 0
   }
@@ -491,7 +498,9 @@ export async function cmdScan(ctx, flags) {
   const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
   const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, sarif.content, endedAt)
   if (flags.json) {
-    ctx.out(JSON.stringify({ ...summary, budget, target: targetSummary, failOn, exitCode, url: `${conn.origin}/runs/${runId}`, reports: written, export: exported }, null, 2))
+    const url = `${conn.origin}/runs/${runId}`
+    const out = { ...summary, budget, target: targetSummary, failOn, exitCode, url, reports: written, export: exported }
+    ctx.out(JSON.stringify(out, null, 2))
   } else {
     printSummary(ctx, summary)
     ctx.out(`Budget    : ${budgetLabel(budget)}`)

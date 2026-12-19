@@ -201,7 +201,8 @@ export async function cmdTargetConfirm(ctx, flags, positionals) {
   const previous = readConfirmationOrNull(home)
   mkdirSync(home, { recursive: true })
   writePrivateFile(targetPath(home), `${JSON.stringify(confirmation, null, 2)}\n`)
-  const replaced = previous !== null && previous.origin !== confirmation.origin ? ` It replaces the confirmation for ${previous.origin}.` : ''
+  const replaced =
+    previous !== null && previous.origin !== confirmation.origin ? ` It replaces the confirmation for ${previous.origin}.` : ''
   const mode = confirmation.kind === 'production'
     ? 'Production scans run read-only and refuse --tier 3.'
     : 'Kovo may create and change test data in this app.'

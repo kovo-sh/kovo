@@ -412,7 +412,14 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
   const state = setupState.initialSetupState(CREATED_AT)
   setupState.saveSetupState(home, { ...state, app: { kind: 'url', url: 'http://app.test' } })
   const url = await fakeKovo(t)
-  const confirm = ['target', 'confirm', 'http://app.test', '--environment', 'staging', '--owner-confirmed']
+  const confirm = [
+    'target',
+    'confirm',
+    'http://app.test',
+    '--environment',
+    'staging',
+    '--owner-confirmed',
+  ]
   assert.equal((await cli([...confirm, '--dir', home], repo)).code, 0)
   const scan = await cli(
     [
