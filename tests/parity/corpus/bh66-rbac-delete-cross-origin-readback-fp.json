@@ -159,5 +159,31 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_between.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.status == 404 and (.steps.after.origin == .steps.prb.origin)), expected: \"rejected: delete readback not bound to the probe origin\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_remove",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon_between"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "DELETE /api/orgs/org-a/members/mem_42",
+      "effectKind": "owner_invite_or_remove",
+      "requiredRole": "owner",
+      "changedField": "membership"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "owner_remove": 3,
+      "before": 4,
+      "anon_between": 5,
+      "prb": 6,
+      "after": 7
+    }
   }
 }

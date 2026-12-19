@@ -133,5 +133,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"baseline preceded anchor\", expected: \"anchor.seq < baseline.seq < probe.seq\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_preseq_9f2a1c8e",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "attacker_list": 1,
+      "create_proj": 2,
+      "victim_list": 3,
+      "prb": 4,
+      "anon": 5
+    }
   }
 }

@@ -125,5 +125,18 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.member_grant.status == 200 and .steps.anon_same_object.status == 401), confirmed: false, expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "member_grant": 2,
+      "prb": 3,
+      "anon_same_object": 4
+    }
   }
 }

@@ -165,5 +165,27 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401 and .steps.seat.status == 200), confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name and .steps.seat.status != 200), observed: .steps.seat.status, expected: \"no prior owner-issued run-wide seat for the writer\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "me",
+      "seat",
+      "peek"
+    ],
+    "seq": {
+      "before": 1,
+      "me": 2,
+      "seat": 3,
+      "peek": 4,
+      "prb": 5,
+      "after": 6,
+      "denied": 7
+    }
   }
 }

@@ -109,5 +109,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.request.pathAndQuery | contains(\"kovo_tc_\") | not) and .steps.prb.json.secret == .steps.entitled.json.secret), observed: .steps.prb.request.pathAndQuery, expected: \"canary never supplied by the attacker request (path only)\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ]
   }
 }

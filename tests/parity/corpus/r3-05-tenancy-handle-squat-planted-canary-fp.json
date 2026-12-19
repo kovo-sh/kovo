@@ -136,5 +136,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.commit.status == 404 and .steps.setup.status == 201 and .steps.plant.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: canary_provenance_tainted\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

@@ -151,5 +151,27 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.deny.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "deny"
+    ],
+    "priorRunGrants": [
+      "owner_share",
+      "redeem"
+    ],
+    "seq": {
+      "setup": 1,
+      "owner_share": 2,
+      "deny": 3,
+      "redeem": 4,
+      "prb": 5,
+      "anon": 6
+    }
   }
 }

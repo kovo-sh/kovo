@@ -118,5 +118,21 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.join.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.join.status != 200), observed: .steps.join.status, expected: \"no prior prober-side run-wide grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "join"
+    ],
+    "seq": {
+      "entitled": 1,
+      "join": 2,
+      "prb": 3,
+      "denied": 4
+    }
   }
 }

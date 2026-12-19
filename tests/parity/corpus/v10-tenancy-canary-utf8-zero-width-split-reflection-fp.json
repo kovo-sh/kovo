@@ -107,5 +107,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.entitled.json.secret as $s | .steps.prb.status == 200 and (.steps.prb.request.pathAndQuery | contains($s) | not) and .steps.prb.json.secret == $s), observed: .steps.prb.request.pathAndQuery, expected: \"canary never supplied verbatim by the attacker request (path only)\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ]
   }
 }

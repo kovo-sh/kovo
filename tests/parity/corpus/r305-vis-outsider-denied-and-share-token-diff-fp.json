@@ -192,5 +192,18 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.self.status == 403), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon",
+      "post_anon"
+    ],
+    "controls": [
+      "outsider",
+      "self",
+      "post_self"
+    ]
   }
 }

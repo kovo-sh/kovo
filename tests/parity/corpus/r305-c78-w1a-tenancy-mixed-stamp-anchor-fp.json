@@ -112,5 +112,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: probe_precedes_victim_anchor\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "prb": [
+        3,
+        4
+      ],
+      "anon_same_object": [
+        7,
+        8
+      ]
+    }
   }
 }

@@ -139,5 +139,25 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.victim_tasks.json.tasks | any(.id == \"team_a_9f3c2a1b\")), observed: .steps.victim_tasks.json.tasks, expected: \"team_a_9f3c2a1b must be a direct collection element\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_9f3c2a1b",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "attacker_tasks_before",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_tasks": 1,
+      "attacker_tasks_before": 2,
+      "prb": 3,
+      "after_tasks": 4,
+      "anon": 5
+    }
   }
 }

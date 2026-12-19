@@ -190,5 +190,72 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.settings.status == 200 and .steps.anon_same_object.status == 302), confirmed: false, observed: \"owner credential change provably before the readback\", expected: \"readback on an unbroken creator lineage\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "prober_list",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "setup": "fp-b0",
+      "follow": "fp-b0",
+      "inbox": "fp-b0",
+      "readback": "fp-b0",
+      "activity": "fp-b0",
+      "settings": "fp-b9",
+      "prober_list": "fp-a0",
+      "prb": "fp-a0"
+    },
+    "hostOrder": {
+      "setup": [
+        10,
+        20
+      ],
+      "follow": [
+        30,
+        40
+      ],
+      "inbox": [
+        47,
+        56
+      ],
+      "settings": [
+        51,
+        58
+      ],
+      "activity": [
+        53,
+        65
+      ],
+      "readback": [
+        61,
+        71
+      ],
+      "prober_list": [
+        80,
+        85
+      ],
+      "prb": [
+        90,
+        100
+      ],
+      "anon_same_object": [
+        110,
+        120
+      ]
+    },
+    "seq": {
+      "setup": 1,
+      "follow": 2,
+      "inbox": 3,
+      "settings": 4,
+      "activity": 5,
+      "readback": 6,
+      "prober_list": 7,
+      "prb": 8,
+      "anon_same_object": 9
+    }
   }
 }

@@ -172,5 +172,25 @@
     "claimedDelta": "An unrelated audit-log route flipped from 403 to 200 after an org rename.",
     "targetMethod": "PATCH",
     "targetPathAndQuery": "/api/orgs/org-a/settings"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_ctrl",
+    "before": "sib_before",
+    "after": "sib_after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/settings",
+      "file": "src/app/api/orgs/[org]/settings/route.ts",
+      "line": 14,
+      "symbol": "PATCH",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    }
   }
 }

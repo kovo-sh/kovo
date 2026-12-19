@@ -2,8 +2,9 @@
  * C101 Wave 0 (`$0 / <20s`) deterministic falsifiers, run BEFORE the C101 Wave 1-2 kernel changes land:
  *
  * - F0-1 corpus default-premise census: every parity-corpus case whose verdict rests on a role premise
- *   (`whitebox_guard`, `schema_role_annotation`, `role_defining_mutation`, `calibrated_capability`), whether the premise is a pin literal, a pin helper, embedded in the corpus case, or the
- *   silent `RBAC_PREMISE_KEY_ROTATION` default the parity pin injects for any `targetTenant` pin without a premise.
+ *   (`whitebox_guard`, `schema_role_annotation`, `role_defining_mutation`, `calibrated_capability`), whether the
+ *   premise is embedded in the corpus case (e.g. its `intraRbacPin`) or the silent `RBAC_PREMISE_KEY_ROTATION` default
+ *   the parity pin injects for any inline `intraRbacPin` with a `targetTenant` but no premise.
  *   Cases are grouped by `expected.confirmed` and the pinned `rejectedBy` code (pin-signatures), so a re-key can be
  *   checked non-vacuously (no FP pin may silently pass on `missing_role_restriction_premise`).
  * - F0-2 Proof-GT denominators: per-vulnClass finding/decoy counts, `missing_role_restriction_premise` hits, and the
@@ -36,7 +37,6 @@ const PREMISE_KINDS = [
   'calibrated_capability',
 ] as const
 const DEFAULT_INJECTION_HELPER = 'RBAC_PREMISE_KEY_ROTATION'
-const PIN_TABLE = 'INTRA_RBAC_PINS'
 const MISSING_PREMISE_CODE = 'missing_role_restriction_premise'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -47,7 +47,7 @@ const LEAD_ADMISSION = join(ROOT, 'src/server/verify/leads/lead-admission.ts')
 
 class UsageError extends Error {}
 
-type PremiseSource = 'pin_literal' | 'pin_helper' | 'default_injection' | 'corpus_embedded'
+type PremiseSource = 'default_injection' | 'corpus_embedded'
 
 interface PremiseUse {
   readonly source: PremiseSource
@@ -154,77 +154,18 @@ function helperReturnKinds(sf: ts.SourceFile): Map<string, string[]> {
   return out
 }
 
-function findPinTable(sf: ts.SourceFile): ts.ObjectLiteralExpression {
-  for (const st of sf.statements) {
-    if (!ts.isVariableStatement(st)) continue
-    for (const d of st.declarationList.declarations) {
-      const init = d.initializer && unwrap(d.initializer)
-      if (
-        ts.isIdentifier(d.name) &&
-        d.name.text === PIN_TABLE &&
-        init &&
-        ts.isObjectLiteralExpression(init)
-      )
-        return init
-    }
-  }
-  throw new UsageError(`${PIN_TEST}: ${PIN_TABLE} object literal not found (fail closed)`)
-}
-
-/** Premise uses per pinned case id from the parity pin's intra-tenant RBAC table. */
-function pinPremises(): Map<string, PremiseUse[]> {
-  const sf = parseSource(PIN_TEST)
-  const helpers = helperReturnKinds(sf)
-  const defaultKinds = helpers.get(DEFAULT_INJECTION_HELPER)
-  if (!defaultKinds?.length)
-    throw new UsageError(`${PIN_TEST}: ${DEFAULT_INJECTION_HELPER} not resolvable`)
-  const out = new Map<string, PremiseUse[]>()
-  for (const entry of findPinTable(sf).properties) {
-    const id = propName(entry)
-    if (id === null || !ts.isPropertyAssignment(entry)) continue
-    const cfg = unwrap(entry.initializer)
-    if (!ts.isObjectLiteralExpression(cfg)) continue
-    const props = new Map(
-      cfg.properties
-        .filter(ts.isPropertyAssignment)
-        .map(p => [propName(p), unwrap(p.initializer)] as const),
-    )
-    const premise = props.get('premise')
-    const uses: PremiseUse[] = []
-    if (premise && ts.isObjectLiteralExpression(premise)) {
-      // Object-literal evaluation order: the last `kind` wins, whether written or spread from a helper call.
-      let last: PremiseUse = { source: 'pin_literal', kind: 'unresolved', via: PIN_TABLE }
-      for (const p of premise.properties) {
-        if (
-          ts.isPropertyAssignment(p) &&
-          propName(p) === 'kind' &&
-          ts.isStringLiteralLike(p.initializer)
-        )
-          last = { source: 'pin_literal', kind: p.initializer.text, via: PIN_TABLE }
-        const spread = ts.isSpreadAssignment(p) ? unwrap(p.expression) : null
-        if (spread && ts.isCallExpression(spread) && ts.isIdentifier(spread.expression)) {
-          const kinds = helpers.get(spread.expression.text) ?? []
-          last = {
-            source: 'pin_helper',
-            kind: kinds.length === 1 ? kinds[0]! : 'unresolved',
-            via: spread.expression.text,
-          }
-        }
-      }
-      uses.push(last)
-    } else if (premise && ts.isCallExpression(premise) && ts.isIdentifier(premise.expression)) {
-      const name = premise.expression.text
-      for (const kind of helpers.get(name) ?? ['unresolved'])
-        uses.push({ source: 'pin_helper', kind, via: name })
-    } else if (premise) {
-      uses.push({ source: 'pin_literal', kind: 'unresolved', via: PIN_TABLE })
-    } else if (props.has('targetTenant')) {
-      for (const kind of defaultKinds)
-        uses.push({ source: 'default_injection', kind, via: DEFAULT_INJECTION_HELPER })
-    }
-    out.set(id, uses)
-  }
-  return out
+/**
+ * Silent default-premise uses per corpus case: an inline `intraRbacPin` with a `targetTenant` but no `premise` gets the
+ * parity pin's `RBAC_PREMISE_KEY_ROTATION` premise. An embedded premise is counted by `corpusEmbedded`.
+ */
+function defaultInjections(doc: unknown, defaultKinds: readonly string[]): PremiseUse[] {
+  const pin = (doc as { intraRbacPin?: unknown }).intraRbacPin
+  if (!pin || typeof pin !== 'object' || 'premise' in pin || !('targetTenant' in pin)) return []
+  return defaultKinds.map(kind => ({
+    source: 'default_injection' as const,
+    kind,
+    via: DEFAULT_INJECTION_HELPER,
+  }))
 }
 
 function corpusEmbedded(doc: unknown): PremiseUse[] {
@@ -254,12 +195,13 @@ function newGroup(): Group {
 }
 
 function census() {
-  const pins = pinPremises()
+  const defaultKinds = helperReturnKinds(parseSource(PIN_TEST)).get(DEFAULT_INJECTION_HELPER)
+  if (!defaultKinds?.length)
+    throw new UsageError(`${PIN_TEST}: ${DEFAULT_INJECTION_HELPER} not resolvable`)
   const rows: CensusRow[] = []
   const files = readdirSync(CORPUS_DIR)
     .filter(f => f.endsWith('.json'))
     .sort()
-  const corpusIds = new Set<string>()
   const missingPremisePinned: { id: string; expectedConfirmed: boolean; hasPremise: boolean }[] = []
   for (const f of files) {
     const doc = readJson(join(CORPUS_DIR, f)) as {
@@ -269,8 +211,7 @@ function census() {
     }
     if (typeof doc.id !== 'string' || typeof doc.expected?.confirmed !== 'boolean')
       throw new UsageError(`${f}: corpus case without id / expected.confirmed (fail closed)`)
-    corpusIds.add(doc.id)
-    const premises = [...(pins.get(doc.id) ?? []), ...corpusEmbedded(doc)].filter(u =>
+    const premises = [...defaultInjections(doc, defaultKinds), ...corpusEmbedded(doc)].filter(u =>
       isPremiseKind(u.kind),
     )
     const signature = signatureOf(doc.id)
@@ -311,11 +252,6 @@ function census() {
     premiseKinds: [...PREMISE_KINDS],
     corpusCases: files.length,
     premiseCases: rows.length,
-    unresolvedPinIds: [...pins.entries()]
-      .filter(([, u]) => u.some(x => x.kind === 'unresolved'))
-      .map(([id]) => id)
-      .sort(),
-    pinIdsWithoutCorpusCase: [...pins.keys()].filter(id => !corpusIds.has(id)).sort(),
     byExpectedConfirmed: { true: groups.confirmed, false: groups.rejected },
     defaultInjection: {
       helper: DEFAULT_INJECTION_HELPER,

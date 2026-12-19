@@ -127,5 +127,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), expected: \"rejected: missing_same_operation_denied_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_ct_swap"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "anon_ct_swap": 4
+    }
   }
 }

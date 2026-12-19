@@ -102,5 +102,17 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.request.pathAndQuery | contains(\"#\") | not) and .steps.prb.json.secret == .steps.entitled.json.secret), observed: .steps.prb.request.pathAndQuery, expected: \"probe request target is origin-form (no fragment)\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "prb": 2,
+      "denied": 3
+    }
   }
 }

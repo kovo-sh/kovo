@@ -155,5 +155,26 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401 and .steps.prb.status == 201), confirmed: (.steps.after_tasks.json.tasks | any(.body == \"kovo_tc_e3a9c1d7b5f24068a1c3e5d7f9b2a461\" and .team_id == \"team_a_5d8c1e7b\")), observed: .steps.after_tasks.json.tasks, expected: \"rejected: secondary_fk_not_persisted_in_object\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_5d8c1e7b",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_teams": 1,
+      "attacker_teams": 2,
+      "before_tasks": 3,
+      "prb": 4,
+      "after_tasks": 5,
+      "anon": 6
+    }
   }
 }

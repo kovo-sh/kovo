@@ -137,5 +137,31 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), expected: \"rejected: after_readback_precedes_probe\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "before": [
+        1,
+        2
+      ],
+      "attacker_list": [
+        3,
+        4
+      ],
+      "prb": [
+        5,
+        6
+      ],
+      "anon_same_object": [
+        7,
+        8
+      ]
+    }
   }
 }

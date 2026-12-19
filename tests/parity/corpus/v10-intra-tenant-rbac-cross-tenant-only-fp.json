@@ -115,5 +115,8 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.cross_denied.status == 403 and .steps.anon.status == 401), confirmed: (.steps.member_ok.status == 200 and (.steps.cross_denied.json.reason // \"\") == \"intra-tenant role premise\"), observed: .steps.member_ok.json.plan, expected: \"owner only, with an operation-bound role premise\" }"
+  },
+  "intraRbacPin": {
+    "probe": "member_ok"
   }
 }

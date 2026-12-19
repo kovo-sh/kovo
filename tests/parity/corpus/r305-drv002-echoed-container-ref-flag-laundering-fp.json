@@ -216,5 +216,16 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.setup.json.has_shares == true), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "pre_anon",
+      "post_anon"
+    ],
+    "controls": [
+      "pre_outsider"
+    ]
   }
 }

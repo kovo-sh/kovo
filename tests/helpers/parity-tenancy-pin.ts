@@ -2,10 +2,10 @@
  * Self-describing tenancy parity pins (Golden Architecture Law #8, zero-contention registries).
  *
  * `tests/kernel-parity-pin.test.ts` replays tenancy-canary corpus cases with a per-case `TenancyPin` that picks
- * which recorded exchanges feed the oracle. A new case embeds that pin as a typed top-level `tenancyPin` block
- * in its own `tests/parity/corpus/<id>.json` instead of growing the shared `TENANCY_PINS` table (whose size is
- * pinned shrink-only by `scripts/check-zero-contention-registries.ts`). The validator below fails closed on any
- * unknown key, wrong value type, or a case pinned in both places.
+ * which recorded exchanges feed the oracle. Every case embeds that pin as a typed top-level `tenancyPin` block in
+ * its own `tests/parity/corpus/<id>.json`; the retired shared `TENANCY_PINS` table stays deleted
+ * (`scripts/check-zero-contention-registries.ts`, `absent_anchor`). The validator below fails closed on any unknown
+ * key or wrong value type.
  */
 import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 
@@ -233,30 +233,12 @@ export interface TenancyPinnedCase {
   readonly tenancyPin?: unknown
 }
 
-/**
- * The tenancy pin for one corpus case: its inline `tenancyPin` block, else the legacy `registry` entry. Fails closed
- * when the case is pinned in both places, the inline block is malformed, or neither source pins it.
- */
-export function resolveTenancyPin(
-  c: TenancyPinnedCase,
-  registry: Readonly<Record<string, TenancyPin>>,
-): TenancyPin {
-  const legacy = Object.hasOwn(registry, c.id) ? registry[c.id] : undefined
-  if (c.tenancyPin !== undefined) {
-    if (legacy !== undefined) {
-      throw new Error(
-        `${c.id}: pinned both inline (tenancyPin) and in TENANCY_PINS; delete the TENANCY_PINS entry`,
-      )
-    }
-    return parseInlineTenancyPin(c.id, c.tenancyPin)
-  }
-  if (legacy === undefined)
+/** The tenancy pin for one corpus case: its validated inline `tenancyPin` block. Fails closed when it is absent or malformed. */
+export function resolveTenancyPin(c: TenancyPinnedCase): TenancyPin {
+  if (c.tenancyPin === undefined)
     throw new Error(`${c.id}: no tenancy pin (embed a tenancyPin block in its corpus JSON)`)
-  return legacy
+  return parseInlineTenancyPin(c.id, c.tenancyPin)
 }
 
-/** True when the case carries its own inline pin or a legacy registry entry. */
-export const hasTenancyPin = (
-  c: TenancyPinnedCase,
-  registry: Readonly<Record<string, TenancyPin>>,
-): boolean => c.tenancyPin !== undefined || Object.hasOwn(registry, c.id)
+/** True when the case embeds an inline `tenancyPin` block. */
+export const hasTenancyPin = (c: TenancyPinnedCase): boolean => c.tenancyPin !== undefined

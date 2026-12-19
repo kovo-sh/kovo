@@ -191,5 +191,23 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_post.status == 401), confirmed: (.steps.prb.status == 200 and .steps.third_post.status != 200), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_pre",
+      "anon_post"
+    ],
+    "controls": [
+      "third_pre",
+      "third_post",
+      "owner_read"
+    ],
+    "fingerprints": {
+      "setup": "fp-a0",
+      "owner_read": "fp-a0",
+      "prb": "fp-b0"
+    }
   }
 }

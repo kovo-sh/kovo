@@ -200,5 +200,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.sib_before.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.sib_after.status == 200), observed: .steps.sib_after.status, expected: 403 }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_ctrl",
+    "before": "sib_before",
+    "after": "sib_after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "role_defining_mutation",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/orgs/org-a/members/mem_a1",
+      "effectKind": "role_change",
+      "requiredRole": "owner",
+      "changedField": "role"
+    }
   }
 }

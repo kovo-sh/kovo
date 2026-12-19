@@ -186,5 +186,16 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.last_editor == \"usr_b7k2m9q4\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "pre_anon",
+      "post_anon"
+    ],
+    "controls": [
+      "pre_outsider"
+    ]
   }
 }

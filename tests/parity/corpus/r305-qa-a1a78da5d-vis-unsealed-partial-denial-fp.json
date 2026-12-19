@@ -229,5 +229,26 @@
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.pre_anon.status == 401 and .steps.pre_self.status == 403), confirmed: false, observed: .steps.mid_c.status, expected: \"rejected: victim_anchor_public_or_shared\" }"
   },
-  "source": "independent_review"
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "pre_anon",
+      "post_anon"
+    ],
+    "controls": [
+      "pre_self",
+      "post_self"
+    ],
+    "rawRequestBodies": {
+      "setup": "{\"title\":\"Q3 plan\",\"visibility\":\"moderation\",\"body\":\"kovo_tc_9b4e2d7a1c6f3e8b5d0a7c2e9f4b1d6a\"}",
+      "pre_anon": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "pre_self": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "mid_c": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id body auditNote } }\",\"variables\":{},\"variables\":{}}",
+      "prb": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "post_anon": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}",
+      "post_self": "{\"query\":\"query { thread(id: \\\"thr_k4v1\\\") { id title visibility body } }\"}"
+    }
+  }
 }

@@ -140,5 +140,9 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup"
   }
 }

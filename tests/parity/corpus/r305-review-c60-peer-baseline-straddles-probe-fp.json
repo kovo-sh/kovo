@@ -121,5 +121,32 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon_same_object.status == 401), confirmed: false, observed: \"peer baseline still in flight when the probe was sent\", expected: \"setup.done < peer_list.sent and peer_list.done < prb.sent\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "peerIsolation": true,
+    "anon": [
+      "anon_same_object"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "peer_list": [
+        3,
+        6
+      ],
+      "prb": [
+        4,
+        7
+      ],
+      "anon_same_object": [
+        8,
+        9
+      ]
+    }
   }
 }

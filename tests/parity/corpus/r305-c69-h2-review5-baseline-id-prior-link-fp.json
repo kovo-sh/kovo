@@ -131,5 +131,25 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.id == \"doc_Shared8291\"), expected: \"rejected: intervening_share_or_grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "doc_Shared8291",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "bookmarks"
+    ],
+    "seq": {
+      "bookmarks": 1,
+      "victim_list": 2,
+      "attacker_list": 3,
+      "prb": 4,
+      "anon": 5
+    }
   }
 }

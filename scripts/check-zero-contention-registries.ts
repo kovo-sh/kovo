@@ -2,10 +2,10 @@
 /**
  * Zero-contention registry ratchet (Golden Architecture Law #8; hermetic, read-only, AST-only, <2s).
  *
- * Monolithic hand-edited registries serialize every parallel lane on one hot file. One is frozen shrink-only, one is
- * retired and pinned absent:
- *   - `TENANCY_PINS` in `tests/kernel-parity-pin.test.ts`: new tenancy corpus cases embed a typed `tenancyPin`
- *     block in their own `tests/parity/corpus/<id>.json` (validated by `tests/helpers/parity-tenancy-pin.ts`).
+ * Monolithic hand-edited registries serialize every parallel lane on one hot file. Retired hubs are pinned absent:
+ *   - `TENANCY_PINS` / `INTRA_RBAC_PINS` in `tests/kernel-parity-pin.test.ts` (`absent_anchor`, ceiling 0): every
+ *     tenancy / intra-tenant RBAC corpus case embeds a typed `tenancyPin` / `intraRbacPin` block in its own
+ *     `tests/parity/corpus/<id>.json` (validated by `tests/helpers/parity-{tenancy,intra-rbac}-pin.ts`).
  *   - the retired `settlementArms` auto-armer dispatch table of `src/server/verify/coding-prove/prove-host-settlement.ts`
  *     (`absent_anchor`, ceiling 0): every settlement kind is a generated flat route settlement
  *     (`oracles/<kind>.settle.ts`), a new oracle family its own per-oracle module (`oracles/<id>/{spec,settle}.ts`);
@@ -69,11 +69,22 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
   {
     id: 'tenancy-pins',
     file: 'tests/kernel-parity-pin.test.ts',
-    kind: 'object_literal_entries',
+    // Every tenancy parity case embeds its typed `tenancyPin` block in its own corpus JSON; the table is retired.
+    kind: 'absent_anchor',
     anchor: 'TENANCY_PINS',
-    ceiling: 576,
+    ceiling: 0,
     remediation:
-      'embed a typed `tenancyPin` block in tests/parity/corpus/<id>.json instead of adding a TENANCY_PINS key',
+      'embed a typed `tenancyPin` block in tests/parity/corpus/<id>.json instead of a TENANCY_PINS table',
+  },
+  {
+    id: 'intra-rbac-pins',
+    file: 'tests/kernel-parity-pin.test.ts',
+    // Every intra-tenant RBAC parity case embeds its typed `intraRbacPin` block in its own corpus JSON.
+    kind: 'absent_anchor',
+    anchor: 'INTRA_RBAC_PINS',
+    ceiling: 0,
+    remediation:
+      'embed a typed `intraRbacPin` block in tests/parity/corpus/<id>.json instead of an INTRA_RBAC_PINS table',
   },
   {
     id: 'prove-host-settlement-arms',

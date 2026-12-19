@@ -131,5 +131,15 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.create.status == 201 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json.results[]? | select(.id == \"med_b1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "create",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ]
   }
 }

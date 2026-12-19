@@ -116,5 +116,21 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.victim_list.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and ((.steps.attacker_list.json.projects | map(.id) | index(\"proj_shared_9f2a1c8e\")) == null)), observed: .steps.attacker_list.json.projects, expected: \"victim baseline object absent from org_b_owner collection\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_shared_9f2a1c8e",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_list": 1,
+      "attacker_list": 2,
+      "prb": 3,
+      "anon": 4
+    }
   }
 }
