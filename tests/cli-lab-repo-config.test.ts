@@ -136,7 +136,10 @@ test('lab boot writes .kovo/.gitignore with .env, appends to one without it, and
 
   const custom = fixture(t, { '.kovo/.gitignore': 'tmp/' })
   await boot(custom, fakeEngine(model(custom.repo, custom.project)).engine)
-  assert.equal(readFileSync(join(custom.repo, '.kovo', '.gitignore'), 'utf8'), 'tmp/\n.env\nruns/\n')
+  assert.equal(
+    readFileSync(join(custom.repo, '.kovo', '.gitignore'), 'utf8'),
+    'tmp/\n.env\nruns/\n',
+  )
 
   const done = fixture(t, { '.kovo/.gitignore': 'tmp/\n.env\nruns/\n' })
   await boot(done, fakeEngine(model(done.repo, done.project)).engine)
