@@ -35,6 +35,10 @@ import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host
 import { roundHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import { openPlaywrightRoundRecorder } from '../src/server/verify/coding-prove/prove-playwright-round-recorder.ts'
 import { noteRealmCopy } from '../src/server/verify/coding-prove/prove-realm-copy-identity.ts'
+import { kovoUsersApi } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
+import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
+import { commitRoundExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
@@ -299,7 +303,7 @@ describe('kovo.diff multi-write ambiguity fails closed', () => {
           return pageResponse(id)
         },
       }),
-      isMisuse(/returned a page response but sent 2 state-changing/),
+      isMisuse(/returned a response but sent 2 state-changing/),
     )
     // A read return beside the phase's one write: the write is the phase's operation, never the read.
     await assert.rejects(
@@ -311,7 +315,7 @@ describe('kovo.diff multi-write ambiguity fails closed', () => {
           return pageResponse(await page.hop({ path: '/api/notes/9', resourceType: 'fetch' }))
         },
       }),
-      isMisuse(/returned a page response but sent 1 state-changing/),
+      isMisuse(/returned a response but sent 1 state-changing/),
     )
   })
 
@@ -487,6 +491,126 @@ describe('probe hop claim: one claim shared by script and page hops', () => {
     assert.deepEqual(
       bound.map(b => Object.keys(b)),
       [['control'], ['probe']],
+    )
+  })
+})
+
+/**
+ * The production `user.fetch` (`kovoUsersApi`) over a structural round `kovo.http`: it commits the exchange into the
+ * round ledger, records it on the calling phase's scope and resolves with the host response view
+ * (`frameProveHttpResponse`), as the round sandbox's `kovo.http` does.
+ */
+function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
+  const persona = (id: string, authenticated: boolean) => ({
+    id,
+    tenant: null,
+    role: null,
+    authenticated,
+    rank: null,
+    label: null,
+  })
+  const http = async (who: unknown, url: unknown): Promise<unknown> => {
+    const path = String(url)
+    const sentOrder = tap.tick()
+    const recorded = commitRoundExchange(core, state, {
+      recorderExchangeId: null,
+      persona: String(who),
+      usedHandles: new Set(),
+      status: 200,
+      roleTag: null,
+      sentOrder,
+      doneOrder: tap.tick(),
+      build: ({ exchangeId, seq }) =>
+        ({
+          exchangeId,
+          seq,
+          origin: APP,
+          method: 'GET',
+          path,
+          status: 200,
+          responseHeaders: { 'content-type': 'application/json' },
+          responseBody: '{"ok":true}',
+          actorPersona: String(who),
+          usedHandles: [],
+        }) as unknown as RecordedProveExchange,
+    })
+    recordScopedExchange(recorded)
+    return frameProveHttpResponse(recorded, recorded.responseBody, t => t)
+  }
+  const users = kovoUsersApi({
+    personas: [persona('owner', true), persona('outsider', true), persona('anonymous', false)],
+    http,
+    secret: () => undefined,
+    pages: {} as never,
+    loginAs: () => Promise.reject(new Error('unused')),
+    disposable: () => {
+      throw new Error('unused')
+    },
+    disposableUser: undefined,
+  })
+  const byId = (id: string) => users.all.find(u => u.id === id)!
+  return { owner: byId('owner'), outsider: byId('outsider') }
+}
+
+/** The membrane's realm copy of a host response (what `return res` hands back to the host). */
+function realmCopyOf(host: unknown): object {
+  const copy = Object.freeze({})
+  noteRealmCopy(copy, host as object)
+  return copy
+}
+
+describe('kovo.diff Tier-1 explicit user.fetch response return', () => {
+  test('a mixed page-and-fetch read phase resolves on the returned user.fetch response, never Tier-2', async () => {
+    const { core, state, tap } = roundOf()
+    const { owner, outsider } = usersOf(core, state, tap)
+    const control = async () => owner.fetch('/api/notes/9')
+    const mixed = async (explicit: boolean) => {
+      const page = openLease(tap, 'outsider')
+      await page.hop({ path: '/notes', resourceType: 'document' })
+      await page.hop({ path: '/api/poll?i=1', resourceType: 'xhr' })
+      const res = await outsider.fetch('/api/notes/9')
+      await page.hop({ path: '/api/poll?i=2', resourceType: 'xhr' })
+      return explicit ? realmCopyOf(res) : undefined
+    }
+    await assert.rejects(
+      diffOf(state).diff({ control, probe: () => mixed(false) }),
+      isMisuse(/probe sent 4 requests \(0 state-changing\).*user\.fetch/),
+    )
+    const { diff, calls, byId } = diffOf(state)
+    const out = await diff({ control, probe: () => mixed(true) })
+    assert.equal(out.probe, 'GET /api/notes/9 200')
+    const probe = byId(calls[0]!.probe)
+    assert.equal(probe.actorPersona, 'outsider')
+    assert.equal(probe.method, 'GET')
+    assert.equal(probe.path, '/api/notes/9')
+  })
+
+  test('FP clean twin: a returned user.fetch response of another phase, or beside a write, fails closed', async () => {
+    const { core, state, tap } = roundOf()
+    const { owner, outsider } = usersOf(core, state, tap)
+    let planted: unknown = null
+    await assert.rejects(
+      diffOf(state).diff({
+        setup: async () => void (planted = await owner.fetch('/api/notes/9')),
+        control: async () => owner.fetch('/api/notes/9'),
+        probe: async () => {
+          await outsider.fetch('/api/notes/9')
+          await openLease(tap, 'outsider').hop({ path: '/api/poll', resourceType: 'xhr' })
+          return realmCopyOf(planted)
+        },
+      }),
+      isMisuse(/returned a response this phase has no ledger row for/),
+    )
+    await assert.rejects(
+      diffOf(state).diff({
+        control: async () => owner.fetch('/api/notes/9'),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          await page.hop({ method: 'POST', path: '/notes/9/archive', resourceType: 'fetch' })
+          return realmCopyOf(await outsider.fetch('/api/notes/9'))
+        },
+      }),
+      isMisuse(/returned a response but sent 1 state-changing/),
     )
   })
 })

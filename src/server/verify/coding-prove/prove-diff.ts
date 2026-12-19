@@ -7,7 +7,9 @@
  * {@link ExchangeScope} (`prove-exchange-scope.ts`) records every `kovo.http` / `user.fetch` exchange it sends, and the arm
  * store below carries the active phase across nested `fetch()` / browser calls, so a `user.newPage()` opened inside
  * an arm is that arm's own blank browser context and is closed when the arm ends (no cookie / storage bleed between
- * `control` and `probe`).
+ * `control` and `probe`). Its broker jar is a fork of the round's ({@link diffArmJarForkRole}): a `control` / `probe`
+ * page starts from the round jar's cookies and anti-forgery tokens, and its `Set-Cookie` rotations never reach a sibling
+ * phase or the round itself.
  *
  * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange: its `kovo.http` / `user.fetch` hops
  * plus the committed hops of every live page the phase opened (a page's hops belong to the phase that opened it; the
@@ -19,8 +21,9 @@
  *   - The tag-free causal slot resolver (`prove-causal-slot-resolver.ts`) then picks the phase's single state-changing
  *     request (as its last request), else its single request, all sent by one jar; no request, two jars, two writes,
  *     a request after the write or two reads are refused.
- *   - Explicit return: the phase returns a page response (`return await page.waitForResponse(...)`, `page.goto()`);
- *     its request's round exchange (registered in a `WeakMap` when the response was handed to the script), collapsed
+ *   - Explicit return: the phase returns a page response (`return await page.waitForResponse(...)`, `page.goto()`)
+ *     or a `user.fetch()` response; its request's round exchange (registered in a `WeakMap` when the response was
+ *     handed to the script), collapsed
  *     to its redirect-chain head, must be a hop of this phase and every state-changing request of the phase must BE
  *     that exchange. It resolves only the resolver's read ambiguity (a noisy SPA), never a write, jar or order one.
  *
@@ -137,6 +140,18 @@ export function claimDiffProbeHop(): boolean {
   return true
 }
 
+/** The `kovo.diff` phases whose pages ride a fork of the round jar (the broker's `sessionGroupRole`). */
+export type DiffJarForkRole = 'control' | 'probe'
+
+/**
+ * The jar fork of a page opened in the calling async context: a `kovo.diff` `control` / `probe` phase's pages ride their
+ * own fork of the round jar (`null`: any other phase, or outside every `kovo.diff`: the round jar itself).
+ */
+export function diffArmJarForkRole(): DiffJarForkRole | null {
+  const phase = diffArmStore.getStore()?.phase
+  return phase === 'control' || phase === 'probe' ? phase : null
+}
+
 /** A page opened inside a `kovo.diff` phase belongs to that phase and closes when it ends (returned unchanged). */
 export function enrolDiffArmPage(page: KovoPage): KovoPage {
   diffArmStore.getStore()?.pages.push(page)
@@ -158,14 +173,26 @@ export function noteDiffArmUnrecordedPageHop(): void {
 }
 
 /**
- * Tier 1: every page response handed to the script, mapped to the round exchange id of the request it answered
- * (`null`: a response with no round ledger row). Weak: dropped with the response object.
+ * Tier 1: every page response and `user.fetch()` response handed to the script, mapped to the round exchange id of the
+ * request it answered (`null`: a response with no round ledger row). Weak: dropped with the response object.
  */
-const DIFF_PAGE_RESPONSES = new WeakMap<object, string | null>()
+const DIFF_RETURNED_RESPONSES = new WeakMap<object, string | null>()
 
 /** Register a script-facing page response and its request's round exchange id (`null`: no ledger row). */
 export function bindDiffPageResponse(response: object, roundExchangeId: string | null): void {
-  DIFF_PAGE_RESPONSES.set(response, roundExchangeId)
+  DIFF_RETURNED_RESPONSES.set(response, roundExchangeId)
+}
+
+/**
+ * Register the host response view a `user.fetch()` resolved with (`frameProveHttpResponse`: the host-built record of
+ * one recorded round exchange, never a script object) under its own exchange id; returned unchanged.
+ */
+export function bindDiffFetchResponse(response: unknown): unknown {
+  if (response !== null && typeof response === 'object') {
+    const id: unknown = Reflect.get(response, 'exchangeId')
+    if (typeof id === 'string') DIFF_RETURNED_RESPONSES.set(response, id)
+  }
+  return response
 }
 
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
@@ -221,26 +248,26 @@ function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedPro
   const resolved = resolveCausalSlot(units)
   // The script returns the realm copy of the host response record; its host source is the registered key.
   const value = hostRecordOfRealmCopy(run.value) ?? run.value
-  if (typeof value === 'object' && value !== null && DIFF_PAGE_RESPONSES.has(value)) {
-    const id = DIFF_PAGE_RESPONSES.get(value) ?? null
+  if (typeof value === 'object' && value !== null && DIFF_RETURNED_RESPONSES.has(value)) {
+    const id = DIFF_RETURNED_RESPONSES.get(value) ?? null
     const hit = id === null ? undefined : byId.get(id)
     if (hit === undefined)
       throw misuse(
-        `${label} returned a page response this phase has no ledger row for: return a response of a page the ` +
-          'phase opened (a passive static resource is never an operation)',
+        `${label} returned a response this phase has no ledger row for: return a response of a request the ` +
+          'phase sent (a passive static resource is never an operation)',
       )
     const head = headOf(hit)
     const writes = units.filter(e => !isReplaySafeReadMethod(e.method))
     if (writes.some(w => w !== head))
       throw misuse(
-        `${label} returned a page response but sent ${writes.length} state-changing request(s) another request ` +
+        `${label} returned a response but sent ${writes.length} state-changing request(s) another request ` +
           'among them: a phase is attributed to its one state-changing request: move preparation into setup',
       )
     if (resolved.kind === 'resolved' && resolved.exchange === head) return head
     // An explicit return disambiguates reads only: a jar, order or write refusal still fails closed.
     if (resolved.kind === 'refused' && resolved.refusal.kind === 'ambiguous_reads') return head
     if (resolved.kind === 'refused') throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
-    throw misuse(`${label} returned a page response that is not its attributed request`)
+    throw misuse(`${label} returned a response that is not its attributed request`)
   }
   if (resolved.kind === 'resolved') return resolved.exchange
   throw misuse(
@@ -254,7 +281,10 @@ function pageHintOf(refusal: CausalSlotRefusal): string {
     case 'no_exchange':
       return " (a page's requests belong to the phase that opened it: call user.newPage() inside the phase)"
     case 'ambiguous_reads':
-      return ', else the page response it returns (`return await page.waitForResponse(...)`)'
+      return (
+        ', else the response it returns (`return await page.waitForResponse(...)` or ' +
+        '`return await user.fetch(...)`)'
+      )
     case 'mixed_jar_lineage':
     case 'ambiguous_writes':
     case 'trailing_after_write':

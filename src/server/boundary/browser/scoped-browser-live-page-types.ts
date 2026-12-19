@@ -236,6 +236,15 @@ export type LiveRoundJarAssignment =
   | { readonly kind: 'unavailable'; readonly reason: string }
 
 /**
+ * The jar a round page opened in the calling async context rides ({@link LiveRoundTap.jarFork}): the round jar itself,
+ * or the broker's fork of it under `sessionGroupRole` (`forkFromRound`: a `kovo.diff` `control` / `probe` phase page),
+ * seeded from the round jar's cookies and anti-forgery tokens and never writing back into it or a sibling fork.
+ */
+export type LiveRoundJarFork =
+  | { readonly kind: 'round' }
+  | { readonly kind: 'fork'; readonly sessionGroupRole: 'control' | 'probe' }
+
+/**
  * A proof round's tap on a live page lease: the round jar the lease's hops ride (`scopeRef`, the round's broker session
  * handle: explicit, never inferred), the round's host order clock, the shared round exchange ledger commit, and the
  * round's jar-rotation feed (a round `kovo.http` hop that rotated the jar re-mirrors it into the page).
@@ -249,6 +258,8 @@ export interface LiveRoundTap {
    * closed rather than ride a split jar.
    */
   readonly assignment: LiveRoundJarAssignment
+  /** Read once in the async context that opens the lease: whether its page rides the round jar or a fork of it. */
+  readonly jarFork: () => LiveRoundJarFork
   readonly tick: () => number
   /** Commit one hop into the round ledger: its round exchange id, `null` when it has no lossless ledger row. */
   readonly commit: (hop: LiveRoundHop) => string | null

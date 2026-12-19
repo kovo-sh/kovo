@@ -208,14 +208,26 @@ async function disableHttpCache(
 /**
  * The broker jar key `(runId, assignmentId, session)` every hop of a live page rides. A `round` jar keys it under the
  * round's assignment (the one its `kovo.http` hops and `user.loginAs` mints ride), on any admission: a per-hop lease
- * presents no worker, so the scope must. A `lease` jar (its own session handle) carries none.
+ * presents no worker, so the scope must. A `lease` jar (its own session handle) carries none. A round page opened in a
+ * `kovo.diff` `control` / `probe` phase (`round.jarFork()`, read in the opener's async context) rides the broker's fork
+ * of the round jar: `sessionGroupRole` + `forkFromRound` (the round's session handle).
  */
 export function liveJarScopeOf(
   runId: string | null,
   round: LiveRoundTap | null,
   session: string,
 ): WireTapBrokerScope {
-  return { runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) }
+  const scope = { runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) }
+  const fork = round === null ? null : round.jarFork()
+  if (fork === null) return scope
+  switch (fork.kind) {
+    case 'round':
+      return scope
+    case 'fork':
+      return { ...scope, sessionGroupRole: fork.sessionGroupRole, forkFromRound: session }
+    default:
+      return assertNever(fork, 'LiveRoundJarFork')
+  }
 }
 
 /**
@@ -661,13 +673,9 @@ export async function openIsolatedLivePage(
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
       unsubscribeRound = round.onJarRotated(origin => {
         if (!hopOrigins.has(origin)) return
+        // The page's own jar (`jarScope`): a `kovo.diff` fork re-mirrors its fork, never the round jar it forked.
         const cookies = host.broker.sessionCookiesForBrowser(
-          {
-            ...(req.persona !== null ? { persona: req.persona } : {}),
-            ...(req.runId !== null ? { runId: req.runId } : {}),
-            ...roundJarAssignmentOf(round),
-            session: jarSession,
-          },
+          { ...(req.persona !== null ? { persona: req.persona } : {}), ...jarScope },
           origin,
         )
         admitVisitSecrets(

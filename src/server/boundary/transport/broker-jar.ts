@@ -207,7 +207,9 @@ export function resolveJarKey(
 ): ResolvedJarKey {
   const runId = normalizeRunKey(req.runId ?? grant?.scopePolicy?.runId ?? req.scopePolicy?.runId)
   const assignmentId = req.assignmentId ?? 'default'
-  const role = req.sessionGroupRole ?? 'default'
+  const groupRole = req.sessionGroupRole ?? 'default'
+  // A round fork never shares a key with a verification-group jar of the same role and session label.
+  const role = req.forkFromRound === undefined ? groupRole : `${groupRole}@fork:${req.forkFromRound}`
   const persona = req.persona ?? req.personaHandle
   const session = req.session
   const runScoped =
@@ -374,15 +376,25 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
     // `r1:<n>`, `r2:<n>` session label) starts as a read-only clone of THAT persona's run-scoped baseline jar, so
     // harvested form tokens and rotated session cookies seed every round while one round's writes never reach a
     // sibling round (nor the baseline, except the token-less gap-fill of `adoptRoundCsrfPair`).
-    const roundBaseKey =
-      role === 'default' && persona !== undefined && req.session !== undefined
-        ? sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, role, persona, undefined)
-        : null
-    const seedKey =
-      role === 'control' || role === 'probe'
-        ? resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey
-        : (roundBaseKey ?? undefined)
-    const seed = seedKey === undefined ? undefined : this.sessionJars.get(seedKey)
+    const baseKey =
+      persona === undefined
+        ? null
+        : sessionJarKey(`${runId}\0${RUN_SCOPED_PERSONA_JAR}`, 'default', persona, undefined)
+    const roundBaseKey = role === 'default' && req.session !== undefined ? baseKey : null
+    // A round fork (`forkFromRound`: a `kovo.diff` control / probe page) clones its parent round jar, else the persona
+    // baseline that round jar itself clones on first use; the fork never writes back into either.
+    const forkParentKey =
+      req.forkFromRound === undefined
+        ? null
+        : resolveJarKey({ ...req, sessionGroupRole: undefined, forkFromRound: undefined, session: req.forkFromRound }, grant)
+            .jarKey
+    const seedKeys =
+      forkParentKey !== null
+        ? [forkParentKey, baseKey]
+        : role === 'control' || role === 'probe'
+          ? [resolveJarKey({ ...req, sessionGroupRole: 'setup' }, grant).jarKey]
+          : [roundBaseKey]
+    const seed = seedKeys.flatMap(k => (k === null ? [] : (this.sessionJars.get(k) ?? []))).at(0)
     const policy = resolveJarPolicy({
       ...{ resolved, existing: this.sessionJars.get(jarKey), seed },
       sessionLabel: req.session !== undefined,

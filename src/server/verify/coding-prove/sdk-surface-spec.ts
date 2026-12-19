@@ -436,7 +436,7 @@ interface KovoHttpOptions {
    *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
   body?: string | number | boolean | object | null; json?: unknown
   /** Url-encoded (a FormData File entry throws: use \`body\`). */
-  form?: Record<string, string | number | boolean> | URLSearchParams | FormData | null
+  form?: Record<string, string | number | boolean | readonly (string | number | boolean)[]> | URLSearchParams | FormData | null
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */

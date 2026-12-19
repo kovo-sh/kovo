@@ -120,6 +120,11 @@ export interface BrokerHttpRequest {
   personaHeaders?: Record<string, string>
   session?: string
   sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
+  /**
+   * Host-only (a `kovo.diff` phase page): the request's jar is the `sessionGroupRole` fork of this parent round session
+   * label's jar (`JarKeyScope.forkFromRound`); it rides the persona's existing upstream session, never an isolated one.
+   */
+  forkFromRound?: string
   csrfBind?: CsrfBind
   /**
    * Host-only (set by the browser wire tap, never by a proof script or agent replay): the request was issued by the

@@ -179,8 +179,9 @@ export function roundSessionBrokerHandle(sessionKey: string): string {
  *  - an `upstream_login` `SessionScope` key (`upstreamLoginSessionKey`) on any non-cleanup role, or
  *  - an explicit distinct named `session` without `sessionGroupRole` (structural only: the label text is never read).
  *
- * Skips anonymous requests, explicit `authMutation` probes, `cleanup` requests, synchronized race bursts, and
- * round-scoped jar handles (`roundJarSessionHandle`): those isolate only the jar, never the upstream login. An
+ * Skips anonymous requests, explicit `authMutation` probes, `cleanup` requests, synchronized race bursts,
+ * round-scoped jar handles (`roundJarSessionHandle`) and round-jar forks (`forkFromRound`, a `kovo.diff` control /
+ * probe page): those isolate only the jar, never the upstream login. An
  * `authMutation` probe thus rides the shared persona session, which the session shield keeps closed to every
  * session-destructive route (`sessionGuardOutcome`: a mutated credential is never a shield opt-in).
  */
@@ -188,12 +189,14 @@ export function resolveIsolatedSessionKey(
   req: {
     sessionGroupRole?: string
     session?: string
+    forkFromRound?: string
     assignmentId?: string
     authMutation?: unknown
   },
   options: { raceBurst?: boolean; personaHandle?: string } = {},
 ): string | null {
   if (!options.personaHandle || req.authMutation || options.raceBurst) return null
+  if (req.forkFromRound !== undefined) return null
   const assignment = isolatedKeyAssignment(
     typeof req.assignmentId === 'string' && req.assignmentId.trim() ? req.assignmentId.trim() : 'default',
   )
@@ -708,7 +711,13 @@ export type EffectiveBrokerPersonaHeaders =
     }
 
 export async function resolveEffectiveBrokerPersonaHeaders(params: {
-  req: { sessionGroupRole?: string; session?: string; assignmentId?: string; authMutation?: unknown }
+  req: {
+    sessionGroupRole?: string
+    session?: string
+    forkFromRound?: string
+    assignmentId?: string
+    authMutation?: unknown
+  }
   runId: string
   initialOrigin: string
   personaHandle: string | undefined

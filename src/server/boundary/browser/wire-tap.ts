@@ -169,6 +169,8 @@ export interface WireTapHopFacts {
 export interface WireTapBrokerScope {
   readonly session?: string | undefined
   readonly sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup' | undefined
+  /** A `kovo.diff` phase page's jar fork of this round session handle (credentialed, rides the persona's session). */
+  readonly forkFromRound?: string | undefined
   readonly csrfBind?: CsrfBind | undefined
   readonly runId?: string | undefined
   readonly assignmentId?: string | undefined
@@ -323,11 +325,12 @@ async function mirrorJarCookies(
   context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string, exchange: BrokerExchangeResult,
   lease: { readonly assignmentId?: string },
 ): Promise<void> {
-  const { session, runId, sessionGroupRole } = site.brokerScope
+  const { session, runId, sessionGroupRole, forkFromRound } = site.brokerScope
   // The jar the hop actually rode: a round lease's hop is keyed under the lease's worker (`brokerLeaseOf`).
   const assignmentId = lease.assignmentId ?? site.brokerScope.assignmentId
   try {
-    const cookies = site.broker.sessionCookiesForBrowser({ ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole }, origin)
+    const scope = { ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole, forkFromRound }
+    const cookies = site.broker.sessionCookiesForBrowser(scope, origin)
     if (context.clearCookies) {
       for (const name of jarDeletedMirrorCookieNames(exchange.setCookies ?? [], cookies)) await context.clearCookies({ name })
     }
@@ -597,8 +600,10 @@ function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
 
 async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined, tap: LedgerTap | null): Promise<void> {
   const { url, method, resourceType } = req
-  // B5: an anonymous page's or a control hop forwards no page-set credential value; B4: never a cache validator.
-  const credentialless = site.persona === undefined || site.brokerScope.sessionGroupRole === 'control'
+  // B5: an anonymous page's or a host control hop forwards no page-set credential value (a `kovo.diff` control page's
+  // round-jar fork speaks for its persona); B4: never a cache validator.
+  const { sessionGroupRole, forkFromRound } = site.brokerScope
+  const credentialless = site.persona === undefined || (sessionGroupRole === 'control' && forkFromRound === undefined)
   const principal = credentialless ? 'credentialless' : 'credentialed'
   const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
   const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
