@@ -26,6 +26,7 @@ import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { KOVO_MATRIX_DECLARATIONS } from './prove-matrix-surface-doc.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
+import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
@@ -395,6 +396,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'write carries the host `{{mutationCanary}}`) > owner `afterRead`, the control where the kernel judges it, and each',
     'cell reports its `originQuiesce` window. Submit with `--mode write|delete`. Exactly ONE spec argument.',
   ),
+  crossSite: CROSS_SITE_MEMBER,
   diff: member(
     '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
       '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',

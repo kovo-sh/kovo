@@ -94,6 +94,34 @@ test('fail closed: a dirty build input, a missing stamp or an incomplete bundle 
   assert.equal(existsSync(join(repo, 'build')), false)
 })
 
+test('a merge-stream prepare_build bundle (built in another checkout) is stamped there and reused by worker-gate', () => {
+  rmSync(join(repo, 'build'), { recursive: true, force: true })
+  // prepare_build runs from the merge-stream process (cwd elsewhere) and builds the merge worktree, stamping only
+  // build/.kovo-build-sha before the parallel early Layer-1 leg boots build/server (pmr-409b9a1d987b).
+  const r = spawnSync(
+    'bash',
+    [
+      '-c',
+      `set -euo pipefail; source ${JSON.stringify(REUSE_LIB)}; build_reuse_check_in "$WT"; ` +
+        `mkdir -p "$WT/build/server" "$WT/build/client"; : > "$WT/build/server/server.js"; ` +
+        `git -C "$WT" rev-parse HEAD > "$WT/build/.kovo-build-sha"; build_reuse_stamp_in "$WT"`,
+    ],
+    { cwd: root, env: { ...process.env, WT: repo }, encoding: 'utf8' },
+  )
+  assert.equal(r.status, 0, r.stderr)
+  // worker-gate (cwd = the merge worktree) must reuse it, never `rm -rf build` under the parallel leg.
+  assert.match(gate('build_reuse_check'), /build\/ reused \(build inputs unchanged/)
+  assert.ok(existsSync(join(repo, 'build/server/server.js')))
+  // The real producer wires both: merge-stream.sh sources this lib and stamps every prepare_build bundle.
+  const ms = readFileSync(resolve('scripts/merge-stream.sh'), 'utf8')
+  assert.match(ms, /source "\$\{SCRIPT_DIR\}\/lib\/gate-build-reuse\.sh"/)
+  assert.match(
+    ms,
+    /BUILD_STAMP_NAME\}" 2>\/dev\/null \|\| true\n\s+build_reuse_stamp_in "\$WORKTREE_DIR"/,
+  )
+  rmSync(join(repo, 'build'), { recursive: true, force: true })
+})
+
 test('a build/ symlink (remote shared build) is never judged nor stamped here', () => {
   const shared = join(root, 'shared-build')
   mkdirSync(shared, { recursive: true })
