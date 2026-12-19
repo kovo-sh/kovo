@@ -12,7 +12,10 @@ import {
   injectLeaseWithTurn0Neighborhood,
 } from '../scripts/lib/dispatch-lease-prompt-inject.mts'
 import { resolveHeadSha } from '../scripts/lib/repo-symbol-neighborhood.mts'
-import { formatNodeTestCommand, outlineTopLevelSymbols } from '../scripts/lib/turn0-symbol-outline.mts'
+import {
+  formatNodeTestCommand,
+  outlineTopLevelSymbols,
+} from '../scripts/lib/turn0-symbol-outline.mts'
 import {
   type LeaseWidenRerun,
   decideLeaseWiden,
@@ -136,9 +139,10 @@ describe('Turn-0 brief: symbol outline + exact node --test command', () => {
     assert.equal(neighborhood.kind, 'appended')
     assert.equal(neighborhood.kind === 'appended' && neighborhood.load.cache, 'hit')
     const brief = injection.promptText
-    const entry = outlineTopLevelSymbols(readFileSync(join(repoDir, outlined), 'utf8'), outlined).find(
-      e => e.signature === 'export function formatNodeTestCommand(testFiles)',
-    )
+    const entry = outlineTopLevelSymbols(
+      readFileSync(join(repoDir, outlined), 'utf8'),
+      outlined,
+    ).find(e => e.signature === 'export function formatNodeTestCommand(testFiles)')
     assert.ok(entry)
     assert.ok(brief.includes(`- \`L${entry.startLine}-L${entry.endLine}\` \`${entry.signature}\``))
     assert.match(brief, /### `scripts\/lib\/planned-not-yet-created\.mts`\n- \[new file\]/)

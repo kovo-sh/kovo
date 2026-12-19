@@ -113,7 +113,7 @@ export function renderOutlineEntry({ startLine, endLine, signature }: OutlineEnt
   return `  - \`L${startLine}-L${endLine}\` \`${signature}\``
 }
 
-export const isRunnableTestFile = (file: string): boolean => RUNNABLE_TEST_RE.test(file)
+const isRunnableTestFile = (file: string): boolean => RUNNABLE_TEST_RE.test(file)
 
 /** Exact `node --test` command over the sorted, de-duplicated runnable test files, or `null` when there are none. */
 export function formatNodeTestCommand(testFiles: readonly string[]): string | null {
