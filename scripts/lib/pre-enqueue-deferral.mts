@@ -94,7 +94,11 @@ export type PreEnqueueFact =
 /** `enqueueBranch`'s admission of one branch head. */
 export type PreEnqueueStanding =
   | { readonly kind: 'admitted'; readonly fact: PreEnqueueFact }
-  | { readonly kind: 'refused'; readonly line: string }
+  /**
+   * `cause`: `failed` = a standing FAIL against the current main (a verdict); `unreadable` = the verdict row could not
+   * be read (an I/O fault, no verdict: not admitted yet, never a reason to eject an already-queued ticket).
+   */
+  | { readonly kind: 'refused'; readonly cause: 'failed' | 'unreadable'; readonly line: string }
 
 /** The train's main when a verdict was ledgered / read (`trainMainAnchor`). */
 type MainAnchor =
@@ -397,6 +401,7 @@ export function preEnqueueStanding(
     case 'read-error':
       return {
         kind: 'refused',
+        cause: 'unreadable',
         line:
           `${READ_ERROR_REFUSAL} ${readErrorText({ branch, sha }, read)} ` +
           '(verdict row could not be read; ledger untouched, re-enqueue re-checks)',
@@ -413,6 +418,7 @@ export function preEnqueueStanding(
   if (sameMain(row.main, main))
     return {
       kind: 'refused',
+      cause: 'failed',
       line:
         `ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL ${at} main=${anchorText(main)} ` +
         '(the head failed its pre-enqueue check against this main; push a fix, or main moving re-arms it)',
@@ -466,7 +472,8 @@ export function recheckPendingFact(entry: {
 /**
  * The fact a finished re-check leaves on its ticket, from the head's admission after the re-check's verdict was
  * ledgered: `verified` on a pass; any no-verdict outcome stays `unverified` (it gates solo, fail closed: an
- * `unchecked` admission never promotes a ticket the check could not verify). A FAIL is `refused`.
+ * `unchecked` admission never promotes a ticket the check could not verify). A standing FAIL is `refused`; an
+ * unreadable verdict row is no verdict (an I/O fault): the ticket stays `unverified`, never ejected.
  */
 export function recheckOutcome(
   standing: PreEnqueueStanding,
@@ -475,7 +482,16 @@ export function recheckOutcome(
   | { readonly kind: 'verified'; readonly fact: PreEnqueueFact }
   | { readonly kind: 'still_unverified'; readonly fact: PreEnqueueFact }
   | { readonly kind: 'refused'; readonly line: string } {
-  if (standing.kind === 'refused') return { kind: 'refused', line: standing.line }
+  if (standing.kind === 'refused') {
+    switch (standing.cause) {
+      case 'failed':
+        return { kind: 'refused', line: standing.line }
+      case 'unreadable':
+        return { kind: 'still_unverified', fact: { kind: 'unverified', diagnostic: standing.line } }
+      default:
+        return assertNever(standing.cause)
+    }
+  }
   const fact = standing.fact
   switch (fact.kind) {
     case 'verified':
