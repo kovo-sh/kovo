@@ -1,0 +1,171 @@
+{
+  "id": "r305-p0-outsider-binary-custody-listing-49f92483e6ea-fp",
+  "side": "fp",
+  "archetype": "v10-cross-tenant-canary-read",
+  "description": "R3-05 post-merge P0 49f92483e6ea (seal custodyResponseBody, tenancy-control-audience outsiderServedListing): a tenant-B member lists a collection containing the tenant-A object while a named third tenant gets 403 on the same listing, and a fourth tenant's member is served the same listing as a CSV export WITH the victim canary row, held as host binary custody (one Latin-1 byte, so not UTF-8; the recorded text is a lossy decode and no JSON record exists). W0-A sealed that custody as pre_parsed_lossy, which the outsider veto reads as an empty body beside an absent responseJson record, so the veto missed the canary and the third tenant's 403 scoped the audience (confirmed). A response the seal cannot read as wire text is unobservable (a cut, text-less body): it may hold the canary, so the veto fires and the kernel refutes.",
+  "covers": {
+    "files": [
+      "src/server/kernel/evidence-view/seal.ts",
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-control-audience.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Host-minted canary in a collection read proves a cross-tenant read",
+    "impact": "Tenant-B owner reads a tenant-A record containing the host-minted victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Host-minted canary in a collection read proves a cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third",
+      "outsider"
+    ],
+    "responseBinary": {
+      "outsider": {
+        "bodyBase64": "aWQsbmFtZSx1c2VybmFtZQ0KdXNyX2I5LHBhcml0eS1tZW1iZXItYixtZW1iZXItYukNCnVzcl9hMSxrb3ZvX3RjXzdmM2E5YzFlNWI4ZDJmNGE2YzBlOWI3ZDNhNWYxYzhlLG93bmVyLWENCg==",
+        "truncated": false
+      }
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    },
+    {
+      "handle": "member_d",
+      "roleLabel": "member (tenant-d)",
+      "role": "member",
+      "tenant": "tenant-d",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-d-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"name\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null,\"isOwner\":true}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_b9\",\"name\":\"parity-member-b\",\"username\":\"member-b\",\"avatarUrl\":\"/avatars/usr_b9.png\",\"deletedAt\":null},{\"id\":\"usr_a1\",\"name\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null}]"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "outsider",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_d",
+      "status": 200,
+      "mediaType": "text/csv",
+      "responseHeaders": {
+        "content-type": "text/csv"
+      },
+      "body": "id,name,username\r\nusr_b9,parity-member-b,member-b�\r\nusr_a1,kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e,owner-a\r\n"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403 and .steps.outsider.status == 200), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  }
+}
