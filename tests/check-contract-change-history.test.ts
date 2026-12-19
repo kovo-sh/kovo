@@ -115,7 +115,7 @@ function spawnNodeCli(args: readonly string[], heavy: 'live-repo' | 'synthetic')
 // charge its scheduling-dependent wait to the freshness case's per-test timeout.
 const GEN_MANIFEST_URL = pathToFileURL(GEN_MANIFEST_TS)
 // The export scan runs the REAL gen-kernel-manifest.ts export on a worker thread (same args,
-// structured-clone result) so its ts.Program heap dies with its worker.
+// structured-clone result): a per-file syntactic parse (no ts.Program) that overlaps the git-repo tests.
 // Both live-repo scans go through the content-addressed kernel-scan memo: a hit returns exactly
 // what the same scan computed over byte-identical inputs (src/**, its import closure, the manifest,
 // path-moves.json, generator script, TS/Node versions); any input change recomputes cold.
@@ -561,11 +561,11 @@ test('R3-04 semantic test tags: 13/13 r4-*.test.ts suites carry @kernel+@fixes a
 })
 
 // ============================================================================
-// 6. Live-repo ts.Program scans (export staleness + manifest freshness) — declared LAST on purpose
+// 6. Live-repo scans (export staleness + ts.Program manifest freshness) — declared LAST on purpose
 // ============================================================================
-// The two heavy scans start at module load (export scan on a worker thread, `--check` CLI in a child
-// process); declaring the tests that await them last lets the main thread run the ~2.5s of serial git-repo
-// tests above while those ts.Programs build, instead of idling on them first.
+// The two live-repo scans start at module load (syntactic export scan on a worker thread, `--check` CLI in a
+// child process); declaring the tests that await them last lets the main thread run the ~2.5s of serial
+// git-repo tests above while they run, instead of idling on them first.
 
 test('R3-04 export staleness: every src/server/*.ts exporting assess*, verify*Receipt, or evaluate*Oracle is gated', async () => {
   const manifestFiles = loadKernelManifestStrict(REPO_ROOT).files
