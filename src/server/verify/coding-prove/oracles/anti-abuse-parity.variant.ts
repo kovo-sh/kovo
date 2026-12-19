@@ -44,7 +44,9 @@ export function settleAntiAbuseParityVariant(
 ): Promise<RoundExecutionResult> | null {
   if (ctx.plan.route.canonical !== ANTI_ABUSE_PARITY_ORACLE) return null
   const { core, state, input } = ctx
-  return settleAntiAbuseParity(core, state, input, (src, swaps) => replayExchange(core, state, src, swaps))
+  return settleAntiAbuseParity(core, state, input, (src, swaps) =>
+    replayExchange(core, state, src, swaps),
+  )
 }
 
 interface ArmPlacement {
