@@ -31,10 +31,16 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { gateCmdTypechecks } from '../scripts/lib/gate-shard-balance.mts'
 import { sharedSshMux, sshMuxOpts, wrapSshMux } from '../scripts/lib/gate-ssh-mux.mts'
 import { resolveGateBaseEnv } from '../scripts/lib/dispatch-gate-base.mts'
-import { remoteJobSeedLines, shipTscSeeds, TSC_SEED_SLOTS } from '../scripts/lib/remote-tsc-seed.mts'
+import {
+  remoteJobSeedLines,
+  shipTscSeeds,
+  TSC_SEED_SLOTS,
+} from '../scripts/lib/remote-tsc-seed.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const { buildRemoteJobScript } = (await import(pathToFileURL(join(ROOT, 'scripts/pool-scheduler.mjs')).href)) as {
+const { buildRemoteJobScript } = (await import(
+  pathToFileURL(join(ROOT, 'scripts/pool-scheduler.mjs')).href
+)) as {
   buildRemoteJobScript: (opts: Record<string, unknown>) => string
 }
 const scratch = (t: { after(fn: () => void): void }): string => {
@@ -152,7 +158,13 @@ const TS = '7.1.1-fixture'
 const MAIN_SEED = TSC_SEED_SLOTS.find(s => s.slot === 'main')!.stagedName
 const PIN_LINE = 'export KOVO_GATE_BASE_REF="$BASE_SHA" KOVO_CONTRACT_BASE="$BASE_SHA"'
 const jobScript = (tscSeedNames: string[]): string[] =>
-  buildRemoteJobScript({ remoteTmp: '/tmp/kovo-job-x', runId: 'r1', baseSha: SHA, cmd: 'true', tscSeedNames }).split('\n')
+  buildRemoteJobScript({
+    remoteTmp: '/tmp/kovo-job-x',
+    runId: 'r1',
+    baseSha: SHA,
+    cmd: 'true',
+    tscSeedNames,
+  }).split('\n')
 
 test('buildRemoteJobScript pins the dispatch base and installs the shipped tsc seed before the job launches', () => {
   const lines = jobScript([MAIN_SEED])
@@ -162,7 +174,10 @@ test('buildRemoteJobScript pins the dispatch base and installs the shipped tsc s
   const installAt = lines.findIndex(l => l.includes('scripts/lib/tsc-seed.mts" install'))
   assert.ok(worktreeAt >= 0 && pinAt > worktreeAt, 'base pinned inside the job worktree setup')
   assert.ok(installAt > pinAt, 'seed installed after node_modules are linked')
-  assert.match(lines[installAt]!, /--local "\$WT\/\.kovo\/tsc\.tsbuildinfo" "\$KOVO_GATE_TSC_CACHE"/)
+  assert.match(
+    lines[installAt]!,
+    /--local "\$WT\/\.kovo\/tsc\.tsbuildinfo" "\$KOVO_GATE_TSC_CACHE"/,
+  )
   assert.ok(lines.findIndex(l => l.includes('cmd_rc')) > installAt, 'the job runs warm')
   const cold = jobScript([]) // no seed shipped: no unpack / install, the base is still pinned
   assert.ok(!cold.some(l => l.includes('tsc-seed.mts')))
@@ -170,7 +185,11 @@ test('buildRemoteJobScript pins the dispatch base and installs the shipped tsc s
 })
 
 /** The SeedIo exec port over a synchronous child (runs to exit, so no handle outlives the call). */
-async function runSync(cmd: string, args: string[], opts: { env: Record<string, string | undefined> }) {
+async function runSync(
+  cmd: string,
+  args: string[],
+  opts: { env: Record<string, string | undefined> },
+) {
   return { code: spawnSync(cmd, args, { env: opts.env, stdio: 'ignore' }).status }
 }
 
@@ -189,17 +208,43 @@ function jobWorktree(dir: string): string {
 }
 
 const runSeedLines = (remoteTmp: string, wt: string, names: string[]) =>
-  spawnSync('sh', ['-c', ['set -eu', `REMOTE_TMP='${remoteTmp}'`, `WT='${wt}'`, ...remoteJobSeedLines(names), 'echo ok'].join('\n')], {
-    encoding: 'utf8',
-  })
+  spawnSync(
+    'sh',
+    [
+      '-c',
+      [
+        'set -eu',
+        `REMOTE_TMP='${remoteTmp}'`,
+        `WT='${wt}'`,
+        ...remoteJobSeedLines(names),
+        'echo ok',
+      ].join('\n'),
+    ],
+    {
+      encoding: 'utf8',
+    },
+  )
 
 test('real process: a shipped host seed lands warm in the job worktree; a corrupt one is a cold typecheck', async t => {
   const dir = scratch(t)
   const host = tsCheckout(join(dir, 'host'))
   mkdirSync(join(host, '.kovo'))
-  writeFileSync(join(host, '.kovo/tsc.tsbuildinfo'), JSON.stringify({ version: TS, fileNames: ['../src/a.ts'] }))
+  writeFileSync(
+    join(host, '.kovo/tsc.tsbuildinfo'),
+    JSON.stringify({ version: TS, fileNames: ['../src/a.ts'] }),
+  )
   const seed = join(dir, 'cache', 'main.tsbuildinfo')
-  const publish = ['publish', '--root', host, '--from', join(host, '.kovo/tsc.tsbuildinfo'), '--to', seed, '--sha', SHA]
+  const publish = [
+    'publish',
+    '--root',
+    host,
+    '--from',
+    join(host, '.kovo/tsc.tsbuildinfo'),
+    '--to',
+    seed,
+    '--sha',
+    SHA,
+  ]
   execFileSync(process.execPath, [join(ROOT, 'scripts/lib/tsc-seed.mts'), ...publish])
   // PATH-shim scp: copy the last argument pair, dropping the `host:` prefix of the destination.
   const scp = join(dir, 'scp')
@@ -208,8 +253,20 @@ test('real process: a shipped host seed lands warm in the job worktree; a corrup
   const [remoteTmp, localTmp] = [join(dir, 'remote'), join(dir, 'stage')]
   mkdirSync(remoteTmp)
   mkdirSync(localTmp)
-  const env = { ...process.env, KOVO_TSC_CACHE_FILE: seed, KOVO_STRICT_CACHE_FILE: join(dir, 'none') }
-  const seeds = await shipTscSeeds({ host: 'node-a', remoteTmp, localTmp, connectSec: '5', scpBin: scp, env, execCmd: runSync })
+  const env = {
+    ...process.env,
+    KOVO_TSC_CACHE_FILE: seed,
+    KOVO_STRICT_CACHE_FILE: join(dir, 'none'),
+  }
+  const seeds = await shipTscSeeds({
+    host: 'node-a',
+    remoteTmp,
+    localTmp,
+    connectSec: '5',
+    scpBin: scp,
+    env,
+    execCmd: runSync,
+  })
   assert.deepEqual(seeds.shipped, [MAIN_SEED], seeds.notes.join(','))
 
   const wt = jobWorktree(join(dir, 'wt'))
@@ -221,7 +278,14 @@ test('real process: a shipped host seed lands warm in the job worktree; a corrup
   const wt2 = jobWorktree(join(dir, 'wt2'))
   writeFileSync(join(localTmp, MAIN_SEED), 'not json')
   writeFileSync(join(localTmp, `${MAIN_SEED}.origin.json`), '{}')
-  execFileSync('tar', ['-C', localTmp, '-cf', join(remoteTmp, 'tsc-seeds.tar'), MAIN_SEED, `${MAIN_SEED}.origin.json`])
+  execFileSync('tar', [
+    '-C',
+    localTmp,
+    '-cf',
+    join(remoteTmp, 'tsc-seeds.tar'),
+    MAIN_SEED,
+    `${MAIN_SEED}.origin.json`,
+  ])
   const cold = runSeedLines(remoteTmp, wt2, [MAIN_SEED])
   assert.equal(cold.status, 0, cold.stderr)
   assert.match(cold.stdout, /^ok$/m, 'fail-open: the job still starts')
@@ -232,7 +296,9 @@ test('real process: a shipped host seed lands warm in the job worktree; a corrup
 test('dispatch-worker pins the exported dispatch base, never a stale local main (real process: --dry-run)', t => {
   const dir = join(scratch(t), 'repo')
   const git = (...args: string[]): string =>
-    execFileSync('git', ['-C', dir, '-c', 'user.email=q@a', '-c', 'user.name=q', ...args], { encoding: 'utf8' }).trim()
+    execFileSync('git', ['-C', dir, '-c', 'user.email=q@a', '-c', 'user.name=q', ...args], {
+      encoding: 'utf8',
+    }).trim()
   mkdirSync(dir)
   git('init', '-q', '-b', 'main')
   git('commit', '-q', '--allow-empty', '-m', 'root')
@@ -246,8 +312,18 @@ test('dispatch-worker pins the exported dispatch base, never a stale local main 
   const pair = (sha: string) => ({ KOVO_GATE_BASE_REF: sha, KOVO_CONTRACT_BASE: sha })
 
   // Real process: the remote job script's exported $BASE_SHA reaches every worker child unchanged.
-  const args = [join(ROOT, 'scripts/dispatch-worker.mjs'), '--dry-run', '--worktree', dir, '--prompt', 'p']
-  const plan = execFileSync(process.execPath, args, { env: { ...process.env, ...pair(stale) }, encoding: 'utf8' })
+  const args = [
+    join(ROOT, 'scripts/dispatch-worker.mjs'),
+    '--dry-run',
+    '--worktree',
+    dir,
+    '--prompt',
+    'p',
+  ]
+  const plan = execFileSync(process.execPath, args, {
+    env: { ...process.env, ...pair(stale) },
+    encoding: 'utf8',
+  })
   assert.deepEqual(JSON.parse(plan).gateEnv, pair(stale))
 
   const gitOut = (cwd: string, a: string[]): string | null => {
