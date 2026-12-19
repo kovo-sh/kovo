@@ -42,6 +42,7 @@ export function barrierQuiescePort(
     },
     snapshot: leaseToken => barrier.snapshotLease(leaseToken),
     holdDeadline: leaseToken => barrier.holdDeadlineMs(leaseToken),
+    assignmentOf: () => workerId,
   }
 }
 
