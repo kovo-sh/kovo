@@ -48,7 +48,11 @@ import type { ImpactStep } from '../ir/oracle-invariants-types.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
 import { bindEvidence } from '../support/evidence-binding.ts'
-import { clockSpanOf, strictlyBeforeByHostOrder, type HostClockedEntry } from '../support/host-order.ts'
+import {
+  clockSpanOf,
+  strictlyBeforeByHostOrder,
+  type HostClockedEntry,
+} from '../support/host-order.ts'
 import {
   containsToken,
   isPlainPath,

@@ -84,10 +84,18 @@ import {
 } from '../support/missing-authentication-anon-carriers.ts'
 import { missingAuthLifecycle } from '../support/missing-authentication-lifecycle.ts'
 import { bindEvidence, entryOperationRequirement } from '../support/evidence-binding.ts'
-import { decodeResponse, structureContained, type DecodedResponse } from '../support/response-skeleton.ts'
+import {
+  decodeResponse,
+  structureContained,
+  type DecodedResponse,
+} from '../support/response-skeleton.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView, TimelineEpoch } from '../evidence-view/types.ts'
-import { foldTranscriptEntryOutcome, outcomeIsOk, type TypedOutcomeKind } from '../support/typed-outcome.ts'
+import {
+  foldTranscriptEntryOutcome,
+  outcomeIsOk,
+  type TypedOutcomeKind,
+} from '../support/typed-outcome.ts'
 import {
   anonCanaryReadback,
   anonReadEntitlement,
@@ -163,8 +171,7 @@ const {
   publicRoute: route => PUBLIC_ROUTE_RE.test(route),
 })
 
-const originOfEntry = (e: AnonCreateEntry): string | null =>
-  e.origin ?? e.step.origin ?? null
+const originOfEntry = (e: AnonCreateEntry): string | null => e.origin ?? e.step.origin ?? null
 
 function sameOrigin(a: AnonCreateEntry, b: AnonCreateEntry): boolean {
   const ao = originKey(a.origin ?? a.step.origin),
@@ -368,10 +375,7 @@ const headerMap = (s: ImpactStep): Map<string, string> =>
  * and the witness is wire-authenticated (host provenance, unmutated) with every other header a host-attested carrier:
  * a persona-vault header, a non-caller-supplied wire auth header, or a cookie whose pair names are all vault/jar names.
  */
-function sameRequestModuloCredentials(
-  a: AnonCreateEntry,
-  e: AnonCreateEntry,
-): boolean {
+function sameRequestModuloCredentials(a: AnonCreateEntry, e: AnonCreateEntry): boolean {
   const target = (x: ImpactStep): string => (x.pathAndQuery ?? '').replace(/\/+(?=$|[?#])/, '')
   const ao = originKey(a.origin ?? a.step.origin)
   if (!ao || ao !== originKey(e.origin ?? e.step.origin) || !target(a.step)) return false
