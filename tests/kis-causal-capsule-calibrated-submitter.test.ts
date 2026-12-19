@@ -64,7 +64,10 @@ describe('calibrated_submitter causal KIS capsule round trip (pmr-bc4e1d76a690)'
     assert.equal(read.ok, true, read.ok ? '' : read.reason)
     if (!read.ok || read.snapshot.oracle !== 'causal_authz') throw new Error('unreachable')
     assert.deepEqual(read.snapshot.causal, TP)
-    assert.deepEqual(causalKisVerdictOf(createKernel().evaluateCausalProof(read.snapshot.causal)), recorded)
+    assert.deepEqual(
+      causalKisVerdictOf(createKernel().evaluateCausalProof(read.snapshot.causal)),
+      recorded,
+    )
   })
 
   const MALFORMED: readonly (readonly [string, (f: Json) => Json])[] = [
