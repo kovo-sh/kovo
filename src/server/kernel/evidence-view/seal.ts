@@ -99,7 +99,6 @@ import {
   frameResponseWireBody,
   isRevalidationCandidate,
   revalidatedBody,
-  utf8ByteLength,
   type ResponseFrame,
   decodeRawWireJson,
   isUnnarrowedArgs as isStructuredValue,
@@ -117,6 +116,11 @@ import {
   type WireHeadersLike,
   type WitnessedWireExchange,
 } from './wire-leaf-primitives.ts'
+import {
+  custodyTextRead,
+  decodeWireBodyCustody,
+  type WireBodyCustody,
+} from './wire-body-custody.ts'
 
 /** Production custody modes (`SealCustody`), or `offline_snapshot`: untimed corpus transcripts (tests only). */
 type Custody = SealCustody | 'offline_snapshot'
@@ -358,7 +362,7 @@ const LOSSY_DECODE = Object.freeze({
 const sentBody = (text: string): WireBody => ({
   kind: 'raw_wire',
   text,
-  wireBytes: utf8ByteLength(text),
+  wireBytes: Buffer.byteLength(text, 'utf8'),
   declaredBytes: null,
   captureTruncated: false,
 })
@@ -798,6 +802,8 @@ const frameOf = (
 ): ResponseFrame => ({ method, status, target, requestHeaders, responseHeaders })
 
 const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
+/** Unreachable after `witnessedExchangeError` admitted the exchange; reads as lossy (fail closed) if it ever is. */
+const LOSSY_CUSTODY: WireBodyCustody = Object.freeze({ kind: 'withheld', text: null })
 
 /** A recorded request body: raw text, a pre-parsed-only record (lossy, never re-serialized), or none sent. */
 const recordedRequestBody = (
@@ -879,13 +885,20 @@ export function witnessedExchangeError(ex: unknown, label: string): string | nul
   if (!isHostVerifiedExchangeWitness(e.hostWitness)) return `${label}_not_host_witnessed`
   if (sealError(e)) return `${label}_not_sealed`
   if (!Number.isSafeInteger(e.seq) || e.seq < 0) return `${label}_invalid_seq`
-  return witnessedEnvelopeError(e, label)
+  const envelope = witnessedEnvelopeError(e, label)
+  if (envelope !== null) return envelope
+  return witnessedBodyCustody(e) === null ? `${label}_invalid_binary_custody` : null
 }
+
+/** The one reader of a witnessed exchange's body custody fields; `null` when the recorded custody is malformed. */
+export const witnessedBodyCustody = (e: WitnessedWireExchange): WireBodyCustody | null =>
+  decodeWireBodyCustody(e.responseBody, e.responseBodyBase64, e.responseBodyTruncated)
 
 /**
  * `WitnessedWireExchange` adapter: only host-witnessed, host-sealed exchanges (`witnessedExchangeError`) with a
  * response status are admitted, cited by `hostWitness.signedExchangeId`. Stamps are `sentOrder` / `doneOrder` as the
- * prove host recorded them. Binary-only custody (no response text) is lossy: the view never decodes bytes as text.
+ * prove host recorded them. Body custody frames through `custodyTextRead`: complete bytes serve their recorded text
+ * only when it re-encodes to exactly those bytes (else lossy), and the view never decodes bytes into new text.
  */
 function admitWitnessedExchanges(
   epoch: TimelineEpoch,
@@ -902,7 +915,7 @@ function admitWitnessedExchanges(
     }
     const requestHeaders = headerLines(ex.requestHeaders)
     const responseHeaders = headerLines(ex.responseHeaders)
-    const binaryOnly = typeof ex.responseBody !== 'string' && ex.responseBodyBase64 !== undefined
+    const read = custodyTextRead(witnessedBodyCustody(ex) ?? LOSSY_CUSTODY)
     inputs.push({
       exchangeId: ex.hostWitness.signedExchangeId,
       epoch,
@@ -911,14 +924,15 @@ function admitWitnessedExchanges(
       done: ex.doneOrder ?? null,
       target: ex.path,
       status: ex.status,
-      responseBody: binaryOnly
-        ? LOSSY_BODY
-        : frameResponseWireBody(
-            ex.responseBody,
-            null,
-            frameOf(ex.method, ex.status, ex.path, requestHeaders, responseHeaders),
-            ex.responseBodyTruncated === true,
-          ),
+      responseBody:
+        read.kind === 'lossy'
+          ? LOSSY_BODY
+          : frameResponseWireBody(
+              read.kind === 'text' ? read.text : null,
+              null,
+              frameOf(ex.method, ex.status, ex.path, requestHeaders, responseHeaders),
+              read.kind === 'text' && read.cut,
+            ),
       request: {
         origin: ex.origin,
         method: ex.method,
