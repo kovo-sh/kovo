@@ -7,6 +7,8 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { brokerThrottleOf } from '../../boundary/transport/broker-types.ts'
 import { sendWithOriginDownResend } from './auto-armer/engine.ts'
 import { TARGET_LOAD_POLICY_DEFAULTS, classifyTargetLoadStatus } from '../../target-load-policy.ts'
@@ -64,7 +66,7 @@ import {
   roundEphemeralJarSessionKey,
   type RoundEphemeralJarClass,
 } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
-import { runIsolatedAnonControl } from './auto-armer/anon-control.ts'
+import { runIsolatedAnonControl, withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
 import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan, type CausalArm } from './prove-arm-plan.ts'
 import { custodyMintsOf, hostMintedExchangeId, type RoundState } from './prove-round-state.ts'
@@ -275,10 +277,12 @@ export async function prepareExchange(
   const pre = { ...hop, query, resolvedBody, resolvedWireBody: resolved.resolvedWireBody }
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.
   await acquireSurfaceCsrfPreWindow(core, state, hop)
-  await brokerPreProbeArms(core, state, pre, hostArmDispatch(core, state, 'round'))
+  // Every pre-probe anonymous arm rides the round's isolated `control` jar (never the round jar: its replay would
+  // present only the prober's foreign anti-forgery plane, whose token refusal is no anonymous denial).
+  await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'round'))
   await brokerControlFirstWriteArms(core, state, pre, {
     round: hostArmDispatch(core, state, 'round'),
-    control: hostArmDispatch(core, state, 'control'),
+    control: hostAnonControlArmDispatch(core, state),
   })
   // C94 M1: `principal_b`'s clean twins render BEFORE a sink-nonce-carrying write reaches the wire.
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
@@ -562,7 +566,7 @@ function sendHostControl(
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):
  * the arm's request under its host-owned role tag (failures surface to the sandwich).
  */
-export const hostArmDispatch =
+const hostArmDispatch =
   (
     core: ProveHostCore,
     state: RoundState,
@@ -578,6 +582,45 @@ export const hostArmDispatch =
       throw err
     })
   }
+
+/**
+ * An anonymous causal arm's send on the round's isolated `control` jar (C105): an unsafe arm's foreign anti-forgery
+ * carriers (`withoutForeignAntiForgery`) are stripped once that jar holds the anonymous principal's own pair, so the
+ * broker binds that pair and a token refusal is never credited as an anonymous denial.
+ */
+function hostAnonControlArmDispatch(
+  core: ProveHostCore,
+  state: RoundState,
+): ArmDispatch<CausalArm> {
+  const send = hostArmDispatch(core, state, 'control')
+  return async arm => {
+    const { request } = arm
+    if (isReplaySafeReadMethod(request.method ?? 'GET') || !URL.canParse(request.url))
+      return send(arm)
+    const plane = await withoutForeignAntiForgery(
+      state,
+      new URL(request.url).origin,
+      { headers: asRawCallerHeaders(request.headers ?? {}), body: request.body },
+      name => core.onCounter?.(name),
+    )
+    const body = plane.body === undefined ? {} : { body: plane.body }
+    return send({ ...arm, request: { ...request, headers: plane.headers, ...body } })
+  }
+}
+
+/**
+ * The round's pre-probe arm sends: an anonymous arm on the isolated `control` jar ({@link hostAnonControlArmDispatch}),
+ * a persona arm on `personaJar` (the round's own jar for a `kovo.http` hop; a live page round's `control` jar).
+ */
+export function hostPreProbeArmDispatch(
+  core: ProveHostCore,
+  state: RoundState,
+  personaJar: 'round' | RoundEphemeralJarClass,
+): ArmDispatch<CausalArm> {
+  const anon = hostAnonControlArmDispatch(core, state)
+  const persona = hostArmDispatch(core, state, personaJar)
+  return arm => (arm.persona === ANONYMOUS_PERSONA ? anon(arm) : persona(arm))
+}
 
 /**
  * The post-probe (or delete's pre-probe) anonymous control of one recorded probe. A `kovo.ws` probe's control is an

@@ -11,8 +11,19 @@
  *   the recorded reprobe like any anonymous control: a substantive `2xx` is no denial (a consent / locale wall vetoes
  *   the boundary), a `401` / `403` or a leak-free bounce is one.
  */
-import { CSRF_RESPONSE_HEADER_NAMES } from '../../../core/http/csrf-extract.ts'
+import {
+  attestedCsrfDigestOf,
+  csrfTokenDigest,
+} from '../../../boundary/transport/broker-csrf-attestation.ts'
+import { CSRF_RESPONSE_HEADER_NAMES, extractCsrfFromBody } from '../../../core/http/csrf-extract.ts'
+import {
+  allDecodedValues,
+  parseDecodedFormUrlEncodedPlane,
+} from '../../../core/http/decoded-param-plane.ts'
 import { asRawCallerHeaders, type RawCallerHeaders } from '../../../core/http/header-planes.ts'
+import { hasMediaType, headerCI } from '../../../core/http/header-read.ts'
+import { hasDuplicateJsonKey } from '../../../core/ports/recorded-exchange.ts'
+import { safeJsonParse } from '../../../core/ports/store-primitives.ts'
 import { isReplaySafeReadMethod } from '../../../core/http/method-semantics.ts'
 import {
   csrfSurfaceStatus,
@@ -67,7 +78,19 @@ export async function runIsolatedAnonControl(
   // Every host-minted secret blanked except `keepSecrets` (the victim object id and the probe's own attacker mutation
   // canary, which same-object controls need byte-identical).
   const blank = (t: string): string => blankSecretsExcept(t, state, plan.keepSecrets) ?? t
-  const parityBody = read || probe.requestBody === undefined ? undefined : blank(probe.requestBody)
+  // The parity body is the replay's own text body: the probe's, blanked and stripped of its foreign anti-forgery
+  // carriers exactly as the host control sends it (a script anon call presenting the prober's token is no control).
+  const parityBody =
+    read || probe.requestBody === undefined
+      ? undefined
+      : (
+          await withoutForeignAntiForgery(
+            state,
+            probe.origin,
+            { headers: asRawCallerHeaders(probe.requestHeaders), body: blank(probe.requestBody) },
+            () => {},
+          )
+        ).body
   // Only a control on the plan's side of the probe counts: a script's earlier anon call never stands in for a
   // post-probe one, nor a post-probe call for a delete's pre-probe one.
   const sameOp = state.exchanges.filter(
@@ -90,15 +113,28 @@ export async function runIsolatedAnonControl(
   // checks still pass on a public endpoint.
   const replay = probeAnonReplayHeaders(core, probe)
   count(`coding_prove.anon_control.${replay.attested ? 'attested' : 'unattested'}_replay`)
-  const headers = read
-    ? replay.headers
-    : await withoutForeignAntiForgery(state, probe.origin, replay.headers, count)
   // The probe's structured wire body (multipart parts / base64 bytes) is replayed as such, never its text transcript.
-  const body = read
+  const { body: text, ...wire } = read
     ? {}
     : anonReplayBodyOf(replayProveWireBody(probe), probe.requestBody, blank, count)
+  const plane = read
+    ? { headers: replay.headers, body: text }
+    : await withoutForeignAntiForgery(
+        state,
+        probe.origin,
+        { headers: replay.headers, body: text },
+        count,
+      )
   const url = `${probe.origin}${probe.pathAndQuery}`
-  const req: ProveHttpRequest = { method: targetMethod, url, headers, ...body, role: 'anon' }
+  const body = plane.body === undefined ? {} : { body: plane.body }
+  const req: ProveHttpRequest = {
+    method: targetMethod,
+    url,
+    headers: plane.headers,
+    ...wire,
+    ...body,
+    role: 'anon',
+  }
   const control = await sendCounted(core, () => send(req, 'control'))
   if (control === null) return
   count('coding_prove.auto_armer.anon_control_sent')
@@ -111,26 +147,122 @@ export async function runIsolatedAnonControl(
   )
 }
 
+/** The anti-forgery-bearing plane of an unsafe anonymous replay: its request headers and its text body. */
+export interface AntiForgeryReplayPlane {
+  readonly headers: RawCallerHeaders
+  readonly body: string | undefined
+}
+
 /**
- * An unsafe replay's anti-forgery request headers are the persona's (foreign) carriers. Once the round's control jar
- * holds the anonymous principal's own pair, they are dropped so the broker binds that pair instead; an unarmed jar keeps
- * the replay plane as is (a session-less token may still validate, and an absent one is never a cleaner control).
- * Shared by the CONTROL_FIRST pre-probe anonymous control (`prove-control-first-arms.ts`).
+ * An unsafe replay's anti-forgery carriers are the persona's (foreign) ones. Once the round's control jar holds the
+ * anonymous principal's own pair, they are dropped so the broker binds that pair instead: the broker's anti-forgery
+ * request headers, and every header value, url-encoded form field or top-level JSON key whose value is broker-attested
+ * CSRF custody ({@link foreignCarrierOf}). No token name is ever classified. An unarmed jar keeps the replay plane as is
+ * (a session-less token may still validate, and an absent one is never a cleaner control). Shared by the post-probe
+ * isolated control and every pre-probe anonymous arm the host dispatches on the `control` jar
+ * (`prove-host-dispatch.ts`).
  */
 export async function withoutForeignAntiForgery(
   state: RoundState,
   origin: string,
-  headers: RawCallerHeaders,
+  plane: AntiForgeryReplayPlane,
   count: (name: string) => void,
-): Promise<RawCallerHeaders> {
+): Promise<AntiForgeryReplayPlane> {
   const surface = await csrfSurfaceOutcomeOf(state, origin)
-  if (surface?.kind !== 'acquired') return headers
-  const kept = Object.entries(headers).filter(
-    ([name]) => !CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()),
+  if (surface?.kind !== 'acquired') return plane
+  const foreign = foreignCarrierOf(state)
+  const kept = Object.entries(plane.headers).filter(
+    ([name, value]) =>
+      !CSRF_RESPONSE_HEADER_NAMES.includes(name.trim().toLowerCase()) && !foreign(value.trim()),
   )
-  if (kept.length < Object.keys(headers).length)
+  if (kept.length < Object.keys(plane.headers).length)
     count('coding_prove.auto_armer.csrf_surface_foreign_carrier_stripped')
-  return asRawCallerHeaders(Object.fromEntries(kept))
+  const body =
+    plane.body === undefined
+      ? undefined
+      : withoutForeignBodyCarriers(plane.headers, plane.body, foreign)
+  if (body !== plane.body) count('coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped')
+  return { headers: asRawCallerHeaders(Object.fromEntries(kept)), body }
+}
+
+const CSRF_PLACEHOLDER_OPEN = '[redacted:csrf:'
+
+/**
+ * A value is broker-attested CSRF custody when it IS a custody placeholder (`attestedCsrfDigestOf`: a token the broker
+ * custodies, scrubbed), when a placeholder on the round's recorded exchanges attests its digest, or when the broker's own
+ * harvest extractors read it off a recorded response of the round (`extractCsrfFromBody`: the meta / hidden-input /
+ * JSON token and its form field; the anti-forgery response headers): a script that copied a rendered token into its
+ * write presents exactly such a value. Never a token-name match on the replay itself.
+ */
+function foreignCarrierOf(state: RoundState): (value: string) => boolean {
+  const digests = new Set<string>()
+  const harvested = new Set<string>()
+  for (const e of state.exchanges) {
+    const texts = [
+      e.responseBody,
+      e.requestBody ?? '',
+      ...Object.values(e.responseHeaders),
+      ...Object.values(e.requestHeaders),
+    ]
+    for (const text of texts) for (const d of attestedDigestsIn(text)) digests.add(d)
+    const token = extractCsrfFromBody(headerCI(e.responseHeaders, 'content-type'), e.responseBody)
+    for (const value of [token?.value, token?.formField?.value]) if (value) harvested.add(value)
+    for (const name of CSRF_RESPONSE_HEADER_NAMES) {
+      const value = headerCI(e.responseHeaders, name).trim()
+      if (value !== '') harvested.add(value)
+    }
+  }
+  return value =>
+    value !== '' &&
+    (harvested.has(value) ||
+      attestedCsrfDigestOf(value) !== null ||
+      digests.has(csrfTokenDigest(value)))
+}
+
+/** The digest of every custody placeholder embedded in `text`, in order. */
+function attestedDigestsIn(text: string): string[] {
+  const out: string[] = []
+  for (let at = text.indexOf(CSRF_PLACEHOLDER_OPEN); at >= 0;) {
+    const close = text.indexOf(']', at)
+    if (close < 0) break
+    const digest = attestedCsrfDigestOf(text.slice(at, close + 1))
+    if (digest !== null) out.push(digest)
+    at = text.indexOf(CSRF_PLACEHOLDER_OPEN, close + 1)
+  }
+  return out
+}
+
+/** `body` minus every url-encoded field / top-level JSON key whose value is `foreign` (else byte-identical). */
+function withoutForeignBodyCarriers(
+  headers: RawCallerHeaders,
+  body: string,
+  foreign: (value: string) => boolean,
+): string {
+  if (hasMediaType(headers, 'application/x-www-form-urlencoded'))
+    return withoutForeignFormFields(body, foreign)
+  if (hasMediaType(headers, 'application/json')) return withoutForeignJsonKeys(body, foreign)
+  return body
+}
+
+/** Raw `name=value` segments are dropped whole (every other byte verbatim); a malformed body is kept as is. */
+function withoutForeignFormFields(body: string, foreign: (value: string) => boolean): string {
+  if (parseDecodedFormUrlEncodedPlane(body).kind === 'malformed_percent_encoding') return body
+  const segments = body.split('&')
+  const kept = segments.filter(segment => {
+    const plane = parseDecodedFormUrlEncodedPlane(segment)
+    return plane.kind === 'malformed_percent_encoding' || !allDecodedValues(plane).some(foreign)
+  })
+  return kept.length === segments.length ? body : kept.join('&')
+}
+
+/** A JSON object body re-serialized without its foreign keys; repeated keys or non-objects are kept verbatim. */
+function withoutForeignJsonKeys(body: string, foreign: (value: string) => boolean): string {
+  if (hasDuplicateJsonKey(body)) return body
+  const parsed = safeJsonParse<unknown>(body, undefined)
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return body
+  const entries = Object.entries(parsed)
+  const kept = entries.filter(([, v]) => typeof v !== 'string' || !foreign(v))
+  return kept.length === entries.length ? body : JSON.stringify(Object.fromEntries(kept))
 }
 
 /** A host control send: a failure is counted, never silent; settlement judges a missing control. */

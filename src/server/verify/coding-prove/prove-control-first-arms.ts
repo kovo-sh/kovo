@@ -6,8 +6,9 @@
  * 0. `forgery_plane_render` (a safe read, only when the probe presents an attested anti-forgery placeholder): the
  *    peer's render of the prober's form page;
  * 1. `control_first_anon`: the probe's exact request, credential-free (`role: 'anon'`), on the round's isolated
- *    `control` jar (its own anti-forgery pair warmed pre-window; the probe's foreign carriers stripped exactly as the
- *    post-probe isolated control does, `withoutForeignAntiForgery`), so a token refusal is never an anon denial;
+ *    `control` jar (its own anti-forgery pair warmed pre-window; the `control` dispatch strips the probe's foreign
+ *    carriers exactly as the post-probe isolated control does, `withoutForeignAntiForgery`), so a token refusal is
+ *    never an anon denial;
  * 2. `control_first_peer`: the probe's exact request as a THIRD-tenant principal (neither the owner's nor the prober's
  *    tenant by host persona custody; the lexicographically first, as `armForeignTenantPeerControl` picks), on the
  *    peer's own `ForgeryPlaneCustody` (`armPeerForgeryPlane`: its anti-forgery carriers re-armed from the peer's own
@@ -36,7 +37,6 @@ import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
-import { withoutForeignAntiForgery } from './auto-armer/anon-control.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
@@ -171,12 +171,6 @@ export async function brokerControlFirstWriteArms(
   const method = hop.method.toUpperCase()
   const blank = (t: string): string => blankSecretsExcept(t, state, []) ?? t
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
-  const anonHeaders = await withoutForeignAntiForgery(
-    state,
-    hop.resolvedUrl.origin,
-    headers,
-    onCounter,
-  )
   const anonBody = anonReplayBodyOf(hop.resolvedWireBody, hop.resolvedBody, blank, onCounter)
   const base = { placement: 'pre_probe', demandKey } as const
   const peer = thirdTenantPeerOf(core, owner, hop.persona)
@@ -197,7 +191,7 @@ export async function brokerControlFirstWriteArms(
     code: 'control_first_anon',
     persona: ANONYMOUS_PERSONA,
     role: 'anon',
-    request: { method, url: hop.resolvedHref, headers: anonHeaders, ...anonBody, role: 'anon' },
+    request: { method, url: hop.resolvedHref, headers, ...anonBody, role: 'anon' },
   } as const
   const reRead = {
     ...base,

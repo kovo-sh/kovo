@@ -49,7 +49,11 @@ import {
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
 } from './prove-diff.ts'
-import { commitRoundExchange, hostArmDispatch, onRoundJarRotated } from './prove-host-dispatch.ts'
+import {
+  commitRoundExchange,
+  hostPreProbeArmDispatch,
+  onRoundJarRotated,
+} from './prove-host-dispatch.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
@@ -115,7 +119,7 @@ async function beforeProbePageHop(
     resolvedBody: hop.body.kind === 'text' ? hop.body.text : undefined,
     resolvedWireBody: undefined,
   }
-  await brokerPreProbeArms(core, state, pre, hostArmDispatch(core, state, 'control'))
+  await brokerPreProbeArms(core, state, pre, hostPreProbeArmDispatch(core, state, 'control'))
 }
 
 /** The round tap every live page of `state` binds (`jar: 'round'`). */

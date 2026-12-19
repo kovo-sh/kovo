@@ -15,7 +15,7 @@
  *
  * The probe hop is a `role: 'probe'` `kovo.http` hop or a `kovo.diff` probe phase's first hop (`claimDiffProbeHop`).
  */
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { hasMediaType, type HeaderBag } from '../../core/http/header-read.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { assertNever } from '../../run-status.ts'
@@ -25,6 +25,7 @@ import {
   type ArmPlan,
   type CausalArm,
   type CounterSink,
+  type RoundSettlementIntent,
   type TenancyHopMode,
 } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
@@ -63,15 +64,7 @@ export async function brokerPreProbeArms(
   dispatch: ArmDispatch<CausalArm>,
 ): Promise<void> {
   const intent = state.settlementIntent
-  if (hop.role !== 'probe' || state.explore) return
-  switch (intent.kind) {
-    case 'none':
-      return
-    case 'tenancy':
-      break
-    default:
-      return assertNever(intent, 'RoundSettlementIntent')
-  }
+  if (hop.role !== 'probe' || state.explore || intent.kind === 'none') return
   const decoded = decodeProtocolRequest({
     origin: hop.resolvedUrl.origin,
     method: hop.method,
@@ -81,13 +74,33 @@ export async function brokerPreProbeArms(
     body: hop.resolvedBody, // raw wire bytes: the shared decoder parses JSON itself and flags repeated keys
   })
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
-  const arms = armsOf(core, state, hop, decoded, intent.mode, onCounter)
+  const arms = armsOf(core, state, hop, decoded, intent, onCounter)
   if (arms.length === 0) return
   const plan: ArmPlan = { intent, arms, onCounter }
   await runArmSandwich(state.exchanges, plan, dispatch)
 }
 
 function armsOf(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+  decoded: DecodedHop,
+  intent: Exclude<RoundSettlementIntent, { readonly kind: 'none' }>,
+  onCounter: CounterSink,
+): CausalArm[] {
+  switch (intent.kind) {
+    case 'intra_tenant_rbac':
+      // A destructive RBAC probe: the hop's own HTTP `DELETE` (an opaque Server Action is never host-readable).
+      if (canonicalMethod(hop.method) !== 'DELETE' || decoded.transport === 'next-action') return []
+      return [anonDeleteControlArm(core, state, hop, decoded, onCounter)]
+    case 'tenancy':
+      return tenancyArmsOf(core, state, hop, decoded, intent.mode, onCounter)
+    default:
+      return assertNever(intent, 'RoundSettlementIntent')
+  }
+}
+
+function tenancyArmsOf(
   core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
@@ -136,6 +149,20 @@ function deleteAnonArm(
   const getDelete = decoded.transport === 'rest' && hop.method.toUpperCase() === 'GET'
   if ((decoded.isReadOperation && !getDelete) || decoded.transport === 'next-action') return []
   if (!victimCustodyPremise(core, state)) return []
+  return [anonDeleteControlArm(core, state, hop, decoded, onCounter)]
+}
+
+/**
+ * The destructive probe's same-object anonymous control request, ridden on the round's isolated `control` jar by the
+ * host dispatch (which strips the prober's foreign anti-forgery carriers once that jar holds the anonymous pair).
+ */
+function anonDeleteControlArm(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: PreProbeHop,
+  decoded: DecodedHop,
+  onCounter: CounterSink,
+): CausalArm {
   const victimIds = state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
   const blank = (t: string): string => blankSecretsExcept(t, state, victimIds) ?? t
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
@@ -148,7 +175,7 @@ function deleteAnonArm(
     placement: 'pre_probe',
     persona: ANONYMOUS_PERSONA,
   } as const
-  return [{ ...arm, role: 'anon', request, demandKey } as const]
+  return { ...arm, role: 'anon', request, demandKey }
 }
 
 /**

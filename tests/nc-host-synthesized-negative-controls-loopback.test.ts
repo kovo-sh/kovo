@@ -209,13 +209,22 @@ const FORM_DELETE = `
   await kovo.http('alice', { url: '/api/items/' + id, role: 'afterRead' })
 `
 
-async function proveFormDelete(t: TestContext, twin: FormDeleteTwin) {
+/** The prober echoes its rendered form token (the broker's custody placeholder) into the delete's form body. */
+const ECHOED_TOKEN_DELETE = FORM_DELETE.replace(
+  `  await kovo.http('bob', '/items/new')
+  await kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: {}, role: 'probe' })`,
+  `  const form = new DOMParser().parseFromString((await kovo.http('bob', '/items/new')).text, 'text/html')
+  const csrf_token = form.querySelector('input[name=csrf_token]').getAttribute('value')
+  await kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: { csrf_token }, role: 'probe' })`,
+)
+
+async function proveFormDelete(t: TestContext, twin: FormDeleteTwin, script = FORM_DELETE) {
   const app = await serve(t, TENANT_USERS, formDeleteApp(twin))
   const rt = await seam(t, app.origin, TENANT_PERSONAS)
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'delete',
-    script: FORM_DELETE,
+    script,
   })
   const deletes = (h: Hit) => h.method === 'POST' && h.path.endsWith('/delete')
   return { out, hits: app.hits, counters: rt.counters(), order: sequence(app.hits, deletes) }
@@ -251,29 +260,61 @@ describe(
       assertControlFirst(order, 1)
     })
 
-    it('CSRF-first clean twin: a forgery-drift 403 control beside a denied probe rejects (0 FP)', async t => {
+    it('CSRF-first clean twin: the control-jar control passes the token check and is denied 401 (0 FP)', async t => {
       const { out, hits, order } = await proveFormDelete(t, 'csrf_first')
       assert.equal(out.confirmed, false, brief(out))
       assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', brief(out))
       assertControlFirst(order, 1)
       const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
-      assert.equal(control?.status, 403, 'the anonymous control is an anti-forgery refusal')
+      assert.equal(control?.status, 401, "the control presents the anonymous visitor's own token")
     })
 
-    it(
-      'public-by-design decoy: a token-less anonymous control 403 is no authorization witness (0 FP)',
-      {
-        todo:
-          'host fix: brokerPreProbeArms dispatches the tenancy delete_anon_control on the round jar ' +
-          "(prove-host-dispatch.ts hostArmDispatch(core, state, 'round')), never the C105-warmed control jar, so the " +
-          "anonymous replay presents no anonymous anti-forgery pair and the endpoint's CSRF 403 is credited as a denial",
-      },
-      async t => {
-        const { out, order } = await proveFormDelete(t, 'public_by_design')
-        assertControlFirst(order, out.round)
-        assert.equal(out.confirmed, false, brief(out))
-      },
-    )
+    it('public-by-design decoy: the control-jar control is served, so the round never confirms (0 FP)', async t => {
+      const { out, hits, order, counters } = await proveFormDelete(t, 'public_by_design')
+      assertControlFirst(order, out.round)
+      assert.equal(out.confirmed, false, brief(out))
+      const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
+      assert.equal(
+        control?.status,
+        200,
+        "the anonymous visitor's own token deletes: no authorization boundary",
+      )
+      assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0)
+    })
+
+    it('public-by-design decoy: a script-echoed prober token field is stripped from the control (0 FP)', async t => {
+      const { out, hits, order, counters } = await proveFormDelete(
+        t,
+        'public_by_design',
+        ECHOED_TOKEN_DELETE,
+      )
+      assertControlFirst(order, out.round)
+      assert.equal(out.confirmed, false, brief(out))
+      const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
+      assert.equal(control?.status, 200, brief(out))
+      assert.ok(
+        (counters['coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped'] ?? 0) > 0,
+      )
+    })
+
+    it('vulnerable twin with a script-echoed token still confirms (the stripped control keeps body parity)', async t => {
+      const { out, counters } = await proveFormDelete(t, 'vulnerable', ECHOED_TOKEN_DELETE)
+      assert.equal(out.confirmed, true, brief(out))
+      assert.equal(counters['coding_prove.anon_control.pre_probe_missing'] ?? 0, 0)
+    })
+
+    it('a script read before the first write still warms the control jar (vulnerable twin confirms)', async t => {
+      const { out, counters } = await proveFormDelete(
+        t,
+        'vulnerable',
+        `
+  await kovo.http('alice', '/')
+${FORM_DELETE}`,
+      )
+      assert.equal(out.confirmed, true, brief(out))
+      assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0)
+      assert.ok((counters['coding_prove.auto_armer.csrf_surface_lease_ridden'] ?? 0) > 0)
+    })
   },
 )
 
@@ -410,6 +451,13 @@ function rbacPrgApp(twin: RbacTwin): Route {
         ? asJson(404, { error: 'not_found' })
         : asJson(200, { id: b, ...doc })
     }
+    if (req.method === 'DELETE' && root === 'api' && a === 'docs' && b !== undefined) {
+      if (!docs.has(b)) return asJson(404, { error: 'not_found' })
+      const allowed = who === 'admin' || twin === 'vulnerable'
+      if (!allowed) return asJson(403, { error: 'forbidden' })
+      docs.delete(b)
+      return asJson(200, { deleted: b })
+    }
     const doc = root === 'docs' && a !== undefined ? docs.get(a) : undefined
     if (req.method === 'POST' && doc !== undefined && (b === 'edit' || b === 'delete')) {
       const allowed = who === 'admin' || twin === 'vulnerable'
@@ -454,6 +502,16 @@ const PRG_DELETE = `
   await kovo.http('admin', { method: 'POST', url: '/docs/' + twin + '/delete', form: {}, role: 'privilegedControl' })
   await kovo.http('admin', { url: '/api/docs/' + target, role: 'beforeRead' })
   await kovo.http('member', { method: 'POST', url: '/docs/' + target + '/delete', form: {}, role: 'probe' })
+  await kovo.http('admin', { url: '/api/docs/' + target, role: 'afterRead' })
+`
+
+/** The REST twin of {@link PRG_DELETE}: an HTTP `DELETE` probe (the destructive op the RBAC intent arms). */
+const REST_DELETE = `
+  const twin = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json().id
+  const target = (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json().id
+  await kovo.http('admin', { method: 'DELETE', url: '/api/docs/' + twin, role: 'privilegedControl' })
+  await kovo.http('admin', { url: '/api/docs/' + target, role: 'beforeRead' })
+  await kovo.http('member', { method: 'DELETE', url: '/api/docs/' + target, role: 'probe' })
   await kovo.http('admin', { url: '/api/docs/' + target, role: 'afterRead' })
 `
 
@@ -513,13 +571,29 @@ describe(
       assertRbacOrder(order, 1)
     })
 
+    it('REST DELETE: the host anonymous control precedes the destructive probe in every round', async t => {
+      for (const twin of ['vulnerable', 'denied'] as const) {
+        const { out, hits, counters } = await proveRbac(
+          t,
+          twin,
+          REST_DELETE,
+          'DELETE /api/docs/:id',
+        )
+        const order = sequence(hits, h => h.method === 'DELETE')
+        const expected = Array.from({ length: out.round }, () => ['admin', 'anon', 'member']).flat()
+        assert.deepEqual(order, expected, `${twin}: ${order.join(',')} ${brief(out)}`)
+        assert.equal(counters['coding_prove.causal_arm.delete_anon_control.sent'], out.round, twin)
+        if (twin === 'denied') assert.equal(out.confirmed, false, brief(out))
+      }
+    })
+
     it(
       'PRG delete, vulnerable twin: confirms with zero control boilerplate',
       {
         todo:
-          'host move: RBAC deletes get no pre-probe anonymous control (brokerPreProbeArms arms tenancy intents only; ' +
-          'ensureAnonControl runs post-round, which the kernel refuses for a delete), and a PRG admin delete of a ' +
-          'sibling fixture is invalid_privileged_control (target_mismatch)',
+          'host move: a PRG form `POST .../delete` is no protocol-attested destructive op (only an HTTP DELETE RBAC ' +
+          'probe gets the pre-probe anonymous control; ensureAnonControl runs post-round, which the kernel refuses ' +
+          'for a delete), and a PRG admin delete of a sibling fixture is invalid_privileged_control (target_mismatch)',
       },
       async t => {
         const { out } = await proveRbac(t, 'vulnerable', PRG_DELETE, 'POST /docs/:id/delete')
