@@ -1,7 +1,8 @@
 /**
  * `kovo.http` carriers of realm form / binary values (`layer: verify`): the ONE place a realm `FormData`, `Blob` /
  * `File` or `URLSearchParams` at a request carrier key becomes wire data, read from host-owned snapshots only.
- *   - Handle admission (`HTTP_CARRIER_HANDLES`): a value at `args[i].body` / `.query` / `.form` crosses the membrane by
+ *   - Handle admission (`HTTP_CARRIER_HANDLES`): a realm `Headers` at `args[i].headers` crosses by reference (its
+ *     host-owned header list); a value at `args[i].body` / `.query` / `.form` crosses the membrane by
  *     reference only when a host registry resolves it, or it is a non-plain realm shim the carrier then refuses by name
  *     (trap-free); everything else is a plain own-data copy.
  *   - `{ body: fd }` is the `multipart` carrier and `{ body: blob }` a byte `body` (`realmBodyCarrierOf`).
@@ -25,6 +26,7 @@ import {
   RequestCarrierError,
 } from '../../protocol/request-body-encoder.ts'
 import { ProveHttpBodyError, type ProveMultipartPart } from './prove-http-body.ts'
+import { realmHeadersPairsOf } from './prove-realm-fetch-web.ts'
 import {
   realmShimHandles,
   scriptFreeDataOf,
@@ -153,6 +155,7 @@ function isPlainData(v: object): boolean {
 type CarrierHandle =
   | { readonly kind: 'search_params' }
   | { readonly kind: 'realm_binary' }
+  | { readonly kind: 'realm_headers' }
   | { readonly kind: 'unresolved_object' }
   | { readonly kind: 'copy'; readonly why: 'not_a_carrier' | 'plain_data' | 'proxy_in_chain' }
 
@@ -166,6 +169,12 @@ const isCarrierPath = (path: readonly RealmSnapshotKey[]): boolean =>
  *  `realmBodyCarrierOf` project or refuse it by name, as does any other non-plain realm shim (refused); no script
  *  code runs on the host queue for any value. */
 function carrierHandleOf(v: object, path: readonly RealmSnapshotKey[]): CarrierHandle {
+  // `args[i].headers`: a realm `Headers` crosses so `normalizeHttpArgs` reads its host-owned list (a plain copy of its
+  // private fields would be `{}`, silently sending none of its headers); any other value is a plain copy.
+  if (path.length === 2 && path[1] === 'headers')
+    return realmHeadersPairsOf(v) === undefined
+      ? { kind: 'copy', why: 'not_a_carrier' }
+      : { kind: 'realm_headers' }
   if (!isCarrierPath(path)) return { kind: 'copy', why: 'not_a_carrier' }
   if (!hasProxyFreeChain(v)) return { kind: 'copy', why: 'proxy_in_chain' }
   if (hostSearchParamsOf(v) !== undefined) return { kind: 'search_params' }
@@ -180,6 +189,7 @@ export const HTTP_CARRIER_HANDLES = realmShimHandles((v, path) => {
   switch (handle.kind) {
     case 'search_params':
     case 'realm_binary':
+    case 'realm_headers':
     case 'unresolved_object':
       return true
     case 'copy':

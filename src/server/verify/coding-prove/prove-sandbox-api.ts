@@ -28,6 +28,7 @@ import {
   installProveFetchWebRealm,
   isProveFetchMarker,
   type ProveFetchWebRealm,
+  realmHeadersRecordOf,
 } from './prove-realm-fetch-web.ts'
 import {
   carrierSearchParamsOf,
@@ -302,7 +303,8 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
         asMisuse(() => searchParamsOf('query', raw['query'], carrierSearchParamsOf)),
       )
     : rawUrl
-  const rawHeaders = raw['headers']
+  // A realm `Headers` (kept by `HTTP_CARRIER_HANDLES`) resolves to its host-owned list, for every caller alike.
+  const rawHeaders = realmHeadersRecordOf(raw['headers']) ?? raw['headers']
   if (rawHeaders !== undefined && rawHeaders !== null && !isPlainObject(rawHeaders)) {
     throw misuse('"headers" must be a plain object')
   }
