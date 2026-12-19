@@ -16,8 +16,8 @@
  *          verifies: the corpus case, its pin (fail fast), the git trailer(s), that the reviewer's commits touch ONLY
  *          parity-corpus files, a clean tree, `node scripts/check-kernel-review.ts --base <base>`, with `--review-id`
  *          that `check-kernel-review.ts --list-pending --json` reports the review CLOSED, and
- *          `bash scripts/worker-gate.sh --preflight` ON A POOL NODE at HEAD (lib/redblue-pool-preflight.mts; no pool node
- *          = inconclusive, never a local run). All green -> exit 0.
+ *          `bash scripts/worker-gate.sh --preflight` ON A POOL NODE at HEAD (`--recut-from M`: M..HEAD recut onto main,
+ *          lib/redblue-closer-preflight.mts; no pool node = inconclusive, never a local run). All green -> exit 0.
  *        - REJECTED: typed findings (classification -> P0/P1, lib/redblue-verdict.mts). The host runs each P0's inline
  *          repro against HEAD and base (lib/redblue-repro-gate.mts) and rewrites the verdict file host-gated; P0s left
  *          are SANITIZED (code refs kept; payload-shaped spans, URLs, credentials redacted) and feed an Author Opus
@@ -54,6 +54,7 @@ import { reapWorktreeOrphans, runProcess } from './lib/redblue-dispatch-process.
 import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
 import { OPUS_CYBER_MODEL, loadCyberEnv } from './lib/dispatch-cyber-env.mts'
 import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/redblue-pool-preflight.mts'
+import { recutCloserPreflightTip } from './lib/redblue-closer-preflight.mts'
 import { R305_PROMPT_CACHE_TTL, redblueReceiptLines } from './lib/r305-review-receipt.mts'
 import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/redblue-verdict.mts'
 import { REPRO_TIMEOUT_MS, gateRepros } from './lib/redblue-repro-gate.mts'
@@ -109,6 +110,7 @@ Options:
   --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
                           Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
                           and approval requires check-kernel-review.ts --list-pending to report it closed.
+  --recut-from <sha>      The closer lands as <sha>..HEAD replayed onto main: the approval preflight gates that tip.
   --dispatch-timeout-ms <n>  Hard wall clock per dispatch-worker session (default ${DEFAULT_DISPATCH_TIMEOUT_MS}).
   --step-timeout-ms <n>   Hard wall clock per fuzz / gate step (default ${DEFAULT_STEP_TIMEOUT_MS}).
                           Both max ${TIMEOUT_CEILING_MS}; a timeout stops the loop with status=inconclusive (exit 75).
@@ -133,7 +135,7 @@ export class RedBlueUsageError extends Error {
 }
 
 const VALUE_FLAGS = new Map([
-  ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'],
+  ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'], ['--recut-from', 'recutFrom'],
   ['--fuzz-test', 'fuzzTest'], ['--max-fuzz-fixes', 'maxFuzzFixes'], ['--reviewer-model', 'reviewerModel'], ['--log-dir', 'logDir'],
   ['--review-id', 'reviewId'], ['--dispatch-timeout-ms', 'dispatchTimeoutMs'], ['--step-timeout-ms', 'stepTimeoutMs'],
   ['--fuzz-attested', 'fuzzAttested'], ['--verdict-grace-ms', 'verdictGraceMs'], ['--prior-gate-failures', 'priorGateFailures'],
@@ -152,7 +154,7 @@ export function parseArgs(argv) {
     worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
     maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
     dispatchTimeoutMs: DEFAULT_DISPATCH_TIMEOUT_MS, stepTimeoutMs: DEFAULT_STEP_TIMEOUT_MS, fuzzAttested: undefined,
-    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [],
+    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined,
     dryRun: false, help: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -187,6 +189,7 @@ export function parseArgs(argv) {
   if (opts.fuzzAttested !== undefined && (!/^[0-9a-f]{40}$/.test(opts.fuzzAttested) || opts.maxRounds !== 1 || opts.maxFuzzFixes !== 0)) {
     throw new RedBlueUsageError('--fuzz-attested needs a full 40-hex commit sha, --max-rounds 1 and --max-fuzz-fixes 0')
   }
+  if (opts.recutFrom !== undefined && !/^[0-9a-f]{40}$/.test(opts.recutFrom)) throw new RedBlueUsageError('--recut-from needs a 40-hex sha')
   opts.priorGateFailures = parsePriorGateFailures(opts.priorGateFailures)
   if (isAbsolute(opts.fuzzTest) || opts.fuzzTest.split(/[\\/]/).includes('..')) {
     throw new RedBlueUsageError(`--fuzz-test must be a worktree-relative path, got "${opts.fuzzTest}"`)
@@ -428,7 +431,7 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
       'reviewer commits touch only tests/parity/** or tests/path-parity.test.ts',
       'clean worktree',
       `node scripts/check-kernel-review.ts --base ${opts.base}`,
-      `${POOL_PREFLIGHT_GATE} on a pool node at HEAD (never this host)`,
+      `${POOL_PREFLIGHT_GATE} on a pool node at ${opts.recutFrom ? `${opts.recutFrom}..HEAD recut onto main` : 'HEAD'} (never this host)`,
     ],
     exitCodes: { approved: 0, notApproved: 1, usage: USAGE_EXIT_CODE, handoff: HANDOFF_EXIT_CODE },
   }
@@ -641,7 +644,9 @@ export async function runRedBlueLoop(options, deps = {}) {
     const pinFailure = checkPinSignature(worktree, opts.bypassId, readFile)
     if (pinFailure) { fail(pinFailure, 'format'); return gateResult() }
     // Pool node only: no node / a transport fault is inconclusive (exit 75), never a local run or a rejection.
-    const [at, mainBase] = [await git(['rev-parse', 'HEAD']), await git(['merge-base', 'HEAD', 'main'])]
+    const recut = opts.recutFrom ? recutCloserPreflightTip({ worktree, env, from: opts.recutFrom }) : null
+    if (recut?.kind === 'failed') throw new RedBlueStepError(`closer recut onto main for the preflight: ${recut.detail}`, 'inconclusive')
+    const [at, mainBase] = recut ? [recut.tip, recut.main] : [await git(['rev-parse', 'HEAD']), await git(['merge-base', 'HEAD', 'main'])]
     const preflight = await poolPreflight({ worktree, head: at, base: mainBase, timeoutMs: opts.stepTimeoutMs, env,
       jobName: `r305-preflight-${at.slice(0, 12)}` })
     writeFileSync(join(logDir, `preflight-r${reviewRounds}.log`), `node=${preflight.node ?? '-'}\n${preflight.output}`)
