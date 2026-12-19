@@ -46,7 +46,9 @@ const KEY_RE = /^[\x21-\x7e]{8,512}$/ // server-side `requireProviderKey` shape
  * @typedef {'key_input' | 'callback' | 'code_exchange' | 'key_check' | 'key_save'} SignInStage where a key attempt failed
  * @typedef {{ kind: 'needs_human', stage: SignInStage, reason: string, action: string, url: string | null }} ConnectNeedsHuman
  * @typedef {{ kind: 'blocked', stage: SignInStage, reason: string, remediation: Remediation[] }} ConnectBlocked
- * @typedef {ConnectReady | ConnectNeedsHuman | ConnectBlocked} ConnectResult
+ * @typedef {{ kind: 'remote', reason: string, action: string }} ConnectRemote an SSH session whose OPENROUTER_API_KEY was
+ *   rejected: the next step is a new key in the shell profile (never a localhost browser sign-in)
+ * @typedef {ConnectReady | ConnectNeedsHuman | ConnectBlocked | ConnectRemote} ConnectResult
  * @typedef {{ kind: 'connected' } | { kind: 'failed', reason: string }} PageOutcome
  * @typedef {(outcome: PageOutcome) => void} AnswerPage answers the browser tab still waiting on the OAuth callback
  *   (idempotent; a no-op for a piped or env key)
@@ -75,6 +77,14 @@ const RETRY_OAUTH = 'Run `kovo setup --json` again for a fresh OpenRouter sign-i
   + 'or pipe an existing key into `kovo setup --json --key-stdin`.'
 const REJECTED_KEY = 'OpenRouter rejected that key; sign in again or paste a different key.'
 const RETRY_KEY = 'Sign in again with `kovo setup --json`, or pipe a different key into `kovo setup --json --key-stdin`.'
+
+/** True when Kovo runs over SSH: a localhost sign-in link or dashboard would land on another computer. */
+export const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
+
+const REJECTED_REMOTE_ENV_KEY =
+  `OpenRouter rejected the key in OPENROUTER_API_KEY. Create a new key at ${OPENROUTER_KEYS_URL}, replace the ` +
+  'export OPENROUTER_API_KEY=... line in your shell profile with it, restart the agent from a new shell, and run ' +
+  'kovo setup --json again.'
 
 /** @param {SignInStage} stage @returns {ConnectNeedsHuman} */
 function needsHuman(stage, reason, action, url = null) {
@@ -314,7 +324,8 @@ export async function obtainOpenRouterKey(ctx, { keyStdin, readStdin, openUrl, t
  * @param {{ openUrl: (url: string) => Promise<void> | void, keyStdin?: boolean, readStdin?: () => Promise<string>,
  *   timeoutMs?: number, openRouterOrigin?: string }} options
  * @returns {Promise<{kind:'prepared', key:string, source:KeySource, credit:CreditStatus, answer:AnswerPage}
- *   | ConnectNeedsHuman | ConnectBlocked>} `answer` reports the save (or staging) result to the waiting browser tab
+ *   | ConnectNeedsHuman | ConnectBlocked | ConnectRemote>} `answer` reports the save (or staging) result to the
+ *   waiting browser tab
  *   (already answered for every failure returned here)
  */
 export async function prepareOpenRouter(ctx, options) {
@@ -346,7 +357,9 @@ async function checkKey(ctx, { key, source, answer }, origin) {
   if (credit.kind === 'invalid_key') {
     return source === 'oauth'
       ? needsHuman('key_check', 'OpenRouter did not accept the new key.', RETRY_OAUTH)
-      : source === 'env'
+      : source === 'env' && isRemoteSession(ctx.env)
+        ? { kind: 'remote', reason: REJECTED_REMOTE_ENV_KEY, action: REJECTED_REMOTE_ENV_KEY }
+        : source === 'env'
         ? needsHuman('key_check', 'OpenRouter rejected the key from OPENROUTER_API_KEY.',
           `Unset OPENROUTER_API_KEY, then ${RETRY_KEY[0].toLowerCase()}${RETRY_KEY.slice(1)}`)
         : needsHuman('key_check', REJECTED_KEY, RETRY_KEY)
