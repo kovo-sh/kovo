@@ -19,6 +19,12 @@
 # It deliberately does NOT run the unsharded `worker-gate.sh --preflight`: the sharded pre-enqueue check runs the
 # full repo guards + impacted suites right after the worker exits. Exit 0 = all steps green, 1 = a step failed,
 # 2 = usage error. Fails closed when the diff or the test selection cannot be computed.
+#
+# Failure summary: every step's output streams live and is also captured; on failure the last lines are
+# `worker-self-check: FAILED_STEPS=<step>; ...` plus the last 15 non-blank log lines of each failed command, so a
+# worker fixes the named step without rerunning the whole check. Only exit codes decide failure (a `node --test`
+# `todo` entry exits 0 and never counts); a cold `.kovo/tsc.tsbuildinfo` is a note (a full, slower typecheck), never
+# a failure.
 set -uo pipefail
 
 FIX=0
@@ -29,7 +35,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -53,8 +59,40 @@ mapfile -t CHANGED < <({
 
 fail=0
 t0="$(date +%s)"
-step() { printf '\n== self-check: %s\n' "$1"; }
-run() { "$@" || { echo "worker-self-check: FAILED: $*"; fail=1; }; }
+LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kovo-self-check.XXXXXX")" \
+  || { echo "worker-self-check: FAILED: mktemp for step logs" >&2; exit 1; }
+RATCHET_PID=""
+trap '[[ -z "$RATCHET_PID" ]] || kill "$RATCHET_PID" 2>/dev/null; rm -rf "$LOG_DIR"' EXIT
+STEP=""
+RUN_N=0
+FAILED_STEPS=()
+FAILED_LOGS=()
+step() { STEP="$1"; printf '\n== self-check: %s\n' "$1"; }
+# failed_step [log]: mark the current step failed; its log (if any) is tailed in the final summary.
+failed_step() { fail=1; FAILED_STEPS+=("$STEP"); FAILED_LOGS+=("${1:-}"); }
+# run <cmd...>: stream the command's output (stdout + stderr) and keep a copy for the failure summary.
+run() {
+  RUN_N=$((RUN_N + 1))
+  local log="$LOG_DIR/run-$RUN_N.log" rc
+  "$@" 2>&1 | tee "$log"
+  rc="${PIPESTATUS[0]}"
+  ((rc == 0)) || { echo "worker-self-check: FAILED: $* (exit $rc)"; failed_step "$log"; }
+}
+# The failed steps (deduplicated, in order) and the last 15 non-blank lines of each failed command's log.
+failure_summary() {
+  local i names="" seen=$'\n'
+  for i in "${!FAILED_STEPS[@]}"; do
+    [[ "$seen" == *$'\n'"${FAILED_STEPS[i]}"$'\n'* ]] && continue
+    seen+="${FAILED_STEPS[i]}"$'\n'
+    names+="${names:+; }${FAILED_STEPS[i]}"
+  done
+  printf '\nworker-self-check: FAILED_STEPS=%s\n' "$names"
+  for i in "${!FAILED_STEPS[@]}"; do
+    [[ -n "${FAILED_LOGS[i]}" && -s "${FAILED_LOGS[i]}" ]] || continue
+    printf -- '-- %s (last 15 log lines)\n' "${FAILED_STEPS[i]}"
+    grep -v -E '^[[:space:]]*$' "${FAILED_LOGS[i]}" | tail -n 15 | sed 's/^/   | /'
+  done
+}
 
 echo "worker-self-check: base $BASE ($MB), ${#CHANGED[@]} changed file(s)"
 
@@ -63,14 +101,14 @@ if ((FIX)); then run node scripts/check-oxfmt-changed.mjs --base "$BASE" --worki
 run node scripts/check-oxfmt-changed.mjs --base "$BASE" --working
 
 # Step 7 runs in the background over the formatted tree; its output is printed in its own section at the end.
-RATCHET_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kovo-self-check-ratchets.XXXXXX")" \
-  || { echo "worker-self-check: FAILED: mktemp for static ratchets" >&2; exit 1; }
-node scripts/lib/pre-enqueue-static-ratchets.mts --root "$ROOT" --base "$BASE" >"$RATCHET_DIR/out.log" 2>&1 &
+RATCHET_LOG="$LOG_DIR/static-ratchets.log"
+node scripts/lib/pre-enqueue-static-ratchets.mts --root "$ROOT" --base "$BASE" >"$RATCHET_LOG" 2>&1 &
 RATCHET_PID=$!
-trap 'kill "$RATCHET_PID" 2>/dev/null; rm -rf "$RATCHET_DIR"' EXIT
 
 step "incremental tsc"
 mkdir -p .kovo
+[[ -s .kovo/tsc.tsbuildinfo ]] || echo "note: cold .kovo/tsc.tsbuildinfo: a full (slower) typecheck seeds it;" \
+  "not a failure (\`bash scripts/wt-new.sh --seed-only .\` pre-seeds a worktree)"
 run node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit --incremental \
   --tsBuildInfoFile .kovo/tsc.tsbuildinfo
 
@@ -81,15 +119,20 @@ else
   CSV="$(IFS=,; echo "${CHANGED[*]}")"
   if SEL="$(node scripts/lib/preflight-test-select.ts --changed "$CSV" \
     --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}")"; then
-    mapfile -t TESTS < <(node -e '
+    TESTS=()
+    if LISTED="$(node -e '
       const s = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
       if (s.mode === "error") { console.error("selection error: " + s.reason); process.exit(1); }
       for (const d of s.deferredTests) console.error("deferred to pre-enqueue-check: " + d);
       for (const t of s.selectedTests) console.log(t);
-    ' <<<"$SEL") || { echo "worker-self-check: FAILED: test selection"; fail=1; }
-    if ((${#TESTS[@]} > 0)); then run node --test "${TESTS[@]}"; else echo "no impacted fast tests"; fi
+    ' <<<"$SEL")"; then
+      [[ -z "$LISTED" ]] || mapfile -t TESTS <<<"$LISTED"
+      if ((${#TESTS[@]} > 0)); then run node --test "${TESTS[@]}"; else echo "no impacted fast tests"; fi
+    else
+      echo "worker-self-check: FAILED: test selection"; failed_step
+    fi
   else
-    echo "worker-self-check: FAILED: preflight-test-select"; fail=1
+    echo "worker-self-check: FAILED: preflight-test-select"; failed_step
   fi
 fi
 
@@ -99,7 +142,7 @@ KERNEL_HITS="$(printf '%s\n' "${CHANGED[@]}" | node -e '
   const files = new Set(JSON.parse(fs.readFileSync("scripts/kernel-manifest.json", "utf8")).files);
   const hits = fs.readFileSync(0, "utf8").split("\n").filter(f => files.has(f));
   process.stdout.write(hits.join(" "));
-')" || { echo "worker-self-check: FAILED: cannot read scripts/kernel-manifest.json"; fail=1; KERNEL_HITS=""; }
+')" || { echo "worker-self-check: FAILED: cannot read scripts/kernel-manifest.json"; failed_step; KERNEL_HITS=""; }
 if [[ -n "$KERNEL_HITS" ]]; then
   echo "kernel files touched: $KERNEL_HITS"
   run node scripts/check-kernel-purity.ts --strict-verdict-core
@@ -121,8 +164,10 @@ fi
 
 step "static ratchets (pre-enqueue registry)"
 wait "$RATCHET_PID"; ratchet_rc=$?
-cat "$RATCHET_DIR/out.log"
-((ratchet_rc == 0)) || { echo "worker-self-check: FAILED: static ratchets (exit $ratchet_rc)"; fail=1; }
+RATCHET_PID=""
+cat "$RATCHET_LOG"
+((ratchet_rc == 0)) || { echo "worker-self-check: FAILED: static ratchets (exit $ratchet_rc)"; failed_step "$RATCHET_LOG"; }
 
+((fail == 0)) || failure_summary
 printf '\nworker-self-check: %s in %ss\n' "$( ((fail)) && echo FAILED || echo OK)" "$(( $(date +%s) - t0 ))"
 exit "$fail"

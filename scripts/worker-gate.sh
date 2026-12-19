@@ -59,8 +59,9 @@
 #
 # Phase report: every phase (each static check, typecheck, unwired, prod-deps, fast suites, slice, full
 # gate) gets a row in the final `== phase summary` table (status + wall-clock seconds). On failure the
-# gate prints `worker-gate: FAILED_PHASES=<label>; ...` plus the last lines of each failing phase's
-# log right before the final `worker-gate: PASS|FAIL (Ns)` line.
+# gate prints `worker-gate: FAILED_PHASES=<label>; ...` (real FAIL phases only), then `ABORTED_PHASES=` (fail-fast
+# victims) and `INFRA_PHASES=` (KILLED / INFRA) lines when non-empty, plus the last lines of each FAIL / KILLED / INFRA
+# phase's log right before the final `worker-gate: PASS|FAIL (Ns)` line.
 #
 # Gate slice: outside CI (and not --preflight/--print-*), the gate re-execs ONCE inside a systemd user scope in
 # `kovo-gates.slice` (node-role caps from scripts/lib/worker-memcap.mjs; sentinel KOVO_GATE_SLICED=1 opts out).
@@ -937,21 +938,25 @@ phase_record() {
   local status="$1" label="$2" log="${3:-}" tf="${4:-}"
   PHASE_ROWS+=("${status}"$'\t'"$(phase_secs "$tf")"$'\t'"${label}"$'\t'"${log}")
 }
+# Phase lines: FAILED_PHASES= names only real FAIL rows (empty when none failed: the line still marks a failed gate),
+# then ABORTED_PHASES= (fail-fast victims) and INFRA_PHASES= (KILLED / INFRA, no verdict) when non-empty, right after
+# it (merge-gate-phases.mts `parseFailedPhases` reads all three). Tails: FAIL / KILLED / INFRA rows, never ABORTED.
 phase_summary() {
-  local row status secs label log failed=()
+  local row status secs label log failed=() n_fail="" n_aborted="" n_infra=""
   step "phase summary"
   for row in "${PHASE_ROWS[@]}"; do
     IFS=$'\t' read -r status secs label log <<<"$row"
     printf '  %-8s %7ss  %s\n' "$status" "$secs" "$label"
-    case "$status" in FAIL|ABORTED|KILLED|INFRA) failed+=("$row");; esac
+    case "$status" in
+      FAIL) n_fail+="${n_fail:+; }${label}"; failed+=("$row");;
+      ABORTED) n_aborted+="${n_aborted:+; }${label}";;
+      KILLED|INFRA) n_infra+="${n_infra:+; }${label}"; failed+=("$row");;
+    esac
   done
-  (( ${#failed[@]} > 0 )) || return 0
-  local names=""
-  for row in "${failed[@]}"; do
-    IFS=$'\t' read -r status secs label log <<<"$row"
-    names+="${names:+; }${label}"
-  done
-  echo "worker-gate: FAILED_PHASES=${names}"
+  [[ -n "$n_fail$n_aborted$n_infra" ]] || return 0
+  echo "worker-gate: FAILED_PHASES=${n_fail}"
+  [[ -z "$n_aborted" ]] || echo "worker-gate: ABORTED_PHASES=${n_aborted}"
+  [[ -z "$n_infra" ]] || echo "worker-gate: INFRA_PHASES=${n_infra}"
   for row in "${failed[@]}"; do
     IFS=$'\t' read -r status secs label log <<<"$row"
     [[ -n "$log" && -s "$log" ]] || continue
