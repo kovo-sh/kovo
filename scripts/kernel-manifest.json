@@ -63,6 +63,8 @@
     "src/server/kernel/causal/policy-toggle.ts",
     "src/server/kernel/causal/premise-chain.ts",
     "src/server/kernel/causal/principal-echo.ts",
+    "src/server/kernel/causal/rehome-collection-value.ts",
+    "src/server/kernel/causal/rehome-move.ts",
     "src/server/kernel/causal/role-entitlement.ts",
     "src/server/kernel/causal/role-order-witness.ts",
     "src/server/kernel/causal/sealed-owner-read.ts",
@@ -1328,6 +1330,22 @@
       "matchedExports": [
         "assessForgeryPlaneCustody"
       ],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/rehome-collection-value.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/rehome-move.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
       "reachableFrom": []
     },
     {
