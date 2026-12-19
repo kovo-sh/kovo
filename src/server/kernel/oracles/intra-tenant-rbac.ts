@@ -2,7 +2,7 @@
  * V10-P2 intra-tenant RBAC/BFLA oracle: pure, sync, fail-closed. Peer-tenant denial is
  * isolation, not role restriction; needs premise, privileged control, state proof.
  */
-import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import type { IntraTenantRbacExchange } from '../support/rbac-wire-principal.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasPublicAccessVeto,
@@ -218,29 +218,8 @@ type CalibratedCapabilityPremise = {
   readonly resourceId: string
   readonly deniedWitnessId: string
 }
-export interface IntraTenantRbacExchange {
-  readonly exchangeId: string
-  readonly seq?: number
-  readonly origin: string
-  readonly method: string
-  readonly path: string
-  readonly query?: Readonly<Record<string, string>>
-  readonly requestHeaders?: Readonly<Record<string, string>>
-  readonly requestBody?: unknown
-  readonly status: number
-  readonly responseHeaders?: Readonly<Record<string, string>>
-  readonly responseBody?: string
-  readonly responseJson?: unknown
-  readonly actorPersona: string | null
-  readonly actorTenant: string | null
-  readonly actorRole: string | null
-  readonly credentialFingerprint?: string | null
-  /** Host broker wire-auth custody plane (`OracleExchangeLike.wireAuthCustody`; absent = unattested). */
-  readonly wireAuthCustody?: WireAuthCustodyPlane | null
-  /** BH83: prove-host event-order stamps; readback windows compare them (`seq` is completion-ordered). */
-  readonly sentOrder?: number | null
-  readonly doneOrder?: number | null
-}
+/** Moved to `kernel/support/rbac-wire-principal.ts` (rank-2); re-exported for existing callers. */
+export type { IntraTenantRbacExchange }
 type Ex = IntraTenantRbacExchange
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 export interface IntraTenantRbacInput {

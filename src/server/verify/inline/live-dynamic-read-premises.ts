@@ -10,7 +10,7 @@ import {
   isReadPremiseDenial,
   readFramingCustodyResidue,
   type SameHandlerReadFramingPremise,
-} from '../../kernel/oracles/intra-tenant-rbac-read-premise.ts'
+} from '../../kernel/support/rbac-wire-read-premise.ts'
 import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { nonCredHeadersMatch } from '../../kernel/support/request-credentials.ts'
 import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'

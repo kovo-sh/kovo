@@ -15,12 +15,12 @@ import { readBflaStatesMatch } from '../src/server/kernel/oracles/intra-tenant-r
 import {
   differentialSelfIdentity,
   principalSelfIdentity,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+} from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
   assessMarkupReadback,
   NO_MARKUP_READBACK_ATTESTATION,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-readback.ts'
-import { responseTemplate } from '../src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts'
+} from '../src/server/kernel/support/rbac-wire-readback.ts'
+import { responseTemplate } from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
 import { isHostCsrfScrubDigest } from '../src/server/kernel/support/host-csrf-placeholder.ts'
 import {
   evaluateIntraTenantRbac,

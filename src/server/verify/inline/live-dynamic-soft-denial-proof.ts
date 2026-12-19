@@ -7,7 +7,7 @@ import {
   assessSoftDenial,
   type SoftDenialSample,
   type SoftDenialUnprovenCode,
-} from '../../kernel/oracles/intra-tenant-rbac-soft-denial.ts'
+} from '../../kernel/support/rbac-wire-soft-denial.ts'
 import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'
 import { decodeProtocolResponse, isSemanticSuccess } from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'

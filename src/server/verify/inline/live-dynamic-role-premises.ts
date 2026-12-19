@@ -6,12 +6,12 @@ import {
   collectCollectionItemPrimaryIds,
   isSerialEntityId,
 } from '../../kernel/support/rbac-premise-helpers.ts'
-import { differentialSelfIdentity } from '../../kernel/oracles/intra-tenant-rbac-principal.ts'
+import { differentialSelfIdentity } from '../../kernel/support/rbac-wire-principal.ts'
 import {
   responseTemplate,
   type SoftDenialUnprovenCode,
-} from '../../kernel/oracles/intra-tenant-rbac-soft-denial.ts'
-import { isReadPremiseDenial } from '../../kernel/oracles/intra-tenant-rbac-read-premise.ts'
+} from '../../kernel/support/rbac-wire-soft-denial.ts'
+import { isReadPremiseDenial } from '../../kernel/support/rbac-wire-read-premise.ts'
 import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { foldOutcome } from '../../kernel/support/typed-outcome.ts'
 import { canonicalAttestedAuthHeaders } from '../../kernel/support/request-credentials.ts'

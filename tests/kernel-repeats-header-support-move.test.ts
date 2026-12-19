@@ -16,7 +16,7 @@ import { scopesAudience } from '../src/server/kernel/oracles/tenancy-control-aud
 import {
   indexTx,
   type SameHandlerReadFramingPremise,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts'
+} from '../src/server/kernel/support/rbac-wire-read-premise.ts'
 import { validateDynamicPremise } from '../src/server/kernel/oracles/intra-tenant-rbac-premises.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {

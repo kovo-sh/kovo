@@ -19,7 +19,7 @@ import {
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { readFramingCustodyResidue } from '../src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts'
+import { readFramingCustodyResidue } from '../src/server/kernel/support/rbac-wire-read-premise.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { LiveDynamicDenialWitness } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'

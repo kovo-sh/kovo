@@ -22,7 +22,7 @@ import {
 import {
   assessSoftDenial,
   type SoftDenialSample,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts'
+} from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { resolveLiveDynamicRolePremise } from '../src/server/verify/inline/live-dynamic-role-premises.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'

@@ -19,7 +19,7 @@ import {
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { isReadPremiseDenial } from '../src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts'
+import { isReadPremiseDenial } from '../src/server/kernel/support/rbac-wire-read-premise.ts'
 import { isTypedEnvelopeForbidden } from '../src/server/kernel/support/typed-envelope-denial.ts'
 import { classifyTypedDenialEnvelope } from '../src/server/protocol/typed-denial-envelope.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'

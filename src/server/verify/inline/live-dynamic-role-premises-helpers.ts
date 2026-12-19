@@ -6,7 +6,7 @@ import type { IntraTenantRbacExchange } from '../../kernel/index.ts'
 import {
   canonicalCustodyAnchors,
   differentialSelfIdentity,
-} from '../../kernel/oracles/intra-tenant-rbac-principal.ts'
+} from '../../kernel/support/rbac-wire-principal.ts'
 import { responseLeaves } from '../../kernel/support/response-leaves.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
 import { normalizeOrigin } from '../../core/dedup/finding-fingerprint.ts'

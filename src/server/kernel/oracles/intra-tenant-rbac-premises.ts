@@ -41,7 +41,7 @@ import {
   principalShadow,
   selfIdNorm,
   withAttestedCarriers,
-} from './intra-tenant-rbac-principal.ts'
+} from '../support/rbac-wire-principal.ts'
 import {
   credId,
   distinctPrincipal,
@@ -54,9 +54,10 @@ import {
   validateSameHandlerReadFraming,
   type SameHandlerReadFramingPremise,
   type TxEntry,
-} from './intra-tenant-rbac-read-premise.ts'
-import { assessFactSoftDenial, softTemplateOf } from './intra-tenant-rbac-soft-denial.ts'
+} from '../support/rbac-wire-read-premise.ts'
+import { assessFactSoftDenial, softTemplateOf } from '../support/rbac-wire-soft-denial.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
+import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
 import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import {
   collectCollectionItemPrimaryIds,
@@ -101,17 +102,7 @@ export const isDynamicRolePremise = (p: { readonly kind: string }): p is Dynamic
   p.kind === 'server_page_gate' ||
   p.kind === 'dynamic_sibling_denial' ||
   p.kind === 'same_handler_read_framing'
-export interface DynamicPremiseContext {
-  readonly graph: EvidenceFactGraph
-  readonly transcript: readonly Ex[]
-  readonly probe: Ex
-  readonly pf: FactExchange
-  readonly tenant: string
-  readonly atLeast: (role: string | null) => boolean
-  readonly privControlKey: string | null
-  /** Host readback marker (validated host shape) or `null`; the privileged-control window exemption binds to it. */
-  readonly readbackMarker: string | null
-}
+export type { DynamicPremiseContext }
 /** The context with its sealed custody view (minted once per premise / readback check). */
 type Ctx = DynamicPremiseContext & { readonly v: FactCustodyView }
 

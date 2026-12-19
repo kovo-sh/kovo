@@ -14,7 +14,7 @@ import {
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { differentialSelfIdentity } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+import { differentialSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 

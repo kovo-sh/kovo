@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
+      "to": "src/server/kernel/support/rbac-wire-principal.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "to": "src/server/kernel/support/rbac-wire-read-premise.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac-readback.ts",
+      "to": "src/server/kernel/support/rbac-wire-readback.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts",
+      "to": "src/server/kernel/support/rbac-wire-soft-denial.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "to": "src/server/kernel/support/rbac-wire-readback.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}
