@@ -33,6 +33,8 @@ import {
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
 import { findObjectById } from '../support/tenancy-record-id-keys.ts'
+import { bodyNamesId, type BodyNaming } from '../support/response-body-names.ts'
+import { sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
@@ -63,6 +65,9 @@ const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
 /** A decoded record whose own id is `id` (`hasOwnId`, bounded like the sibling id walkers). */
 const namesRecord = (node: unknown, id: string): boolean =>
   findObjectById(stripErrorSubtrees(node), id) !== null
+/** {@link namesRecord} as a veto's body naming (`bodyNamesId`'s decoded-JSON reader). */
+const recordNaming = (node: unknown, id: string): BodyNaming =>
+  namesRecord(node, id) ? 'names' : 'absent'
 const lastSeg = (p: string): string =>
   (p.split(/[?#]/, 1)[0] ?? '').split('/').filter(Boolean).pop() ?? ''
 /**
@@ -233,11 +238,16 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     normStr(x.actorTenant) === victimT &&
     normStr(x.actorPersona) !== attackerP
   // Every other hop: no canary in any request (provenance), none carries O_a on the victim side (O_a is principal_a's).
+  // QA c60-d504e1fe8f: a victim-side body the graph never decoded (HTML, oversized JSON) is read raw; a cut, lossy or
+  // unsealed one cannot prove O_a absent (fail closed).
+  const cv = sealFactCustodyView(graph.exchanges)
+  const mayNameCopy = (f: FactExchange): boolean =>
+    cv === null || bodyNamesId(cv, f, copyId, recordNaming) !== 'absent'
   for (const x of pending) {
     const f = fact(x)
     if (f === af || f === pf || f === rf) continue
     if (reflected(f)) return rej('canary_provenance_tainted', `${x.exchangeId} sent the canary`)
-    if (victimSide(x) && (targetsExactObject(x, copyId, f) || namesRecord(f.responseJson, copyId)))
+    if (victimSide(x) && (targetsExactObject(x, copyId, f) || mayNameCopy(f)))
       return rej('derived_object_victim_side', `${x.exchangeId} names O_a victim-side`)
   }
   // Canary-free attacker prior: principal_a's view before the derivation held no victim content.

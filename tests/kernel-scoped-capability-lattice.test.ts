@@ -607,3 +607,20 @@ test('C59 ceilings: kernel mirrors equal the registered values; overflow fails c
   )
   assert.equal(rejectedBy(query([...CREATES, ...WITNESS, ...many])), 'scope_cells_oversized')
 })
+
+test('QA c60-2e65175823: an entitled-success served as HTML naming a principal_b id is not filtered', () => {
+  const page = (body: string, contentType: string) =>
+    rawEx('a_r1', A, 'PATCH', `/api/projects/${R1}/settings`, 200, undefined, {
+      requestJson: SETTINGS,
+      responseHeaders: { 'content-type': contentType },
+      responseBody: body,
+    })
+  const run = (a: RawFactExchangeInput) =>
+    rejectedBy(query([...CREATES, a, settings('b_r1', B, R1, 403), ...WITNESS]))
+  // Clean twin: the raw HTML body names R2 in a breadcrumb: the veto stays up (it lifted when only JSON was read).
+  const crumb = `<nav><a href="/projects/${R1}">A sandbox</a> <a href="/projects/${R2}">linked</a></nav>`
+  assert.equal(run(page(crumb, 'text/html')), 'counter_cell_veto')
+  // Vulnerable twin: a complete HTML body that never names R2 is filtered (entitled), as its JSON twin is.
+  const own = `<nav><a href="/projects/${R1}">A sandbox</a></nav><p>visibility: team</p>`
+  assert.equal(run(page(own, 'text/html')), null)
+})

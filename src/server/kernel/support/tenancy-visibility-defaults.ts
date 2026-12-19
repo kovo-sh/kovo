@@ -16,6 +16,8 @@ import { isAuthDenied, isHttp2xx, isNotFoundOutcome } from '../fact-graph/predic
 import type { FactExchange } from '../fact-graph/types.ts'
 import { canonicalBodyText, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { collectJsonLeavesBounded, leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { canaryByteView } from './canary-bytes.ts'
+import { responseBodyPlane } from './response-body-names.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { isValidBaselineObjectId } from './value-provenance.ts'
 import {
@@ -302,7 +304,7 @@ const isPlainNonEmpty = (v: unknown): boolean =>
  * response, victim-persona reads of the target) carries an identity-floor token (baseline id, mailbox, wire capability
  * token) of a JSON value the wire served the prober itself on a 2xx read off the probed target (its own profile / own
  * records). A boolean, a count, or an option menu names no one. Fail closed: an owner exchange the seal cannot show, or
- * a prober read the bounded walk cannot finish, may name the prober.
+ * a prober read the bounded walk cannot finish or whose body cannot prove absence, may name the prober.
  * R305-GUARD-AUDIT-R4: it reads every key (no share-stem gate), beside the value-shaped {@link namesRecipient}.
  */
 export function ownerViewNamesProber(
@@ -323,7 +325,14 @@ export function ownerViewNamesProber(
   }
   for (const x of excluded) own.delete(x.trim().toLowerCase())
   for (const f of proberReads) {
-    const leaves = collectJsonLeavesBounded(f.responseJson)
+    // QA c60-2e65175823: a prober body the graph never decoded (HTML, oversized JSON) is read through its raw text's
+    // byte view; a cut, lossy or unsealed one may name the prober (fail closed).
+    const body = responseBodyPlane(hv, f)
+    if (body.kind === 'unknown') return true
+    if (body.kind === 'text' && idTokens(canaryByteView(body.text)).some(t => own.has(t)))
+      return true
+    if (body.kind !== 'json') continue
+    const leaves = collectJsonLeavesBounded(body.root)
     if (leaves.kind === 'exhausted') return true
     if (
       leaves.value.some(

@@ -43,6 +43,7 @@ import {
   projectFactEvidence,
 } from '../support/typed-outcome.ts'
 import { requestOperation } from '../support/observed-operation.ts'
+import { bodyNamesId } from '../support/response-body-names.ts'
 import * as epochs from '../support/prior-grant-epoch.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { wireBodyIdentity } from '../support/wire-body-identity.ts'
@@ -255,9 +256,9 @@ function requestLeaves(v: V, f: Fx): Set<string> | null {
 }
 const mentions = (v: V, f: Fx, s: string): boolean =>
   requestText(v, f)?.includes(s.toLowerCase()) ?? true
-/** `f` names `s` anywhere: a request mention, a response leaf, or a builder-extracted object id. */
+/** `f` names `s`: a request mention, a response not proving absence (`bodyNamesId`: raw HTML text too), an object id. */
 const names = (v: V, f: Fx, s: string): boolean =>
-  mentions(v, f, s) || (leaves(f.responseJson)?.has(s) ?? true) || f.objectIds.includes(s)
+  mentions(v, f, s) || bodyNamesId(v, f, s) !== 'absent' || f.objectIds.includes(s)
 /** `R2` sits in a path segment or a string body argument of `f`. */
 const binds = (f: Fx, r: string): boolean =>
   f.pathAndQuery.split('?')[0]!.split('/').includes(r) ||

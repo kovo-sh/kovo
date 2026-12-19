@@ -21,6 +21,7 @@
  */
 import { type FactCustodyView, sealFactCustodyView } from '../evidence-view/custody-view.ts'
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
+import { bodyNamesId } from './response-body-names.ts'
 import type {
   FactExchange,
   FactPredicateOutcome,
@@ -150,15 +151,11 @@ function bindScope(f: ScopedCapabilityFact, known: ReadonlySet<string>): Binding
 
 /**
  * Exact response leaf `id` anywhere (lists included). QA-4C9322568 n4: an `exhausted` walk is neither carried nor
- * absent; a counter-evidence reader takes it as carried, a positive witness as absent.
+ * absent; a positive witness takes it as absent. Counter-evidence reads the response through `bodyNamesId` instead
+ * (QA c60-2e65175823: an HTML / oversized body the graph never decoded is read raw, a cut one is `unknown`).
  */
 const responseCarries = (f: CapabilityFact, id: string): BoundedJsonResult<boolean> =>
   walkJsonLeavesBounded(f.responseJson, l => typeof l.value !== 'boolean' && String(l.value) === id)
-/** Counter-evidence reading of `responseCarries`: carried, or not provably absent. */
-const responseMayCarry = (f: CapabilityFact, id: string): boolean => {
-  const r = responseCarries(f, id)
-  return r.kind === 'exhausted' || r.value
-}
 /** Positive-witness reading of `responseCarries`: a leaf actually seen. */
 const responseShows = (f: CapabilityFact, id: string): boolean => {
   const r = responseCarries(f, id)
@@ -216,10 +213,13 @@ function requestMentions(f: ScopedCapabilityFact, id: string, v: FactCustodyView
   return hit || walk.kind === 'budget_exhausted'
 }
 
-/** `f` names `id` anywhere: request forms, an exact response leaf, or a builder-extracted object id. */
+/**
+ * `f` names `id` anywhere: request forms, the response (an exact JSON leaf, the raw text of a body the graph did not
+ * decode, or a body that cannot prove absence), or a builder-extracted object id.
+ */
 const namesId = (f: ScopedCapabilityFact, id: string, v: FactCustodyView): boolean =>
   requestMentions(f, id, v) ||
-  responseMayCarry(f, id) ||
+  bodyNamesId(v, f, id) !== 'absent' ||
   f.objectIds.some(o => o.toLowerCase() === id.toLowerCase())
 
 /**
