@@ -6,6 +6,7 @@
  * anonymous-actor classification is the `support/tenant-identity.ts` `isAnonExchange` reading (C108-W0: no legacy
  * oracle owns it), and header-key folding stays with the calling oracle.
  */
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { boundedCanonicalJson } from '../support/bounded-json-walk.ts'
 import type { TenantActor } from '../support/tenant-identity.ts'
 import { decodeWireText, wireTextIdentity } from '../support/wire-text-identity.ts'
@@ -35,6 +36,11 @@ export interface OracleExchangeLike {
   readonly credentialFingerprint?: string | null
   /** Broker / vault attested custody header names of this hop (the fact builder's credential-plane attestation). */
   readonly attestedAuthHeaders?: readonly string[] | null
+  /**
+   * The host's broker wire-auth custody plane of this hop, forwarded verbatim to the fact builder (absent or
+   * `unprojected` seals unattested, so principal / persona axes fall back to the header plane and never mix with it).
+   */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
   /** BH83: prove-host event-order stamps; windows compare them (`seq` is completion-ordered). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
@@ -190,6 +196,7 @@ export function buildOracleFactGraphWith(
       ex.responseBinary ?? null,
       ex.credentialFingerprint ?? null,
       ex.attestedAuthHeaders ?? null,
+      ex.wireAuthCustody ?? null,
       ex.sentOrder ?? null,
       ex.doneOrder ?? null,
     ])
@@ -224,6 +231,7 @@ export function buildOracleFactGraphWith(
       status: ex.status,
       requestHeaders: ex.requestHeaders ?? null,
       attestedAuthHeaders: carriedAttestedAuthHeaders(ex.attestedAuthHeaders, ex.requestHeaders),
+      wireAuthCustody: ex.wireAuthCustody ?? null,
       requestBody: reqBodyStr,
       ...(reqIsObj ? { requestJson: ex.requestBody } : {}),
       responseHeaders: lossyTextCutMarked(ex),

@@ -46,11 +46,24 @@ export type SessionEndCustody =
       readonly kind: 'isolated_minted'
       /** The isolated session's own minted credential values, provenance-masked (`sessionOwnSecrets`). */
       readonly ownValues: ReadonlySet<string>
-      /** The isolated session's own minted headers by lowercase name (what it sends itself). */
-      readonly ownHeaders: ReadonlyMap<string, string>
+      /** Typed identity of the principal the session-end request may present (never the request's own headers). */
+      readonly principal: SessionEndPrincipal
       /** Every other host-custody credential value of the run (shared personas, sibling isolated sessions). */
       readonly foreignValues: readonly string[]
     }
+
+/**
+ * The principal a minted session-end custody admits on caller credential headers, by host-typed identity:
+ *  - `isolated_session`: the run-isolated session the request rides; a caller header is its own only when it is
+ *    exactly what that host-minted session sends itself under that name (`ownHeaders`, host custody);
+ *  - `round_owned_generation`: one round-owned isolated login generation a cross-principal revocation targets (C104a
+ *    E4). Its minted headers are not replayed, so a caller principal-credential header is attributed to it only by
+ *    provenance (the header carries one of that generation's own minted values); the caller's own raw header values
+ *    are never compared against themselves.
+ */
+export type SessionEndPrincipal =
+  | { readonly kind: 'isolated_session'; readonly ownHeaders: ReadonlyMap<string, string> }
+  | { readonly kind: 'round_owned_generation'; readonly generation: GenerationId }
 
 export const SHARED_SESSION_END_CUSTODY: SessionEndCustody = { kind: 'shared' }
 export const DECLARED_ISOLATED_SESSION_END_CUSTODY: SessionEndCustody = {
@@ -80,7 +93,12 @@ export function mintedSessionEndCustody(input: {
       value.trim(),
     ]),
   )
-  return { kind: 'isolated_minted', ownValues, ownHeaders, foreignValues: [...foreign] }
+  return {
+    kind: 'isolated_minted',
+    ownValues,
+    principal: { kind: 'isolated_session', ownHeaders },
+    foreignValues: [...foreign],
+  }
 }
 
 /** A request body as the exemption judges it: absent, text under a decodable wire codec, or opaque (never proven). */
@@ -249,9 +267,31 @@ export function sessionEndCarriersAreOwn(
     const name = rawName.trim().toLowerCase()
     const value = rawValue.trim()
     return (
-      TRANSPORT_FRAMING_HEADERS.has(name) || custody.ownHeaders.get(name) === value || isOwn(value)
+      TRANSPORT_FRAMING_HEADERS.has(name) ||
+      isOwn(value) ||
+      headerPresentsPrincipal(name, value, custody)
     )
   })
+}
+
+/** True when caller header `name: value` presents the custody's own typed principal ({@link SessionEndPrincipal}). */
+function headerPresentsPrincipal(
+  name: string,
+  value: string,
+  custody: Extract<SessionEndCustody, { kind: 'isolated_minted' }>,
+): boolean {
+  const { principal } = custody
+  switch (principal.kind) {
+    case 'isolated_session':
+      return principal.ownHeaders.get(name) === value
+    case 'round_owned_generation':
+      return (
+        isPrincipalCredentialHeader(name, NO_ATTESTED_HEADER_NAMES) &&
+        carriesAny([value], custody.ownValues)
+      )
+    default:
+      return assertNever(principal, 'SessionEndPrincipal')
+  }
 }
 
 /**
@@ -308,7 +348,8 @@ function carriesAny(texts: readonly string[], values: ReadonlySet<string>): bool
  * The ONE round-owned generation a cross-principal single-session end addresses, or `null` (fail closed): exactly one
  * round-owned generation's credential values ride the carriers, no other host-custody value (a shared scan persona's,
  * a sibling generation's) rides any carrier, and every carrier is proven against that generation by
- * {@link sessionEndCarriersAreOwn} (the caller's own credential headers stand in for the session's own headers).
+ * {@link sessionEndCarriersAreOwn} under the typed `round_owned_generation` principal (a caller credential header is
+ * attributed to the target only when it carries that generation's own minted value).
  */
 export function isolatedRevocationTarget(
   request: SessionEndRequest,
@@ -327,16 +368,10 @@ export function isolatedRevocationTarget(
   for (const { value } of held.hostCustody) addForeign(value)
   for (const [id, values] of held.roundOwnedGenerations)
     if (id !== targetGen) for (const value of values) addForeign(value)
-  const callerCredentialHeaders = new Map<string, string>()
-  for (const [rawName, rawValue] of Object.entries(request.callerHeaders ?? {})) {
-    const name = rawName.trim().toLowerCase()
-    if (isPrincipalCredentialHeader(name, NO_ATTESTED_HEADER_NAMES))
-      callerCredentialHeaders.set(name, rawValue.trim())
-  }
   const custody = {
     kind: 'isolated_minted' as const,
     ownValues,
-    ownHeaders: callerCredentialHeaders,
+    principal: { kind: 'round_owned_generation' as const, generation: targetGen },
     foreignValues: [...foreign],
   }
   return sessionEndCarriersAreOwn(request, custody) ? targetGen : null

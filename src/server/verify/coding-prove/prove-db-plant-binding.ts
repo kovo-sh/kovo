@@ -167,7 +167,7 @@ export function markerSentByNonOwner(
  * The ONE planted-seed owner-readback predicate: a credentialed, tenant-attributed exchange of one of the marker's
  * owner personas in its tenant that answered 2xx with the marker verbatim without sending it, of a marker under host
  * `DbPlant` custody (an `unattested_read_seed` readback is never a planted one). The binder anchors on it;
- * `kovo.matrix(spec)` admits a template row only through it.
+ * the host planted matrix (`prove-planted-matrix.ts`) admits a row only through it.
  */
 export function isPlantedOwnerReadback(
   marker: PlantedSeedMarker,
@@ -202,7 +202,7 @@ function isOwnerMarkerReadback(marker: PlantedSeedMarker, e: RecordedProveExchan
 
 /**
  * Which probes a planted marker may attribute to: `cross_tenant` (settlement's grant seed, another tenant's probe) only
- * another tenant's persona; `distinct_principal` (the planted `kovo.matrix` cell summary, and settlement's grant seed
+ * another tenant's persona; `distinct_principal` (the host planted-matrix cell summary, and settlement's grant seed
  * for a same-tenant peer / holder-tier probe) also a same-tenant persona whose host-attested
  * credential differs from every owner readback's (intra-tenant reads; the kernel still judges same-tenant claims).
  * Both refuse the marker's own personas and unattributed probes.

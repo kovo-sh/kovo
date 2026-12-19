@@ -174,3 +174,62 @@ test('AGENTS.md sets a fresh Claude Opus session (claude-opus-5-5) as default ke
   assert.match(agentsMd, /claude-opus-5-5/)
   assert.match(agentsMd, /Kernel-cosmetic:/)
 })
+
+/** Behavioral kernel fix commit (`lane` trailers) followed by a stray `style: oxfmt` commit claiming `Kernel-cosmetic:`. */
+function behavioralFixThenStrayCosmetic(t: { after: (fn: () => void) => void }, lane: string, withCorpus = false) {
+  // Stand-in for the follow-up oxfmt commit: the trailer is what matters, the head stays behavioral vs. base.
+  const { repo, git } = initTempGitRepo(t, 'r3-cosmetic-precedence-')
+  const baseSha = git('rev-parse', 'HEAD')
+  writeFileSync(join(repo, KERNEL_FILE), MUTATIONS[1]!.mutate(BASE_KERNEL_SOURCE))
+  if (withCorpus) {
+    mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
+    const fpCase = { id: 'oracle-status-fp', side: 'fp', expected: { confirmed: false } }
+    writeFileSync(join(repo, 'tests/parity/corpus/oracle-status-fp.json'), `${JSON.stringify(fpCase, null, 2)}\n`)
+  }
+  git('add', '-A')
+  git('commit', '-m', `fix(kernel): tighten oracle status guard${lane ? `\n\n${lane}` : ''}`)
+  writeFileSync(join(repo, KERNEL_FILE), `${MUTATIONS[1]!.mutate(BASE_KERNEL_SOURCE)}\n`)
+  git('commit', '-am', 'style: oxfmt kernel\n\nKernel-cosmetic: oxfmt formatting of the kernel fix')
+  const kr = checkKernelReviewRepo({ rootDir: repo, baseRef: baseSha })
+  const cli = spawnSync(process.execPath, [CHECK_KERNEL_REVIEW_TS, '--root', repo, '--base', baseSha], { encoding: 'utf8' })
+  return { kr, cli }
+}
+
+test('Kernel-cosmetic precedence: a stray claim on a branch covered by Post-review: pending passes via the post-review lane', (t) => {
+  const { kr, cli } = behavioralFixThenStrayCosmetic(t, 'Post-review: pending oracle-status-guard')
+  assert.equal(kr.ok, true, kr.violations.join('; '))
+  assert.equal(kr.required, true)
+  assert.deepEqual(kr.kernelFilesTouched, [KERNEL_FILE])
+  assert.deepEqual(kr.postReviewPending, ['oracle-status-guard'])
+  assert.equal(cli.status, 0, cli.stderr)
+})
+
+test('Kernel-cosmetic precedence: a stray claim on a branch covered by a valid Reviewed-by passes via the reviewed lane', (t) => {
+  const { kr, cli } = behavioralFixThenStrayCosmetic(t, 'Reviewed-by: claude-opus-5-5 oracle-status-fp', true)
+  assert.equal(kr.ok, true, kr.violations.join('; '))
+  assert.equal(kr.acceptedReview?.bypassCaseId, 'oracle-status-fp')
+  assert.equal(cli.status, 0, cli.stderr)
+})
+
+function assertCosmeticFailClosed(
+  lane: string,
+  kr: ReturnType<typeof checkKernelReviewRepo>,
+  cli: { status: number | null; stderr: string },
+) {
+  assert.equal(kr.ok, false, `lane "${lane}" MUST FAIL CLOSED`)
+  assert.equal(kr.acceptedReview, null)
+  assert.match(kr.violations.join('\n'), /Kernel-cosmetic claim rejected for src\/server\/oracle-invariants\.ts/)
+  assert.equal(cli.status, 1)
+  assert.match(cli.stderr, /Kernel-cosmetic claim rejected/)
+}
+
+test('Kernel-cosmetic precedence: with NO Post-review / Reviewed-by the behavioral claim still FAILS CLOSED', (t) => {
+  const { kr, cli } = behavioralFixThenStrayCosmetic(t, '')
+  assertCosmeticFailClosed('(none)', kr, cli)
+})
+
+test('Kernel-cosmetic precedence: a malformed Reviewed-by (even beside Post-review: pending) still FAILS CLOSED', (t) => {
+  const lane = 'Post-review: pending oracle-status-guard\nReviewed-by: opus'
+  const { kr, cli } = behavioralFixThenStrayCosmetic(t, lane)
+  assertCosmeticFailClosed(lane, kr, cli)
+})

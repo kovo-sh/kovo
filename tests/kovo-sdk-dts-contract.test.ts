@@ -189,14 +189,8 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         // @ts-expect-error: unknown canary format
         kovo.mint('mutationCanary', { format: 'phone' })
         kovo.bind({ probe, victimSetup: setup.exchangeId, guardScope: 'target' })
-        const read = await kovo.matrix({ mode: 'read', owner: victim, create: { request: { method: 'POST', url: '/n', json: { t: '{{victimCanary}}' } }, bind: '/id' }, template: '/n/{{id}}' })
-        for (const c of read.cells) { const leaked: boolean = c.markerLeaked; console.log('cell', leaked) }
-        const inferred = await kovo.matrix({ owner: victim, create: { method: 'POST', url: '/n', json: { t: '{{victimCanary}}' } }, bind: { id: { pointer: 'id=', from: 'text', until: '&' } }, template: '/n/{{id}}' })
-        console.log('inferred', inferred.admitted)
-        // @ts-expect-error: kovo.matrix takes ONE spec object (a persona x value sweep is a plain script loop)
-        await kovo.matrix(['a', 'b'], [1, 2], async () => 1)
-        // @ts-expect-error: a text bind source needs its until delimiter
-        await kovo.matrix({ owner: victim, create: { method: 'POST', url: '/n' }, bind: { id: { pointer: 'x', from: 'text' } }, template: '/n/{{id}}' })
+        // @ts-expect-error: kovo.matrix is retired (the host auto-matrix sweeps planted owner rows itself)
+        await kovo.matrix({ template: '/n/1', owner: victim })
         // @ts-expect-error: the v1 helpers are gone (plain kovo.http stored order / kovo.diff / user.loginAs)
         await kovo.storedCompute({ store: async () => 1, read: () => kovo.http(victim, '/notes/seed') })
         // @ts-expect-error: the vault placeholder is per user (kovo.users.owner.secret(slot))

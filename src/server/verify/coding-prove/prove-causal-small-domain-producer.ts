@@ -30,7 +30,10 @@
  * typed `unarmed` reason.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import { uniqueProbeValueLeaf, type SmallFieldDomain } from '../../kernel/causal/delta-witness.ts'
+import {
+  uniqueProbeValueLeaf,
+  type SmallFieldDomain,
+} from '../../kernel/causal/transition-value.ts'
 import {
   readCodecPath,
   type CodecDocument,

@@ -49,9 +49,6 @@ import {
   unboxRealmValue,
   type VmRejectionScope,
 } from './vm-rejection-scope.ts'
-import { withExplicitMatrixLedger } from './prove-auto-matrix.ts'
-import { kovoMatrixRoundApi, plantedMatrixRoundDeps, runMatrixSpec } from './prove-matrix.ts'
-import { matrixCallCounter } from './prove-matrix-cell-address.ts'
 import {
   buildProveSandboxGlobals,
   normalizeProveByteHttpCall,
@@ -277,7 +274,7 @@ export function openRoundSandbox(
   sessionSeq: number,
   round: 0 | 1 | 2,
   /** Proof rounds pass their `oracle` (explore rounds have none): it decides `kovo.settle` lease yielding. */
-  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'matrixCell' | 'caller'> &
+  input: Pick<ProofScriptInput, 'args' | 'mode' | 'stateSnapshot' | 'caller'> &
     Partial<Pick<ProofScriptInput, 'oracle'>>,
   usedPlaintexts: Set<string>,
   notes: Map<string, ProveScriptNote>,
@@ -393,13 +390,6 @@ export function openRoundSandbox(
     })
   }
   const mint = roundMintApi(core, state, usedPlaintexts, input.mode)
-  // Each spec-form `kovo.matrix` call's order in the round: later calls' row ids carry `#<k>` (round-unique `--cell`).
-  const nextMatrixCall = matrixCallCounter()
-  const adoptPorts = {
-    maskMinted: (t: string) => scrubMintedSecretsFromBody(t, state),
-    resolveHandles: (t: string) => replaceHandlesRaw(t, state.mints),
-    onCounter: (name: string, delta: number) => core.onCounter?.(name, delta),
-  }
   const sync = function sync(thunks: unknown) {
     const framed = frameAt(captureScriptCall(sync, scriptFile, 'kovo.sync'))
     return callGate(() =>
@@ -530,25 +520,6 @@ export function openRoundSandbox(
       custody: browserCustody,
       quiesceOf: browserQuiesce,
     }),
-    matrix: kovoMatrixRoundApi(
-      // Every spec form rides the round's own `kovo.http` normalizer + dispatch, `kovo.mint` and host value adoption.
-      // Its endpoints are ledgered so the host's settlement auto-matrix never re-sweeps them.
-      spec =>
-        callGate(() =>
-          withExplicitMatrixLedger(state, () =>
-            runMatrixSpec(
-              plantedMatrixRoundDeps(sendCore, state, {
-                armOf: normalizeScoped,
-                mint,
-                adoptPorts,
-                matrixCell: input.matrixCell ?? null,
-                callOrdinal: nextMatrixCall(),
-              }),
-              spec,
-            ),
-          ),
-        ),
-    ),
     settle: roundSettleApi({
       core,
       state,

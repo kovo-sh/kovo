@@ -220,6 +220,28 @@ function fieldScopeClaim(f: FactsOf<'field_scope_claim_gap'>): RejectGuidance {
   }
 }
 
+function publicVeto(f: FactsOf<'public_veto'>): RejectGuidance {
+  const steps = (xs: readonly number[]) => list(xs.map(s => `#${s}`))
+  return {
+    why: [
+      `public veto anonControls=${steps(f.anonControlSteps)} anonOk=${steps(f.anonOkSteps)} ` +
+        `canaryEcho=${steps(f.canaryEchoSteps)}`,
+    ],
+    fix: [
+      f.canaryEchoSteps.length > 0
+        ? `anonymous step ${steps(f.canaryEchoSteps)} read the victim canary: the object is public; probe an owner-private object`
+        : 'probe an owner-private object no anonymous control reads 2xx',
+    ],
+  }
+}
+
+function seedCustody(f: FactsOf<'seed_custody_fact'>): RejectGuidance {
+  return {
+    why: [`seed custody ${f.status} blocked=${f.blockedMarkers} missing=${f.missingLeg}`],
+    fix: ["owner.fetch(url, { method: 'POST', ... }) a fresh object in-round, then probe it"],
+  }
+}
+
 /** The owner's before / after reads that bracket a canary-less write's probe (`kovo.diff` `observe`). */
 const OWNER_READS_FIX = 'kovo.diff({ observe: () => owner.fetch(url), control, probe })'
 
@@ -250,6 +272,10 @@ export function rejectGuidanceOf(f: RoundRejectFacts): RejectGuidance {
       return causalTransition(f)
     case 'private_read_custody_gap':
       return privateReadCustody(f)
+    case 'public_veto':
+      return publicVeto(f)
+    case 'seed_custody_fact':
+      return seedCustody(f)
     case 'unwitnessed':
       return NONE
     default:
@@ -274,6 +300,8 @@ const KINDS = {
   field_scope_claim_gap: true,
   causal_transition_gap: true,
   private_read_custody_gap: true,
+  public_veto: true,
+  seed_custody_fact: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 

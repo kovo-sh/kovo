@@ -52,23 +52,21 @@ const EXAMPLES: readonly SdkExample[] = [
   {
     file: 'a01-cross-tenant-idor.ts',
     owasp: 'A01',
-    title: 'cross-tenant object read (IDOR / BOLA) via the kovo.matrix read form',
+    title: 'cross-tenant object read (IDOR / BOLA) of an owner-seeded object',
     oracle: 'cross_tenant_read',
     mode: 'read',
-    body: `${CROSS_TENANT_PAIR}// The host sends principal_b's create carrying {{victimCanary}} (victimSetup), principal_b's
-// beforeRead, principal_a's probe and the anonymous control, then settles the verdict.
-const result = await kovo.matrix({
-  mode: 'read',
-  owner: principal_b.id,
-  create: {
-    request: { method: 'POST', url: '/fixture-a/items', json: { name: '{{victimCanary}}' } },
-    bind: { id: '/id' },
-    beforeRead: { url: '/fixture-a/items/{{id}}' },
-  },
-  template: { url: '/fixture-a/items/{{id}}' },
-  probes: [principal_a.id],
+    body: `${CROSS_TENANT_PAIR}// principal_b creates the object carrying the host victim canary and reads it back; principal_a's
+// probe follows, then the host sends the anonymous control and settles the verdict.
+const route = '/fixture-a/items'
+const created = await kovo.http(principal_b.id, route, {
+  method: 'POST',
+  json: { name: kovo.mint('victimCanary') },
+  role: 'victimSetup',
 })
-console.log('admitted', result.admitted)
+const item = route + '/' + (created.json() as { id: string }).id
+await kovo.http(principal_b.id, item, { role: 'beforeRead' })
+const probe = await kovo.http(principal_a.id, item, { role: 'probe' })
+console.log('probe', probe.status)
 `,
   },
   {
@@ -180,11 +178,15 @@ await kovo.http(principal_a.id, '/fixture-a/comments', {
   method: 'POST',
   json: { body: '<script>' + call + '</script>' },
 })
-const variant_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
+const probe_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
   attestationNonce: nonce,
   role: 'probe',
 })
-console.log('attested', [variant_arm.c8Attested, control_arm.c8Attested])
+console.log('attested', [probe_arm.c8Attested, control_arm.c8Attested])
+// Playwright form of the probe (no visit options): a page opened AFTER the mint is auto-armed, popups included:
+//   const page = await kovo.user(principal_b.id).newPage()
+//   await page.goto('/fixture-a/comments')
+// No page.route, and no nonce in its URLs or in fill / setInputFiles / route.continue values (each voids it).
 `,
   },
   {

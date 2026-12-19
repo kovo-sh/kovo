@@ -223,3 +223,12 @@ export async function enterBarrierLikeTransport(
 export const NO_SMALL_DOMAIN_K6 = async (): Promise<{ readonly kind: 'not_applicable' }> => ({
   kind: 'not_applicable',
 })
+
+/**
+ * The canonical test `ProveRbacSettlementDeps.wireAuthCustodyOf` of a round with no bound fact log (every hop seals
+ * unattested, so the kernel reads the header plane); a custody test binds `factLogWireAuthCustody` instead.
+ */
+export const NO_WIRE_AUTH_CUSTODY = (): {
+  readonly kind: 'unprojected'
+  readonly reason: 'fact_log_unbound'
+} => ({ kind: 'unprojected', reason: 'fact_log_unbound' })

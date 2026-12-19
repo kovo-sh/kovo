@@ -10,6 +10,7 @@
  *     (`row_ambiguous`), a low-entropy value (`marker_not_host_grammar`), an unknown persona (`persona_unknown`).
  */
 import assert from 'node:assert/strict'
+import { ADOPTION_PARTIAL_EXIT_CODE } from '../scripts/lib/db-plant-adopt.mts'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -63,7 +64,7 @@ describe('kovo-db-plant --adopt-markers attests pre-existing seed rows from the 
     )
   })
 
-  test('every unproven marker refuses with its typed reason, exits 1, and is never emitted', async t => {
+  test('every unproven marker refuses with its typed reason, a partial adoption exits 3, and none is emitted', async t => {
     const { res, report, entries } = await runAdopt(t, [
       { persona: 'alice', plaintext: ALICE_MARKER },
       { persona: 'alice', plaintext: BOB_MARKER },
@@ -72,7 +73,7 @@ describe('kovo-db-plant --adopt-markers attests pre-existing seed rows from the 
       { persona: 'alice', plaintext: LOW_ENTROPY },
       { persona: 'mallory', plaintext: ALICE_MARKER },
     ])
-    assert.equal(res.status, 1, res.stdout)
+    assert.equal(res.status, ADOPTION_PARTIAL_EXIT_CODE, res.stdout)
     assert.deepEqual(report.adoption['refusalsByReason'], {
       marker_not_host_grammar: 1,
       owner_fk_foreign: 1,

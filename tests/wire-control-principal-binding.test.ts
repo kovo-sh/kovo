@@ -1,8 +1,9 @@
 // @kernel
 /**
  * QA-A0D3863D2-WIRE-CONTROL-PRINCIPAL: the wire differential's unauthenticated-baseline veto reads the
- * same auth-denial fold as the access differential (`authDeniedStatus`), so a login redirect or a typed
- * structured denial served to another (or no) principal never witnesses the reference principal's variant.
+ * same unauthenticated-control fold as the access differential (`unauthenticatedControl`), so a typed structured
+ * denial served to another (or no) principal never witnesses the reference principal's variant; a login redirect is an
+ * untyped refusal (canonical `isLoginBounce`) and never credits a denied control at all, on any principal.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -66,9 +67,15 @@ const GQL_TYPED_DENIAL = {
 } as const
 
 describe('wire differential: denied control must be served to the reference principal', () => {
-  test('clean twin: a login-redirect control under the same principal still confirms', () => {
-    const res = run(LOGIN_REDIRECT)
+  test('clean twin: a wire 403 control under the same principal still confirms', () => {
+    const res = run({ status: 403 })
     assert.equal(res.satisfied, true, res.reason)
+  })
+
+  test('FP pin: a same-principal login-redirect control is untyped, never a denied control', () => {
+    const res = run(LOGIN_REDIRECT)
+    assert.equal(res.satisfied, false)
+    assert.equal(res.reason, 'control_not_denied')
   })
 
   test('FP pin: a raw 401 control under another principal is vetoed', () => {
@@ -81,13 +88,13 @@ describe('wire differential: denied control must be served to the reference prin
   test('FP pin: a login-redirect control under another principal is vetoed', () => {
     const res = run({ ...LOGIN_REDIRECT, actorId: 'anonymous' })
     assert.equal(res.satisfied, false)
-    assert.equal(res.reason, 'unauthenticated_baseline_control')
+    assert.equal(res.reason, 'control_not_denied')
   })
 
   test('FP pin: a login-redirect control with no recorded principal is vetoed', () => {
     const res = run({ ...LOGIN_REDIRECT, actorId: undefined })
     assert.equal(res.satisfied, false)
-    assert.equal(res.reason, 'unauthenticated_baseline_control')
+    assert.equal(res.reason, 'control_not_denied')
   })
 
   test('FP pin: a typed structured denial under another principal is vetoed', () => {

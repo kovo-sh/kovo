@@ -363,8 +363,6 @@ export interface ProofContractChecklist {
   readonly lines: readonly string[]
   /** The closest mode's roles (`null` when no route contract applies). */
   readonly expectedRoles: ProofScriptExpectedRoles | null
-  /** A literal `kovo.matrix` call was credited its host-sent roles (telemetry). */
-  readonly hostArmsInferred: boolean
 }
 
 interface ContractItems {
@@ -406,7 +404,6 @@ export function proofContractChecklist(
     resolveOracleRoute(input.oracle)?.settlement ??
     (v8FamilySpecOf(input.oracle) === null ? null : 'v8_family')
   const { facts } = scanScript(input.script)
-  const { hostArmsInferred } = facts
   const settlementGaps = scriptSettleableGaps(input, facts)
   // Fail closed: a call with no registry mode contract (zero rows / unregistered mode) is never dry_run_ready.
   if (settlement === null || modes.length === 0) {
@@ -416,7 +413,7 @@ export function proofContractChecklist(
         : [
             `${input.oracle}: no registry mode contract to check; refusing dry_run_ready (fail closed)`,
           ]
-    return { ready: false, lines, expectedRoles: null, hostArmsInferred }
+    return { ready: false, lines, expectedRoles: null }
   }
   const argKeys = new Set(Object.keys(input.args ?? {}))
   const rows = modes.map(m => {
@@ -455,6 +452,5 @@ export function proofContractChecklist(
       present: [...facts.roleTags],
       missing: best.roles.missing,
     },
-    hostArmsInferred,
   }
 }

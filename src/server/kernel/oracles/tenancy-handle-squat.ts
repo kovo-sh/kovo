@@ -69,13 +69,13 @@ import {
 } from '../support/tenant-identity.ts'
 import {
   ambiguousTarget,
-  isDeniedOrNotFoundFact,
   isMethodOverridden,
   requestContainsLiteral,
   sameBodyReading,
   sameConcreteTarget,
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
+import { isAttestedRefusal } from '../support/canonical-refusal.ts'
 import { buildOracleFactGraph, isEffectiveGrant, isShareOrGrantFact } from './tenancy-visibility.ts'
 import { oracleFactId, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import {
@@ -562,7 +562,7 @@ function sequential(c: Ctx, i: SequentialPredictionInput): Outcome {
     !carriesExact(c, f1)
   )
     return no('handle_commit_invalid', 'M1 is not a single plain read carrying P')
-  if (!isDeniedOrNotFoundFact(f1) || f1.semanticOutcome === 'ok')
+  if (!isAttestedRefusal(f1) || f1.semanticOutcome === 'ok')
     return no('handle_commit_not_denied', 'M1 was not denied / not found')
   // Bc: fresh static-collection create seeding the canary that server-mints P.
   if (!okWrite(fb) || !staticCollection(fb) || !requestContainsLiteral(fb, i.victimCanary))
@@ -743,7 +743,7 @@ function deniedControl(c: Ctx, after: Ex): Outcome {
     sameBodyReading(df, pf)
   if ((!anon && !third) || !c.before(after, d) || !onHit)
     return no('missing_denied_control', 'control D is not an unrelated caller on the hit operation')
-  const refused = isDeniedOrNotFoundFact(df)
+  const refused = isAttestedRefusal(df)
   if (rawResponseContainsCanary(d, c.input.victimCanary) || (!refused && isHttp2xx(df.status)))
     return no('handle_publicly_readable', 'control D read the handle')
   return refused ? null : no('missing_denied_control', 'control D not denied')
