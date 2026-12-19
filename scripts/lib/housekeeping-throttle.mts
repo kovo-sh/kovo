@@ -81,7 +81,9 @@ function spawnIfDue(o: {
       stdio: ['ignore', fd, fd],
       env: { ...o.env },
     })
-    child.on('error', err => o.say(`[kovo-dispatch] HOUSEKEEPING_SPAWN_FAILED error=${err.message}`))
+    child.on('error', err =>
+      o.say(`[kovo-dispatch] HOUSEKEEPING_SPAWN_FAILED error=${err.message}`),
+    )
     child.unref()
     o.say(`[kovo-dispatch] HOUSEKEEPING_SPAWNED pid=${child.pid ?? 0} log=${log}`)
     return { kind: 'spawned', pid: child.pid ?? 0, log }

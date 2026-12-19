@@ -73,7 +73,8 @@ const IDLE_FLOOR_MS = DAY_MS
 const STALE_UNMERGED_MS = 7 * DAY_MS
 const ROTATE_BYTES_DEFAULT = 25 * 1024 * 1024
 const ROTATE_KEEP = 2
-const LOG_MAX_AGE_DAYS_DEFAULT = 14
+/** Log retention window (operator-approved policy, `--log-max-age-days` overrides). */
+const LOG_RETENTION_MS = 14 * DAY_MS
 const MERGE_BASE_REF = 'origin/main'
 const BRANCH_REF_PREFIX = `refs/heads/${STREAM_BRANCH_PREFIX}`
 const LOCK_FILE = 'housekeeping.lock'
@@ -209,7 +210,9 @@ function git(ctx: Ctx, args: readonly string[]): string | null {
 /** True when a live process argv token names the branch or its stream (bare, or as a `--flag=<value>` value). */
 function argvNames(argv: readonly string[], branch: string): boolean {
   const key = streamKeyOf(branch)
-  return argv.some(t => t === branch || t === key || t.endsWith(`=${branch}`) || t.endsWith(`=${key}`))
+  return argv.some(
+    t => t === branch || t === key || t.endsWith(`=${branch}`) || t.endsWith(`=${key}`),
+  )
 }
 
 /** Newest activity of a branch: max(tip commit time, newest reflog entry); null when the ref cannot be read. */
@@ -227,9 +230,15 @@ function planBranches(ctx: Ctx): BranchPlanEntry[] | string {
     return `${MERGE_BASE_REF} not resolvable in ${ctx.primaryRepo}`
   const fmt = '--format=%(refname)%00%(objectname)%00%(committerdate:unix)'
   const all = git(ctx, ['for-each-ref', fmt, BRANCH_REF_PREFIX])
-  const mergedOut = git(ctx, ['for-each-ref', `--merged=${MERGE_BASE_REF}`, '--format=%(refname)', BRANCH_REF_PREFIX])
+  const mergedOut = git(ctx, [
+    'for-each-ref',
+    `--merged=${MERGE_BASE_REF}`,
+    '--format=%(refname)',
+    BRANCH_REF_PREFIX,
+  ])
   const listed = git(ctx, ['worktree', 'list', '--porcelain'])
-  if (all === null || mergedOut === null || listed === null) return 'branch / worktree listing failed'
+  if (all === null || mergedOut === null || listed === null)
+    return 'branch / worktree listing failed'
   const merged = new Set(mergedOut.split('\n').filter(Boolean))
   const checkedOut = new Set(parseWorktreePorcelain(listed).map(w => w.branch))
   let holders: Holder[] | null = null
@@ -348,7 +357,8 @@ function runRotation(ctx: Ctx, maxBytes: number): RotationSection {
       const file = join(dir, name)
       if (!name.endsWith('.jsonl') || file === target) continue
       const st = lstatSync(file)
-      if (st.isFile() && st.size > maxBytes) section.oversizedUnrotated.push({ file, bytes: st.size })
+      if (st.isFile() && st.size > maxBytes)
+        section.oversizedUnrotated.push({ file, bytes: st.size })
     }
   return section
 }
@@ -374,7 +384,7 @@ interface Cli {
   worktreesDir: string | null
   pruneStaleUnmerged: boolean
   rotateBytes: number
-  logMaxAgeDays: number
+  logRetentionMs: number
 }
 
 class UsageError extends Error {}
@@ -386,7 +396,7 @@ function parseArgs(argv: readonly string[], env: Env): Cli {
   let repo: string | null = null
   let worktrees: string | null = null
   let rotateBytes = ROTATE_BYTES_DEFAULT
-  let logMaxAgeDays = LOG_MAX_AGE_DAYS_DEFAULT
+  let logRetentionMs = LOG_RETENTION_MS
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
     const value = (): string => {
@@ -397,7 +407,8 @@ function parseArgs(argv: readonly string[], env: Env): Cli {
     const positive = (): number => {
       const raw = value()
       const n = Number(raw)
-      if (!Number.isFinite(n) || n <= 0) throw new UsageError(`${a} must be a number > 0, got ${raw}`)
+      if (!Number.isFinite(n) || n <= 0)
+        throw new UsageError(`${a} must be a number > 0, got ${raw}`)
       return n
     }
     if (a === '--apply') apply = true
@@ -407,7 +418,7 @@ function parseArgs(argv: readonly string[], env: Env): Cli {
     else if (a === '--repo') repo = value()
     else if (a === '--worktrees-dir') worktrees = value()
     else if (a === '--rotate-bytes') rotateBytes = positive()
-    else if (a === '--log-max-age-days') logMaxAgeDays = positive()
+    else if (a === '--log-max-age-days') logRetentionMs = positive() * DAY_MS
     else throw new UsageError(`unknown argument: ${a}`)
   }
   return {
@@ -415,7 +426,7 @@ function parseArgs(argv: readonly string[], env: Env): Cli {
     json,
     pruneStaleUnmerged,
     rotateBytes,
-    logMaxAgeDays,
+    logRetentionMs,
     repo: canonicalPath(repo ?? process.cwd()),
     worktreesDir: worktrees ?? (env.KOVO_WORKTREES_DIR?.trim() || null),
   }
@@ -468,13 +479,23 @@ function runHousekeeping(cli: Cli, env: Env): Report {
     report.worktreesRoot = worktreesRoot
     if (typeof primary !== 'string') errors.push(...primary)
     else {
-      const gcDeps = { run: ctx.run, now: Date.now, readRegistry: () => readHolders(paths), scanProcesses }
-      const gcOpts = { apply: cli.apply, minAgeMs: IDLE_FLOOR_MS, primaryRepo: primary, worktreesRoot }
+      const gcDeps = {
+        run: ctx.run,
+        now: Date.now,
+        readRegistry: () => readHolders(paths),
+        scanProcesses,
+      }
+      const gcOpts = {
+        apply: cli.apply,
+        minAgeMs: IDLE_FLOOR_MS,
+        primaryRepo: primary,
+        worktreesRoot,
+      }
       report.worktrees = runWorktreeGc(gcDeps, gcOpts, errors)
       report.branches = runBranchGc(ctx)
     }
     report.rotation = runRotation(ctx, cli.rotateBytes)
-    const cutoff = ctx.now - cli.logMaxAgeDays * DAY_MS
+    const cutoff = ctx.now - cli.logRetentionMs
     for (const dir of [join(paths.gateDir, 'merge-logs'), paths.workerLogs]) {
       try {
         report.logs.push(pruneOldLogs(dir, cutoff, cli.apply))
@@ -513,8 +534,11 @@ function renderText(r: Report): string {
   if (wt?.skipped) lines.push(`worktrees: skipped (${wt.skipped})`)
   else if (wt) {
     const kept = wt.plan.filter(e => e.action === 'keep')
-    lines.push(`worktrees: prune=${wt.plan.length - kept.length} kept=${kept.length} (${keptByReason(kept.map(e => e.reasons))})`)
-    for (const e of wt.plan.filter(x => x.action === 'prune')) lines.push(`  prune   ${e.path} [${e.branch ?? 'detached'}]`)
+    lines.push(
+      `worktrees: prune=${wt.plan.length - kept.length} kept=${kept.length} (${keptByReason(kept.map(e => e.reasons))})`,
+    )
+    for (const e of wt.plan.filter(x => x.action === 'prune'))
+      lines.push(`  prune   ${e.path} [${e.branch ?? 'detached'}]`)
     for (const p of wt.removed) lines.push(`  removed ${p}`)
     for (const f of wt.failed) lines.push(`  FAILED  ${f.path}: ${f.error}`)
   }
@@ -522,15 +546,19 @@ function renderText(r: Report): string {
   if (br?.skipped) lines.push(`branches: skipped (${br.skipped})`)
   else if (br) {
     const kept = br.plan.filter(e => e.action === 'keep')
-    lines.push(`branches: prune=${br.plan.length - kept.length} kept=${kept.length} (${keptByReason(kept.map(e => e.reasons))})`)
+    lines.push(
+      `branches: prune=${br.plan.length - kept.length} kept=${kept.length} (${keptByReason(kept.map(e => e.reasons))})`,
+    )
     for (const e of br.plan.filter(x => x.action === 'prune'))
       lines.push(`  prune   ${e.branch} ${e.sha}${e.merged ? '' : ' (stale unmerged)'}`)
     for (const d of br.deleted) lines.push(`  deleted ${d.branch} ${d.sha}`)
     for (const f of br.failed) lines.push(`  FAILED  ${f.branch}: ${f.error}`)
   }
   const rot = r.rotation?.rotation
-  if (rot) lines.push(`rotation: ${rot.kind} ${rot.file}${'bytes' in rot ? ` bytes=${rot.bytes}` : ''}`)
-  for (const o of r.rotation?.oversizedUnrotated ?? []) lines.push(`  oversized (ledger, not rotated) ${o.file} bytes=${o.bytes}`)
+  if (rot)
+    lines.push(`rotation: ${rot.kind} ${rot.file}${'bytes' in rot ? ` bytes=${rot.bytes}` : ''}`)
+  for (const o of r.rotation?.oversizedUnrotated ?? [])
+    lines.push(`  oversized (ledger, not rotated) ${o.file} bytes=${o.bytes}`)
   for (const l of r.logs) {
     lines.push(`logs: ${l.dir} expired=${l.expired} bytes=${l.bytes}`)
     for (const f of l.failed) lines.push(`  FAILED  ${f.path}: ${f.error}`)
