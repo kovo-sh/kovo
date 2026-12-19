@@ -295,7 +295,14 @@ describe('capacity-timeout recheck fails closed to a repairable merge-failed row
     `    - [unlisted] <timeout> (${SLOW})`,
     '      TIMEOUT (>55s)',
   ].join('\n')
-  const timeoutPre: Pre = { ...fastFail([SLOW]), detail: timeoutTail }
+  const timeoutPre = {
+    ...stats,
+    ok: false as const,
+    reason: 'fast-test' as const,
+    detail: timeoutTail,
+    failedFiles: [SLOW],
+    firstError: 'FAIL',
+  }
   // `touched: []` (untouched by the branch) is the shape the reverted defer read: pre-fix it deferred this verdict.
   const capacity = (failed: Pre) =>
     ({
@@ -321,25 +328,28 @@ describe('capacity-timeout recheck fails closed to a repairable merge-failed row
     const HEAD = 'a'.repeat(40)
     let reviews = 0
     const lines: string[] = []
-    const out = await runKernelReviewOverlap({ stream: 'kern', branch: 'agents/kern' }, {
-      runReview: () => {
-        reviews += 1
-        return { ok: true }
+    const out = await runKernelReviewOverlap(
+      { stream: 'kern', branch: 'agents/kern' },
+      {
+        runReview: () => {
+          reviews += 1
+          return { ok: true }
+        },
+        startPreEnqueue: async () => ({
+          pre: timeoutPre,
+          headStart: HEAD,
+          headEnd: HEAD,
+          startedAt: 0,
+          finishedAt: 1,
+        }),
+        preReviewGuard: () => timeoutPre,
+        recheckFlake: failure => capacity(failure),
+        reviewFailureDetail: 'kernel-review-failed',
+        git: () => ({ code: 0, stdout: HEAD, stderr: '' }),
+        repoRoot: '/unused',
+        say: l => lines.push(l),
       },
-      startPreEnqueue: async () => ({
-        pre: timeoutPre,
-        headStart: HEAD,
-        headEnd: HEAD,
-        startedAt: 0,
-        finishedAt: 1,
-      }),
-      preReviewGuard: () => timeoutPre,
-      recheckFlake: failure => capacity(failure),
-      reviewFailureDetail: 'kernel-review-failed',
-      git: () => ({ code: 0, stdout: HEAD, stderr: '' }),
-      repoRoot: '/unused',
-      say: l => lines.push(l),
-    } as never)
+    )
     assert.equal(reviews, 0, lines.join('\n'))
     assert.deepEqual(out.preReview, { kind: 'failed', failure: timeoutPre })
   })

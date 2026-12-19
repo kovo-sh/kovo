@@ -432,8 +432,14 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
   })
 
   const failClosed: Array<[string, () => object, object?]> = [
-    ['an AssertionError', () => gateMerge(timeoutTail('      AssertionError [ERR_ASSERTION]: 1 !== 2'))],
-    ['a TEST_FAIL line', () => gateMerge(timeoutTail(`TEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`))],
+    [
+      'an AssertionError',
+      () => gateMerge(timeoutTail('      AssertionError [ERR_ASSERTION]: 1 !== 2')),
+    ],
+    [
+      'a TEST_FAIL line',
+      () => gateMerge(timeoutTail(`TEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`)),
+    ],
     ['ENOBUFS (maxBuffer)', () => gateMerge(timeoutTail('Error: spawnSync /bin/sh ENOBUFS'))],
     [
       'a case that failed before the kill with no timeout of its own',
@@ -449,7 +455,11 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
           timeoutTail().replace("error: 'test timed out after 25000ms'", 'expected 3 rows, got 2'),
         ),
     ],
-    ['a branch-owned failing test', () => gateMerge(timeoutTail()), { kind: 'known', files: [SLOW] }],
+    [
+      'a branch-owned failing test',
+      () => gateMerge(timeoutTail()),
+      { kind: 'known', files: [SLOW] },
+    ],
     ['unknown branch files', () => gateMerge(timeoutTail()), { kind: 'unknown' }],
   ]
   for (const [what, merge, files] of failClosed) {
