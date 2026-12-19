@@ -310,29 +310,21 @@ function reExportTargetFiles(checker: ts.TypeChecker, sf: ts.SourceFile): ts.Sou
 }
 
 /**
- * Scan all `src/server/*.ts` files with `ts.Program` and return every file exporting
- * a symbol matching `KERNEL_EXPORT_RE` (useful for export-staleness verification).
+ * Scan all `src/server/*.ts` files and return every file exporting a symbol matching `KERNEL_EXPORT_RE` (useful for
+ * export-staleness verification). The match is purely syntactic (`extractValueExportNames` reads one file's own AST),
+ * so each listed file is parsed on its own: no `ts.Program` over the import closure, no module resolution.
  */
 export function scanKernelExportFiles(rootDir: string = REPO_ROOT): Map<string, string[]> {
   const absRoot = resolve(rootDir)
   const moveLedger = loadRepoMoveLedger(absRoot)
   const isInfraBoundary = (rel: string): boolean =>
     expandPathAliases(rel, moveLedger).some(alias => NON_KERNEL_INFRA_BOUNDARY_FILES.has(alias))
-  const files = listServerFiles(absRoot)
-  const program = ts.createProgram(files, {
-    target: ts.ScriptTarget.ESNext,
-    module: ts.ModuleKind.NodeNext,
-    moduleResolution: ts.ModuleResolutionKind.NodeNext,
-    allowImportingTsExtensions: true,
-    noEmit: true,
-    skipLibCheck: true,
-  })
   const matched = new Map<string, string[]>()
-  for (const sf of program.getSourceFiles()) {
-    const rel = normalizeRelPath(absRoot, sf.fileName)
+  for (const file of listServerFiles(absRoot)) {
+    const rel = normalizeRelPath(absRoot, file)
     if (!isServerSource(rel) || isInfraBoundary(rel)) continue
-    const exportsMap = extractValueExportNames(sf)
-    const hits = [...exportsMap.keys()].filter(name => KERNEL_EXPORT_RE.test(name)).sort()
+    const sf = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.ESNext)
+    const hits = [...extractValueExportNames(sf).keys()].filter(name => KERNEL_EXPORT_RE.test(name)).sort()
     if (hits.length > 0) {
       matched.set(rel, hits)
     }
