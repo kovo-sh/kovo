@@ -58,10 +58,12 @@ interface ProveFetchHeaderReads {
  * a realm `Blob` (`new Blob([bytes], { type })`), so the script reads a standard Blob, never a host object.
  */
 export class ProveBlobSnapshot {
-  constructor(
-    readonly bytes: Uint8Array,
-    readonly type: string,
-  ) {}
+  readonly bytes: Uint8Array
+  readonly type: string
+  constructor(bytes: Uint8Array, type: string) {
+    this.bytes = bytes
+    this.type = type
+  }
 }
 
 /** The frozen script-facing `Response` view (`KovoResponse` in `kovo.d.ts`). */

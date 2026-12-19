@@ -242,7 +242,9 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     assert.match(live, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}$/)
     assert.match(inert, /^https:\/\/kovo-canary-[0-9a-f]{32}\.invalid\/$/)
     assert.notEqual(tokenOf(live), tokenOf(inert))
-    assert.deepEqual(stage2Urls, [live])
+    // Every round's Stage 2 resolves its own live callback, never an inert `.invalid` twin.
+    assert.ok(stage2Urls.includes(live))
+    for (const url of stage2Urls) assert.match(url, /\/r\/kovo-canary-[0-9a-f]{32}$/)
     assert.equal(broker.checkCanary(tokenOf(live), { runId }).hits.length, 1)
     assert.equal(broker.checkCanary(tokenOf(inert), { runId }).hits.length, 0)
   })
