@@ -5,7 +5,11 @@
  * 3-hop run past the serial-hop ceiling, or onto an oversized blocker, with no violation or audit line.
  */
 import type { DagLintNode } from './dag-parallelism-lint.mts'
-import { DAG_PARALLELISM_VIOLATION, analyzeDagCriticalPath, dagParallelismGate } from './dag-parallelism-lint.mts'
+import {
+  DAG_PARALLELISM_VIOLATION,
+  analyzeDagCriticalPath,
+  dagParallelismGate,
+} from './dag-parallelism-lint.mts'
 
 /** A live DAG node as the run descriptor (`meta.json`) records it. */
 export interface LiveGateNode {
@@ -47,6 +51,7 @@ export function gateAppendParallelism(
     throw new UsageError(err instanceof Error ? err.message : String(err))
   }
   const verdict = dagParallelismGate(analysis, reason ?? undefined)
-  if (verdict.kind === 'reject') throw Object.assign(new UsageError(verdict.message), { code: DAG_PARALLELISM_VIOLATION })
+  if (verdict.kind === 'reject')
+    throw Object.assign(new UsageError(verdict.message), { code: DAG_PARALLELISM_VIOLATION })
   return verdict.kind === 'override' ? verdict.line : null
 }

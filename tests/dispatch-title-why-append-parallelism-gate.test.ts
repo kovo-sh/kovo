@@ -62,11 +62,18 @@ function manifest(name: string, dependsOn: string, extra: Record<string, unknown
   return path
 }
 const DEEP = manifest('deep.json', 'c', null) // a -> b -> c -> deep: 4 hops
-const DEEP_OVERRIDE = manifest('deepok.json', 'c', { allowDeepDagReason: 'justified serial cutover' })
+const DEEP_OVERRIDE = manifest('deepok.json', 'c', {
+  allowDeepDagReason: 'justified serial cutover',
+})
 const SHALLOW_BAD_REASON = manifest('shallow.json', 'a', { allowDeepDagReason: 'x' })
 const SHALLOW = manifest('wide.json', 'a', null)
 
-const env = { PATH: process.env.PATH ?? '', HOME: dir, KOVO_STATE_DIR: stateDir, KOVO_POOL_OFF: '1' }
+const env = {
+  PATH: process.env.PATH ?? '',
+  HOME: dir,
+  KOVO_STATE_DIR: stateDir,
+  KOVO_POOL_OFF: '1',
+}
 const append = (file: string, ...more: string[]) =>
   runKovoDispatchCli(['--append', RUN, '--dag', file, '--dry-run', ...more], { cwd: REPO, env })
 
@@ -85,20 +92,29 @@ describe('--append runs the dag-parallelism gate over live + appended nodes', ()
   it('the manifest allowDeepDagReason (dropped before the fix) admits it with an audited override line', async () => {
     const r = await append(DEEP_OVERRIDE)
     assert.equal(r.code, 0, r.stderr)
-    assert.match(r.stderr, /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="justified serial cutover"/)
+    assert.match(
+      r.stderr,
+      /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="justified serial cutover"/,
+    )
     assert.match(r.stdout, /APPEND_DRY_RUN run_id=run-append-gate jobs=deepok/)
   })
 
   it('--allow-deep-dag on the append CLI is the same audited override', async () => {
     const r = await append(DEEP, '--allow-deep-dag', 'cli serial cutover')
     assert.equal(r.code, 0, r.stderr)
-    assert.match(r.stderr, /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="cli serial cutover"/)
+    assert.match(
+      r.stderr,
+      /DAG_PARALLELISM_OVERRIDE codes=CRITICAL_PATH_TOO_DEEP reason="cli serial cutover"/,
+    )
   })
 
   it('a malformed manifest reason is judged even on a clean append; a clean append passes', async () => {
     const bad = await append(SHALLOW_BAD_REASON)
     assert.equal(bad.code, 2)
-    assert.match(bad.stderr, /DAG_PARALLELISM_VIOLATION: --allow-deep-dag \/ "allowDeepDagReason" needs a reason/)
+    assert.match(
+      bad.stderr,
+      /DAG_PARALLELISM_VIOLATION: --allow-deep-dag \/ "allowDeepDagReason" needs a reason/,
+    )
     const ok = await append(SHALLOW)
     assert.equal(ok.code, 0, ok.stderr)
     assert.doesNotMatch(ok.stderr, /DAG_PARALLELISM_(OVERRIDE|VIOLATION)/)

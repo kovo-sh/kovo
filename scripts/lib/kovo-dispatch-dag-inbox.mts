@@ -367,7 +367,12 @@ function planAppend(
     const changed = c && (c.lease !== n.lease || c.leaseWait !== n.leaseWait)
     return changed ? { ...n, lease: c.lease, leaseWait: c.leaseWait } : n
   })
-  const parallelismOverride = gateAppendParallelism(live, expanded, o.allowDeepDagReason, UsageError)
+  const parallelismOverride = gateAppendParallelism(
+    live,
+    expanded,
+    o.allowDeepDagReason,
+    UsageError,
+  )
   return { nodes: expanded, autoLeaseWait, parallelismOverride }
 }
 
