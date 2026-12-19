@@ -180,7 +180,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const res = await kovo.http(victim, '/x')
         const text: string = (await res.text())
         console.log('decoded', [text.length, (await res.json())])
-        // @ts-expect-error: a Web Response has no .body string (read await res.text())
+        // @ts-expect-error: a Web Response body is a ReadableStream | null, never a string (read await res.text())
         res.body.length
         const trailerStatus: string | null = res.trailers.get('grpc-status')
         void trailerStatus
@@ -252,6 +252,47 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       }
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.mts': moduleScript }), [])
+  })
+
+  it('scripts annotated with the standard DOM types (Response, RequestInit, Event, EventListener) type-check', () => {
+    const domScript = `
+      export async function proof(): Promise<void> {
+        const r: Response = await kovo.users.anon.fetch('/x')
+        let c: Response | undefined = r.clone()
+        const kr = await kovo.users.anon.fetch('/x')
+        const t: string | null = kr.trailers.get('grpc-status')
+        const statusOf = (res: Response): number => res.status
+        const stream: ReadableStream<Uint8Array> | null = kr.body
+        const used: boolean = kr.bodyUsed
+        const form: FormData = await kr.formData()
+        const h: Headers = kr.headers
+        const ct: string = kr.headers['content-type']
+        const pairs: [string, string][] = kr.headers.entries().map(([k, v]) => [k, v])
+        for (const [k, v] of kr.headers) void [k, v]
+        const init: RequestInit = {
+          method: 'POST',
+          headers: { 'content-type': 'application/grpc-web+proto' },
+          body: new Uint8Array([0, 0, 0, 0, 0]),
+        }
+        await kovo.users.anon.fetch('/rpc', init)
+        const bytes: Uint8Array<ArrayBufferLike> = new Uint8Array(4)
+        await kovo.users.anon.fetch('/rpc', { method: 'PUT', headers: new Headers([['x-a', '1']]), body: bytes })
+        await kovo.users.anon.fetch('/rpc', { headers: [['x-a', '1']], redirect: 'error' })
+        const es = new kovo.users.anon.EventSource('/events')
+        es.addEventListener('msg', (ev: Event) => { void (ev as MessageEvent).data })
+        const fn: EventListener = () => {}
+        es.addEventListener('msg', fn)
+        es.removeEventListener('msg', fn)
+        es.addEventListener('msg', ev => { void ev.data })
+        es.addEventListener('msg', { handleEvent: (ev: Event) => void ev.type }, { once: true })
+        es.addEventListener('msg', (ev: KovoMessageEvent) => void ev.lastEventId, true)
+        es.onmessage = ev => void ev.data
+        es.onerror = ev => void ev.timeStamp
+        void [c, t, statusOf(kr), stream, used, form, h, ct, pairs]
+        c = undefined
+      }
+    `
+    assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/dom.mts': domScript }), [])
   })
 
   it('mutationCanary takes every strict-field format and the wire carries the shaped value verbatim', async () => {

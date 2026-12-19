@@ -110,7 +110,7 @@ describe('user.fetch takes a standard RequestInit', () => {
   test('an unknown redirect mode, malformed pairs and followRedirects fail closed before any wire write', async () => {
     const { host, sent } = stubHost()
     for (const [init, why] of [
-      [`{ redirect: 'error' }`, /redirect must be 'manual' or 'follow'/],
+      [`{ redirect: 'refuse' }`, /redirect must be 'manual', 'error' or 'follow'/],
       [`{ headers: [['x-a']] }`, /headers pairs must each be/],
       [`{ headers: [['x-a', { v: 1 }]] }`, /headers pairs must each be/],
       [`{ followRedirects: true }`, /pass redirect: 'follow'/],

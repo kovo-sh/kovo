@@ -185,11 +185,17 @@ test('explore: a 1-line expression returns its value; explore never settles or e
     })
     assert.equal(one.ok, true)
     assert.equal(one.exitCode, 0)
-    // A returned Response serializes its data fields (like a DevTools `await fetch(url)`); read bodies via text().
-    const value = one.returnValue as { status: number; ok: boolean; exchangeId: string }
+    // A returned Response serializes its data fields (like a DevTools `await fetch(url)`); read bodies via text():
+    // `body` is the one-shot stream, which carries no own data (no body bytes in the return value).
+    const value = one.returnValue as {
+      status: number
+      ok: boolean
+      exchangeId: string
+      body: unknown
+    }
     assert.equal(value.status, 200)
     assert.equal(value.ok, true)
-    assert.equal('body' in value, false)
+    assert.deepEqual(value.body, {})
     assert.equal(one.exchanges.length, 1)
     assert.equal(one.exchanges[0]!.exchangeId, value.exchangeId)
     assert.equal(one.exchanges[0]!.method, 'GET')

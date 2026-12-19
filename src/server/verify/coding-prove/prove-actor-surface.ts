@@ -48,6 +48,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { RealmEventSourceSpec } from './prove-realm-event-source.ts'
+import { isRealmBodyStream, realmHeadersPairsOf } from './prove-realm-fetch-web.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
@@ -153,20 +154,22 @@ export function userSlotsOf<P extends SandboxPersonaView>(
 }
 
 const USER_FETCH_USAGE =
-  "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...], body?, redirect?: 'manual' | 'follow', " +
+  "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...] | Headers, body?, redirect?: 'manual' | " +
+  "'error' | 'follow', " +
   'json? | form? | multipart?, query?, cookies?, csrf? }); attribute control / probe arms with kovo.diff (or kovo.bind)'
 
 const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
 
 /**
- * Fetch `HeadersInit` `[name, value]` pairs as the one header record `kovo.http` takes: a repeated name (any case) joins
- * its values with `, ` exactly as `Headers.append`; a record passes through.
+ * Fetch `HeadersInit` `[name, value]` pairs or a realm `Headers` as the one header record `kovo.http` takes: a repeated
+ * name (any case) joins its values with `, ` exactly as `Headers.append`; a record passes through.
  */
 function headersInitOf(raw: unknown): unknown {
-  if (!Array.isArray(raw)) return raw
+  const list = realmHeadersPairsOf(raw) ?? raw
+  if (!Array.isArray(list)) return raw
   const joined = new Map<string, readonly [string, string]>()
-  for (const pair of raw) {
+  for (const pair of list) {
     const ok = Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
     const value: unknown = ok ? pair[1] : undefined
     if (
@@ -184,10 +187,11 @@ function headersInitOf(raw: unknown): unknown {
 }
 
 /**
- * `user.fetch` init: the Fetch `RequestInit` spelling of the brokered `kovo.http` options. `headers` takes a record or
- * `[name, value]` pairs; `redirect: 'manual'` (the default: a 3xx is the response) or `'follow'` (the explore-only
- * `followRedirects`, refused by the host in a proof round); `role` fails closed: slot attribution of a user request is
- * `kovo.diff` (or `kovo.bind`), never a silent settlement tag.
+ * `user.fetch` init: the Fetch `RequestInit` spelling of the brokered `kovo.http` options. `headers` takes a record,
+ * `[name, value]` pairs or a realm `Headers`; `redirect: 'manual'` (the default: a 3xx is the response), `'error'`
+ * (sent as `'manual'`; `userFetch` rejects a redirect response) or `'follow'` (the explore-only `followRedirects`,
+ * refused by the host in a proof round); `role` fails closed: slot attribution of a user request is `kovo.diff` (or
+ * `kovo.bind`), never a silent settlement tag.
  */
 function userFetchInit(init: unknown): unknown {
   if (init === null || typeof init !== 'object' || Array.isArray(init)) return init
@@ -199,15 +203,53 @@ function userFetchInit(init: unknown): unknown {
         'probe: () => outsider.fetch(url, init) })',
     )
   }
+  if (isRealmBodyStream(rest['body']))
+    throw new TypeError(
+      "user.fetch: a ReadableStream body needs duplex: 'half', which proof requests do not stream; " +
+        'send the bytes (body: await res.bytes())',
+    )
   if (Object.hasOwn(rest, 'followRedirects'))
     throw userFetchMisuse("followRedirects is a kovo.http option; pass redirect: 'follow'")
-  if (redirect !== undefined && redirect !== 'manual' && redirect !== 'follow')
-    throw userFetchMisuse(`redirect must be 'manual' or 'follow' (got ${JSON.stringify(redirect)})`)
+  if (
+    redirect !== undefined &&
+    redirect !== 'manual' &&
+    redirect !== 'error' &&
+    redirect !== 'follow'
+  )
+    throw userFetchMisuse(
+      `redirect must be 'manual', 'error' or 'follow' (got ${JSON.stringify(redirect)})`,
+    )
   return {
     ...rest,
     ...(headers !== undefined ? { headers: headersInitOf(headers) } : {}),
     ...(redirect === 'follow' ? { followRedirects: true } : {}),
   }
+}
+
+/** Fetch redirect statuses (a `redirect: 'error'` fetch rejects on one). */
+const REDIRECT_STATUSES: ReadonlySet<unknown> = new Set([301, 302, 303, 307, 308])
+
+/**
+ * `user.fetch` as `persona`: the init is normalized synchronously (a misuse throws at the call, so `kovo.sync` captures
+ * stay one request per thunk); `redirect: 'error'` rejects a redirect response with the Fetch `TypeError`.
+ */
+function userFetch(
+  http: KovoUsersDeps['http'],
+  persona: string,
+  url: unknown,
+  init: unknown,
+): Promise<unknown> {
+  if (init === undefined) return http(persona, url)
+  const sent = http(persona, url, userFetchInit(init))
+  if ((init as { readonly redirect?: unknown } | null)?.redirect !== 'error') return sent
+  // A host async frame awaits the round's (realm) promise and returns a HOST promise, which the membrane settles
+  // inside a realm drain (a host `.then` on the realm promise would settle on the host queue, undrained).
+  return (async () => {
+    const res = await sent
+    if (REDIRECT_STATUSES.has((res as { readonly status?: unknown }).status))
+      throw new TypeError(`fetch failed: redirect mode is 'error' and the response is a redirect`)
+    return res
+  })()
 }
 
 /** `kovo.users` over the round's persona views (every entry a frozen view + bound capabilities). */
@@ -234,8 +276,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
       authenticated: view.authenticated,
       rank: view.rank,
       label: view.label,
-      fetch: (url: unknown, init?: unknown) =>
-        init === undefined ? deps.http(view.id, url) : deps.http(view.id, url, userFetchInit(init)),
+      fetch: (url: unknown, init?: unknown) => userFetch(deps.http, view.id, url, init),
       secret: (slot: unknown) => deps.secret(view.id, slot),
       newPage: async (options?: unknown) =>
         enrolDiffArmPage(await deps.pages.newPage(view.id, options)),

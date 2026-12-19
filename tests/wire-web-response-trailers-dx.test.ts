@@ -171,7 +171,7 @@ describe('kovo.http responses are a Web Platform Response', () => {
 
   test('a read of a removed non-standard member fails fast with the view shape', async () => {
     const { host } = stubHost(respond)
-    for (const member of ['body', 'location', 'cookies', 'header', 'match']) {
+    for (const member of ['location', 'cookies', 'header', 'match']) {
       const out = await host.runExploreScript({
         script: `const r = await kovo.http('alice', '/json')\nreturn r.${member}`,
       })

@@ -8,7 +8,9 @@
  *      registry role tag or top-level param never trips the preflight or the binder, and an uncatalogued role tag
  *      (a kernel-read witness arm) is recorded verbatim, never refused;
  *   4. the `fsSentinel` mint declares the runtime's `snapshot()` / `traversalFrom(baseDir)` members;
- *   5. a literal `followRedirects: true` (explore-only) is refused by the `--prove` preflight, never by explore.
+ *   5. a literal `followRedirects: true` (explore-only) is refused by the `--prove` preflight, never by explore;
+ *   6. a script annotated with the DOM fetch / event types (`Response`, `RequestInit`, `Headers`, `EventListener`) and
+ *      using the realm `Headers` global passes both preflights (annotations erased, `Headers` a realm global).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -193,5 +195,22 @@ describe('proof-round-only contracts run in the --prove preflight', () => {
       "try { await kovo.http('bob', '/r', { followRedirects: true }) } catch {}",
     ])
       assert.equal(lint(script), null, script)
+  })
+
+  it('a DOM-annotated fetch / EventSource script (realm Headers global included) passes both preflights', () => {
+    const script = [
+      'const owner = kovo.users.owner ?? kovo.users.anon',
+      "const init: RequestInit = { method: 'POST', headers: new Headers({ 'content-type': 'application/grpc-web+proto' }),",
+      '  body: new Uint8Array([0, 0, 0, 0, 0]) }',
+      "const res: Response = await owner.fetch('/rpc', init)",
+      'const control: Response = res.clone()',
+      "const es = new owner.EventSource('/events')",
+      'const fn: EventListener = (ev: Event) => { void (ev as MessageEvent).data }',
+      "es.addEventListener('msg', fn)",
+      "await kovo.diff({ control: () => owner.fetch('/rpc', init), probe: () => kovo.users.anon.fetch('/rpc', init) })",
+      'void [control.bodyUsed, res.body]',
+    ].join('\n')
+    assert.equal(lintExploreScriptBeforeRun(script), null)
+    assert.equal(lint(script), null)
   })
 })

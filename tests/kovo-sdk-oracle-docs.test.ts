@@ -354,18 +354,24 @@ describe('pure SDK v2 live renders', () => {
     assert.doesNotMatch(ws, /\brole\??\s*:/)
   })
 
-  it('KovoResponse teaches helpers to type (res: KovoResponse), never DOM Response, and adds no body stubs', () => {
+  it('KovoResponse extends DOM Response (helpers may type (res: Response)) and declares body / bodyUsed / formData', () => {
     const dts = renderKovoSdkDts()
-    const block = /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse \{\n([\s\S]*?)^\}/m.exec(
-      dts,
+    const block =
+      /^\/\*\*\n((?: \*.*\n)+?) \*\/\ninterface KovoResponse extends Response \{\n([\s\S]*?)^\}/m.exec(
+        dts,
+      )
+    assert.ok(
+      block !== null,
+      'kovo.d.ts declares a documented interface KovoResponse extends Response',
     )
-    assert.ok(block !== null, 'kovo.d.ts declares a documented interface KovoResponse')
     const [, doc, body] = block
+    assert.match(doc!, /\(res: Response\)/)
     assert.match(doc!, /\(res: KovoResponse\)/)
-    assert.match(doc!, /never `\(res: Response\)`/)
-    assert.match(doc!, /\.trailers/)
+    assert.match(doc!, /trailers/)
     assert.match(body!, /readonly trailers: KovoResponseHeaders/)
-    assert.doesNotMatch(body!, /\b(?:bodyUsed|formData)\b|readonly body\b/)
+    assert.match(body!, /readonly body: ReadableStream<Uint8Array<ArrayBuffer>> \| null/)
+    assert.match(body!, /readonly bodyUsed: boolean/)
+    assert.match(body!, /formData\(\)/)
   })
 
   it('no non-kernel coding-prove string literal (rejection / diagnostic hint) teaches a legacy role spelling', () => {
