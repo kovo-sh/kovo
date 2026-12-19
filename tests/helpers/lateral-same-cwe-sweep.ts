@@ -220,7 +220,10 @@ export function defineLateralSweepPart(part: number): void {
   const cases = lateralSweepPart(lateralFpCases(loadCorpusFiles()), part)
   const chunkCount = Math.ceil(cases.length / LATERAL_SWEEP_CHUNK_SIZE)
   const concurrency = workerFanout()
-  const pool = new ModuleWorkerPool<readonly CorpusFile[], LateralSweep>(import.meta.url, 'lateralFalseConfirms')
+  const pool = new ModuleWorkerPool<readonly CorpusFile[], LateralSweep>(
+    import.meta.url,
+    'lateralFalseConfirms',
+  )
   after(() => pool.close())
   const permutations: number[] = []
   const title = `R3-13 lateral same-CWE permutation part ${part}/${LATERAL_SWEEP_PARTS}`

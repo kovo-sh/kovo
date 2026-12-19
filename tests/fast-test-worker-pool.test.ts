@@ -348,7 +348,10 @@ describe('fast-test warm executor', { concurrency: true }, () => {
     }
     assert.equal(p.ok, true)
     // Host test slots are claimed per lane (--jobs 2) and reused across every warm, isolated and re-queued file.
-    assert.ok(p.scheduling.testSlots.acquisitions >= p.files.length, JSON.stringify(p.scheduling.testSlots))
+    assert.ok(
+      p.scheduling.testSlots.acquisitions >= p.files.length,
+      JSON.stringify(p.scheduling.testSlots),
+    )
     assert.ok(p.scheduling.testSlots.hostClaims <= 2, JSON.stringify(p.scheduling.testSlots))
     assert.deepEqual(Object.fromEntries(p.files.map(f => [f.file, [f.mode, f.ok]])), {
       'tests/chdir.test.ts': ['isolated', true],

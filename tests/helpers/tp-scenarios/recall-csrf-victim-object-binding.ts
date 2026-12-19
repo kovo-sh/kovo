@@ -72,7 +72,8 @@ export function defineCsrfVictimBindingPart(fileUrl: string): void {
   const part = discoverFilePart('recall-csrf-victim-object-binding-stacks', fileUrl)
   const title = 'CSRF-carrier stacks keep the created-object binding (loopback, untouched kernel)'
   const seeds = partItems(SEEDS, part)
-  if (seeds.length === 0) throw new Error(`${partLabel(part)} owns no seed: more part files than SEEDS`)
+  if (seeds.length === 0)
+    throw new Error(`${partLabel(part)} owns no seed: more part files than SEEDS`)
   describe(`${title}${partLabel(part)}`, () => defineSeeds(seeds))
 }
 

@@ -49,7 +49,11 @@ export class ModuleWorkerPool<Req, Res> {
       const onExit = (code: number): void => {
         settle()
         this.#live.delete(worker)
-        reject(new Error(`${this.#exportName} worker exited with code ${code} before completing its chunk`))
+        reject(
+          new Error(
+            `${this.#exportName} worker exited with code ${code} before completing its chunk`,
+          ),
+        )
       }
       const onAbort = (): void => {
         settle()

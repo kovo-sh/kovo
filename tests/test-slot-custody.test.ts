@@ -9,10 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test, type TestContext } from 'node:test'
 
-import {
-  createTestSlotCustody,
-  type HostSlotPool,
-} from '../scripts/lib/test-slot-custody.mts'
+import { createTestSlotCustody, type HostSlotPool } from '../scripts/lib/test-slot-custody.mts'
 
 type RealPool = HostSlotPool & { releaseAll(): void }
 const fast = (await import('../scripts/run-fast-tests.mjs' as string)) as {
@@ -69,7 +66,10 @@ test('1,352 files over 4 lanes claim host slots once per lane, never once per fi
   assert.equal(s.acquisitions, 1352)
   assert.ok(s.hostClaims <= 4, `host claims ${s.hostClaims} must be O(lanes)`)
   assert.equal(pool.stats().acquisitions, s.hostClaims)
-  assert.ok(peak > 1 && peak <= s.hostClaims, `peak ${peak} concurrent units over ${s.hostClaims} claimed slots`)
+  assert.ok(
+    peak > 1 && peak <= s.hostClaims,
+    `peak ${peak} concurrent units over ${s.hostClaims} claimed slots`,
+  )
   // Parked slots stay claimed until the unit pool drains, then go back to the host.
   assert.equal(slotFiles(dir), s.hostClaims)
   assert.equal(custody.releaseParked(), s.hostClaims)

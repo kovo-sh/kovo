@@ -99,12 +99,17 @@ const CHUNKS = Array.from({ length: Math.ceil(SEEDS.length / CHUNK) }, (_, i) =>
 export function defineGraphqlEnvelope303Part(fileUrl: string): void {
   const part = discoverFilePart('recall-graphql-envelope-303-sandbox-misuse-stacks', fileUrl)
   const chunks = partItems([...CHUNKS.entries()], part)
-  if (chunks.length === 0) throw new Error(`${partLabel(part)} owns no seed chunk: more part files than chunks`)
-  const title = 'GraphQL envelope + 303 create-ack never regresses to sandbox_api_misuse (loopback, untouched kernel)'
+  if (chunks.length === 0)
+    throw new Error(`${partLabel(part)} owns no seed chunk: more part files than chunks`)
+  const title =
+    'GraphQL envelope + 303 create-ack never regresses to sandbox_api_misuse (loopback, untouched kernel)'
   describe(`${title}${partLabel(part)}`, () => defineChunks(part, chunks))
 }
 
-function defineChunks(part: FilePart, chunks: readonly (readonly [number, readonly string[]])[]): void {
+function defineChunks(
+  part: FilePart,
+  chunks: readonly (readonly [number, readonly string[]])[],
+): void {
   let pool: SeamPool
   let pooled: Awaited<ReturnType<typeof loadExpandedRecallSeeds>>['seeds']
   before(async () => {

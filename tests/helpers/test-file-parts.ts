@@ -36,7 +36,7 @@ export function discoverFilePart(stem: string, fileUrl: string): FilePart {
 }
 
 /** The items `part` runs: the round-robin `index % of` subset, in the list's own order. */
-export const partItems = <T,>(items: readonly T[], part: FilePart): T[] =>
+export const partItems = <T>(items: readonly T[], part: FilePart): T[] =>
   items.filter((_, i) => i % part.of === part.index)
 
 /** Suite-name suffix: empty for an unsplit suite, ` (part i/n)` otherwise. */
