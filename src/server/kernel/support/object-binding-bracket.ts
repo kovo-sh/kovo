@@ -358,7 +358,9 @@ export interface LedgerBracketCase extends LedgerCustodyCase {
 export function ledgerBracket(c: LedgerBracketCase, mint: BindingExchange): BracketProof | null {
   for (const { observation: o } of c.sealed.entries) {
     if (o.kind !== 'bracket_span') continue
-    const [l0, m, l1] = [o.listBefore, o.create, o.listAfter].map(id => ledgerOwnerRow(c, id, o.owner))
+    const [l0, m, l1] = [o.listBefore, o.create, o.listAfter].map(id =>
+      ledgerOwnerRow(c, id, o.owner),
+    )
     if (l0 == null || m == null || l1 == null || m.ref !== mint.ref) continue
     if (!sameWireCredential(c.sealed, o.listBefore, o.listAfter, l0)) continue
     const origin: BracketOrigin = {
