@@ -334,7 +334,9 @@ async function deliverableHolds(
   // A scratch checkout with the installed dependencies linked (exit_commands may run node / tsx), checked by the
   // dispatcher's own checker CLI (withScratchWorktree is synchronous: the check runs as one child process).
   const { repoRoot, git, env } = deps
-  const b64 = Buffer.from(JSON.stringify(manifestToWire(parsed.manifest)), 'utf8').toString('base64')
+  const b64 = Buffer.from(JSON.stringify(manifestToWire(parsed.manifest)), 'utf8').toString(
+    'base64',
+  )
   const scratch = { repoRoot, sha, env, git, prefix: 'no-commits-deliverable-' }
   const run = withScratchWorktree(scratch, (wt, runEnv) => {
     const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
@@ -346,12 +348,17 @@ async function deliverableHolds(
     })
   })
   if ('failed' in run)
-    return { kind: 'fails', why: `deliverable checkout of ${sha} failed: ${formatWorktreeAddFailure(run)}` }
+    return {
+      kind: 'fails',
+      why: `deliverable checkout of ${sha} failed: ${formatWorktreeAddFailure(run)}`,
+    }
   if (run.status === 0 && !run.error) return { kind: 'holds' }
   const failed = lines(String(run.stderr ?? ''))
     .filter(l => /\bDELIVERABLE_[A-Z_]+\b/.test(l))
     .map(l => l.replace(/^\[check-cutover-manifest\]\s*/, ''))
-  const why = failed.length ? failed.join('; ') : `exit=${run.status ?? run.signal} ${run.error?.message ?? ''}`.trim()
+  const why = failed.length
+    ? failed.join('; ')
+    : `exit=${run.status ?? run.signal} ${run.error?.message ?? ''}`.trim()
   return { kind: 'fails', why: `deliverable check failed: ${why}` }
 }
 

@@ -49,7 +49,11 @@ export interface HostDeliverableDeps {
 
 export type HostDeliverableVerdict =
   | { readonly ok: true; readonly why: string }
-  | { readonly ok: false; readonly detail: typeof DELIVERABLE_CHECK_FAILED_DETAIL; readonly why: string }
+  | {
+      readonly ok: false
+      readonly detail: typeof DELIVERABLE_CHECK_FAILED_DETAIL
+      readonly why: string
+    }
 
 function localRun(argv: readonly string[], cwd: string, env: Env): RunResult {
   const r = spawnSync(argv[0]!, argv.slice(1), {
@@ -74,7 +78,9 @@ export function runHostDeliverableGate(
   deps: HostDeliverableDeps,
 ): HostDeliverableVerdict {
   const fail = (why: string): HostDeliverableVerdict => {
-    deps.say(`[kovo-dispatch] DELIVERABLE_CHECK_FAILED job=${job.stream} branch=${job.branch} ${why}`)
+    deps.say(
+      `[kovo-dispatch] DELIVERABLE_CHECK_FAILED job=${job.stream} branch=${job.branch} ${why}`,
+    )
     return { ok: false, detail: DELIVERABLE_CHECK_FAILED_DETAIL, why }
   }
   if (!job.promptFile) return { ok: true, why: 'no brief' }
@@ -95,12 +101,32 @@ export function runHostDeliverableGate(
   const manifest = parsed.manifest
   const b64 = Buffer.from(JSON.stringify(manifestToWire(manifest)), 'utf8').toString('base64')
   const args = (script: string, repo: string) =>
-    [process.execPath, script, '--manifest-b64', b64, '--repo', repo, '--stream', job.stream] as const
-  const tip = deps.git(deps.repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${job.branch}^{commit}`])
+    [
+      process.execPath,
+      script,
+      '--manifest-b64',
+      b64,
+      '--repo',
+      repo,
+      '--stream',
+      job.stream,
+    ] as const
+  const tip = deps.git(deps.repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${job.branch}^{commit}`,
+  ])
   const sha = tip.code === 0 ? tip.stdout.trim() : ''
   if (!sha) return fail(`branch refs/heads/${job.branch} unresolvable`)
   const offload = manifest.exit_commands.length > 0 && isLocalNodeDisabled(undefined, deps.env)
-  const scratch = { repoRoot: deps.repoRoot, sha, env: deps.env, git: deps.git, prefix: 'kovo-deliverable-' }
+  const scratch = {
+    repoRoot: deps.repoRoot,
+    sha,
+    env: deps.env,
+    git: deps.git,
+    prefix: 'kovo-deliverable-',
+  }
   const run = withScratchWorktree(scratch, (wt, runEnv): RunResult => {
     // A parent `node --test` context would make a node child report into it instead of exiting on its own verdict.
     const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv

@@ -13,10 +13,7 @@
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import {
-  type DeliverableManifest,
-  parseDeliverableCheck,
-} from './cutover-manifest-check.mts'
+import { type DeliverableManifest, parseDeliverableCheck } from './cutover-manifest-check.mts'
 
 export const GATE_OVERRIDE_REL = '.kovo/gate-override.json'
 export const GATE_OVERRIDE_SCHEMA = 'kovo.gate-override/v1' as const
@@ -101,7 +98,10 @@ export function parseGateOverrideReceipt(
   if ('evidence' in r && (typeof r.evidence !== 'string' || !r.evidence.trim()))
     errors.push('"evidence" must be a non-empty string')
   const at = r.created_at
-  if ('created_at' in r && !(typeof at === 'string' && ISO_8601.test(at) && !Number.isNaN(Date.parse(at))))
+  if (
+    'created_at' in r &&
+    !(typeof at === 'string' && ISO_8601.test(at) && !Number.isNaN(Date.parse(at)))
+  )
     errors.push('"created_at" must be an ISO-8601 timestamp')
   if (errors.length) return { kind: 'invalid', errors }
   return {
@@ -129,7 +129,8 @@ export function hasCommittedGateOverride(
   git: Git,
 ): boolean {
   const ref = `refs/heads/${branch}`
-  if (git(repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).code !== 0) return false
+  if (git(repoRoot, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).code !== 0)
+    return false
   const tree = git(repoRoot, ['ls-tree', '-r', '--name-only', ref, '--', GATE_OVERRIDE_REL])
   if (tree.code !== 0 || tree.stdout.trim() !== '') return true
   if (!baseSha) return false
@@ -158,10 +159,15 @@ export function readBriefManifest(briefPath: string | null): BriefManifest {
   try {
     text = readFileSync(briefPath, 'utf8')
   } catch (err) {
-    return { kind: 'unreadable', why: `brief ${briefPath} unreadable: ${(err as NodeJS.ErrnoException)?.code ?? err}` }
+    return {
+      kind: 'unreadable',
+      why: `brief ${briefPath} unreadable: ${(err as NodeJS.ErrnoException)?.code ?? err}`,
+    }
   }
   const parsed = parseDeliverableCheck(text)
-  return parsed.kind === 'present' ? { kind: 'manifest', manifest: parsed.manifest } : { kind: 'none' }
+  return parsed.kind === 'present'
+    ? { kind: 'manifest', manifest: parsed.manifest }
+    : { kind: 'none' }
 }
 
 /** Parse a receipt against a brief (an unreadable brief fails the receipt closed). */
@@ -210,7 +216,8 @@ export function settleGateOverride(
   }
   if (!exitOk) return null
   const localPath = job.localWorktree ? join(job.localWorktree, GATE_OVERRIDE_REL) : null
-  const raw = markerRaw ?? (localPath && existsSync(localPath) ? readFileSync(localPath, 'utf8') : null)
+  const raw =
+    markerRaw ?? (localPath && existsSync(localPath) ? readFileSync(localPath, 'utf8') : null)
   if (raw === null) return null
   const parsed = parseGateOverrideForBrief(raw, readBriefManifest(job.promptFile ?? null))
   if (parsed.kind === 'invalid') {
@@ -220,24 +227,34 @@ export function settleGateOverride(
     )
     return { exit: 1, detail: 'gate-override-invalid' }
   }
-  const tip = git(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${job.branch}^{commit}`])
+  const tip = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${job.branch}^{commit}`,
+  ])
   const sha = tip.code === 0 && tip.stdout.trim() ? tip.stdout.trim() : null
   const { rule_id: ruleId, reason, evidence } = parsed.receipt
   say(
     `[kovo-dispatch] HANDOFF_OVERRIDE job=${job.stream} state=${HANDOFF_OVERRIDE_DETAIL} rule_id=${ruleId} ` +
       `reason=${reason} sha=${sha ?? '-'} branch=${job.branch} evidence=${JSON.stringify(evidence)}`,
   )
-  return { exit: 0, detail: HANDOFF_OVERRIDE_DETAIL, gateOverride: { ruleId, reason, evidence, sha } }
+  return {
+    exit: 0,
+    detail: HANDOFF_OVERRIDE_DETAIL,
+    gateOverride: { ruleId, reason, evidence, sha },
+  }
 }
 
 /** The worker-facing `## Deliverable Check` + override contract (appended to every implement worker's checklist). */
 export function formatGateOverrideChecklist(): string {
   return [
-    "- `## Deliverable Check`: its must_exist / must_not_exist / argv-only `exit_commands` rules run in " +
+    '- `## Deliverable Check`: its must_exist / must_not_exist / argv-only `exit_commands` rules run in ' +
       '`bash scripts/worker-self-check.sh` and again fail-closed on the host before enqueue.',
     '- Stale rule or false premise (committed work, but a brief rule cannot hold): run ' +
       `\`node scripts/kovo-gate-override.mts --rule-id <id> --reason <${GATE_OVERRIDE_REASONS.join('|')}> ` +
-      '--evidence "<proof>"`' + ` (rule ids: an exit_commands id, \`must_exist:<i>\`, \`must_not_exist:<i>\`, \`brief\`).`,
+      '--evidence "<proof>"`' +
+      ` (rule ids: an exit_commands id, \`must_exist:<i>\`, \`must_not_exist:<i>\`, \`brief\`).`,
     `  Never commit \`${GATE_OVERRIDE_REL}\`: the job exits cleanly as \`state=${HANDOFF_OVERRIDE_DETAIL}\` with the ` +
       'branch preserved and auto-merge bypassed for coordinator review.',
   ].join('\n')

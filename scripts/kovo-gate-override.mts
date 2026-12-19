@@ -40,7 +40,8 @@ function parseArgs(argv: readonly string[]): CliOpts | null {
   for (let i = 0; i < argv.length; i += 2) {
     const flag = argv[i]!
     const value = argv[i + 1]
-    if (!['--rule-id', '--reason', '--evidence', '--repo'].includes(flag) || value === undefined) return null
+    if (!['--rule-id', '--reason', '--evidence', '--repo'].includes(flag) || value === undefined)
+      return null
     got.set(flag, value)
   }
   const ruleId = got.get('--rule-id')
@@ -80,7 +81,9 @@ function runCli(
     encoding: 'utf8',
   })
   if (tracked.status === 0) {
-    err(`${TAG} GATE_OVERRIDE_COMMITTED ${GATE_OVERRIDE_REL} is tracked in the git index: git rm --cached it first`)
+    err(
+      `${TAG} GATE_OVERRIDE_COMMITTED ${GATE_OVERRIDE_REL} is tracked in the git index: git rm --cached it first`,
+    )
     return 2
   }
   const path = join(opts.repo, GATE_OVERRIDE_REL)

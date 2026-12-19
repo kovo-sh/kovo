@@ -468,7 +468,11 @@ export function runDag(nodes, options) {
             const exit = Number.isInteger(r?.exit) ? r.exit : 1
             // handoff_override never landed: strict `dependsOn` dependents skip, `leaseWait` ones are released.
             const status =
-              exit !== 0 ? 'failed' : r?.detail === HANDOFF_OVERRIDE_DETAIL ? DAG_HANDOFF_OVERRIDE : 'ok'
+              exit !== 0
+                ? 'failed'
+                : r?.detail === HANDOFF_OVERRIDE_DETAIL
+                  ? DAG_HANDOFF_OVERRIDE
+                  : 'ok'
             results.set(n.id, { ...r, exit, status })
             say(`[kovo-dispatch] DAG_DONE id=${n.id} exit=${exit}`)
             pump() // publishes the terminal state before the drainer re-reads it
@@ -1390,7 +1394,8 @@ export async function runDagDispatch(opts, host) {
     stdout.write(formatSummary(rows, exitCode))
     let detail = rows[0]?.detail ?? null
     // handoff_override (gate-override.mts): nothing landed, so no promotion and no lease audit.
-    if (exitCode === 0 && detail === HANDOFF_OVERRIDE_DETAIL) return { exit: 0, detail, early: null }
+    if (exitCode === 0 && detail === HANDOFF_OVERRIDE_DETAIL)
+      return { exit: 0, detail, early: null }
     if (ownTarget && nodeOpts.promoteMain) {
       // promoteTargetToMain relays a red node's code unchanged; a changed code is the promotion's own outcome
       const promoted = await host.nodeTarget.promote(nodeOpts, exitCode)

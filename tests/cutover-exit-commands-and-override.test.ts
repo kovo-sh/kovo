@@ -7,7 +7,15 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -39,12 +47,16 @@ import { JOB_DONE_HEAVY } from '../scripts/lib/job-done-offload.mts'
 import { formatPreExitChecklist } from '../scripts/lib/dispatch-preflight.mts'
 
 type AnyFn = (...args: any[]) => any
-const results = (await import(new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href)) as {
+const results = (await import(
+  new URL('../scripts/lib/kovo-dispatch-results.mjs', import.meta.url).href
+)) as {
   parseJobLog: AnyFn
   runJobDone: AnyFn
   formatSummary: AnyFn
 }
-const dag = (await import(new URL('../scripts/lib/kovo-dispatch-dag.mjs', import.meta.url).href)) as {
+const dag = (await import(
+  new URL('../scripts/lib/kovo-dispatch-dag.mjs', import.meta.url).href
+)) as {
   runDag: AnyFn
 }
 
@@ -68,10 +80,20 @@ const scratch = () => {
 }
 
 const sh = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } }).trim()
+  execFileSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...GIT_ENV },
+  }).trim()
 const git = (cwd: string, args: string[]) => {
-  const r = spawnSync('git', ['-C', cwd, ...args], { encoding: 'utf8', env: { ...process.env, ...GIT_ENV } })
-  return { code: r.status ?? 1, stdout: String(r.stdout ?? '').trim(), stderr: String(r.stderr ?? '') }
+  const r = spawnSync('git', ['-C', cwd, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, ...GIT_ENV },
+  })
+  return {
+    code: r.status ?? 1,
+    stdout: String(r.stdout ?? '').trim(),
+    stderr: String(r.stderr ?? ''),
+  }
 }
 function write(repo: string, rel: string, body: string): void {
   mkdirSync(dirname(join(repo, rel)), { recursive: true })
@@ -100,7 +122,9 @@ function repoFixture() {
 }
 function brief(dir: string, manifest: object | null, stream = 'feat'): string {
   const p = join(dir, `brief-${(n += 1)}.md`)
-  const block = manifest ? `\n## Deliverable Check\n\n\`\`\`json\n${JSON.stringify(manifest)}\n\`\`\`\n` : ''
+  const block = manifest
+    ? `\n## Deliverable Check\n\n\`\`\`json\n${JSON.stringify(manifest)}\n\`\`\`\n`
+    : ''
   writeFileSync(p, `# Stream: ${stream}\n\nDo the thing.\n${block}`)
   return p
 }
@@ -123,7 +147,12 @@ const receipt = (o: Record<string, unknown> = {}) =>
     created_at: '2026-12-19T10:00:00.000Z',
     ...o,
   })
-const runScript = (script: string, args: string[], env: Record<string, string | undefined> = {}, cwd = ROOT) => {
+const runScript = (
+  script: string,
+  args: string[],
+  env: Record<string, string | undefined> = {},
+  cwd = ROOT,
+) => {
   const r = spawnSync(NODE, [join(ROOT, script), ...args], {
     cwd,
     encoding: 'utf8',
@@ -146,9 +175,27 @@ describe('exit_commands schema + normalized ADT', () => {
     assert.deepEqual(m.must_not_exist, [])
     assert.deepEqual(m.exit_commands, [
       { id: 'a', cmd: ['node', '--version'], expectExit: 0, stdout: { kind: 'any' }, cwd: '.' },
-      { id: 'b', cmd: ['x'], expectExit: 3, stdout: { kind: 'match', pattern: 'ok' }, cwd: 'scripts' },
-      { id: 'c', cmd: ['x'], expectExit: 0, stdout: { kind: 'not_match', pattern: 'FP' }, cwd: '.' },
-      { id: 'd.e-f', cmd: ['x'], expectExit: 0, stdout: { kind: 'both', match: 'ok', notMatch: 'FP' }, cwd: '.' },
+      {
+        id: 'b',
+        cmd: ['x'],
+        expectExit: 3,
+        stdout: { kind: 'match', pattern: 'ok' },
+        cwd: 'scripts',
+      },
+      {
+        id: 'c',
+        cmd: ['x'],
+        expectExit: 0,
+        stdout: { kind: 'not_match', pattern: 'FP' },
+        cwd: '.',
+      },
+      {
+        id: 'd.e-f',
+        cmd: ['x'],
+        expectExit: 0,
+        stdout: { kind: 'both', match: 'ok', notMatch: 'FP' },
+        cwd: '.',
+      },
     ])
     // The host's --manifest-b64 payload round-trips to the same ADT.
     assert.deepEqual(present(JSON.parse(JSON.stringify(manifestToWire(m)))), m)
@@ -162,7 +209,15 @@ describe('exit_commands schema + normalized ADT', () => {
     assert.match(one({ id: 'a', cmd: ['node', ''] }), /non-empty strings/)
     assert.match(one({ id: 'A', cmd: ['x'] }), /"id" must match/)
     assert.match(one({ id: 'brief', cmd: ['x'] }), /reserved/)
-    assert.match(invalid({ exit_commands: [{ id: 'a', cmd: ['x'] }, { id: 'a', cmd: ['y'] }] }), /duplicate id "a"/)
+    assert.match(
+      invalid({
+        exit_commands: [
+          { id: 'a', cmd: ['x'] },
+          { id: 'a', cmd: ['y'] },
+        ],
+      }),
+      /duplicate id "a"/,
+    )
     for (const cmd of [
       ['bash', '-c', 'true'],
       ['/bin/sh', '-lc', 'true'],
@@ -178,9 +233,16 @@ describe('exit_commands schema + normalized ADT', () => {
     assert.match(one({ id: 'a', cmd: ['x'], cwd: '../up' }), /"cwd" must not contain/)
     assert.match(one({ id: 'a', cmd: ['x'], cwd: '/abs' }), /"cwd" must be repo-relative/)
     assert.match(invalid({ exit_commands: {} }), /"exit_commands" must be an array/)
-    assert.match(invalid({ exit_commands: [] }), /no must_exist \/ must_not_exist \/ exit_commands rules/)
+    assert.match(
+      invalid({ exit_commands: [] }),
+      /no must_exist \/ must_not_exist \/ exit_commands rules/,
+    )
     // A script path without -c stays allowed.
-    assert.equal(present({ exit_commands: [{ id: 'a', cmd: ['bash', 'scripts/foo.sh'] }] }).exit_commands.length, 1)
+    assert.equal(
+      present({ exit_commands: [{ id: 'a', cmd: ['bash', 'scripts/foo.sh'] }] }).exit_commands
+        .length,
+      1,
+    )
   })
 })
 
@@ -211,11 +273,15 @@ describe('findDuplicateGateExitCommands + brief lint (real process)', () => {
 
   it('check-worker-brief rejects a duplicate-gate exit command (unwaivable) and passes a targeted one', () => {
     const dir = scratch()
-    const bad = brief(dir, { exit_commands: [{ id: 'gate', cmd: ['bash', 'scripts/worker-gate.sh'] }] })
+    const bad = brief(dir, {
+      exit_commands: [{ id: 'gate', cmd: ['bash', 'scripts/worker-gate.sh'] }],
+    })
     const r = runScript('scripts/check-worker-brief.mjs', [bad, '--json'])
     assert.equal(r.status, 1, r.out)
     assert.match(r.out, /deliverable-exit-cmd-duplicate-gate/)
-    const good = brief(dir, { exit_commands: [{ id: 'one', cmd: ['node', '--test', 'tests/a.test.ts'] }] })
+    const good = brief(dir, {
+      exit_commands: [{ id: 'one', cmd: ['node', '--test', 'tests/a.test.ts'] }],
+    })
     const ok = runScript('scripts/check-worker-brief.mjs', [good])
     assert.equal(ok.status, 0, ok.out)
   })
@@ -232,35 +298,67 @@ describe('localCommandRunner + evaluateDeliverableCheck (fail closed)', () => {
   it('passes on the expected exit + stdout, fails on exit / stdout / cwd / spawn errors', async () => {
     const dir = scratch()
     mkdirSync(join(dir, 'sub'))
-    const echo = (code: number, text: string) => [NODE, '-e', `console.log(${JSON.stringify(text)});process.exit(${code})`] as [string, ...string[]]
-    assert.equal(localCommandRunner(rule({ cmd: echo(0, 'ok 3 rules') , stdout: { kind: 'match', pattern: 'ok \\d' } }), dir), null)
+    const echo = (code: number, text: string) =>
+      [NODE, '-e', `console.log(${JSON.stringify(text)});process.exit(${code})`] as [
+        string,
+        ...string[],
+      ]
+    assert.equal(
+      localCommandRunner(
+        rule({ cmd: echo(0, 'ok 3 rules'), stdout: { kind: 'match', pattern: 'ok \\d' } }),
+        dir,
+      ),
+      null,
+    )
     assert.equal(localCommandRunner(rule({ cmd: echo(4, 'x'), expectExit: 4 }), dir), null)
-    const cwdRule = rule({ cmd: [NODE, '-e', 'console.log(process.cwd())'], cwd: 'sub', stdout: { kind: 'match', pattern: 'sub\\s*$' } })
+    const cwdRule = rule({
+      cmd: [NODE, '-e', 'console.log(process.cwd())'],
+      cwd: 'sub',
+      stdout: { kind: 'match', pattern: 'sub\\s*$' },
+    })
     assert.equal(localCommandRunner(cwdRule, dir), null)
     const exit = localCommandRunner(rule({ cmd: echo(1, 'x') }), dir)
     assert.equal(exit?.code, 'DELIVERABLE_EXIT_COMMAND_FAILED')
     assert.match(exit?.detail ?? '', /exit 1 \(want 0\)/)
-    const fp = localCommandRunner(rule({ cmd: echo(0, 'FP: 1'), stdout: { kind: 'both', match: 'FP', notMatch: 'FP: [1-9]' } }), dir)
+    const fp = localCommandRunner(
+      rule({ cmd: echo(0, 'FP: 1'), stdout: { kind: 'both', match: 'FP', notMatch: 'FP: [1-9]' } }),
+      dir,
+    )
     assert.match(fp?.detail ?? '', /stdout matches/)
-    const miss = localCommandRunner(rule({ cmd: echo(0, 'nope'), stdout: { kind: 'match', pattern: 'ok' } }), dir)
+    const miss = localCommandRunner(
+      rule({ cmd: echo(0, 'nope'), stdout: { kind: 'match', pattern: 'ok' } }),
+      dir,
+    )
     assert.match(miss?.detail ?? '', /does not match/)
-    assert.equal(localCommandRunner(rule({ cmd: echo(0, ''), cwd: 'gone' }), dir)?.code, 'DELIVERABLE_ANCHOR_MISSING')
+    assert.equal(
+      localCommandRunner(rule({ cmd: echo(0, ''), cwd: 'gone' }), dir)?.code,
+      'DELIVERABLE_ANCHOR_MISSING',
+    )
     const enoent = localCommandRunner(rule({ cmd: ['kovo-no-such-binary-xyz'] }), dir)
     assert.match(enoent?.detail ?? '', /spawn failed/)
-    const killed = localCommandRunner(rule({ cmd: [NODE, '-e', 'process.kill(process.pid, "SIGTERM")'] }), dir)
+    const killed = localCommandRunner(
+      rule({ cmd: [NODE, '-e', 'process.kill(process.pid, "SIGTERM")'] }),
+      dir,
+    )
     assert.match(killed?.detail ?? '', /killed by SIGTERM/)
   })
 
   it('evaluateDeliverableCheck runs exit commands through the injected runner after the static rules', async () => {
     const dir = scratch()
-    const m = present({ must_exist: [{ kind: 'file', path: 'x.ts' }], exit_commands: [{ id: 'a', cmd: ['x'] }] })
+    const m = present({
+      must_exist: [{ kind: 'file', path: 'x.ts' }],
+      exit_commands: [{ id: 'a', cmd: ['x'] }],
+    })
     const seen: string[] = []
     const failures = await evaluateDeliverableCheck(m, dir, r => {
       seen.push(r.id)
       return { code: 'DELIVERABLE_EXIT_COMMAND_FAILED', rule: r.id, detail: 'stub' }
     })
     assert.deepEqual(seen, ['a'])
-    assert.deepEqual(failures.map(f => f.code), ['DELIVERABLE_MISSING', 'DELIVERABLE_EXIT_COMMAND_FAILED'])
+    assert.deepEqual(
+      failures.map(f => f.code),
+      ['DELIVERABLE_MISSING', 'DELIVERABLE_EXIT_COMMAND_FAILED'],
+    )
   })
 })
 
@@ -268,13 +366,32 @@ describe('check-cutover-manifest CLI (real process)', () => {
   const b64 = (v: object) => Buffer.from(JSON.stringify(v), 'utf8').toString('base64')
   it('--manifest-b64 runs exit_commands fail closed', () => {
     const dir = scratch()
-    const pass = runScript('scripts/check-cutover-manifest.mts', ['--manifest-b64', b64({ exit_commands: [{ id: 'a', cmd: [NODE, '-e', 'console.log("ok")'], must_match_stdout: 'ok' }] }), '--repo', dir])
+    const pass = runScript('scripts/check-cutover-manifest.mts', [
+      '--manifest-b64',
+      b64({
+        exit_commands: [
+          { id: 'a', cmd: [NODE, '-e', 'console.log("ok")'], must_match_stdout: 'ok' },
+        ],
+      }),
+      '--repo',
+      dir,
+    ])
     assert.equal(pass.status, 0, pass.out)
     assert.match(pass.out, /OK 1 deliverable rule\(s\) hold/)
-    const fail = runScript('scripts/check-cutover-manifest.mts', ['--manifest-b64', b64({ exit_commands: [{ id: 'a', cmd: [NODE, '-e', 'process.exit(2)'] }] }), '--repo', dir])
+    const fail = runScript('scripts/check-cutover-manifest.mts', [
+      '--manifest-b64',
+      b64({ exit_commands: [{ id: 'a', cmd: [NODE, '-e', 'process.exit(2)'] }] }),
+      '--repo',
+      dir,
+    ])
     assert.equal(fail.status, 1, fail.out)
     assert.match(fail.out, /DELIVERABLE_EXIT_COMMAND_FAILED exit_command a/)
-    const bad = runScript('scripts/check-cutover-manifest.mts', ['--manifest-b64', b64({ exit_commands: [{ id: 'a', cmd: ['bash', '-c', 'x'] }] }), '--repo', dir])
+    const bad = runScript('scripts/check-cutover-manifest.mts', [
+      '--manifest-b64',
+      b64({ exit_commands: [{ id: 'a', cmd: ['bash', '-c', 'x'] }] }),
+      '--repo',
+      dir,
+    ])
     assert.equal(bad.status, 1, bad.out)
     assert.match(bad.out, /DELIVERABLE_SCHEMA_INVALID/)
     assert.equal(runScript('scripts/check-cutover-manifest.mts', ['--repo', dir]).status, 2)
@@ -282,7 +399,9 @@ describe('check-cutover-manifest CLI (real process)', () => {
 
   it('--allow-override: a valid receipt passes, an invalid or git-tracked one fails; without the flag it is ignored', () => {
     const f = repoFixture()
-    const failing = brief(f.root, { exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(1)'] }] })
+    const failing = brief(f.root, {
+      exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(1)'] }],
+    })
     const args = ['--brief', failing, '--repo', f.repo]
     write(f.repo, GATE_OVERRIDE_REL, receipt())
     assert.equal(runScript('scripts/check-cutover-manifest.mts', args).status, 1)
@@ -304,17 +423,36 @@ describe('check-cutover-manifest CLI (real process)', () => {
 describe('kovo-gate-override CLI (real process)', () => {
   it('writes a valid receipt atomically, validated against $KOVO_WORKER_BRIEF', () => {
     const f = repoFixture()
-    const b = brief(f.root, { must_exist: [{ kind: 'file', path: 'src/b.ts' }], exit_commands: [{ id: 'proof', cmd: ['x'] }] })
-    const args = ['--rule-id', 'proof', '--reason', 'wrong_premise', '--evidence', ' the route was removed in 9f8e7d6 ', '--repo', f.repo]
+    const b = brief(f.root, {
+      must_exist: [{ kind: 'file', path: 'src/b.ts' }],
+      exit_commands: [{ id: 'proof', cmd: ['x'] }],
+    })
+    const args = [
+      '--rule-id',
+      'proof',
+      '--reason',
+      'wrong_premise',
+      '--evidence',
+      ' the route was removed in 9f8e7d6 ',
+      '--repo',
+      f.repo,
+    ]
     const r = runScript('scripts/kovo-gate-override.mts', args, { KOVO_WORKER_BRIEF: b })
     assert.equal(r.status, 0, r.out)
     assert.match(r.out, /HANDOFF_OVERRIDE_RECORDED rule_id=proof reason=wrong_premise/)
     const raw = readFileSync(join(f.repo, GATE_OVERRIDE_REL), 'utf8')
     const parsed = parseGateOverrideReceipt(raw, parseDeliverableCheckManifest(b))
     assert.equal(parsed.kind, 'valid', JSON.stringify(parsed))
-    assert.equal(parsed.kind === 'valid' && parsed.receipt.evidence, 'the route was removed in 9f8e7d6')
+    assert.equal(
+      parsed.kind === 'valid' && parsed.receipt.evidence,
+      'the route was removed in 9f8e7d6',
+    )
     for (const id of ['must_exist:0', 'brief']) {
-      const ok = runScript('scripts/kovo-gate-override.mts', ['--rule-id', id, '--reason', 'non_repro', '--evidence', 'x', '--repo', f.repo], { KOVO_WORKER_BRIEF: b })
+      const ok = runScript(
+        'scripts/kovo-gate-override.mts',
+        ['--rule-id', id, '--reason', 'non_repro', '--evidence', 'x', '--repo', f.repo],
+        { KOVO_WORKER_BRIEF: b },
+      )
       assert.equal(ok.status, 0, ok.out)
     }
   })
@@ -326,8 +464,16 @@ describe('kovo-gate-override CLI (real process)', () => {
       runScript('scripts/kovo-gate-override.mts', [...args, '--repo', f.repo], env)
     assert.equal(run(['--rule-id', 'proof', '--reason', 'because', '--evidence', 'x']).status, 2)
     assert.equal(run(['--rule-id', 'proof', '--reason', 'non_repro', '--evidence', '  ']).status, 2)
-    assert.match(run(['--rule-id', 'must_exist:0', '--reason', 'non_repro', '--evidence', 'x']).out, /names no Deliverable Check rule/)
-    assert.equal(run(['--rule-id', 'proof', '--reason', 'non_repro', '--evidence', 'x'], { KOVO_WORKER_BRIEF: join(f.root, 'gone.md') }).status, 2)
+    assert.match(
+      run(['--rule-id', 'must_exist:0', '--reason', 'non_repro', '--evidence', 'x']).out,
+      /names no Deliverable Check rule/,
+    )
+    assert.equal(
+      run(['--rule-id', 'proof', '--reason', 'non_repro', '--evidence', 'x'], {
+        KOVO_WORKER_BRIEF: join(f.root, 'gone.md'),
+      }).status,
+      2,
+    )
     assert.equal(run(['--rule-id', 'proof']).status, 2)
     assert.equal(existsSync(join(f.repo, GATE_OVERRIDE_REL)), false)
     write(f.repo, GATE_OVERRIDE_REL, receipt())
@@ -346,9 +492,15 @@ function parseDeliverableCheckManifest(path: string): DeliverableManifest {
 
 describe('receipt ADT + committed receipt', () => {
   it('parseGateOverrideReceipt is strict', () => {
-    const m = present({ must_not_exist: [{ kind: 'file', path: 'x' }], exit_commands: [{ id: 'proof', cmd: ['x'] }] })
+    const m = present({
+      must_not_exist: [{ kind: 'file', path: 'x' }],
+      exit_commands: [{ id: 'proof', cmd: ['x'] }],
+    })
     assert.equal(parseGateOverrideReceipt(receipt(), m).kind, 'valid')
-    assert.equal(parseGateOverrideReceipt(receipt({ rule_id: 'must_not_exist:0' }), m).kind, 'valid')
+    assert.equal(
+      parseGateOverrideReceipt(receipt({ rule_id: 'must_not_exist:0' }), m).kind,
+      'valid',
+    )
     assert.equal(parseGateOverrideReceipt(receipt({ rule_id: 'anything-ok' }), null).kind, 'valid')
     const bad = (raw: string) => {
       const p = parseGateOverrideReceipt(raw, m)
@@ -392,34 +544,91 @@ describe('remote relay + host settlement', () => {
     const line = gateOverrideMarkerLine(f.repo)
     assert.ok(line?.startsWith(GATE_OVERRIDE_MARKER))
     assert.equal(gateOverrideMarkerLine(f.root), null)
-    const markers = results.parseJobLog(`noise\n${line}\n[kovo-dispatch] DONE status=clean exit=0\n`)
+    const markers = results.parseJobLog(
+      `noise\n${line}\n[kovo-dispatch] DONE status=clean exit=0\n`,
+    )
     assert.equal(markers.gateOverrideRaw, receipt())
-    const job = { stream: 'feat', mode: 'implement', branch: 'agents/feat', baseSha: f.baseSha, promptFile: b }
+    const job = {
+      stream: 'feat',
+      mode: 'implement',
+      branch: 'agents/feat',
+      baseSha: f.baseSha,
+      promptFile: b,
+    }
     const q = quiet()
-    const settled = settleGateOverride(job, markers.gateOverrideRaw, true, { repoRoot: f.repo, git, say: q.say })
+    const settled = settleGateOverride(job, markers.gateOverrideRaw, true, {
+      repoRoot: f.repo,
+      git,
+      say: q.say,
+    })
     assert.deepEqual(settled, {
       exit: 0,
       detail: HANDOFF_OVERRIDE_DETAIL,
-      gateOverride: { ruleId: 'proof', reason: 'stale_path', evidence: JSON.parse(receipt()).evidence, sha: f.tip },
+      gateOverride: {
+        ruleId: 'proof',
+        reason: 'stale_path',
+        evidence: JSON.parse(receipt()).evidence,
+        sha: f.tip,
+      },
     })
-    assert.match(q.lines.join('\n'), /HANDOFF_OVERRIDE job=feat state=handoff_override rule_id=proof reason=stale_path sha=[0-9a-f]{40} branch=agents\/feat evidence="/)
+    assert.match(
+      q.lines.join('\n'),
+      /HANDOFF_OVERRIDE job=feat state=handoff_override rule_id=proof reason=stale_path sha=[0-9a-f]{40} branch=agents\/feat evidence="/,
+    )
     // Local job without a marker: the worktree receipt; a non-zero worker exit settles nothing.
-    assert.equal(settleGateOverride({ ...job, localWorktree: f.repo }, null, true, { repoRoot: f.repo, git, say: q.say })?.detail, HANDOFF_OVERRIDE_DETAIL)
-    assert.equal(settleGateOverride(job, receipt(), false, { repoRoot: f.repo, git, say: q.say }), null)
+    assert.equal(
+      settleGateOverride({ ...job, localWorktree: f.repo }, null, true, {
+        repoRoot: f.repo,
+        git,
+        say: q.say,
+      })?.detail,
+      HANDOFF_OVERRIDE_DETAIL,
+    )
+    assert.equal(
+      settleGateOverride(job, receipt(), false, { repoRoot: f.repo, git, say: q.say }),
+      null,
+    )
     assert.equal(settleGateOverride(job, null, true, { repoRoot: f.repo, git, say: q.say }), null)
-    const inv = settleGateOverride(job, receipt({ rule_id: 'nope' }), true, { repoRoot: f.repo, git, say: q.say })
+    const inv = settleGateOverride(job, receipt({ rule_id: 'nope' }), true, {
+      repoRoot: f.repo,
+      git,
+      say: q.say,
+    })
     assert.deepEqual(inv, { exit: 1, detail: 'gate-override-invalid' })
     commit(f.repo, GATE_OVERRIDE_REL, receipt(), true)
-    assert.deepEqual(settleGateOverride(job, null, false, { repoRoot: f.repo, git, say: q.say }), { exit: 1, detail: 'gate-override-committed' })
+    assert.deepEqual(settleGateOverride(job, null, false, { repoRoot: f.repo, git, say: q.say }), {
+      exit: 1,
+      detail: 'gate-override-committed',
+    })
     assert.match(q.lines.join('\n'), /GATE_OVERRIDE_INVALID[\s\S]*GATE_OVERRIDE_COMMITTED/)
   })
 
   it('JobDoneResultV1 validates gateOverride strictly', () => {
-    const base = { schema: 'kovo.job-done/v1', stream: 's', node: 'local', exit: 0, detail: HANDOFF_OVERRIDE_DETAIL, out: null, merge: null, worktree: null, handoffPath: null }
+    const base = {
+      schema: 'kovo.job-done/v1',
+      stream: 's',
+      node: 'local',
+      exit: 0,
+      detail: HANDOFF_OVERRIDE_DETAIL,
+      out: null,
+      merge: null,
+      worktree: null,
+      handoffPath: null,
+    }
     const g = { ruleId: 'proof', reason: 'non_repro', evidence: 'x', sha: null }
     assert.deepEqual(parseJobDoneResultV1({ ...base, gateOverride: g }).value?.gateOverride, g)
-    for (const bad of [{ ...g, reason: 'x' }, { ...g, evidence: '' }, { ...g, sha: 'abc' }, { ...g, extra: 1 }, { ruleId: 'p' }])
-      assert.equal(parseJobDoneResultV1({ ...base, gateOverride: bad }).ok, false, JSON.stringify(bad))
+    for (const bad of [
+      { ...g, reason: 'x' },
+      { ...g, evidence: '' },
+      { ...g, sha: 'abc' },
+      { ...g, extra: 1 },
+      { ruleId: 'p' },
+    ])
+      assert.equal(
+        parseJobDoneResultV1({ ...base, gateOverride: bad }).ok,
+        false,
+        JSON.stringify(bad),
+      )
   })
 })
 
@@ -428,28 +637,63 @@ describe('job-done: handoff_override bypass + host deliverable gate (runJobDone)
     const resultsDir = join(f.root, 'results')
     mkdirSync(resultsDir, { recursive: true })
     const ctxFile = join(f.root, `ctx-${(n += 1)}.json`)
-    writeFileSync(ctxFile, JSON.stringify({ repoRoot: f.repo, resultsDir, jobs: { feat: { stream: 'feat', mode: 'implement', branch: 'agents/feat', baseSha: f.baseSha, ...job } } }))
+    writeFileSync(
+      ctxFile,
+      JSON.stringify({
+        repoRoot: f.repo,
+        resultsDir,
+        jobs: {
+          feat: {
+            stream: 'feat',
+            mode: 'implement',
+            branch: 'agents/feat',
+            baseSha: f.baseSha,
+            ...job,
+          },
+        },
+      }),
+    )
     const logFile = join(f.root, `job-${n}.log`)
     writeFileSync(logFile, log)
     const state = join(f.root, 'state')
     mkdirSync(state, { recursive: true })
     const lines: string[] = []
-    const env = { ...process.env, ...GIT_ENV, JOB_NAME: 'feat', JOB_EXIT: '0', JOB_LOG: logFile, JOB_NODE: 'remote-1', KOVO_TMPDIR: join(f.root, 'tmp'), KOVO_STATE_DIR: state }
+    const env = {
+      ...process.env,
+      ...GIT_ENV,
+      JOB_NAME: 'feat',
+      JOB_EXIT: '0',
+      JOB_LOG: logFile,
+      JOB_NODE: 'remote-1',
+      KOVO_TMPDIR: join(f.root, 'tmp'),
+      KOVO_STATE_DIR: state,
+    }
     return results
       .runJobDone(['--ctx', ctxFile], { env, stderr: { write: (s: string) => void lines.push(s) } })
-      .then((code: number) => ({ code, lines: lines.join(''), result: JSON.parse(readFileSync(join(resultsDir, 'feat.json'), 'utf8')) }))
+      .then((code: number) => ({
+        code,
+        lines: lines.join(''),
+        result: JSON.parse(readFileSync(join(resultsDir, 'feat.json'), 'utf8')),
+      }))
   }
 
   it('a relayed valid receipt settles handoff_override: exit 0, branch preserved, never merge-pending', async () => {
     const f = repoFixture()
-    const b = brief(f.root, { exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(1)'] }] })
+    const b = brief(f.root, {
+      exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(1)'] }],
+    })
     const marker = `${GATE_OVERRIDE_MARKER}${Buffer.from(receipt(), 'utf8').toString('base64')}\n`
     const r = await jobDone(f, { promptFile: b, autoMerge: true, deferMerge: true }, marker)
     assert.equal(r.code, 0)
     assert.equal(r.result.exit, 0)
     assert.equal(r.result.detail, HANDOFF_OVERRIDE_DETAIL)
     assert.equal(r.result.mergePending, undefined)
-    assert.deepEqual(r.result.gateOverride, { ruleId: 'proof', reason: 'stale_path', evidence: JSON.parse(receipt()).evidence, sha: f.tip })
+    assert.deepEqual(r.result.gateOverride, {
+      ruleId: 'proof',
+      reason: 'stale_path',
+      evidence: JSON.parse(receipt()).evidence,
+      sha: f.tip,
+    })
     assert.match(r.lines, /HANDOFF_OVERRIDE job=feat state=handoff_override/)
     assert.doesNotMatch(r.lines, /MERGE_DEFERRED|DELIVERABLE_CHECK_FAILED/)
     assert.equal(sh(f.repo, 'rev-parse', 'refs/heads/agents/feat'), f.tip)
@@ -457,26 +701,48 @@ describe('job-done: handoff_override bypass + host deliverable gate (runJobDone)
 
   it('a committed receipt or an invalid one fails closed; never enqueued', async () => {
     const f = repoFixture()
-    const b = brief(f.root, { exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(0)'] }] })
+    const b = brief(f.root, {
+      exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(0)'] }],
+    })
     const bad = `${GATE_OVERRIDE_MARKER}${Buffer.from(receipt({ reason: 'meh' }), 'utf8').toString('base64')}\n`
     const inv = await jobDone(f, { promptFile: b, autoMerge: true, deferMerge: true }, bad)
-    assert.deepEqual([inv.result.exit, inv.result.detail, inv.result.mergePending], [1, 'gate-override-invalid', undefined])
+    assert.deepEqual(
+      [inv.result.exit, inv.result.detail, inv.result.mergePending],
+      [1, 'gate-override-invalid', undefined],
+    )
     commit(f.repo, GATE_OVERRIDE_REL, receipt(), true)
     const committed = await jobDone(f, { promptFile: b, autoMerge: true, deferMerge: true }, '')
-    assert.deepEqual([committed.result.exit, committed.result.detail], [1, 'gate-override-committed'])
+    assert.deepEqual(
+      [committed.result.exit, committed.result.detail],
+      [1, 'gate-override-committed'],
+    )
   })
 
   it('the host deliverable gate runs exit_commands on the branch tip before any gate (fail closed)', async () => {
     const f = repoFixture()
     const failing = brief(f.root, {
       must_exist: [{ kind: 'file', path: 'src/b.ts' }],
-      exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'process.exit(require("fs").existsSync("src/b.ts") ? 3 : 0)'] }],
+      exit_commands: [
+        {
+          id: 'proof',
+          cmd: [NODE, '-e', 'process.exit(require("fs").existsSync("src/b.ts") ? 3 : 0)'],
+        },
+      ],
     })
     const red = await jobDone(f, { promptFile: failing }, '')
     assert.deepEqual([red.result.exit, red.result.detail], [1, 'deliverable-check-failed'])
-    assert.match(red.lines, /DELIVERABLE_CHECK_FAILED job=feat branch=agents\/feat exit=1 .*DELIVERABLE_EXIT_COMMAND_FAILED exit_command proof/)
+    assert.match(
+      red.lines,
+      /DELIVERABLE_CHECK_FAILED job=feat branch=agents\/feat exit=1 .*DELIVERABLE_EXIT_COMMAND_FAILED exit_command proof/,
+    )
     const passing = brief(f.root, {
-      exit_commands: [{ id: 'proof', cmd: [NODE, '-e', 'console.log(require("fs").readFileSync("src/b.ts","utf8"))'], must_match_stdout: 'b = 2' }],
+      exit_commands: [
+        {
+          id: 'proof',
+          cmd: [NODE, '-e', 'console.log(require("fs").readFileSync("src/b.ts","utf8"))'],
+          must_match_stdout: 'b = 2',
+        },
+      ],
     })
     const green = await jobDone(f, { promptFile: passing }, '')
     assert.deepEqual([green.result.exit, green.result.detail], [0, null])
@@ -489,8 +755,16 @@ describe('runHostDeliverableGate placement', () => {
     const b = brief(f.root, { exit_commands: [{ id: 'proof', cmd: ['true'] }] })
     const state = join(f.root, 'state')
     mkdirSync(state, { recursive: true })
-    writeFileSync(join(state, 'compute-pool.json'), JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'kovo-test-nohost-1'] }))
-    const env = { ...process.env, ...GIT_ENV, KOVO_STATE_DIR: state, KOVO_TMPDIR: join(f.root, 'tmp') }
+    writeFileSync(
+      join(state, 'compute-pool.json'),
+      JSON.stringify({ nodes: [{ name: 'local', disabled: true }, 'kovo-test-nohost-1'] }),
+    )
+    const env = {
+      ...process.env,
+      ...GIT_ENV,
+      KOVO_STATE_DIR: state,
+      KOVO_TMPDIR: join(f.root, 'tmp'),
+    }
     const specs: { kind: string; argv: readonly string[] }[] = []
     const lines: string[] = []
     const verdict = runHostDeliverableGate(
@@ -502,20 +776,43 @@ describe('runHostDeliverableGate placement', () => {
         say: l => void lines.push(l),
         runHeavy: s => {
           specs.push({ kind: s.kind, argv: s.argv })
-          return { status: null, stdout: '', stderr: 'deliverable-exit-cmd not run (no remote); failing closed' }
+          return {
+            status: null,
+            stdout: '',
+            stderr: 'deliverable-exit-cmd not run (no remote); failing closed',
+          }
         },
       },
     )
     assert.equal(verdict.ok, false)
-    assert.deepEqual(specs.map(s => s.kind), ['deliverableExitCmd'])
-    assert.deepEqual(specs[0]!.argv.slice(1, 3), ['scripts/check-cutover-manifest.mts', '--manifest-b64'])
+    assert.deepEqual(
+      specs.map(s => s.kind),
+      ['deliverableExitCmd'],
+    )
+    assert.deepEqual(specs[0]!.argv.slice(1, 3), [
+      'scripts/check-cutover-manifest.mts',
+      '--manifest-b64',
+    ])
     assert.equal(JOB_DONE_HEAVY.deliverableExitCmd.jobKind, 'pre-enqueue-check')
     assert.match(lines.join('\n'), /DELIVERABLE_CHECK_FAILED .*exit=none/)
     // No brief block on a cutover-shaped stream is a failure; on an ad-hoc stream it passes.
     const none = brief(f.root, null)
-    const deps = { repoRoot: f.repo, env, git, say: () => {}, runHeavy: () => assert.fail('no run') }
-    assert.equal(runHostDeliverableGate({ stream: 'feat', branch: 'agents/feat', promptFile: none }, deps).ok, true)
-    assert.equal(runHostDeliverableGate({ stream: 'x-cutover', branch: 'agents/feat', promptFile: none }, deps).ok, false)
+    const deps = {
+      repoRoot: f.repo,
+      env,
+      git,
+      say: () => {},
+      runHeavy: () => assert.fail('no run'),
+    }
+    assert.equal(
+      runHostDeliverableGate({ stream: 'feat', branch: 'agents/feat', promptFile: none }, deps).ok,
+      true,
+    )
+    assert.equal(
+      runHostDeliverableGate({ stream: 'x-cutover', branch: 'agents/feat', promptFile: none }, deps)
+        .ok,
+      false,
+    )
   })
 })
 
@@ -524,9 +821,23 @@ describe('summary + DAG: handoff_override is counted apart and never unlocks str
     const g = { ruleId: 'proof', reason: 'non_repro', evidence: 'x', sha: 'a'.repeat(40) }
     const text = results.formatSummary(
       [
-        { stream: 's1', mode: 'implement', model: 'm', exit: 0, detail: HANDOFF_OVERRIDE_DETAIL, gateOverride: g, branch: 'agents/s1' },
+        {
+          stream: 's1',
+          mode: 'implement',
+          model: 'm',
+          exit: 0,
+          detail: HANDOFF_OVERRIDE_DETAIL,
+          gateOverride: g,
+          branch: 'agents/s1',
+        },
         { stream: 's2', mode: 'implement', model: 'm', exit: 0, detail: null },
-        { stream: 's3', mode: 'implement', model: 'm', exit: 1, detail: 'deliverable-check-failed' },
+        {
+          stream: 's3',
+          mode: 'implement',
+          model: 'm',
+          exit: 1,
+          detail: 'deliverable-check-failed',
+        },
       ],
       1,
     )
@@ -546,7 +857,9 @@ describe('summary + DAG: handoff_override is counted apart and never unlocks str
       env: { ...process.env, KOVO_STATE_DIR: state },
       runNode: async (node: { id: string }) => {
         ran.push(node.id)
-        return node.id === 'a' ? { exit: 0, detail: HANDOFF_OVERRIDE_DETAIL } : { exit: 0, detail: null }
+        return node.id === 'a'
+          ? { exit: 0, detail: HANDOFF_OVERRIDE_DETAIL }
+          : { exit: 0, detail: null }
       },
     })
     assert.equal(res.get('a')?.status, 'handoff_override')
@@ -560,7 +873,10 @@ describe('worker prompt discoverability', () => {
   it('the pre-exit checklist documents exit_commands and the override CLI', () => {
     const text = formatPreExitChecklist()
     assert.ok(text.includes(formatGateOverrideChecklist()))
-    assert.match(text, /node scripts\/kovo-gate-override\.mts --rule-id <id> --reason <stale_path\|wrong_premise\|non_repro\|env_unavailable>/)
+    assert.match(
+      text,
+      /node scripts\/kovo-gate-override\.mts --rule-id <id> --reason <stale_path\|wrong_premise\|non_repro\|env_unavailable>/,
+    )
     assert.match(text, /state=handoff_override/)
   })
 })

@@ -36,7 +36,10 @@ type Env = Record<string, string | undefined>
 export const JOB_DONE_HEAVY = Object.freeze({
   salvageChecks: Object.freeze({ label: 'salvage-checks', jobKind: 'pre-enqueue-check' }),
   flakeRecheck: Object.freeze({ label: 'flake-recheck', jobKind: 'tsc' }),
-  deliverableExitCmd: Object.freeze({ label: 'deliverable-exit-cmd', jobKind: 'pre-enqueue-check' }),
+  deliverableExitCmd: Object.freeze({
+    label: 'deliverable-exit-cmd',
+    jobKind: 'pre-enqueue-check',
+  }),
 })
 export type JobDoneHeavyKind = keyof typeof JOB_DONE_HEAVY
 

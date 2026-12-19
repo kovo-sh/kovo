@@ -53,7 +53,11 @@ import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
-import { GATE_OVERRIDE_MARKER, HANDOFF_OVERRIDE_DETAIL, settleGateOverride } from './gate-override.mts'
+import {
+  GATE_OVERRIDE_MARKER,
+  HANDOFF_OVERRIDE_DETAIL,
+  settleGateOverride,
+} from './gate-override.mts'
 import { runHostDeliverableGate } from './host-deliverable-gate.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'

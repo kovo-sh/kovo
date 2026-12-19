@@ -251,7 +251,8 @@ function deliverableCheckFindings(brief, requireDeliverableCheck) {
       id: DELIVERABLE_DUPLICATE_GATE_RULE_ID,
       line: parsed.line,
       matched: `exit_commands "${d.id}" ${d.why}`,
-      replacement: 'a targeted exit command (e.g. node --test <file>, a proof script) or no exit command',
+      replacement:
+        'a targeted exit command (e.g. node --test <file>, a proof script) or no exit command',
       rationale:
         'The pre-enqueue check already runs worker-gate.sh, tsc --noEmit and the impacted test suites once on the ' +
         'branch; a Deliverable Check exit command re-running them only doubles wall time.',

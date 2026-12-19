@@ -371,12 +371,24 @@ const EXIT_COMMAND_KEYS = new Set([
 ])
 const EXIT_COMMAND_ID = /^[a-z0-9][a-z0-9._-]*$/
 /** Shell interpreters whose `-c`-style flag would evaluate a string (argv-only rules never reach a shell). */
-const SHELL_BASENAMES = new Set(['sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'cmd', 'powershell', 'pwsh'])
+const SHELL_BASENAMES = new Set([
+  'sh',
+  'bash',
+  'zsh',
+  'dash',
+  'ksh',
+  'fish',
+  'cmd',
+  'powershell',
+  'pwsh',
+])
 const SHORT_FLAG_CLUSTER = /^-[A-Za-z]+$/
 
 /** True when `cmd` hands a string to a shell for evaluation (`bash -c`, `sh -lc`, `cmd /c`, `pwsh -Command`). */
 function isShellEval(cmd: readonly string[]): boolean {
-  const exe = basename(cmd[0] ?? '').replace(/\.exe$/i, '').toLowerCase()
+  const exe = basename(cmd[0] ?? '')
+    .replace(/\.exe$/i, '')
+    .toLowerCase()
   if (!SHELL_BASENAMES.has(exe)) return false
   return cmd.slice(1).some(a => {
     const lower = a.toLowerCase()
@@ -414,9 +426,14 @@ function validateExitCommands(list: readonly unknown[], errors: string[]): void 
     else if (cmd.some(a => typeof a !== 'string' || a === ''))
       errors.push(`${where}: "cmd" elements must be non-empty strings`)
     else if (isShellEval(cmd as string[]))
-      errors.push(`${where}: "cmd" must not evaluate a shell string (${cmd[0]} ${cmd.slice(1).join(' ')})`)
+      errors.push(
+        `${where}: "cmd" must not evaluate a shell string (${cmd[0]} ${cmd.slice(1).join(' ')})`,
+      )
     const exit = raw.expect_exit
-    if (exit !== undefined && !(Number.isInteger(exit) && (exit as number) >= 0 && (exit as number) <= 255))
+    if (
+      exit !== undefined &&
+      !(Number.isInteger(exit) && (exit as number) >= 0 && (exit as number) <= 255)
+    )
       errors.push(`${where}: "expect_exit" must be an integer 0..255`)
     for (const key of ['must_match_stdout', 'must_not_match_stdout'] as const) {
       const v = raw[key]
@@ -430,7 +447,8 @@ function validateExitCommands(list: readonly unknown[], errors: string[]): void 
     }
     const cwd = raw.cwd
     if (cwd !== undefined) {
-      if (typeof cwd !== 'string' || !cwd.trim()) errors.push(`${where}: "cwd" must be a non-empty string`)
+      if (typeof cwd !== 'string' || !cwd.trim())
+        errors.push(`${where}: "cwd" must be a non-empty string`)
       else {
         const p = repoRelativeProblem(cwd)
         if (p) errors.push(`${where}: "cwd" ${p}`)

@@ -34,7 +34,9 @@ const USAGE =
   '[--require] [--stream <slug>] [--allow-override]'
 const TAG = '[check-cutover-manifest]'
 
-type Source = { readonly kind: 'brief'; readonly path: string } | { readonly kind: 'b64'; readonly b64: string }
+type Source =
+  | { readonly kind: 'brief'; readonly path: string }
+  | { readonly kind: 'b64'; readonly b64: string }
 
 interface CliOpts {
   readonly source: Source
@@ -69,7 +71,12 @@ function parseArgs(argv: readonly string[]): CliOpts | null {
 }
 
 type Loaded =
-  | { readonly kind: 'ok'; readonly label: string; readonly text: string; readonly parsed: DeliverableParse }
+  | {
+      readonly kind: 'ok'
+      readonly label: string
+      readonly text: string
+      readonly parsed: DeliverableParse
+    }
   | { readonly kind: 'error'; readonly why: string }
 
 function load(source: Source): Loaded {
@@ -79,7 +86,12 @@ function load(source: Source): Loaded {
       value = JSON.parse(Buffer.from(source.b64, 'base64').toString('utf8'))
     } catch (e) {
       if (!(e instanceof SyntaxError)) throw e
-      return { kind: 'ok', label: '--manifest-b64', text: '', parsed: { kind: 'invalid', line: 0, errors: [`malformed JSON: ${e.message}`] } }
+      return {
+        kind: 'ok',
+        label: '--manifest-b64',
+        text: '',
+        parsed: { kind: 'invalid', line: 0, errors: [`malformed JSON: ${e.message}`] },
+      }
     }
     return { kind: 'ok', label: '--manifest-b64', text: '', parsed: manifestFromValue(value, 0) }
   }
@@ -87,7 +99,10 @@ function load(source: Source): Loaded {
     const text = readFileSync(source.path, 'utf8')
     return { kind: 'ok', label: source.path, text, parsed: parseDeliverableCheck(text) }
   } catch (e) {
-    return { kind: 'error', why: `cannot read brief ${source.path}: ${e instanceof Error ? e.message : String(e)}` }
+    return {
+      kind: 'error',
+      why: `cannot read brief ${source.path}: ${e instanceof Error ? e.message : String(e)}`,
+    }
   }
 }
 
@@ -115,7 +130,8 @@ async function verdict(
       return 1
     }
     case 'invalid':
-      for (const e of parsed.errors) err(`${TAG} DELIVERABLE_SCHEMA_INVALID ${label}:L${parsed.line} ${e}`)
+      for (const e of parsed.errors)
+        err(`${TAG} DELIVERABLE_SCHEMA_INVALID ${label}:L${parsed.line} ${e}`)
       return 1
     case 'present': {
       const failures = await evaluateDeliverableCheck(parsed.manifest, opts.repo)
@@ -141,9 +157,14 @@ function overrideVerdict(
 ): 0 | 1 | null {
   const path = join(repo, GATE_OVERRIDE_REL)
   if (!existsSync(path)) return null
-  const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', GATE_OVERRIDE_REL], { cwd: repo, encoding: 'utf8' })
+  const tracked = spawnSync('git', ['ls-files', '--error-unmatch', '--', GATE_OVERRIDE_REL], {
+    cwd: repo,
+    encoding: 'utf8',
+  })
   if (tracked.status === 0) {
-    err(`${TAG} GATE_OVERRIDE_COMMITTED ${GATE_OVERRIDE_REL} is tracked in git: never commit the receipt`)
+    err(
+      `${TAG} GATE_OVERRIDE_COMMITTED ${GATE_OVERRIDE_REL} is tracked in git: never commit the receipt`,
+    )
     return 1
   }
   const parsed = parseGateOverrideReceipt(readFileSync(path, 'utf8'), manifest)
