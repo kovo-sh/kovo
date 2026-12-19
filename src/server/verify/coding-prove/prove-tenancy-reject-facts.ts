@@ -167,9 +167,7 @@ function publicVetoFactsOf(
     kind: 'public_veto',
     anonControlSteps: steps(anon),
     anonOkSteps: steps(anon.filter(e => e.status >= 200 && e.status < 300)),
-    canaryEchoSteps: steps(
-      anon.filter(e => canary.length > 0 && e.responseBody.includes(canary)),
-    ),
+    canaryEchoSteps: steps(anon.filter(e => canary.length > 0 && e.responseBody.includes(canary))),
   }
 }
 

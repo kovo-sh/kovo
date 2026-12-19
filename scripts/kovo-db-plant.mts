@@ -652,7 +652,10 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
     console.log(`MATRIX-WIRE: a  seed adoption ${JSON.stringify(adoptionReport(adoption))}`)
   const adopt = adoption === null ? null : adoptionSettlementOf(adoption)
   if (adopt !== null && adopt.kind !== 'complete') {
-    const partial = adopt.kind === 'partial' ? ` (partial: ${adopt.adopted} adopted, ${adopt.notAdopted} not)` : ''
+    const partial =
+      adopt.kind === 'partial'
+        ? ` (partial: ${adopt.adopted} adopted, ${adopt.notAdopted} not)`
+        : ''
     process.stderr.write(
       `kovo-db-plant: --adopt-markers: not every marker was attested by the lab DB${partial}\n`,
     )

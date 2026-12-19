@@ -502,7 +502,8 @@ async function resolveCredentials(
     if (values[persona]!.length > 1) return { kind: 'refused', reason: 'identity_ambiguous' }
     const [only, ...more] = hitsOf[persona]!.values()
     if (only === undefined) return null
-    const one: Settled | null = more.length === 0 ? { row: only, facets: [] } : (settledOf.get(persona) ?? null)
+    const one: Settled | null =
+      more.length === 0 ? { row: only, facets: [] } : (settledOf.get(persona) ?? null)
     return one === null
       ? { kind: 'refused', reason: 'identity_ambiguous' }
       : { kind: 'row', row: one.row, facets: one.facets }
