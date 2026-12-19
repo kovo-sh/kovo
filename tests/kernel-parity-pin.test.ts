@@ -35,6 +35,7 @@ import { evaluateTenancyCanary, type TenancyCanaryExchange, type TenancyCanaryIn
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, type HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
+import type { WireCsrfBinding } from '../src/server/core/ports/kernel-host-ports.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import {
   verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry,
@@ -74,6 +75,8 @@ interface Exchange {
   hostSeq?: number
   /** Broker custody the prove host seals on this exchange; its persona credential header is then scrubbed (C104a). */
   wireAuthCustody?: RawFactExchangeInput['wireAuthCustody']
+  /** ABN R6/R7: the broker CSRF binder's sealed pre-redaction wire binding (names only), as the host fact log projects it. */
+  csrfWireBinding?: WireCsrfBinding
   /** Host attestation of the binary / ZIP upload bytes this exchange sent (the transport's `attestBinaryUpload`). */
   binaryUploadCanariesCarried?: ReceiptTranscriptEntry['binaryUploadCanariesCarried']
 }
@@ -3336,13 +3339,17 @@ function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): 
       exchangeId: ex.id, seq: ex.hostSeq ?? idx + 1, origin: ex.originOverride ?? ORIGIN, timestampMs: baseTs + idx * 100,
       ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
       ...(ex.binaryUploadCanariesCarried ? { binaryUploadCanariesCarried: ex.binaryUploadCanariesCarried } : {}),
+      // ABN R7 live seam: broker custody rides the entry, and the custody-bearing hop's recorded headers are the caller's
+      // own (the broker-injected persona Cookie is stripped, as `live-egress.ts` records it).
+      ...(ex.wireAuthCustody ? { wireAuthCustody: ex.wireAuthCustody } : {}),
+      ...(ex.csrfWireBinding ? { csrfWireBinding: ex.csrfWireBinding } : {}),
       step: {
         id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
         status: ex.status, actor: { handle: p?.handle ?? null, role: p?.role ?? null, tenant: p?.tenant ?? null,
           auth: (p?.auth ?? 'unknown') as never, sameSite: null },
         ...(json !== undefined ? { json } : {}), body: ex.body,
         ...(ex.requestJson !== undefined ? { requestJson: ex.requestJson } : {}),
-        requestHeaders: { ...(p ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
+        requestHeaders: { ...(p && !ex.wireAuthCustody ? { [p.headerName]: p.headerValue } : {}), ...(ex.requestHeaders ?? {}) },
         responseHeaders: ex.responseHeaders,
       },
     }
