@@ -287,7 +287,10 @@ async function prepareHop(
     ...(rawBody === undefined ? [] : [rawBody]),
     ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
   ]
-  if (secretPlane.kind === 'refuse_placeholders' && carriesRoundSecretPlaceholder(state, carriers)) {
+  if (
+    secretPlane.kind === 'refuse_placeholders' &&
+    carriesRoundSecretPlaceholder(state, carriers)
+  ) {
     core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
     throw new ProveSandboxApiMisuseError(
       'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +

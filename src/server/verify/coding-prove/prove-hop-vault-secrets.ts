@@ -76,10 +76,14 @@ export function substituteHopVaultSecrets(
 } {
   const holds = (text: string): boolean => custody.some(c => holdsSecretPlaceholder(c, text))
   if (holds(hop.resolvedHref)) {
-    throw jarSecretMisuse('fetch refuses a user.secret() placeholder in the URL; send it in a header or the body')
+    throw jarSecretMisuse(
+      'fetch refuses a user.secret() placeholder in the URL; send it in a header or the body',
+    )
   }
   if (hop.wireBodyCarrier !== undefined && holds(hop.wireBodyCarrier)) {
-    throw jarSecretMisuse('fetch substitutes user.secret() only in headers and string / JSON bodies')
+    throw jarSecretMisuse(
+      'fetch substitutes user.secret() only in headers and string / JSON bodies',
+    )
   }
   let slots = 0
   const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
@@ -94,13 +98,12 @@ export function substituteHopVaultSecrets(
     slots += out.slots
     return out
   }
-  const wireHeaders: Record<string, string> = {}
-  const labeledHeaders: Record<string, string> = {}
-  for (const [name, value] of Object.entries(hop.resolvedHeaders)) {
+  const headers = Object.entries(hop.resolvedHeaders).map(([name, value]) => {
     const out = substitute(String(value))
-    wireHeaders[name] = out.wire
-    labeledHeaders[name] = out.labeled
-  }
+    return { name, wire: out.wire, labeled: out.labeled }
+  })
+  const wireHeaders = Object.fromEntries(headers.map(h => [h.name, h.wire]))
+  const labeledHeaders = Object.fromEntries(headers.map(h => [h.name, h.labeled]))
   const body = hop.resolvedBody === undefined ? undefined : substitute(hop.resolvedBody)
   if (slots === 0) {
     return { headers: hop.resolvedHeaders, body: hop.resolvedBody, secrets: NO_HOP_VAULT_SECRETS }

@@ -183,7 +183,12 @@ export function openRoundAuthJars(deps: RoundAuthJarsDeps): (...args: unknown[])
     if (args.length > 0) throw jarMisuse('kovo.jar() takes no arguments')
     const jarId = `jar-${++ledger.nextId}`
     const sessionKey = `${state.session}:auth-jar:${jarId}`
-    const record: JarRecord = { jarId, sessionKey, exchangeIds: [], vaultSecretExchangeIds: new Set() }
+    const record: JarRecord = {
+      jarId,
+      sessionKey,
+      exchangeIds: [],
+      vaultSecretExchangeIds: new Set(),
+    }
     ledger.jars.set(jarId, record)
     core.onCounter?.('coding_prove.auth_jar.opened')
 

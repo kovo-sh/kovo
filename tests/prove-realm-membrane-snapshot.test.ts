@@ -578,7 +578,7 @@ describe('prove realm membrane snapshot: static guard', () => {
   const SCRIPT_ENTRIES = [
     ['src/server/verify/coding-prove/prove-sandbox-api.ts', 'normalizeHttpArgs', 0],
     ['src/server/verify/coding-prove/prove-sandbox-api.ts', 'normalizeBooleanOperandsMintOpts', 0],
-    ['src/server/verify/coding-prove/prove-host-dispatch.ts', 'prepareExchange', 3],
+    ['src/server/verify/coding-prove/prove-host-dispatch.ts', 'prepareHop', 3],
     ['src/server/verify/coding-prove/prove-ws-dispatch.ts', 'runProveWebsocket', 1],
   ] as const
 

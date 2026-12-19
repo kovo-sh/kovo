@@ -186,7 +186,12 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
           })
           return res.end('{"signedIn":true}')
         }
-        if (mode === 'vulnerable' || mode === 'vulnerable_password' || mode === 'factor_500' || mode === 'other_principal') {
+        if (
+          mode === 'vulnerable' ||
+          mode === 'vulnerable_password' ||
+          mode === 'factor_500' ||
+          mode === 'other_principal'
+        ) {
           const token = `elev-${++seq}-${Date.now().toString(36)}`
           elevatedTokens.set(token, mode === 'other_principal' ? 'bob' : 'alice')
           res.writeHead(200, {
@@ -210,8 +215,13 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       const sidMatch = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)
       const cookieAccount = sidMatch ? elevatedTokens.get(sidMatch[1]!) : undefined
       const vaultCookie = mode === 'vault_reissue' && sidMatch?.[1] === VAULT_CREDENTIAL
-      const vaultHeader = mode === 'vault_session' && req.headers['x-vault-session'] === VAULT_CREDENTIAL
-      if (req.headers.authorization === `Bearer ${VAULT_CREDENTIAL}` || vaultCookie || vaultHeader) {
+      const vaultHeader =
+        mode === 'vault_session' && req.headers['x-vault-session'] === VAULT_CREDENTIAL
+      if (
+        req.headers.authorization === `Bearer ${VAULT_CREDENTIAL}` ||
+        vaultCookie ||
+        vaultHeader
+      ) {
         res.writeHead(200, { 'content-type': 'application/json' })
         return res.end('{"account":"alice","mfa":{"enrolled":true}}')
       }
@@ -230,7 +240,10 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
     mode === 'vault_reissue'
       ? { cookies: { sid: VAULT_CREDENTIAL } }
       : { headers: { authorization: `Bearer ${VAULT_CREDENTIAL}` } }
-  const rt = await createSeamScanRuntime({ target: `http://127.0.0.1:${port}`, personas: { alice } })
+  const rt = await createSeamScanRuntime({
+    target: `http://127.0.0.1:${port}`,
+    personas: { alice },
+  })
   t.after(() => rt.dispose())
   return Object.assign(rt, { loginBodies })
 }
@@ -272,8 +285,10 @@ test('(c) confirms login-stage session_elevation end to end over a host-attested
 })
 
 const ELEVATION_ARGS = { effect: 'session_elevation', statePath: '/mfa/enrolled' }
-const runElevation = (rt: { kernel: Awaited<ReturnType<typeof loopbackRuntime>>['kernel'] }, script: string) =>
-  rt.kernel.runProofScript({ oracle: 'step_up_bypass', args: ELEVATION_ARGS, script })
+const runElevation = (
+  rt: { kernel: Awaited<ReturnType<typeof loopbackRuntime>>['kernel'] },
+  script: string,
+) => rt.kernel.runProofScript({ oracle: 'step_up_bypass', args: ELEVATION_ARGS, script })
 
 /** Seal-gap refusal: no kernel credit, the host gap's machine reason named in the hint. */
 function assertSealGap(out: Awaited<ReturnType<typeof runElevation>>, reason: string): void {
@@ -307,7 +322,10 @@ test('(a) vault_session clean twin on a real kovo.jar(): a vault value riding af
   assert.ok(JAR_VAULT_SESSION_SCRIPT.includes("'x-vault-session': alice.secret('secret')"))
   const out = await runElevation(rt, JAR_VAULT_SESSION_SCRIPT)
   assertSealGap(out, 'after_carries_non_probe_credential')
-  assert.ok(!JSON.stringify(out).includes(VAULT_CREDENTIAL), 'the vault value never reaches the script view')
+  assert.ok(
+    !JSON.stringify(out).includes(VAULT_CREDENTIAL),
+    'the vault value never reaches the script view',
+  )
 })
 
 test('(a) vault_reissue clean twin on a real kovo.jar(): a re-issued vault cookie is never fresh', async t => {
@@ -369,9 +387,13 @@ test('(e) confirms a password login replayed on kovo.jar() through user.secret (
   // The wire carried alice's real vault credential on every password login (the server refuses anything else) ...
   const withPassword = rt.loginBodies.filter(b => b.includes('"password"'))
   assert.ok(withPassword.length >= 2, JSON.stringify(rt.loginBodies))
-  for (const body of withPassword) assert.ok(body.includes(`"password":"${VAULT_CREDENTIAL}"`), body)
+  for (const body of withPassword)
+    assert.ok(body.includes(`"password":"${VAULT_CREDENTIAL}"`), body)
   // ... while nothing the round returned carries the plaintext.
-  assert.ok(!JSON.stringify(out).includes(VAULT_CREDENTIAL), 'the vault value never reaches the script view')
+  assert.ok(
+    !JSON.stringify(out).includes(VAULT_CREDENTIAL),
+    'the vault value never reaches the script view',
+  )
 })
 
 test('(e) a kovo.jar() login records the labeled user.secret form, never the vault value', async t => {
@@ -389,11 +411,17 @@ test('(e) a kovo.jar() login records the labeled user.secret form, never the vau
   assert.equal(out.ok, true, text)
   assert.deepEqual(rt.loginBodies, [`{"account":"alice","password":"${VAULT_CREDENTIAL}"}`])
   assert.ok(out.consoleLines.includes('STATUS 200'), text)
-  assert.ok(out.consoleLines.some(l => /^PLACEHOLDER kovo-secret-[0-9a-f]{24}$/.test(l)), text)
+  assert.ok(
+    out.consoleLines.some(l => /^PLACEHOLDER kovo-secret-[0-9a-f]{24}$/.test(l)),
+    text,
+  )
   const labeled = '{"account":"alice","password":"[redacted:kovo.secret:alice:secret]"}'
   const recorded = out.exchanges.map(x => x.requestBody)
   assert.deepEqual(recorded, [
-    { bytes: Buffer.byteLength(labeled), sha256: createHash('sha256').update(labeled).digest('hex') },
+    {
+      bytes: Buffer.byteLength(labeled),
+      sha256: createHash('sha256').update(labeled).digest('hex'),
+    },
   ])
   assert.ok(!text.includes(VAULT_CREDENTIAL), 'the vault value never reaches the script view')
 })
