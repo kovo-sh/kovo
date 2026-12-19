@@ -184,7 +184,9 @@ const GRAPH_CODE_ROLE = {
 } as const satisfies Record<ObjectBindingRejectCode, 'refutes' | 'ladder' | 'unjudged'>
 
 /** A victim-node refutation code: a graph code, or the legacy ladder's write-effect code (`tenancy-canary-settlement.ts`). */
-export type VictimNodeRefutationCode = ObjectBindingRejectCode | 'mutation_canary_not_in_bound_object'
+export type VictimNodeRefutationCode =
+  | ObjectBindingRejectCode
+  | 'mutation_canary_not_in_bound_object'
 
 /**
  * OB-R5: the selector vetoes that refute the claim, surfaced as the registered code the oracle's legacy ladder names for
@@ -270,7 +272,8 @@ export function victimNodeBinding<A extends BoundNode>(
   const refuted =
     unauth || bind.id === null || inputs === null || leg === null
       ? null
-      : (vetoRefutation(leg, inputs.effect) ?? graphRefutation(input, inputs, replayOf(inputs, leg, bind.id)))
+      : (vetoRefutation(leg, inputs.effect) ??
+        graphRefutation(input, inputs, replayOf(inputs, leg, bind.id)))
   return refuted ?? { kind: 'bound', ...bind }
 }
 

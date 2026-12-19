@@ -77,7 +77,10 @@ function round(
   probe: TenancyCanaryExchange,
   after: readonly TenancyCanaryExchange[],
 ) {
-  const anon = ex('anon', 90, null, 'GET', probe.path, { status: 404, body: { detail: 'not found' } })
+  const anon = ex('anon', 90, null, 'GET', probe.path, {
+    status: 404,
+    body: { detail: 'not found' },
+  })
   const input: TenancyCanaryInput = {
     priorRunGrants: [],
     mode: 'read',
@@ -188,10 +191,17 @@ test('prg_unbound clean twin: an owner readback of the created page binds the PR
 })
 
 test('graph codes: a prober holding the owner persona is still refuted through the sole graph authority', () => {
-  const asOwner = ex('prb', 3, { ...OWNER, tenant: MEMBER.tenant }, 'GET', `/api/boards/${BOARD}/cards/${CARD}`, {
-    status: 200,
-    body: { id: CARD, board_id: BOARD, title: CANARY },
-  })
+  const asOwner = ex(
+    'prb',
+    3,
+    { ...OWNER, tenant: MEMBER.tenant },
+    'GET',
+    `/api/boards/${BOARD}/cards/${CARD}`,
+    {
+      status: 200,
+      body: { id: CARD, board_id: BOARD, title: CANARY },
+    },
+  )
   const v = bind(round([boardMint], cardCreate, asOwner, []), CARD)
   assert.equal(v.kind, 'refuted', JSON.stringify(v))
   assert.equal(v.kind === 'refuted' && v.code, 'owner_is_probe_principal')
