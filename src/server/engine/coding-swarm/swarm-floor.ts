@@ -763,8 +763,7 @@ export type ProofVerdictChannel = 'bash'
 
 const VERDICT_CHANNEL_SECTIONS: Readonly<Record<ProofVerdictChannel, string>> = {
   bash: `Verdict channel (the kovo-run host builtin of the bash tool):
-Act on the command grammar in the bash tool description directly ([r<N>] \`prove it:\` lines are proof
-commands).`,
+Act on the command grammar in the bash tool description directly.`,
 }
 
 /** Engine system-prompt preamble: the engine-neutral Script API core plus the engine's own verdict-channel section. */
