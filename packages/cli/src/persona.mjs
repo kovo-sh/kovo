@@ -191,7 +191,9 @@ function checkAddFlags(flags) {
     }
     return 'storage_state'
   }
-  if (!SECRET_KINDS.includes(flags.kind)) throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
+  if (!SECRET_KINDS.includes(flags.kind)) {
+    throw usage(`--kind must be one of ${SECRET_KINDS.join('|')} (or pass --storage-state <file>).`, example)
+  }
   const loginOnly = ['email', 'login-url', 'adapter', 'verify-path']
   if (flags.kind === 'login') {
     if (!flags.email) throw usage('--kind login needs --email (the account to sign in as).', example)

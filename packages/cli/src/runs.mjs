@@ -513,7 +513,8 @@ async function scan(ctx, flags, emit) {
   if (flags.wait === false) {
     const url = `${conn.origin}/runs/${runId}`
     if (emit) {
-      const message = `Started run ${runId}${personaNote(personas)}. Follow it with \`kovo runs inspect ${runId} --json\`.${personaHint(personas)}`
+      const message = `Started run ${runId}${personaNote(personas)}. `
+        + `Follow it with \`kovo runs inspect ${runId} --json\`.${personaHint(personas)}`
       return emit('ok', message, { runId, projectId, budget, target: targetSummary, personas, url })
     }
     ctx.out(runId)
@@ -574,7 +575,10 @@ function personaNote(personas) {
   return personas.approved.length ? ` signed in as ${personas.approved.join(', ')}` : ''
 }
 
-/** Points the agent at the project's personas when the scan ran signed out. @param {{ approved: string[], available: {handle: string}[] }} p */
+/**
+ * Points the agent at the project's personas when the scan ran signed out.
+ * @param {{ approved: string[], available: {handle: string}[] }} p
+ */
 function personaHint(p) {
   if (p.approved.length || !p.available.length) return ''
   return ` This project has test accounts (${p.available.map(x => x.handle).join(', ')}) that this scan did not use; `
