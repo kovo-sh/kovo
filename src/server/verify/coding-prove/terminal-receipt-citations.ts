@@ -97,7 +97,12 @@ export function boundTerminalReceiptCitations(
         'carrier sent once in the probe (plus its inert control twin).',
     }
   }
-  return { kind: 'bounded', exchangeIds, oobEventIds, uncitedExploration: all.length - exchangeIds.length }
+  return {
+    kind: 'bounded',
+    exchangeIds,
+    oobEventIds,
+    uncitedExploration: all.length - exchangeIds.length,
+  }
 }
 
 /**

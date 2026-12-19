@@ -187,10 +187,14 @@ describe('bounded terminal receipt citations', () => {
       ...{ id: `x-e${i}`, status: 200, roleTag: undefined, path: `/api/v1/explore/${i}` },
     }))
     const custody = hopsOf(2)
-    const { res, calls, receipt } = settle([...custody.slice(0, 2), ...explore, ...custody.slice(2)])
+    const { res, calls, receipt } = settle([
+      ...custody.slice(0, 2),
+      ...explore,
+      ...custody.slice(2),
+    ])
     assert.equal(calls.length, 1, 'the custody-bearing receipt reaches the kernel')
     assert.deepEqual(receipt?.['exchangeIds'], ['x-ctl', 'x-prb', 'x-r0', 'x-r1'])
-    if (res.confirmed) assert.equal(res.receipt['uncitedExplorationExchanges'], 40)
+    if (res.confirmed) assert.equal(res.receipt?.['uncitedExplorationExchanges'], 40)
     else assert.match(res.hint ?? '', /left 40 untagged off-route exchange\(s\) uncited/)
     // Leaving off-route exploration uncited never changes the kernel verdict of the custody-bearing round.
     const bare = settle(custody).res
@@ -204,7 +208,10 @@ describe('bounded terminal receipt citations', () => {
     }))
     const { res, calls } = settle([...hopsOf(0), ...tagged])
     assert.equal(res.reasonCode, 'receipt_citations_over_cap')
-    assert.match(res.confirmed === false ? (res.hint ?? '') : '', /recorded 35 exchanges, 35 of them/)
+    assert.match(
+      res.confirmed === false ? (res.hint ?? '') : '',
+      /recorded 35 exchanges, 35 of them/,
+    )
     assert.equal(calls.length, 0)
   })
 
@@ -458,6 +465,7 @@ function attestArmsRound(
     causalCore: {
       kernel: createKernel(),
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis' },
+      onCounter: undefined,
     },
   })
 }

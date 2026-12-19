@@ -492,7 +492,12 @@ function settled(
     cited.uncitedExploration > 0
       ? ` The receipt left ${cited.uncitedExploration} untagged off-route exchange(s) uncited to fit its bound.`
       : ''
-  return rejectedSettlement(pathTemplate, reasonCode, `${hint}${summary}${uncitedNote}`, failedStage)
+  return rejectedSettlement(
+    pathTemplate,
+    reasonCode,
+    `${hint}${summary}${uncitedNote}`,
+    failedStage,
+  )
 }
 
 /**
