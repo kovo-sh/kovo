@@ -254,6 +254,8 @@ describe(
       assertLandedOnlyOnPass(s.merged, passed)
       assert.equal(row('b2').status, 'GATE_FAILED')
       assert.match(row('b2').note, /^ejected: static: md lint errors in b2\.md merged with /)
+      assert.doesNotMatch(row('b2').note, /smart triage/)
+      assert.notEqual(row('b1').status, 'GATE_FAILED', 'the model-named clean b1 is NOT ejected')
       assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=- regate=- fallback="static_only: /)
       assert.deepEqual(
         ledger.map(r => r.kind),
