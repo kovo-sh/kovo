@@ -117,15 +117,15 @@ export async function autoRefreshStaleAgyNodes(
   const nowMs = d.now().getTime()
   const ageMs = agyRegistryAgeMs(stateDir, nowMs)
   if (ageMs === null) return { status: 'no-registry' }
-  if (d.trigger === 'stale' && ageMs < agyRegistryStaleAfterMs(d.env)) return { status: 'fresh', ageMs }
+  if (d.trigger === 'stale' && ageMs < agyRegistryStaleAfterMs(d.env))
+    return { status: 'fresh', ageMs }
   const lockPath = join(stateDir, AGY_REFRESH_LOCK_FILE)
   if (!acquireLock(lockPath, nowMs, 2 * d.timeoutMs)) return { status: 'in-flight', ageMs }
   try {
     const attemptPath = join(stateDir, AGY_REFRESH_ATTEMPT_FILE)
     const last = readAt(attemptPath, 'attemptedAt')
     const cooling = last !== null && last <= nowMs && nowMs - last < AGY_REFRESH_COOLDOWN_MS
-    if (d.trigger === 'stale' && cooling)
-      return { status: 'cooldown', ageMs }
+    if (d.trigger === 'stale' && cooling) return { status: 'cooldown', ageMs }
     writeFileSync(
       attemptPath,
       `${JSON.stringify({ attemptedAt: new Date(nowMs).toISOString() })}\n`,

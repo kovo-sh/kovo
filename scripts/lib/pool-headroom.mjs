@@ -163,8 +163,12 @@ export const CAPACITY_WAIT_REASONS = Object.freeze([
  */
 export function offlineEligibleNodes(decision) {
   if (decision?.reason !== 'nodes_unavailable') return null
-  const eligible = (decision.rejected ?? []).filter(r => TRANSIENT_REFUSAL_REASONS.includes(r.reason))
-  return eligible.length > 0 && eligible.every(r => r.reason === 'offline') ? eligible.map(r => r.node) : null
+  const eligible = (decision.rejected ?? []).filter(r =>
+    TRANSIENT_REFUSAL_REASONS.includes(r.reason),
+  )
+  return eligible.length > 0 && eligible.every(r => r.reason === 'offline')
+    ? eligible.map(r => r.node)
+    : null
 }
 
 const KB_PER_GB = 1024 * 1024

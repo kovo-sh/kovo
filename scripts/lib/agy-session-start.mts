@@ -173,6 +173,10 @@ export async function startAgyBatch<N extends { name: string }>(
   } catch (err) {
     const error = (err as Error)?.message ?? String(err)
     o.say(`[kovo-dispatch] AGY_SESSION_START_FAILED ${error}`)
-    return { ok: false, kind: err instanceof AgyNodesOfflineError ? 'nodes-offline' : 'failed', error }
+    return {
+      ok: false,
+      kind: err instanceof AgyNodesOfflineError ? 'nodes-offline' : 'failed',
+      error,
+    }
   }
 }

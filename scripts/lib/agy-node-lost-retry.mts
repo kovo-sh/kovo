@@ -26,7 +26,11 @@ type Outcome<R> = Readonly<{ kind: 'row'; row: R }> | Readonly<{ kind: 'refused'
  * opts; `refreshOffline` refreshes the agy registry (never throws). Returns the rows with each retried row replaced
  * (`retried: 'agy-node-lost'`), and whether anything changed.
  */
-export async function retryAgyNodeLost<R extends Row, J extends { stream: string }, O extends { jobs: readonly J[] }>(
+export async function retryAgyNodeLost<
+  R extends Row,
+  J extends { stream: string },
+  O extends { jobs: readonly J[] },
+>(
   rows: readonly R[],
   planJobs: readonly { stream: string; placement?: unknown }[],
   opts: O,
@@ -41,16 +45,23 @@ export async function retryAgyNodeLost<R extends Row, J extends { stream: string
   for (const [i, row] of rows.entries()) {
     const pj = planJobs.find(j => j.stream === row.stream)
     const job = opts.jobs.find(j => j.stream === row.stream)
-    if (row.exit !== INFRA_FAULT_EXIT || !pj || !job || agyPlacementOf(pj)?.kind !== 'remote') continue
+    if (row.exit !== INFRA_FAULT_EXIT || !pj || !job || agyPlacementOf(pj)?.kind !== 'remote')
+      continue
     const lost = row.node && row.node !== 'local' ? row.node : null
     if (lost) await d.refreshOffline([lost])
-    d.say(`[kovo-dispatch] ${AGY_NODE_LOST_RETRY} job=${row.stream} from_node=${lost ?? '-'} exit=${row.exit} (1/1)`)
+    d.say(
+      `[kovo-dispatch] ${AGY_NODE_LOST_RETRY} job=${row.stream} from_node=${lost ?? '-'} exit=${row.exit} (1/1)`,
+    )
     const next = await d.rerun({ ...opts, jobs: [job], agyMoveSession: true })
     if (next.kind === 'refused') {
-      d.say(`[kovo-dispatch] ${AGY_NODE_LOST_RETRY}_SKIPPED job=${row.stream} reason=${JSON.stringify(next.reason)}`)
+      d.say(
+        `[kovo-dispatch] ${AGY_NODE_LOST_RETRY}_SKIPPED job=${row.stream} reason=${JSON.stringify(next.reason)}`,
+      )
       continue
     }
-    d.say(`[kovo-dispatch] ${AGY_NODE_LOST_RETRY}_DONE job=${row.stream} node=${next.row.node ?? '-'} exit=${next.row.exit}`)
+    d.say(
+      `[kovo-dispatch] ${AGY_NODE_LOST_RETRY}_DONE job=${row.stream} node=${next.row.node ?? '-'} exit=${next.row.exit}`,
+    )
     out[i] = { ...next.row, retried: 'agy-node-lost' }
     changed = true
   }
