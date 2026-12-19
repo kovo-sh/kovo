@@ -307,7 +307,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin whose baseline custody names a host persona binding atom the baseline request never carried: the custody record fails its seal, the redacted cookie text cannot bind the login's mint, and the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "disable-baseline-custody-persona-atom-off-wire",
@@ -506,7 +506,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "Admin account disable over a vault-scrubbed member session; custody binds the minted cookie to the baseline."
+      "description": "Account-disable twin whose baseline custody names a host persona binding atom the baseline request never carried: the custody record fails its seal and the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "baseline-custody-liveness-atom-on-wire",
@@ -705,7 +705,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin whose baseline custody claims the cookie atom it sent was liveness-ablated (withheld) although it rode the wire: the custody record fails its seal and the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "baseline-atom-on-query-carrier",
@@ -900,7 +900,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin whose baseline atom with the minted HMAC rode the query carrier, not a cookie: a cookie mint never binds another carrier, so the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "login-cleared-then-minted-same-name",
@@ -1103,7 +1103,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin whose login cleared the session cookie and then set it again under the same name: a name set twice is ambiguous and binds nothing, so the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "minted-name-case-variant",
@@ -1302,7 +1302,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin whose login minted a case-variant cookie name of the one the baseline sent: cookie names compare exactly, so the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "minted-hmac-blank",
@@ -1501,7 +1501,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin whose login mint carries a blank HMAC: the custody record fails its seal, so the variant rejects fresh_login_granted_not_minting."
     },
     {
       "id": "custody-arms-swapped",
@@ -1700,7 +1700,7 @@
         "rejectedBy": "fresh_login_granted_not_minting"
       },
       "oracle": "temporal_revocation",
-      "description": "The vault scrubs the member session on every request plane; broker custody shows the login minted the exact cookie atom the baseline sent, so the stale session surviving the reset confirms."
+      "description": "Password-reset twin with the login and baseline custody planes swapped (the login sends the atom, the baseline mints it): no login mint matches a baseline cookie, so the variant rejects fresh_login_granted_not_minting."
     }
   ]
 }

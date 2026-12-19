@@ -6,7 +6,10 @@
 import type { ProveSettlementKind } from '../oracle-spec-registry.ts'
 
 /** Canonical sub-routes whose kernel orders its own choreography inside a shared settlement kind. */
-export type CanonicalSubRouteArm = 'tenancy_handle_squat' | 'sensitive_disclosure'
+export type CanonicalSubRouteArm =
+  | 'tenancy_handle_squat'
+  | 'sensitive_disclosure'
+  | 'anti_abuse_parity'
 
 /** Every settlement arm a resolved canonical route dispatches to (a settlement kind, or a canonical sub-route). */
 export type SettlementArm = ProveSettlementKind | CanonicalSubRouteArm

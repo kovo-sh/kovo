@@ -2,7 +2,9 @@
  * KIS planted-row codec (`kis-planted-row-codec.ts`): the lossless `PlantedRowSlot` encoding of a sealed capsule
  * canary. `custody` round-trips with its slot tag; an untagged SWEEP2-era row decodes as `legacy_pk_only` (read compat,
  * never re-attested as custody); a malformed row, an unknown tag or a tag without a row is refused, and
- * `parseKernelInputSnapshot` refuses the whole capsule (fail closed, never a silently dropped row).
+ * `parseKernelInputSnapshot` refuses the whole capsule (fail closed, never a silently dropped row). OB-W1B: a `custody`
+ * tag decodes only beside the host-sealed `plantedRowOwnerFk: 'owned'` walk; a bare or foreign-walk custody tag is
+ * `custody_unattested` (never silently custody, never downgraded to legacy).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -58,9 +60,37 @@ describe('planted-row slot codec', () => {
       [{ plantedRow: ['items', 'pk-7'] }, 'malformed_planted_row'],
       [{ plantedRow: ROW, plantedRowSlot: 'legacy_pk_only' }, 'unknown_slot_tag'],
       [{ plantedRowSlot: 'custody' }, 'slot_tag_without_row'],
+      [{ plantedRow: ROW, plantedRowSlot: 'custody' }, 'custody_unattested'],
+      [
+        { plantedRow: ROW, plantedRowSlot: 'custody', plantedRowOwnerFk: 'owner_fk_foreign' },
+        'custody_unattested',
+      ],
+      [
+        { plantedRow: ROW, plantedRowSlot: 'custody', plantedRowOwnerFk: true },
+        'custody_unattested',
+      ],
+      [{ plantedRow: ROW, plantedRowOwnerFk: 'owned' }, 'owner_fk_without_custody'],
+      [{ plantedRowOwnerFk: 'owned' }, 'owner_fk_without_custody'],
     ]
     for (const [canary, reason] of cases)
       assert.deepEqual(decodeKisPlantedRow(canary), { ok: false, reason }, JSON.stringify(canary))
+  })
+
+  it('custody encodes with its sealed owned walk; only that shape decodes as custody', () => {
+    assert.deepEqual(encodeKisPlantedRow({ kind: 'custody', row: ROW }), {
+      plantedRow: ROW,
+      plantedRowSlot: 'custody',
+      plantedRowOwnerFk: 'owned',
+    })
+    assert.deepEqual(encodeKisPlantedRow({ kind: 'legacy_pk_only', row: ROW }), { plantedRow: ROW })
+    assert.deepEqual(
+      decodeKisPlantedRow({
+        plantedRow: ROW,
+        plantedRowSlot: 'custody',
+        plantedRowOwnerFk: 'owned',
+      }),
+      { ok: true, slot: { kind: 'custody', row: ROW } },
+    )
   })
 
   it('live capture: a host-stamped row is custody, a row-less record none', () => {
@@ -79,5 +109,10 @@ describe('planted-row slot codec', () => {
     assert.ok(parseKernelInputSnapshot(capsuleWith({})))
     assert.equal(parseKernelInputSnapshot(capsuleWith({ plantedRow: { table: 'items' } })), null)
     assert.equal(parseKernelInputSnapshot(capsuleWith({ plantedRowSlot: 'custody' })), null)
+    assert.equal(
+      parseKernelInputSnapshot(capsuleWith({ plantedRow: ROW, plantedRowSlot: 'custody' })),
+      null,
+      'an unattested custody tag refuses the whole capsule',
+    )
   })
 })

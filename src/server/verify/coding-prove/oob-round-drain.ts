@@ -13,7 +13,7 @@
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
-import type { openOobDrainWindow } from './prove-oob-custody.ts'
+import type { OobDrainWindow } from './prove-oob-custody.ts'
 import type { HostOobPeerAttestation } from './support/oob-custody-assembly.ts'
 
 /**
@@ -66,7 +66,7 @@ export async function drainOobRound<W>(args: {
   /** The probe's host-recorded target origin. */
   readonly probeOrigin: string
   /** The round's registered drain window (`openOobDrainWindow`), opened at round close. */
-  readonly drain: ReturnType<typeof openOobDrainWindow>
+  readonly drain: OobDrainWindow
   /** Close the collector watch over the round (null: the broker holds no custody over the probe token). */
   readonly closeWatch: () => W | null
 }): Promise<OobRoundDrain<W>> {
@@ -85,9 +85,12 @@ export async function drainOobRound<W>(args: {
   return { kind: 'drained', watch, callbacks: [...callbacks].sort(byReceiptOrder) }
 }
 
+/** A round-close drain that did not complete: its host facts are the rejection's structured witness. */
+export type OobRoundDrainIncomplete = Exclude<OobRoundDrain<unknown>, { readonly kind: 'drained' }>
+
 /** The typed `[reasonCode, hint]` of a round whose drain did not complete, rendered from the drain's host facts. */
 export function oobRoundDrainReject(
-  d: Exclude<OobRoundDrain<unknown>, { readonly kind: 'drained' }>,
+  d: OobRoundDrainIncomplete,
 ): readonly ['oob_callback_base_unroutable' | 'oob_probe_custody_missing', string] {
   switch (d.kind) {
     case 'unroutable':

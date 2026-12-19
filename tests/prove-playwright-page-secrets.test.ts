@@ -190,6 +190,7 @@ async function run(
       kind: 'bound',
       forRound: () => runtime(fake),
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+      crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
     },
     credentialVault: {
       kind: 'bound',

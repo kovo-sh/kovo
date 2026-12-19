@@ -11,7 +11,7 @@ import { describe, test } from 'node:test'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
-import { settleAuthStateMachine } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
 import { recordHostOrder } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 

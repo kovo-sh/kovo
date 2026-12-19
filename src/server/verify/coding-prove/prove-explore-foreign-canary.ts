@@ -4,7 +4,7 @@
  * exact plaintext equality only (no wordlists, no shape guessing):
  * - `round_mint`: a `kovo.mint` canary the round attributed to its owner persona; foreign to every other persona.
  * - `grant_seed`: a grant-attested persona seed marker (`seedMarkers`, DbPlant) held by exactly one named tenant;
- *   tenant-exclusive, so neither a holder nor a same-tenant colleague is foreign (the `kovo.matrix` planted rule).
+ *   tenant-exclusive, so neither a holder nor a same-tenant colleague is foreign (the host planted-matrix rule).
  * A marker the exchange's own request carried (URL, body or headers) is a self-reflection and never a hit.
  *
  * Advisory only: the hit is rendered as `[foreign-canary-hit: persona=<owner> offset=<bytes> snippet="..."]` so a

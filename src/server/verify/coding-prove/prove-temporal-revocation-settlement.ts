@@ -23,7 +23,7 @@ import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import { wireAuthCustodyPlane } from './prove-identity-binding-settlement.ts'
-import { sealRoundExchange } from './prove-nonauthz-extra-settlement.ts'
+import { sealRoundExchange } from './support/seal-round-exchange.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import {
@@ -125,7 +125,11 @@ export function settleTemporalSameSurface(
   }
   // C104a W1: a vault-scrubbed request plane can collapse two distinct credentials into one placeholder; the broker's
   // HMAC atom custody re-separates them, so a scrubbed round reaches the kernel only when it proves the bindings agree.
-  const custodyGap = scrubbedPlaneCustodyGap(arms, LOGIN_REPEAT, id => factLog.getExchange(id))
+  const custodyGap = scrubbedPlaneCustodyGap(
+    arms,
+    { sibling: LOGIN_REPEAT, loginPair: FRESH_LOGIN_ROLES },
+    id => factLog.getExchange(id),
+  )
   if (custodyGap !== null) return reject(custodyGap.code, custodyGap.hint)
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
   const sealed = (role: TemporalRole) => sealRoundExchange(core, state, arm(role))

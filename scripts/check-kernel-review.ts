@@ -35,7 +35,7 @@
  *   - Type-only (emitted JS token-identical: comments, JSDoc, types) and dead-export-deletion (0 TS-LS references,
  *     no dynamic access path) kernel files (`lib/kernel-emit-equivalence.ts`) are dropped the same way.
  *   - `Kernel-cosmetic: <reason>` stays accepted as a claim, but it is backed ONLY by those two proofs
- *     (`lib/kernel-cosmetic-claim.ts`): a claim over a file that is still behavioral fails closed.
+ *     (`lib/kernel-cosmetic-claim.ts`): a claim over a still-behavioral file fails closed unless the review lane below covers it.
  *
  * Optimistic post-merge review (`PACE-RULES: a`):
  *   - `Post-review: pending <review-id>` (concrete slug `^[a-z0-9][a-z0-9._-]{2,63}$`, no placeholders such
@@ -413,9 +413,12 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
   }
 
   // `Kernel-cosmetic:` only CLAIMS a no-op; format-/emit-equivalent files already left `kernelFilesTouched` above,
-  // so a claim over any remaining (behavioral) file is false by construction and fails closed.
+  // so a claim over any remaining (behavioral) file is false by construction. The review lane is consulted FIRST:
+  // a branch it covers (concrete `Post-review: pending` or accepted `Reviewed-by:`) is reviewed in full, so a stray
+  // claim on a sub-commit (e.g. a follow-up `style: oxfmt`) is moot; without that coverage the claim fails closed.
   const cosmetic = parseKernelCosmeticTrailer(trailerText)
-  if (cosmetic.kind !== 'absent') {
+  const settle = (lane: KernelReviewEvalResult): KernelReviewEvalResult => {
+    if (lane.ok || cosmetic.kind === 'absent') return lane
     const emitWhy = new Map(emitSplit.failures.map(f => [f.file, f.reason]))
     return {
       ok: false,
@@ -472,7 +475,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     postReview.pending.length > 0 &&
     violations.length === 0
   ) {
-    return {
+    return settle({
       ok: true,
       required: true,
       manifestSource: manifest.source,
@@ -488,7 +491,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       postReviewPending: postReview.pending,
       violations: [],
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
+    })
   }
 
   if (reviewedByTrailers.length === 0) {
@@ -501,7 +504,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
         `Confirmation-kernel diff (${kernelFilesTouched.join(', ')}) requires an independent "Reviewed-by: <reviewer-model-id> <bypass-case-id>" trailer (or an optimistic "Post-review: pending <review-id>" / operator-signed "Expedited-kernel-fix: <operator-id> <reason>").`,
       )
     }
-    return {
+    return settle({
       ok: false,
       required: true,
       manifestSource: manifest.source,
@@ -517,7 +520,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
       ...postReviewPending,
       violations,
       durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-    }
+    })
   }
 
   const authorFamilies = new Set(authorModels.map(a => a.family).filter(f => f !== 'invalid'))
@@ -553,7 +556,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     violations.push(...candidateErrors)
   }
 
-  return {
+  return settle({
     ok: violations.length === 0 && acceptedReview !== null,
     required: true,
     manifestSource: manifest.source,
@@ -570,7 +573,7 @@ export function evaluateKernelReview(opts: EvaluateKernelReviewOptions): KernelR
     ...postReviewPending,
     violations,
     durationMs: Math.max(0, Math.round(performance.now() - startedAt)),
-  }
+  })
 }
 
 export function checkKernelReviewRepo(opts: CheckKernelReviewRepoOptions = {}): KernelReviewEvalResult {

@@ -1,6 +1,6 @@
 /**
  * Planted-seed binder attribution (`bindDbPlantedCanaryToOwnerReadback`): the default `cross_tenant` attribution
- * (grant-seed settlement) never binds a same-tenant probe, while `distinct_principal` (the planted `kovo.matrix` cell
+ * (grant-seed settlement) never binds a same-tenant probe, while `distinct_principal` (the host planted-matrix cell
  * summary) binds an intra-tenant probe whose host-attested credential differs from every owner readback's. Both refuse
  * the marker's own personas, a probe riding an owner readback's credential, and unattributed probes (fail closed as
  * `probe_owns_marker`). The shared owner-readback predicate refuses echoes, non-2xx and foreign-tenant reads.

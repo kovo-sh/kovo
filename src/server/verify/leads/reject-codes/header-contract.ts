@@ -48,7 +48,7 @@ export const HEADER_CONTRACT_REJECT_CODES: OracleRejectCodes = {
     redirect_live_submit_control_mismatch: 'flash_suppliable',
   },
   host: {
-    // header_contract settlement (`prove-nonauthz-extra-settlement.ts`): missing arms or host-minted redirect / CORS
+    // header_contract settlement (`oracles/header-contract.settle.ts`): missing arms or host-minted redirect / CORS
     // canary, or a kernel relay without a machine code; never judged (never a refutation).
     header_contract_rejected: 'inconclusive',
     missing_header_contract_arms: 'inconclusive',

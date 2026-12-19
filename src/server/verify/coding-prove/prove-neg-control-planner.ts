@@ -2,7 +2,7 @@
  * The unified host negative-control planner (`layer: verify`, NEG-CONTROLS Track A2). Every settlement that brokers a
  * pre-kernel host control asks this ONE planner, never a hand-rolled `ensureAnonControl` / int-control call:
  *  - `planNegControls` (pure, deterministic): a settlement path's typed request -> its ordered control arms, through the
- *    family planners (`auto-armer/families/tenancy.ts` for tenancy canary / handle squat / secondary FK,
+ *    family planners (`oracles/tenancy/neg-controls.obligation.ts` for tenancy canary / handle squat / secondary FK,
  *    `auto-armer/families/auth-and-controls.ts` for the shared anonymous replay arm);
  *  - `armNegControls`: sends the arms strictly in plan order (each one awaited before the next, so the plan order IS
  *    the host order the kernel reads), over an exhaustive arm switch.
@@ -17,7 +17,7 @@ import { anonReplayArm, armAnonReplayControl } from './auto-armer/families/auth-
 import {
   planTenancyNegControls,
   type TenancyNegControlRequest,
-} from './auto-armer/families/tenancy.ts'
+} from './oracles/tenancy/neg-controls.obligation.ts'
 import { ANY_ANON_CONTROL, type AnonControlPlan } from './prove-arm-plan.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'

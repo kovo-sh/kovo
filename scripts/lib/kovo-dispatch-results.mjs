@@ -54,6 +54,7 @@ import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
+import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
 import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
@@ -668,9 +669,14 @@ export async function runJobDone(argv, deps = {}) {
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
   if (branchMissing) {
-    const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
+    const ncDeps = {
+      repoRoot: ctx.repoRoot,
+      git: deps.git ?? defaultGit,
+      env,
+      inLease: fileInLease,
+    }
     const outcome = await classifyNoCommits(
-      { ...job, promptFile: job.promptFile ?? null },
+      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
       markers.resultText,
       ncDeps,
     )

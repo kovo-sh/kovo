@@ -22,6 +22,8 @@ export interface PlaywrightStorageCookie {
   httpOnly: boolean
   secure: boolean
   sameSite: 'Strict' | 'Lax' | 'None'
+  /** Set when Playwright reported a CHIPS `partitionKey` for the cookie. */
+  partitioned?: boolean
 }
 
 /** Playwright `context.storageState()` per-origin localStorage shape. */

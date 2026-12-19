@@ -112,7 +112,9 @@ async function settleMembership(
     return gap(
       pathTemplate,
       'missing_witness_role',
-      "Tag the outsider's six arms role:'b0' > 't1' (c1) > 'f1' (d1) > 'f2' (d2) > 't2' (c2) > 'b1'.",
+      "Send the outsider's six reads b0 > t1 (c1) > f1 (d1) > f2 (d2) > t2 (c2) > b1 and bind them: " +
+        'const arms = []; for (const v of [none, c1, d1, d2, c2, none]) arms.push(await outsider.fetch(urlOf(v))); ' +
+        'const [b0, t1, f1, f2, t2, b1] = arms; kovo.bind({ b0, t1, f1, f2, t2, b1 })',
     )
   const decoys = roundMembershipDecoys(state)
   if (decoys.length !== 2)

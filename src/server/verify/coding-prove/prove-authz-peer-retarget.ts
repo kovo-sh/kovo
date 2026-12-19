@@ -22,6 +22,7 @@ import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './pr
 import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
+import { factLogWireAuthCustody } from './prove-identity-binding-settlement.ts'
 import { resolveOracleRoute, settlementOracleName } from './prove-oracle-routing.ts'
 import { priorRunGrantedPrincipals } from './prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
@@ -69,6 +70,7 @@ export async function settleTenantWideRbac(
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>
       roundQuiesceWindowOf(core, state, window, mode, 'rbac'),
     hostOrder: (id: string) => roundHostOrder(state, id),
+    wireAuthCustodyOf: (id: string) => factLogWireAuthCustody(core, id),
     memberAlive: memberAliveProbeOf(core, state),
     smallDomainK6: (claim: CausalDeltaClaim) => settleRbacSmallDomainK6(core, state, claim),
   }

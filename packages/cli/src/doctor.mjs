@@ -3,7 +3,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { release } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
 import { activeDockerEndpoint } from './docker-socket.mjs'
 import { DEGRADED_DOCKER_HINT, checkHealth, degradedDockerRemediation, describeHealth, resolveHome } from './rpc.mjs'
 import {
@@ -11,7 +10,7 @@ import {
   maybePrintUpdateHint, resolveStackConfig, runCompose, runStackDocker, stackDockerSocket, stackPaths,
 } from './stack.mjs'
 import { CliError, table } from './util.mjs'
-import { MIN_NODE_VERSION, compareVersions } from './version.mjs'
+import { MIN_NODE_VERSION, compareVersions, nodeRuntimeLabel } from './version.mjs'
 
 const PASS = 'PASS'
 const WARN = 'WARN'
@@ -26,17 +25,6 @@ const isDockerSock = path => /(^|\/)docker\.sock$/.test(String(path ?? ''))
 
 function check(id, title, required, status, detail, hint) {
   return { id, title, required, status, detail, ...(status === PASS ? {} : hint ? { hint } : {}) }
-}
-
-/**
- * Which Node runs this CLI, for bug reports: the installers either download a private runtime into
- * ~/.kovo/runtime/node or reuse the system Node that was new enough at install time.
- */
-function nodeRuntimeLabel(ctx) {
-  const privateRoot = join(ctx.homedir, '.kovo', 'runtime', 'node')
-  const rel = relative(privateRoot, ctx.nodeExecPath)
-  const isPrivate = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
-  return isPrivate ? `(Kovo's private Node at ${ctx.nodeExecPath})` : `(system Node at ${ctx.nodeExecPath})`
 }
 
 function firstLine(text) {

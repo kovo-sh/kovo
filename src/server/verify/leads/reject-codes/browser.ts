@@ -5,9 +5,14 @@ import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
  * no single probe / attributable executing page / attributable writer, or its counted callbacks lack frame provenance
  * (`inconclusive`: never judged, never refuted); a probe armed with a nonce the host never minted is `integrity`.
  * A clean twin that saw a concurrent (unsettled) armed nonce of the run fire is a quiesce breach (`inconclusive`).
+ * The host twin controls fail closed on their own codes: a stored clean twin whose request fingerprint drifts from
+ * the probe's (B3), and a reflected probe's inert-mint control that also fired or could not run conclusively (B4).
  */
 const HOST = {
   browser_exec_ambiguous_role: 'inconclusive',
+  browser_exec_twin_parity_drift: 'inconclusive',
+  browser_exec_inert_control_fired: 'inconclusive',
+  browser_exec_inert_control_unrun: 'inconclusive',
   browser_exec_missing_probe_navigation: 'inconclusive',
   browser_exec_nonce_not_minted: 'inconclusive',
   browser_exec_nonce_not_host_minted: 'integrity',

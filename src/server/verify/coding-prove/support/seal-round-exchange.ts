@@ -1,0 +1,47 @@
+/**
+ * The Plane-1 seal of one host-recorded round exchange (`layer: verify`): every settlement that hands the untouched
+ * kernel a `WitnessedWireExchange` seals it here, hydrated from the run fact log when one is bound (wire headers and raw
+ * bodies, never the script view), plus broker binary custody and the round's host event-order stamps.
+ */
+import { createHostVerifiedExchangeWitness } from '../../../kernel/index.ts'
+import {
+  sealWitnessedWireExchange,
+  type WitnessedWireExchange,
+} from '../../../kernel/wire-leaves.ts'
+import type { ProveHostCore } from '../prove-host-core.ts'
+import { roundHostOrder } from '../prove-host-order.ts'
+import { evidenceFactLog } from '../prove-host-ports.ts'
+import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
+import type { RoundState } from '../prove-round-state.ts'
+
+/** Seal one host-recorded round exchange into a Plane-1 `WitnessedWireExchange` (hydrated from fact log when bound). */
+export function sealRoundExchange(
+  core: ProveHostCore,
+  state: RoundState,
+  ex: RecordedProveExchange,
+): WitnessedWireExchange {
+  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  return sealWitnessedWireExchange({
+    hostWitness: createHostVerifiedExchangeWitness(ex.exchangeId, 'broker_transcript'),
+    seq: ex.seq,
+    origin: ex.origin,
+    method: ex.method,
+    path: ex.pathAndQuery,
+    status: ex.status,
+    principal: ex.actorPersona,
+    credentialFingerprint: ex.credentialFingerprint,
+    requestHeaders: fact ? { ...fact.requestHeaders } : ex.requestHeaders,
+    requestBody: fact?.rawRequestBody ?? ex.requestBody ?? '',
+    responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
+    responseBody: fact?.rawResponseBody ?? ex.responseBody,
+    // Broker binary custody recorded off the send port (never script bytes): byte-exact kernels read it first.
+    ...(ex.binaryCustody
+      ? {
+          responseBodyBase64: ex.binaryCustody.bodyBase64,
+          responseBodyTruncated: ex.binaryCustody.truncated,
+        }
+      : {}),
+    // BH94: the round's host event-order stamps (unstamped when this round's host never dispatched it).
+    ...roundHostOrder(state, ex.exchangeId),
+  })
+}

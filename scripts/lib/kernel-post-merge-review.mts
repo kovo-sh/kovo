@@ -19,7 +19,8 @@
  * placement under the trusted harness; this host never runs it). Green: a fresh worktree `agents/r305-close-<id>-<epoch>`
  * at M, reviewed over `M^1..M` by redblue with `--fuzz-attested M`, then:
  *   - APPROVED (redblue exit 0: corpus pin + `Reviewed-by:` + `Closes-post-review: <id>` on one commit, verified by
- *     check-kernel-review.ts --list-pending and worker-gate --preflight on a pool node): the reviewer's commits are
+ *     check-kernel-review.ts --list-pending and worker-gate --preflight on a pool node, the preflight at `M..HEAD`
+ *     recut onto current main via `--recut-from M` so main's tooling fixes govern a retry): the reviewer's commits are
  *     recut onto fresh main (settle `recutCloserOnMain`), then the branch is enqueued on the merge train
  *     (`merge-train-queue.mjs enqueue`) and `review_done { verdict: R305_APPROVED }` is ledgered;
  *   - REJECTED (final-round reject with >= 1 P0 the host repro gate did not mark unverified, or a failing pool fuzz
@@ -425,7 +426,9 @@ function runRedblue(o: ChildOptions, wt: string, logDir: string) {
     o.id,
   ]
   argv.push('--reviewer-model', REVIEWER_MODEL, '--max-rounds', '1', '--max-fuzz-fixes', '0')
-  argv.push('--fuzz-attested', o.head, '--dispatch-timeout-ms', String(DISPATCH_TIMEOUT_MS))
+  // The reviewer audits M^1..M at M; the approval preflight gates the closer as it lands (M..HEAD recut onto main).
+  argv.push('--fuzz-attested', o.head, '--recut-from', o.head)
+  argv.push('--dispatch-timeout-ms', String(DISPATCH_TIMEOUT_MS))
   argv.push('--step-timeout-ms', String(STEP_TIMEOUT_MS), '--log-dir', logDir)
   if (o.priorGateFailures.length)
     argv.push('--prior-gate-failures', JSON.stringify(o.priorGateFailures))

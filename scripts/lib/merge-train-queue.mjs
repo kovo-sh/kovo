@@ -88,6 +88,7 @@ import * as size from './merge-train-batch-size.mts'
 import { markClaimsStopped, recordClaimStopsOnSignal } from './merge-train-claim-stop.mts'
 import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as reslice from './merge-train-reslice.mts'
+import { enqueueRefusalOf, settleEnqueueRefusal } from './merge-train-enqueue-refusal.mts'
 import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { remergeFacts } from './merge-train-remerge-facts.mts'
 import {
@@ -1207,10 +1208,10 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       )
       await delay(lockPollMs)
     }
-    if (ticket.refused) {
-      await recordRepairEnqueueRefusal(env, { branch, sha, stream, message: ticket.refused }, say)
-      return outcome(branch, MERGE_STATUS.DROPPED, 1, `repair enqueue refused: ${ticket.refused}`)
-    }
+    // Only a real refusal is ledgered and DROPPED; a SHA another ticket carries follows it (merge-train-enqueue-refusal).
+    const refusal = enqueueRefusalOf(ticket)
+    if (refusal.kind !== 'admitted')
+      return settleEnqueueRefusal(refusal, { branch, sha, stream }, { env, say, wait, outcome })
     say(
       `[kovo-dispatch] MERGE_ENQUEUED job=${stream} sha=${sha.slice(0, 12)} state=${ticket.state}`,
     )
@@ -1382,12 +1383,13 @@ export async function cli(argv) {
         `merge-train: ENQUEUE_NOT_REARMED branch=${o.branch} sha=${checkedSha.slice(0, 12)} state=${r.state} ` +
           `failed_main=${String(r.failedMainSha || 'unknown').slice(0, 12)} (re-arms once main moves; see rearmRefusal)\n`,
       )
-    if (!r.refused) return 0
+    const why = enqueueRefusalOf(r)
+    if (why.kind !== 'refused') return 0 // admitted, or a SHA in flight / landed on another ticket (no refusal)
     const rec = {
       branch: o.branch,
       sha: checkedSha,
       stream: o.stream || o.branch,
-      message: r.refused,
+      message: why.message,
     }
     await recordRepairEnqueueRefusal(process.env, rec, l => process.stderr.write(`${l}\n`))
     return 1

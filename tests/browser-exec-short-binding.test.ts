@@ -244,7 +244,7 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     assert.equal(attestor.snapshot().callbackCount, 1)
   })
 
-  it('an aborted signal stops the drain: the unsettled call never counts', async () => {
+  it('an aborted signal stops the drain and fails the alias closed: the unsettled call never counts', async () => {
     const attestor = attestorFor(ALIAS)
     const fake = fakePage()
     await attestor.attachToPage(fake.page())
@@ -253,15 +253,14 @@ describe('settling drains in-flight host frame-ancestry reads', () => {
     const controller = new AbortController()
     setTimeout(() => controller.abort(), 5)
     await attestor.settleShortBinding(fake.page(), controller.signal)
-    assert.deepEqual(attestor.snapshot().shortAlias, { status: 'intact' })
+    // The collision check never runs past the abort (a wedged page would hang it): the alias reads collided.
+    assert.equal(attestor.snapshot().shortAlias.status, 'collided')
     assert.equal(attestor.snapshot().callbackCount, 0)
     release()
     await flush()
-    assert.equal(
-      attestor.snapshot().callbackCount,
-      1,
-      'a post-settle read commits directly on the intact alias',
-    )
+    const after = attestor.snapshot()
+    assert.equal(after.callbackCount, 0, 'a post-settle read on a collided alias is voided')
+    assert.deepEqual(after.shortAlias, { status: 'collided', voidedCalls: 1 })
   })
 })
 

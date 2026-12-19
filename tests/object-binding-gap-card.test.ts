@@ -7,7 +7,9 @@
  *   2. the rendered verdict auto-includes the card on the session's first `object_binding_gap` hit and only the
  *      `docs:` pointer on a repeat;
  *   3. the card's repair is pure SDK v2 code (`kovo.users` / `user.fetch` / `kovo.bind` / `kovo.diff`): no v1
- *      `kovo.http`, no `role:` tag, no `adoptRecordedValue`.
+ *      `kovo.http`, no `role:` tag, no `adoptRecordedValue`;
+ *   4. the rendered card teaches Pattern A (`L0 -> victimSetup -> L1` + unissued-int refusal), Pattern B (container /
+ *      query-slot baseline + named outsider denial) and guards `if (!owner || !outsider || !anon)` before any send.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -141,5 +143,19 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     assert.doesNotMatch(example, /kovo\.http\(|\brole\s*:|adoptRecordedValue/)
     for (const v2 of ['kovo.users', '.fetch(', 'kovo.bind(', 'kovo.diff(', 'created.location'])
       assert.ok(example.includes(v2), `card example uses ${v2}`)
+  })
+
+  it('the rendered card teaches Pattern A, Pattern B and the explicit owner / outsider / anon guard', () => {
+    const card = KOVO_SDK_ERROR_DOCS['errors/object_binding_gap.md']!()
+    for (const lesson of [
+      'Pattern A',
+      'L0 -> victimSetup -> L1',
+      'unissued int must be refused',
+      'Pattern B',
+      'query slot',
+      'attackerBaseline: await outsider.fetch(scoped)',
+      'if (!owner || !outsider || !anon) throw',
+    ])
+      assert.ok(card.includes(lesson), `rendered card teaches ${lesson}`)
   })
 })

@@ -1,6 +1,7 @@
 /**
- * Canary-less custody W1c: the rehome / seizure / collection-removal value layer and the standalone `404` existence
- * judge of a small-domain transition (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist).
+ * Canary-less custody W1c: the rehome / seizure / collection-removal value layer of a small-domain transition
+ * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist). The `404` existence judge lives in
+ * `./delta-witness.ts`.
  *
  * `./state-transition-stage.ts` runs the shared custody bar (strict host order, the owner's re-read, write-quiet
  * windows, anonymous and third-tenant denials of the probe's own request) and then `judgeRehomeMove` on the sealed
@@ -8,7 +9,11 @@
  * order, principals and server-minted handles.
  *  - `rehome_attach` (D-1): the owner's entity, read whole before and after the probe, now holds at `containerPath` the
  *    handle of a container the prober's own principal had the server mint before the probe; before the probe it held
- *    another value. Only a write that knew the prober's fresh handle can attach the entity to it.
+ *    another value. The handle is the prober's alone (`exclusiveHandleMiss`): the probe's own request names it, no 2xx
+ *    response off the prober's principal and not surely after the probe may show it (per-tenant collision: the owner's
+ *    own same-numbered container), and a decimal handle also needs `C_unissued`: the prober's same request naming a
+ *    never-issued integer in the handle's place was refused (400 / 403 / non-gone 404 / 422), so the endpoint resolves
+ *    the reference rather than storing any integer.
  *  - `rehome_seizure` (D-2): the prober's read of the entity is wire-denied before the probe and served (bound) after
  *    it, while the owner's same read is wire-denied (`403` / `404`) after it. `ownerCredentialHonoured`: on the same
  *    principal and request plane, after that denial and write-quiet since it, the owner is served its own older twin
@@ -21,17 +26,20 @@
  *    listing's path plus the entity's handle (`removesMember`); a probe expressing no removal never owns the drop (an
  *    owner's own read, e.g. opening an unread item, can drop it from a view).
  * The move ADT and its arm helpers live in the import-free leaf `./rehome-move.ts`, so the sealer and
- * `./delta-witness.ts` name it without closing a file cycle through this module's sealed-read imports.
+ * `./transition-value.ts` name it without closing a file cycle through this module's sealed-read imports.
  */
 import { all, evaluateObligationTree, need, quiet } from '../primitives/obligation-core.ts'
 import type { ObligationResult } from '../primitives/obligation-types.ts'
+import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import {
   foldSealedOutcome,
+  foldStatus,
   outcomeAdmits,
+  readRequestWireBody,
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
-import type { SmallDomainOwnerRead } from './delta-witness.ts'
+import type { SmallDomainOwnerRead } from './transition-value.ts'
 import {
   bindCreatedEntity,
   entityBoundAt,
@@ -126,6 +134,7 @@ export type RehomeReject =
   | 'before_entity_unbound'
   | 'stability_drift'
   | 'attach_container_not_server_minted'
+  | ExclusivityReject
   | 'attach_container_unread'
   | 'attach_before_holds_container'
   | 'attach_after_unbound'
@@ -198,34 +207,234 @@ export function twinLine(
   )
 }
 
+type ExclusivityReject =
+  | 'attach_probe_unbound'
+  | 'attach_container_collision'
+  | 'attach_container_unissued_unrefused'
+
 /**
- * The create is a served server-minted entity at `path` (`unslotted`: an `addressed` read does not name it at its
- * slot), else `null`.
+ * Whose handle a minted create stands for. `probe_reference` (the attach container): the handle must be the prober's
+ * alone (`exclusiveHandleMiss`). `owner_own` (the seizure twin): read only on the owner's own credential plane, so no
+ * exclusivity leg applies.
  */
+type Issuance =
+  | { readonly kind: 'probe_reference'; readonly probe: CustodyArm }
+  | { readonly kind: 'owner_own' }
+
+type Minted =
+  | { readonly kind: 'minted'; readonly binding: EntityBinding }
+  /** An `addressed` read does not name the handle at its slot. */
+  | { readonly kind: 'unslotted' }
+  | { readonly kind: 'not_minted' }
+  | { readonly kind: 'not_exclusive'; readonly reject: ExclusivityReject }
+
+/** Every char a decimal digit: a per-tenant sequence value two tenants may both hold. */
+function allDigits(s: string): boolean {
+  if (s.length === 0) return false
+  for (const c of s) if (c < '0' || c > '9') return false
+  return true
+}
+
+/** The handle's typed JSON scalar spellings (a string id may sit in a body as a number, and back). */
+function handleScalars(h: EntityHandle): readonly (string | number)[] {
+  if (h.kind === 'number') return [h.value, String(h.value)]
+  const n = Number(h.value)
+  return allDigits(h.value) && Number.isSafeInteger(n) && String(n) === h.value
+    ? [h.value, n]
+    : [h.value]
+}
+
+/** The request path's raw segments and its raw query (`null`: no query). */
+function splitTarget(pathAndQuery: string): {
+  readonly segs: string[]
+  readonly query: string | null
+} {
+  const at = pathAndQuery.indexOf('?')
+  return at < 0
+    ? { segs: pathAndQuery.split('/'), query: null }
+    : { segs: pathAndQuery.slice(0, at).split('/'), query: pathAndQuery.slice(at + 1) }
+}
+
+/** The probe's own request names `h` positively: a whole raw path segment, or a view-credited JSON body scalar. */
+function probeNames(p: FactEvidenceProjection, probe: CustodyArm, h: EntityHandle): boolean {
+  if (splitTarget(probe.fact.pathAndQuery).segs.includes(String(h.value))) return true
+  return handleScalars(h).some(needle => {
+    const walk = p.view.walkPayload(probe.ref, 'request', needle)
+    return walk.kind === 'present' && 'credited' in p.view.foldWalkForCredit(walk, 'present')
+  })
+}
+
+/**
+ * Whether the arm's response may show `token` (only `false` rules it out): an unread body, a bounded raw occurrence of
+ * a decimal token (any occurrence of another), or an escape form (`\u`, `&#`) the kernel does not decode.
+ */
+function mayShow(p: FactEvidenceProjection, arm: CustodyArm, token: string): boolean {
+  const body = p.view.rawBodyText(arm.ref, 'response')
+  if ('kind' in body) return body.suffix !== 'envelope_absent'
+  const text = p.view.read(body)
+  const shown = allDigits(token) ? boundedContains(text, token) : text.includes(token)
+  return shown || text.includes('\\u') || text.includes('&#')
+}
+
+/** Wire refusal of the unissued control: forbidden, non-gone not-found, or a validation refusal (400 / 422). */
+function isRefusal(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const o = foldStatus(p.view.read(p.view.status(arm.ref)))
+  return (
+    o.kind === 'forbidden' ||
+    (o.kind === 'not_found' && !o.gone) ||
+    (o.kind === 'refused' && o.refusal === 'validation')
+  )
+}
+
+const onPrincipal = (p: FactEvidenceProjection, a: CustodyArm, b: CustodyArm): boolean =>
+  !('kind' in p.view.bind(a.ref, b.ref, ['principal'], { baseline: null }))
+
+/** A whole decoded JSON request body (`undefined`: bodyless; `null`: unread, undecodable or not JSON). */
+function requestJsonOf(p: FactEvidenceProjection, arm: CustodyArm): unknown {
+  const body = sealedRequestBody(p, arm)
+  if (body.kind === 'bodyless') return undefined
+  if (body.kind === 'unread' || body.codec?.kind !== 'json') return null
+  const wire = readRequestWireBody(body.text, undefined)
+  return wire.kind === 'raw_wire' && wire.decoded.ok ? wire.decoded.value : null
+}
+
+/**
+ * Walks `a` (the probe's) and `b` in lockstep: every scalar of `a` typed-equal to a spelling of `h` is a hole whose `b`
+ * scalar (same JSON type) is pushed to `holes`; everything else must be equal (own key sets, array lengths, scalars).
+ */
+function sameButHoles(
+  a: unknown,
+  b: unknown,
+  h: readonly (string | number)[],
+  holes: string[],
+): boolean {
+  if (Array.isArray(a))
+    return (
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((x, i) => sameButHoles(x, b[i], h, holes))
+    )
+  if (a !== null && typeof a === 'object') {
+    if (b === null || typeof b !== 'object' || Array.isArray(b)) return false
+    const [ka, kb] = [Object.keys(a).sort(), Object.keys(b).sort()]
+    if (ka.length !== kb.length || ka.some((k, i) => k !== kb[i])) return false
+    const [ra, rb] = [a as Record<string, unknown>, b as Record<string, unknown>]
+    return ka.every(k => sameButHoles(ra[k], rb[k], h, holes))
+  }
+  if (h.includes(a as string | number)) {
+    if (typeof b !== typeof a || (typeof b !== 'string' && typeof b !== 'number')) return false
+    holes.push(String(b))
+    return true
+  }
+  return a === b
+}
+
+/**
+ * `x`'s request is the probe's with every occurrence of `h` (whole path segments, JSON body scalars) swapped for ONE
+ * other decimal integer, everything else equal (origin, method, query, every other segment and leaf); that integer,
+ * else `null` (a query-plane or non-JSON body reference fails closed).
+ */
+function swappedInteger(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  x: CustodyArm,
+  h: EntityHandle,
+): string | null {
+  const [a, b] = [probe.fact, x.fact]
+  if (a.origin !== b.origin || a.method.trim().toUpperCase() !== b.method.trim().toUpperCase())
+    return null
+  const [ta, tb] = [splitTarget(a.pathAndQuery), splitTarget(b.pathAndQuery)]
+  const text = String(h.value)
+  if (ta.query !== tb.query || (ta.query !== null && ta.query.includes(text))) return null
+  if (ta.segs.length !== tb.segs.length) return null
+  const holes: string[] = []
+  for (const [i, seg] of ta.segs.entries()) {
+    if (seg === text) holes.push(tb.segs[i] ?? '')
+    else if (tb.segs[i] !== seg) return null
+  }
+  const [ja, jb] = [requestJsonOf(p, probe), requestJsonOf(p, x)]
+  if (ja === null || jb === null || (ja === undefined) !== (jb === undefined)) return null
+  if (ja !== undefined && !sameButHoles(ja, jb, handleScalars(h), holes)) return null
+  const [n] = holes
+  return n !== undefined && n !== text && allDigits(n) && holes.every(v => v === n) ? n : null
+}
+
+/**
+ * `exclusiveHandleMiss` (module doc): the attach container handle `h` is the prober's alone, else the miss. A fact the
+ * seal did not admit may hide a collision (fail closed).
+ */
+function exclusiveHandleMiss(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  h: EntityHandle,
+): ExclusivityReject | null {
+  if (!probeNames(p, probe, h)) return 'attach_probe_unbound'
+  const text = String(h.value)
+  const arms = p.facts.map(f => p.arm(f))
+  for (const arm of arms) {
+    if (arm === null) return 'attach_container_collision'
+    if (arm === probe || p.view.order(probe.ref, arm.ref) === 'before') continue
+    if (onPrincipal(p, probe, arm)) continue
+    if (foldStatus(p.view.read(p.view.status(arm.ref))).kind === 'ok' && mayShow(p, arm, text))
+      return 'attach_container_collision'
+  }
+  if (h.kind === 'string' && !allDigits(h.value)) return null
+  const refused = arms.some(x => {
+    if (x === null || x === probe || !onPrincipal(p, probe, x) || !isRefusal(p, x)) return false
+    const n = swappedInteger(p, probe, x, h)
+    // A refusal echoing `n` issues nothing: only another response may show it.
+    return n !== null && arms.every(o => o === x || (o !== null && !mayShow(p, o, n)))
+  })
+  return refused ? null : 'attach_container_unissued_unrefused'
+}
+
+/** The create is a served server-minted entity at `path`, its `addressed` reads slot it, and `issuance` holds. */
 function minted(
   p: FactEvidenceProjection,
   create: CustodyArm,
   path: CodecPath,
   addressed: readonly CustodyArm[],
-): EntityBinding | 'unslotted' | null {
+  issuance: Issuance,
+): Minted {
   const doc = codecDocumentOf(p, create)
   const custody = assessEntityRequestCustody(p, create, doc, path, addressed)
-  if (custody.kind !== 'minted') return null
+  if (custody.kind !== 'minted') return { kind: 'not_minted' }
   const bound = bindCreatedEntity(doc, path)
-  if (!bound.ok) return null
-  return custody.slotted ? bound.binding : 'unslotted'
+  if (!bound.ok) return { kind: 'not_minted' }
+  if (!custody.slotted) return { kind: 'unslotted' }
+  switch (issuance.kind) {
+    case 'owner_own':
+      return { kind: 'minted', binding: bound.binding }
+    case 'probe_reference': {
+      const miss = exclusiveHandleMiss(p, issuance.probe, bound.binding.handle)
+      return miss === null
+        ? { kind: 'minted', binding: bound.binding }
+        : { kind: 'not_exclusive', reject: miss }
+    }
+    default:
+      return assertNeverIssuance(issuance)
+  }
+}
+
+function assertNeverIssuance(i: never): never {
+  throw new TypeError(`unknown issuance ${JSON.stringify(i)}`)
 }
 
 function judgeAttach(
   p: FactEvidenceProjection,
+  probe: CustodyArm,
   e: SmallDomainTransitionEffect,
   m: Extract<RehomeMove<CustodyArm>, { readonly kind: 'rehome_attach' }>,
   entity: EntityBinding,
   reads: readonly CustodyArm[],
 ): RehomeResult {
-  const container = minted(p, m.proberContainer, m.containerHandlePath, [])
-  if (container === null || container === 'unslotted')
-    return no('attach_container_not_server_minted')
+  const minted_ = minted(p, m.proberContainer, m.containerHandlePath, [], {
+    kind: 'probe_reference',
+    probe,
+  })
+  if (minted_.kind === 'not_exclusive') return no(minted_.reject)
+  if (minted_.kind !== 'minted') return no('attach_container_not_server_minted')
+  const container = minted_.binding
   // Every owner read before the probe holds one same readable leaf at `containerPath`, never the prober's handle.
   const held = new Set<string>()
   for (const arm of reads) {
@@ -261,9 +470,12 @@ function judgeSeizure(
   if (!wireDenied(p, m.proberBefore)) return no('seizure_prober_held_before')
   if (boundDocument(ownerRead(p, m.proberAfter), entity) === null)
     return no('seizure_prober_not_served')
-  const twin = minted(p, m.ownerTwinCreate, e.entityPath, [m.ownerTwinAfter])
-  if (twin === null) return no('seizure_twin_not_server_minted')
-  if (twin === 'unslotted') return no('seizure_twin_read_unbound')
+  const minted_ = minted(p, m.ownerTwinCreate, e.entityPath, [m.ownerTwinAfter], {
+    kind: 'owner_own',
+  })
+  if (minted_.kind === 'unslotted') return no('seizure_twin_read_unbound')
+  if (minted_.kind !== 'minted') return no('seizure_twin_not_server_minted')
+  const twin = minted_.binding
   if (String(twin.handle.value) === String(entity.handle.value))
     return no('seizure_twin_not_distinct')
   if (!twinLine(e.ownerAfter, m.ownerTwinAfter, entity.handle, twin.handle))
@@ -419,7 +631,7 @@ export function judgeRehomeMove(
   const reads = [e.ownerBefore, ...(e.stability.kind === 're_read' ? [e.stability.arm] : [])]
   switch (m.kind) {
     case 'rehome_attach':
-      return judgeAttach(p, e, m, bound.binding, reads)
+      return judgeAttach(p, probe, e, m, bound.binding, reads)
     case 'rehome_seizure':
       return judgeSeizure(p, e, m, bound.binding, reads)
     case 'collection_removal':

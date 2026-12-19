@@ -66,16 +66,6 @@ export type ProveSandboxMisuseCode =
   | 'browser_scratch_unavailable'
   | 'fs_sentinel_unavailable'
   | 'fs_sentinel_read_only'
-  | 'principals_topology_missing'
-  | 'seed_create_ambiguous'
-  | 'seed_create_foreign_actor'
-  | 'seed_create_failed'
-  | 'seed_url_unresolved'
-  | 'seed_id_ambiguous'
-  | 'seed_read_failed'
-  | 'seed_read_reflects_canary'
-  | 'seed_not_observed'
-  | 'seed_flash_vanished'
   | 'burst_not_quiesced'
   | 'burst_over_ceiling'
   | 'burst_partial_arms'
@@ -86,6 +76,7 @@ export type ProveSandboxMisuseCode =
   | 'live_page_timeout'
   | 'live_page_round_ended'
   | 'secret_foreign_origin'
+  | 'secret_placeholder_unsubstituted'
 
 /**
  * Exhaustive misuse table: `script_error` (the worker's own call shape / scope / input defect: a malformed-input hard
@@ -107,17 +98,6 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   browser_scratch_unavailable: 'environment',
   fs_sentinel_unavailable: 'environment',
   fs_sentinel_read_only: 'environment',
-  // C96 M4 `kovo.principals` / `kovo.seed` fail-closed choreography (the worker's pairing / create route).
-  principals_topology_missing: 'script_error',
-  seed_create_ambiguous: 'script_error',
-  seed_create_foreign_actor: 'script_error',
-  seed_create_failed: 'script_error',
-  seed_url_unresolved: 'script_error',
-  seed_id_ambiguous: 'script_error',
-  seed_read_failed: 'script_error',
-  seed_read_reflects_canary: 'script_error',
-  seed_not_observed: 'script_error',
-  seed_flash_vanished: 'script_error',
   burst_not_quiesced: 'environment',
   burst_over_ceiling: 'script_error',
   burst_partial_arms: 'script_error',
@@ -132,6 +112,7 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   live_page_round_ended: 'script_error',
   // `owner.secret(...)` in a live page carrier other than a top-level fill on the persona's login origin.
   secret_foreign_origin: 'script_error',
+  secret_placeholder_unsubstituted: 'script_error',
 } satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
 
 const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const

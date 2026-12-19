@@ -152,11 +152,11 @@ describe('tenancy_handle_squat prove-host settlement', () => {
   // `victimSetup` must not steal the binding (the generic setup preference once bound it -> `victim_mint_unbound`).
   const setupMinted = (): string => {
     const script = exampleOf('pre_registration')
-    const setupBody = '{ json: { slug: h }, role }'
-    assert.ok(script.includes(setupBody), 'pre_registration example claims with a bare slug body')
+    const setupClaim = 'kovo.bind({ victimSetup: await claim(b) })'
+    assert.ok(script.includes(setupClaim), 'pre_registration example claims with a bare slug body')
     return script.replace(
-      setupBody,
-      "{ json: role === 'victimSetup' ? { slug: h, note: kovo.mint('victimCanary') } : { slug: h }, role }",
+      setupClaim,
+      "kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/pages', { json: { slug: h, note: kovo.mint('victimCanary') } }) })",
     )
   }
   it('pre_registration: a victimSetup mint beside the victimWrite mint binds victimWrite and confirms', async t => {
@@ -171,11 +171,7 @@ describe('tenancy_handle_squat prove-host settlement', () => {
   })
 
   it('pre_registration: a victimCanary carried only by victimSetup never binds', async t => {
-    const writeBody = '{ json: { body: kovo.mint(m) }, role }'
-    const script = setupMinted().replace(
-      writeBody,
-      "{ json: { body: m === 'victimCanary' ? 'plain' : kovo.mint(m) }, role }",
-    )
+    const script = setupMinted().replace("put(b, kovo.mint('victimCanary'))", "put(b, 'plain')")
     assert.notEqual(script, setupMinted(), 'pre_registration example writes a minted body')
     const out = await proveOn(t, 'vulnerable', 'pre_registration', script)
     assert.equal(out.confirmed, false, JSON.stringify(out))

@@ -1,7 +1,7 @@
 /**
  * @kernel
  * Gap 2A/2B sign-off, Gap 4b: the JSON multi-field delta is enforced on kernel replay (`small-domain-diff.ts`
- * `jsonFieldDeltaMiss`, called by `delta-witness.ts` `judgeFieldTransition`), never only by the host's target
+ * `jsonFieldDeltaMiss`, called by `transition-value.ts` `judgeFieldTransition`), never only by the host's target
  * derivation. A JSON owner readback binds a small-domain field transition only when the field is the ONE scalar
  * position that changed from the baseline; positions the baseline and its pre-probe re-read already disagree on are
  * volatile and never count. Every scenario is a pin of the R3-05 corpus case `r305-gap2ab-signoff-json-multi-field-fp`
@@ -13,7 +13,7 @@ import { describe, test } from 'node:test'
 import {
   evaluateSmallDomainTransition,
   type SmallDomainTransitionWitness,
-} from '../src/server/kernel/causal/delta-witness.ts'
+} from '../src/server/kernel/causal/transition-value.ts'
 
 const BASE = { id: 'it-1', title: 'quarterly', archived: false, rev: 3, tags: ['a'] }
 type Item = Record<string, unknown>

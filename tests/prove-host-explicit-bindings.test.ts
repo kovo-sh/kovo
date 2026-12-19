@@ -23,6 +23,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { adoptedVictimBinding } from '../src/server/verify/coding-prove/prove-tenant-choreography.ts'
 import {
   NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
   attestedPersonas,
   proveHostTestPorts,
   boundRoleWitnessTestPort,
@@ -432,6 +433,7 @@ describe('behavioral RBAC privilege order (no role-name cutoff)', () => {
         factLogSeqOf: () => null,
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
+        wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       [

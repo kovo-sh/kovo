@@ -34,11 +34,13 @@ import { foldStatus } from '../src/server/kernel/support/typed-outcome.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
   captureCausalProofSnapshot,
-  KIS_CAUSAL_SCHEMA_VERSION,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
-import { causalKisVerdictOf } from '../src/server/verify/replay/kis-causal-capsule.ts'
+import {
+  causalKisVerdictOf,
+  KIS_CAUSAL_SCHEMA_VERSION,
+} from '../src/server/verify/replay/kis-causal-capsule.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'https://app.example.test'

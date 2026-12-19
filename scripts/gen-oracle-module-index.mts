@@ -7,12 +7,20 @@
  *   - `oracles/generated-oracle-specs.ts`: the id-keyed `GENERATED_ORACLE_SPECS` + the `OracleModuleId` union, plus
  *     `GENERATED_ROUTE_SPECS`: every built-in route row `oracles/<canonical>.route.ts`, keyed by canonical name in
  *     `menuRank` order (the routing-table / oracle-menu order `oracle-spec-registry.ts` compiles), and
- *   - `oracles/generated-oracle-settlements.ts`: the id-keyed `GENERATED_ORACLE_SETTLEMENTS` (one per spec id, typed).
+ *   - `oracles/generated-oracle-settlements.ts`: the id-keyed `GENERATED_ORACLE_SETTLEMENTS` (one per spec id, typed),
+ *     plus `GENERATED_ROUTE_SETTLEMENTS`: every flat route settlement `oracles/<name>.settle.ts`, keyed by its snake_case
+ *     settlement arm (`<name>` with `-` -> `_`; `route-settlement-dispatch.ts` settles that arm there).
  * A new oracle is one new directory plus a regen; no settlement table or hub is hand-edited, so parallel oracle lanes
  * never contend (the merge train regenerates both outputs on a conflict).
  *
  * Discovery is AST-only (TypeScript parser, no evaluation) and fails closed on any ambiguity:
- *   - every entry of `oracles/` is a module directory, a `<canonical>.route.ts` route row or a generated output;
+ *   - every entry of `oracles/` is a module directory, a `<canonical>.route.ts` route row, a flat `<name>.settle.ts`
+ *     route settlement, a flat `<name>.variant.ts`, a companion helper directory or a generated output;
+ *   - a flat `<name>.settle.ts` / `<name>.variant.ts` name is `[a-z][a-z0-9_-]*`; a route settlement declares exactly one
+ *     top-level `export const settle`, and its snake_case key is claimed by no other route settlement and no module name;
+ *   - a directory holding neither `spec.ts` nor `settle.ts` beside a flat `<name>.settle.ts` / `<name>.variant.ts` is
+ *     that name's companion helper directory: only `*.obligation.ts`, `*.variant.ts`, `owner-binding.ts` and
+ *     `reject-notes.ts` files;
  *   - a route row declares exactly one top-level `export const spec` initialized by an object literal whose
  *     `menuRank` is a non-negative integer literal, unique across route rows (its canonical name is checked at load);
  *   - a module id (and every alias) is a lowercase `[a-z][a-z0-9_]*` oracle name;
@@ -42,6 +50,10 @@ const SPECS_REL = `${ORACLES_DIR_REL}/${SPECS_FILE}`
 const SETTLEMENTS_REL = `${ORACLES_DIR_REL}/${SETTLEMENTS_FILE}`
 const SPEC_MODULE = 'spec.ts'
 const ROUTE_SPEC_SUFFIX = '.route.ts'
+const ROUTE_SETTLE_SUFFIX = '.settle.ts'
+const VARIANT_SUFFIX = '.variant.ts'
+const HELPER_SUFFIXES: readonly string[] = ['.obligation.ts', VARIANT_SUFFIX]
+const HELPER_FILES: ReadonlySet<string> = new Set(['owner-binding.ts', 'reject-notes.ts'])
 const ROW_HELPERS_IMPORT = '../oracle-spec-row-helpers.ts'
 const SETTLE_MODULE = 'settle.ts'
 const CONTRACT_IMPORT = '../oracle-module-contract.ts'
@@ -63,10 +75,18 @@ export interface DiscoveredRouteSpec {
   readonly menuRank: number
 }
 
+/** One flat route settlement `oracles/<file>`, keyed by its snake_case settlement arm. */
+export interface DiscoveredRouteSettlement {
+  readonly key: string
+  readonly file: string
+}
+
 export interface DiscoveredOracleIndex {
   readonly modules: readonly DiscoveredOracleModule[]
   /** Sorted by `menuRank`. */
   readonly routes: readonly DiscoveredRouteSpec[]
+  /** Sorted by key. */
+  readonly routeSettlements: readonly DiscoveredRouteSettlement[]
 }
 
 type DiscoveryResult =
@@ -83,6 +103,14 @@ function isOracleName(name: string): boolean {
   }
   return true
 }
+
+/** `[a-z][a-z0-9_-]*`: a flat route settlement / variant / helper name (kebab or snake case). */
+function isRouteSettlementName(name: string): boolean {
+  return name.length > 0 && isOracleName(name.replaceAll('-', '_'))
+}
+
+/** The snake_case settlement arm key of a flat route settlement name. */
+const routeSettlementKey = (name: string): string => name.replaceAll('-', '_')
 
 const byCodePoint = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0)
 
@@ -203,6 +231,98 @@ function scanModule(oraclesDir: string, id: string): DiscoveredOracleModule | { 
   return { id, aliases: spec }
 }
 
+/** A flat file `oracles/<name><suffix>` whose `<name>` is a route settlement name (or the reason it is not). */
+function flatName(oraclesDir: string, entry: string, suffix: string): string | { error: string } {
+  const name = entry.slice(0, -suffix.length)
+  if (isRouteSettlementName(name) && statSync(join(oraclesDir, entry)).isFile()) return name
+  return {
+    error: `${ORACLES_DIR_REL}/${entry}: not a file named <lowercase [a-z][a-z0-9_-]* name>${suffix}`,
+  }
+}
+
+/** One flat route settlement `oracles/<name>.settle.ts` (or its fail-closed reasons). */
+function scanRouteSettlement(
+  oraclesDir: string,
+  entry: string,
+): DiscoveredRouteSettlement | { errors: string[] } {
+  const name = flatName(oraclesDir, entry, ROUTE_SETTLE_SUFFIX)
+  if (typeof name !== 'string') return { errors: [name.error] }
+  const rel = `${ORACLES_DIR_REL}/${entry}`
+  const n = exportedConsts(parse(rel, readFileSync(join(oraclesDir, entry), 'utf8')), 'settle')
+  if (n.length !== 1)
+    return {
+      errors: [`${rel}: expected exactly one top-level \`export const settle\`, found ${n.length}`],
+    }
+  return { key: routeSettlementKey(name), file: entry }
+}
+
+/** Whether `oracles/<entry>/` is a companion helper directory (no module files, beside a flat settle / variant). */
+function isHelperDir(oraclesDir: string, entry: string): boolean {
+  const dir = join(oraclesDir, entry)
+  if (existsSync(join(dir, SPEC_MODULE)) || existsSync(join(dir, SETTLE_MODULE))) return false
+  return [ROUTE_SETTLE_SUFFIX, VARIANT_SUFFIX].some(suffix => {
+    const companion = join(oraclesDir, `${entry}${suffix}`)
+    return existsSync(companion) && statSync(companion).isFile()
+  })
+}
+
+/** The fail-closed reasons a companion helper directory holds anything but helper files. */
+function scanHelperDir(oraclesDir: string, entry: string): string[] {
+  const base = `${ORACLES_DIR_REL}/${entry}`
+  if (!isRouteSettlementName(entry))
+    return [`${base}: helper directory is not a lowercase [a-z][a-z0-9_-]* name`]
+  const errors: string[] = []
+  for (const file of readdirSync(join(oraclesDir, entry)).sort(byCodePoint)) {
+    const suffix = HELPER_SUFFIXES.find(s => file.endsWith(s))
+    const named =
+      suffix === undefined
+        ? HELPER_FILES.has(file)
+        : isRouteSettlementName(file.slice(0, -suffix.length))
+    if (!named || !statSync(join(oraclesDir, entry, file)).isFile())
+      errors.push(
+        `${base}/${file}: not a helper file (*.obligation.ts, *.variant.ts, owner-binding.ts, reject-notes.ts)`,
+      )
+  }
+  return errors
+}
+
+/** The fail-closed reasons a discovered name is claimed twice (modules, route specs, route settlements). */
+function claimErrors(
+  modules: readonly DiscoveredOracleModule[],
+  routes: readonly DiscoveredRouteSpec[],
+  routeSettlements: readonly DiscoveredRouteSettlement[],
+): string[] {
+  const errors: string[] = []
+  const owner = new Map<string, string>()
+  for (const m of modules)
+    for (const name of [m.id, ...m.aliases]) {
+      const prior = owner.get(name)
+      if (prior === undefined) owner.set(name, m.id)
+      else
+        errors.push(`oracle name '${name}' is claimed by both module ${prior} and module ${m.id}`)
+    }
+  for (let i = 1; i < routes.length; i++)
+    if (routes[i]!.menuRank === routes[i - 1]!.menuRank)
+      errors.push(
+        `menuRank ${routes[i]!.menuRank} is claimed by both route spec ${routes[i - 1]!.id} and ${routes[i]!.id}`,
+      )
+  for (const r of routes)
+    if (owner.has(r.id)) errors.push(`oracle name '${r.id}' is both a route spec and a module name`)
+  for (let i = 1; i < routeSettlements.length; i++)
+    if (routeSettlements[i]!.key === routeSettlements[i - 1]!.key)
+      errors.push(
+        `route settlement key '${routeSettlements[i]!.key}' is claimed by both ${routeSettlements[i - 1]!.file} and ${routeSettlements[i]!.file}`,
+      )
+  for (const r of routeSettlements) {
+    const module = owner.get(r.key)
+    if (module !== undefined)
+      errors.push(
+        `route settlement key '${r.key}' (${r.file}) duplicates oracle name '${r.key}' of module ${module}`,
+      )
+  }
+  return errors
+}
+
 /** Every module under `<rootDir>/src/server/verify/coding-prove/oracles/`, sorted by id (fails closed). */
 export function discoverOracleModules(rootDir: string): DiscoveryResult {
   const oraclesDir = join(rootDir, ORACLES_DIR_REL)
@@ -210,6 +330,7 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
     return { ok: false, errors: [`${ORACLES_DIR_REL}: directory missing`] }
   const modules: DiscoveredOracleModule[] = []
   const routes: DiscoveredRouteSpec[] = []
+  const routeSettlements: DiscoveredRouteSettlement[] = []
   const errors: string[] = []
   for (const entry of readdirSync(oraclesDir).sort(byCodePoint)) {
     if (entry === SPECS_FILE || entry === SETTLEMENTS_FILE) continue
@@ -227,33 +348,36 @@ export function discoverOracleModules(rootDir: string): DiscoveryResult {
       else errors.push(...rank.errors)
       continue
     }
+    if (entry.endsWith(ROUTE_SETTLE_SUFFIX)) {
+      const scanned = scanRouteSettlement(oraclesDir, entry)
+      if ('errors' in scanned) errors.push(...scanned.errors)
+      else routeSettlements.push(scanned)
+      continue
+    }
+    if (entry.endsWith(VARIANT_SUFFIX)) {
+      const name = flatName(oraclesDir, entry, VARIANT_SUFFIX)
+      if (typeof name !== 'string') errors.push(name.error)
+      continue
+    }
     if (!statSync(join(oraclesDir, entry)).isDirectory()) {
       errors.push(
-        `${ORACLES_DIR_REL}/${entry}: not a module directory (oracles/<id>/{spec,settle}.ts) or route spec (oracles/<id>.route.ts)`,
+        `${ORACLES_DIR_REL}/${entry}: not a module directory (oracles/<id>/{spec,settle}.ts), route spec ` +
+          '(oracles/<id>.route.ts), route settlement (oracles/<name>.settle.ts) or variant (oracles/<name>.variant.ts)',
       )
+      continue
+    }
+    if (isHelperDir(oraclesDir, entry)) {
+      errors.push(...scanHelperDir(oraclesDir, entry))
       continue
     }
     const scanned = scanModule(oraclesDir, entry)
     if ('errors' in scanned) errors.push(...scanned.errors)
     else modules.push(scanned)
   }
-  const owner = new Map<string, string>()
-  for (const m of modules)
-    for (const name of [m.id, ...m.aliases]) {
-      const prior = owner.get(name)
-      if (prior === undefined) owner.set(name, m.id)
-      else
-        errors.push(`oracle name '${name}' is claimed by both module ${prior} and module ${m.id}`)
-    }
   routes.sort((a, b) => a.menuRank - b.menuRank)
-  for (let i = 1; i < routes.length; i++)
-    if (routes[i]!.menuRank === routes[i - 1]!.menuRank)
-      errors.push(
-        `menuRank ${routes[i]!.menuRank} is claimed by both route spec ${routes[i - 1]!.id} and ${routes[i]!.id}`,
-      )
-  for (const r of routes)
-    if (owner.has(r.id)) errors.push(`oracle name '${r.id}' is both a route spec and a module name`)
-  return errors.length > 0 ? { ok: false, errors } : { ok: true, modules, routes }
+  routeSettlements.sort((a, b) => byCodePoint(a.key, b.key) || byCodePoint(a.file, b.file))
+  errors.push(...claimErrors(modules, routes, routeSettlements))
+  return errors.length > 0 ? { ok: false, errors } : { ok: true, modules, routes, routeSettlements }
 }
 
 /** One single-binding import (oxfmt never wraps a one-specifier import, whatever its width). */
@@ -270,6 +394,13 @@ function entryLines(key: string, value: string): string[] {
 /** `const NAME = {...}` in oxfmt's form (an empty literal stays on one line). */
 function objectLiteral(name: string, entries: readonly string[]): string[] {
   return entries.length === 0 ? [`const ${name} = {}`] : [`const ${name} = {`, ...entries, '}']
+}
+
+/** `const NAME = {...} satisfies TYPE` in oxfmt's form (an excess key is a tsc error). */
+function satisfiesLiteral(name: string, entries: readonly string[], type: string): string[] {
+  return entries.length === 0
+    ? [`const ${name} = {} satisfies ${type}`]
+    : [`const ${name} = {`, ...entries, `} satisfies ${type}`]
 }
 
 /** The generated spec index source for a discovered module set (pure; byte-stable for the same set). */
@@ -309,18 +440,27 @@ export function renderSpecsIndex({ modules, routes }: DiscoveredOracleIndex): st
 }
 
 /** The generated settlement index source for a discovered module set (pure; byte-stable for the same set). */
-export function renderSettlementsIndex(modules: readonly DiscoveredOracleModule[]): string {
+export function renderSettlementsIndex({
+  modules,
+  routeSettlements,
+}: DiscoveredOracleIndex): string {
   return [
     ...GENERATED_HEADER,
     '/**',
     ' * Every per-oracle module settlement discovered under `oracles/<id>/settle.ts`, keyed by module id (sorted). The',
-    ' * index type requires exactly one settlement per `generated-oracle-specs.ts` id.',
+    ' * index type requires exactly one settlement per `generated-oracle-specs.ts` id. Every flat route settlement',
+    ' * `oracles/<name>.settle.ts` is listed beside them, keyed by its snake_case settlement arm (sorted).',
     ' */',
-    importLine('OracleModuleSettlementIndex', CONTRACT_IMPORT, true),
+    'import type {',
+    '  OracleModuleSettlementIndex,',
+    '  RouteSettlementIndex,',
+    `} from '${CONTRACT_IMPORT}'`,
     importLine('OracleModuleId', `./${SPECS_FILE}`, true),
     ...modules.map(m =>
       importLine(`settle as ${m.id}_settle`, `./${m.id}/${SETTLE_MODULE}`, false),
     ),
+    // A route settlement key never equals a module id (discovery fails closed), so `<key>_settle` never collides.
+    ...routeSettlements.map(r => importLine(`settle as ${r.key}_settle`, `./${r.file}`, false)),
     '',
     ...objectLiteral(
       'SETTLEMENTS',
@@ -331,6 +471,18 @@ export function renderSettlementsIndex(modules: readonly DiscoveredOracleModule[
     '/** The id-keyed module settlements `oracle-module-dispatch.ts` settles a claimed round through. */',
     'export const GENERATED_ORACLE_SETTLEMENTS: Settlements = Object.freeze(SETTLEMENTS)',
     '',
+    ...satisfiesLiteral(
+      'ROUTE_SETTLEMENTS',
+      routeSettlements.flatMap(r => entryLines(r.key, `${r.key}_settle`)),
+      'RouteSettlementIndex',
+    ),
+    '',
+    '/** Every settlement arm a flat route settlement `oracles/<name>.settle.ts` claims. */',
+    'export type RouteSettledArm = keyof typeof ROUTE_SETTLEMENTS',
+    '',
+    '/** The arm-keyed route settlements `route-settlement-dispatch.ts` settles a resolved arm through. */',
+    'export const GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex = Object.freeze(ROUTE_SETTLEMENTS)',
+    '',
   ].join('\n')
 }
 
@@ -339,7 +491,7 @@ type Rendered = readonly { readonly path: string; readonly text: string }[]
 function renderAll(index: DiscoveredOracleIndex): Rendered {
   return [
     { path: SPECS_REL, text: renderSpecsIndex(index) },
-    { path: SETTLEMENTS_REL, text: renderSettlementsIndex(index.modules) },
+    { path: SETTLEMENTS_REL, text: renderSettlementsIndex(index) },
   ]
 }
 
@@ -390,7 +542,9 @@ export function main(argv: readonly string[]): number {
   }
   const rendered = renderAll(found)
   const drift = driftOf(args.rootDir, rendered)
-  const ids = `${found.modules.map(m => m.id).join(', ') || 'none'}; routes: ${found.routes.length}`
+  const ids =
+    `${found.modules.map(m => m.id).join(', ') || 'none'}; routes: ${found.routes.length}; ` +
+    `route settlements: ${found.routeSettlements.map(r => r.key).join(', ') || 'none'}`
   if (args.mode === 'write') {
     for (const r of rendered)
       if (drift.some(d => d.path === r.path))

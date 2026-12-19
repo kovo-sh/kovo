@@ -53,11 +53,11 @@ Why: a partial cutover was declared complete after the executing room checked on
 
 - **Never blocks per-PR merges.** It applies only when a delegated milestone, blueprint or cutover closes.
 - **Executing room:** never declare the work 100% complete. Send the originating room `<pino-msg to="<origin>" kind="signoff">` listing the merged SHAs.
-- **Originating room:** run a deep read-only audit against live `main` (one dispatched Opus research pass). Check every locked decision, the live runtime and declared surfaces, docs, tests, and worker commit notes for silent deferrals.
+- **Originating room:** run a deep read-only audit against live `main` (one dispatched Opus research pass). Check every locked decision; that replaced legacy paths are deleted; that no new unwired waiver was added to `scripts/unwired-baseline.json`; the live rendered artifacts agents see (the rendered `kovo.d.ts`, prompts); that false-positive pins build and actually exercise their guard (non-vacuous); and the live runtime and declared surfaces, docs, tests, and worker commit notes for silent deferrals.
 - **Reply:** `ACCEPTED` closes the handoff; `GAPS FOUND` lists each missing item for follow-up work. The milestone stays open until `ACCEPTED`.
 
 ## Perf sign-off (performance landings)
 
 - **When:** a dev, test, pre-enqueue, merge-train or scan performance stream lands on `main`.
 - **Shipping room** (`@coordinator` or the room that shipped it): send `<pino-msg to="perf-velocity-ops" kind="signoff">` with the merged SHAs and the expected live metric changes (for example cache hit rate, wall-clock p50/p90, CPU-seconds, shard balance).
-- **`@perf-velocity-ops`:** check each expected change against live fleet telemetry and reply `ACCEPTED`, or `GAPS FOUND` listing each metric that missed.
+- **`@perf-velocity-ops`:** check each expected change against live fleet telemetry and reply `ACCEPTED`, `GAPS FOUND` listing each metric that missed, or `TOO FEW SAMPLES` (under about 20 events since the landing).

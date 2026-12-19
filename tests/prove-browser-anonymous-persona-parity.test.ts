@@ -110,6 +110,7 @@ describe('kovo.browser anonymous persona parity with kovo.http', () => {
         kind: 'bound',
         forRound: () => port,
         crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+        crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
       },
     })
     const ok = await host.runExploreScript({

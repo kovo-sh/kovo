@@ -245,11 +245,22 @@ export interface ShaSuccessorFields {
  *     (`supersedeSameSha`) and `facts` carries their attestations over; none when `cur` is already at `sha`
  *     (the same-head path) or no other ticket carries it.
  */
+/** Another branch's ticket carrying the enqueued SHA in flight or already landed. */
+export interface SameShaHolder {
+  readonly state: 'landed' | 'in_flight'
+  readonly holder: string
+}
+
 export type SameShaVerdict =
   | {
       readonly kind: 'refused'
       readonly line: string
-      readonly ticket: { readonly enqueued: false; readonly refused: string }
+      readonly ticket: {
+        readonly enqueued: false
+        readonly refused: string
+        /** The other branch's ticket that already carries this SHA (merge-train-enqueue-refusal.mts reads it). */
+        readonly sameSha: SameShaHolder
+      }
     }
   | {
       readonly kind: 'admit'
@@ -290,7 +301,11 @@ export function sameShaVerdict(
       return {
         kind: 'refused',
         line: `SAME_SHA_REFUSED old=${hit.branch} new=${branch} sha=${sha.slice(0, 12)} state=${state}`,
-        ticket: { enqueued: false, refused: `same_sha_${state} ${hit.branch}` },
+        ticket: {
+          enqueued: false,
+          refused: `same_sha_${state} ${hit.branch}`,
+          sameSha: { state, holder: hit.branch },
+        },
       }
   }
   const losers = others.filter(e => RETIRABLE.has(e.state))

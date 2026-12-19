@@ -461,6 +461,12 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
         exchanges: state.exchanges,
         privilegeOf: persona => declaredPersonaPrivilege(personaInfoOf(core, persona)),
         pathParam: key => pathArg(state, key),
+        custody: {
+          runId: core.runId,
+          round: state.round,
+          evidence: core.evidence,
+          roundExchanges: state.exchanges,
+        },
       })
     default:
       return assertNever(oracle, 'protocol_state sub-oracle')

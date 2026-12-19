@@ -22,6 +22,7 @@ import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
 import { addPhaseMs, type PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 import {
   headroomRetryPick,
+  withCriticalWaitScope,
   holdShardLease,
   type LateJoin,
   newStreamGateId,
@@ -223,25 +224,27 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     ) {
       const candidates = pool.filter(p => tried.every(t => t.node !== p.name && t.host !== p.host))
       if (stopped.signal.aborted || !candidates.length) break
-      const placement = await lib.pickWithBoundedWait(
-        async (): Promise<RetryPick> => {
-          if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
-          const state = await lib.probePool({ nodes: candidates })
-          if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
-          const next = headroomRetryPick(lib, state.nodes)
-          if (next.action === 'place') pendingLeases.add(next.leaseId)
-          return next
-        },
-        {
-          tag: `pre-enqueue retry shard ${shard + 1}`,
-          sleep: async (ms: number) => {
-            try {
-              await delay(ms, undefined, { signal: stopped.signal })
-            } catch (err) {
-              if (!stopped.signal.aborted) throw err
-            }
+      const placement = await withCriticalWaitScope(lib, () =>
+        lib.pickWithBoundedWait(
+          async (): Promise<RetryPick> => {
+            if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
+            const state = await lib.probePool({ nodes: candidates })
+            if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
+            const next = headroomRetryPick(lib, state.nodes)
+            if (next.action === 'place') pendingLeases.add(next.leaseId)
+            return next
           },
-        },
+          {
+            tag: `pre-enqueue retry shard ${shard + 1}`,
+            sleep: async (ms: number) => {
+              try {
+                await delay(ms, undefined, { signal: stopped.signal })
+              } catch (err) {
+                if (!stopped.signal.aborted) throw err
+              }
+            },
+          },
+        ),
       )
       // A wait outlived the bounded poll; a refuse is permanent (every candidate's role refuses the job).
       if (placement.action !== 'place') {

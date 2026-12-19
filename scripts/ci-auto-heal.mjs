@@ -82,7 +82,7 @@ import { ciLockVerdict, execVerdict, healVerifyPlacement, reusableWorkerVerdict,
 import { closeExit, inconclusive } from './lib/merge-infra-verdict.mts'
 import { ciHealMayWaiveRedLock, readRedLock, retireCiRedLock } from './lib/main-red-lock-ownership.mts'
 import { CI_HEAL_LOG_FILE, CI_LOCK_RETIRED_POLICY_EVENT, CI_LOG_UNREADABLE_EVENT, CI_RED_NO_LOCK_EVENT } from './lib/ci-red-status.mts'
-import { classifyFailedLogRead } from './lib/ci-log-readability.mts'
+import { classifyFailedLogRead, keepsRunnerLost } from './lib/ci-log-readability.mts'
 import { LANDING_GIT_TIMEOUT_MS } from './lib/merge-batch-publish.mts'
 import { acquirePidLock, pidAlive, releasePidLock } from './lib/pid-claim.mts'
 import { commitHealState, loadState, ownedFixOwnerAlive, saveState, updateHealState, writeFileAtomic } from './lib/ci-heal-state.mts'
@@ -586,7 +586,9 @@ export function runCiAutoHeal(opts, deps = {}) {
   // An incomplete --log-failed read (exit / empty / truncated / a failed job missing) never yields a flake verdict or a
   // green re-run proof: one ci_log_unreadable row per run attempt, then the real-failure path (heal, escalation).
   const logReadIn = { ...logRes, bufferExceeded: Boolean(logRes.bufferExceeded) }
-  const logRead = classifyFailedLogRead({ logRes: logReadIn, jobsJson, maxBytes: MAX_LOG_BYTES })
+  const read = classifyFailedLogRead({ logRes: logReadIn, jobsJson, maxBytes: MAX_LOG_BYTES })
+  // An empty log of a lost runner is its signature, not an unreadable read: the runner_lost dossier stands (alert-only).
+  const logRead = keepsRunnerLost(read, dossier.transientReason) ? { kind: 'readable' } : read
   if (logRead.kind === 'unreadable') {
     const { reason, missingJobs } = logRead
     Object.assign(dossier, { transient: false, transientReason: null, logUnreadable: reason })

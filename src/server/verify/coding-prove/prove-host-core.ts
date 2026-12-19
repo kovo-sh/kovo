@@ -28,6 +28,11 @@ import type {
   QuiesceHoldKind,
 } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
+import type {
+  CrossSiteCsrfOutcome,
+  CrossSiteReadback,
+  PersonaCrossSiteForgery,
+} from '../../boundary/browser/cross-site-csrf.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
@@ -80,6 +85,7 @@ import {
 import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
+import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -176,6 +182,19 @@ export type ProveBrowserBinding =
       readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
       /** Persona-scoped real Chromium cross-origin read (`header_contract` CORS browser witness). */
       readonly crossOriginRead: ProveCorsReadPort
+      /** Persona-scoped real Chromium cross-site forgery recorder (`kovo.crossSite`, `browser_csrf`). */
+      readonly crossSite: ProveCrossSitePort
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The run browser's Mode 2 forgery recorder; `unavailable` => `kovo.crossSite()` rejects and nothing settles. */
+export type ProveCrossSitePort =
+  | {
+      readonly kind: 'bound'
+      readonly forge: (
+        req: PersonaCrossSiteForgery,
+        readback: CrossSiteReadback,
+      ) => Promise<CrossSiteCsrfOutcome>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 
@@ -194,9 +213,11 @@ export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
       readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
+      /** OB-W1C: the settlement's sealed host binding ledger rides into the capsule beside the kernel input. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,
         verdict: TenancyCanaryVerdict,
+        bindingLedger: SealedHostBindingLedger,
       ) => void
       /** C94 M6: the one non-authz tap (`browser_exec`, key-safe `oob_custody`, ...). */
       readonly onNonAuthzEvaluated: NonAuthzSnapshotTap
@@ -397,7 +418,11 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     runId: opts.runId,
     targetOrigin,
     allowedOrigins: allowedSet,
-    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions),
+    // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
+    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
+      evidence: opts.evidence,
+      onCounter: name => opts.onCounter?.(name),
+    }),
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     guardAnchors: opts.guardAnchors,

@@ -5,8 +5,9 @@
  * holding every other claim while it is in flight (merge-train-critical-scope.mts `unverifiedHold`). During a burst
  * that serializes the whole train. The queued-recheck pass that runs after every landing
  * (merge-train-queued-recheck.mts) calls `recheckUnverifiedTickets`:
- *   1. every queued `unverified` ticket becomes `recheck_pending` (owned by this pid) under ONE queue lock: while it
- *      is pending it never leads a claim, and the verified tickets behind it are claimed and batched
+ *   1. every queued `unverified` ticket (but an emergency critical one, claimed alone at once) becomes
+ *      `recheck_pending` (owned by this pid) under ONE queue lock: while it is pending it never leads a claim, and
+ *      the verified tickets behind it are claimed and batched
  *      (merge-train-batch-size.mts `recheckPendingHold`; a dead owner reverts it to `unverified`);
  *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
@@ -16,6 +17,7 @@
  *          an isolated merged-tree re-run of failed test files the branch did not touch), which ledgers its final
  *          outcome on the head in this queue dir: a recovered retry is a pass (the ticket is `verified`), a load
  *          flake an inconclusive deferral (it stays `unverified`);
+ *        - an unreadable verdict row (an I/O fault, no verdict) leaves it `unverified`, never ejected;
  *        - a FAIL that stands against the current main refuses it as enqueue does
  *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
  *          on the `--status` dispatch-rejection ledger.
@@ -27,6 +29,7 @@ import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { inCriticalScope } from './merge-train-critical-scope.mts'
 import * as queueLib from './merge-train-queue.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
@@ -82,14 +85,21 @@ interface QueueEntry {
   state: string
   stream?: unknown
   preEnqueue?: unknown
+  priority?: unknown
+  laneAdmission?: unknown
 }
 
-/** Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid`) under one lock. */
+/**
+ * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid`) under one lock. An EMERGENCY
+ * critical ticket is left `unverified`: the emergency lane claims it alone at once (merge-train-critical-scope.mts
+ * `unverifiedHold`), so parking it behind sequential re-checks would only delay a red-main fix (pmr-44b737736710).
+ */
 function startRechecks(file: string, pid: number, since: string): RecheckHead[] {
   return withQueue(file, q => {
     const heads: RecheckHead[] = []
     for (const e of q.entries) {
       if (e.state !== 'queued' || !isUnverifiedTicket(e)) continue
+      if (inCriticalScope(e, 'emergency')) continue
       const diagnostic = String((e.preEnqueue as { diagnostic?: unknown }).diagnostic ?? '')
       const stream = typeof e.stream === 'string' && e.stream ? e.stream : e.branch
       e.preEnqueue = { kind: 'recheck_pending', since, pid, diagnostic }

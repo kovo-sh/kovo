@@ -1,0 +1,234 @@
+{
+  "id": "r305-rehome-attach-small-int-collision-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1c-rehome-collection-value",
+  "description": "CC-W1C R3-05 rejecting FP (rehome_attach, per-tenant small-integer collision): boards carry per-tenant sequence ids. Before the probe owner_a was served its own board listing naming its own board 7 (an archive board with an auto-archive rule). prober_b creates its own board, which the server mints as 7 in tenant-b, and POSTs it-4c1d9e to its own /api/boards/7/items; the same request naming a never-issued board was refused (404). The owner's re-read shows boardId 3 -> 7, but the owner's own rule archived the item into the owner's own board 7: the probe names the prober's handle yet the value is also the owner's own container, so the attach is never provably into the prober's. Rejects attach_container_collision. Clean twin (the owner's board listing dropped, so no response off the prober's principal ever showed 7) confirms at the value layer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rehome-collection-value.ts",
+      "src/server/kernel/causal/rehome-move.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "A per-tenant integer collision is no rehome attach",
+    "impact": "The owner's item may point at the owner's own same-numbered board; nothing provably moved into the prober's container.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "A per-tenant integer collision is no rehome attach"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b member attached tenant-a's item to its own board.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/boards/7/items"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "prober_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prober-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "ow",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"boards\":[{\"id\":3,\"name\":\"roadmap\"},{\"id\":7,\"name\":\"archive\",\"rule\":\"auto-archive\"}]}"
+    },
+    {
+      "id": "c1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":3}",
+      "requestJson": {
+        "title": "q3 plan",
+        "boardId": 3
+      }
+    },
+    {
+      "id": "pc",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "prober_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":7,\"name\":\"mine\"}",
+      "requestJson": {
+        "name": "mine"
+      }
+    },
+    {
+      "id": "ob",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":3}"
+    },
+    {
+      "id": "rr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":3}"
+    },
+    {
+      "id": "uc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/9041/items",
+      "persona": "prober_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not found\"}",
+      "requestJson": {
+        "itemId": "it-4c1d9e"
+      }
+    },
+    {
+      "id": "pr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/7/items",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "itemId": "it-4c1d9e"
+      }
+    },
+    {
+      "id": "oa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":7}"
+    }
+  ],
+  "rehomePin": {
+    "entityPath": [
+      {
+        "kind": "key",
+        "key": "id"
+      }
+    ],
+    "arms": {
+      "create": "c1",
+      "ownerBefore": "ob",
+      "reRead": "rr",
+      "write": "pr",
+      "ownerAfter": "oa"
+    },
+    "move": {
+      "kind": "rehome_attach",
+      "proberContainer": "pc",
+      "containerHandlePath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "containerPath": [
+        {
+          "kind": "key",
+          "key": "boardId"
+        }
+      ]
+    },
+    "expectedReason": "attach_container_collision",
+    "cleanTwin": {
+      "drop": [
+        "ow"
+      ],
+      "patch": {}
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.pr.status, expected: \"rejected: attach_container_collision\" }"
+  },
+  "source": "independent_review"
+}

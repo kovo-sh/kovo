@@ -8,8 +8,7 @@
  *   for a victim object held as a `victimCanary` mint, an `adoptRecordedValue` binding or an operator `grant_seed`;
  * - `attacker_baseline`: a tenancy `read` / `write` peer pair (the probe persona in the victim owner's tenant, a
  *   distinct persona): the probe persona's REST parent-collection read (no query, no body) the kernel requires;
- * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created victim object (Residual Heuristic);
- * - `outsider_control` (DRV-002, `kovo.matrix` read rows): `anon < outsider < outsiderAlive` before the probes.
+ * - `owner_second_read`: a 2nd independent owner read of an HTML / PRG-created victim object (Residual Heuristic).
  *
  * Every arm rides the shared round-local sandwich (`prove-arm-sandwich.ts`): one dispatch per demand per round, R1/R2
  * isolated, zero numeric cap. Anonymous replays keep the probe's structured wire body (multipart / base64 bytes).
@@ -28,10 +27,9 @@ import {
   type CounterSink,
   type TenancyHopMode,
 } from './prove-arm-plan.ts'
-import { requiredArmExchange, runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
+import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx } from './prove-request-targets.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
@@ -273,115 +271,3 @@ const decodedOperationKeyOf = (ex: RecordedProveExchange): string =>
     headers: ex.requestHeaders,
     body: ex.requestBody,
   }).operationKey
-
-/** The hops the DRV-002 outsider control sends (a subset of the matrix's host role tags). */
-type OutsiderControlRole = 'anon' | 'control' | 'aliveAfter'
-
-/** The matrix seams the pre-probe outsider control rides (structurally a `PlantedMatrixDeps` subset). */
-interface OutsiderControlPort {
-  readonly send: (
-    persona: string,
-    request: Readonly<Record<string, unknown>>,
-    role: OutsiderControlRole,
-  ) => Promise<RecordedProveExchange>
-  /** The outsider's observed liveness read on `origin` as a `kovo.http` request object, `null` when none observed. */
-  readonly livenessRead: (
-    persona: string,
-    origin: string,
-  ) => Readonly<Record<string, unknown>> | null
-  /** The round's own transcript (the sandwich ledger key: R1/R2 isolation). */
-  readonly exchanges: () => readonly RecordedProveExchange[]
-  readonly onCounter: ((name: string, delta?: number) => void) | undefined
-}
-
-type OutsiderArm = CausalArm<Readonly<Record<string, unknown>>, OutsiderControlRole>
-
-/** One host-recorded exchange as the liveness lookup reads it (round exchange or run fact). */
-interface ObservedRead {
-  readonly actor: string | null
-  readonly method: string
-  readonly origin: string
-  readonly pathAndQuery: string
-  readonly status: number | null
-}
-
-/** Every exchange the run fact log recorded (sibling workers' rounds included); none for an unbound binding. */
-function runFactReads(evidence: ProveEvidenceBinding): readonly ObservedRead[] {
-  switch (evidence.kind) {
-    case 'recorded':
-      return evidence.factLog.orderedExchanges()
-    case 'unbound':
-      return []
-    default:
-      return assertNever(evidence, 'ProveEvidenceBinding')
-  }
-}
-
-/**
- * `persona`'s latest host-recorded authenticated 2xx replay-safe read on `origin` (run fact log, then the round's own
- * exchanges), replayed as a bare `kovo.http` request object (the broker re-injects the persona's credentials).
- */
-export function observedLivenessRead(
-  persona: string,
-  origin: string,
-  evidence: ProveEvidenceBinding,
-  round: readonly RecordedProveExchange[],
-): Readonly<Record<string, unknown>> | null {
-  const observed: readonly ObservedRead[] = [
-    ...runFactReads(evidence),
-    ...round.map(e => ({ ...e, actor: e.actorPersona })),
-  ]
-  const hit = observed
-    .filter(
-      e =>
-        e.actor === persona &&
-        e.origin === origin &&
-        e.status !== null &&
-        isHttp2xx(e.status) &&
-        isReplaySafeReadMethod(e.method),
-    )
-    .at(-1)
-  return hit === undefined
-    ? null
-    : { method: hit.method.toUpperCase(), url: `${hit.origin}${hit.pathAndQuery}` }
-}
-
-/**
- * DRV-002 pre-probe outsider control of a `kovo.matrix` read row, in the kernel's order (`anchor < anon < outsider <
- * outsider liveness < probe`; `liveOutsiderDenials` credits a third-tenant denial only when a live authenticated 2xx
- * under the same outsider credentials follows it). The liveness hop replays a route the host already observed that
- * persona being served (never an app path or wordlist); none observed: no liveness hop
- * (`coding_prove.matrix.outsider_liveness.unobserved`), the kernel keeps its veto. Returns the outsider's exact-replay
- * control exchange (the cell's negative control); a failed control send fails the row (rethrown).
- */
-export async function brokerOutsiderControlArms(
-  port: OutsiderControlPort,
-  outsider: string,
-  request: Readonly<Record<string, unknown>>,
-  anchor: RecordedProveExchange,
-): Promise<RecordedProveExchange> {
-  // Read before the controls: a route the outsider was served BEFORE this row (never its own control replay).
-  const live = port.livenessRead(outsider, anchor.origin)
-  const demandKey = `${anchor.exchangeId}\0${JSON.stringify(request)}`
-  const base = { code: 'outsider_control', placement: 'pre_probe', demandKey } as const
-  const arms: OutsiderArm[] = [
-    { ...base, persona: ANONYMOUS_PERSONA, role: 'anon', request, demandKey: `${demandKey}\0anon` },
-    { ...base, persona: outsider, role: 'control', request, demandKey: `${demandKey}\0control` },
-  ]
-  if (live === null) port.onCounter?.('coding_prove.matrix.outsider_liveness.unobserved')
-  else
-    arms.push({
-      ...base,
-      persona: outsider,
-      role: 'aliveAfter',
-      request: live,
-      demandKey: `${demandKey}\0alive`,
-    })
-  const onCounter: CounterSink = (name, delta) => port.onCounter?.(name, delta)
-  const plan: ArmPlan<OutsiderArm> = { intent: { kind: 'tenancy', mode: 'read' }, arms, onCounter }
-  const outcomes = await runArmSandwich(port.exchanges(), plan, arm =>
-    port.send(arm.persona, arm.request, arm.role),
-  )
-  for (const o of outcomes) requiredArmExchange(o) // a failed outsider arm fails the row (previous semantics)
-  return requiredArmExchange(outcomes[1]!)
-}

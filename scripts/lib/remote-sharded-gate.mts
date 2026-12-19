@@ -506,6 +506,14 @@ function headlessPool(nodes: readonly PoolNode[]): PoolNode[] {
   )
 }
 
+/**
+ * Whether `n` is already held by a pick: the same node name, or a host alias of a picked node's host (two pool rows on
+ * one machine must never split a gate's shards), matching pre-enqueue-shard-run `placePreEnqueuePeers`.
+ */
+function heldBy(picked: readonly ShardNode[], n: PoolNode): boolean {
+  return picked.some(p => p.name === n.name || p.host === (n.host ?? n.name))
+}
+
 /** Fill `picked` (up to `limit`); true when the final pick waited with gate-demand tracking on (demand recorded). */
 function placeInto(
   lib: PoolLibs,
@@ -514,7 +522,6 @@ function placeInto(
   o: { track: boolean; held: number; limit: number },
 ): boolean {
   while (picked.length < Math.min(o.limit, headless.length)) {
-    const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
     const tracked = o.track && o.held + picked.length < SHARD_MIN_NODES
     const { decision, lease } = lib.transactPlacement({
@@ -524,7 +531,7 @@ function placeInto(
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         lib.selectNode(
           lib.withContainerReservations(
-            headless.filter(n => !taken.has(n.name)),
+            headless.filter(n => !heldBy(picked, n)),
             leases,
             now,
           ),
@@ -537,7 +544,7 @@ function placeInto(
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
-    if (d.action !== 'place' || !d.host || taken.has(d.node)) {
+    if (d.action !== 'place' || !d.host || heldBy(picked, { name: d.node, host: d.host })) {
       if (d.leaseId) releaseLease(lib, d.leaseId)
       return tracked && d.action !== 'place'
     }
@@ -588,7 +595,6 @@ function placeFloorInto(
 ): number {
   let placed = 0
   while (picked.length < o.limit) {
-    const taken = new Set(picked.map(p => p.name))
     const now = Date.now()
     const holding = [...o.heldNames, ...picked.map(p => p.name)]
     const cleanHeldShards = countCleanHeldShards(o.headless, holding, n =>
@@ -601,7 +607,7 @@ function placeFloorInto(
       select: ({ lastPlacedAt, leases, inflightByNode }) =>
         lib.selectShardFloorNode(
           lib.withContainerReservations(
-            headless.filter(n => !taken.has(n.name)),
+            headless.filter(n => !heldBy(picked, n)),
             leases,
             now,
           ),
@@ -614,7 +620,7 @@ function placeFloorInto(
     const d = lib.parsePickDecision(
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
-    if (d.action !== 'place' || !d.host || taken.has(d.node)) {
+    if (d.action !== 'place' || !d.host || heldBy(picked, { name: d.node, host: d.host })) {
       if (d.leaseId) releaseLease(lib, d.leaseId)
       say(
         `merge-batch: sharded gate floor pick: none (${d.reason || d.action}); ${picked.length} shard node(s)`,

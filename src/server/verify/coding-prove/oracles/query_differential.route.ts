@@ -2,8 +2,10 @@
 import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 
 const BOOLEAN_EX = `const m = kovo.mint('booleanPair', { baseValue: '42' })
-for (const role of ['base', 'trueArm', 'falseArm'])
-  await kovo.http(a.id, '/fixture-b/search', { query: { id: m[role] }, role: role === 'base' ? 'baseline' : role })`
+const search = id => kovo.http(a.id, '/fixture-b/search', { query: { id } })
+kovo.bind({ baseline: await search(m.base) })
+kovo.bind({ trueArm: await search(m.trueArm) })
+kovo.bind({ falseArm: await search(m.falseArm) })`
 
 export const spec: RouteRow = {
   menuRank: 80,

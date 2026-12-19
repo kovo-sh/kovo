@@ -72,8 +72,23 @@ export function adoptionReport(outcome: LabSeedAdoptionOutcome): Record<string, 
   }
 }
 
-/** An operator-requested adoption fails closed unless every marker was attested over every candidate database. */
-export const adoptionFailed = (outcome: LabSeedAdoptionOutcome): boolean =>
-  outcome.kind === 'skipped' ||
-  outcome.unreachable.length > 0 ||
-  outcome.rows.some(r => r.status === 'refused')
+/** `kovo-db-plant` exit code of a partial adoption: some markers adopted, others refused / unchecked. */
+export const ADOPTION_PARTIAL_EXIT_CODE = 3
+
+/**
+ * An operator-requested adoption settles `complete` only when every marker was attested over every candidate database;
+ * `partial` when at least one marker was adopted (and written to the bundle) while another was refused or a candidate
+ * database stayed unchecked; `failed` when nothing was adopted at all (a skip, or every marker refused).
+ */
+export type AdoptionSettlement =
+  | { readonly kind: 'complete' }
+  | { readonly kind: 'partial'; readonly adopted: number; readonly notAdopted: number }
+  | { readonly kind: 'failed' }
+
+export function adoptionSettlementOf(outcome: LabSeedAdoptionOutcome): AdoptionSettlement {
+  if (outcome.kind === 'skipped') return { kind: 'failed' }
+  const adopted = outcome.rows.filter(r => r.status === 'adopted').length
+  const notAdopted = outcome.rows.length - adopted
+  if (notAdopted === 0 && outcome.unreachable.length === 0) return { kind: 'complete' }
+  return adopted === 0 ? { kind: 'failed' } : { kind: 'partial', adopted, notAdopted }
+}

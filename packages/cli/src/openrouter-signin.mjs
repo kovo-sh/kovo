@@ -213,7 +213,7 @@ export const waitingResult = (url, fresh) => ({
   kind: /** @type {const} */ ('needs_human'),
   reason: fresh
     ? `Sign in to OpenRouter and approve Kovo: ${url} (a browser tab may already be open).`
-    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url}`,
+    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url} (Kovo is still waiting).`,
   action: `Sign in to OpenRouter and approve Kovo: ${url} Then run kovo setup --json again.`,
   url,
 })

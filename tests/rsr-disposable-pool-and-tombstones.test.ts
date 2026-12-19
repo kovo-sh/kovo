@@ -83,7 +83,7 @@ function harness() {
       null,
     )
     const first = state.deferred.length
-    const api = openRoundAuthHandshake(core, state)
+    const api = openRoundAuthHandshake(core, state, {})
     const teardown = () => {
       for (const fn of state.deferred.slice(first)) fn()
     }

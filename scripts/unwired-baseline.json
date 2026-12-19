@@ -57,7 +57,6 @@
     "src/server/kernel/invariants/oracle-invariants-1.ts::classifyImpactDescriptor",
     "src/server/kernel/invariants/oracle-invariants-9.ts::assessBoundary",
     "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
-    "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
     "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/oracles/family-2.ts::serverBoundGrantTenant",
@@ -67,14 +66,6 @@
     "src/server/kernel/receipts/proof-receipt-2.ts::replaySignedEchoEvents",
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/kernel/receipts/proof-receipt-6.ts::buildRaceConservationReceipt",
-    "src/server/kernel/support/browser-stack-custody.ts::disjointBrowserContexts",
-    "src/server/kernel/support/browser-stack-custody.ts::headerValues",
-    "src/server/kernel/support/browser-stack-custody.ts::httpUrlOf",
-    "src/server/kernel/support/browser-stack-custody.ts::isCount",
-    "src/server/kernel/support/browser-stack-custody.ts::isRecord",
-    "src/server/kernel/support/browser-stack-custody.ts::losslessBodyText",
-    "src/server/kernel/support/browser-stack-custody.ts::singleHeaderIs",
-    "src/server/kernel/support/browser-stack-custody.ts::strictHostChain",
     "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
     "src/server/kernel/support/frame-ancestors-policy.ts::framingDecision",
     "src/server/kernel/support/host-window.ts::mayLieInWindow",
@@ -110,11 +101,6 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
-    "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
-    "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
@@ -284,12 +270,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
-      "owner": "cso-gap1-browser-csrf-kernel",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
       "owner": "cso-w1-kernel-clickjacking-sso",
       "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
@@ -341,54 +321,6 @@
       "key": "src/server/kernel/receipts/proof-receipt-6.ts::buildRaceConservationReceipt",
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::disjointBrowserContexts",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::headerValues",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::httpUrlOf",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::isCount",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::isRecord",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::losslessBodyText",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::singleHeaderIs",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/browser-stack-custody.ts::strictHostChain",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
       "expires": "2027-01-31"
     },
     {
@@ -534,36 +466,6 @@
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
-      "owner": "ob-w0c-binding-ledger",
-      "ticket": "OB-W1C-GRAPH-CUTOVER",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
-      "owner": "ob-w0c-binding-ledger",
-      "ticket": "OB-W1C-GRAPH-CUTOVER",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
-      "owner": "ob-w0c-binding-ledger",
-      "ticket": "OB-W1C-GRAPH-CUTOVER",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",

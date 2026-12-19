@@ -23,7 +23,7 @@
  * as repairable (no hard stop, no red main). Every other outcome logs AUTO_SALVAGE_REFUSED and keeps today's path.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
@@ -142,20 +142,59 @@ export function repairClaimLastHolder(stream: string, env: Env = process.env): n
 }
 
 /**
- * Waiter-side owner probe (never records a holder) -> conclusive(false) while the claim is held, conclusive(true)
- * once it is free AND its recorded holder process has ended, else inconclusive (released between passes).
+ * Read-only flock probe: is an exclusive `flock` held on `lockPath` right now? Reads the kernel lock table
+ * (`/proc/locks`) and never takes the lock, so an owner re-claiming with wait=0 is never refused by a waiter's probe.
+ * Matched on inode alone: on btrfs the table's device differs from `stat`'s, and a foreign inode collision only reads
+ * as "held" (the waiter keeps waiting: fail closed). An unreadable table is inconclusive, never "free".
+ */
+function flockHeld(lockPath: string): InfraVerdict<boolean> {
+  let ino: bigint
+  try {
+    ino = statSync(lockPath, { bigint: true }).ino
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException
+    if (e.code === 'ENOENT') return conclusive(false) // never claimed
+    return inconclusive('no_verdict', `claim lock unreadable (${e.code ?? e.message})`)
+  }
+  let table: string
+  try {
+    table = readFileSync('/proc/locks', 'utf8')
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException
+    return inconclusive('no_verdict', `kernel lock table unreadable (${e.code ?? e.message})`)
+  }
+  for (const line of table.split('\n')) {
+    const f = line.trim().split(/\s+/)
+    // `<n>: FLOCK ADVISORY WRITE <pid> <maj>:<min>:<ino> 0 EOF`; blocked waiters carry `->` and hold nothing.
+    if (f[1] !== 'FLOCK') continue
+    const id = f[5]?.split(':')[2]
+    if (id && /^\d+$/.test(id) && BigInt(id) === ino) return conclusive(true)
+  }
+  return conclusive(false)
+}
+
+/**
+ * Waiter-side owner probe (never records a holder, never takes the claim) -> conclusive(false) while the claim is
+ * held, conclusive(true) once it is free AND its recorded holder process has ended, else inconclusive (released
+ * between passes, or the lock table is unreadable).
  */
 function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
   if (held.has(stream)) return conclusive(false)
   const path = repairClaimPath(stream, env)
-  const lock = acquireQueueLock(path, 0)
-  if (!lock) return conclusive(false)
-  lock.release()
-  return foldInfraVerdict(recordedHolder(path), {
-    conclusive: pid =>
-      pidAlive(pid)
-        ? inconclusive('no_verdict', `claim released by live owner pid=${pid} (between passes)`)
-        : conclusive(true),
+  return foldInfraVerdict(flockHeld(path), {
+    conclusive: (busy: boolean): InfraVerdict<boolean> =>
+      busy
+        ? conclusive(false)
+        : foldInfraVerdict(recordedHolder(path), {
+            conclusive: pid =>
+              pidAlive(pid)
+                ? inconclusive(
+                    'no_verdict',
+                    `claim released by live owner pid=${pid} (between passes)`,
+                  )
+                : conclusive(true),
+            inconclusive,
+          }),
     inconclusive,
   })
 }
