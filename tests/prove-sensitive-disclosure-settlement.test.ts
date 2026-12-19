@@ -810,15 +810,21 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
 
   it('is unarmed without a host-ordered outranking peer, an anon control, or a planted host mint', async () => {
     const noOrder = causalRound(secretSteps(), [])
-    assert.deepEqual(await settleSensitiveDisclosureCausal(noOrder.core, noOrder.state, SECRET_SPEC), {
-      kind: 'unarmed',
-      reason: { kind: 'outranked_peer_denial_missing' },
-    })
+    assert.deepEqual(
+      await settleSensitiveDisclosureCausal(noOrder.core, noOrder.state, SECRET_SPEC),
+      {
+        kind: 'unarmed',
+        reason: { kind: 'outranked_peer_denial_missing' },
+      },
+    )
     const noAnon = causalRound(secretSteps().filter(s => s.id !== 'anon'))
-    assert.deepEqual(await settleSensitiveDisclosureCausal(noAnon.core, noAnon.state, SECRET_SPEC), {
-      kind: 'unarmed',
-      reason: { kind: 'anon_control_missing', exposure: 'exposure' },
-    })
+    assert.deepEqual(
+      await settleSensitiveDisclosureCausal(noAnon.core, noAnon.state, SECRET_SPEC),
+      {
+        kind: 'unarmed',
+        reason: { kind: 'anon_control_missing', exposure: 'exposure' },
+      },
+    )
     const unplanted = causalRound(secretSteps())
     unplanted.state.deltaMints.clear()
     assert.deepEqual(
@@ -830,7 +836,10 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
     )
     const stray = causalRound(secretSteps())
     assert.deepEqual(
-      await settleSensitiveDisclosureCausal(stray.core, stray.state, { ...SECRET_SPEC, plant: 'nope' }),
+      await settleSensitiveDisclosureCausal(stray.core, stray.state, {
+        ...SECRET_SPEC,
+        plant: 'nope',
+      }),
       { kind: 'unarmed', reason: { kind: 'arm_unrecorded', exchangeId: 'nope' } },
     )
     assert.deepEqual(stray.taps, [])

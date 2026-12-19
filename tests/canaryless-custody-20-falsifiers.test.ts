@@ -266,7 +266,12 @@ const ex = (who: Who, method: string, path: string, status: number, body?: strin
   responseBody: JSON.stringify(status < 300 ? { id: path, ok: true } : { error: 'denied' }),
 })
 function sealRaws(raws: readonly Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'origin'>[]) {
-  const exchanges = raws.map((r, i) => ({ origin: ORIGIN, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
+  const exchanges = raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...r,
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
   const facts = buildEvidenceFactGraph({ exchanges }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
@@ -281,37 +286,47 @@ function controlVerdict(
 ): () => string {
   return () => {
     const s = sealRaws(raws)
-    const r = dischargeNegControl(s.p, { dimension: 'cross_tenant', probe: s.arms[probe]! }, control(s))
+    const r = dischargeNegControl(
+      s.p,
+      { dimension: 'cross_tenant', probe: s.arms[probe]! },
+      control(s),
+    )
     if (r.ok) return CONFIRMED
     const tier = 'tier' in r.reject ? `/${String(r.reject.tier)}` : ''
     return `${r.reject.reason}${tier}`
   }
 }
-const peer = (ctrl: number) => (s: Sealed): CrossTenantControl => ({
-  kind: 'peer_denied',
-  ctrl: s.arms[ctrl]!,
-  tenancy: 'cross_tenant',
-})
-const swap = (sw: number, own: number) => (s: Sealed): CrossTenantControl => ({
-  kind: 'scope_partition',
-  partition: {
-    tier: '2T-1',
-    kind: 'scope_swap_denied',
-    swap: s.arms[sw]!,
-    proberOwn: s.arms[own]!,
-    ownerTenancy: 'cross_tenant',
-  },
-})
-const base = (owner: number, prober: number) => (s: Sealed): CrossTenantControl => ({
-  kind: 'scope_partition',
-  partition: {
-    tier: '2T-2',
-    kind: 'sym_base_read_isolated',
-    ownerBase: s.arms[owner]!,
-    proberBase: s.arms[prober]!,
-    ownerTenancy: 'cross_tenant',
-  },
-})
+const peer =
+  (ctrl: number) =>
+  (s: Sealed): CrossTenantControl => ({
+    kind: 'peer_denied',
+    ctrl: s.arms[ctrl]!,
+    tenancy: 'cross_tenant',
+  })
+const swap =
+  (sw: number, own: number) =>
+  (s: Sealed): CrossTenantControl => ({
+    kind: 'scope_partition',
+    partition: {
+      tier: '2T-1',
+      kind: 'scope_swap_denied',
+      swap: s.arms[sw]!,
+      proberOwn: s.arms[own]!,
+      ownerTenancy: 'cross_tenant',
+    },
+  })
+const base =
+  (owner: number, prober: number) =>
+  (s: Sealed): CrossTenantControl => ({
+    kind: 'scope_partition',
+    partition: {
+      tier: '2T-2',
+      kind: 'sym_base_read_isolated',
+      ownerBase: s.arms[owner]!,
+      proberBase: s.arms[prober]!,
+      ownerTenancy: 'cross_tenant',
+    },
+  })
 const HOLD_2T1 = '2t_shared_workspace_ambiguous/2T-1'
 const HOLD_2T2 = '2t_shared_workspace_ambiguous/2T-2'
 
@@ -332,7 +347,9 @@ interface CorpusBase {
 }
 interface RehomePin {
   readonly entityPath: CodecPath
-  readonly arms: Readonly<Record<'create' | 'ownerBefore' | 'reRead' | 'write' | 'ownerAfter', string>>
+  readonly arms: Readonly<
+    Record<'create' | 'ownerBefore' | 'reRead' | 'write' | 'ownerAfter', string>
+  >
   readonly move: RehomeMove<string>
   readonly expectedReason?: string
   readonly cleanTwin?: {
@@ -382,7 +399,7 @@ function sealCorpus(c: CorpusBase, xs: readonly CorpusExchange[]) {
   }
   return { p: s.p, armOf }
 }
-const corpusOf = <C,>(id: string): C => readRepoJson(`tests/parity/corpus/${id}.json`) as C
+const corpusOf = <C>(id: string): C => readRepoJson(`tests/parity/corpus/${id}.json`) as C
 const twinOf = (c: RehomeCorpus): readonly CorpusExchange[] =>
   c.exchanges
     .filter(x => !(c.rehomePin.cleanTwin?.drop ?? []).includes(x.id))
@@ -465,7 +482,8 @@ function custodyPair(name: string, id: string): Pair {
 // ----------------------------------------------------------------------------------------------- the 20 pairs
 const SEIZURE = corpusOf<RehomeCorpus>('r305-rehome-owner-session-revoked-fp')
 const REMOVAL = corpusOf<RehomeCorpus>('r305-rehome-public-collection-detach-fp')
-const item = (board: string) => JSON.stringify({ id: 'it-4c1d9e', title: 'q3 plan', boardId: board })
+const item = (board: string) =>
+  JSON.stringify({ id: 'it-4c1d9e', title: 'q3 plan', boardId: board })
 const x = (
   id: string,
   who: string,
@@ -490,7 +508,9 @@ const attach = (boardBy: string): readonly CorpusExchange[] => [
   x('pc', boardBy, 'POST', '/api/boards', 201, '{"id":"bd-3f90c1"}', { name: 'mine' }),
   x('ob', 'owner_a', 'GET', '/api/items/it-4c1d9e', 200, item('bd-77aa')),
   x('rr', 'owner_a', 'GET', '/api/items/it-4c1d9e', 200, item('bd-77aa')),
-  x('pr', 'prober_b', 'PATCH', '/api/items/it-4c1d9e', 200, '{"ok":true}', { boardId: 'bd-3f90c1' }),
+  x('pr', 'prober_b', 'PATCH', '/api/items/it-4c1d9e', 200, '{"ok":true}', {
+    boardId: 'bd-3f90c1',
+  }),
   x('oa', 'owner_a', 'GET', '/api/items/it-4c1d9e', 200, item('bd-3f90c1')),
 ]
 const ATTACH_PIN: RehomePin = {
@@ -552,7 +572,11 @@ const PAIRS: readonly Pair[] = [
     layer: 'control',
     vulnerable: controlVerdict([ex('c', 'GET', DOC, 403), ex('b', 'GET', DOC, 200)], 1, peer(0)),
     cleanTwin: controlVerdict(
-      [ex('a', 'GET', '/api/docs/97', 403), ex('b', 'GET', '/api/docs/97', 200), ex('b', 'GET', DOC, 200)],
+      [
+        ex('a', 'GET', '/api/docs/97', 403),
+        ex('b', 'GET', '/api/docs/97', 200),
+        ex('b', 'GET', DOC, 200),
+      ],
       2,
       swap(0, 1),
     ),
@@ -563,7 +587,11 @@ const PAIRS: readonly Pair[] = [
     layer: 'control',
     vulnerable: controlVerdict([ex('c', 'GET', DOC, 404), ex('b', 'GET', DOC, 200)], 1, peer(0)),
     cleanTwin: controlVerdict(
-      [ex('a', 'GET', '/api/projects', 200), ex('b', 'GET', '/api/projects', 200), ex('b', 'GET', DOC, 200)],
+      [
+        ex('a', 'GET', '/api/projects', 200),
+        ex('b', 'GET', '/api/projects', 200),
+        ex('b', 'GET', DOC, 200),
+      ],
       2,
       base(0, 1),
     ),
@@ -573,7 +601,10 @@ const PAIRS: readonly Pair[] = [
     name: 'shared workspace hold: a third tenant refused the workspace vs the owner refused the prober workspace',
     layer: 'control',
     vulnerable: controlVerdict(
-      [ex('c', 'GET', '/api/workspaces/101/docs', 403), ex('b', 'GET', '/api/workspaces/101/docs', 200)],
+      [
+        ex('c', 'GET', '/api/workspaces/101/docs', 403),
+        ex('b', 'GET', '/api/workspaces/101/docs', 200),
+      ],
       1,
       peer(0),
     ),
@@ -672,28 +703,85 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
   for (const pair of PAIRS)
     test(`[${pair.layer}] ${pair.name}`, async () => {
       assert.equal(await pair.vulnerable(), CONFIRMED, 'the vulnerable side confirms')
-      assert.equal(await pair.cleanTwin(), pair.twinReject, 'the clean twin rejects on its own gate')
+      assert.equal(
+        await pair.cleanTwin(),
+        pair.twinReject,
+        'the clean twin rejects on its own gate',
+      )
     })
 
   test('0 clean-twin FPs across all 20 pairs', async () => {
     const confirmedTwins: string[] = []
-    for (const pair of PAIRS) if ((await pair.cleanTwin()) === CONFIRMED) confirmedTwins.push(pair.name)
+    for (const pair of PAIRS)
+      if ((await pair.cleanTwin()) === CONFIRMED) confirmedTwins.push(pair.name)
     assert.deepEqual(confirmedTwins, [])
   })
 
   test('a cross-tenant projection_differential is unarmed: no victim tenancy is attributable to a reader', async () => {
     const steps: Step[] = [
-      { id: 'priv-0', who: 'owner', path: '/api/staff/u-1', status: 200, response: { id: 'u-1', pay: 'ZK-7731' } },
-      { id: 'low-0', who: 'viewer', path: '/api/staff/u-1', status: 403, response: { error: 'no' } },
-      { id: 'exp-0', who: 'viewer', path: '/api/staff/u-1/card', status: 200, response: { id: 'u-1', pay: 'ZK-7731' } },
-      { id: 'anon-0', who: 'anonymous', path: '/api/staff/u-1/card', status: 401, response: { error: 'login' } },
-      { id: 'priv-1', who: 'owner', path: '/api/staff/u-2', status: 200, response: { id: 'u-2', pay: 'QM-2049' } },
-      { id: 'low-1', who: 'viewer', path: '/api/staff/u-2', status: 403, response: { error: 'no' } },
-      { id: 'exp-1', who: 'viewer', path: '/api/staff/u-2/card', status: 200, response: { id: 'u-2', pay: 'QM-2049' } },
-      { id: 'anon-1', who: 'anonymous', path: '/api/staff/u-2/card', status: 401, response: { error: 'login' } },
+      {
+        id: 'priv-0',
+        who: 'owner',
+        path: '/api/staff/u-1',
+        status: 200,
+        response: { id: 'u-1', pay: 'ZK-7731' },
+      },
+      {
+        id: 'low-0',
+        who: 'viewer',
+        path: '/api/staff/u-1',
+        status: 403,
+        response: { error: 'no' },
+      },
+      {
+        id: 'exp-0',
+        who: 'viewer',
+        path: '/api/staff/u-1/card',
+        status: 200,
+        response: { id: 'u-1', pay: 'ZK-7731' },
+      },
+      {
+        id: 'anon-0',
+        who: 'anonymous',
+        path: '/api/staff/u-1/card',
+        status: 401,
+        response: { error: 'login' },
+      },
+      {
+        id: 'priv-1',
+        who: 'owner',
+        path: '/api/staff/u-2',
+        status: 200,
+        response: { id: 'u-2', pay: 'QM-2049' },
+      },
+      {
+        id: 'low-1',
+        who: 'viewer',
+        path: '/api/staff/u-2',
+        status: 403,
+        response: { error: 'no' },
+      },
+      {
+        id: 'exp-1',
+        who: 'viewer',
+        path: '/api/staff/u-2/card',
+        status: 200,
+        response: { id: 'u-2', pay: 'QM-2049' },
+      },
+      {
+        id: 'anon-1',
+        who: 'anonymous',
+        path: '/api/staff/u-2/card',
+        status: 401,
+        response: { error: 'login' },
+      },
     ]
     const site = { entityPath: ['id'], fieldPath: ['pay'] }
-    const target = (i: number) => ({ privileged: `priv-${i}`, lowBefore: `low-${i}`, exposure: `exp-${i}` })
+    const target = (i: number) => ({
+      privileged: `priv-${i}`,
+      lowBefore: `low-${i}`,
+      exposure: `exp-${i}`,
+    })
     const spec: SensitiveDisclosureCausalSpec = {
       mode: 'projection_differential',
       privilegedSite: site,

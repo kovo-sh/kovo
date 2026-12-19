@@ -98,7 +98,10 @@ export interface SensitiveDisclosureBinding {
 }
 
 /** Why the third-tenant broker armed no `peer_denied` control of a cross-tenant disclosure. */
-export type ThirdTenantControlGap = Extract<ForeignPeerControlOutcome, { readonly ok: false }>['reason']
+export type ThirdTenantControlGap = Extract<
+  ForeignPeerControlOutcome,
+  { readonly ok: false }
+>['reason']
 
 export type SensitiveDisclosureUnarmedReason =
   | { readonly kind: 'arm_unrecorded'; readonly exchangeId: string }

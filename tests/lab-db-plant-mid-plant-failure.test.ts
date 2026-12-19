@@ -42,10 +42,15 @@ function stubEngine(dbFile: string, failIdentity: () => void): DbPlantExecutor {
       const [verb] = argv
       if (verb === 'ps') return 'ctr-app'
       if (verb === 'inspect')
-        return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`], '/srv/app'])
+        return JSON.stringify([
+          '/lab-app-1',
+          [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`],
+          '/srv/app',
+        ])
       assert.equal(verb, 'exec')
       if (argv[2] === 'find') return ''
-      if (argv[2] !== 'sqlite3') throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
+      if (argv[2] !== 'sqlite3')
+        throw new Error(`Docker command failed (exec): ${argv[2]} not found`)
       const sql = argv.at(-1)!
       if (sql.includes(`json_object('q'`)) failIdentity()
       const db = new DatabaseSync(dbFile)
