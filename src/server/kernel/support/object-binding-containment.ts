@@ -9,8 +9,8 @@
  *   - an intermediate child (a container itself) first-sights as the owner's server mint at exactly that edge, and the
  *     outermost container first-sights as an owner server mint surely before its child's edge.
  * The edge shows the child losslessly: its complete, unique-key, numeral-exact JSON response holds the child as a direct
- * scalar member of exactly ONE object (`jsonRecordsHolding`; never a substring of some text), or (PRG / redirect, a
- * 302 / 303 edge) its sole same-origin `Location` nests the child as the terminal path slot under the container
+ * scalar member of exactly ONE object (`jsonRecordsHolding`; never a substring of some text), or (a Post-Redirect-Get
+ * edge, `prgLocation`) its sole same-origin `Location` nests the child as the terminal path slot under the container
  * (`/<...>/<container>/<...>/<child>`). An HTML page, a cut body or a second holder never shows it.
  * Any hop that does not hold is a broken chain (`victim_anchor_unverified`): a missing middle hop never bridges.
  * Every container on the chain must be fresh and private to the victim: first sighted as public, as the prober's own
@@ -54,6 +54,7 @@ import {
 } from './object-binding-types.ts'
 import type { BindingExchange, BindingRejection, BindingView } from './object-binding-types.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
+import { exchangeIsPostRedirectGet } from './typed-outcome.ts'
 
 type Json = unknown
 export type JsonRecord = Readonly<Record<string, unknown>>
@@ -165,21 +166,33 @@ export function canonicalRecord(
   return recordCarries(holders[0]!, canary) ? holders[0]! : null
 }
 
-const isPrgRedirect = (status: number): boolean => status === 302 || status === 303
+/**
+ * The sole recorded `Location` of `x` when `x` answered a Post-Redirect-Get (`exchangeIsPostRedirectGet`: a same-origin,
+ * non-login-sink 302 / 303), else `null` (no, or >= 2, `Location` values never name one redirect target).
+ */
+export function prgLocation(view: BindingView, x: BindingExchange): string | null {
+  const lines = view.wireHeaders(x.ref, 'response', 'location')
+  if ('kind' in lines || lines.length !== 1) return null
+  const location = view.read(lines[0]!)
+  const prg = exchangeIsPostRedirectGet({
+    status: statusOf(view, x),
+    origin: x.origin,
+    responseHeaders: { location },
+  })
+  return prg ? location : null
+}
 
-/** The edge's sole same-origin `Location` addresses `child` as its terminal path slot under `container`. */
+/** The edge's PRG `Location` addresses `child` as its terminal path slot under `container`. */
 function locationNests(
-  view: BindingView,
   edge: BindingExchange,
+  location: string,
   container: AttestedObjectId,
   child: AttestedObjectId,
 ): boolean {
-  const lines = view.wireHeaders(edge.ref, 'response', 'location')
-  if ('kind' in lines || lines.length !== 1) return false
   let url: URL
   try {
     const base = new URL(edge.request.target, edge.origin)
-    url = new URL(view.read(lines[0]!).trim(), base)
+    url = new URL(location.trim(), base)
     if (url.origin !== base.origin) return false
   } catch {
     return false
@@ -238,11 +251,12 @@ function hopEdge(
   container: AttestedObjectId,
 ): BindingRejection | null {
   if (edge === null) return broken(i, 'edge is not a sealed ledger exchange')
-  const s = statusOf(c.view, edge)
+  const ok = isSuccess(statusOf(c.view, edge))
+  const prg = ok ? null : prgLocation(c.view, edge)
   if (
     edge.principal !== c.owner ||
     isReplaySafeReadMethod(edge.request.method) ||
-    (!isSuccess(s) && !isPrgRedirect(s)) ||
+    (!ok && prg === null) ||
     !surelyBefore(c.view, edge, c.probe)
   )
     return broken(i, 'edge is not an owner create before the probe')
@@ -251,8 +265,8 @@ function hopEdge(
     return broken(i, 'edge does not address the container as a path slot')
   if (requestCarries(edge.request, child) !== 'absent')
     return broken(i, 'edge request names the child')
-  const shown = isPrgRedirect(s)
-    ? locationNests(c.view, edge, container, child)
+  const shown = prg !== null
+    ? locationNests(edge, prg, container, child)
     : jsonRecordsHolding(c.view, edge.ref, child)?.length === 1
   if (!shown) return broken(i, 'edge response does not losslessly show the child')
   return null

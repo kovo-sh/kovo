@@ -249,7 +249,8 @@ function assertRejected(v: ObjectBindingVerdict, code: string, msg: string): voi
 /** The rejection is raised at the intended primitive stage (its detail names that leg), never at an earlier one. */
 function assertRejectedAt(v: ObjectBindingVerdict, code: string, stage: string, msg: string): void {
   assertRejected(v, code, msg)
-  if (v.kind === 'rejected') assert.ok(v.detail.includes(stage), `${msg}: stage ${stage} != ${v.detail}`)
+  if (v.kind === 'rejected')
+    assert.ok(v.detail.includes(stage), `${msg}: stage ${stage} != ${v.detail}`)
 }
 
 test('baseline: compound victim-owned route with an equal-tier outsider 404 binds a read', () => {
@@ -1456,13 +1457,23 @@ test('OB-W1B pin 5: L0 after the mint, two new ids, or an intruding mutation in 
   )
   for (const status of [301, 307, 308])
     assertRejectedAt(
-      bracket(replaceArm(bracketArms(cleanL1), 'mint', { ...armOf(bracketArms(cleanL1), 'mint'), status })),
+      bracket(
+        replaceArm(bracketArms(cleanL1), 'mint', {
+          ...armOf(bracketArms(cleanL1), 'mint'),
+          status,
+        }),
+      ),
       'victim_object_binding_missing',
       'the mint is not an owner create',
       `a ${status} answer is not a PRG create`,
     )
   assertRejectedAt(
-    bracket(replaceArm(bracketArms(cleanL1), 'l1', { ...armOf(bracketArms(cleanL1), 'l1'), fp: 'alice-rotated' })),
+    bracket(
+      replaceArm(bracketArms(cleanL1), 'l1', {
+        ...armOf(bracketArms(cleanL1), 'l1'),
+        fp: 'alice-rotated',
+      }),
+    ),
     'victim_object_binding_missing',
     'L0 / L1 are not one owner read plane of one list',
     'L1 rides another owner credential',
@@ -1707,7 +1718,12 @@ test('OB-W1B pins 1-3: probe-owned ids, unattested seeds and legacy planted hand
     })
   // Both negative controls reach the column-custody primitive (owner readback, read effect) and reject there.
   const custody = 'does not hold the planted row through its pk / marker column custody'
-  assertRejectedAt(planted('', ''), 'victim_object_binding_missing', custody, 'legacy {plaintext, table, pk}')
+  assertRejectedAt(
+    planted('', ''),
+    'victim_object_binding_missing',
+    custody,
+    'legacy {plaintext, table, pk}',
+  )
   assertRejectedAt(
     planted('id', 'title'),
     'victim_object_binding_missing',
@@ -1739,11 +1755,19 @@ test('OB-W1B containment: a PRG edge binds only through a same-origin Location n
   const lossy = 'contained_in hop 1 is broken: edge response does not losslessly show the child'
   for (const [arms, why] of [
     [prgFolder(`/api/folders/${FOLDER}`), 'a Location outside the container'],
-    [prgFolder(`http://other.example/api/workspaces/${WS}/folders/${FOLDER}`), 'a cross-origin Location'],
     [prgFolder(`/api/workspaces/${WS}/folders/${FOLDER}/edit`), 'a Location with an action tail'],
-    [prgFolder('', { id: FOLDER }), 'a redirect body without a Location'],
   ] as const)
     assertRejectedAt(runPrg(arms), 'victim_anchor_unverified', lossy, why)
+  // Not a Post-Redirect-Get at all (`exchangeIsPostRedirectGet`): the 3xx edge is no owner create.
+  const notCreate = 'contained_in hop 1 is broken: edge is not an owner create before the probe'
+  for (const [arms, why] of [
+    [
+      prgFolder(`http://other.example/api/workspaces/${WS}/folders/${FOLDER}`),
+      'a cross-origin Location',
+    ],
+    [prgFolder('', { id: FOLDER }), 'a redirect body without a Location'],
+  ] as const)
+    assertRejectedAt(runPrg(arms), 'victim_anchor_unverified', notCreate, why)
 })
 
 const proberScope = (tenant: string): ScopeAnchorClaim => ({
@@ -1753,7 +1777,11 @@ const proberScope = (tenant: string): ScopeAnchorClaim => ({
 const swapped = (tenant: string): Arm[] => {
   const at = `/api/orgs/${tenant}/notes/${NOTE}`
   return replaceArm(
-    replaceArm(containmentArms(), 'ctl', arm('ctl', OSCAR, 'GET', at, 404, { response: { error: 'nf' } })),
+    replaceArm(
+      containmentArms(),
+      'ctl',
+      arm('ctl', OSCAR, 'GET', at, 404, { response: { error: 'nf' } }),
+    ),
     'prb',
     arm('prb', MALLORY, 'GET', at, 200, { response: noteJson }),
   )
@@ -1761,7 +1789,12 @@ const swapped = (tenant: string): Arm[] => {
 
 test('OB-W1B scope: a swapped prober_scope slot binds only beside a verified victim container chain', () => {
   const runSwap = (arms: Arm[], anchors: readonly ScopeAnchorClaim[]): ObjectBindingVerdict =>
-    runW1b({ arms, probe: 'prb', origin: wireCreated('mint-n'), anchors: s => [...fullChain(s), ...anchors] })
+    runW1b({
+      arms,
+      probe: 'prb',
+      origin: wireCreated('mint-n'),
+      anchors: s => [...fullChain(s), ...anchors],
+    })
   assertBound(
     runSwap(swapped(MALLORY.tenant), [proberScope(MALLORY.tenant)]),
     'read_reveals',
@@ -1785,7 +1818,9 @@ test('OB-W1B scope: a swapped prober_scope slot binds only beside a verified vic
     'a prober_scope claim naming the victim tenant',
   )
   assertRejectedAt(
-    runSwap(swapped(MALLORY.tenant), [{ kind: 'tenant_ref', tenant: hostTenantHandle(MALLORY.tenant) }]),
+    runSwap(swapped(MALLORY.tenant), [
+      { kind: 'tenant_ref', tenant: hostTenantHandle(MALLORY.tenant) },
+    ]),
     'victim_anchor_unverified',
     'tenant anchor is not the victim tenant',
     'the same slot claimed as a victim tenant_ref',

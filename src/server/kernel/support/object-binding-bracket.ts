@@ -7,7 +7,8 @@
  *   - order: `L0 < mint < L1 < probe` in host order (an `L0` after the mint never brackets it); `L0` / `L1` are 2xx
  *     replay-safe owner reads on ONE owner read plane (`sameOwnerReadPlane`: principal, tenant, origin, recorded
  *     credential and the whole request equal); the mint is an owner non-replay-safe request that typed the canary,
- *     answered 2xx or a PRG redirect (302 / 303; any other 3xx never shows a create);
+ *     answered 2xx or a Post-Redirect-Get (`prgLocation`: a same-origin, non-login-sink 302 / 303; any other 3xx,
+ *     or a redirect to a login page, never shows a create);
  *   - no intruding mutation: ANY other non-replay-safe exchange, by anyone, whatever its status (a 4xx may still have
  *     committed a row), not surely outside `(L0, L1)` refutes (it may have created the row the list shows);
  *   - small integers: a per-role integer id (`isSmallIntKey`) binds only when the prober's tenant was never served it
@@ -34,6 +35,7 @@ import type { PrincipalCustodyKey } from './first-sight.ts'
 import { enclosingSpan, htmlElementSpans } from './html-element-spans.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
+import { prgLocation } from './object-binding-containment.ts'
 import { sameOwnerReadPlane } from './object-binding-controls.ts'
 import {
   isSmallIntKey,
@@ -188,7 +190,7 @@ function bracketWire(
   if (
     mint.principal !== c.owner ||
     isReplaySafeReadMethod(mint.request.method) ||
-    (!isSuccess(s) && s !== 302 && s !== 303)
+    (!isSuccess(s) && prgLocation(v, mint) === null)
   )
     return unbound('the mint is not an owner create')
   if (!surelyBefore(v, l0, mint)) return unbound('L0 is not surely before the mint')
