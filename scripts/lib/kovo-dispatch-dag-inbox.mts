@@ -24,6 +24,8 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
+import { gateAppendParallelism } from './dag-append-parallelism-gate.mts'
+import { ALLOW_DEEP_DAG_FLAG } from './dag-parallelism-lint.mts'
 import {
   GEMINI_OPT_IN_KEYS,
   geminiDispatchRefusal,
@@ -93,6 +95,8 @@ interface InboxRecord {
   appendedTs: number
   baseDir: string
   autoChain: boolean
+  /** The append's audited `--allow-deep-dag` / manifest `"allowDeepDagReason"` (null = none; re-judged at pickup). */
+  allowDeepDagReason: string | null
   entries: RawEntry[]
 }
 
@@ -146,7 +150,7 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
   readDispatchManifest(
     file: string,
     o: { cwd: string; readFile: (p: string) => string; UsageError: UsageErrorCtor },
-  ): { path: string; list: unknown }
+  ): { path: string; list: unknown; allowDeepDagReason?: string }
 }
 
 export const APPEND_FLAG = '--append'
@@ -278,6 +282,8 @@ interface AppendPlan {
   nodes: DagNode[]
   /** New node id -> live node ids added to its leaseWait by lease auto-chaining (never to dependsOn). */
   autoLeaseWait: Record<string, string[]>
+  /** The `DAG_PARALLELISM_OVERRIDE` audit line when the append rides an audited reason, else null. */
+  parallelismOverride: string | null
 }
 
 /**
@@ -291,6 +297,7 @@ function planAppend(
     baseDir: string
     live: readonly LiveNode[]
     autoChain: boolean
+    allowDeepDagReason: string | null
     normalizeJob: NormalizeJob
     UsageError: UsageErrorCtor
     companion: CompanionCtx
@@ -360,7 +367,8 @@ function planAppend(
     const changed = c && (c.lease !== n.lease || c.leaseWait !== n.leaseWait)
     return changed ? { ...n, lease: c.lease, leaseWait: c.leaseWait } : n
   })
-  return { nodes: expanded, autoLeaseWait }
+  const parallelismOverride = gateAppendParallelism(live, expanded, o.allowDeepDagReason, UsageError)
+  return { nodes: expanded, autoLeaseWait, parallelismOverride }
 }
 
 /** The `auto_depends_on=` log value (key kept for log parsers): the auto-chained `leaseWait` upstreams. */
@@ -420,6 +428,7 @@ function parseRecord(text: string, runId: string): InboxRecord {
     Number.isFinite(r.appendedTs) &&
     typeof r.baseDir === 'string' &&
     typeof r.autoChain === 'boolean' &&
+    (r.allowDeepDagReason === null || typeof r.allowDeepDagReason === 'string') &&
     Array.isArray(r.entries)
   if (!ok) throw new Error('malformed append record')
   return r
@@ -506,6 +515,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
         baseDir: rec.baseDir,
         live: liveNodes(),
         autoChain: rec.autoChain,
+        allowDeepDagReason: rec.allowDeepDagReason,
         normalizeJob,
         UsageError,
         companion: { repoRoot: o.repo, env: o.env, say },
@@ -513,6 +523,7 @@ export function openDagRun(o: OpenDagRunOptions): LiveDagRun {
     } catch (err) {
       return (reject(file, errText(err), rec?.entries), 0)
     }
+    if (plan.parallelismOverride) say(`${plan.parallelismOverride} run_id=${runId} file=${file}`)
     state.nodes.push(...plan.nodes)
     for (const n of plan.nodes) {
       const auto = plan.autoLeaseWait[n.id]
@@ -590,6 +601,7 @@ interface AppendArgs {
   optIns: string[]
   allowRawSecurityTerms: boolean
   allowProactiveCyber: boolean
+  allowDeepDagReason: string | null
 }
 
 const SINGLE_APPEND_FLAGS: Record<string, string> = {
@@ -619,6 +631,7 @@ function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): A
     optIns: [],
     allowRawSecurityTerms: false,
     allowProactiveCyber: false,
+    allowDeepDagReason: null,
   }
   const optInFlags: Record<string, string> = GEMINI_OPT_IN_KEYS
   for (let i = 0; i < argv.length; i++) {
@@ -647,6 +660,7 @@ function parseAppendArgs(argv: readonly string[], UsageError: UsageErrorCtor): A
     else if (flag === '--dry-run') out.dryRun = true
     else if (flag === brief.ALLOW_RAW_SECURITY_TERMS_FLAG) out.allowRawSecurityTerms = true
     else if (flag === ALLOW_PROACTIVE_CYBER_FLAG) out.allowProactiveCyber = true
+    else if (flag === ALLOW_DEEP_DAG_FLAG) out.allowDeepDagReason = take()
     else if (Object.hasOwn(optInFlags, flag)) out.optIns.push(optInFlags[flag])
     else throw new UsageError(`${APPEND_FLAG}: unsupported option ${flag}`)
   }
@@ -784,6 +798,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
         throw new UsageError(`${APPEND_FLAG} --dag must be a JSON array or {"jobs": [...]}`)
       entries = m.list as RawEntry[]
       baseDir = dirname(m.path)
+      args.allowDeepDagReason ??= m.allowDeepDagReason ?? null // the CLI flag wins over the manifest's
     } else entries = [args.single]
     for (const raw of entries)
       for (const key of raw?.cmd === undefined ? args.optIns : []) raw[key] = true
@@ -791,6 +806,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
       baseDir,
       live: pick.meta.nodes,
       autoChain: args.autoChain,
+      allowDeepDagReason: args.allowDeepDagReason,
       normalizeJob: host.normalizeJob,
       UsageError,
       companion: { repoRoot: ctx.repoRoot, env, say: line => stderr.write(`${line}\n`) },
@@ -819,6 +835,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
   const { meta, dir } = pick
   const ids = plan.nodes.map(n => n.id).join(',')
   const auto = formatAutoChain(plan.autoLeaseWait)
+  if (plan.parallelismOverride) stderr.write(`${plan.parallelismOverride}\n`)
   if (args.dryRun) {
     stdout.write(`${PRE} APPEND_DRY_RUN run_id=${meta.runId} jobs=${ids} auto_depends_on=${auto}\n`)
     for (const n of plan.nodes) stdout.write(`  ${n.id} [${n.kind}]${dag.formatUpstreams(n)}\n`)
@@ -831,6 +848,7 @@ export function runDagAppend(argv: readonly string[], host: DagAppendHost): numb
     appendedTs,
     baseDir,
     autoChain: args.autoChain,
+    allowDeepDagReason: args.allowDeepDagReason,
     entries,
   }
   const file = join(dir, 'inbox', `${appendedTs}-${process.pid}-${nonce()}.json`)
