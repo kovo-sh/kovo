@@ -136,7 +136,10 @@ describe('kovo.d.ts size', () => {
     const dts = renderKovoSdkDts()
     assert.equal(dts.match(/^\s*\(kind: "/gm), null, 'per-kind kovo.mint overloads are back')
     // One generic signature per opts arity: a required-opts kind called without opts stays a TS2769 overload miss.
-    assert.equal(dts.match(/^ {2}<K extends [^>]*KovoMintOptsRequired>*\(kind: K, opts/gm)?.length, 2)
+    assert.equal(
+      dts.match(/^ {2}<K extends [^>]*KovoMintOptsRequired>*\(kind: K, opts/gm)?.length,
+      2,
+    )
     for (const retired of ['KovoOracleCatalog', 'KovoExchangeRoleCatalog'])
       assert.equal(dts.includes(retired), false, retired)
     assert.match(dts, /^type KovoCanonicalOracle = "/m)

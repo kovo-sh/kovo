@@ -134,7 +134,8 @@ describe('kovo.bind key tables', () => {
   test('the rendered .d.ts KovoBindSlots lists every binder slot and param', () => {
     const dts = renderKovoSdkDts()
     // Slots in `KovoBindSlots`; the top-level param keys in the `KovoBindParamKeys` it extends.
-    const slots = /interface KovoBindSlots extends KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
+    const slots =
+      /interface KovoBindSlots extends KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
     const params = /interface KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
     const lines = new Set(`${slots}\n${params}`.split('\n').map(l => l.trim()))
     for (const k of SINGLE_SLOTS) assert.ok(lines.has(`${k}?: KovoExchangeRef`), k)
