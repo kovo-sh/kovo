@@ -8,7 +8,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { gitFaultRepo, type ShimFault } from './helpers/git-fault-shim.ts'
 
-const { buildTip } = (await import(new URL('../scripts/merge-batch.mjs', import.meta.url).href)) as {
+const { buildTip } = (await import(
+  new URL('../scripts/merge-batch.mjs', import.meta.url).href
+)) as {
   buildTip: (
     repo: string,
     base: string,

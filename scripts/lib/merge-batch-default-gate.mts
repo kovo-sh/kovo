@@ -18,7 +18,12 @@ import { leaseLocalGate } from './merge-gate-local-lease.mts'
 import { gateOutcome, logTailSince, runLogged, type GateOutcome } from './merge-batch-gate-exit.mts'
 import { shardFilesGateCmd, stageShardFilesList } from './merge-batch-shard-files.mts'
 import { markScopedGatePass } from './post-merge-full-sweep-mark.mts'
-import { type ChildExit, INFRA_FAULT_EXIT, gateVerdict, spawnSyncExit } from './merge-infra-verdict.mts'
+import {
+  type ChildExit,
+  INFRA_FAULT_EXIT,
+  gateVerdict,
+  spawnSyncExit,
+} from './merge-infra-verdict.mts'
 import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'

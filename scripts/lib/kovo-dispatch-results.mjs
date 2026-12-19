@@ -670,7 +670,9 @@ export async function runJobDone(argv, deps = {}) {
       ? isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
       : null
   if (content?.kind === 'inconclusive')
-    say(`[kovo-dispatch] EMPTY_BRANCH_CHECK_INCONCLUSIVE job=${job.stream} fault=${content.fault}: ${content.detail}`)
+    say(
+      `[kovo-dispatch] EMPTY_BRANCH_CHECK_INCONCLUSIVE job=${job.stream} fault=${content.fault}: ${content.detail}`,
+    )
   const branchMissing = content?.kind === 'empty'
   if (branchMissing) {
     const ncDeps = {

@@ -75,7 +75,8 @@ export function composeMergeStep(o: {
   const v = gitExitVerdict(mt, `git merge-tree ${o.head.slice(0, 12)} ${o.branch.name}`, [0, 1])
   if (v.kind === 'inconclusive') return { kind: 'fault', fault: v.fault, detail: v.detail }
   const [tree, ...paths] = mt.out.split('\n').filter(Boolean)
-  if (!tree) return { kind: 'fault', fault: 'no_verdict', detail: `git ${args.join(' ')} printed no tree` }
+  if (!tree)
+    return { kind: 'fault', fault: 'no_verdict', detail: `git ${args.join(' ')} printed no tree` }
   if (v.value === 0) return { kind: 'clean', tree }
   if (!isGeneratedJsonOnlyConflict([...new Set(paths)]))
     return { kind: 'conflict', reason: 'non-manifest conflict' }

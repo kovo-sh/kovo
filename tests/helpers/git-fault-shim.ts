@@ -10,7 +10,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
 
-export const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+export const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], {
+  encoding: 'utf8',
+}).stdout.trim()
 
 /** `kill`: SIGKILL (no exit status); a number: exit with that code. */
 export type ShimFault = 'kill' | number
@@ -52,7 +54,11 @@ export function gitFaultRepo(t: TestContext, opts: { readonly conflict: boolean 
     const bin = join(dir, 'bin')
     mkdirSync(bin, { recursive: true })
     const act = fault === 'kill' ? 'kill -9 $$' : `exit ${fault}`
-    const body = ['#!/bin/sh', `for a in "$@"; do [ "$a" = ${sub} ] && ${act}; done`, `exec ${REAL_GIT} "$@"`]
+    const body = [
+      '#!/bin/sh',
+      `for a in "$@"; do [ "$a" = ${sub} ] && ${act}; done`,
+      `exec ${REAL_GIT} "$@"`,
+    ]
     writeFileSync(join(bin, 'git'), `${body.join('\n')}\n`)
     chmodSync(join(bin, 'git'), 0o755)
     process.env.PATH = `${bin}:${saved.PATH ?? ''}`

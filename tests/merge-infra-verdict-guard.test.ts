@@ -25,19 +25,31 @@ for (const rel of [
 ]) {
   test(`${rel}: a git run with no exit status is never mapped to exit 1`, () => {
     const text = src(rel)
-    for (const p of NO_STATUS_AS_EXIT_1) assert.ok(!text.includes(p), `${rel} maps a missing status: ${p}`)
+    for (const p of NO_STATUS_AS_EXIT_1)
+      assert.ok(!text.includes(p), `${rel} maps a missing status: ${p}`)
   })
 }
 
 test('job-done and pre-enqueue git runners report the shell status of a faulted run', () => {
-  for (const rel of ['scripts/lib/kovo-dispatch-kernel-overlap.mts', 'scripts/lib/pre-enqueue-check.mts'])
-    assert.ok(src(rel).includes('exitStatus(spawnSyncExit(r))'), `${rel} must use exitStatus(spawnSyncExit(r))`)
+  for (const rel of [
+    'scripts/lib/kovo-dispatch-kernel-overlap.mts',
+    'scripts/lib/pre-enqueue-check.mts',
+  ])
+    assert.ok(
+      src(rel).includes('exitStatus(spawnSyncExit(r))'),
+      `${rel} must use exitStatus(spawnSyncExit(r))`,
+    )
   assert.ok(src('scripts/lib/merge-batch-default-gate.mts').includes('exit: spawnSyncExit(r)'))
 })
 
 test('merge-batch reads merge-tree / preflight merge verdicts only through merge-batch-git-verdict.mts', () => {
   const mb = src('scripts/merge-batch.mjs')
-  for (const banned of ["'merge-tree'", "['merge', '--no-edit'", 'mergeTreeConflictPaths', 'resolveManifestConflictDetached('])
+  for (const banned of [
+    "'merge-tree'",
+    "['merge', '--no-edit'",
+    'mergeTreeConflictPaths',
+    'resolveManifestConflictDetached(',
+  ])
     assert.ok(!mb.includes(banned), `merge-batch.mjs reads a raw verdict seam: ${banned}`)
   for (const used of ['composeMergeStep(', 'preflightMergeStep(', 'built.faults'])
     assert.ok(mb.includes(used), `merge-batch.mjs must route through ${used}`)
@@ -45,6 +57,9 @@ test('merge-batch reads merge-tree / preflight merge verdicts only through merge
 
 test('isEmptyImplementBranch settles empty only from a classified git verdict', () => {
   const text = src('scripts/lib/empty-implement-branch.mts')
-  assert.ok(!text.includes('.code !== 0) return true'), 'a non-zero show-ref is not "missing" by itself')
+  assert.ok(
+    !text.includes('.code !== 0) return true'),
+    'a non-zero show-ref is not "missing" by itself',
+  )
   assert.ok(text.includes('gateVerdict('))
 })
