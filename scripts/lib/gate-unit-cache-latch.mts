@@ -11,14 +11,11 @@
  *            latch file) sticks until an operator removes the file. A
  *            latched coordinator ships no seed records and exports `KOVO_GATE_UNIT_CONSULT=latched` into its dispatched
  *            gates; a latched session logs `would=miss reason=consult_latched:<reason>` instead of consulting.
- *   ledger:  `recordConsultHit` appends one `(tip, unit, entry)` row per would-hit a dispatched gate reported to
- *            `consult-hits.jsonl`, so a later sweep failure traces back to the entry a consult would have skipped on.
  *
  * Shadow telemetry: every write is fail-safe (one `GATE_UNIT_SHADOW_FAULT` line, never a throw); an unreadable latch
  * file reads as latched (fail closed: the consult stays off).
  */
 import {
-  appendFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -33,7 +30,6 @@ import { gateUnitCustodyDir, shadowFaultLine } from './gate-unit-cache-store.mts
 /** Exported (`latched`) by a latched coordinator into its dispatched gates (`KOVO_GATE_UNIT_`: never a traced read). */
 export const GATE_UNIT_CONSULT_ENV = 'KOVO_GATE_UNIT_CONSULT'
 const LATCH_FILE = 'consult-latch.json'
-const HITS_FILE = 'consult-hits.jsonl'
 
 export type LatchReason = 'full_sweep_overdue' | 'full_sweep_unreadable' | 'full_sweep_regression'
 
@@ -141,35 +137,6 @@ export function releaseSweepStateLatch(env: NodeJS.ProcessEnv, log: (line: strin
     unlinkSync(claimed)
   } catch (err) {
     log(shadowFaultLine('latch_release', err))
-  }
-}
-
-/** One would-hit a dispatched gate reported on `tip` (`entry`: the entry key prefix its shadow line names). */
-export interface ConsultHit {
-  readonly tip: string
-  readonly unit: string
-  readonly entry: string
-  readonly run: string
-  readonly role: string
-}
-
-/** Append `hits` to the coordinator's consult hit ledger. Never throws. */
-export function recordConsultHits(
-  env: NodeJS.ProcessEnv,
-  hits: readonly ConsultHit[],
-  log: (line: string) => void,
-): void {
-  if (hits.length === 0) return
-  try {
-    const dir = gateUnitCustodyDir(env)
-    mkdirSync(dir, { recursive: true, mode: 0o700 })
-    const at = new Date().toISOString()
-    appendFileSync(
-      join(dir, HITS_FILE),
-      hits.map(h => `${JSON.stringify({ ...h, at })}\n`).join(''),
-    )
-  } catch (err) {
-    log(shadowFaultLine('hit_ledger', err))
   }
 }
 

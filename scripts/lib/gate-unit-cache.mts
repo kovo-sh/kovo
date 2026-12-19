@@ -583,21 +583,10 @@ const isBaseFlag = (a: string): boolean => a === '--base' || a.startsWith('--bas
 const SHADOW_PREFIX = 'GATE_UNIT_SHADOW unit='
 const HIT_MARK = ' would=hit reason=entry:'
 
-/** One `GATE_UNIT_SHADOW` line (`parseShadowHit` reads it back). */
+/** One `GATE_UNIT_SHADOW` line. */
 export function shadowLine(id: string, l: Lookup, cpuMs: number, extra = ''): string {
   const reason = l.would === 'hit' ? `entry:${l.entry.slice(0, 12)}` : l.reason
   return `${SHADOW_PREFIX}${id} would=${l.would} reason=${reason} cpu_ms=${cpuMs}${extra}`
-}
-
-/** The unit and entry-key prefix of a `would=hit` shadow line, else null. */
-export function parseShadowHit(
-  line: string,
-): { readonly unit: string; readonly entry: string } | null {
-  if (!line.startsWith(SHADOW_PREFIX)) return null
-  const at = line.lastIndexOf(HIT_MARK)
-  if (at < 0) return null
-  const entry = line.slice(at + HIT_MARK.length).split(' ')[0] ?? ''
-  return /^[0-9a-f]{12}$/.test(entry) ? { unit: line.slice(SHADOW_PREFIX.length, at), entry } : null
 }
 
 function latchedMiss(reason: string): Scored {
@@ -618,10 +607,16 @@ function bedrockFresh(spec: GateUnitSpec, id: string): Lookup | null {
 }
 
 /** `<dir>/<key>.json` when it is a recognized entry for `key` (`'unrecognized'`: present but not one). */
+/** This host's own entry for `key`; a torn / unreadable file is `unrecognized` (a miss), never a throw. */
 function ownEntries(dir: string, key: string): UnitEntry[] | 'unrecognized' {
   const own = join(dir, `${key}.json`)
   if (!existsSync(own)) return []
-  const parsed: unknown = JSON.parse(readFileSync(own, 'utf8'))
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(readFileSync(own, 'utf8'))
+  } catch {
+    return 'unrecognized' // the entry is a miss: its unit re-runs and re-records it
+  }
   return isEntry(parsed, key) ? [parsed] : 'unrecognized'
 }
 

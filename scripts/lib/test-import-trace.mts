@@ -192,10 +192,19 @@ interface UnitStream {
   readonly close: () => void
 }
 
-/** Open this process / thread's streamed record; a failed write stops the stream (its missing `end` fails closed). */
-function openUnitStream(outDir: string): UnitStream {
+/**
+ * Open this process / thread's streamed record, or null when the trace dir is missing / unwritable; a failed write
+ * stops the stream (its missing `end` fails closed).
+ */
+function openUnitStream(outDir: string): UnitStream | null {
   const path = join(outDir, `${UNIT_RECORD_PREFIX}${process.pid}-${threadId}${UNIT_RECORD_SUFFIX}`)
-  let fd: number | null = fs.openSync(path, 'a')
+  let fd: number | null
+  try {
+    fd = fs.openSync(path, 'a')
+  } catch (err) {
+    process.stderr.write(`gate-unit-trace: trace_open_failed ${(err as Error).message}\n`)
+    return null
+  }
   return {
     emit: line => {
       if (fd === null) return
@@ -246,13 +255,18 @@ function segmentApi(st: UnitState, boot: UnitStream): UnitSegmentApi {
     open({ dir, token, tempRoots }) {
       stream?.close()
       stream = openUnitStream(dir)
-      st.emit = stream.emit
       st.token = token
       st.tempRoots = tempRoots
       // A prior unit's own dirs and sockets are not this unit's: touching them again is a taint / unbound connect.
       st.ownDirs.length = 0
       st.listens.clear()
       st.connects.clear()
+      // An unopenable unit dir: this unit gets no record (no `start`), so it misses; the process runs on untraced.
+      if (stream === null) {
+        st.emit = () => {}
+        return
+      }
+      st.emit = stream.emit
       st.emit(start())
       for (const read of st.reads.values()) st.emit({ t: 'read', read })
       for (const t of st.taints) st.emit({ t: 'taint', taint: JSON.parse(t) as UnitTaint })
@@ -288,12 +302,15 @@ export function installUnitTrace(outDir: string): void {
     }
     return
   }
+  // A trace dir this process cannot open a record in: tracing stays off and the process runs exactly as untraced;
+  // its root / child handshake is never written, so the unit misses (`no_root_record` / `no_handshake:start`).
+  const stream = openUnitStream(outDir)
+  if (stream === null) return
   const envToken = isMainThread ? (process.env[UNIT_TOKEN_ENV] ?? null) : null
   delete process.env[UNIT_TOKEN_ENV]
   const root = resolvePath(process.env[UNIT_ROOT_ENV] ?? process.cwd())
   const raw = captureRaw()
   const real = (p: string): string[] => (fs.existsSync(p) ? [p, raw.realpathSync(p)] : [p])
-  const stream = openUnitStream(outDir)
   const st: UnitState = {
     // An explicit env token opens a unit root even inside an outer traced unit (whose handshake then fails closed).
     token: envToken ?? urlToken,

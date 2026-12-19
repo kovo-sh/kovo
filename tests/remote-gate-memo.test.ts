@@ -184,25 +184,11 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   const json = Buffer.from(back[0]!.split(':')[1]!, 'base64').toString('utf8')
   assert.match(json, /"runId":"run-b","role":"pre-enqueue"/)
   assert.ok(second.take(back[0]!))
-  // The would-hit shadow line stays printed and lands in the consult hit ledger as (tip, unit, entry).
+  // The would-hit shadow line stays a printed line.
   const hitLine = b.find(l => / would=hit /.test(l))!
   assert.equal(second.take(hitLine), false)
   assert.match(second.settle(0), /shipped=1 pulled=1$/)
   assert.deepEqual(say, [])
-  const ledger = readFileSync(
-    join(env.KOVO_DATA_DIR, 'gate-unit-cache', 'consult-hits.jsonl'),
-    'utf8',
-  )
-  assert.deepEqual(
-    ledger
-      .trim()
-      .split('\n')
-      .map(l => {
-        const { tip, unit, run, role } = JSON.parse(l) as Record<string, string>
-        return { tip, unit, run, role }
-      }),
-    [{ tip: unitSha, unit: 'rt:unit', run: 'run-b', role: 'pre-enqueue' }],
-  )
 })
 
 test('spoofed stderr: a unit-printed marker line (no nonce) is rejected; a red gate signs nothing', () => {

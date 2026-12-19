@@ -273,24 +273,37 @@ export function noteRead(st: UnitState, raw: RawFs, p: unknown, deep: boolean): 
 function noteAbs(st: UnitState, raw: RawFs, abs: string, deep: boolean): void {
   const hit = classify(st, abs)
   if (hit === undefined) return taint(st, { kind: 'outside_tree', path: abs })
-  if (hit.kind !== 'tree') return
+  // A tree path already read was already resolved through its links.
+  if (hit.kind === 'tree' && !noteTreeRead(st, raw, hit.dir, abs, deep)) return
+  // A path through a symlink also reads where it resolves, an own / deps path too: a link into the tree is a tree
+  // read, an escape out of the tree / allowed dirs taints. An own / deps path resolving inside its own (possibly
+  // linked) root moved through no link of its own.
+  const real = realpathLoose(raw, abs)
+  if (real === null || real === abs) return
+  if (hit.kind !== 'tree') {
+    const realDir = realpathLoose(raw, hit.dir)
+    if (realDir !== null && real === join(realDir, abs.slice(hit.dir.length + 1))) return
+  }
+  noteAbs(st, raw, real, deep)
+}
+
+/** Record the tree read `abs` under tree root `dir`; false when it was already recorded. */
+function noteTreeRead(st: UnitState, raw: RawFs, dir: string, abs: string, deep: boolean): boolean {
   const rel = abs
-    .slice(hit.dir.length + 1)
+    .slice(dir.length + 1)
     .split(sep)
     .join('/')
   const key = `${deep ? 'deep' : 'path'}:${rel}`
-  if (st.reads.has(key)) return
+  if (st.reads.has(key)) return false
   try {
-    addRead(st, key, pathState(raw, hit.dir, rel, deep))
+    addRead(st, key, pathState(raw, dir, rel, deep))
   } catch (err) {
     taint(st, {
       kind: 'trace_write_failed',
       detail: `read:${(err as NodeJS.ErrnoException).code ?? 'error'}:${rel}`,
     })
   }
-  // A path through a symlink also reads where it resolves: an escape out of the tree / allowed dirs taints.
-  const real = realpathLoose(raw, abs)
-  if (real !== null && real !== abs) noteAbs(st, raw, real, deep)
+  return true
 }
 
 /** Every ancestor `package.json` of a resolved repo module (`type` / `imports` / `exports` decide how it loads). */
@@ -577,7 +590,10 @@ export function patchChildren(st: UnitState): void {
         st.tracerHref,
         tracerImport(st),
       )
-      super(filename, { ...options, execArgv })
+      // The default env (`env` unset) is Node's native copy of the parent env, never read through the root's env
+      // proxy: spell it out as a copy taken through `process.env`, so every key the Worker can see is a traced read.
+      const env = options?.env ?? { ...process.env }
+      super(filename, { ...options, env, execArgv })
     }
   }
   Reflect.set(workerThreads, 'Worker', TracedWorker)
