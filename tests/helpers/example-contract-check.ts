@@ -50,6 +50,17 @@ function noteKovoCall(call: ts.CallExpression, member: string, facts: ExampleFac
     else facts.mintsDynamic = true
     return
   }
+  if (member === 'diff') {
+    // `kovo.diff` binds its literal `control` / `probe` arms to the slots of the same name.
+    if (first === undefined || !ts.isObjectLiteralExpression(first)) facts.rolesDynamic = true
+    else
+      for (const prop of first.properties) {
+        const key = ts.isSpreadAssignment(prop) ? null : propNameOf(prop.name)
+        if (key === null) facts.rolesDynamic = true
+        else if (key === 'control' || key === 'probe') facts.roleTags.add(key)
+      }
+    return
+  }
   if (member === 'bind') {
     if (first === undefined || !ts.isObjectLiteralExpression(first)) facts.rolesDynamic = true
     else

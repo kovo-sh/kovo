@@ -62,19 +62,23 @@ describe('registry worked examples carry their contract', () => {
   it('serial_twin_race example: two fresh-state twins, equal N, serial then one kovo.sync barrier, dry-run ready', async () => {
     const m = raceMode()
     const ex = m.exampleScript
-    assert.equal(ex.match(/role: 'freshState'/g)?.length, 2, 'one freshState per twin')
+    // Pure v2: each twin binds its own freshState / beforeRead / afterRead (a repeated kovo.bind adds the exchange).
+    assert.equal(ex.match(/kovo\.bind\(\{ freshState: /g)?.length, 2, 'one freshState per twin')
+    assert.equal(ex.match(/kovo\.bind\(\{ beforeRead: /g)?.length, 2, 'one beforeRead per twin')
+    assert.equal(ex.match(/kovo\.bind\(\{ afterRead: /g)?.length, 2, 'one afterRead per twin')
+    assert.doesNotMatch(ex, /role: /)
     assert.equal(ex.match(/kovo\.mint\('mutationCanary'\)/g)?.length, 2, 'one fresh mint per twin')
     assert.match(
       ex,
-      /const redeem = \(\) => kovo\.http\([^\n]*role: 'parallel' \}\)\nawait kovo\.sync\(Array\.from\(\{ length: N \}, \(\) => redeem\)\)/,
+      /const redeem = \(\) => kovo\.http\([^\n]*\)\nkovo\.bind\(\{ parallel: await kovo\.sync\(Array\.from\(\{ length: N \}, \(\) => redeem\)\) \}\)/,
     )
     assert.ok(
-      ex.indexOf("role: 'serial'") < ex.indexOf('kovo.sync('),
+      ex.indexOf('kovo.bind({ serial })') < ex.indexOf('kovo.sync('),
       'the serial twin runs before the barrier',
     )
     assert.match(
       ex,
-      /for \(let i = 0; i < N; i\+\+\) await kovo\.http\(a\.id, 'POST [^\n]*role: 'serial'/,
+      /for \(let i = 0; i < N; i\+\+\) serial\.push\(await kovo\.http\(a\.id, 'POST /,
     )
     const out = await dryRunContract({ oracle: 'serial_twin_race', script: ex })
     assert.equal(out.ready, true, out.lines.join(' | '))

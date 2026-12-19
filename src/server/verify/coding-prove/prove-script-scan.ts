@@ -53,6 +53,8 @@ const ASYNC_KOVO_MEMBERS: ReadonlySet<string> = new Set(['http', 'ws', 'fetchPag
 /** `kovo.bind` slot keys whose role tag differs from the key (the rest tag their own name). */
 const BIND_ARRAY_SLOT_TAGS: ReadonlyMap<string, string> = new Map([['controls', 'control']])
 const BIND_PARAMS_KEY = 'params'
+/** `kovo.diff` arm keys bound to the slot of their own name (`setup` / `observe` bind by host attribution). */
+const DIFF_SELF_SLOT_ARMS: ReadonlySet<string> = new Set(['control', 'probe'])
 
 const skipParens = (e: ts.Expression): ts.Expression =>
   ts.isParenthesizedExpression(e) ? skipParens(e.expression) : e
@@ -230,6 +232,21 @@ function noteBindCall(call: ts.CallExpression, facts: ScriptFacts): void {
   }
 }
 
+/** Slot tags one `kovo.diff({ control?, probe })` call provably binds (its literal `control` / `probe` arms). */
+function noteDiffCall(call: ts.CallExpression, facts: ScriptFacts): void {
+  const arg = call.arguments[0] === undefined ? undefined : skipParens(call.arguments[0])
+  if (arg === undefined || !ts.isObjectLiteralExpression(arg)) {
+    facts.rolesDynamic = true
+    return
+  }
+  for (const prop of arg.properties) {
+    const key =
+      ts.isSpreadAssignment(prop) || prop.name === undefined ? null : propNameOf(prop.name)
+    if (key === null) facts.rolesDynamic = true
+    else if (DIFF_SELF_SLOT_ARMS.has(key)) facts.roleTags.add(key)
+  }
+}
+
 function argsWriteFinding(sf: ts.SourceFile, node: ts.Node, key: string): LintFinding {
   const target = key === '' ? 'kovo.args' : `kovo.args.${key}`
   const k = key === '' ? 'key' : key
@@ -315,6 +332,7 @@ export function scanScript(script: string): ScriptScan {
         } else facts.mintsDynamic = true
       }
       if (called && node.name.text === 'bind') noteBindCall(call, facts)
+      if (called && node.name.text === 'diff') noteDiffCall(call, facts)
       if (node.name.text === 'chain') facts.declaresChain = true
     }
     const written = argsWriteOf(node)
