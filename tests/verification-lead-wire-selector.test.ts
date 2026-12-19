@@ -312,7 +312,15 @@ test('predicate 3 oracle: a refuted tenancy_canary public anchor never suppresse
         { id: `${id}-prb`, status: 200, persona: 'member_a', method: 'PUT', path: COLLECTION },
         ...(anonStatus === null
           ? []
-          : [{ id: `${id}-anon`, status: anonStatus, persona: null, method: 'PUT', path: COLLECTION }]),
+          : [
+              {
+                id: `${id}-anon`,
+                status: anonStatus,
+                persona: null,
+                method: 'PUT',
+                path: COLLECTION,
+              },
+            ]),
       ],
       { oracle, reasonCode, anon: anonStatus === null ? [] : [`${id}-anon`] },
     )
@@ -366,10 +374,14 @@ test('predicate 1 PRG: a live authenticated 302/303 mutation admits; an auth-bou
     )
   // Authenticated POST -> 303 to the created object; anonymous POST -> 302 to the sign-in page.
   const live = select([
-    prg('a', { status: 303, persona: 'member_a', location: '/api/orgs/42/api-keys' }, {
-      status: 302,
-      location: 'http://127.0.0.1:4410/session/new?next=/api/orgs/42/api-keys/rotate',
-    }),
+    prg(
+      'a',
+      { status: 303, persona: 'member_a', location: '/api/orgs/42/api-keys' },
+      {
+        status: 302,
+        location: 'http://127.0.0.1:4410/session/new?next=/api/orgs/42/api-keys/rotate',
+      },
+    ),
   ])
   assert.equal(live.leads.length, 1)
   assert.equal(live.leads[0]!.operationKey, 'POST /api/orgs/:id/api-keys/rotate')
@@ -380,20 +392,44 @@ test('predicate 1 PRG: a live authenticated 302/303 mutation admits; an auth-bou
   // Fail closed: same redirect target as the anonymous bounce (query ignored), no Location, no anonymous control,
   // an anonymous probe, a read method, or an anonymous redirect without a Location to compare.
   const cases: Array<[string, SealedKisRow]> = [
-    ['auth bounce', prg('b', { status: 303, persona: 'member_a', location: '/session/new?next=/x' }, {
-      status: 302,
-      location: '/session/new?next=/y',
-    })],
+    [
+      'auth bounce',
+      prg(
+        'b',
+        { status: 303, persona: 'member_a', location: '/session/new?next=/x' },
+        {
+          status: 302,
+          location: '/session/new?next=/y',
+        },
+      ),
+    ],
     ['no location', prg('n', { status: 303, persona: 'member_a' }, { status: 401 })],
     ['no anon control', prg('c', { status: 303, persona: 'member_a', location: '/done' }, null)],
     ['anon probe', prg('p', { status: 303, persona: null, location: '/done' }, { status: 401 })],
-    ['read method', prg('g', { status: 302, persona: 'member_a', location: '/done', method: 'GET' }, {
-      status: 401,
-    })],
-    ['anon redirect, no location', prg('l', { status: 302, persona: 'member_a', location: '/done' }, {
-      status: 302,
-    })],
-    ['301 is no PRG', prg('m', { status: 301, persona: 'member_a', location: '/done' }, { status: 401 })],
+    [
+      'read method',
+      prg(
+        'g',
+        { status: 302, persona: 'member_a', location: '/done', method: 'GET' },
+        {
+          status: 401,
+        },
+      ),
+    ],
+    [
+      'anon redirect, no location',
+      prg(
+        'l',
+        { status: 302, persona: 'member_a', location: '/done' },
+        {
+          status: 302,
+        },
+      ),
+    ],
+    [
+      '301 is no PRG',
+      prg('m', { status: 301, persona: 'member_a', location: '/done' }, { status: 401 }),
+    ],
   ]
   for (const [name, r] of cases) assert.deepEqual(dropsOf([r]), notLive, name)
 })

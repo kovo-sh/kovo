@@ -74,7 +74,10 @@ export type SubmitVerdictCall =
       readonly invocation: AttorneyInvocation
     }
 
-export function checkSubmitVerdictCall(brief: AttorneyBrief, rawArguments: string): SubmitVerdictCall {
+export function checkSubmitVerdictCall(
+  brief: AttorneyBrief,
+  rawArguments: string,
+): SubmitVerdictCall {
   let args: unknown
   try {
     args = JSON.parse(rawArguments)

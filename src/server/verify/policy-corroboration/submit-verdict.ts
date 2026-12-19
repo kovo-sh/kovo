@@ -118,7 +118,8 @@ export function submitVerdictRejectionText(
 ): string {
   const head = `${SUBMIT_VERDICT_TOOL_NAME} rejected (${parse.reason}: ${parse.detail}):`
   const tail = `Fix it and call ${SUBMIT_VERDICT_TOOL_NAME} again.`
-  const citation = 'each citation is {"path": "<repo-relative path>", "startLine": <int >= 1>, "endLine": <int >= 1>}'
+  const citation =
+    'each citation is {"path": "<repo-relative path>", "startLine": <int >= 1>, "endLine": <int >= 1>}'
   switch (parse.reason) {
     case 'not_an_object':
     case 'unexpected_key':

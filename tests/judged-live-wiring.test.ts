@@ -292,7 +292,11 @@ test('submit_verdict: alphabetical key order judges; an invalid call is a tool e
     const { storage, runId, session, events } = await fixture(t)
     const toolResults: string[] = []
     const script = [
-      JSON.stringify({ steelmanDefense: '  ', label: 'EXPLICIT_RESTRICTION_VIOLATED', citations: [CITE] }),
+      JSON.stringify({
+        steelmanDefense: '  ',
+        label: 'EXPLICIT_RESTRICTION_VIOLATED',
+        citations: [CITE],
+      }),
       '{"steelmanDefense": ',
       JSON.stringify({
         steelmanDefense: 'x',
@@ -327,12 +331,18 @@ test('decodeSubmitVerdict: key order is never read; steelman, label allowlist an
     const r = decodeSubmitVerdict(raw, offered)
     return r.kind === 'malformed' ? r.reason : 'parsed'
   }
-  assert.equal(reasonOf({ label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }), 'steelman_not_string')
+  assert.equal(
+    reasonOf({ label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
+    'steelman_not_string',
+  )
   assert.equal(
     reasonOf({ steelmanDefense: '', label: 'INSUFFICIENT_EVIDENCE', citations: [CITE] }),
     'steelman_not_string',
   )
-  assert.equal(reasonOf({ steelmanDefense: 'x', label: 'NOPE', citations: [CITE] }), 'label_not_offered')
+  assert.equal(
+    reasonOf({ steelmanDefense: 'x', label: 'NOPE', citations: [CITE] }),
+    'label_not_offered',
+  )
   assert.equal(
     reasonOf({ steelmanDefense: 'x', label: 'INSUFFICIENT_EVIDENCE', citations: [{ path: 'a' }] }),
     'citation_malformed',
