@@ -22,6 +22,7 @@ import { loadExportRedactionPolicy } from '../src/server/app/export/export-redac
 import {
   inspectExternalReport, stampExternalReportIntake, type ExternalReportIntake,
 } from '../src/server/discovery/external-report-intake.ts'
+import { stampFocusEndpointsIntake } from '../src/server/discovery/focus-endpoints-intake.ts'
 import { Execution, productionTurnTimeouts } from '../src/server/execution.ts'
 import { computeV9RunHardStop } from '../src/server/engine/live-adapters.ts'
 import { projectReposDir } from '../src/server/remediation/github-connector.ts'
@@ -555,6 +556,7 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       await labSeed?.bindRun(runId, labRunner) // split-horizon: the IdP alias reaches the run's cross-site browser
     }
     if (externalReport) stampExternalReportIntake(storage, runId, externalReport) // durable: never benchmark-eligible
+    stampFocusEndpointsIntake(storage, runId, opts.focusEndpoints) // dev-only focus: never benchmark-eligible
     if (resume) console.error(`[kovo] --resume-run ${resume.priorRunId}: ${JSON.stringify(hydrateCliResumeRun(storage, runId, resume))}`)
     if (opts.auditorBackend) armRunCodeAuditorBackend((auditorRunId = runId), opts.auditorBackend)
 

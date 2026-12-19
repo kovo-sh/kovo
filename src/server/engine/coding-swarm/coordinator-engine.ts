@@ -221,6 +221,7 @@ function renderRootBriefFor(i: RootBriefInput): string {
     maxChildren: i.maxChildren,
     wireIndex: { path: planePath(plane, WIRE_INDEX_FILE) },
     ...(cfg.focusReport ? { focusReport: cfg.focusReport } : {}),
+    ...(cfg.focusEndpoints ? { focusEndpoints: cfg.focusEndpoints } : {}),
   })
 }
 

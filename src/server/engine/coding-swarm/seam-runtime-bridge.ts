@@ -260,11 +260,14 @@ function resolveEngineConfig(
   const topology = seam.concurrencyTopology
   // `--focus-report` rides the run's stamped `--report` intake (never benchmark-eligible): its plane doc reaches the engine.
   const report = seam.swarmRuntime?.externalReport ?? null
+  // Dev-only `--focus-endpoint` rides its stamped intake (never benchmark-eligible) into the Root's Turn-0 brief.
+  const focusEndpoints = seam.swarmRuntime?.focusEndpoints ?? []
   const config = {
     target,
     budgetUsd,
     ...(topology ? { concurrencyTopology: topology } : {}),
     ...(report?.focusReport ? { focusReport: { sharedDoc: report.sharedDoc } } : {}),
+    ...(focusEndpoints.length > 0 ? { focusEndpoints } : {}),
   }
   // By descriptor: the horizon's `deadlineMs` stays a live (stall-credited) read the engine's stop gate re-reads.
   return Object.defineProperties(
