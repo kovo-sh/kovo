@@ -605,15 +605,10 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
             personas: entries.map(e => plantPersonaOf(e, whoamiOf.get(e.handle) ?? null)),
             signal,
           })
-  const liveness =
-    outcome.kind === 'planted' && outcome.telemetry.rowsPlanted > 0
-      ? await postPlantLiveness(entries, opts.whoami, whoami, signal)
-      : []
-  if (
-    outcome.kind === 'planted' &&
-    scoped.kind === 'scope' &&
-    liveness.some(l => l.kind === 'lost')
-  ) {
+  const rowsPlanted = outcome.kind === 'planted' ? outcome.telemetry.rowsPlanted : 0
+  const liveness = await postPlantLiveness(entries, opts.whoami, whoami, rowsPlanted, signal)
+  const lost = liveness.some(l => l.kind === 'lost')
+  if (lost && outcome.kind === 'planted' && scoped.kind === 'scope') {
     // D4: the plant broke a persona's session: undo every planted row, keep the bundle unchanged, fail closed.
     const rollback = await rollbackPlant(engineExec(env), scoped.scope, outcome, signal)
     writeBundle(opts.out, raw)

@@ -39,13 +39,15 @@ export type PostPlantLiveness =
 const wireAccepted = (w: WhoamiOutcome): boolean =>
   w.kind === 'attested' || (w.kind === 'failed' && 'credential' in w)
 
-/** Re-present every persona's credential to the declared readback after the plant (bundle order). */
+/** Re-present every persona's credential to the declared readback after a plant that wrote rows (bundle order). */
 export async function postPlantLiveness(
   entries: readonly PersonaBundleEntry[],
   readback: WhoamiReadback | null,
   before: readonly WhoamiOutcome[],
+  rowsPlanted: number,
   signal: AbortSignal,
 ): Promise<PostPlantLiveness[]> {
+  if (rowsPlanted === 0) return []
   const baseline = new Map(before.map(w => [w.handle, w]))
   const out: PostPlantLiveness[] = []
   for (const e of entries) {
