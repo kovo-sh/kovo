@@ -91,7 +91,10 @@ export function formatHookOutput(format: HookFormat, unread: UnreadInbox): Recor
         : { decision: 'block', reason: d.text }
     case 'agy-pre-invocation':
       return d.kind === 'terminate'
-        ? { injectSteps: [{ errorMessage: { userMessage: d.text } }], terminationBehavior: 'terminate' }
+        ? {
+            injectSteps: [{ errorMessage: { userMessage: d.text } }],
+            terminationBehavior: 'terminate',
+          }
         : { injectSteps: [{ systemMessage: { systemMessage: d.text } }], terminationBehavior: '' }
     case 'agy-stop':
       return d.kind === 'terminate' ? {} : { decision: 'continue', reason: d.text }
@@ -115,14 +118,23 @@ const HOOK_TIMEOUT_SEC = 10
 
 /** `<node> <this script> --inbox <inbox> --format <format>`, shell-quoted (every harness runs it via `sh -c`). */
 export function inboxHookCommand(inboxPath: string, format: HookFormat): string {
-  const argv = [process.execPath, WORKER_INBOX_HOOK_SCRIPT, '--inbox', inboxPath, '--format', format]
+  const argv = [
+    process.execPath,
+    WORKER_INBOX_HOOK_SCRIPT,
+    '--inbox',
+    inboxPath,
+    '--format',
+    format,
+  ]
   return argv.map(shellQuote).join(' ')
 }
 
 /** Claude Code `--settings <json>` hooks (merged with the tracked project hooks; `--setting-sources` keeps it). */
 export function claudeInboxHookArgs(worktree: string): string[] {
   const inbox = inboxPathFor(worktree)
-  const cmd = (f: HookFormat) => [{ type: 'command', command: inboxHookCommand(inbox, f), timeout: HOOK_TIMEOUT_SEC }]
+  const cmd = (f: HookFormat) => [
+    { type: 'command', command: inboxHookCommand(inbox, f), timeout: HOOK_TIMEOUT_SEC },
+  ]
   const settings = {
     hooks: {
       PostToolUse: [{ matcher: '*', hooks: cmd('claude-post-tool') }],
@@ -158,8 +170,12 @@ export const AGY_HOOK_NAME = 'kovo-worker-inbox'
 /** Writes `<hooksDir>/.agents/hooks.json` (agy's named-hook shape) and returns `--add-dir <hooksDir>`. */
 export function agyInboxHookArgs(worktree: string, hooksDir: string): string[] {
   const inbox = inboxPathFor(worktree)
-  const handler = (f: HookFormat) => [{ type: 'command', command: inboxHookCommand(inbox, f), timeout: HOOK_TIMEOUT_SEC }]
-  const hooks = { [AGY_HOOK_NAME]: { PreInvocation: handler('agy-pre-invocation'), Stop: handler('agy-stop') } }
+  const handler = (f: HookFormat) => [
+    { type: 'command', command: inboxHookCommand(inbox, f), timeout: HOOK_TIMEOUT_SEC },
+  ]
+  const hooks = {
+    [AGY_HOOK_NAME]: { PreInvocation: handler('agy-pre-invocation'), Stop: handler('agy-stop') },
+  }
   const dir = join(hooksDir, '.agents')
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   writeFileSync(join(dir, 'hooks.json'), `${JSON.stringify(hooks, null, 2)}\n`, { mode: 0o600 })

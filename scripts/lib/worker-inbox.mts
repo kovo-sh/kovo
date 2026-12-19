@@ -125,7 +125,9 @@ export function readCursor(inboxPath: string): number {
   }
   const n = Number(text.trim())
   if (!Number.isSafeInteger(n) || n < 0)
-    throw new Error(`worker-inbox: corrupt cursor ${JSON.stringify(text)} at ${cursorPathFor(inboxPath)}`)
+    throw new Error(
+      `worker-inbox: corrupt cursor ${JSON.stringify(text)} at ${cursorPathFor(inboxPath)}`,
+    )
   return n
 }
 
@@ -228,7 +230,8 @@ export function ensureInfoExcludes(
   const text = existsSync(file) ? readFileSync(file, 'utf8') : ''
   const have = new Set(text.split('\n'))
   const missing = entries.filter(e => !have.has(e))
-  if (missing.length) appendFileSync(file, `${text && !text.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`)
+  if (missing.length)
+    appendFileSync(file, `${text && !text.endsWith('\n') ? '\n' : ''}${missing.join('\n')}\n`)
   return missing
 }
 
@@ -259,15 +262,31 @@ export interface WorkerInboxFacts {
 export const formatInboxMarker = (f: WorkerInboxFacts): string =>
   `${WORKER_INBOX_MARKER}${Buffer.from(JSON.stringify(f), 'utf8').toString('base64')}`
 
+/** Typed field readers over one parsed JSON object (null = the field is absent or mistyped). */
+function fieldsOf(v: unknown) {
+  const o: Record<string, unknown> = v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+  const str = (k: string): string | null => (typeof o[k] === 'string' ? (o[k] as string) : null)
+  return {
+    str,
+    /** `{ ok, value }`: a string or an explicit null is ok; anything else is not. */
+    nullable: (k: string) => ({ ok: o[k] === null || typeof o[k] === 'string', value: str(k) }),
+    int: (k: string): number | null => (Number.isSafeInteger(o[k]) ? (o[k] as number) : null),
+    backend: (): WorkerBackend | null => (isWorkerBackend(o.backend) ? o.backend : null),
+    state: (): 'running' | 'exited' | null => (o.state === 'running' || o.state === 'exited' ? o.state : null),
+  }
+}
+
 function parseFacts(v: unknown): WorkerInboxFacts | null {
-  if (!v || typeof v !== 'object') return null
-  const o = v as Record<string, unknown>
-  const s = (k: string) => typeof o[k] === 'string'
-  const nullableStr = (k: string) => o[k] === null || s(k)
-  if (!s('stream') || !s('node') || !s('worktreeDir') || !s('inboxPath') || !s('updatedAt')) return null
-  if (!nullableStr('host') || !nullableStr('sessionId') || !isWorkerBackend(o.backend)) return null
-  if (!Number.isSafeInteger(o.pid) || (o.state !== 'running' && o.state !== 'exited')) return null
-  return o as unknown as WorkerInboxFacts
+  const f = fieldsOf(v)
+  const [stream, node, worktreeDir, inboxPath, updatedAt] = ['stream', 'node', 'worktreeDir', 'inboxPath', 'updatedAt'].map(f.str)
+  const host = f.nullable('host')
+  const sessionId = f.nullable('sessionId')
+  const backend = f.backend()
+  const pid = f.int('pid')
+  const state = f.state()
+  if (stream === null || node === null || worktreeDir === null || inboxPath === null || updatedAt === null) return null
+  if (!host.ok || !sessionId.ok || backend === null || pid === null || state === null) return null
+  return { stream, backend, node, host: host.value, worktreeDir, inboxPath, sessionId: sessionId.value, pid, state, updatedAt }
 }
 
 /** The LAST well-formed WORKER_INBOX marker for `stream` in a job log (a later marker supersedes the start one). */
@@ -278,7 +297,9 @@ export function parseInboxMarker(log: string, stream: string): WorkerInboxFacts 
     if (at === -1) continue
     let v: unknown = null
     try {
-      v = JSON.parse(Buffer.from(line.slice(at + WORKER_INBOX_MARKER.length).trim(), 'base64').toString('utf8'))
+      v = JSON.parse(
+        Buffer.from(line.slice(at + WORKER_INBOX_MARKER.length).trim(), 'base64').toString('utf8'),
+      )
     } catch {
       continue // a torn marker line is not a fact; an earlier or later intact marker still is
     }
@@ -335,16 +356,31 @@ export function readDispatchedRecord(stream: string, env: Env = process.env): Re
   } catch (err) {
     return { kind: 'corrupt', reason: (err as Error).message }
   }
-  const o = (v ?? {}) as Record<string, unknown>
-  const ok =
-    o.stream === stream &&
-    isWorkerBackend(o.backend) &&
-    Number.isSafeInteger(o.pid) &&
-    typeof o.jobLogDir === 'string' &&
-    (o.state === 'running' || o.state === 'exited')
-  return ok
-    ? { kind: 'ok', record: o as unknown as DispatchedStreamRecord }
-    : { kind: 'corrupt', reason: 'record shape mismatch' }
+  const f = fieldsOf(v)
+  const backend = f.backend()
+  const pid = f.int('pid')
+  const jobLogDir = f.str('jobLogDir')
+  const updatedAt = f.str('updatedAt')
+  const state = f.state()
+  const worktreeDir = f.nullable('worktreeDir')
+  const sessionId = f.nullable('sessionId')
+  const jobLog = f.nullable('jobLog')
+  if (f.str('stream') !== stream || backend === null || pid === null || jobLogDir === null || updatedAt === null)
+    return { kind: 'corrupt', reason: 'record shape mismatch' }
+  if (state === null || !worktreeDir.ok || !sessionId.ok || !jobLog.ok)
+    return { kind: 'corrupt', reason: 'record shape mismatch' }
+  const record: DispatchedStreamRecord = {
+    stream,
+    backend,
+    pid,
+    jobLogDir,
+    worktreeDir: worktreeDir.value,
+    sessionId: sessionId.value,
+    state,
+    jobLog: jobLog.value,
+    updatedAt,
+  }
+  return { kind: 'ok', record }
 }
 
 /** Newest `batch-*-<pid>-<stream>.log` under `dir` (run-batch's job-log name), else null. */
@@ -391,12 +427,26 @@ export function openWorkerInbox(i: {
     inboxPath: inboxPathFor(i.worktree),
     pid: process.pid,
   }
-  i.announce(formatInboxMarker({ ...base, sessionId: i.sessionId, state: 'running', updatedAt: now().toISOString() }))
+  i.announce(
+    formatInboxMarker({
+      ...base,
+      sessionId: i.sessionId,
+      state: 'running',
+      updatedAt: now().toISOString(),
+    }),
+  )
   return {
     inboxPath: base.inboxPath,
     settle(sessionId) {
       const sid = sessionId ?? i.sessionId
-      i.announce(formatInboxMarker({ ...base, sessionId: sid, state: 'exited', updatedAt: now().toISOString() }))
+      i.announce(
+        formatInboxMarker({
+          ...base,
+          sessionId: sid,
+          state: 'exited',
+          updatedAt: now().toISOString(),
+        }),
+      )
     },
   }
 }
@@ -434,7 +484,11 @@ export function publishDispatchedStream(
  * caller read from the WORKER_SESSION marker). A stream another dispatcher re-published since is left alone.
  */
 export function settleDispatchedStream(
-  i: { readonly stream: string; readonly jobLog: string | null; readonly claudeSessionId: string | null },
+  i: {
+    readonly stream: string
+    readonly jobLog: string | null
+    readonly claudeSessionId: string | null
+  },
   env: Env = process.env,
 ): void {
   const read = readDispatchedRecord(i.stream, env)
@@ -444,19 +498,26 @@ export function settleDispatchedStream(
   const marker = parseInboxMarker(log, i.stream)
   const sessionId = marker?.sessionId ?? i.claudeSessionId ?? read.record.sessionId
   const updatedAt = new Date().toISOString()
-  writeDispatchedRecord({ ...read.record, state: 'exited', jobLog: i.jobLog, sessionId, updatedAt }, env)
+  writeDispatchedRecord(
+    { ...read.record, state: 'exited', jobLog: i.jobLog, sessionId, updatedAt },
+    env,
+  )
 }
 
 export type DeliveryStatus = 'delivered' | 'pending'
 
 /** Per-record delivery status inside one live inbox: a line wholly before the cursor offset was delivered. */
-export function inboxDeliveryStatus(inboxText: string, cursor: number): Map<string, DeliveryStatus> {
+export function inboxDeliveryStatus(
+  inboxText: string,
+  cursor: number,
+): Map<string, DeliveryStatus> {
   const out = new Map<string, DeliveryStatus>()
   let offset = 0
   for (const line of inboxText.split('\n')) {
     const end = offset + Buffer.byteLength(line, 'utf8') + 1
     const parsed = line.trim() ? parseSteerLine(line) : null
-    if (parsed?.kind === 'record') out.set(parsed.record.id, end <= cursor ? 'delivered' : 'pending')
+    if (parsed?.kind === 'record')
+      out.set(parsed.record.id, end <= cursor ? 'delivered' : 'pending')
     offset = end
   }
   return out

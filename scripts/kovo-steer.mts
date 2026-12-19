@@ -47,7 +47,9 @@ import {
 type Env = Readonly<Record<string, string | undefined>>
 // dispatch-codex.mjs ships no typings (tsconfig has no allowJs): the one codex-binary resolver, through a typed import.
 type CodexLib = { resolveCodexBin(env: Env): string }
-const codexLib = (await import(new URL('./lib/dispatch-codex.mjs', import.meta.url).href)) as CodexLib
+const codexLib = (await import(
+  new URL('./lib/dispatch-codex.mjs', import.meta.url).href
+)) as CodexLib
 
 export const STEER_UNDELIVERED_EXIT = 3
 const USAGE_EXIT = 2
@@ -101,7 +103,8 @@ export function parseSteerArgs(argv: readonly string[]): SteerArgs {
   }
   if (extra.length) throw new UsageError(`unexpected arguments: ${extra.join(' ')}`)
   if (list) {
-    if (text !== undefined || urgent || terminate) throw new UsageError('--list takes no message or mode flags')
+    if (text !== undefined || urgent || terminate)
+      throw new UsageError('--list takes no message or mode flags')
     return { kind: 'list', stream, json }
   }
   if (text === undefined || !text.trim()) throw new UsageError('missing "<message>"')
@@ -130,8 +133,10 @@ export interface SteerPorts {
 
 export function resolveSteerTarget(stream: string, ports: SteerPorts): SteerTarget {
   const read = readDispatchedRecord(stream, ports.env)
-  if (read.kind === 'missing') return { kind: 'unknown', reason: `no dispatch record for stream ${stream}` }
-  if (read.kind === 'corrupt') return { kind: 'unknown', reason: `corrupt dispatch record: ${read.reason}` }
+  if (read.kind === 'missing')
+    return { kind: 'unknown', reason: `no dispatch record for stream ${stream}` }
+  if (read.kind === 'corrupt')
+    return { kind: 'unknown', reason: `corrupt dispatch record: ${read.reason}` }
   const r = read.record
   const log = r.jobLog ?? findJobLog(r.jobLogDir, r.pid, stream)
   const facts = log && existsSync(log) ? parseInboxMarker(readFileSync(log, 'utf8'), stream) : null
@@ -170,17 +175,32 @@ function ssh(host: string, cmd: string, input: string, ports: SteerPorts): strin
     timeout: STEER_SSH_TIMEOUT_MS,
   })
   if (r.status === 0) return String(r.stdout ?? '')
-  const why = String(r.stderr ?? '').trim().split('\n')[0] || r.error?.message || `exit ${r.status}`
+  const why =
+    String(r.stderr ?? '')
+      .trim()
+      .split('\n')[0] ||
+    r.error?.message ||
+    `exit ${r.status}`
   throw new Error(`ssh ${host}: ${why}`)
 }
 
 export type SteerDelivery =
-  | { readonly kind: 'inbox'; readonly transport: 'local' | 'ssh'; readonly node: string; readonly inboxPath: string }
+  | {
+      readonly kind: 'inbox'
+      readonly transport: 'local' | 'ssh'
+      readonly node: string
+      readonly inboxPath: string
+    }
   | { readonly kind: 'codex-queue'; readonly threadId: string }
   | {
       readonly kind: 'undelivered'
       readonly reason: string
-      readonly resume: { readonly backend: WorkerBackend; readonly sessionId: string; readonly node: string | null; readonly hint: string } | null
+      readonly resume: {
+        readonly backend: WorkerBackend
+        readonly sessionId: string
+        readonly node: string | null
+        readonly hint: string
+      } | null
     }
 
 function resumeHint(backend: WorkerBackend, sessionId: string): string {
@@ -194,7 +214,11 @@ function resumeHint(backend: WorkerBackend, sessionId: string): string {
   }
 }
 
-export function deliverSteer(stream: string, record: SteerRecord, ports: SteerPorts): SteerDelivery {
+export function deliverSteer(
+  stream: string,
+  record: SteerRecord,
+  ports: SteerPorts,
+): SteerDelivery {
   const t = resolveSteerTarget(stream, ports)
   switch (t.kind) {
     case 'live': {
@@ -203,7 +227,12 @@ export function deliverSteer(stream: string, record: SteerRecord, ports: SteerPo
         appendSteerRecord(f.inboxPath, record)
         return { kind: 'inbox', transport: 'local', node: f.node, inboxPath: f.inboxPath }
       }
-      ssh(sshHostOf(f, ports.env), `cat >> ${shellQuote(f.inboxPath)}`, serializeSteerRecord(record), ports)
+      ssh(
+        sshHostOf(f, ports.env),
+        `cat >> ${shellQuote(f.inboxPath)}`,
+        serializeSteerRecord(record),
+        ports,
+      )
       return { kind: 'inbox', transport: 'ssh', node: f.node, inboxPath: f.inboxPath }
     }
     case 'starting':
@@ -211,21 +240,44 @@ export function deliverSteer(stream: string, record: SteerRecord, ports: SteerPo
     case 'unknown':
       return { kind: 'undelivered', reason: t.reason, resume: null }
     case 'exited': {
-      if (!t.sessionId) return { kind: 'undelivered', reason: 'the worker exited and saved no session id', resume: null }
+      if (!t.sessionId)
+        return {
+          kind: 'undelivered',
+          reason: 'the worker exited and saved no session id',
+          resume: null,
+        }
       const local = t.node === null || t.node === 'local'
       if (t.backend === 'codex' && local) {
         const bin = codexLib.resolveCodexBin(ports.env)
         const args = ['queue', '--thread', t.sessionId, '--message', record.text]
-        const r = ports.spawnSync(bin, args, { encoding: 'utf8', env: ports.env as NodeJS.ProcessEnv, stdio: ['ignore', 'pipe', 'pipe'] })
+        const r = ports.spawnSync(bin, args, {
+          encoding: 'utf8',
+          env: ports.env as NodeJS.ProcessEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
         if (r.status !== 0) {
-          const why = String(r.stderr ?? '').trim().split('\n')[0] || r.error?.message || `exit ${r.status}`
+          const why =
+            String(r.stderr ?? '')
+              .trim()
+              .split('\n')[0] ||
+            r.error?.message ||
+            `exit ${r.status}`
           throw new Error(`codex queue: ${why}`)
         }
         return { kind: 'codex-queue', threadId: t.sessionId }
       }
-      const resume = { backend: t.backend, sessionId: t.sessionId, node: t.node, hint: resumeHint(t.backend, t.sessionId) }
+      const resume = {
+        backend: t.backend,
+        sessionId: t.sessionId,
+        node: t.node,
+        hint: resumeHint(t.backend, t.sessionId),
+      }
       const where = local ? '' : ` on node ${t.node}`
-      return { kind: 'undelivered', reason: `the worker exited; its session is saved${where}`, resume }
+      return {
+        kind: 'undelivered',
+        reason: `the worker exited; its session is saved${where}`,
+        resume,
+      }
     }
   }
 }
@@ -275,7 +327,11 @@ const deliveryLine = (stream: string, r: SteerRecord, d: SteerDelivery): string 
   }
 }
 
-export function runSteer(argv: readonly string[], ports: SteerPorts, out: (s: string) => void): number {
+export function runSteer(
+  argv: readonly string[],
+  ports: SteerPorts,
+  out: (s: string) => void,
+): number {
   let args: SteerArgs
   try {
     args = parseSteerArgs(argv)
@@ -287,7 +343,8 @@ export function runSteer(argv: readonly string[], ports: SteerPorts, out: (s: st
   const auditPath = steerAuditPath(args.stream, ports.env)
   if (args.kind === 'list') {
     const rows = listSteers(args.stream, auditPath, ports)
-    if (args.json) out(`${JSON.stringify({ stream: args.stream, auditPath, steers: rows }, null, 2)}\n`)
+    if (args.json)
+      out(`${JSON.stringify({ stream: args.stream, auditPath, steers: rows }, null, 2)}\n`)
     else
       out(
         rows.length
@@ -299,7 +356,8 @@ export function runSteer(argv: readonly string[], ports: SteerPorts, out: (s: st
   const record = newSteerRecord({ text: args.text, mode: args.mode, from: args.from })
   appendSteerRecord(auditPath, record) // durable audit first: a failed delivery is still on record
   const delivery = deliverSteer(args.stream, record, ports)
-  if (args.json) out(`${JSON.stringify({ stream: args.stream, record, delivery, auditPath }, null, 2)}\n`)
+  if (args.json)
+    out(`${JSON.stringify({ stream: args.stream, record, delivery, auditPath }, null, 2)}\n`)
   else out(`${deliveryLine(args.stream, record, delivery)}\n`)
   return delivery.kind === 'undelivered' ? STEER_UNDELIVERED_EXIT : 0
 }
