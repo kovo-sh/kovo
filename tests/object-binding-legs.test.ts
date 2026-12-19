@@ -667,3 +667,27 @@ test('R3-05 P0 selector: a post-probe readback declaring an unattested parent au
     `parent_mint:${LIST}`,
   )
 })
+
+test('R3-05 review selector: an audience pair an unrelated owner read served never attests the parent record', () => {
+  // Pre-probe owner read of another object serving the same `(visible, true)` pair the parent readback declares.
+  const profile: Arm = {
+    id: 'profile',
+    who: 'alice',
+    method: 'GET',
+    target: '/profile',
+    status: 200,
+    response: JSON.stringify({ handle: 'alice', visible: true }),
+  }
+  const readback = (response: object): Arm => ({
+    id: 'readback',
+    who: 'alice',
+    method: 'GET',
+    target: `/lists/${LIST}`,
+    status: 200,
+    response: JSON.stringify(response),
+  })
+  const arms = (after: Arm) => [profile, parent(), child, probe(`/lists/${LIST}`), after]
+  assert.equal(selectedOf(arms(readback({ id: LIST, visible: true }))), 'vetoed:not_addressed')
+  // Clean twin: the readback declares only pairs the parent's own mint record served.
+  assert.equal(selectedOf(arms(readback({ id: LIST }))), `parent_mint:${LIST}`)
+})

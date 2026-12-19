@@ -103,7 +103,7 @@ export function roundParentSound(
     placedUnderMint(at, v, mint) &&
     ownCreatedRecord(c, v, mint) &&
     cleanParentCustody(c, v, mint) &&
-    servedRecordsAttested(c, v) &&
+    servedRecordsAttested(c, v, mint) &&
     issuedProbeSlots(c, v, at)
   )
 }
@@ -162,26 +162,34 @@ function jsonPairs(text: string): ReadonlySet<string> | null {
   return walk.kind === 'complete' ? pairs : null
 }
 
-/** The `(key, scalar)` pairs `x` sent in its JSON request body or was served in its JSON response body. */
-function exchangePairs(c: ParentGuardCase, x: BindingExchange): ReadonlySet<string> {
-  const body = responseTextOf(c.view, x)
-  const sent = typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
-  const served = body.kind === 'text' ? jsonPairs(body.text) : null
-  return new Set([...(sent ?? []), ...(served ?? [])])
+/**
+ * The `(key, scalar)` pairs `x` attests for `v` itself: its JSON request body when `x` is the parent mint or its request
+ * addresses `v`, and the direct pairs of its JSON response records holding `v`. A pair `x` sent or was served for some
+ * other object (an unrelated owner read serving a `visibility: public` profile, say) never attests `v`'s audience.
+ */
+function objectPairs(
+  c: ParentGuardCase,
+  x: BindingExchange,
+  v: string,
+  mint: BindingExchange,
+): string[] {
+  const addresses = x.ref === mint.ref || requestCarries(x.request, v) === 'present'
+  const sent = addresses && typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
+  return [...(sent ?? []), ...(jsonRecordsHolding(c.view, x.ref, v) ?? []).flatMap(directPairs)]
 }
 
 /**
  * Every `(key, scalar)` pair of every record holding `v` that the probe, or any owner 2xx exchange surely after the
- * probe, served was sent or served by a current owner exchange surely before the probe (the `ownCreatedRecord` doctrine
- * on the probe side and past it): a record that declares an attribute the owner never wrote or saw before the probe (a
+ * probe, served was attested FOR `v` (`objectPairs`) by a current owner exchange surely before the probe (the
+ * `ownCreatedRecord` doctrine on the probe side and past it): a record that declares an attribute the owner never wrote or saw before the probe (a
  * server-defaulted visibility, say, first shown by a post-probe owner readback) is an audience the kernel cannot read,
  * so it never promotes. `cleanParentCustody` already vetoes any exchange not surely after the probe that carries `v`,
  * and the selector's `foreign_held` veto any non-owner exchange holding it; this closes the owner window past the
  * probe. A bodiless response declares nothing; any other response carrying `v` without a complete lossless JSON
  * reading vetoes.
  */
-function servedRecordsAttested(c: ParentGuardCase, v: string): boolean {
-  const attested = new Set(ownerIssuers(c).flatMap(x => [...exchangePairs(c, x)]))
+function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExchange): boolean {
+  const attested = new Set(ownerIssuers(c).flatMap(x => objectPairs(c, x, v, mint)))
   const later = c.ledger.filter(
     x =>
       x.principal === c.owner &&
