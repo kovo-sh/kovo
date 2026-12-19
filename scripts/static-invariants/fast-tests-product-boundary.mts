@@ -13,11 +13,15 @@
  */
 import { posix } from 'node:path'
 import ts from 'typescript-v6'
-import type { FixtureFiles, RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import type {
+  FixtureFiles,
+  RepoInvariant,
+  RepoInvariantContext,
+} from '../check-repo-invariants.mts'
 
 const ROSTER = 'scripts/fast-tests-tooling-roster.json'
 const TIMINGS = 'scripts/fast-test-timings.json'
-const MAX_CAPPED_FILES = 20
+const MAX_CAPPED_FILES = 20 // kovo-cap: render:lane=tooling-test-cap (TEST-DEL-TOOLING-CAP: a ceiling)
 const MAX_CAPPED_CPU_MS = 15_000
 const MAX_FILE_CPU_MS = 1_500
 const PRODUCT_ROOT = /^(?:src|worker)\//
@@ -48,7 +52,8 @@ function readRoster(ctx: RepoInvariantContext): ReadonlyMap<string, ReadonlySet<
 
 function readTimings(ctx: RepoInvariantContext): Readonly<Record<string, number>> {
   const files = (JSON.parse(ctx.read(TIMINGS)) as { files?: unknown }).files
-  if (typeof files !== 'object' || files === null) throw new Error(`${TIMINGS} must carry a "files" object`)
+  if (typeof files !== 'object' || files === null)
+    throw new Error(`${TIMINGS} must carry a "files" object`)
   return files as Record<string, number>
 }
 
@@ -133,22 +138,32 @@ function check(ctx: RepoInvariantContext): readonly string[] {
       cappedFiles += 1
       cappedCpuMs += ms
       if (spawns)
-        out.push(`${file}: pure-tooling fast test starts a subprocess; call the script's exported main in-process`)
+        out.push(
+          `${file}: pure-tooling fast test starts a subprocess; call the script's exported main in-process`,
+        )
       if (ms > MAX_FILE_CPU_MS)
         out.push(`${file}: ${ms}ms > ${MAX_FILE_CPU_MS}ms per pure-tooling fast test`)
       continue
     }
     if (spawns && !debt.has('spawns'))
-      out.push(`${file}: legacy pure-tooling test started spawning (new debt); call main in-process`)
+      out.push(
+        `${file}: legacy pure-tooling test started spawning (new debt); call main in-process`,
+      )
     if (!spawns && debt.has('spawns'))
       out.push(`${ROSTER}: ${file} no longer spawns; drop its "spawns" debt tag`)
     if (ms > MAX_FILE_CPU_MS && !debt.has('slow'))
-      out.push(`${file}: legacy pure-tooling test grew to ${ms}ms > ${MAX_FILE_CPU_MS}ms (new debt)`)
+      out.push(
+        `${file}: legacy pure-tooling test grew to ${ms}ms > ${MAX_FILE_CPU_MS}ms (new debt)`,
+      )
   }
   if (cappedFiles > MAX_CAPPED_FILES)
-    out.push(`${cappedFiles} capped pure-tooling fast tests > ${MAX_CAPPED_FILES}; target src/** behaviour instead`)
+    out.push(
+      `${cappedFiles} capped pure-tooling fast tests > ${MAX_CAPPED_FILES}; target src/** behaviour instead`,
+    )
   if (cappedCpuMs > MAX_CAPPED_CPU_MS)
-    out.push(`capped pure-tooling fast tests cost ${cappedCpuMs}ms > ${MAX_CAPPED_CPU_MS}ms CPU in total`)
+    out.push(
+      `capped pure-tooling fast tests cost ${cappedCpuMs}ms > ${MAX_CAPPED_CPU_MS}ms CPU in total`,
+    )
   return out
 }
 

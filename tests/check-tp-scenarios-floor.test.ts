@@ -70,12 +70,21 @@ const BASE = fixtureCommit(
   },
   { mark: 1 },
 )
-const DROP = fixtureCommit('work', 'drop active scenario\n\nVerdict-flip: retire scenario', {}, { from: ':1' })
+const DROP = fixtureCommit(
+  'work',
+  'drop active scenario\n\nVerdict-flip: retire scenario',
+  {},
+  { from: ':1' },
+)
 const STREAM = `${BASE}${DROP.slice(0, -1)}D ${DIR}\n\ndone\n`
 
 /** Ambient `GIT_*` (e.g. a hook's `GIT_DIR`) and the gate base override never reach the in-process gates. */
 const ENV: Record<string, string | undefined> = {
-  ...Object.fromEntries(Object.keys(process.env).filter(k => k.startsWith('GIT_')).map(k => [k, undefined])),
+  ...Object.fromEntries(
+    Object.keys(process.env)
+      .filter(k => k.startsWith('GIT_'))
+      .map(k => [k, undefined]),
+  ),
   KOVO_GATE_BASE_REF: undefined,
 }
 
@@ -125,13 +134,22 @@ describe('TP scenario active floor', () => {
     const root = fixture(t)
     const argv = ['--root', root, '--base', 'main']
     const clean = await run(registries, argv)
-    assert.match(clean.out, /ok {3}tp-scenarios 2 scenario\(s\), 1 substrate file\(s\), active floor vs base/)
-    writeFileSync(join(root, `${DIR}/${OTHER_STEM}.json`), `${JSON.stringify({ ...ACTIVE, pk: CANARY }, null, 2)}\n`)
+    assert.match(
+      clean.out,
+      /ok {3}tp-scenarios 2 scenario\(s\), 1 substrate file\(s\), active floor vs base/,
+    )
+    writeFileSync(
+      join(root, `${DIR}/${OTHER_STEM}.json`),
+      `${JSON.stringify({ ...ACTIVE, pk: CANARY }, null, 2)}\n`,
+    )
     unlinkSync(join(root, fileOf(ACTIVE)))
     const mutant = await run(registries, argv)
     assert.notEqual(mutant.status, 0, mutant.out)
     assert.match(mutant.out, /zero-contention-registries FAIL/)
-    assert.match(mutant.out, /FAIL \[R2:not_in_vocabulary\] tests\/parity\/tp-scenarios\/0123456789abcdef\.json at \$\.pk/)
+    assert.match(
+      mutant.out,
+      /FAIL \[R2:not_in_vocabulary\] tests\/parity\/tp-scenarios\/0123456789abcdef\.json at \$\.pk/,
+    )
     assert.match(mutant.out, /FAIL \[R4:active_floor_regression\]/)
   })
 })

@@ -150,27 +150,51 @@ describe('static workspace snapshot', () => {
     writeFileSync(join(repoRoot, '.git', 'config'), '[core]\n\trepositoryformatversion = 0\n')
     writeFileSync(join(repoRoot, 'dist', 'bundle.js'), "app.get('/from-dist', () => {});\n")
     writeFileSync(join(repoRoot, 'build', 'out.js'), "app.get('/from-build', () => {});\n")
-    writeFileSync(join(repoRoot, 'vendor', 'lib', 'vendored.py'), "@app.get('/from-vendor')\ndef v(): pass\n")
+    writeFileSync(
+      join(repoRoot, 'vendor', 'lib', 'vendored.py'),
+      "@app.get('/from-vendor')\ndef v(): pass\n",
+    )
 
     // Binary files (both known binary extension AND NUL-byte payload in .ts-like or .txt file)
-    writeFileSync(join(repoRoot, 'logo.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]))
-    writeFileSync(join(repoRoot, 'services', 'api', 'src', 'binary-blob.js'), Buffer.from([0x2f, 0x2f, 0x00, 0xff, 0xfe]))
+    writeFileSync(
+      join(repoRoot, 'logo.png'),
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]),
+    )
+    writeFileSync(
+      join(repoRoot, 'services', 'api', 'src', 'binary-blob.js'),
+      Buffer.from([0x2f, 0x2f, 0x00, 0xff, 0xfe]),
+    )
 
     // Secret files (MUST NEVER be read into sourceByPath)
     writeFileSync(join(repoRoot, '.env'), `API_KEY=${SECRET_CANARIES.dotenv}\n`)
     writeFileSync(join(repoRoot, '.env.local'), `LOCAL_SECRET=${SECRET_CANARIES.dotenvLocal}\n`)
     writeFileSync(join(repoRoot, '.env.production'), `PROD_SECRET=${SECRET_CANARIES.dotenvProd}\n`)
-    writeFileSync(join(repoRoot, 'tls.key'), `-----BEGIN PRIVATE KEY-----\n${SECRET_CANARIES.keyFile}\n`)
-    writeFileSync(join(repoRoot, 'ca.pem'), `-----BEGIN CERTIFICATE-----\n${SECRET_CANARIES.pemFile}\n`)
+    writeFileSync(
+      join(repoRoot, 'tls.key'),
+      `-----BEGIN PRIVATE KEY-----\n${SECRET_CANARIES.keyFile}\n`,
+    )
+    writeFileSync(
+      join(repoRoot, 'ca.pem'),
+      `-----BEGIN CERTIFICATE-----\n${SECRET_CANARIES.pemFile}\n`,
+    )
     writeFileSync(join(repoRoot, 'github.pat'), `${SECRET_CANARIES.patFile}\n`)
     writeFileSync(join(repoRoot, 'heldout.salt'), `${SECRET_CANARIES.saltFile}\n`)
-    writeFileSync(join(repoRoot, 'credentials.json'), JSON.stringify({ token: SECRET_CANARIES.credsJson }))
+    writeFileSync(
+      join(repoRoot, 'credentials.json'),
+      JSON.stringify({ token: SECRET_CANARIES.credsJson }),
+    )
     writeFileSync(join(repoRoot, 'credentials', 'model-key'), `${SECRET_CANARIES.credsDir}\n`)
     writeFileSync(join(repoRoot, 'id_rsa'), `${SECRET_CANARIES.sshKey}\n`)
 
     // Symlink escape attempts (must NEVER be followed)
-    writeFileSync(join(outsideDir, 'outside.ts'), `// ${SECRET_CANARIES.outsideSymlink}\napp.get('/outside-escape', () => {})\n`)
-    symlinkSync(join(outsideDir, 'outside.ts'), join(repoRoot, 'services', 'api', 'src', 'linked.ts'))
+    writeFileSync(
+      join(outsideDir, 'outside.ts'),
+      `// ${SECRET_CANARIES.outsideSymlink}\napp.get('/outside-escape', () => {})\n`,
+    )
+    symlinkSync(
+      join(outsideDir, 'outside.ts'),
+      join(repoRoot, 'services', 'api', 'src', 'linked.ts'),
+    )
     symlinkSync(outsideDir, join(repoRoot, 'linked-outside-dir'))
 
     return { root, reposDir, outsideDir }
@@ -187,12 +211,24 @@ describe('static workspace snapshot', () => {
       writeFileSync(join(repoRoot, 'keep.log'), 'kept\n')
       writeFileSync(join(repoRoot, 'schema.graphql'), 'type Query { ok: Int }\n')
       writeFileSync(join(repoRoot, 'asset.svg'), Buffer.from([0x3c, 0x73, 0x00, 0x01]))
-      const snapshot = buildStaticWorkspaceSnapshot(reposDir, { retainSource: rel => rel.endsWith('.graphql') })
+      const snapshot = buildStaticWorkspaceSnapshot(reposDir, {
+        retainSource: rel => rel.endsWith('.graphql'),
+      })
 
       assert.deepEqual([...snapshot.sourceByPath.keys()], ['acme/shop/schema.graphql'])
-      assert.ok(snapshot.files.includes('acme/shop/keep.log'), 'a negated .gitignore rule re-includes the file')
-      assert.ok(snapshot.files.includes('acme/shop/services/api/src/orders.ts'), 'non-retained text files stay listed')
-      for (const gone of ['acme/shop/gen/out/schema.graphql', 'acme/shop/debug.log', 'acme/shop/asset.svg']) {
+      assert.ok(
+        snapshot.files.includes('acme/shop/keep.log'),
+        'a negated .gitignore rule re-includes the file',
+      )
+      assert.ok(
+        snapshot.files.includes('acme/shop/services/api/src/orders.ts'),
+        'non-retained text files stay listed',
+      )
+      for (const gone of [
+        'acme/shop/gen/out/schema.graphql',
+        'acme/shop/debug.log',
+        'acme/shop/asset.svg',
+      ]) {
         assert.equal(snapshot.files.includes(gone), false, `${gone} must be excluded`)
       }
     })
@@ -229,7 +265,15 @@ describe('static workspace snapshot', () => {
       }
 
       // Excluded directories must never appear
-      for (const dir of ['node_modules/', '.git/', 'dist/', 'build/', 'vendor/', 'credentials/', 'linked-outside-dir/']) {
+      for (const dir of [
+        'node_modules/',
+        '.git/',
+        'dist/',
+        'build/',
+        'vendor/',
+        'credentials/',
+        'linked-outside-dir/',
+      ]) {
         assert.equal(
           allPaths.some(p => p.includes(dir)),
           false,
@@ -292,7 +336,10 @@ describe('static workspace snapshot', () => {
         maxTotalBytes: 4096,
       })
       assert.equal(capped.walkStats.walkCount, 1)
-      assert.ok(capped.walkStats.bytesRead <= 4096, `bytesRead (${capped.walkStats.bytesRead}) exceeded cap 4096`)
+      assert.ok(
+        capped.walkStats.bytesRead <= 4096,
+        `bytesRead (${capped.walkStats.bytesRead}) exceeded cap 4096`,
+      )
 
       // Immutability assertions
       assert.equal(Object.isFrozen(capped), true)
@@ -303,7 +350,8 @@ describe('static workspace snapshot', () => {
         TypeError,
       )
       assert.throws(
-        () => (capped.sourceByPath as unknown as Map<string, string>).delete('acme/shop/package.json'),
+        () =>
+          (capped.sourceByPath as unknown as Map<string, string>).delete('acme/shop/package.json'),
         TypeError,
       )
       assert.throws(
@@ -312,7 +360,9 @@ describe('static workspace snapshot', () => {
       )
 
       // Missing directory returns empty immutable snapshot cleanly
-      const missing = buildStaticWorkspaceSnapshot(join(reposDir, 'does-not-exist'), { retainSource: () => true })
+      const missing = buildStaticWorkspaceSnapshot(join(reposDir, 'does-not-exist'), {
+        retainSource: () => true,
+      })
       assert.equal(missing.walkStats.walkCount, 1)
       assert.equal(missing.walkStats.filesScanned, 0)
       assert.equal(missing.files.length, 0)
