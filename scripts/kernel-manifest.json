@@ -3753,7 +3753,6 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/flow-canary.ts::evaluateFlowCanary",
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
@@ -3800,12 +3799,9 @@
     {
       "file": "src/server/kernel/support/collection-membership.ts",
       "reasons": [
-        "call_graph_reachable",
-        "export_signature"
+        "call_graph_reachable"
       ],
-      "matchedExports": [
-        "assessCollectionMembership"
-      ],
+      "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
@@ -4521,8 +4517,6 @@
         "export_signature"
       ],
       "matchedExports": [
-        "assessMissingAuthenticationBoundary",
-        "assessMissingAuthenticationClaim",
         "assessMissingAuthenticationDifferential",
         "verifyMissingAuthenticationReceipt"
       ],

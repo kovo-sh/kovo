@@ -7,10 +7,9 @@
  *     lattice edge; a peer of the actor's own tier never counts as an owner-side `atLeast` holder;
  *   - FP pins: a member-vs-member feature flag, a horizontal `editor` / `manager` reverse allow, and a sibling read guard
  *     next to a member-readable GET never confirm;
- *   - R3-05 live clean-twin FP_P0 (`parent_entity_read_gate` retired): a member-readable child route under an admin-only
- *     parent route passes every legacy parent-gate leg and still rejects (corpus pin
- *     `tests/parity/corpus/r305-s5s2-parent-gate-member-readable-child-fp.json`); the host resolves no parent-gate
- *     premise for it, so no read sandwich is ever brokered.
+ *   - R3-05 live clean-twin FP_P0 (the parent-gate premise kind is deleted from the kernel): for a member-readable child
+ *     route under an admin-only parent route (corpus `tests/parity/corpus/r305-s5s2-parent-gate-member-readable-child-fp.json`)
+ *     the host resolves no read premise, so no read sandwich is ever brokered.
  */
 import { withWireText } from './helpers/wire-text-fixtures.ts'
 import assert from 'node:assert/strict'
@@ -397,36 +396,7 @@ const fpExchanges = fpCase.exchanges.map((e, i): Ex => {
 const fpById = (id: string): Ex => fpExchanges.find(x => x.exchangeId === id)!
 const FP_PROBE = fpById('prb')
 
-describe('R3-05 retired parent_entity_read_gate: member-readable child under an admin-only parent', () => {
-  it(`@kernel FP pin ${FP_CASE}: every legacy leg holds, the gate still rejects`, () => {
-    assert.equal(fpCase.expected.confirmed, false)
-    const r = evaluateIntraTenantRbac({
-      probeExchange: FP_PROBE,
-      premise: {
-        kind: 'parent_entity_read_gate',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: FP_PROBE.path })
-          .operationKey,
-        requiredRole: 'admin',
-        entityId: 'rel_8f3a21',
-        ownerParentId: 'own_parent',
-        memberDeniedId: 'member_w',
-        memberAliveId: 'member_alive',
-        reDeniedId: 'member_redeny',
-        ownerReadId: 'priv',
-        sibEffectRank: 0,
-        probeEffectRank: 0,
-      },
-      targetTenant: 'org-a',
-      privilegedControlExchange: fpById('priv'),
-      anonExchanges: [fpById('anon')],
-      transcript: fpExchanges.filter(x => x.exchangeId !== 'prb'),
-    })
-    assert.equal(r.confirmed, false)
-    // The terminal reject: no earlier leg fired, so before the retirement this transcript confirmed.
-    assert.equal(r.rejectedBy, 'parent_read_gate_unproven_child_guard', r.reason)
-  })
-
+describe('R3-05 retired parent read gate: member-readable child under an admin-only parent', () => {
   it('host: the parent-route ledger 403 resolves no premise for the child read (no sandwich legs requested)', () => {
     const rec = (e: Ex): RecordedRequestExchange => ({
       exchangeId: e.exchangeId,

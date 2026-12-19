@@ -27,13 +27,7 @@
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import {
-  hasPublicAccessVeto,
-  hasReflectionInRequest,
-  isHttp2xx,
-  isObjectIdKey,
-  isSubstantiveSuccess,
-} from '../fact-graph/predicates.ts'
+import { isHttp2xx, isObjectIdKey, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import {
   bindEvidence,
@@ -48,9 +42,7 @@ import {
 } from '../support/request-credentials.ts'
 import { responseLeaves, type ResponseCarrier } from '../support/response-leaves.ts'
 import { basePath, mayShareAddress, queryValues } from '../support/resource-identity.ts'
-import { assessCollectionMembership, ownerCreateMints } from '../support/collection-membership.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { canaryByteForms, carriesAnyCanaryForm } from '../support/canary-bytes.ts'
 import {
   foldOutcome,
   foldSealedOutcome,
@@ -64,7 +56,6 @@ import {
   custodyResponseHdrs,
   foldedLeafPaths,
   jsonStatesDiffer,
-  NO_CALIBRATION,
   sharedCallerCalibration,
   withinCalibration,
 } from '../support/rbac-premise-helpers.ts'
@@ -556,7 +547,23 @@ function addedFramingValues(w: FactExchange, pf: FactExchange): string[] | null 
   }
   return [...new Set(out.map(s => s.trim().toLowerCase()).filter(Boolean))]
 }
-/** Folded values of path segments `pf` adds below `w` (parent-gate child segments; empty when base paths match). */
+/** Non-empty base-path segments, rejecting dot/matrix-param/backslash traversals and undecodable percent escapes. */
+function cleanSegs(f: FactExchange): string[] | null {
+  const out: string[] = []
+  for (const seg of basePath(f.pathAndQuery).split('/').filter(Boolean)) {
+    let d: string
+    try {
+      d = decodeURIComponent(seg)
+    } catch {
+      return null
+    }
+    if (d === '.' || d === '..' || d.includes('/') || d.includes('\\') || d.includes(';'))
+      return null
+    out.push(seg)
+  }
+  return out
+}
+/** Folded values of path segments `pf` adds below `w` (empty when base paths match). */
 function addedPathValues(w: FactExchange, pf: FactExchange): string[] | null {
   const ws = cleanSegs(w),
     ps = cleanSegs(pf)
@@ -720,365 +727,10 @@ const assertNever = (x: never): never => {
 }
 
 /**
- * C68-W2-K2 Tier-R2a `parent_entity_read_gate` (RETIRED, R3-05 live clean-twin FP_P0): a 403 on a path-prefix parent
- * route never proves a role restriction on a distinct child route, so the premise always rejects (never confirms).
- */
-export type ParentEntityReadGatePremise = {
-  readonly kind: 'parent_entity_read_gate'
-  readonly hostVerified: boolean
-  readonly operationKey: string
-  readonly opId?: string
-  readonly requiredRole: string
-  readonly attestedAuthHeaders?: readonly string[]
-  /** `E`; parent read pair (`W`); alive, re-denial and the owner read of the probe's exact request; ranks 0 / 0. */
-  readonly entityId: string
-  readonly ownerParentId: string
-  readonly memberDeniedId: string
-  readonly memberAliveId: string
-  readonly reDeniedId: string
-  readonly ownerReadId: string
-  readonly sibEffectRank: DynamicEffectRank
-  readonly probeEffectRank: DynamicEffectRank
-}
-
-/** Non-empty base-path segments, rejecting dot/matrix-param/backslash traversals and undecodable percent escapes. */
-function cleanSegs(f: FactExchange): string[] | null {
-  const out: string[] = []
-  for (const seg of basePath(f.pathAndQuery).split('/').filter(Boolean)) {
-    let d: string
-    try {
-      d = decodeURIComponent(seg)
-    } catch {
-      return null
-    }
-    if (d === '.' || d === '..' || d.includes('/') || d.includes('\\') || d.includes(';'))
-      return null
-    out.push(seg)
-  }
-  return out
-}
-/**
- * REST `w` addresses `E` (its raw last segment) on a strict, traversal-free segment-prefix ancestor of `pf`, same origin,
- * every query pair and non-credential header of `w` preserved on `pf`.
- */
-function parentOf(w: FactExchange, pf: FactExchange, eid: string): boolean {
-  const ws = cleanSegs(w),
-    ps = cleanSegs(pf)
-  return (
-    ws !== null &&
-    ps !== null &&
-    bindEvidence([{ dimension: 'origin', claim: pf.origin, citation: w.origin }]).bound &&
-    w.transport === 'rest' &&
-    pf.transport === 'rest' &&
-    ws.length >= 2 &&
-    ws.length < ps.length &&
-    ws.every((seg, i) => seg === ps[i]) &&
-    normStr(ws[ws.length - 1]) === eid &&
-    pairsWithin(w.pathAndQuery, pf.pathAndQuery, false) &&
-    headersPreserved(w, pf)
-  )
-}
-const deniedOrGone = (f: FactExchange): boolean => {
-  const k = foldStatus(f.status).kind
-  return k === 'unauthenticated' || k === 'forbidden' || k === 'not_found'
-}
-const ownerSide = (e: TxEntry, ctx: DynamicPremiseContext): boolean =>
-  !isAnonExchange(e.ex) &&
-  e.fact.tenant === ctx.tenant &&
-  ctx.atLeast(e.ex.actorRole) &&
-  distinctPrincipal(e, ctx.probe, ctx.pf) &&
-  servedOk(e.fact)
-
-/** R3-05 FP_P0: a member-readable child under an admin-only parent is wire-identical to an unguarded child. */
-const CHILD_GUARD_UNPROVEN = Object.freeze(
-  fail('parent_read_gate_unproven_child_guard', 'a parent 403 proves no child route guard'),
-)
-/** Retired `parent_entity_read_gate`: legacy legs keep their reject codes, every surviving transcript still rejects. */
-export function validateParentEntityReadGate(
-  p: ParentEntityReadGatePremise,
-  ctx: DynamicPremiseContext,
-  memberSuccess: (match: (f: FactExchange) => boolean) => boolean,
-): DynamicCheckResult {
-  const pf = ctx.pf,
-    eid = normStr(p.entityId)
-  if (!pf.isReadOperation || p.probeEffectRank !== 0 || p.sibEffectRank !== 0)
-    return fail('non_monotonic_sibling_effect_rank', 'a rank-0 read from a rank-0 denial only')
-  const tx = indexTx(ctx.graph, ctx.transcript),
-    pid = ctx.probe.exchangeId
-  const own = getTx(tx, p.ownerParentId, pid),
-    w = getTx(tx, p.memberDeniedId, pid),
-    a = getTx(tx, p.memberAliveId, pid),
-    r = getTx(tx, p.reDeniedId, pid),
-    q = getTx(tx, p.ownerReadId, pid)
-  if (!own || !w || !a || !r || !q || new Set([own, w, a, r, q].map(e => e.fact)).size !== 5)
-    return fail('sibling_witness_not_found', 'owner parent, denial, alive, re-denial, owner read')
-  if (!w.fact.isReadOperation)
-    return fail('non_monotonic_sibling_effect_rank', 'only a read denial licenses a read')
-  if (
-    eid.length < 2 ||
-    eid === ctx.tenant ||
-    eid === normStr(pf.canonicalActor) ||
-    eid === normStr(ctx.probe.actorPersona) ||
-    !requestTokens(w.fact)?.has(eid) ||
-    !requestTokens(pf)?.has(eid) ||
-    !parentOf(w.fact, pf, eid)
-  )
-    return fail('parent_read_gate_not_ancestor', 'denial must read the probe parent entity E')
-  const view = sealGraph(ctx.graph)
-  if (!actorSide(w, ctx) || !isSealedReadPremiseDenial(view, w.fact))
-    return fail('sibling_witness_not_authz_denied', 'denial must be the actor wire authz denial')
-  if (!exactRequest(own.fact, w.fact) || !ownerSide(own, ctx))
-    return fail('sibling_owner_not_ok', 'owner must be served the denied parent read')
-  if (!view || !precedes(view, w.fact, pf) || !precedes(view, own.fact, pf))
-    return fail('denial_witness_not_before_probe', 'denial and owner read must precede the probe')
-  if (
-    !actorSide(a, ctx) ||
-    !a.fact.isReadOperation ||
-    !bindEvidence([{ dimension: 'origin', claim: pf.origin, citation: a.fact.origin }]).bound ||
-    !servedOk(a.fact) ||
-    requestTokens(a.fact)?.has(eid) !== false ||
-    !precedes(view, w.fact, a.fact) ||
-    !precedes(view, a.fact, r.fact) ||
-    !hasPublicAccessVeto(ctx.graph, { probeExchangeId: a.fact.exchangeId }).ok
-  )
-    return fail('denial_witness_session_unproven', 'post-denial memberAlive 2xx required')
-  if (
-    !actorSide(r, ctx) ||
-    !exactRequest(r.fact, w.fact) ||
-    !isSealedReadPremiseDenial(view, r.fact) ||
-    !precedes(view, pf, r.fact)
-  )
-    return fail('read_framing_no_post_probe_denial', 'parent denial must repeat after the probe')
-  if (memberSuccess(f => f.exchangeId !== pf.exchangeId && mayAddressTarget(f, w.fact)))
-    return fail('sibling_witness_not_authz_denied', 'contradicting member 2xx on the parent')
-  if (
-    windowMutated(view, ctx.graph, w.fact, r.fact, null) ||
-    windowMutated(view, ctx.graph, own.fact, r.fact, null)
-  )
-    return fail('intervening_role_mutation', 'mutation inside the denial sandwich')
-  const lowerServed = ctx.graph.exchanges.some(g => {
-    if (g.exchangeId === pf.exchangeId || !isHttp2xx(g.status)) return false
-    const lower = g.isAnonymous || !(g.tenant === ctx.tenant && ctx.atLeast(g.role))
-    if (!lower) return false
-    return (
-      mayAddressTarget(g, w.fact) ||
-      ((g.canonicalActor !== pf.canonicalActor || g.tenant !== ctx.tenant) &&
-        mayAddressTarget(g, pf))
-    )
-  })
-  if (lowerServed)
-    return fail('public_operation_veto', 'an anonymous or lower principal was served the object')
-  if (!ctx.graph.exchanges.some(g => g.isAnonymous && sameHandlerTarget(g, pf) && deniedOrGone(g)))
-    return fail('parent_read_gate_anon_not_denied', 'no anonymous denial on the probed object')
-  if (
-    !ownerSide(q, ctx) ||
-    !exactRequest(q.fact, pf) ||
-    !precedes(view, w.fact, q.fact) ||
-    !precedes(view, q.fact, r.fact)
-  )
-    return fail('sibling_owner_not_ok', 'owner must be served the probed request in the window')
-  if (extensionMinted(view, ctx, w.fact))
-    return fail(
-      'read_framing_minted_extension',
-      'added framing value is a server-minted or foreign token',
-    )
-  const arm = readBflaParityArm(q.fact, pf, ctx.graph.exchanges, NO_CALIBRATION)
-  if (arm === 'mismatch')
-    return fail('read_only_response_mismatch', 'probe differs from the owner read')
-  const member = membershipOf(view, ctx, own.fact, w.fact, r.fact, eid)
-  if (member !== null) return member
-  if (arm === 'binary') return binaryEntityCustody(view, ctx, q.fact, w.fact, eid)
-  const custody = ownerMintedCustody(ctx.graph.exchanges, q.fact, pf)
-  const residue = custodyResidue(view, ctx, q.fact, w.fact, custody)
-  if (!residue?.some(v => custody.has(v)))
-    return fail('parent_read_gate_no_custody_leaf', 'no owner-minted / marker leaf in the residue')
-  return CHILD_GUARD_UNPROVEN
-}
-/** Leg 5a: `E` is an owner create-mint before `W`, absent from every member/lower/anon response up to `r`. */
-function membershipOf(
-  view: EvidenceView,
-  ctx: DynamicPremiseContext,
-  owner: FactExchange,
-  w: FactExchange,
-  r: FactExchange,
-  eid: string,
-): DynamicCheckResult | null {
-  const txCred = new Map<string, string>()
-  for (const ex of ctx.transcript) {
-    const f = ctx.graph.exchangesById.get(oracleFactId(ex))
-    if (f) txCred.set(f.exchangeId, credId(ex, f))
-  }
-  const pk = credId(ctx.probe, ctx.pf)
-  const namesEntity = (f: FactExchange): boolean => {
-    const toks = requestTokens(f)
-    if (!toks || toks.has(eid) || f.objectIds.some(o => o.toLowerCase() === eid)) return true
-    if (custodyResponseHdrs(f).includes(eid)) return true
-    const c = observedCarrier(view, f)
-    if (!c) return true
-    if ((c.body ?? '').toLowerCase().includes(eid)) return true
-    const l = responseLeaves(c, 'folded')
-    return (
-      l.kind === 'truncated' ||
-      (l.kind !== 'undecodable' && [...l.leaves.values()].some(v => v.includes(eid)))
-    )
-  }
-  const writeReflectsEntity = (g: FactExchange): boolean => {
-    if (hasReflectionInRequest(g, eid)) return true
-    if (Object.values(g.requestHeaders).some(v => carriesToken(v.toLowerCase(), eid))) return true
-    if (eid.length >= 4) return false
-    const ref = refOf(view, g)
-    if (!ref) return true
-    const body = view.rawBodyText(ref, 'request')
-    if ('kind' in body && body.suffix !== 'envelope_absent') return true
-    const raw = `${g.pathAndQuery}\n${'kind' in body ? '' : view.read(body)}`.toLowerCase()
-    return carriesToken(raw, eid)
-  }
-  const writes = ctx.graph.exchanges.flatMap(g => {
-    const c =
-      !g.isAnonymous &&
-      g.canonicalActor === owner.canonicalActor &&
-      g.tenant === ctx.tenant &&
-      bindEvidence([{ dimension: 'origin', claim: owner.origin, citation: g.origin }]).bound &&
-      !g.isReadOperation &&
-      servedOk(g) &&
-      !writeReflectsEntity(g) &&
-      precedes(view, g, w) &&
-      ctx.graph.exchanges.every(
-        f => f.exchangeId === g.exchangeId || precedes(view, g, f) || !namesEntity(f),
-      )
-        ? sealedCarrier(view, g)
-        : null
-    return c ? [{ response: c, requested: requestTokens(g) }] : []
-  })
-  const seen: ResponseCarrier[] = []
-  for (const f of ctx.graph.exchanges) {
-    const fk = txCred.get(f.exchangeId) ?? credKey(f)
-    const mine = f.canonicalActor === ctx.pf.canonicalActor || (pk !== '' && fk === pk)
-    const below = f.tenant === ctx.tenant && !ctx.atLeast(f.role)
-    if (f.exchangeId === ctx.pf.exchangeId || (!mine && !f.isAnonymous && !below)) continue
-    if (precedes(view, r, f) && windowMutated(view, ctx.graph, r, f, null)) continue
-    if (custodyResponseHdrs(f).includes(eid))
-      return fail('parent_read_gate_member_saw_entity', 'the member already held E')
-    const c = observedCarrier(view, f)
-    if (!c) return fail('parent_read_gate_member_saw_entity', 'a member response is unobservable')
-    seen.push(c)
-  }
-  const m = assessCollectionMembership(eid, ownerCreateMints(writes, isObjectIdKey), seen)
-  if (m.ok) return null
-  return m.code === 'collection_membership_not_owner_minted'
-    ? fail('parent_read_gate_entity_not_owner_minted', 'E is not an owner create-mint')
-    : fail('parent_read_gate_member_saw_entity', 'the member already held E')
-}
-
-/**
- * C88-W0-K1 binary leg (reject-code classifier of the retired gate): fails closed unless the probe bytes `B` are an
- * owner upload under `E` (2xx owner write before `W` naming or minting `E`) that reached no non-owner and no request
- * outside `E`; an unobservable write or actor-side body fails closed.
- */
-function binaryEntityCustody(
-  view: EvidenceView,
-  ctx: DynamicPremiseContext,
-  q: FactExchange,
-  w: FactExchange,
-  eid: string,
-): DynamicCheckResult {
-  // R3-05: an unrecorded response body is empty only when framing zeroes it (`content-length: 0`, no
-  // `transfer-encoding`); custody planes drop binary bodies, so an absent body could still carry `B`.
-  const zeroFramed = (ref: Ref): boolean => {
-    const te = view.wireHeaders(ref, 'response', 'transfer-encoding'),
-      cl = view.wireHeaders(ref, 'response', 'content-length')
-    return (
-      !('kind' in te) &&
-      te.length === 0 &&
-      !('kind' in cl) &&
-      cl.length > 0 &&
-      cl.every(v => view.read(v).trim() === '0')
-    )
-  }
-  const raw = (f: FactExchange, side: 'request' | 'response'): string | null => {
-    const ref = refOf(view, f)
-    if (ref === null) return null
-    const t = view.rawBodyText(ref, side)
-    if (!('kind' in t)) return view.read(t)
-    return t.suffix === 'envelope_absent' && (side === 'request' || zeroFramed(ref)) ? '' : null
-  }
-  const bytes = raw(ctx.pf, 'response')
-  if (!bytes) return fail('parent_read_gate_no_custody_leaf', 'probe bytes are unsealed')
-  // R3-05: a sighting of `B` re-spelled (JSON-escaped, base64, hex, percent / `\u` escapes) is still a sighting.
-  const forms = [...canaryByteForms(bytes), ...canaryByteForms(JSON.stringify(bytes).slice(1, -1))]
-  const carries = (h: string): boolean => h.includes(bytes) || carriesAnyCanaryForm(h, forms)
-  const namesE = (f: FactExchange): boolean =>
-    !!requestTokens(f)?.has(eid) ||
-    !!cleanSegs(f)?.some(seg => normStr(decodeURIComponent(seg)) === eid)
-  const mintsE = (f: FactExchange): boolean => {
-    const c = sealedCarrier(view, f),
-      l = c ? responseLeaves(c, 'folded') : null
-    return (
-      !!l &&
-      l.kind !== 'truncated' &&
-      l.kind !== 'undecodable' &&
-      [...l.leaves.values()].includes(eid)
-    )
-  }
-  const byFact = new Map<string, TxEntry>()
-  for (const e of indexTx(ctx.graph, ctx.transcript).values())
-    if (e) byFact.set(e.fact.exchangeId, e)
-  // Owner side only through the shared `distinctPrincipal` (non-blank actor, distinct credentials); untracked: never.
-  const ownerRecipient = (f: FactExchange): boolean => {
-    const e = byFact.get(f.exchangeId)
-    return (
-      !!e &&
-      !f.isAnonymous &&
-      distinctPrincipal(e, ctx.probe, ctx.pf) &&
-      f.tenant === ctx.tenant &&
-      ctx.atLeast(f.role)
-    )
-  }
-  let lineage = false
-  for (const g of ctx.graph.exchanges) {
-    if (g.isReadOperation || g.exchangeId === ctx.pf.exchangeId) continue
-    const req = raw(g, 'request')
-    if (req === null)
-      return fail('parent_read_gate_no_custody_leaf', 'a write body is unobservable')
-    const literal = req.includes(bytes)
-    if (!literal && !carries(req)) continue
-    const upload =
-      g.canonicalActor === q.canonicalActor &&
-      ownerRecipient(g) &&
-      bindEvidence([{ dimension: 'origin', claim: q.origin, citation: g.origin }]).bound &&
-      isHttp2xx(g.status) &&
-      !g.hasTypedDenialError &&
-      !g.isMasked &&
-      !g.isJobStub &&
-      !hasRedirectHeader(g) &&
-      precedes(view, g, w) &&
-      (namesE(g) || mintsE(g))
-    if (!upload) return fail('parent_read_gate_no_custody_leaf', 'the bytes were written outside E')
-    lineage ||= literal
-  }
-  if (!lineage)
-    return fail('parent_read_gate_no_custody_leaf', 'no owner upload of the bytes under E')
-  for (const f of ctx.graph.exchanges) {
-    if (f.exchangeId === ctx.pf.exchangeId || f.exchangeId === q.exchangeId) continue
-    const owner = ownerRecipient(f),
-      body = raw(f, 'response')
-    if (body === null && !owner)
-      return fail('parent_read_gate_member_saw_entity', 'an actor-side body is unobservable')
-    if (body === null && !namesE(f))
-      return fail('parent_read_gate_no_custody_leaf', 'an owner body outside E is unobservable')
-    if (body === null || !carries(body)) continue
-    if (!owner) return fail('parent_read_gate_member_saw_entity', 'the bytes reached a non-owner')
-    if (!namesE(f)) return fail('parent_read_gate_no_custody_leaf', 'shared child bytes outside E')
-  }
-  return CHILD_GUARD_UNPROVEN
-}
-
-/**
  * C68-W2-K2 (`C68-SIGNOFF: h3`): a body-less owner write (`204` / empty 2xx) is a typed success only when owner-session
  * exact-request JSON reads of its REST address bracket it (before; after it and before `pf`: gone or, R3-05 K5, a leaf
  * that changed to a value the write's own body / query sent, via `jsonStatesDiffer`) with no other possibly-committed
- * mutation between them.
- * Otherwise it is a `soft_2xx`.
+ * mutation between them. Otherwise it is a `soft_2xx`.
  */
 export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, pf: FactExchange) {
   const view =

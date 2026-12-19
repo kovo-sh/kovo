@@ -26,7 +26,7 @@ import { sendReadbackBracket, type ReadbackReplay } from './prove-anti-abuse-rea
 import type { ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
-import { settleMissingAuthentication } from './prove-nonauthz-extra-settlement.ts'
+import { settleMissingAuthentication } from './prove-missing-auth-settlement.ts'
 import {
   APP_STATED_LIMITS_ORACLE,
   settleAppStatedLimitsRound,
