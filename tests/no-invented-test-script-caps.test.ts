@@ -18,7 +18,10 @@ import {
 } from '../scripts/static-invariants/no-invented-test-script-caps.mts'
 
 const scan = (rel: string, src: string): CapHit[] =>
-  scanInventedCaps(rel, ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS))
+  scanInventedCaps(
+    rel,
+    ts.createSourceFile(rel, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS),
+  )
 const rules = (rel: string, src: string): string[] => scan(rel, src).map(h => `${h.rule} ${h.text}`)
 
 const TEST = 'tests/helpers/synthetic-caps.ts'
@@ -26,10 +29,10 @@ const INVARIANT = 'scripts/static-invariants/synthetic-rule.mts'
 
 describe('no-invented-test-script-caps rejects invented cages', () => {
   test('anti-bloat constant names in tests and scripts', () => {
-    assert.deepEqual(rules(TEST, 'const CORE_BYTE_BUDGET = 3000\nconst ERROR_CARD_MAX_TOKENS = 384\n'), [
-      'CAP-NAME CORE_BYTE_BUDGET',
-      'CAP-NAME ERROR_CARD_MAX_TOKENS',
-    ])
+    assert.deepEqual(
+      rules(TEST, 'const CORE_BYTE_BUDGET = 3000\nconst ERROR_CARD_MAX_TOKENS = 384\n'),
+      ['CAP-NAME CORE_BYTE_BUDGET', 'CAP-NAME ERROR_CARD_MAX_TOKENS'],
+    )
     assert.deepEqual(rules(INVARIANT, 'const FACADE_LINE_CEILING = 750\n'), [
       'CAP-NAME FACADE_LINE_CEILING',
     ])
@@ -43,7 +46,10 @@ describe('no-invented-test-script-caps rejects invented cages', () => {
       "LOC-CEILING src.split('\\n').length <= 600",
     ])
     assert.deepEqual(
-      rules(INVARIANT, "const n = read(f).trimEnd().split(/\\r?\\n/).length\nif (n > 4050) out.push(f)\n"),
+      rules(
+        INVARIANT,
+        'const n = read(f).trimEnd().split(/\\r?\\n/).length\nif (n > 4050) out.push(f)\n',
+      ),
       ['LOC-CEILING n > 4050'],
     )
   })
@@ -121,8 +127,14 @@ describe('no-invented-test-script-caps accepts bedrock and structural checks', (
       writeFileSync(file, '// kovo-cap: timer-contract:UNLISTED\nconst CORE_BYTE_BUDGET = 1\n')
       mkdirSync(join(root, 'scripts'))
       const violations = invariant.check(createRepoContext(root))
-      assert.ok(violations.some(v => v.includes('CAP-NAME `CORE_BYTE_BUDGET`')), violations.join('\n'))
-      assert.ok(violations.some(v => v.includes('stale SHRINK_ONLY_GUARD_IDS')), violations.join('\n'))
+      assert.ok(
+        violations.some(v => v.includes('CAP-NAME `CORE_BYTE_BUDGET`')),
+        violations.join('\n'),
+      )
+      assert.ok(
+        violations.some(v => v.includes('stale SHRINK_ONLY_GUARD_IDS')),
+        violations.join('\n'),
+      )
     } finally {
       rmSync(root, { recursive: true, force: true })
     }

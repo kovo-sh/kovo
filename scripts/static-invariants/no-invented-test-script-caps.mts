@@ -113,9 +113,11 @@ export interface CapHit {
 }
 
 const REMEDY: Readonly<Record<CapRule, string>> = {
-  'CAP-NAME': 'an invented anti-bloat ceiling; import a registered budget or assert a structural invariant',
+  'CAP-NAME':
+    'an invented anti-bloat ceiling; import a registered budget or assert a structural invariant',
   'LOC-CEILING': 'caps a line count; pin a structural invariant instead',
-  'WALL-CLOCK-CEILING': 'is an uncalibrated wall-clock ceiling; use checkPerfBudget / checkShardBudget',
+  'WALL-CLOCK-CEILING':
+    'is an uncalibrated wall-clock ceiling; use checkPerfBudget / checkShardBudget',
 }
 
 /** The file's scope for each rule (`null` = not scanned at all). */
@@ -312,8 +314,7 @@ export function scanInventedCaps(rel: string, sf: ts.SourceFile): CapHit[] {
     const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line
     out.push({ rel, rule, text, line: line + 1, guardId: guardIdAt(line) })
   }
-  const ceilingOperand = (e: ts.Expression): boolean =>
-    b.isNumericConst(e) && !isBedrockOperand(e)
+  const ceilingOperand = (e: ts.Expression): boolean => b.isNumericConst(e) && !isBedrockOperand(e)
 
   for (const d of b.decls) {
     const name = (d.name as ts.Identifier).text
@@ -332,9 +333,7 @@ export function scanInventedCaps(rel: string, sf: ts.SourceFile): CapHit[] {
       const kind = node.operatorToken.kind
       const leftIsSmaller =
         kind === ts.SyntaxKind.LessThanToken || kind === ts.SyntaxKind.LessThanEqualsToken
-      const [small, big] = leftIsSmaller
-        ? [node.left, node.right]
-        : [node.right, node.left]
+      const [small, big] = leftIsSmaller ? [node.left, node.right] : [node.right, node.left]
       const site = comparisonSite(node)
       const [measured, bound] =
         site === 'assertion' ? [small, big] : site === 'if-guard' ? [big, small] : [null, null]
@@ -392,7 +391,8 @@ function check(ctx: RepoInvariantContext): string[] {
     }
   }
   for (const id of SHRINK_ONLY_GUARD_IDS)
-    if (!used.has(id)) out.push(`stale SHRINK_ONLY_GUARD_IDS entry \`${id}\` exempts no hit; delete it`)
+    if (!used.has(id))
+      out.push(`stale SHRINK_ONLY_GUARD_IDS entry \`${id}\` exempts no hit; delete it`)
   return out
 }
 
