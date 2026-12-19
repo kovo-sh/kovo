@@ -188,7 +188,10 @@ function repairOwnerDone(stream: string, env: Env): InfraVerdict<boolean> {
         : foldInfraVerdict(recordedHolder(path), {
             conclusive: pid =>
               pidAlive(pid)
-                ? inconclusive('no_verdict', `claim released by live owner pid=${pid} (between passes)`)
+                ? inconclusive(
+                    'no_verdict',
+                    `claim released by live owner pid=${pid} (between passes)`,
+                  )
                 : conclusive(true),
             inconclusive,
           }),

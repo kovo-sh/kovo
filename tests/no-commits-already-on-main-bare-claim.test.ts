@@ -20,8 +20,15 @@ const holdsB = { must_exist: [{ kind: 'file', path: 'src/b.ts' }], must_not_exis
 describe('ALREADY_ON_MAIN bare claim', () => {
   it('citing the dispatch base itself (or older history) never settles, manifest or not', async () => {
     const f = fresh()
-    for (const promptFile of [f.brief(null), f.brief({ must_exist: [{ kind: 'file', path: 'src/a.ts' }], must_not_exist: [] })]) {
-      const out = await classifyNoCommits(f.job(promptFile, ['src/**']), `ALREADY_ON_MAIN: ${f.base}`, f.deps)
+    for (const promptFile of [
+      f.brief(null),
+      f.brief({ must_exist: [{ kind: 'file', path: 'src/a.ts' }], must_not_exist: [] }),
+    ]) {
+      const out = await classifyNoCommits(
+        f.job(promptFile, ['src/**']),
+        `ALREADY_ON_MAIN: ${f.base}`,
+        f.deps,
+      )
       assert.equal(out.kind, 'empty_unexpected')
       assert.equal(noCommitsResult(out).exit, 1)
       assert.match(noCommitsResult(out).detail, /not a commit made after base/)
@@ -31,16 +38,27 @@ describe('ALREADY_ON_MAIN bare claim', () => {
   it('a post-base main commit with no deliverable manifest is unverified, never ok', async () => {
     const f = fresh()
     const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'sibling lands b')
-    const out = await classifyNoCommits(f.job(f.brief(null), ['src/b.ts']), `ALREADY_ON_MAIN: ${landed}`, f.deps)
+    const out = await classifyNoCommits(
+      f.job(f.brief(null), ['src/b.ts']),
+      `ALREADY_ON_MAIN: ${landed}`,
+      f.deps,
+    )
     assert.equal(out.kind, 'unverified')
     assert.deepEqual(noCommitsResult(out).exit, 1)
-    assert.match(noCommitsResult(out).detail, /^unverified-already-on-main: .*no ## Deliverable Check/)
+    assert.match(
+      noCommitsResult(out).detail,
+      /^unverified-already-on-main: .*no ## Deliverable Check/,
+    )
   })
 
   it('a lease-less job cannot prove the lease touch: unverified', async () => {
     const f = fresh()
     const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'sibling lands b')
-    const out = await classifyNoCommits(f.job(f.brief(holdsB), null), `ALREADY_ON_MAIN: ${landed}`, f.deps)
+    const out = await classifyNoCommits(
+      f.job(f.brief(holdsB), null),
+      `ALREADY_ON_MAIN: ${landed}`,
+      f.deps,
+    )
     assert.equal(out.kind, 'unverified')
   })
 
@@ -48,7 +66,11 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     const f = fresh()
     const landed = commit(f.repo, 'docs/readme.md', 'hi\n', 'unrelated')
     commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'b')
-    const out = await classifyNoCommits(f.job(f.brief(holdsB), ['src/b.ts']), `ALREADY_ON_MAIN: ${landed}`, f.deps)
+    const out = await classifyNoCommits(
+      f.job(f.brief(holdsB), ['src/b.ts']),
+      `ALREADY_ON_MAIN: ${landed}`,
+      f.deps,
+    )
     assert.equal(out.kind, 'empty_unexpected')
     assert.match(noCommitsResult(out).detail, /touch no leased file/)
   })
@@ -56,8 +78,16 @@ describe('ALREADY_ON_MAIN bare claim', () => {
   it('a post-base main commit touching the lease whose manifest holds on main settles exit 0', async () => {
     const f = fresh()
     const landed = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'sibling lands b')
-    const out = await classifyNoCommits(f.job(f.brief(holdsB), ['src/**']), `ALREADY_ON_MAIN: ${landed}`, f.deps)
-    assert.deepEqual(out, { kind: 'already_on_main', verifiedBy: 'cited_ancestor_and_deliverable', citedSha: landed })
+    const out = await classifyNoCommits(
+      f.job(f.brief(holdsB), ['src/**']),
+      `ALREADY_ON_MAIN: ${landed}`,
+      f.deps,
+    )
+    assert.deepEqual(out, {
+      kind: 'already_on_main',
+      verifiedBy: 'cited_ancestor_and_deliverable',
+      citedSha: landed,
+    })
     assert.equal(noCommitsResult(out).exit, 0)
   })
 
@@ -66,7 +96,11 @@ describe('ALREADY_ON_MAIN bare claim', () => {
     sh(f.repo, 'checkout', '-q', '-b', 'side')
     const side = commit(f.repo, 'src/b.ts', 'export const b = 2\n', 'side')
     sh(f.repo, 'checkout', '-q', 'main')
-    const out = await classifyNoCommits(f.job(f.brief(holdsB), ['src/**']), `ALREADY_ON_MAIN: ${side}`, f.deps)
+    const out = await classifyNoCommits(
+      f.job(f.brief(holdsB), ['src/**']),
+      `ALREADY_ON_MAIN: ${side}`,
+      f.deps,
+    )
     assert.equal(out.kind, 'empty_unexpected')
     assert.match(noCommitsResult(out).detail, /not an ancestor of main/)
   })

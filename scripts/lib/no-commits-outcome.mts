@@ -26,7 +26,6 @@ import {
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
 import { integrationBranch, type ImplementBranchJob } from './empty-implement-branch.mts'
-import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { assertNever } from './merge-infra-verdict.mts'
 import { LEASE_WIDEN_PREFIX, parseLeaseWidenRequest } from './post-merge-review-p0.mts'
@@ -65,6 +64,8 @@ export interface NoCommitsDeps {
   readonly repoRoot: string
   readonly git: Git
   readonly env: Record<string, string | undefined>
+  /** Lease glob matcher (kovo-dispatch-greening.mjs `fileInLease`). */
+  readonly inLease: (file: string, lease: readonly string[]) => boolean
 }
 
 /** Result `detail` slug of every failing outcome kind (`<slug>: <why>`): the one table producer and decoder share. */
@@ -252,7 +253,11 @@ async function verifyCitedAncestor(
   const evidence = await alreadyOnMainEvidence(job, tip, lines(files.stdout), deps)
   switch (evidence.kind) {
     case 'holds':
-      return { kind: 'already_on_main', verifiedBy: 'cited_ancestor_and_deliverable', citedSha: sha }
+      return {
+        kind: 'already_on_main',
+        verifiedBy: 'cited_ancestor_and_deliverable',
+        citedSha: sha,
+      }
     case 'unverified':
       return { kind: 'unverified', reason: `already-on-main claim ${claim}: ${evidence.why}` }
     case 'fails':
@@ -269,7 +274,13 @@ const lines = (text: string): string[] =>
     .filter(Boolean)
 
 function resolveCommit(git: Git, repoRoot: string, rev: string): string {
-  const r = git(repoRoot, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${rev}^{commit}`])
+  const r = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    '--end-of-options',
+    `${rev}^{commit}`,
+  ])
   return r.code === 0 ? r.stdout.trim() : ''
 }
 
@@ -292,7 +303,7 @@ async function alreadyOnMainEvidence(
   if (!job.lease || job.lease.length === 0)
     return { kind: 'unverified', why: 'job has no lease (lease touch unverifiable)' }
   const lease = job.lease
-  if (!touched.some(f => fileInLease(f, lease)))
+  if (!touched.some(f => deps.inLease(f, lease)))
     return { kind: 'fails', why: `landed commits touch no leased file (${lease.join(',')})` }
   return deliverableHolds(job, sha, deps)
 }
@@ -303,7 +314,8 @@ async function deliverableHolds(
   sha: string,
   deps: NoCommitsDeps,
 ): Promise<Evidence> {
-  if (!job.promptFile) return { kind: 'fails', why: 'brief unknown (deliverable check unverifiable)' }
+  if (!job.promptFile)
+    return { kind: 'fails', why: 'brief unknown (deliverable check unverifiable)' }
   let brief: string
   try {
     brief = readFileSync(job.promptFile, 'utf8')
@@ -346,7 +358,7 @@ export function formatStopMarkerChecklist(): string {
     '- Stopping with zero commits: end your final message with ONE machine-readable stop line, or the job fails as',
     '  `empty-unexpected`. The host verifies every claim with git and never trusts it bare:',
     `  - \`${ALREADY_ON_MAIN_PREFIX} <commit-sha>\` — the work landed on main after your dispatch base; the sha must`,
-    '    touch your lease and your brief\'s `## Deliverable Check` must pass on main, else the job fails closed.',
+    "    touch your lease and your brief's `## Deliverable Check` must pass on main, else the job fails closed.",
     `  - \`${BLOCKED_MISSING_PREREQ_PREFIX} <path-or-symbol>\` — a prerequisite this brief needs does not exist yet.`,
     `  - \`${LEASE_WIDEN_PREFIX} <repo-relative path>\` — one line per file you need beyond your lease.`,
     `  - \`${NON_REPRO_PREFIX} <one-line summary>\` — the defect does not reproduce, or a fix would add a false positive.`,

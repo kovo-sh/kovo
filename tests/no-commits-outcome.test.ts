@@ -19,6 +19,7 @@ import {
 import { isEmptyImplementBranch } from '../scripts/lib/empty-implement-branch.mts'
 import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 import { formatPreExitChecklist } from '../scripts/lib/dispatch-preflight.mts'
+import { fileInLease } from './helpers/no-commits-fixture.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const roots: string[] = []
@@ -90,6 +91,7 @@ const deps = (f: ReturnType<typeof fixture>) => ({
   repoRoot: f.repo,
   git,
   env: { KOVO_TMPDIR: f.tmp },
+  inLease: fileInLease,
 })
 
 describe('no-commits outcome', () => {

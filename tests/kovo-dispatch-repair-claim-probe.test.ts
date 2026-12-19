@@ -5,8 +5,16 @@
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -16,6 +24,7 @@ import {
   awaitRepairOwnedLanding,
   repairClaimPath,
 } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 const roots: string[] = []
 after(() => roots.forEach(d => rmSync(d, { recursive: true, force: true })))
@@ -31,7 +40,9 @@ function setup(stream: string) {
 
 /** A pid whose process has already exited. */
 function deadPid(): number {
-  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], { encoding: 'utf8' })
+  const r = spawnSync(process.execPath, ['-e', 'process.stdout.write(String(process.pid))'], {
+    encoding: 'utf8',
+  })
   return Number(r.stdout)
 }
 
@@ -65,32 +76,39 @@ describe('repair-owned waiter probe is read-only', () => {
     mkdirSync(lock)
     writeFileSync(`${lock}.holder`, `pid=${deadPid()}\n`)
     const lines: string[] = []
-    const r = await awaitRepairOwnedLanding('n1', { stream, branch: 'agents/probe-readonly' }, waitDeps(env, root, lines))
-    assert.deepEqual(r, { status: 'failed', exit: 1, detail: REPAIR_NO_LANDING_DETAIL }, lines.join('\n'))
+    const r = await awaitRepairOwnedLanding(
+      'n1',
+      { stream, branch: 'agents/probe-readonly' },
+      waitDeps(env, root, lines),
+    )
+    assert.deepEqual(
+      r,
+      { status: 'failed', exit: 1, detail: REPAIR_NO_LANDING_DETAIL },
+      lines.join('\n'),
+    )
   })
 
-  it('a live flock holder keeps the owner pending even when the holder record names an ended pid', async () => {
+  it('a live flock holder keeps the owner pending even when the holder record names an ended pid', async t => {
     const stream = 'probe-held'
     const { root, env, lock } = setup(stream)
     writeFileSync(lock, '')
     writeFileSync(`${lock}.holder`, `pid=${deadPid()}\n`)
-    const owner = spawn('flock', ['-n', lock, process.execPath, '-e', 'setInterval(() => {}, 1000)'], {
-      stdio: 'ignore',
-    })
-    try {
-      while (!flockVisible(lock)) {
-        assert.equal(owner.exitCode, null, 'flock holder exited early')
-        await delay(10)
-      }
-      const lines: string[] = []
-      const r = await awaitRepairOwnedLanding('n2', { stream, branch: 'agents/probe-held' }, waitDeps(env, root, lines))
-      assert.equal(r.status, 'failed')
-      assert.notEqual(r.detail, REPAIR_NO_LANDING_DETAIL, 'a held claim is never "owner ended"')
-      // The waiter's probes never took the claim: the live owner still holds it, so this process is refused.
-      assert.equal(acquireRepairClaim(stream, { env }), null)
-    } finally {
-      owner.kill('SIGTERM')
+    // The owner: a real flock(1) holder whose process group the helper kills in `t.after`.
+    let exited = false
+    void spawnAsync(t, 'flock', ['-n', lock, process.execPath, '-e', 'setInterval(() => {}, 1000)'], {
+      cwd: root,
+      signal: t.signal,
+    }).then(() => (exited = true))
+    while (!flockVisible(lock)) {
+      assert.equal(exited, false, 'flock holder exited early')
+      await delay(10)
     }
+    const lines: string[] = []
+    const r = await awaitRepairOwnedLanding('n2', { stream, branch: 'agents/probe-held' }, waitDeps(env, root, lines))
+    assert.equal(r.status, 'failed')
+    assert.notEqual(r.detail, REPAIR_NO_LANDING_DETAIL, 'a held claim is never "owner ended"')
+    // The waiter's probes never took the claim: the live owner still holds it, so this process is refused.
+    assert.equal(acquireRepairClaim(stream, { env }), null)
   })
 
   it('an unheld claim whose recorded holder ended is owner-done', async () => {
@@ -98,7 +116,11 @@ describe('repair-owned waiter probe is read-only', () => {
     const { root, env, lock } = setup(stream)
     writeFileSync(lock, '')
     writeFileSync(`${lock}.holder`, `pid=${deadPid()}\n`)
-    const r = await awaitRepairOwnedLanding('n3', { stream, branch: 'agents/probe-free' }, waitDeps(env, root, []))
+    const r = await awaitRepairOwnedLanding(
+      'n3',
+      { stream, branch: 'agents/probe-free' },
+      waitDeps(env, root, []),
+    )
     assert.equal(r.detail, REPAIR_NO_LANDING_DETAIL)
   })
 })

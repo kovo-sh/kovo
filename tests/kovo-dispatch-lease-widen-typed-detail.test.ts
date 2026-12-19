@@ -67,11 +67,15 @@ function jobDone(resultText: string): { exit: number; detail: string | null } {
 }
 
 const decide = (detail: string | null, text: string) =>
-  decideLeaseWiden({ stream: 'feat', mode: 'implement', detail, log: '/job.log' }, ['scripts/lib/a.mts'], {
-    repo: f.repo,
-    readResult: () => ({ kind: 'result', text }),
-    inLease: (file, lease) => lease.includes(file),
-  })
+  decideLeaseWiden(
+    { stream: 'feat', mode: 'implement', detail, log: '/job.log' },
+    ['scripts/lib/a.mts'],
+    {
+      repo: f.repo,
+      readResult: () => ({ kind: 'result', text }),
+      inLease: (file, lease) => lease.includes(file),
+    },
+  )
 
 describe('lease-widen keys on the typed NoCommitsOutcome kind', () => {
   it('job-done blocked-lease detail reaches the widen branch', () => {

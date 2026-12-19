@@ -5,6 +5,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { NoCommitsDeps, NoCommitsJob } from '../../scripts/lib/no-commits-outcome.mts'
 
+/** The real lease glob matcher job-done passes (`kovo-dispatch-greening.mjs` ships no type declarations). */
+export const { fileInLease } = (await import(
+  new URL('../../scripts/lib/kovo-dispatch-greening.mjs', import.meta.url).href
+)) as { fileInLease: (file: string, lease: readonly string[]) => boolean }
+
 const GIT_ENV = {
   GIT_AUTHOR_NAME: 't',
   GIT_AUTHOR_EMAIL: 't@t.test',
@@ -59,7 +64,7 @@ export function noCommitsFixture(): NoCommitsFixture {
     root,
     repo,
     base,
-    deps: { repoRoot: repo, git, env: { KOVO_TMPDIR: join(root, 'kovo-tmp') } },
+    deps: { repoRoot: repo, git, env: { KOVO_TMPDIR: join(root, 'kovo-tmp') }, inLease: fileInLease },
     brief(manifest) {
       const p = join(root, `brief-${(n += 1)}.md`)
       const block = manifest
