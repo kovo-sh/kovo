@@ -115,7 +115,7 @@ const ROW_KINDS: readonly LedgerRow['kind'][] = ['admit', 'park', 'release', 'ho
 export type ReleaseRow = Extract<LedgerRow, { kind: 'release' }>
 
 // A release is bound to the parked run it freed (`ownerPid`): admission consumes it, and it dies with that run.
-export type StreamState =
+type StreamState =
   | { readonly kind: 'parked'; readonly row: ParkRow }
   | { readonly kind: 'released'; readonly cause: ReleaseCause; readonly ownerPid: number }
 export interface LedgerState {
