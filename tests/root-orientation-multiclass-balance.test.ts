@@ -142,5 +142,8 @@ describe('Root orientation card class balance', () => {
       assert.doesNotMatch(b, /\b(must|required|mandatory)\b/i)
     }
     for (const b of [white, black]) assert.equal(b.includes('Audit workers (mode=audit)'), false)
+    assert.match(white, /pair 1-2 deep audit lanes alongside the verify lanes/)
+    assert.doesNotMatch(black, /audit lanes/)
+    for (const b of [white, black]) assert.match(b, /Prefer fewer, deeper workers/)
   })
 })
