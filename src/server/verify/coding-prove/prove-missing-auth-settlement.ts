@@ -6,7 +6,7 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import { assessMissingAuthenticationDifferential } from '../../kernel/support/missing-authentication.ts'
+import { assessMissingAuthenticationDifferential } from '../../kernel/causal/anon-create-entitlement.ts'
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import { assertNever } from '../../run-status.ts'
 import type { ProveHostCore } from './prove-host-core.ts'

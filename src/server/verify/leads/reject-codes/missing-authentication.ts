@@ -1,4 +1,4 @@
-import type { MissingAuthenticationRejectCode } from '../../../kernel/support/missing-authentication.ts'
+import type { MissingAuthenticationRejectCode } from '../../../kernel/causal/anon-create-entitlement.ts'
 import type { NonRefutedRejectClass, OracleRejectCodes } from './types.ts'
 
 /**

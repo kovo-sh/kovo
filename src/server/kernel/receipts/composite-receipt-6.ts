@@ -14,7 +14,7 @@ import {
   summarizeCtrlRejectReasons,
 } from '../../composite-terminal.ts'
 import { isCredentialIssuanceSegments } from '../support/conversion-guards.ts'
-import { isMissingAuthenticationLabel } from '../support/missing-authentication.ts'
+import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import * as HO from '../support/host-order.ts'
 import { extractNextActionFlightData, nextActionHeadersAgree } from '../../core/http/next-flight.ts'
 import {

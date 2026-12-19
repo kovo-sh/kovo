@@ -43,6 +43,7 @@
     "src/server/kernel/causal/adapters/non-authz-causal-adapter.ts",
     "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
     "src/server/kernel/causal/adapters/stream-wire-event-adapter.ts",
+    "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
@@ -292,10 +293,7 @@
     "src/server/kernel/support/login-bounce.ts",
     "src/server/kernel/support/missing-authentication-anon-carriers.ts",
     "src/server/kernel/support/missing-authentication-binary-upload.ts",
-    "src/server/kernel/support/missing-authentication-helpers.ts",
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
-    "src/server/kernel/support/missing-authentication-prg.ts",
-    "src/server/kernel/support/missing-authentication.ts",
     "src/server/kernel/support/object-address-planes.ts",
     "src/server/kernel/support/object-address.ts",
     "src/server/kernel/support/object-binding-audience.ts",
@@ -1217,6 +1215,19 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/anon-create-entitlement.ts",
+      "reasons": [
+        "call_graph_reachable",
+        "export_signature"
+      ],
+      "matchedExports": [
+        "assessMissingAuthenticationDifferential"
+      ],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
     },
     {
       "file": "src/server/kernel/causal/anon-mutation-entitlement.ts",
@@ -4685,7 +4696,9 @@
       ],
       "matchedExports": [],
       "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
+        "src/server/composite-receipt.ts::verifyCompositeReceipt",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
       ]
     },
     {
@@ -4699,48 +4712,12 @@
       ]
     },
     {
-      "file": "src/server/kernel/support/missing-authentication-helpers.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/composite-receipt.ts::verifyCompositeReceipt",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
-    },
-    {
       "file": "src/server/kernel/support/missing-authentication-lifecycle.ts",
       "reasons": [
         "kernel_directory"
       ],
       "matchedExports": [],
       "reachableFrom": []
-    },
-    {
-      "file": "src/server/kernel/support/missing-authentication-prg.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
-      ]
-    },
-    {
-      "file": "src/server/kernel/support/missing-authentication.ts",
-      "reasons": [
-        "call_graph_reachable",
-        "export_signature"
-      ],
-      "matchedExports": [
-        "assessMissingAuthenticationDifferential",
-        "verifyMissingAuthenticationReceipt"
-      ],
-      "reachableFrom": [
-        "src/server/proof-receipt.ts::verifyReceipt"
-      ]
     },
     {
       "file": "src/server/kernel/support/object-address-planes.ts",

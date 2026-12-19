@@ -120,7 +120,7 @@ test('kernel support status sweep: migrated modules hold no raw HTTP status lite
     'src/server/kernel/support/text-export-evidence.ts': 0,
     // The credential-free login-bounce redirect set deliberately excludes 301; the typed fold has no redirect-class
     // vocabulary that keeps that exclusion, so it stays until the fold grows one.
-    'src/server/kernel/support/missing-authentication.ts': 1,
+    'src/server/kernel/causal/anon-create-entitlement.ts': 1,
   }
   for (const [file, count] of Object.entries(expected))
     assert.equal(scanStatusLiterals(file, readFileSync(file, 'utf8')).length, count, file)

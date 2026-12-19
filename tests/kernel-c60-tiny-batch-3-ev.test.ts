@@ -1,7 +1,7 @@
 /**
  * C60-TINY-BATCH-3-SUPPORT-PRG (<5s, no network). Kernel parity for the PRG persistence witness on EvidenceView custody.
  *
- * `missing-authentication-prg.ts` reads request bodies the way seal custody reads a transcript step (`stepRequestBody`):
+ * `causal/anon-read-entitlement.ts` (PRG witness) reads request bodies the way seal custody reads a transcript step (`stepRequestBody`):
  * the unfolded wire text first, a pre-parsed record only when no wire text was kept, and nothing at all from a record
  * that may have lost wire identity (an integer past 2^53 renders other digits than were sent). Such an exchange may
  * have planted the probe's canary, and such a probe has no canary to read back (both fail closed). Readable bodies keep
@@ -18,7 +18,7 @@ import { conservedWindowWriter } from '../src/server/kernel/support/conserved-ba
 import {
   prgPersistenceWitness,
   type PrgTarget,
-} from '../src/server/kernel/support/missing-authentication-prg.ts'
+} from '../src/server/kernel/causal/anon-read-entitlement.ts'
 import {
   parserReadings,
   sameEntryOperation,

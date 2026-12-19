@@ -15,7 +15,7 @@ import {
   isOobLabel,
   isSignedUrlMintLabel,
 } from '../../src/server/oracle-spec.ts'
-import { isMissingAuthenticationLabel } from '../../src/server/kernel/support/missing-authentication.ts'
+import { isMissingAuthenticationLabel } from '../../src/server/kernel/causal/anon-create-entitlement.ts'
 import { isHttp2xx as is2xxStatus } from '../../src/server/kernel/fact-graph/predicates.ts'
 import { stepMutatesState, type ImpactStep } from '../../src/server/oracle-invariants.ts'
 import {

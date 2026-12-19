@@ -1,5 +1,5 @@
 /**
- * C60-1FILE-MISSING-AUTHENTICATION: `missing-authentication.ts` reads request bodies only through the EvidenceView
+ * C60-1FILE-MISSING-AUTHENTICATION: `causal/anon-create-entitlement.ts` reads request bodies only through the EvidenceView
  * custody helpers (`stepBodyText` / `stepBodyJson`), never raw `requestBody` / `requestJson` (<1s, pure).
  *
  * A probe body with no single reading (a repeated JSON key, or a lossy pre-parsed record) is never credential-free:
@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { assessMissingAuthenticationDifferential } from '../src/server/kernel/support/missing-authentication.ts'
+import { assessMissingAuthenticationDifferential } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 const UPLOAD = '/api/files/upload-pdf'

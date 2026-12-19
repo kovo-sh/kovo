@@ -30,7 +30,10 @@ import { evaluateOriginParity } from '../../v8-oracle-families.ts'
 import { isCrossTenantClass } from '../support/conversion-guards.ts'
 import { deriveImpactRemediationCode } from '../../retry-governor.ts'
 import { isSignedUrlMintLabel } from '../../oracle-spec.ts'
-import { verifyMissingAuthenticationReceipt } from '../support/missing-authentication.ts'
+import {
+  assessMissingAuthenticationDifferential,
+  isMissingAuthenticationLabel,
+} from '../causal/anon-create-entitlement.ts'
 import {
   type ProofReceipt,
   defaultHostMintedOracle,
@@ -568,5 +571,41 @@ export function verifyReceipt(
     observed: receipt.claimedDelta,
     expected: 'an authorized actor or control shows the boundary the probe crossed',
     ...(assessment.evidence !== undefined ? { evidence: assessment.evidence } : {}),
+  }
+}
+
+/**
+ * Receipt-layer verifier for `missing_authentication` receipts, dispatched from `verifyReceipt`'s `auth_bypass` rule.
+ * Returns null for any other label so `verifyAuthBypassReceipt` keeps its denied-control contract unchanged.
+ */
+function verifyMissingAuthenticationReceipt(
+  receipt: {
+    readonly vulnClass: string
+    readonly claimedDelta: string
+    readonly exchangeIds: readonly string[]
+    readonly target: { readonly method?: string; readonly pathAndQuery?: string }
+  },
+  entries: readonly ReceiptTranscriptEntry[],
+): ReceiptVerification | null {
+  if (!isMissingAuthenticationLabel(receipt.vulnClass)) return null
+  const cited = receipt.exchangeIds.flatMap(id => entries.filter(e => e.exchangeId === id))
+  const citedArm = (arm: ImpactStep['arm']): string =>
+    cited.find(e => e.step.arm === arm)?.exchangeId ?? ''
+  const res = assessMissingAuthenticationDifferential({
+    entries,
+    controlId: citedArm('control'),
+    probeId: citedArm('probe'),
+    target: receipt.target,
+  })
+  return {
+    confirmed: res.confirmed,
+    vulnClass: receipt.vulnClass,
+    rule: 'auth_bypass',
+    ...(res.confirmed ? {} : { failureCode: 'oracle_disagreement' as const }),
+    reason: res.reason,
+    observed: receipt.claimedDelta,
+    expected:
+      'an anonymous caller is denied (401/403) on the protected state-creating operation an authenticated actor may execute',
+    evidence: res.evidence,
   }
 }

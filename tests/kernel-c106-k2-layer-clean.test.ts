@@ -62,7 +62,7 @@ const reasonOf = (b: EvidenceBinding): string => (b.bound ? 'bound' : b.reason)
 describe('C106-W0 k2 -> k3 tenancy layer edges', () => {
   test('the layer map still assigns support to k2 and the tenancy oracles to k3', () => {
     assert.ok(inSublayer('src/server/kernel/support/evidence-binding.ts', 'k2'))
-    assert.ok(inSublayer('src/server/kernel/support/missing-authentication-prg.ts', 'k2'))
+    assert.ok(inSublayer('src/server/kernel/causal/anon-read-entitlement.ts', 'k2'))
     assert.ok(inSublayer('src/server/kernel/oracles/tenancy-secondary-fk.ts', 'k3'))
   })
 

@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { MissingAuthenticationRejectCode } from '../src/server/kernel/support/missing-authentication.ts'
+import type { MissingAuthenticationRejectCode } from '../src/server/kernel/causal/anon-create-entitlement.ts'
 import { MISSING_AUTHENTICATION_REJECT_CODES } from '../src/server/verify/leads/reject-codes/missing-authentication.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 import {

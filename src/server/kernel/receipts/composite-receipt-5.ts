@@ -14,7 +14,7 @@ import {
   summarizeCtrlRejectReasons,
 } from '../../composite-terminal.ts'
 import { foldStatus, outcomeIsAblationDenial } from '../support/typed-outcome.ts'
-import { isMissingAuthenticationLabel } from '../support/missing-authentication.ts'
+import { isMissingAuthenticationLabel } from '../causal/anon-create-entitlement.ts'
 import { type ReplayGate, verifyFreshCleanReplay } from './composite-clean-replay.ts'
 import {
   isReadOnlyDirectoryOrMetadataImpact,

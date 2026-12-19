@@ -1,6 +1,6 @@
 /**
  * Host-attested binary / ZIP upload canary custody (`binaryUploadCanariesCarried`) for the `missing_authentication`
- * (`CWE-306`) PRG persistence witness (`missing-authentication-prg.ts`). Pure, sync, zero I/O.
+ * (`CWE-306`) PRG persistence witness (`causal/anon-read-entitlement.ts`). Pure, sync, zero I/O.
  *
  * A binary request body (a multipart file part or a raw `bodyBase64` body) is recorded only as a content digest, so the
  * kernel never reads its bytes. The host, which still holds the sent bytes, parses them once (a strict ZIP through the

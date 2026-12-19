@@ -18,7 +18,7 @@ import {
   type BinaryUploadCanariesCarried,
   type BinaryUploadOpaqueReason,
 } from '../../../kernel/support/missing-authentication-binary-upload.ts'
-import { decodedPlaneSpellings } from '../../../kernel/support/missing-authentication-prg.ts'
+import { decodedPlaneSpellings } from '../../../kernel/causal/anon-read-entitlement.ts'
 import { crc32 } from '../../../core/http/inflate.ts'
 import {
   parseZipDirectory,

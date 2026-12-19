@@ -1,6 +1,6 @@
 /**
  * C101 W0 R3-05 review pin: the CWE-306 non-public premise still ignores a guarded sibling that shares only a versioned
- * API root after `pathOf` / `parentOf` / `VERSION_SEG_RE` moved into `missing-authentication-helpers.ts`.
+ * API root after `pathOf` / `parentOf` / `VERSION_SEG_RE` moved into `missing-authentication-helpers.ts` (now `missing-authentication-anon-carriers.ts`).
  *
  * The corpus case is replayed with host carrier text and host-order stamps (as production facts carry them), so the
  * guard's authenticated replay is admitted and the version-root namespace rule is the only rejecter: the same

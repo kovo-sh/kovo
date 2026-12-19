@@ -1,6 +1,6 @@
 /**
  * Credential-lifecycle and credential-free rules of the `missing_authentication` (`CWE-306`) auth-state differential
- * (`missing-authentication.ts` rules 2 and 3), extracted so the differential stays a thin rule sequencer.
+ * (`causal/anon-create-entitlement.ts` rules 2 and 3), extracted so the differential stays a thin rule sequencer.
  *
  * A login, signup, token grant or recovery surface is anonymous by design, and a probe that carries any principal
  * credential value is not anonymous. Both are decided here from the host-recorded request plane, the probe's minted
@@ -22,8 +22,6 @@ import {
   type AnonCarrierEntry,
   type AnonymousCarriers,
   type BodyField,
-} from './missing-authentication-anon-carriers.ts'
-import {
   CREDENTIAL_BODY_KEY_RE,
   TOKEN_BODY_KEY_RE,
   MINTED_CREDENTIAL_KEY_RE,
@@ -34,9 +32,9 @@ import {
   credentialParts,
   malformedTrace,
   isCookie,
-} from './missing-authentication-helpers.ts'
+} from './missing-authentication-anon-carriers.ts'
 
-/** Shared kernel primitives the lifecycle rules read, injected by `missing-authentication.ts` (all required). */
+/** Shared kernel primitives the lifecycle rules read, injected by `causal/anon-create-entitlement.ts` (all required). */
 export interface LifecyclePorts {
   /** Empty or anonymous actor handle. */
   readonly anonymousHandle: (handle: string | null | undefined) => boolean
