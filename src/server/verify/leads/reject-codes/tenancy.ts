@@ -37,8 +37,8 @@ const OBJECT_BINDING_REFUTED = {
   baseline_object_in_attacker_collection: true,
 } as const satisfies Partial<Record<ObjectBindingRejectCode, true>>
 const OBJECT_BINDING_KERNEL = {
-  // C99 M1: also the planted-row pk refusal (same (table, pk) clash, composite page, template / sibling-pk exclusivity,
-  // foreign sighting): the recorded wire facts bind identically on an unchanged re-run, so it is a custody-seeding gap.
+  // CC-W1D: also every host-planted row pk (never object custody): the recorded wire facts bind identically on an
+  // unchanged re-run, so it is a custody-seeding gap.
   victim_object_binding_missing: 'unseedable_custody',
   victim_anchor_unverified: 'unseedable_custody',
   // A share/grant / victim-issued handle reached the attacker in the proof window: the proof SETUP was contaminated

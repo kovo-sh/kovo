@@ -3,16 +3,13 @@
  *
  * TP: the owner reads `/<tenantA>/projects/<parentA>/notes/<pk>/view` and another tenant's member reads the SAME object under
  * its own attested tenant ref AND its own parent container (`/<tenantB>/projects/<parentB>/notes/<pk>/view`), refused the
- * owner's target first (boundary denial): a host-planted row (`plantedRowPk`, read + write) and a PRG-created id with a
- * non-landing static-tail readback (`prgHtmlReadBinding`) bind. A short planted pk (`1`) next to unrelated `="1"` chrome on
- * another prober page still binds (`foreignSightingOnSurface`).
- * An owner parent id equal to the pk (`/cpsa/review/article/1/review/1/view`) still binds when the probe swaps that parent.
+ * owner's target first (boundary denial): a PRG-created id with a non-landing static-tail readback (`prgHtmlReadBinding`)
+ * binds. CC-W1D: a host-planted row pk is no wire custody, so the same shapes over a seed-planted row never bind.
  *
  * Rejecting FP pins (strict 0 FP): an adjacent collection swap, two parent swaps or a non-id parent swap, a mismatched static
  * tail, a missing attested tenant swap, prober membership or a missing / credential boundary denial, a surface-scoped
  * sighting of the pk (a prober refusal naming the pk is never veto-exempt), a flash-slot PRG static-tail readback, a
- * write without a verified readback or a quiet window, a probe naming the pk twice, and an owner pk hit that is not the
- * one swapped parent.
+ * probe naming the pk twice, and an owner pk hit that is not the one swapped parent.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -21,7 +18,6 @@ import type {
   HostCanaryMintRecord,
   TenancyCanaryExchange,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import { plantedRowPk } from '../src/server/kernel/oracles/tenancy-created-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 
 const ORIGIN = 'http://127.0.0.1:4471'
@@ -73,7 +69,7 @@ function ex(s: Spec): TenancyCanaryExchange {
 const verdict = (v: { readonly confirmed: boolean; readonly rejectedBy?: string | null }): string =>
   v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 
-// ---- planted-row read (`plantedRowPk`, read) ----
+// ---- planted-row read: CC-W1D deleted the seed-planted pk binding, so no shape binds (was `plantedRowPk`) ----
 const PK = '1'
 const OWN = `/cpsa/projects/77/notes/${PK}/view`
 const PRB = `/cpsb/projects/55/notes/${PK}/view`
@@ -128,17 +124,17 @@ function plantedRead(s: ReadShape = {}): string {
   )
 }
 
-describe('compound tenant_ref + parent-id swap binds a planted row (read TP)', () => {
-  it('owner /cpsa/projects/77/notes/1/view <-> prober /cpsb/projects/55/notes/1/view confirms', () => {
-    assert.equal(plantedRead(), 'confirmed')
+describe('CC-W1D: a compound tenant_ref + parent-id swap never binds a seed-planted row pk (no wire custody)', () => {
+  it('owner /cpsa/projects/77/notes/1/view <-> prober /cpsb/projects/55/notes/1/view is unbound', () => {
+    assert.equal(plantedRead(), UNBOUND)
   })
   it('the owner refused the probe target also witnesses the boundary', () => {
     // the owner is never a foreign sighting: its refusal witnesses the boundary even beside `="1"` chrome
     const own404: Spec = { ...deny(PRB, 404, page('Not found')), id: 'owner_denied', who: OWNER }
-    assert.equal(plantedRead({ controls: [own404] }), 'confirmed')
+    assert.equal(plantedRead({ controls: [own404] }), UNBOUND)
   })
-  it('a short pk "1" beside unrelated `="1"` chrome on another prober page still confirms', () => {
-    assert.equal(plantedRead({ extra: [CHROME] }), 'confirmed')
+  it('a short pk "1" beside unrelated `="1"` chrome on another prober page is unbound', () => {
+    assert.equal(plantedRead({ extra: [CHROME] }), UNBOUND)
   })
 })
 
@@ -177,9 +173,9 @@ describe('compound swap FP pins: shape (0 FP)', () => {
 describe('compound swap: the owner parent id colliding with the pk (dup-pk)', () => {
   const OWN2 = '/cpsa/review/article/1/review/1/view'
   const denyAt = (own: string): Spec[] => [deny(own)]
-  it('TP: owner parent id == pk, the probe swaps it (1 -> 2) and names the pk once: binds idIdx 5', () => {
+  it('owner parent id == pk, the probe swaps it (1 -> 2) and names the pk once: unbound (no wire custody)', () => {
     const prb = '/cpsb/review/article/2/review/1/view'
-    assert.equal(plantedRead({ own: OWN2, prb, controls: denyAt(OWN2) }), 'confirmed')
+    assert.equal(plantedRead({ own: OWN2, prb, controls: denyAt(OWN2) }), UNBOUND)
   })
   it('FP 1: the probe also names the pk twice (no parent swap to disambiguate) rejects', () => {
     const prb = '/cpsb/review/article/1/review/1/view'
@@ -262,7 +258,7 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
     assert.equal(plantedRead({ controls: [deny(OWN, 404, page('Not found'))] }), UNBOUND)
     // an owner refusal (never a foreign sighting) still witnesses the same boundary
     const own404: Spec = { ...echo, id: 'owner_denied', who: OWNER, path: paths.prb }
-    assert.equal(plantedRead({ ...paths, pk, controls: [own404], extra: [] }), 'confirmed')
+    assert.equal(plantedRead({ ...paths, pk, controls: [own404], extra: [] }), UNBOUND)
   })
   it('a long pk keeps the full foreign-sighting veto on any plane', () => {
     const pk = '5203'
@@ -271,93 +267,9 @@ describe('compound swap FP pins: wire controls (0 FP)', () => {
       prb: `/cpsb/projects/55/notes/${pk}/view`,
     }
     const controls = [deny(paths.own)]
-    assert.equal(plantedRead({ ...paths, pk, controls, extra: [] }), 'confirmed')
+    assert.equal(plantedRead({ ...paths, pk, controls, extra: [] }), UNBOUND)
     const chrome = { ...CHROME, body: page(`<input value="${pk}">`) }
     assert.equal(plantedRead({ ...paths, pk, controls, extra: [chrome] }), UNBOUND)
-  })
-})
-
-// ---- planted-row write (`plantedRowPk`, write) ----
-const WPK = '7319'
-const ROW = `/cpsa/projects/77/notes/${WPK}`
-const WPROBE = `/cpsb/projects/55/notes/${WPK}/edit`
-interface WriteShape {
-  readonly after?: Spec | null
-  readonly probe?: string
-  readonly extra?: readonly Spec[]
-}
-function plantedWrite(s: WriteShape = {}): string | null {
-  const before = ex({ id: 'before', seq: 10, who: OWNER, path: ROW, body: page(MARKER) })
-  const probe = ex({
-    id: 'prb',
-    seq: 20,
-    who: PROBER,
-    method: 'POST',
-    path: s.probe ?? WPROBE,
-    form: `title=${MUT}`,
-    body: page('saved'),
-  })
-  const anon = ex({
-    id: 'anon',
-    seq: 21,
-    who: null,
-    method: 'POST',
-    path: probe.path,
-    form: 'title=x',
-    status: 403,
-    body: 'no',
-  })
-  const a =
-    s.after === undefined
-      ? { id: 'after', seq: 30, who: OWNER, path: ROW, body: page(MUT) }
-      : s.after
-  const after = a ? ex(a) : undefined
-  const all = [before, probe, anon, ...(after ? [after] : []), ...(s.extra ?? []).map(ex)]
-  const mint = { canary: MARKER, purpose: 'victim_seed', plantedRow: { table: 'notes', pk: WPK } }
-  return plantedRowPk(
-    buildOracleFactGraph(all, []),
-    {
-      mode: 'write',
-      victimCanary: MARKER,
-      hostMintLedger: [mint],
-      beforeReadExchange: before,
-      probeExchange: probe,
-      ...(after ? { afterReadExchange: after } : {}),
-      mutationCanary: MUT,
-      transcript: all,
-    },
-    mint,
-    before,
-  )
-}
-
-describe('compound swap binds a planted-row write only with a verified readback (write)', () => {
-  it('cross-tenant POST /cpsb/projects/55/notes/<pk>/edit, owner readback carries the mutation: binds', () => {
-    assert.equal(plantedWrite(), WPK)
-  })
-  it('pin 8: no readback, or a readback without the mutation canary, rejects', () => {
-    assert.equal(plantedWrite({ after: null }), null)
-    assert.equal(
-      plantedWrite({ after: { id: 'after', seq: 30, who: OWNER, path: ROW, body: page(MARKER) } }),
-      null,
-    )
-  })
-  it('pin 8: an intervening non-probe mutation (no quiet window) rejects', () => {
-    const other: Spec = {
-      id: 'other',
-      seq: 25,
-      who: OWNER,
-      method: 'POST',
-      path: '/cpsa/projects/77/members',
-      form: 'user=member_b',
-      status: 302,
-      headers: { location: '/cpsa/projects/77' },
-    }
-    assert.equal(plantedWrite({ extra: [other] }), null)
-  })
-  it('an adjacent swap or two parent swaps on the write target reject', () => {
-    assert.equal(plantedWrite({ probe: `/cpsb/projects/55/memos/${WPK}/edit` }), null)
-    assert.equal(plantedWrite({ probe: `/cpsb/projects/55/notes/${WPK}/9` }), null)
   })
 })
 
