@@ -48,6 +48,9 @@ import {
   formatPhaseFields,
   planTimed,
   type PreEnqueuePhaseMs,
+  type SettledPhaseMs,
+  type SetupClock,
+  setupClock,
   withSetupMs,
 } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
@@ -76,15 +79,13 @@ import { preEnqueueMergedCommit, trainNormalizedCommit } from './pre-enqueue-mer
 import { findStaleReverts, formatStaleRevert } from './stale-revert-guard.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { preEnqueueRefail } from './pre-enqueue-refail.mts'
+import { failureFields } from './pre-enqueue-failure-fields.mts'
 
 export { parseTreeResult } from './pre-enqueue-tree-result.mts'
 export { PRE_ENQUEUE_TSC_TIMEOUT_MS } from './pre-enqueue-tree-check.mts'
 export { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
 export { mergedCommit } from './pre-enqueue-merged-commit.mts'
 export { selectPreEnqueueTests }
-/** Files named on one `failed=` field before `,+<n>` (the dispatch log line stays one readable line). */
-const FAILED_FILES_SHOWN = 6
-const FIRST_ERROR_CHARS = 160
 const MAIN_REF = 'refs/heads/main'
 /** This module, run by the pool node inside its checkout of the merged commit (`tree` mode). */
 const TREE_SCRIPT = 'scripts/lib/pre-enqueue-check.mts'
@@ -133,7 +134,7 @@ export interface PreEnqueueStats {
   /** Matched guard suites the selection added (pre-enqueue-matched-guards.mts). */
   matchedGuards?: number
   /** Per-phase wall ms (pre-enqueue-phase-ms.mts); absent on a skip, a deferral, or a pre-check refusal. */
-  phasesMs?: PreEnqueuePhaseMs
+  phasesMs?: PreEnqueuePhaseMs | SettledPhaseMs
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the merge train's tree attestation; absent / [] = none). */
@@ -240,11 +241,12 @@ type Stats = (selected: number, deferredBuild: number, selection: string) => Pre
 function runPrepared(
   { repoRoot, branch, sha, skip }: PreEnqueueInput,
   deps: PreEnqueueDeps,
-  checkPrepared: (prep: Prepared, stats: Stats) => PreEnqueueResult,
+  checkPrepared: (prep: Prepared, stats: Stats, setup: SetupClock) => PreEnqueueResult,
 ): PreEnqueueResult {
   const git = deps.git ?? defaultGit
   const now = deps.now ?? Date.now
   const started = now()
+  const setup = setupClock(now)
   const stats: Stats = (selected, deferredBuild, selection) => ({
     elapsedMs: now() - started,
     selected,
@@ -267,6 +269,7 @@ function runPrepared(
   const merged = preEnqueueMergedCommit(git, mergeRefs, deps.env ?? process.env)
   if ('conflict' in merged)
     return { ok: false, ...merged.conflict, ...stats(0, 0, 'merge-conflict') }
+  setup.lap('merge')
   // A branch restoring content a recent landing superseded (stale-revert-guard.mts); a git fault defers.
   const stale = findStaleReverts({ repo: repoRoot, target: main.stdout, tip: tip.stdout })
   if (stale.kind === 'inconclusive') return deferToMergeGate(stale.fault, stale.detail, stats)
@@ -304,14 +307,17 @@ function runPrepared(
     return deferToMergeGate(trailers.fault, trailers.detail, stats)
   if (trailers.value)
     return { ok: false, ...trailers.value, failedFiles: [], ...stats(0, 0, 'commit-trailers') }
+  setup.lap('guards')
   // The attested tree is the one the train gates: its generated-JSON normalization included (never a branch commit).
   const normalized = trainNormalizedCommit({ ...mergeRefs, merged: merged.sha }, env)
   if (normalized.kind === 'unnormalized') return deferToMergeGate('setup', normalized.line, stats)
   const prep = { main: main.stdout, tip: tip.stdout, changedFiles, merged: normalized.sha }
   const prepared = { ...prep, mainChangedFiles: fork.mainChanged }
-  const checked = checkPrepared(prepared, stats)
+  setup.lap('merge')
+  const checked = checkPrepared(prepared, stats, setup)
   const elapsedMs = now() - started
-  const phases = checked.phasesMs ? { phasesMs: withSetupMs(checked.phasesMs, elapsedMs) } : {}
+  const settled = (p: PreEnqueuePhaseMs) => withSetupMs(p, elapsedMs, setup.snapshot())
+  const phases = checked.phasesMs ? { phasesMs: settled(checked.phasesMs) } : {}
   const result = { ...checked, elapsedMs, ...phases }
   // Every clean, unskipped pass leaves a coverage-typed receipt: `suites` when it ran fast suites, else `static-only`.
   if (result.ok && result.skipped === undefined) {
@@ -338,20 +344,26 @@ function checkInScratch(
   repoRoot: string,
   prep: Prepared,
   stats: Stats,
+  setup: SetupClock,
   deps: PreEnqueueDeps & { warmBuildInfo?: string; tests?: readonly string[] },
 ): PreEnqueueResult {
   const { git = defaultGit, env = process.env } = deps
+  // `checkout`: the scratch worktree's add (lapped on entry) + its removal (lapped after the check's mark).
   const result = withScratchWorktree(
     { repoRoot, sha: prep.merged, env, git, prefix: 'kovo-pre-enqueue-' },
     (wt, runEnv) => {
+      setup.lap('checkout')
       const diff = { changed: prep.changedFiles, mainChanged: prep.mainChangedFiles }
-      return planTimed(
+      const checked = planTimed(
         () => testScope(env, deps.tests, stats, { wt, diff }),
         scope =>
           memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
       )
+      setup.mark()
+      return checked
     },
   )
+  setup.lap('checkout')
   // No scratch checkout is no verdict: defer to the merge gate, naming git's own exit + stderr.
   if ('failed' in result) return deferToMergeGate('setup', formatWorktreeAddFailure(result), stats)
   return foldInfraVerdict(result, {
@@ -399,8 +411,9 @@ export function runPreEnqueueCheck(
   deps: PreEnqueueDeps = {},
 ): PreEnqueueResult {
   const warmBuildInfo = input.warmBuildInfo ?? join(input.repoRoot, LOCAL_BUILDINFO)
-  return runPrepared(input, deps, (prep, stats) =>
-    checkInScratch(input.repoRoot, prep, stats, { ...deps, warmBuildInfo, tests: input.tests }),
+  const tests = input.tests
+  return runPrepared(input, deps, (prep, stats, setup) =>
+    checkInScratch(input.repoRoot, prep, stats, setup, { ...deps, warmBuildInfo, tests }),
   )
 }
 
@@ -443,14 +456,19 @@ export function runPlacedPreEnqueueCheck(
   }
   const kind = POST_JOB_KIND.preEnqueue
   const warmBuildInfo = input.warmBuildInfo ?? join(input.repoRoot, LOCAL_BUILDINFO)
-  return runPrepared(input, deps, (prep, stats) =>
+  return runPrepared(input, deps, (prep, stats, setup) =>
     withPostJobPlacement(job, kind, post, (p, step) => {
+      setup.lap('place_wait') // the wall since the merged commit settled: waiting for a node
       const unplaced = (why: string) =>
         deferToMergeGate('setup', `pre-enqueue unplaced: ${why}`, stats)
       const local = (why: string) =>
         localDisabled()
           ? unplaced(`local_disabled: ${why}`)
-          : checkInScratch(input.repoRoot, prep, stats, { ...deps, warmBuildInfo, tests: pinned })
+          : checkInScratch(input.repoRoot, prep, stats, setup, {
+              ...deps,
+              warmBuildInfo,
+              tests: pinned,
+            })
       if (p.where === 'unplaced') return unplaced(p.reason)
       if (p.where === 'local') return local(p.why)
       const fanout = runsTests(env)
@@ -482,13 +500,17 @@ export function runPlacedPreEnqueueCheck(
       const timeoutMs = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
       const spec = postJobGateSpec(p, { ...range, timeoutMs }, post)
       // The placement lease is held across the remote gate's wall budget (pool-lease-hold step).
+      setup.mark()
       const r = step(timeoutMs, () => spawn(spec.cmd, spec.args, { ...spec.opts }))
+      const remoteMs = setup.take() // a failed attempt's wall stays out of the fallback's `checkout` lap
       const exit = syncGateVerdict(r, `pre-enqueue check on ${p.host}`, code => code)
       const why = remoteFallbackReason(r) ?? (exit.kind === 'inconclusive' ? exit.detail : null)
       if (why === null && exit.kind === 'conclusive') {
         const result = remoteTreeVerdict(exit.value, String(r.stderr ?? ''), p.host)
-        if (result.kind === 'conclusive') return result.value
-        throw new Error(result.detail)
+        if (result.kind !== 'conclusive') throw new Error(result.detail)
+        // `checkout`: the remote checkout + sync (and transport) beyond the node's own tree check.
+        setup.add('checkout', remoteMs - result.value.elapsedMs)
+        return result.value
       }
       const fault = why ?? 'no remote verdict'
       const fb = logPostJobFallback(job, kind, p, fault, post)
@@ -581,21 +603,6 @@ export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
     r.skipped ? '' : ` selection="${r.selection}"`,
   ].join('')
   return `${PRE_ENQUEUE_LINE_TAG.check} ${who} ok=1 ${counts}${extra}${runner}`
-}
-
-/** ` failed=<f>[,<f>…][,+<n>] first_error="<line>"`: what failed, readable from the one log line. */
-function failureFields(r: PreEnqueueFailure): string {
-  const shown = r.failedFiles.slice(0, FAILED_FILES_SHOWN)
-  const more = r.failedFiles.length - shown.length
-  const failed = shown.length
-    ? ` failed=${[...shown, ...(more ? [`+${more}`] : [])].join(',')}`
-    : ''
-  const line = r.firstError.replace(/\s+/g, ' ').replaceAll('"', "'").trim()
-  const clipped =
-    line.length > FIRST_ERROR_CHARS ? `${line.slice(0, FIRST_ERROR_CHARS - 1)}…` : line
-  const contract = preEnqueueContractFailure(r)?.failedContractSuites ?? []
-  const suites = contract.length ? ` failed_contract_suites=${contract.join(',')}` : ''
-  return `${failed}${suites}${clipped ? ` first_error="${clipped}"` : ''}`
 }
 
 /**
