@@ -65,6 +65,7 @@ import {
 } from './wire-tap-nav-ledger.ts'
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
+import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 
 /** Seam counter (run event) of one refused root-page navigation attempt the lease's nav ledger recorded. */
 const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recorded'
@@ -151,6 +152,13 @@ export async function openIsolatedLivePage(
   )
   const wireVault = new BrowserWirePlaceholderVault()
   const scrub = (text: string): string => req.scrub(redact(text, secrets))
+  // C-8 live execution witness + script-surface taint ledger, armed with the round's latest `browserExecNonce`.
+  const witness = new LiveExecAttestation({
+    nonces: req.dialogNonces,
+    helpers: host.helpers,
+    scrub,
+    signal,
+  })
   const navRequests = new CdpNavRequestListener()
   const navLedger = new WireTapNavLedger(
     (attempt: RootNavAttempt) => {
@@ -208,6 +216,7 @@ export async function openIsolatedLivePage(
   const close = (): Promise<void> =>
     (teardown ??= (async () => {
       signal.removeEventListener('abort', onAbort)
+      await witness.sealBeforeClose()
       lifetime.abort(new DOMException('live page closed', 'AbortError'))
       wireVault.clear()
       try {
@@ -263,6 +272,7 @@ export async function openIsolatedLivePage(
         if (exchange === null || event.assetHydration) return
         const exchangeRef = req.onExchange?.(exchange) ?? null
         if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
+          witness.noteRootDocument(event.url.href, exchange.status)
           navLedger.noteRootDocumentResponse()
           entry.noteBrokeredEntry(exchangeRef, exchange)
         }
@@ -289,6 +299,7 @@ export async function openIsolatedLivePage(
     const guards: Omit<LivePageGuards, 'activate'> = {
       scrub,
       screenValue: (value, what) => {
+        witness.noteValue(value, what)
         if (!hasDestructiveInput(value)) return
         grant.audit('denied', scopeOrigin())
         throw new BrokerDenied(`Browser ${what} value blocked by destructive-payload denylist.`)
@@ -306,9 +317,13 @@ export async function openIsolatedLivePage(
         }
         const pathAndQuery = `${target.pathname}${target.search}`
         validateVisitTarget({ origin: target.origin, pathAndQuery }, grant, hasDestructiveInput)
+        witness.noteUrl(target)
         return target
       },
-      screenFiles: files => screenedInputFilePayloads(files, hasDestructiveInput),
+      screenFiles: files => {
+        witness.noteFiles(files)
+        return screenedInputFilePayloads(files, hasDestructiveInput)
+      },
       intervene: kind => navLedger.recordIntervention(kind),
       latch,
     }
@@ -343,9 +358,13 @@ export async function openIsolatedLivePage(
         goto: async (url, options) => {
           const target = g.screenUrl(url)
           navigation = { origin: target.origin, href: target.href }
+          if (root) witness.noteScriptNavigation()
           return respond(await latch.run(() => page.goto(target.href, options)))
         },
-        reload: async options => respond(await latch.run(() => page.reload(options))),
+        reload: async options => {
+          if (root) witness.noteScriptNavigation()
+          return respond(await latch.run(() => page.reload(options)))
+        },
         url: () => scrub(page.url()),
         content: async () => scrub(await latch.run(() => page.content())),
         waitForURL: (matcher, options) =>
@@ -378,12 +397,13 @@ export async function openIsolatedLivePage(
         },
         route: async (url, handler) => {
           g.intervene('script_route_installed')
+          witness.noteRoute()
           await page.route(url, route => runScriptRoute(route, handler, g))
         },
         on: (event, listener) => {
           if (event !== 'dialog')
             throw new TypeError(`live page on() supports 'dialog' only, got ${String(event)}`)
-          observer.addListener(listener)
+          observer.addListener(dialog => listener(witness.dialogOf(dialog)))
         },
         isClosed: () => page.isClosed(),
         close: () => (root ? close() : page.close()),
@@ -393,6 +413,8 @@ export async function openIsolatedLivePage(
     const rootPage = asLivePlaywrightPage(await context.newPage())
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
+    // C-8: the host binding is installed before the first `goto` (never by a script option).
+    await witness.attach(rootPage)
     // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
     const cdp: CdpNavAttach = await navRequests
       .attach(context, rootPage)
@@ -410,8 +432,11 @@ export async function openIsolatedLivePage(
         },
       )
     rootPage.on('framenavigated', frame => {
-      if (frame === rootPage.mainFrame()) navLedger.noteRootFrameNavigated()
+      if (frame !== rootPage.mainFrame()) return
+      navLedger.noteRootFrameNavigated()
+      witness.noteCommitted(frame.url())
     })
+    witness.register(entry.custody)
     return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
   } catch (error) {
     await close()

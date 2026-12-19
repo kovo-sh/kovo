@@ -562,7 +562,10 @@ export type ArmedVisitFacts = Pick<
  * frame-URL-derived origin; none = null.
  */
 export function armedVisitFactsOf(
-  result: RuntimeBrowserVisitResult,
+  result: Pick<
+    RuntimeBrowserVisitResult,
+    'c8Attested' | 'c8Attestation' | 'domHtml' | 'documentLoad'
+  >,
   nonce: string,
   emitCounter: (name: string) => void,
 ): ArmedVisitFacts {
