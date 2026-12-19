@@ -270,7 +270,14 @@ async function runDiffPhase(
   fn: () => Promise<unknown>,
   onProbeHop: () => void,
 ): Promise<DiffPhaseRun> {
-  const arm: DiffArm = { phase, pages: [], hops: 0, onProbeHop, pageHops: [], unrecordedPageHops: 0 }
+  const arm: DiffArm = {
+    phase,
+    pages: [],
+    hops: 0,
+    onProbeHop,
+    pageHops: [],
+    unrecordedPageHops: 0,
+  }
   let ran: Awaited<ReturnType<typeof runExchangeScope>>
   try {
     ran = await diffArmStore.run(arm, () => runExchangeScope({ role: null, seriesRead: false }, fn))
@@ -338,7 +345,9 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         const ex = attributedExchange(label, run)
         if (label === 'probe') {
           // The armed hop is the phase's first claimable one: a script hop, or a state-changing page hop.
-          const claimable = run.recorded.find(e => !run.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method))
+          const claimable = run.recorded.find(
+            e => !run.pageHopIds.has(e.exchangeId) || !isReplaySafeReadMethod(e.method),
+          )
           if (claimable !== undefined && claimable !== ex) throw misuse(PROBE_NOT_FIRST)
         }
         staged[label] = ex.exchangeId

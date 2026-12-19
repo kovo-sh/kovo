@@ -479,7 +479,11 @@ describe('probe hop claim: one claim shared by script and page hops', () => {
       },
     })
     assert.equal(out.probe, 'POST /notes/9/archive 200')
-    assert.equal(boundAtSend, 1, 'the staged control slot bound on the claimed write, before its send')
+    assert.equal(
+      boundAtSend,
+      1,
+      'the staged control slot bound on the claimed write, before its send',
+    )
     assert.deepEqual(
       bound.map(b => Object.keys(b)),
       [['control'], ['probe']],
