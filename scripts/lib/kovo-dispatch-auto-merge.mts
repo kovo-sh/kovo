@@ -346,13 +346,16 @@ export function rerunIsolatedOnMergedTree(
 }
 
 /**
- * job-done entry point (kovo-dispatch-results failPre): the flake recheck of a failed pre-enqueue check
- * against the job's own commits since `baseSha` and a merged-tree isolated retry.
+ * The ONE flake retry of a failed pre-enqueue check (job-done `recheckPreEnqueueFlake` and the train's background
+ * unverified re-check, merge-train-unverified-recheck.mts): the job's own commits since `baseSha` decide
+ * eligibility, then a merged-tree isolated retry. Its final outcome is ledgered on the head the retry ran on in
+ * `queueDir` (the train's verdict ledger): a recovered retry is a pass, a load flake an inconclusive deferral, a
+ * spent capacity wait an infra fault on the `--status` ledger.
  */
-export function recheckPreEnqueueFlake(
+export function retryPreEnqueueFlake(
   job: { stream: string; branch: string | null; baseSha?: string | null },
   pre: PreEnqueueResult,
-  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
+  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void; queueDir: string },
   offload: FlakeRecheckOffload = defaultOffload(deps.say),
 ): FlakeRecheckVerdict {
   const { branch, baseSha } = job
@@ -381,7 +384,7 @@ export function recheckPreEnqueueFlake(
   // Only the full check's own ledgered FAIL on exactly these files turns into a pass (a crashed full check whose
   // kernel-guard failure recovered leaves the head unchecked).
   if (first.kind === 'recovered' && retried) {
-    const ledger = recordFlakeRecheckOutcome(queueDir(deps), retried, first, { kind: 'passed' })
+    const ledger = recordFlakeRecheckOutcome(deps.queueDir, retried, first, { kind: 'passed' })
     if (ledger.kind === 'not-ledgered')
       deps.say(
         `[kovo-dispatch] PRE_ENQUEUE_FLAKE_PASS_NOT_LEDGERED job=${job.stream} why=${ledger.why} (head unchecked)`,
@@ -394,6 +397,16 @@ export function recheckPreEnqueueFlake(
 
 const queueDir = (deps: { env: Env }) => resolveMergeTrainQueueDir(deps.env)
 
+/** job-done entry point (kovo-dispatch-results failPre): `retryPreEnqueueFlake` against the train's queue dir. */
+export function recheckPreEnqueueFlake(
+  job: { stream: string; branch: string | null; baseSha?: string | null },
+  pre: PreEnqueueResult,
+  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
+  offload: FlakeRecheckOffload = defaultOffload(deps.say),
+): FlakeRecheckVerdict {
+  return retryPreEnqueueFlake(job, pre, { ...deps, queueDir: queueDir(deps) }, offload)
+}
+
 /**
  * A `load-flake` re-gates in the merge train: the head's first-try FAIL row becomes an inconclusive deferral (an
  * `unverified` ticket gates solo). A head that moved or a row that cannot be replaced keeps the failure: the verdict
@@ -403,12 +416,12 @@ function deferLoadFlake(
   job: { stream: string },
   v: Extract<FlakeRecheckVerdict, { kind: 'load-flake' }>,
   head: { readonly branch: string; readonly sha: string } | null,
-  deps: { env: Env; say: (line: string) => void },
+  deps: { queueDir: string; say: (line: string) => void },
 ): FlakeRecheckVerdict {
   const tag = `[kovo-dispatch] ${PRE_ENQUEUE_FLAKE_RECHECK} job=${job.stream}`
   const diagnostic = `timeout pre-enqueue wall-cap load flake files=${v.files.join(',')} (retry: ${oneLine(v.detail)})`
   const ledger = head
-    ? recordFlakeRecheckOutcome(queueDir(deps), head, v, { kind: 'inconclusive', diagnostic })
+    ? recordFlakeRecheckOutcome(deps.queueDir, head, v, { kind: 'inconclusive', diagnostic })
     : ({ kind: 'not-ledgered', why: 'head-moved' } as const)
   if (ledger.kind === 'ledgered') {
     deps.say(
