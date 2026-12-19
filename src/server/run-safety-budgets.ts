@@ -544,3 +544,13 @@ export const AUTO_MATRIX_ROUND_MAX_REQUESTS = 64 // kovo-cap: physical: per-roun
  * schedule over the ceiling is refused before any trial is sent (`timing_dose_schedule_over_budget`).
  */
 export const TIMING_DOSE_DEADLINE_CEILING_RATIO = 0.8 // kovo-cap: physical:TIMING_DOSE_DEADLINE_CEILING
+
+// ---- Browser resource teardown liveness (`boundary/browser/browser-resource-custody.ts`) ----
+/**
+ * Physical wedge ceiling (ms) on ONE browser resource teardown step (a Chromium context / page / browser close, a
+ * loopback proxy or origin server close, a late-arriving resource disposed after an abort). A step that has not settled
+ * by then is abandoned with a `KOVO_BROWSER_TEARDOWN_TIMEOUT` warning naming the resource, and the owner's teardown
+ * proceeds to its next step (a wedged renderer never strands the proxy, jar or the run's teardown).
+ */
+// kovo-cap: physical:BROWSER_TEARDOWN_STEP_DEADLINE (wedged close step; abandoned with a warning, teardown proceeds)
+export const BROWSER_TEARDOWN_STEP_DEADLINE_MS = 10_000

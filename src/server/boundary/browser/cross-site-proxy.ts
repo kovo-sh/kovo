@@ -22,6 +22,7 @@ import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
 import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
 import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
+import { acquireUnderSignal } from './browser-resource-custody.ts'
 
 /** Chromium trust pin for the HTTPS virtual origin: base64 SHA-256 of the ephemeral CA's SubjectPublicKeyInfo. */
 export interface CrossSiteSpkiPin {
@@ -261,6 +262,7 @@ export async function openCrossSiteOrigin(
   target: URL,
   virtualHost: string,
   opts: CrossSiteOriginOptions,
+  signal: AbortSignal,
 ): Promise<CrossSiteOrigin> {
   const host = virtualHost.toLowerCase()
   if (!host.endsWith('.invalid') || host.includes(':') || host === target.hostname.toLowerCase())
@@ -298,7 +300,12 @@ export async function openCrossSiteOrigin(
   ])
   let proxy: EgressLoopbackProxy
   try {
-    proxy = await createCrossSiteLoopbackProxy(target, upstreams)
+    // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
+    proxy = await acquireUnderSignal(signal, {
+      acquire: () => createCrossSiteLoopbackProxy(target, upstreams),
+      adopt: () => undefined,
+      dispose: opened => opened.close(),
+    })
   } catch (err) {
     await closeServer(server)
     throw err

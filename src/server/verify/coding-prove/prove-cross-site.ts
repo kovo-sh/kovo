@@ -299,17 +299,6 @@ export function kovoCrossSiteApi(
         signal: deps.signal,
       })
       if (opened.kind === 'unavailable') throw new Error(`cross_site_unavailable: ${opened.reason}`)
-      try {
-        if (routesFn !== null) {
-          const evaluated = unboxRealmValue(await deps.callScript(routesFn, [opened.origin]))
-          opened.setRoutes(normalizeRoutes(evaluated, deps))
-        } else if (staticRoutes !== null && staticRoutes.size > 0) {
-          opened.setRoutes(staticRoutes)
-        }
-      } catch (err) {
-        await opened.close()
-        throw err
-      }
 
       const io = pageIoOf({
         custody: deps.custody,
@@ -356,7 +345,21 @@ export function kovoCrossSiteApi(
         await opened.close()
         io.dispose()
       }
+      // Register-close-before-await: the round owns the origin's closer BEFORE the script's routes function runs, so a
+      // routes call that never settles (or throws) still has its origin closed by the round teardown.
       deps.onOriginOpened(closeOrigin)
+      try {
+        if (routesFn !== null) {
+          const evaluated = unboxRealmValue(await deps.callScript(routesFn, [opened.origin]))
+          if (closed) throw misuse('cross-site origin is closed', 'live_page_round_ended')
+          opened.setRoutes(normalizeRoutes(evaluated, deps))
+        } else if (staticRoutes !== null && staticRoutes.size > 0) {
+          opened.setRoutes(staticRoutes)
+        }
+      } catch (err) {
+        await closeOrigin()
+        throw err
+      }
 
       const registry: PageRegistry = {
         track: (persona, live, root, custody) =>

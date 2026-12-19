@@ -30,6 +30,7 @@ import {
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
 import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
+import { acquireUnderSignal, disposeBounded } from './browser-resource-custody.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
 import { attachPassiveDialogObserver, DIALOG_NONCE_SEEN_EVENT } from './scoped-browser-attestor.ts'
@@ -496,26 +497,20 @@ export async function runIsolatedVisit(
     expectedOrigin: initialOrigin,
     shortBindingName: KOVO_SHORT_EXECUTION_ATTESTATION_BINDING,
   })
-  const loopbackProxy = await host.createVisitLoopbackProxy({
-    grant,
-    tier,
-    allowLocalLab,
-    assetScope: host.assetScopeFor(req),
-    wireVault,
-    getBlockedOrigins: () => blockedOrigins,
-  })
-  let context: PlaywrightContext | undefined
-  let page: PlaywrightPage | undefined
-  let closed = false
-
-  const forceClose = async () => {
-    if (closed) return
-    closed = true
-    wireVault.clear()
-    await page?.close().catch(() => undefined)
-    await context?.close().catch(() => undefined)
-    await loopbackProxy.close().catch(() => undefined)
-  }
+  // Register-close-before-await (`browser-resource-custody.ts`): the teardown is attached before the first acquisition
+  // and keys on the resources that exist; one that arrives after an abort is disposed by `acquireUnderSignal` itself.
+  let ownedProxy: EgressLoopbackProxy | null = null
+  let ownedContext: PlaywrightContext | null = null
+  let ownedPage: PlaywrightPage | null = null
+  let teardown: Promise<void> | null = null
+  const forceClose = (): Promise<void> =>
+    (teardown ??= (async () => {
+      wireVault.clear()
+      const [openPage, openContext, openProxy] = [ownedPage, ownedContext, ownedProxy]
+      if (openPage) await disposeBounded('isolated visit page', () => openPage.close())
+      if (openContext) await disposeBounded('isolated visit context', () => openContext.close())
+      if (openProxy) await disposeBounded('isolated visit loopback proxy', () => openProxy.close())
+    })())
 
   const onAbort = () => {
     void forceClose()
@@ -523,11 +518,32 @@ export async function runIsolatedVisit(
   deadline.addEventListener('abort', onAbort, { once: true })
 
   try {
-    deadline.throwIfAborted()
+    const loopbackProxy = await acquireUnderSignal(deadline, {
+      acquire: () =>
+        host.createVisitLoopbackProxy({
+          grant,
+          tier,
+          allowLocalLab,
+          assetScope: host.assetScopeFor(req),
+          wireVault,
+          getBlockedOrigins: () => blockedOrigins,
+        }),
+      adopt: proxy => {
+        ownedProxy = proxy
+      },
+      dispose: proxy => proxy.close(),
+    })
     // A launch / context failure lands in this `try`: `forceClose` releases the proxy + wire-vault placeholders.
-    context = await host.newContext(
-      scopedContextOptions(loopbackProxy.proxyConfig, 'Kovo/3 scoped headless inspector'),
-    )
+    const context = await acquireUnderSignal(deadline, {
+      acquire: () =>
+        host.newContext(
+          scopedContextOptions(loopbackProxy.proxyConfig, 'Kovo/3 scoped headless inspector'),
+        ),
+      adopt: opened => {
+        ownedContext = opened
+      },
+      dispose: opened => opened.close(),
+    })
     await installIsolatedContextGuards(context, {
       grant,
       allowLocalLab,
@@ -615,7 +631,13 @@ export async function runIsolatedVisit(
       }
     })
 
-    page = await context.newPage()
+    const page = await acquireUnderSignal(deadline, {
+      acquire: () => context.newPage(),
+      adopt: opened => {
+        ownedPage = opened
+      },
+      dispose: opened => opened.close(),
+    })
     // Only this page's main frame is the visit's top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(page)
     await initiators.attach(context, page)

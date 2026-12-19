@@ -88,6 +88,8 @@ import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-li
 import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
 import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
+import { acquireUnderSignal } from './browser-resource-custody.ts'
+import type { EgressLoopbackProxy } from '../egress/gateway.ts'
 import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 
 /** Seam counter (run event) of one refused root-page navigation attempt the lease's nav ledger recorded. */
@@ -345,18 +347,11 @@ export async function openIsolatedLivePage(
     () => navLedger.submitResponses(),
   )
   const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
-  const proxy = await host.createVisitLoopbackProxy({
-    grant,
-    tier,
-    allowLocalLab,
-    assetScope,
-    wireVault,
-    getBlockedOrigins: () => blockedOrigins,
-  })
   const lifetime = new AbortController()
-  let context: BrowserContext | null = null
-  // Set once the teardown passed its context step: a context that opens after it is closed by its own opener.
-  let contextStepDone = false
+  // Register-close-before-await (`browser-resource-custody.ts`): the teardown below keys on the resources that exist; a
+  // proxy / context / page that arrives after an abort is disposed by `acquireUnderSignal` and never adopted.
+  let proxy: EgressLoopbackProxy | null = null
+  let context: PlaywrightContext | null = null
   let teardown: Promise<void> | null = null
   let markClosed!: () => void
   const closed = new Promise<void>(resolve => {
@@ -375,10 +370,11 @@ export async function openIsolatedLivePage(
           wsTap.flush()
         },
         closeContext: async () => {
-          contextStepDone = true
           await context?.close()
         },
-        closeProxy: () => proxy.close(),
+        closeProxy: async () => {
+          await proxy?.close()
+        },
         // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
         releaseJar: () => {
           if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
@@ -390,17 +386,32 @@ export async function openIsolatedLivePage(
   signal.addEventListener('abort', onAbort, { once: true })
 
   try {
-    // An abort during the proxy setup `await` fired before `onAbort` was attached: re-check it (the `catch` closes). Every
-    // later setup `await` re-checks too, so an aborted lease never opens a page, subscribes, or returns a session.
-    signal.throwIfAborted()
+    // Every setup `await` re-checks the signal, so an aborted lease never opens a page, subscribes, or returns a session.
+    const leaseProxy = await acquireUnderSignal(signal, {
+      acquire: () =>
+        host.createVisitLoopbackProxy({
+          grant,
+          tier,
+          allowLocalLab,
+          assetScope,
+          wireVault,
+          getBlockedOrigins: () => blockedOrigins,
+        }),
+      adopt: opened => {
+        proxy = opened
+      },
+      dispose: opened => opened.close(),
+    })
     // A launch / context failure lands in this `try`: `close()` releases the proxy, vault and arm jar.
-    const hardened = await host.newContext(
-      scopedContextOptions(proxy.proxyConfig, 'Kovo/3 scoped live page'),
-    )
-    context = asLivePlaywrightContext(hardened)
-    // An abort mid-`newContext` ran the teardown's context step on `null`: this late context is never leaked.
-    if (contextStepDone) await context.close()
-    signal.throwIfAborted()
+    const hardened = await acquireUnderSignal(signal, {
+      acquire: () =>
+        host.newContext(scopedContextOptions(leaseProxy.proxyConfig, 'Kovo/3 scoped live page')),
+      adopt: opened => {
+        context = opened
+      },
+      dispose: opened => opened.close(),
+    })
+    const leaseContext = asLivePlaywrightContext(hardened)
     await installIsolatedContextGuards(hardened, {
       grant,
       allowLocalLab,
@@ -485,7 +496,7 @@ export async function openIsolatedLivePage(
           )
       },
     })
-    await installWireTap(tapContextOf(context, entry), wireTapDeps, () => {
+    await installWireTap(tapContextOf(leaseContext, entry), wireTapDeps, () => {
       if (navigation !== null) return site(navigation)
       navLedger.recordIntervention('no_site')
       return null
@@ -542,7 +553,7 @@ export async function openIsolatedLivePage(
       }
       return observer
     }
-    context.on('page', page => {
+    leaseContext.on('page', page => {
       observe(page)
       if (rootOpened !== null && page !== rootOpened) void witness.armWindow(page)
     })
@@ -626,8 +637,14 @@ export async function openIsolatedLivePage(
       }
       return Object.freeze(scoped)
     }
-    const rootPage = asLivePlaywrightPage(await context.newPage())
-    signal.throwIfAborted()
+    // The root page closes with the lease context (the teardown's context step): nothing extra to adopt.
+    const rootPage = asLivePlaywrightPage(
+      await acquireUnderSignal(signal, {
+        acquire: () => leaseContext.newPage(),
+        adopt: () => undefined,
+        dispose: opened => opened.close(),
+      }),
+    )
     rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
@@ -636,7 +653,7 @@ export async function openIsolatedLivePage(
     signal.throwIfAborted()
     // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
     const cdp: CdpNavAttach = await navRequests
-      .attach(context, rootPage)
+      .attach(leaseContext, rootPage)
       .catch((err: unknown): CdpNavAttach => ({
         kind: 'unavailable',
         reason: err instanceof Error ? err.message : String(err),
@@ -651,7 +668,7 @@ export async function openIsolatedLivePage(
           reason: cdp.reason,
         },
       )
-    const cache = await disableHttpCache(context, rootPage).catch(
+    const cache = await disableHttpCache(leaseContext, rootPage).catch(
       (err: unknown) =>
         ({
           kind: 'unavailable',
@@ -669,7 +686,7 @@ export async function openIsolatedLivePage(
         },
       )
     if (round !== null) {
-      const ctx = context
+      const ctx = leaseContext
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
       unsubscribeRound = round.onJarRotated(origin => {
         if (!hopOrigins.has(origin)) return
