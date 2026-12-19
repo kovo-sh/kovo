@@ -14,7 +14,7 @@ import type { FactExchange } from '../fact-graph/types.ts'
 import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
 import { addIdIfMatch } from './rbac-role-rank.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
-import { credKey } from './request-credentials.ts'
+import { principalCredParity } from './request-credentials.ts'
 import { foldStatus, outcomeIsClientRejection } from './typed-outcome.ts'
 import { exactResourceKey, mayShareAddress, queryValues } from './resource-identity.ts'
 import { sealFactCustodyView } from './scoped-capability-lattice.ts'
@@ -245,25 +245,24 @@ export function calibrateCallerRendering(
   return dcal ?? NO_CALIBRATION
 }
 /**
- * R3-05 K5 empirical `D_cal` for `a` vs `b` (distinct keyed credentials): calibration pairs are `a`'s and `b`'s 2xx
- * JSON reads of ONE other object `s` both callers were served (bound handler: decoded operation, origin, path template
- * and transport of `b`; the pair shares address, decoded args and the non-credential request plane), never addressed
- * by a possibly-committed write anywhere in `graph` (a non-read that is not a client rejection), so `s`'s state is
- * fixed and its two renderings differ only by caller. No pair: exact equality.
+ * R3-05 K5 empirical `D_cal` for `a` vs `b` (provably distinct principal credentials, sealed custody atoms first):
+ * calibration pairs are `a`'s and `b`'s 2xx JSON reads of ONE other object `s` both callers were served in their own
+ * principal session (bound handler: decoded operation, origin, path template and transport of `b`; the pair shares
+ * address, decoded args and the non-credential request plane), never addressed by a possibly-committed write anywhere
+ * in `graph` (a non-read that is not a client rejection), so `s`'s state is fixed and its two renderings differ only
+ * by caller. No pair: exact equality.
  */
 export function sharedCallerCalibration(
   a: FactExchange,
   b: FactExchange,
   graph: readonly FactExchange[],
 ): CallerCalibration {
-  const ak = credKey(a),
-    bk = credKey(b)
-  if (ak === '' || bk === '' || ak === bk) return NO_CALIBRATION
-  const served = (f: FactExchange, k: string, actor: string | null): boolean =>
+  if (principalCredParity(a, b) !== 'distinct') return NO_CALIBRATION
+  const served = (f: FactExchange, caller: FactExchange): boolean =>
     f.isReadOperation &&
     !f.isAnonymous &&
-    credKey(f) === k &&
-    f.canonicalActor === actor &&
+    principalCredParity(f, caller) === 'same' &&
+    f.canonicalActor === caller.canonicalActor &&
     isHttp2xx(f.status) &&
     !f.isMasked &&
     !f.hasTypedDenialError &&
@@ -286,10 +285,10 @@ export function sharedCallerCalibration(
     )
   const pairs: (readonly [unknown, unknown])[] = []
   for (const x of graph) {
-    if (!served(x, ak, a.canonicalActor) || written(x)) continue
+    if (!served(x, a) || written(x)) continue
     for (const y of graph)
       if (
-        served(y, bk, b.canonicalActor) &&
+        served(y, b) &&
         bindEvidence([
           operationRequirement(y, x),
           { dimension: 'requestPlane', claim: x, citation: y },

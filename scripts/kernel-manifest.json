@@ -234,6 +234,7 @@
     "src/server/kernel/support/canary-bytes.ts",
     "src/server/kernel/support/canonical-refusal.ts",
     "src/server/kernel/support/capability-lattice.ts",
+    "src/server/kernel/support/carries-token.ts",
     "src/server/kernel/support/clean-wire-refusal.ts",
     "src/server/kernel/support/collection-membership.ts",
     "src/server/kernel/support/compute-expr-wire.ts",
@@ -3820,6 +3821,16 @@
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
         "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/carries-token.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {

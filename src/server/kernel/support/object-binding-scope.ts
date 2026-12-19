@@ -38,6 +38,7 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
+import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
@@ -115,16 +116,6 @@ export interface ScopedAddress {
 
 const TARGET_MARK = '/object'
 const scopeMark = (i: number): string => `/scope/${i}`
-
-/** Every char an ASCII decimal digit, no leading zero: a per-role sequence value, never run-unique by itself. */
-function isDecimalIntKey(key: string): boolean {
-  if (key.length === 0 || key[0] === '0') return false
-  for (let i = 0; i < key.length; i++) {
-    const c = key.charCodeAt(i)
-    if (c < 48 || c > 57) return false
-  }
-  return true
-}
 
 /** A small positive decimal integer (<= 15 digits, no sign, no leading zero): never a run-unique baseline id alone. */
 export const isSmallIntKey = (t: unknown): t is string =>
@@ -255,19 +246,6 @@ const templateKey = (a: ScopedAddress): string =>
 /** Two addresses share one exact template, action tail, scope slots and query key set included. */
 export const sameAddressTemplate = (a: ScopedAddress, b: ScopedAddress): boolean =>
   templateKey(a) === templateKey(b)
-
-const isTokenChar = (code: number): boolean =>
-  (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
-
-/** `text` carries `token` bounded by non-alphanumerics on both sides. */
-function carriesToken(text: string, token: string): boolean {
-  for (let at = text.indexOf(token); at >= 0; at = text.indexOf(token, at + 1)) {
-    const prev = at === 0 ? -1 : text.charCodeAt(at - 1)
-    const next = at + token.length >= text.length ? -1 : text.charCodeAt(at + token.length)
-    if ((prev < 0 || !isTokenChar(prev)) && (next < 0 || !isTokenChar(next))) return true
-  }
-  return false
-}
 
 /** Whether a response shows an object key: a token match for a decimal key, any encoded occurrence otherwise. */
 export function responseShowsKey(view: BindingView, x: BindingExchange, key: string): Presence {
