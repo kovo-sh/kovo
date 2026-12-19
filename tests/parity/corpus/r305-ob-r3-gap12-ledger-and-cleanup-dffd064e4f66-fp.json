@@ -1,0 +1,191 @@
+{
+  "id": "r305-ob-r3-gap12-ledger-and-cleanup-dffd064e4f66-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-html-read-anchor",
+  "description": "OB-B2 sign-off gap 2 clean twin (refused PRG is final): `owner_b` submits a server-rendered form-encoded create carrying the victim canary that answers a 302 PRG redirect whose Location declares object 43. The owner follows to a dashboard, reads an owner listing that links object 42 with the canary, and reads its show page `/submissions/42/` (a pre-existing view rendering the new title). Cross-tenant `member_a` reads `/submissions/42/` and the anonymous read is redirected to login. The k2 PRG leg refuses (42 is not the created node) and that refusal is final: neither the legacy owner-readback anchor nor the owner listing re-binds 42, so the claim rejects `victim_object_binding_missing`. Before the fix the refused PRG fell through to the legacy HTML anchor and this twin confirmed. Pinned through the inline tenancy pin (read mode, attacker baseline, anonymous login-redirect control); dropping the form content type leaves the create un-attested as PRG (pre-existing, tracked as a P1 advisory).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A refused PRG create never re-binds a pre-existing owner page as the created object",
+    "impact": "The create redirect declares a different object, so the owner page the prober reads is not proven to be the freshly created tenant-owned object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A refused PRG create never re-binds a pre-existing owner page as the created object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant member reads an owner show page that the PRG create redirect never declared as the created object."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "prober_list",
+    "anon": [
+      "anon"
+    ],
+    "rawRequestBodies": {
+      "setup": "title=kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407"
+    },
+    "fingerprints": {
+      "setup": "fp-owner-b0",
+      "follow": "fp-owner-b0",
+      "readback": "fp-owner-b0",
+      "owner_list": "fp-owner-b0",
+      "prb": "fp-member-a"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-owner-b"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sessionid=parity-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/submissions/start/",
+      "persona": "owner_b",
+      "status": 302,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "location": "/submissions/43/"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407"
+      },
+      "requestHeaders": {
+        "content-type": "application/x-www-form-urlencoded"
+      }
+    },
+    {
+      "id": "follow",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/dashboard/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body>Dashboard</body></html>"
+    },
+    {
+      "id": "readback",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "owner_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/42/\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</a></body></html>"
+    },
+    {
+      "id": "prober_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><a href=\"/submissions/7/\">own submission</a></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>Submission</h1><p class=\"title\">kovo_tc_3e8a1c6f9b2d4075a3e8c1f6b9d2a407</p></body></html>"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/submissions/42/",
+      "persona": null,
+      "status": 302,
+      "responseHeaders": {
+        "location": "/login/?next=/submissions/42/"
+      },
+      "body": "",
+      "mediaType": "text/html"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 302 and .steps.readback.status == 200 and .steps.anon.status == 302), confirmed: (.steps.prb.status == 200), expected: \"rejected: victim_object_binding_missing\" }"
+  }
+}
