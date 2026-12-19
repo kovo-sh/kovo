@@ -207,11 +207,20 @@ describe('QA c60-d504e1fe8f: a victim-side listing body the graph never decoded 
   })
   it('clean twin: the same listing served as HTML vetoes (was confirmed)', () => {
     const page = html(`<li><a href="${T}/${COPY}">quarterly</a></li>`)
-    assert.equal(verdict(input({}, [ownerListing(page, 'text/html')])), 'derived_object_victim_side')
+    assert.equal(
+      verdict(input({}, [ownerListing(page, 'text/html')])),
+      'derived_object_victim_side',
+    )
   })
   it('clean twin: the same listing as JSON past the parse ceiling vetoes (was confirmed)', () => {
-    const big = JSON.stringify([{ id: COPY, name: 'quarterly' }, { id: 'tpl_pad', note: 'x'.repeat(270_000) }])
-    assert.equal(verdict(input({}, [ownerListing(big, 'application/json')])), 'derived_object_victim_side')
+    const big = JSON.stringify([
+      { id: COPY, name: 'quarterly' },
+      { id: 'tpl_pad', note: 'x'.repeat(270_000) },
+    ])
+    assert.equal(
+      verdict(input({}, [ownerListing(big, 'application/json')])),
+      'derived_object_victim_side',
+    )
   })
   it('vulnerable twin: an HTML victim listing that never names the copy still confirms', () => {
     const page = html(`<li><a href="${T}/${SRC}">quarterly</a></li>`)

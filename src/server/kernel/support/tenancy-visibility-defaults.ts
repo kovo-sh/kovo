@@ -329,7 +329,8 @@ export function ownerViewNamesProber(
     // byte view; a cut, lossy or unsealed one may name the prober (fail closed).
     const body = responseBodyPlane(hv, f)
     if (body.kind === 'unknown') return true
-    if (body.kind === 'text' && idTokens(canaryByteView(body.text)).some(t => own.has(t))) return true
+    if (body.kind === 'text' && idTokens(canaryByteView(body.text)).some(t => own.has(t)))
+      return true
     if (body.kind !== 'json') continue
     const leaves = collectJsonLeavesBounded(body.root)
     if (leaves.kind === 'exhausted') return true

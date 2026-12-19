@@ -54,7 +54,10 @@ describe('bodyNamesId: one response-body reading for counter-evidence', () => {
       raw('big', 5, oversized({ id: ID })),
       {
         ...cut,
-        responseBinary: { bodyBase64: Buffer.from(cut.responseBody!).toString('base64'), truncated: true },
+        responseBinary: {
+          bodyBase64: Buffer.from(cut.responseBody!).toString('base64'),
+          truncated: true,
+        },
       },
       { ...raw('lossy', 7, null, JSON_HDR), responseJson: { id: 'prj_other' } },
       { ...raw('lossyNoJson', 8, null, JSON_HDR) },
@@ -88,13 +91,19 @@ describe('ownerViewNamesProber: an undecoded prober read is read raw', () => {
     return ownerViewNamesProber([fx('owner')], [fx(prober.exchangeId)], ['doc_1'], v)
   }
   test('clean twin: an HTML profile page naming the prober token vetoes (was lifted)', () => {
-    assert.equal(verdict(raw('me', 2, '<h1>Profile</h1><span>usr_prober_8f3a2c19d4e7</span>')), true)
+    assert.equal(
+      verdict(raw('me', 2, '<h1>Profile</h1><span>usr_prober_8f3a2c19d4e7</span>')),
+      true,
+    )
   })
   test('clean twin: an oversized JSON profile naming the prober token vetoes', () => {
     assert.equal(verdict(raw('me', 2, oversized({ id: 'usr_prober_8f3a2c19d4e7' }))), true)
   })
   test('vulnerable twin: an HTML profile page naming no owner token lifts', () => {
-    assert.equal(verdict(raw('me', 2, '<h1>Profile</h1><span>usr_unrelated_77aa01bc33</span>')), false)
+    assert.equal(
+      verdict(raw('me', 2, '<h1>Profile</h1><span>usr_unrelated_77aa01bc33</span>')),
+      false,
+    )
   })
   test('JSON twin keeps the decoded-leaf reading', () => {
     assert.equal(

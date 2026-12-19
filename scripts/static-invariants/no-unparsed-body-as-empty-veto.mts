@@ -16,6 +16,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant, RepoInvariantContext } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const ROOT = 'src/server/kernel'
 const WALKS: ReadonlySet<string> = new Set([
@@ -72,7 +73,9 @@ function fnName(fn: FnNode): string | null {
   return ts.isVariableDeclaration(p) && ts.isIdentifier(p.name) ? p.name.text : null
 }
 
-function fileHits(sf: ts.SourceFile): { readonly line: number; readonly shape: string; readonly text: string }[] {
+function fileHits(
+  sf: ts.SourceFile,
+): { readonly line: number; readonly shape: string; readonly text: string }[] {
   const fns: FnNode[] = []
   const collect = (n: ts.Node): void => {
     if (ts.isFunctionLike(n) && (n as FnNode).body) fns.push(n as FnNode)
@@ -81,7 +84,9 @@ function fileHits(sf: ts.SourceFile): { readonly line: number; readonly shape: s
   collect(sf)
   const isWalkOnJson = (c: ts.CallExpression): boolean => {
     const name = calleeName(c)
-    return name !== null && WALKS.has(name) && c.arguments.length > 0 && isResponseJson(c.arguments[0]!)
+    return (
+      name !== null && WALKS.has(name) && c.arguments.length > 0 && isResponseJson(c.arguments[0]!)
+    )
   }
   const readers = new Set<string>()
   for (const fn of fns) {
@@ -102,7 +107,8 @@ function fileHits(sf: ts.SourceFile): { readonly line: number; readonly shape: s
     ownNodes(fn, n => {
       if (ts.isCallExpression(n)) {
         const name = calleeName(n)
-        if (isWalkOnJson(n) || (name !== null && readers.has(name) && fnName(fn) !== name)) walk ??= n
+        if (isWalkOnJson(n) || (name !== null && readers.has(name) && fnName(fn) !== name))
+          walk ??= n
       }
       if (ts.isIfStatement(n) && isExhaustedCompare(n.expression) && returnsTrue(n.thenStatement))
         failClosed = true
@@ -115,8 +121,8 @@ function fileHits(sf: ts.SourceFile): { readonly line: number; readonly shape: s
     })
     if (walk !== null && failClosed) at(walk, 'exhausted-as-present')
   }
-  const positive = (e: ts.Expression, negated: boolean): void => {
-    if (ts.isParenthesizedExpression(e)) return positive(e.expression, negated)
+  const positive = (expr: ts.Expression, negated: boolean): void => {
+    const e = unwrapExpression(expr)
     if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken)
       return positive(e.operand, !negated)
     if (
@@ -128,7 +134,12 @@ function fileHits(sf: ts.SourceFile): { readonly line: number; readonly shape: s
       positive(e.right, negated)
       return
     }
-    if (!negated && ts.isCallExpression(e) && calleeName(e) !== null && e.arguments.some(isResponseJson))
+    if (
+      !negated &&
+      ts.isCallExpression(e) &&
+      calleeName(e) !== null &&
+      e.arguments.some(isResponseJson)
+    )
       at(e, 'reject-guard')
   }
   const visit = (n: ts.Node): void => {
@@ -197,7 +208,8 @@ const VIOLATING_ORACLE = [
 
 export const invariant: RepoInvariant = {
   id: 'no-unparsed-body-as-empty-veto',
-  description: 'kernel counter-evidence vetoes never read an undecoded response body as "names nothing"',
+  description:
+    'kernel counter-evidence vetoes never read an undecoded response body as "names nothing"',
   check,
   fixtures: {
     clean: { [`${ROOT}/oracles/veto.ts`]: CLEAN_ORACLE },
