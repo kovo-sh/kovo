@@ -48,10 +48,10 @@ test('every guarded prefix family under scripts/lib is guarded (a new module too
     'scripts/lib/pre-enqueue-check.mts': raw,
   })
   assert.deepEqual(v.map(x => x.split(':')[0]).sort(), [
+    'scripts/lib/kernel-review-repro-gate.mts',
     'scripts/lib/merge-train-brand-new.mts',
     'scripts/lib/post-merge-p0-brand-new.mts',
     'scripts/lib/ratchet-base-compare.ts',
-    'scripts/lib/kernel-review-repro-gate.mts',
   ])
 })
 
