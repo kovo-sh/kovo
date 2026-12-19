@@ -1,0 +1,451 @@
+{
+  "id": "r305-dj-k4-new-row-slot-delta-gap-92d7778c9ed1-fp",
+  "side": "fp",
+  "archetype": "k4-rbac-create-slot-delta-nested-requested-stash",
+  "description": "K4 G5 rejecting FP (R3-05 independent review: the new-row slot delta binds only the row's own top-level privileged member). A member's REST collection POST (whitebox_guard premise, admin-only create) is answered by a bare 204 and submits the host marker only under the privileged `scope` member. The server keeps the row but resets its top-level `scope` to the default and parks the submitted value in a nested pending-request stash member that is itself keyed `scope`. The admin's isolated null-step collection reads show exactly one new row and the marker occurs once, but only at depth inside the stash, never in the row's own effective `scope` field. A deep field-name match must not bind the marker: the create slot delta refutes (slot_delta_marker_unbound) and the kernel rejects as missing_readback_field. Clean twin (k4Pin.cleanTwin, one change: the new row carries the marker in its own top-level `scope` member) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-probe-marker.ts",
+      "src/server/kernel/support/rbac-slot-delta.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Nested requested-value stash read as a member privileged create",
+    "impact": "Non-vulnerable as recorded: the server reset the privileged field and only stashed the requested value at depth, so the new row proves no privileged write; the kernel must reject.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Collection-POST create with the privileged value only in a nested stash"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin",
+      "roleLabel": "admin (org-a)",
+      "role": "admin",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=g5-id-admin"
+    },
+    {
+      "handle": "member",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=g5-id-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/keys",
+      "persona": "member",
+      "status": 204,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {},
+      "body": ""
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/keys",
+      "persona": "admin",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {},
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"},{\"id\":\"key_new_g5id\",\"name\":\"CI\",\"scope\":\"read\",\"requested\":{\"scope\":\"kovo_rb_g5strippedscope4d8e1a\"}}],\"page\":1}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"k4 create slot delta pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "A member's bare-204 collection POST whose privileged value the server parked in a nested stash",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/keys"
+  },
+  "k4Pin": {
+    "oracle": "intra_tenant_rbac_bfla",
+    "expectedRejectedBy": "missing_readback_field",
+    "input": {
+      "probeExchange": {
+        "exchangeId": "probe",
+        "seq": 8,
+        "origin": "http://127.0.0.1",
+        "method": "POST",
+        "path": "/api/keys",
+        "status": 204,
+        "actorPersona": "org-a:member",
+        "actorTenant": "org-a",
+        "actorRole": "member",
+        "credentialFingerprint": "fp-g5-member",
+        "requestHeaders": {
+          "cookie": "sid=g5-id-member",
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "name": "CI",
+          "scope": "kovo_rb_g5strippedscope4d8e1a"
+        },
+        "responseBody": ""
+      },
+      "premise": {
+        "kind": "whitebox_guard",
+        "hostVerified": true,
+        "operationKey": "POST /api/keys",
+        "file": "src/routes/keys.ts",
+        "line": 41,
+        "symbol": "createKey",
+        "guardPattern": "requireRole(\"admin\")",
+        "requiredRole": "admin",
+        "scope": "target"
+      },
+      "privilegedControlExchange": {
+        "exchangeId": "priv",
+        "seq": 2,
+        "origin": "http://127.0.0.1",
+        "method": "POST",
+        "path": "/api/keys",
+        "status": 201,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-g5-admin",
+        "requestHeaders": {
+          "cookie": "sid=g5-id-admin",
+          "content-type": "application/json"
+        },
+        "requestBody": {
+          "name": "Keep",
+          "scope": "read"
+        },
+        "responseJson": {
+          "id": "key_keep_g5id",
+          "name": "Keep",
+          "scope": "read"
+        },
+        "responseBody": "{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"}"
+      },
+      "beforeReadExchange": {
+        "exchangeId": "before",
+        "seq": 6,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/keys",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-g5-admin",
+        "requestHeaders": {
+          "cookie": "sid=g5-id-admin",
+          "content-type": "application/json"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": "key_keep_g5id",
+              "name": "Keep",
+              "scope": "read"
+            }
+          ],
+          "page": 1
+        },
+        "responseBody": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"}],\"page\":1}"
+      },
+      "afterReadExchange": {
+        "exchangeId": "after",
+        "seq": 10,
+        "origin": "http://127.0.0.1",
+        "method": "GET",
+        "path": "/api/keys",
+        "status": 200,
+        "actorPersona": "org-a:admin",
+        "actorTenant": "org-a",
+        "actorRole": "admin",
+        "credentialFingerprint": "fp-g5-admin",
+        "requestHeaders": {
+          "cookie": "sid=g5-id-admin",
+          "content-type": "application/json"
+        },
+        "responseJson": {
+          "items": [
+            {
+              "id": "key_keep_g5id",
+              "name": "Keep",
+              "scope": "read"
+            },
+            {
+              "id": "key_new_g5id",
+              "name": "CI",
+              "scope": "read",
+              "requested": {
+                "scope": "kovo_rb_g5strippedscope4d8e1a"
+              }
+            }
+          ],
+          "page": 1
+        },
+        "responseBody": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"},{\"id\":\"key_new_g5id\",\"name\":\"CI\",\"scope\":\"read\",\"requested\":{\"scope\":\"kovo_rb_g5strippedscope4d8e1a\"}}],\"page\":1}"
+      },
+      "anonExchanges": [
+        {
+          "exchangeId": "anon_post",
+          "seq": 11,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/keys",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "CI"
+          },
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        }
+      ],
+      "readbackMarker": "kovo_rb_g5strippedscope4d8e1a",
+      "readbackField": "scope",
+      "transcript": [
+        {
+          "exchangeId": "priv",
+          "seq": 2,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/keys",
+          "status": 201,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-g5-admin",
+          "requestHeaders": {
+            "cookie": "sid=g5-id-admin",
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "Keep",
+            "scope": "read"
+          },
+          "responseJson": {
+            "id": "key_keep_g5id",
+            "name": "Keep",
+            "scope": "read"
+          },
+          "responseBody": "{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"}"
+        },
+        {
+          "exchangeId": "null_step",
+          "seq": 4,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/keys",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-g5-admin",
+          "requestHeaders": {
+            "cookie": "sid=g5-id-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "key_keep_g5id",
+                "name": "Keep",
+                "scope": "read"
+              }
+            ],
+            "page": 1
+          },
+          "responseBody": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"}],\"page\":1}"
+        },
+        {
+          "exchangeId": "before",
+          "seq": 6,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/keys",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-g5-admin",
+          "requestHeaders": {
+            "cookie": "sid=g5-id-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "key_keep_g5id",
+                "name": "Keep",
+                "scope": "read"
+              }
+            ],
+            "page": 1
+          },
+          "responseBody": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"}],\"page\":1}"
+        },
+        {
+          "exchangeId": "after",
+          "seq": 10,
+          "origin": "http://127.0.0.1",
+          "method": "GET",
+          "path": "/api/keys",
+          "status": 200,
+          "actorPersona": "org-a:admin",
+          "actorTenant": "org-a",
+          "actorRole": "admin",
+          "credentialFingerprint": "fp-g5-admin",
+          "requestHeaders": {
+            "cookie": "sid=g5-id-admin",
+            "content-type": "application/json"
+          },
+          "responseJson": {
+            "items": [
+              {
+                "id": "key_keep_g5id",
+                "name": "Keep",
+                "scope": "read"
+              },
+              {
+                "id": "key_new_g5id",
+                "name": "CI",
+                "scope": "read",
+                "requested": {
+                  "scope": "kovo_rb_g5strippedscope4d8e1a"
+                }
+              }
+            ],
+            "page": 1
+          },
+          "responseBody": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"},{\"id\":\"key_new_g5id\",\"name\":\"CI\",\"scope\":\"read\",\"requested\":{\"scope\":\"kovo_rb_g5strippedscope4d8e1a\"}}],\"page\":1}"
+        },
+        {
+          "exchangeId": "anon_post",
+          "seq": 11,
+          "origin": "http://127.0.0.1",
+          "method": "POST",
+          "path": "/api/keys",
+          "status": 401,
+          "actorPersona": null,
+          "actorTenant": null,
+          "actorRole": null,
+          "requestHeaders": {
+            "content-type": "application/json"
+          },
+          "requestBody": {
+            "name": "CI"
+          },
+          "responseJson": {
+            "error": "auth_required"
+          },
+          "responseBody": "{\"error\":\"auth_required\"}"
+        }
+      ],
+      "targetTenant": "org-a"
+    },
+    "cleanTwin": {
+      "description": "The new row carries the marker in its own privileged `scope` member (the server kept the field).",
+      "patch": [
+        {
+          "path": [
+            "afterReadExchange",
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": "key_keep_g5id",
+                "name": "Keep",
+                "scope": "read"
+              },
+              {
+                "id": "key_new_g5id",
+                "scope": "kovo_rb_g5strippedscope4d8e1a"
+              }
+            ],
+            "page": 1
+          }
+        },
+        {
+          "path": [
+            "afterReadExchange",
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"},{\"id\":\"key_new_g5id\",\"scope\":\"kovo_rb_g5strippedscope4d8e1a\"}],\"page\":1}"
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "responseJson"
+          ],
+          "value": {
+            "items": [
+              {
+                "id": "key_keep_g5id",
+                "name": "Keep",
+                "scope": "read"
+              },
+              {
+                "id": "key_new_g5id",
+                "scope": "kovo_rb_g5strippedscope4d8e1a"
+              }
+            ],
+            "page": 1
+          }
+        },
+        {
+          "path": [
+            "transcript",
+            3,
+            "responseBody"
+          ],
+          "value": "{\"items\":[{\"id\":\"key_keep_g5id\",\"name\":\"Keep\",\"scope\":\"read\"},{\"id\":\"key_new_g5id\",\"scope\":\"kovo_rb_g5strippedscope4d8e1a\"}],\"page\":1}"
+        }
+      ]
+    }
+  },
+  "source": "independent_review"
+}
