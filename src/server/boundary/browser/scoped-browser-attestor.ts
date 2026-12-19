@@ -15,6 +15,7 @@
 import { randomBytes } from 'node:crypto'
 import { constantTimeStringEqual } from '../../safety-primitives.ts'
 import { HOST_EXECUTION_ATTESTATION_BUDGETS } from '../../core/budgets/run-safety-budgets-witness.ts'
+import { readBeforeAbort, unreadReasonOf } from './page-read-deadline.ts'
 import type {
   BrowserAttestedCallback,
   BrowserBindingChannel,
@@ -662,20 +663,15 @@ export function createHostExecutionAttestor(options: {
       // Late-arriving ancestry reads commit (or queue) first, so the snapshot after settling never misses them.
       await drainInFlightReads(signal)
       if (shortStatus !== 'pending' || shortBindingName === null) return
-      let intact: unknown = false
-      try {
-        intact = await page.evaluate(shortBindingIntactInPage, [
-          shortBindingName,
-          bindingName,
-        ] as const)
-      } catch (err) {
-        // A detached / navigated-away page cannot prove the alias unshadowed: its queued callbacks fail closed.
-        console.warn(
-          `C-8 short binding collision check unreadable: ${err instanceof Error ? err.message : String(err)}`,
-        )
-        intact = false
-      }
-      shortStatus = intact === true ? 'intact' : 'collided'
+      // A detached / navigated-away / wedged page (the check never settles before `signal` aborts) cannot prove the
+      // alias unshadowed: its queued callbacks fail closed.
+      const check = await readBeforeAbort(
+        () => page.evaluate(shortBindingIntactInPage, [shortBindingName, bindingName] as const),
+        signal,
+      )
+      if (check.kind !== 'read')
+        console.warn(`C-8 short binding collision check unreadable: ${unreadReasonOf(check)}`)
+      shortStatus = check.kind === 'read' && check.value === true ? 'intact' : 'collided'
       for (const call of pendingShort.splice(0)) {
         if (shortStatus === 'intact') {
           commitBindingCall(call)

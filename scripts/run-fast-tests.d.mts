@@ -10,5 +10,7 @@ export interface TestSlotStats {
   readonly heavy: number
   readonly maxWeight: number
   readonly watchErrors: number
+  /** Host slot claims behind the unit acquisitions (lib/test-slot-custody.mts): O(lanes), not O(files). */
+  readonly hostClaims: number
 }
 export declare function formatTestSlotStats(stats: TestSlotStats | null | undefined): string | null

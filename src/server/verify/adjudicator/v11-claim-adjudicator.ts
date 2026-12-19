@@ -25,6 +25,7 @@ import {
   type KernelInputSnapshotV1, type KisCaptureMeta, type KisPersona, type KisStoreLike,
 } from '../replay/kernel-input-snapshot.ts'
 import { captureScenarioSnapshot, type KisScenarioEvaluation } from '../replay/kis-extended-capsules.ts'
+import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 
 /** Persona roster a KIS capture records (handle -> vault persona; secrets are never read). */
 type KisPersonas = ReadonlyMap<string, ResolvedPersona>
@@ -111,7 +112,7 @@ function captureNonAuthzSnapshot(
 /** Observer callbacks of `evaluateLiveTenancyOrRbac` (structurally identical to its `onRbacKernel` / `onTenancyCanaryEvaluated`). */
 export interface LiveKernelKisTaps {
   readonly onRbacKernel: (i: IntraTenantRbacInput, v: IntraTenantRbacVerdict) => void
-  readonly onTenancyCanaryEvaluated: (i: TenancyCanaryInput, v: TenancyCanaryVerdict) => void
+  readonly onTenancyCanaryEvaluated: (i: TenancyCanaryInput, v: TenancyCanaryVerdict, b: SealedHostBindingLedger) => void
   readonly onNonAuthzEvaluated: NonAuthzSnapshotTap
   readonly onHeaderContractEvaluated: (i: HeaderContractInput, v: HeaderContractVerdict) => void
   readonly onCausalProofEvaluated: (r: CausalProofRequest, v: CausalProofFacadeResult) => void
@@ -133,7 +134,8 @@ export function liveKernelKisTaps(
   }
   return {
     onRbacKernel: (i, v) => tap('intra_tenant_rbac_bfla', (opId, ps) => captureIntraTenantRbacSnapshot(i, v, { opId, personas: ps })),
-    onTenancyCanaryEvaluated: (i, v) => tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps })),
+    onTenancyCanaryEvaluated: (i, v, bindingLedger) =>
+      tap('tenancy_canary', (opId, ps) => captureTenancyCanarySnapshot(i, v, { opId, personas: ps, bindingLedger })),
     onNonAuthzEvaluated: (req, v) => tap(req.family, (opId, ps) => captureNonAuthzSnapshot(req, v, { opId, personas: ps })),
     onHeaderContractEvaluated: (i, v) =>
       tap('header_contract', (opId, ps) => captureHeaderContractSnapshot(i, v, { opId, personas: ps })),

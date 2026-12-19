@@ -12,7 +12,9 @@
  * carries this jar's own carrier token, exactly what this principal's browser would submit. Anything else (a foreign
  * placeholder in any other field / JSON key / header, a literal tamper value, a file or raw multipart part, a
  * non-string body) stays verbatim — fail closed to the pre-existing wire; a `csrf: 'omit'` hop never reaches here. The
- * live value is a registered run secret, so the recorded exchange redacts back to a placeholder.
+ * live value is a registered run secret, so the recorded exchange redacts back to a placeholder. An ANONYMOUS bound
+ * unsafe hop (no token in custody) has no live value to swap in: its echoed placeholders are stripped to the empty
+ * string (`stripCsrfPlaceholders`), so placeholder bytes never reach the wire.
  */
 import type { SessionJar } from './broker-jar.ts'
 import type { CsrfCarrierHop, FormHiddenInput } from './broker-jar-csrf.ts'
@@ -35,23 +37,31 @@ function jarCsrfCustodyByDigest(jar: SessionJar, url: URL): ReadonlyMap<string, 
   return out
 }
 
+/** Wire value an exactly-placeholder `text` is rewritten to (`null` = left verbatim). */
+type PlaceholderFill = (text: string) => string | null
+
 /** The live value an exactly-placeholder `text` stands for in `custody`, else `null`. */
-const liveValueOf = (custody: ReadonlyMap<string, string>, text: string): string | null => {
-  const digest = attestedCsrfDigestOf(text)
-  return digest === null ? null : (custody.get(digest) ?? null)
-}
+const custodyFill =
+  (custody: ReadonlyMap<string, string>): PlaceholderFill =>
+  text => {
+    const digest = attestedCsrfDigestOf(text)
+    return digest === null ? null : (custody.get(digest) ?? null)
+  }
+
+/** Anonymous strip: every exact placeholder becomes the empty string (a token-less submit). */
+const stripFill: PlaceholderFill = text => (attestedCsrfDigestOf(text) === null ? null : '')
 
 /**
  * Live value of form field `name` = `value`: its own custody token, else (an exact placeholder this jar does not hold,
  * in the binder's own carrier field) the carrier's token; `null` keeps the field verbatim.
  */
 function formFieldLiveValue(
-  custody: ReadonlyMap<string, string>,
+  fill: PlaceholderFill,
   ownField: FormHiddenInput | null,
   name: string,
   value: string,
 ): string | null {
-  const live = liveValueOf(custody, value)
+  const live = fill(value)
   if (live !== null) return live
   const foreign =
     ownField !== null && name === ownField.name && attestedCsrfDigestOf(value) !== null
@@ -78,7 +88,7 @@ const JSON_PLACEHOLDER_OPEN = '"[redacted:csrf:'
 /** Every JSON string literal that is exactly a custody placeholder, re-serialized as its live value (bytes elsewhere kept). */
 function rehydrateJson(
   body: string,
-  custody: ReadonlyMap<string, string>,
+  fill: PlaceholderFill,
   presented: CsrfCarrierPresentation[],
 ): string {
   let out = ''
@@ -88,7 +98,7 @@ function rehydrateJson(
     if (open < 0) break
     const close = body.indexOf('"', open + 1)
     if (close < 0) break
-    const live = liveValueOf(custody, body.slice(open + 1, close))
+    const live = fill(body.slice(open + 1, close))
     if (live !== null) {
       out += body.slice(cursor, open) + JSON.stringify(live)
       presented.push({ name: 'json', value: live })
@@ -112,13 +122,13 @@ export interface CsrfPlaceholderRehydration {
 /** `bag` with every exact custody placeholder value swapped for its live token (same reference when unchanged). */
 function rehydrateHeaders<T extends Readonly<Record<string, string>>>(
   bag: T,
-  custody: ReadonlyMap<string, string>,
+  fill: PlaceholderFill,
   names: Set<string>,
   presented: CsrfCarrierPresentation[],
 ): T {
   let out: Record<string, string> | null = null
   for (const [name, value] of Object.entries(bag)) {
-    const live = liveValueOf(custody, value)
+    const live = fill(value)
     if (live === null) continue
     out ??= { ...bag }
     out[name] = live
@@ -145,21 +155,46 @@ export function rehydrateCsrfPlaceholders(
   },
   ownField: FormHiddenInput | null,
 ): CsrfPlaceholderRehydration {
-  const { jar, url, body, callerHeaders, outboundHeaders, multipartParts } = hop
-  const custody = jarCsrfCustodyByDigest(jar, url)
+  const custody = jarCsrfCustodyByDigest(hop.jar, hop.url)
+  if (custody.size === 0 && ownField === null) {
+    const { body, multipartParts, callerHeaders } = hop
+    return { body, multipartParts, callerHeaders, headerNames: [], presented: [] }
+  }
+  return rewriteCsrfPlaceholders(hop, custodyFill(custody), ownField)
+}
+
+/**
+ * Anonymous strip: a CSRF-bound (`csrf: 'auto'`), same-origin, unsafe-method hop whose principal holds NO anti-forgery
+ * token (an anonymous / never-rendered jar, or no jar at all) has no live value to rehydrate an echoed placeholder
+ * with, and a placeholder is a host custody handle, never wire material. Every exact placeholder the script echoed
+ * (header value, url-encoded field, structured multipart text part, JSON string literal) goes on the wire as the empty
+ * string: the token-less submit such a principal's browser makes. A literal tamper value, a file / raw multipart
+ * part and a non-string body stay verbatim. Returns the hop's wire body (`outboundHeaders` is rewritten in place).
+ */
+export function stripCsrfPlaceholders(
+  hop: Pick<CsrfCarrierHop, 'body' | 'callerHeaders' | 'outboundHeaders' | 'multipartParts'>,
+): string | Buffer | undefined {
+  return rewriteCsrfPlaceholders(hop, stripFill, null).body
+}
+
+/** The one placeholder rewrite pass both rehydration (custody fill) and the anonymous strip (empty fill) run. */
+function rewriteCsrfPlaceholders(
+  hop: Pick<CsrfCarrierHop, 'body' | 'callerHeaders' | 'outboundHeaders' | 'multipartParts'>,
+  fill: PlaceholderFill,
+  ownField: FormHiddenInput | null,
+): CsrfPlaceholderRehydration {
+  const { body, callerHeaders, outboundHeaders, multipartParts } = hop
   const presented: CsrfCarrierPresentation[] = []
   const names = new Set<string>()
-  const unchanged = { body, multipartParts, callerHeaders, headerNames: [], presented }
-  if (custody.size === 0 && ownField === null) return unchanged
-  Object.assign(outboundHeaders, rehydrateHeaders(outboundHeaders, custody, names, presented))
+  Object.assign(outboundHeaders, rehydrateHeaders(outboundHeaders, fill, names, presented))
   const nextCaller = callerHeaders
-    ? rehydrateHeaders(callerHeaders, custody, names, presented)
+    ? rehydrateHeaders(callerHeaders, fill, names, presented)
     : callerHeaders
   const ct = (
     headerCI(outboundHeaders, 'content-type') || headerCI(callerHeaders, 'content-type')
   ).toLowerCase()
   const fieldLive = (name: string, value: string): string | null => {
-    const live = formFieldLiveValue(custody, ownField, name, value)
+    const live = formFieldLiveValue(fill, ownField, name, value)
     if (live !== null) presented.push({ name, value: live })
     return live
   }
@@ -179,7 +214,7 @@ export function rehydrateCsrfPlaceholders(
       nextBody = reencodeMultipartBody(hop, parts)
     }
   } else if (typeof body === 'string' && ct.includes('application/json'))
-    nextBody = rehydrateJson(body, custody, presented)
+    nextBody = rehydrateJson(body, fill, presented)
   else if (typeof body === 'string' && ct.includes('application/x-www-form-urlencoded')) {
     let changed = false
     const pairs = [...new URLSearchParams(body)].map(([name, value]): [string, string] => {

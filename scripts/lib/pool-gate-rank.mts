@@ -15,13 +15,14 @@
  *  3. rank: the score `effectiveFreeRatio - placementRankPenalty` strictly descending (no near-tie band), then least
  *     recently placed, then pool order. The penalty (pool-placement-spread, shared by every job kind) folds container
  *     occupancy (active ephemeral containers / pool-disk-quota `maxActiveContainersFor`), one fleet share per live
- *     lease, and benchmark processes. Live headroom already carries
- *     every lease's cost (gates and Docker scans alike), so there is no separate gate-count key: a node running two
- *     scans must not beat one running a gate. A sharded gate spreads because its picks exclude the nodes it holds.
+ *     lease plus one more per live gate lease (its billed CPU decays after launch while its shards keep running), and
+ *     benchmark processes. A sharded gate spreads because its picks exclude the nodes it holds; a second concurrent
+ *     gate spreads because the first one's gate leases rank its nodes behind idle gate-capable siblings.
  * The returned decision carries `gateRank` (the ranked candidates, chosen first), logged as GATE_RANK lines.
  */
 import {
   containerOccupancy,
+  liveGateLeases,
   placementRankPenalty,
   type Inflight,
   type PoolNode,
@@ -54,11 +55,22 @@ export type GateRankRow = {
   readonly containers: number
   readonly score: number
 }
-type GateInflight = Inflight & { readonly gates?: number }
 
 const round4 = (v: number): number => Math.round(v * 1e4) / 1e4
 const finite = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null
+
+/**
+ * The `merge_checks_first` nodes a merge check still tries first: those holding no live gate lease. Once every
+ * preferred node runs a gate, pool-scheduler `selectNode` scores the whole admitted set, so a concurrent sharded gate
+ * spreads onto idle gate-capable siblings instead of piling onto the busy preferred host.
+ */
+export function idlePreferredGateNodes<N extends PoolNode>(
+  preferred: readonly N[],
+  inflightByNode: Readonly<Record<string, Inflight | undefined>> | undefined,
+): N[] {
+  return preferred.filter(n => liveGateLeases(inflightByNode?.[n.name]) === 0)
+}
 
 /**
  * Re-rank one placed merge-gate `decision` over the remotes of `nodes`. `selectOn(subset)` reruns the caller's own
@@ -70,7 +82,7 @@ export function rankGateRemotes<
 >(
   nodes: readonly N[],
   decision: D,
-  inflightByNode: Readonly<Record<string, GateInflight | undefined>> | undefined,
+  inflightByNode: Readonly<Record<string, Inflight | undefined>> | undefined,
   selectOn: (subset: N[]) => D,
   { floorRatio, lastPlacedAt }: GateRankOpts,
 ): D {
@@ -86,7 +98,7 @@ export function rankGateRemotes<
     const inflight = inflightByNode?.[n.name]
     const containers = round4(containerOccupancy(n))
     const score = round4(headroom - placementRankPenalty(n, 'merge-gate', inflight, nodes.length))
-    const gates = Number(inflight?.gates) || 0
+    const gates = liveGateLeases(inflight)
     rows.push({
       node: n.name,
       gates,

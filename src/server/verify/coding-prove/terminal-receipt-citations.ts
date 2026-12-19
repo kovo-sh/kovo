@@ -3,8 +3,12 @@
  * pointer receipt (cited `exchangeIds`, cited `oobEventIds`, `claimedDelta` prose); a round over a bound used to fail
  * that schema inside the kernel as an opaque `receipt_unbuildable`. The bounds are read from the kernel's own schema
  * (never a host copy), and:
- *   - over-cap citation lists fail closed BEFORE the kernel with the typed `receipt_citations_over_cap` and an
- *     actionable hint. Ids are never dropped: a truncated list could hide a recorded control from the kernel;
+ *   - an over-cap exchange list deterministically cites only the round's custody-bearing exchanges (in round order):
+ *     every role-tagged exchange (controls, probes, readbacks, auxiliary and kernel role-field hops), the receipt
+ *     target, and every untagged exchange on the target's method + path. Only untagged exchanges on OTHER routes
+ *     (exploration) are left uncited, so no recorded control or same-route read is ever hidden from the kernel;
+ *   - a custody-bearing set still over the cap, or an over-cap OOB event list, fails closed BEFORE the kernel with the
+ *     typed `receipt_citations_over_cap` and an actionable hint (custody is never truncated);
  *   - `claimedDelta` (hypothesis prose the kernel only echoes as `observed`, never a verdict input) is clamped to the
  *     schema's length with an in-band `[clamped from N chars]` marker (visible truncation, never silent).
  */
@@ -42,6 +46,8 @@ type TerminalReceiptCitations =
       readonly kind: 'bounded'
       readonly exchangeIds: readonly string[]
       readonly oobEventIds: readonly string[]
+      /** Recorded untagged off-target-route exchanges left uncited to fit the bound (0: every exchange is cited). */
+      readonly uncitedExploration: number
     }
   | {
       readonly kind: 'over_cap'
@@ -49,20 +55,36 @@ type TerminalReceiptCitations =
       readonly hint: string
     }
 
-/** Bound a single-hop receipt's citation planes (fail closed: an over-cap plane is rejected, never truncated). */
+/** One recorded round exchange as the citation bound reads it (round order). */
+interface ReceiptCitationCandidate {
+  readonly exchangeId: string
+  /** Whether the exchange bears custody (role-tagged, the target, or on the target's route): it is never dropped. */
+  readonly custody: boolean
+}
+
+/**
+ * Bound a single-hop receipt's citation planes. An exchange list over the cap cites only its custody-bearing
+ * exchanges (round order kept); custody over the cap, or an OOB event list over its cap, is rejected (never truncated).
+ */
 export function boundTerminalReceiptCitations(
   oracle: string,
-  exchangeIds: readonly string[],
+  exchanges: readonly ReceiptCitationCandidate[],
   oobEventIds: readonly string[],
 ): TerminalReceiptCitations {
+  const all = exchanges.map(e => e.exchangeId)
+  const exchangeIds =
+    all.length > MAX_CITED.exchangeIds
+      ? exchanges.filter(e => e.custody).map(e => e.exchangeId)
+      : all
   if (exchangeIds.length > MAX_CITED.exchangeIds) {
     return {
       kind: 'over_cap',
       reasonCode: RECEIPT_CITATIONS_OVER_CAP,
       hint:
-        `Oracle "${oracle}": this round recorded ${exchangeIds.length} exchanges, but a single-hop receipt cites at ` +
-        `most ${MAX_CITED.exchangeIds}. Re-run a round with at most ${MAX_CITED.exchangeIds} kovo.http / user.fetch ` +
-        "requests: keep the role:'probe' request and its role:'control' twins, and drop exploratory or repeated ones.",
+        `Oracle "${oracle}": this round recorded ${all.length} exchanges, ${exchangeIds.length} of them role-tagged ` +
+        `or on the probe's method + path, but a single-hop receipt cites at most ${MAX_CITED.exchangeIds}. Re-run a ` +
+        `round with at most ${MAX_CITED.exchangeIds} such kovo.http / user.fetch requests: keep the role:'probe' ` +
+        "request and its role:'control' twins, and drop repeated ones.",
     }
   }
   if (oobEventIds.length > MAX_CITED.oobEventIds) {
@@ -75,7 +97,12 @@ export function boundTerminalReceiptCitations(
         'carrier sent once in the probe (plus its inert control twin).',
     }
   }
-  return { kind: 'bounded', exchangeIds, oobEventIds }
+  return {
+    kind: 'bounded',
+    exchangeIds,
+    oobEventIds,
+    uncitedExploration: all.length - exchangeIds.length,
+  }
 }
 
 /**

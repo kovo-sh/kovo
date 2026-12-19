@@ -394,7 +394,9 @@ interface PendingWalk {
   readonly kind: 'walk'
   /** The marker row's own walk first (when hop 1 found no owner FK), then one walk per shared principal parent. */
   readonly inputs: readonly OwnershipWalkInput[]
-  readonly row: AdoptedRow
+  /** Seals the located row only once every walk proved it `owned` (never sealed ahead of the walk verdict). */
+  readonly seal: () => AdoptedRow
+  readonly table: string
   readonly match: MarkerMatch
   readonly unresolvedOutsiders: readonly string[]
 }
@@ -405,7 +407,7 @@ interface PendingWalk {
  * parent's walk as `U7`).
  */
 function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutcome[]): DbVerdict {
-  const table = pending.row.table
+  const table = pending.table
   if (walked.some(w => w.kind === 'owner_fk_foreign'))
     return refused({ reason: 'owner_fk_foreign' }, table)
   for (const [at, w] of walked.entries())
@@ -425,7 +427,7 @@ function walkedVerdict(pending: PendingWalk, walked: readonly OwnershipWalkOutco
       default:
         return assertNever(w, 'OwnershipWalkOutcome')
     }
-  return { kind: 'row', row: pending.row, match: pending.match }
+  return { kind: 'row', row: pending.seal(), match: pending.match }
 }
 
 /** One located row of a request: its hop-1 verdict (or pending walk) and its own declared FK edges (rule 2). */
@@ -521,9 +523,10 @@ async function adoptInDatabase(
     const edges = fkEdgesOf(graph, t, cells)
     const owned = ownership(ref, edges, req.owner, identities)
     const pkCol = singlePkOf(graph, ref.table)!
+    // Sealed only after the host proved ownership (hop-1 owner FK edges, or every owner-FK walk `owned`).
     const custody = (fkParents: readonly PlantedFkEdge[]): AdoptedRow => {
       const base = { table: ref.table, pkCol, markerCol, pk: ref.pk, fkParents: [...fkParents] }
-      return sealPlantedRow(req.plaintext, base)
+      return sealPlantedRow(req.plaintext, { ...base, ownerFkWalk: 'owned' })
     }
     switch (owned.kind) {
       case 'refused':
@@ -537,7 +540,8 @@ async function adoptInDatabase(
           ...owned.sharedParents.map(parent => ({ kind: 'principal_parent', parent }) as const),
         ]
         const inputs = starts.map(start => ({ row: ref, start, anchors }))
-        const pendingWalk = { inputs, row: custody(owned.edges), match, unresolvedOutsiders }
+        const seal = () => custody(owned.edges)
+        const pendingWalk = { inputs, seal, table: ref.table, match, unresolvedOutsiders }
         return hit({ kind: 'walk', ...pendingWalk }, edges)
       }
       default:

@@ -19,7 +19,7 @@ import {
   kovoUsersApi,
   type KovoUsersDeps,
 } from '../src/server/verify/coding-prove/prove-actor-surface.ts'
-import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-bracket.ts'
+import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import {
   resolveCausalSlot,
   type CausalSlotExchange,
@@ -186,6 +186,8 @@ describe('kovo.user(id)', () => {
     secret: () => 'secret',
     pages: {} as KovoUsersDeps['pages'],
     loginAs: async () => view('alice#g1', true, 't1'),
+    disposable: () => assert.fail('unused'),
+    disposableUser: undefined,
   }
 
   it('looks a user up by its kovo.personas id and fails fast on an unknown id', () => {

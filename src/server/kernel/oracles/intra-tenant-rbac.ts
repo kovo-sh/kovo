@@ -2,6 +2,7 @@
  * V10-P2 intra-tenant RBAC/BFLA oracle: pure, sync, fail-closed. Peer-tenant denial is
  * isolation, not role restriction; needs premise, privileged control, state proof.
  */
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasPublicAccessVeto,
@@ -16,6 +17,7 @@ import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../f
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { unobservedCapabilityLattice } from '../support/capability-lattice.ts'
 import { latticeRoleOrder } from '../support/lattice-role-order.ts'
+import { wireEqualTierPeer } from '../causal/adapters/rbac-role-order-sealer.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
   all as allOf,
@@ -53,13 +55,13 @@ import {
   projectFactEvidence,
   sealedPartialOkVeto,
 } from '../support/typed-outcome.ts'
+import { principalCredParity } from '../support/request-credentials.ts'
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
   collectSubjectIds,
   containsToken,
   credIdentity,
-  credParity,
   declaredPolicyRuleFailure,
   evaluateSuperiorTargetMutation,
   extractBoundRole,
@@ -110,6 +112,8 @@ import {
   evaluateDisposableTwin,
   namesProber,
   twinReadbackBound,
+  type PrincipalRelation,
+  principalRelationOf,
 } from './intra-tenant-rbac-twin.ts'
 import {
   isReadbackFieldReset,
@@ -235,6 +239,8 @@ export interface IntraTenantRbacExchange {
   readonly actorTenant: string | null
   readonly actorRole: string | null
   readonly credentialFingerprint?: string | null
+  /** Host broker wire-auth custody plane (`OracleExchangeLike.wireAuthCustody`; absent = unattested). */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
   /** BH83: prove-host event-order stamps; readback windows compare them (`seq` is completion-ordered). */
   readonly sentOrder?: number | null
   readonly doneOrder?: number | null
@@ -970,6 +976,8 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
     if (w.kind === 'unobserved') return 'lattice_unobserved'
     if (w.kind === 'refuted') return 'not_below'
     if (w.kind === 'dominated') return 'below'
+    // WRU-K2: a silent lattice never lets the ladder order two personas the wire shows as peers on the probe's op.
+    if (!opaque(r) && wireEqualTierPeer(graph.exchanges, pf, holders(r))) return 'not_below'
     return opaque(r) ? 'uncalibrated_opaque' : 'below'
   }
   return { actor, over, order, lat, atLeast: (reqRole: string) => atLeastRoleOver(reqRole, role) }
@@ -1029,7 +1037,7 @@ function calibratedCapabilityFailure(
   const member = (x: Ex, f: FactExchange): boolean =>
     normStr(x.actorPersona) === normStr(probe.actorPersona) &&
     normStr(x.actorTenant) === c.tenant &&
-    credParity(f, pf) === 'same' &&
+    principalCredParity(f, pf) === 'same' &&
     ordered(view, x, probe)
   const denied = (f: FactExchange): boolean => isHttpAuthDenied(f.status) && !f.isSubstantive
   // QA 4c9322568: Route A's owner/denial pair binds one decoded query & body reading symmetrically; dup/case/numeral folds never pass.
@@ -1042,7 +1050,7 @@ function calibratedCapabilityFailure(
     normStr(x.actorTenant) === c.tenant &&
     normStr(x.actorPersona) !== normStr(probe.actorPersona) &&
     normStr(x.actorRole) === reqRole &&
-    credParity(f, pf) === 'distinct' &&
+    principalCredParity(f, pf) === 'distinct' &&
     isOk2xx(f) &&
     isSubstantiveSuccess(f) &&
     ordered(view, x, probe)
@@ -1219,6 +1227,7 @@ export function evaluateIntraTenantRbac(input: IntraTenantRbacInput): IntraTenan
 }
 type PrivBinding = PrivControlScope & {
   readonly probe: Ex
+  readonly principals: PrincipalRelation
   readonly markerSwap: (f: FactExchange) => boolean
 }
 /** K3 privileged control (support kernel) bound to this oracle's exact-target, peer-analog and twin readings. */
@@ -1245,6 +1254,7 @@ function privControl(input: IntraTenantRbacInput, c: PrivBinding): PrivControlRe
             pf,
             tenant,
             proberIdentityValues(graph, pf, tenant),
+            c.principals,
           )
         : null,
     targetHint: extractTargetHint(probe, pf),
@@ -1368,6 +1378,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     return fail('missing_host_transcript', 'host-complete transcript required')
   const graph = buildOracleFactGraph(all)
   if (!graph.integrity.ok) return fail('transcript_integrity_failed', 'transcript integrity failed')
+  const principals = principalRelationOf(graph, all)
   const probeKey = oracleFactId(probe),
     probeFact = graph.exchangesById.get(probeKey)!,
     view = sealFactTranscript(graph.exchanges),
@@ -1440,6 +1451,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     allowPeerOrgDelete: isOrgDelete,
     allowTwin: !deleteEffectProbe && (!eff || slotGone),
     markerSwap: twin,
+    principals,
   })
   if (privRes.kind !== 'ok') return fail(privRes.code, privRes.reason, evBase)
   const usedPeerControl = privRes.usedPeerControl,
@@ -1570,13 +1582,17 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
         noMid = new Set([ubK, probeKey, uaK])
       const ubF = graph.exchangesById.get(ubK)!,
         uaF = graph.exchangesById.get(uaK)!,
-        sess = credParity(ubF, uaF)
+        sess = principalCredParity(ubF, uaF)
       if (
         tgt !== normStr(probe.actorPersona) &&
         (eff === 'role_change' || eff === 'owner_invite_or_remove')
       ) {
         // K3: one keyed non-actor target session, provably distinct from the actor's; 401 = session loss.
-        if (uaF.status === 401 || sess !== 'same' || credParity(probeFact, uaF) !== 'distinct') {
+        if (
+          uaF.status === 401 ||
+          sess !== 'same' ||
+          principalCredParity(probeFact, uaF) !== 'distinct'
+        ) {
           return fail('capability_unlock_credential_mismatch', 'target cred mismatch', evRb)
         }
         const r = evaluateSuperiorTargetMutation({
@@ -1663,20 +1679,21 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
           delProbe &&
           (slotGone ||
             ((dTwin
-              ? twinReadbackBound(bFact, aFact, probeFact, dTwin)
+              ? twinReadbackBound(bFact, aFact, probeFact, dTwin, principals)
               : deleteReadbackBound(
                   bFact,
                   aFact,
                   probeFact,
                   extractTargetHint(probe, probeFact),
                   isOrgDelete,
+                  principals,
                 )) &&
               isOk(bFact) &&
               sameReadbackObject(view, bFact, aFact) &&
               // C70-W1A: a non-wire `not_found` credits only on a structured code, never English prose.
               (isNotFoundOutcome(aFact) ||
                 (aFact.semanticOutcome === 'not_found' && aFact.semanticOutcomeBasis === 'code') ||
-                isGraphqlNullDelete(before, bFact, after, aFact))))
+                isGraphqlNullDelete(before, bFact, after, aFact, principals.same))))
         // Twin control proves only target delete custody (never marker / enum-role readbacks).
         if (dTwin && !delEffect)
           return fail(

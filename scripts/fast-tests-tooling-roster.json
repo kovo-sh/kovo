@@ -1,0 +1,145 @@
+{
+  "description": "Legacy pure-tooling fast tests that predate the Wave 3 cap (TEST-DEL-TOOLING-CAP: a), checked by scripts/static-invariants/fast-tests-product-boundary.mts. Shrink-only: delete an entry with its test, drop a debt tag once paid down; never add one (a new pure-tooling test is capped instead).",
+  "legacy": {
+    "tests/arch-w0b-kernel-gov.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/brief-lease-caller-gap.test.ts": [
+      "spawns"
+    ],
+    "tests/check-contract-change-history.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/check-host-order-window-monolith-scope.test.ts": [
+      "slow"
+    ],
+    "tests/check-lossless-binding-firewall-identity-dataflow.test.ts": [
+      "spawns"
+    ],
+    "tests/check-lossless-binding-firewall-identity-keys.test.ts": [
+      "spawns"
+    ],
+    "tests/check-lossless-binding-firewall-json-first-body.test.ts": [
+      "spawns"
+    ],
+    "tests/dispatch-requires-preflight.test.ts": [
+      "spawns"
+    ],
+    "tests/fast-test-timings-coverage.test.ts": [
+      "spawns"
+    ],
+    "tests/fast-test-timings-live.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/flake-rows-host-load.test.ts": [],
+    "tests/gate-build-reuse.test.ts": [
+      "spawns"
+    ],
+    "tests/gate-check-memo-tree-scope.test.ts": [
+      "spawns"
+    ],
+    "tests/gate-pathspec-diff.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/gate-registry.test.ts": [
+      "spawns"
+    ],
+    "tests/kernel-evidence-binding-coverage.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/kernel-evidence-firewall-ts7-parity.test.ts": [
+      "spawns"
+    ],
+    "tests/kernel-evidence-view-firewall.test.ts": [
+      "slow"
+    ],
+    "tests/kernel-post-review-closure-diff-scope.test.ts": [
+      "spawns"
+    ],
+    "tests/kovo-dispatch-worker-exec-inbox.test.ts": [
+      "spawns"
+    ],
+    "tests/kovo-steer-cli.test.ts": [
+      "spawns"
+    ],
+    "tests/lossless-binding-firewall-ts7-parity.test.ts": [
+      "slow"
+    ],
+    "tests/lossless-binding-json-parse-rule.test.ts": [],
+    "tests/merge-batch-split-owner-set.test.ts": [],
+    "tests/merge-train-normal-fills-spare.test.ts": [],
+    "tests/merge-train-orphan-lease-source.test.ts": [
+      "spawns"
+    ],
+    "tests/merge-train-p0-lane-trailers.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/merge-train-pressure-train-host.test.ts": [
+      "spawns"
+    ],
+    "tests/merge-train-priority-spare-slots.test.ts": [],
+    "tests/merge-train-queued-recheck-generated.test.ts": [
+      "spawns"
+    ],
+    "tests/node-compile-cache-unified.test.ts": [
+      "spawns"
+    ],
+    "tests/pre-enqueue-trailer-guards.test.ts": [
+      "slow"
+    ],
+    "tests/pre-gate-oxfmt-sha.test.ts": [
+      "spawns"
+    ],
+    "tests/r3-01-main-guard.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/r3-06-quarantine.test.ts": [
+      "slow"
+    ],
+    "tests/r3-kernel-cosmetic-gate.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/remote-gate-memo.test.ts": [
+      "spawns"
+    ],
+    "tests/remote-gate-transport-plumbing.test.ts": [
+      "spawns"
+    ],
+    "tests/run-oracle-gate.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/script-leaf-import-closure.test.ts": [],
+    "tests/stale-revert-shrink-only-baseline.test.ts": [
+      "spawns"
+    ],
+    "tests/static-invariants-runner.test.ts": [
+      "spawns"
+    ],
+    "tests/test-impact-graph-cache.test.ts": [
+      "spawns"
+    ],
+    "tests/test-impact-precision-routing.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/tsc-seed-promote-both.test.ts": [
+      "spawns"
+    ],
+    "tests/warm-gate-worktree-pool.test.ts": [
+      "spawns",
+      "slow"
+    ],
+    "tests/worker-gate-phase-lines.test.ts": [
+      "spawns"
+    ]
+  }
+}

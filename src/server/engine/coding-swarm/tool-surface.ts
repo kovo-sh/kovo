@@ -27,12 +27,7 @@ import {
   renderKovoRunPremiseArgs,
   renderKovoRunProveArgs,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
-import {
-  KOVO_MATRIX_PLANTED_EXAMPLE,
-  KOVO_MATRIX_READ_EXAMPLE,
-  KOVO_MATRIX_SPEC_FORMS,
-  KOVO_LOGIN_AS_FORM,
-} from '../../verify/coding-prove/sdk-inline-forms.ts'
+import { KOVO_LOGIN_AS_FORM } from '../../verify/coding-prove/sdk-inline-forms.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type { SwarmLlmToolCall, SwarmLlmToolDef } from './worker-loop.ts'
 import {
@@ -128,10 +123,6 @@ const BASH_TOOL: SwarmLlmToolDef = {
       `  kovo-run --prove ${renderKovoRunProveArgs()} [<<'EOF' script]   verdict (kernel-settled)`,
       `  kovo-run ${renderKovoRunPremiseArgs()}   0-request RBAC premise query (JSON)`,
       renderKovoRunDiscoveryLine(),
-      KOVO_MATRIX_SPEC_FORMS,
-      KOVO_MATRIX_PLANTED_EXAMPLE,
-      KOVO_MATRIX_READ_EXAMPLE,
-      '    an explore matrix hit replays as its proof: kovo-run --prove <oracle> --from r<N> --cell <persona>@<rowId>',
       KOVO_LOGIN_AS_FORM,
       `  ${KOVO_BOARD_USAGE}`,
       'Every kovo-run writes its full output to last-run.out. One plain builtin call runs host-side directly; a',

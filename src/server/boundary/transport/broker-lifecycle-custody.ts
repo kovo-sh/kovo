@@ -13,7 +13,14 @@ import { BrokerDenied } from './broker-types.ts'
 /** Script- and seam-visible code of one egress-isolation refusal. */
 export type EgressDeniedCode = `egress_denied:${EgressDenyCode}`
 
+/**
+ * Script- and seam-visible code of a broker egress refusal: a gateway isolation denial, or `egress_no_address` (a
+ * DNS-pinned hop whose validated set holds no dialable address, `preferredPinnedAddress`).
+ */
+export type EgressRefusalCode = EgressDeniedCode | 'egress_no_address'
+
 const EGRESS_DENIED_PREFIX = 'egress_denied:'
+const EGRESS_NO_ADDRESS: EgressRefusalCode = 'egress_no_address'
 
 /** Compile-time-exhaustive membership of the gateway's closed `EgressDenyCode` enum. */
 const EGRESS_DENY_CODES: Readonly<Record<EgressDenyCode, true>> = Object.freeze({
@@ -49,13 +56,14 @@ export function egressDenied(code: EgressDenyCode, reason: string): BrokerDenied
 
 /**
  * The typed egress code a send failure carries, else `null`: a gateway `EgressDeniedError` raised mid-exchange, or a
- * broker / seam refusal whose `reasonCode` is already a well-formed `egress_denied:*` code. Anything else (including
- * a malformed `egress_denied:` string) is not an egress denial.
+ * broker / seam refusal whose `reasonCode` is already a well-formed `egress_denied:*` code or `egress_no_address`.
+ * Anything else (including a malformed `egress_denied:` string) is not an egress refusal.
  */
-export function egressDeniedCodeIn(err: unknown): EgressDeniedCode | null {
+export function egressDeniedCodeIn(err: unknown): EgressRefusalCode | null {
   if (err instanceof EgressDeniedError) return egressDeniedCodeOf(err.code)
   if (err === null || typeof err !== 'object') return null
   const { reasonCode } = err as { reasonCode?: unknown }
+  if (reasonCode === EGRESS_NO_ADDRESS) return EGRESS_NO_ADDRESS
   if (typeof reasonCode !== 'string' || !reasonCode.startsWith(EGRESS_DENIED_PREFIX)) return null
   const code = reasonCode.slice(EGRESS_DENIED_PREFIX.length)
   return isEgressDenyCode(code) ? egressDeniedCodeOf(code) : null

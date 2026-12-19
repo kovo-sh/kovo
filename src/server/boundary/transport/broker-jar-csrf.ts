@@ -24,6 +24,7 @@ import { decodeMultipartEnvelope } from '../../protocol/operation-ir.ts'
 import {
   reencodeMultipartBody,
   rehydrateCsrfPlaceholders,
+  stripCsrfPlaceholders,
 } from './broker-csrf-placeholder-rehydrate.ts'
 import { jarCookieRidesToOrigin } from '../../broker-session-isolation.ts'
 import { cookiePathMatches, storedCookieHostAdmits } from '../../core/http/cookie-scope.ts'
@@ -716,16 +717,13 @@ export function bindCsrfCarrier(hop: CsrfCarrierHop, ports: CsrfCarrierPorts): C
     ...{ body: hop.body, injectedHeaderName: undefined },
     ...{ vaultHeaderNames: [...hop.vaultHeaderNames], formConsumed: null, carriers: [] },
   }
-  if (!jar || !bind || hop.crossOrigin) return unbound
+  if (!bind || hop.crossOrigin) return unbound
   const cfg = bind === true ? {} : bind
-  const stored = resolveHopCsrfToken(
-    jar,
-    hop.url,
-    cfg.cookieName,
-    hop.vaultCookies,
-    ports.decodeToken,
-  )
-  if (!stored) return unbound
+  const decode = ports.decodeToken
+  const stored = jar && resolveHopCsrfToken(jar, hop.url, cfg.cookieName, hop.vaultCookies, decode)
+  // An anonymous (token-less) principal's unsafe hop strips every echoed custody placeholder off the wire.
+  const anonymous = () => (UNSAFE_METHODS.has(hop.method) ? stripCsrfPlaceholders(hop) : hop.body)
+  if (!jar || !stored) return { ...unbound, body: anonymous() }
   // A cookie-carried token presents the value of the cookie the hop actually sends (double-submit custody).
   const token = mirrorOutgoingCsrfCookie(stored, hop.outgoingCookies, ports.decodeToken)
   const presented: CsrfCarrierPresentation[] = [

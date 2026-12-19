@@ -45,6 +45,13 @@ import {
 } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindRecordedEvidence } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+
+/** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
+const NO_BINDING_LEDGER = sealHostBindingLedger({
+  kind: 'replay',
+  recorded: { entries: [], refusals: [], principals: [] },
+})
 
 const ORIGIN = 'http://127.0.0.1:4481'
 const CANARY = 'kovo_tc_5e2a9c7d1b4f8e3a6c0d9b2f7a1e4c86'
@@ -739,7 +746,7 @@ function persistLive(i: TenancyCanaryInput) {
     new Map<string, ResolvedPersona>(),
   )
   const verdict = evaluateTenancyCanary(i)
-  taps.onTenancyCanaryEvaluated(i, verdict)
+  taps.onTenancyCanaryEvaluated(i, verdict, NO_BINDING_LEDGER)
   assert.equal(rows.length, 1)
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

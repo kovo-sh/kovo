@@ -24,6 +24,8 @@ const SUB_ROUTE_OVERRIDES: readonly SubRouteOverride[] = [
     parent: 'field_scope_rls',
     arm: 'sensitive_disclosure',
   },
+  // The credential-burst parity kernel orders its own burst -> control -> readback bracket (`anti-abuse-parity.settle.ts`).
+  { canonical: 'anti_abuse_parity', parent: 'missing_authentication', arm: 'anti_abuse_parity' },
 ]
 
 function buildRegistry(): ReadonlyMap<string, ResolvedRouteArm> {

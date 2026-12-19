@@ -44,6 +44,7 @@ import { parseAgentEnvelope } from '../src/shared/agent-contract/index.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import test, { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { runInContext } from 'node:vm'
 import ts from 'typescript-v6'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
@@ -131,22 +132,20 @@ import {
   KOVO_SDK_ORACLE_DOCS_DIR,
 } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
+import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
+import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-import {
-  KOVO_MATRIX_PLANTED_EXAMPLE,
-  KOVO_MATRIX_READ_EXAMPLE,
-  KOVO_MATRIX_SPEC_FORMS,
-  KOVO_LOGIN_AS_FORM,
-} from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
-import { KOVO_MATRIX_DECLARATIONS } from '../src/server/verify/coding-prove/prove-matrix-surface-doc.ts'
-import {
-  MATRIX_FORM_USAGE,
-  normalizeMatrixSpec,
-} from '../src/server/verify/coding-prove/prove-matrix-spec.ts'
-import { FIRST_MATRIX_CALL } from '../src/server/verify/coding-prove/prove-matrix-cell-address.ts'
+import { KOVO_LOGIN_AS_FORM } from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
 import {
   KOVO_HTTP_OPTION_KEYS,
   normalizeProveHttpCall,
@@ -369,6 +368,46 @@ test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, o
   assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
 })
 
+test('kovo.diff optional control: kovo.d.ts, runtime and auto-settle agree (NC-A1 nc-diff-preprobe)', async () => {
+  const dts = renderKovoSdkDts()
+  // SDK: `control?` is optional, `probe` required; a control-less call's result types `control: null`.
+  const diffOptions = dts.slice(dts.indexOf('interface KovoDiffOptions<S>'), dts.indexOf('type KovoDiffArm<S>'))
+  assert.ok(diffOptions.includes('control?: KovoDiffArm<S>'), diffOptions)
+  assert.ok(diffOptions.includes('  probe: KovoDiffArm<S>'), diffOptions)
+  assert.ok(
+    dts.includes('interface KovoDiffHostControlResult<S> {\n  readonly setup: Awaited<S>; readonly control: null;'),
+    'host-control-only result',
+  )
+  // Runtime: the same call shape runs; the control slot is never bound and is recorded `null`.
+  const calls: DiffCallRecord[] = []
+  const bound: Record<string, string>[] = []
+  const diff = kovoDiffApi({
+    gate: op => op(),
+    callScript: async (fn, args) => fn(...args),
+    onCounter: undefined,
+    bind: slots => void bound.push({ ...slots }),
+    view: recorded => recorded.exchangeId,
+    isOwnerCanary: () => false,
+    record: call => void calls.push(call),
+  })
+  const probeEx = { exchangeId: 'p1', method: 'DELETE', usedHandles: [] }
+  const out = await diff({
+    probe: async () => recordScopedExchange(probeEx as unknown as RecordedProveExchange),
+  })
+  assert.deepEqual(out, { setup: undefined, control: null, probe: 'p1' })
+  assert.deepEqual(bound, [{ probe: 'p1' }])
+  assert.equal(calls[0]?.control, null)
+  assert.throws(() => diff({ control: () => 1 }), /kovo\.diff: probe is required/)
+  // Auto-settle reads a control-less call as no cross-principal match: never a promote (fail closed).
+  const settle = autoSettleOfExploreRound(
+    { personaMap: new Map() },
+    { exchanges: [{ ...probeEx, status: 200, actorPersona: 'bob' } as unknown as RecordedProveExchange], mints: new Map() },
+    { ok: true, cleanupWarnings: 0 },
+    calls,
+  )
+  assert.equal(settle.kind, 'none')
+})
+
 test('live session heads have deterministic SHA-256 prefixes across run facts', () => {
   const otherRuntime: WorkerPromptRuntime = {
     ...promptRuntime,
@@ -381,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '266236c96749ef02f29799f456621dbb23802d0e00600dda8e38a438601cc0ed',
-    child_audit: 'bd8b940d6ac72a0191a7b392f9da26eb403ad54bc82d27a5c58df538a5893178',
-    child_verify: '046401d4fb6340b5d7973a03f93e19ca19085120966198abce884e94dc886e18',
+    root: 'd97896949ba41147fb367f8fbcb327234b0eb3cc3a9bded251de77f359d125ee',
+    child_audit: '3babdb1e8dd84c46f778606d70313fa76cf78a75d4fae79794ae73cc6e29c704',
+    child_verify: '0dbf501c5e3a075e22cf7256a3912106b5f7b0d3ae8c3632a6afa6ef7f15c340',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -416,7 +455,7 @@ test('zero-account prompt and recovery hints advertise the denied control versus
   assert.ok(workerPrompt('root').split('\n').includes('  auth_bypass: client_supplied_identity'))
   // The control-vs-identity-variant choreography is the registry route note, rendered into its per-oracle doc.
   const doc = KOVO_SDK_ORACLE_DOCS['oracles/auth_bypass.md']!()
-  assert.ok(doc.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
+  assert.ok(doc.includes('`control` the target denies anonymously (401/403, or a 3xx redirect'))
   assert.ok(doc.includes('client-supplied identity header/cookie'))
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
   // The route lives in the oracle doc only: the spawn_worker schema carries no choreography recipe of its own.
@@ -1838,7 +1877,7 @@ test("Check 23: kovo.http csrf:'omit' is one contract across the sandbox parser,
   // seeded-persona destructive-call warning all ship together.
   const dts = renderKovoSdkDts()
   assert.ok(dts.includes("csrf?: 'auto' | 'omit'"), 'kovo.d.ts declares csrf')
-  for (const phrase of ['binds the persona jar', "every csrf_bypass `role:'probe'` needs it", 'host:[...]'])
+  for (const phrase of ['binds the persona jar', 'every csrf_bypass `probe` slot needs it', 'host:[...]'])
     assert.ok(dts.includes(phrase), `kovo.d.ts documents: ${phrase}`)
   assert.ok(dts.includes('Never call account-deletion'), 'kovo.d.ts warns against destructive seeded-persona calls')
 })
@@ -2016,56 +2055,30 @@ test('Check 29: the bash tool inlines user.loginAs with the kovo.d.ts-declared s
   const signIn = lines.filter(l => l.startsWith('  user.loginAs('))
   assert.deepEqual(signIn, [KOVO_LOGIN_AS_FORM])
   assert.ok(KOVO_LOGIN_AS_FORM.startsWith(`  user.${signature}: `))
-  // The planted-row example follows the forms line: template method / url slot and the rows shape.
-  assert.equal(lines[lines.indexOf(KOVO_MATRIX_SPEC_FORMS) + 1], KOVO_MATRIX_PLANTED_EXAMPLE)
-  for (const part of ["template: { method: 'GET', url: '/<path>/{{id}}' }", "rows: [{ id: '<seedId>' }"])
-    assert.ok(KOVO_MATRIX_PLANTED_EXAMPLE.includes(part), part)
 })
 
-test('Check 30: kovo.matrix is ONE spec schema across kovo.d.ts, the bash inline forms and normalizeMatrixSpec', () => {
-  const dts = renderKovoSdkDts()
-  assert.ok(dts.includes(KOVO_MATRIX_DECLARATIONS), 'kovo.d.ts renders the matrix surface doc verbatim')
-  const memberDoc = (SDK_SURFACE_SPEC.members.matrix?.doc ?? []).join(' ')
-  // The retired persona x value callback form is gone from every surface (runtime: misuse on any other arity).
+test('Check 30: the retired kovo.matrix member and --cell replay flag are gone from every worker surface', () => {
+  assert.ok(!Object.hasOwn(SDK_SURFACE_SPEC.members, 'matrix'), 'kovo.matrix is no sandbox member')
+  assert.ok(!Object.hasOwn(KOVO_RUN_FLAG_SPEC, 'cell'), '--cell is no kovo-run flag')
+  const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
   for (const [name, text] of [
-    ['kovo.d.ts', dts],
-    ['member doc', memberDoc],
-    ['bash forms', KOVO_MATRIX_SPEC_FORMS],
+    ['kovo.d.ts', renderKovoSdkDts()],
+    ['bash tool', bash],
   ] as const) {
-    assert.ok(!text.includes('KovoMatrixCell') && !text.includes('Cell form'), name)
-    assert.ok(!text.includes('kovo.matrix(personas'), name)
+    for (const retired of ['kovo.matrix', 'KovoMatrix', '--cell '])
+      assert.ok(!text.includes(retired), `${name}: ${retired}`)
   }
-  // Flat create members and custody mode inference are documented on every surface the worker reads.
-  assert.ok(KOVO_MATRIX_DECLARATIONS.includes('interface KovoInferredMatrixSpec extends KovoCreateMatrixFields'))
-  for (const text of [KOVO_MATRIX_SPEC_FORMS, memberDoc, MATRIX_FORM_USAGE.read, MATRIX_FORM_USAGE.mutation])
-    assert.ok(text.includes('infer'), text)
-  // The bash tool's mode-less read example normalizes through the one schema with a custody-inferred read.
-  const spec = KOVO_MATRIX_READ_EXAMPLE.slice(KOVO_MATRIX_READ_EXAMPLE.indexOf('kovo.matrix(') + 12)
-  const literal = spec.slice(0, spec.lastIndexOf('})') + 1).replaceAll("'", '"')
-  const raw = JSON.parse(literal.replace(/([{,]\s*)(\w+):/g, '$1"$2":')) as Record<string, unknown>
-  const personas = ['alice', 'bob'].map(id => ({
-    id,
-    tenant: `t-${id}`,
-    role: 'member',
-    authenticated: true,
-    routingHeaders: {},
-  }))
-  const normalized = normalizeMatrixSpec(
-    {
-      personas,
-      personaOf: id => personas.find(p => p.id === id) ?? 'anonymous',
-      callOrdinal: FIRST_MATRIX_CALL,
-      mintCustody: { canaryMints: () => [], retire: () => undefined },
-    },
-    { ...raw, owner: 'alice' },
-  )
-  assert.deepEqual(normalized.modeSource, { kind: 'inferred', mode: 'read' })
 })
 
 test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
   const dts = renderKovoSdkDts()
   assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'diff'), 'kovo.diff is a sandbox member')
-  assert.ok(dts.includes('readonly diff: <S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>'))
+  assert.ok(
+    dts.includes(
+      'readonly diff: { <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): ' +
+        'Promise<KovoDiffResult<S>>; <S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
+    ),
+  )
   // user.fetch has no `role` (kovo.diff / kovo.bind attribute slots); kovo.http keeps its send-time `role` tag.
   assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>)"))
   assert.ok(dts.includes('role?: KovoExchangeRole | (string & {})'))
@@ -2074,4 +2087,36 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
   const docs = renderProveSdkDocs()
   assert.ok(docs.find(d => d.file === '02-users-and-fetch.md')?.markdown.includes('await kovo.diff({'))
   for (const d of docs) assert.doesNotMatch(d.markdown, /\.fetch\([^\n]*\brole\s*:/, d.file)
+})
+
+/** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
+const KOVO_SANDBOX_MEMBERS = [
+  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite'],
+  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
+  ...['personas', 'settle', 'state', 'ws'],
+].sort()
+
+test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {
+  const core = buildProveHostCore({
+    ...proveHostTestPorts(),
+    runId: 'sdk-surface-parity',
+    targetOrigin: 'https://sdk-surface.example',
+    personas: attestedPersonas([{ id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} }]),
+    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+  })
+  const { state, vmContext } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const runtime = [...(runInContext('Object.keys(kovo)', vmContext) as string[])].sort()
+  state.clock.end()
+  const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
+  let sandbox: ts.InterfaceDeclaration | undefined
+  const visit = (n: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(n) && n.name.text === 'KovoSandbox') sandbox = n
+    else ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  assert.ok(sandbox, 'kovo.d.ts declares interface KovoSandbox')
+  const declared = sandbox.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])).sort()
+  assert.deepEqual(runtime, KOVO_SANDBOX_MEMBERS, 'runtime kovo.* keys == the closed-world member pin')
+  assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), runtime, 'SDK_SURFACE_SPEC.members == runtime')
+  assert.deepEqual(declared, runtime, 'kovo.d.ts interface KovoSandbox == runtime')
 })

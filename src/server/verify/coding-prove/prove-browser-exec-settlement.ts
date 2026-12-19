@@ -78,7 +78,7 @@ import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-eviden
 import { liveWitnessNavigationsOf } from './prove-browser-exec-live-witness.ts'
 import type { BrowserExecSettlementRejectCode } from '../leads/reject-codes/browser.ts'
 import {
-  inertControlRejectHint,
+  inertControlReject,
   pageOf,
   reflectedInertControlOf,
   samePage,
@@ -444,15 +444,9 @@ async function reflectedInertGate(
   if (planting.kind === 'ambiguous') return null
   if (judgedVulnClassOf(state, input, probe, mint, planting.write) === XSS_STORED) return null
   const browser = sweep.kind === 'bound' ? sweep : { kind: 'unavailable' as const }
-  const hint = inertControlRejectHint(
-    await reflectedInertControlOf(probe, mint.nonce, page, browser),
-  )
-  if (hint === null) return null
-  return rejectedSettlement(
-    inferPathTemplate(input, state.exchanges),
-    'browser_exec_ambiguous_role',
-    hint,
-  )
+  const failed = inertControlReject(await reflectedInertControlOf(probe, mint.nonce, page, browser))
+  if (failed === null) return null
+  return rejectedSettlement(inferPathTemplate(input, state.exchanges), failed.code, failed.hint)
 }
 
 /** The judged pair of one round: its `probe` navigation and (optional) same-nonce clean twin. */
@@ -514,7 +508,7 @@ function judgeBrowserExecNavigations(
       ? null
       : storedTwinParityDrift(probe, probePage, twin, twinPage, mint.nonce)
   if (vulnClass === XSS_STORED && drift !== null) {
-    return reject('browser_exec_ambiguous_role', fallbackPath, storedTwinParityHint(drift))
+    return reject('browser_exec_twin_parity_drift', fallbackPath, storedTwinParityHint(drift))
   }
   const shaped = attestedBrowserExecInput({
     runId: host.runId,
@@ -566,6 +560,8 @@ export type BrowserExecRenderSweep =
       readonly kind: 'bound'
       readonly port: RenderSweepBrowserPort
       readonly personas: readonly string[]
+      /** A persona's host credential identity (`credentialFingerprintOf`): principal distinctness rides on it. */
+      readonly credentialOf: BrowserExecHost['credentialOf']
       readonly budget: RenderSweepBudget
       readonly emitCounter: (name: string) => void
     }
@@ -584,6 +580,7 @@ export function roundRenderSweepOf(core: ProveHostCore, state: RoundState): Brow
         kind: 'bound',
         port: scopedRenderSweepPort(runtime, signal, emitCounter),
         personas: roundPersonasOf(core, state).map(p => p.id),
+        credentialOf: persona => credentialFingerprintOf(core, persona),
         budget: { remainingMs: () => state.clock.drainTimeoutMs() ?? null },
         emitCounter,
       }
@@ -600,6 +597,7 @@ const sweepHostOf = (
 ): RenderSweepHost => ({
   exchanges: state.exchanges,
   personas: sweep.personas,
+  credentialOf: sweep.credentialOf,
   port: sweep.port,
   budget: sweep.budget,
   attestationNonce: mint.nonce,
@@ -756,6 +754,7 @@ export async function settleBrowserExecRoundWithRenderSweep(
   const emitCounter = (name: string) => sweep.kind === 'bound' && sweep.emitCounter(name)
   const live = await liveWitnessNavigationsOf(state, {
     prewrite: prewriteTwinsByRound.get(state) ?? null,
+    credentialOf: host.credentialOf,
     emitCounter,
   })
   if (live.kind === 'tainted') {

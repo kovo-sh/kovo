@@ -102,6 +102,12 @@ export const ownStr = (m: StrMap | undefined, k: string | null | undefined): str
   m && k && hasOwnSafe(m, k) && typeof m[k] === 'string' ? m[k] : undefined
 export const mapReason = (m: StrMap, k: string): string => (hasOwnSafe(m, k) ? m[k]! : k)
 export const diffBoth = (a: string, b: string): boolean => Boolean(a && b && a !== b)
+/** Fail closed: true unless both records name the same non-blank actor (a blank actor is unattested, never a
+ * wildcard that matches any principal). */
+export const actorUnbound = (a: HRec, b: HRec): boolean => {
+  const ka = normKey(a.actorId)
+  return !ka || ka !== normKey(b.actorId)
+}
 export const routeMismatch = (a: HRec, b: HRec): boolean =>
   diffBoth(normRoute(a.route), normRoute(b.route))
 export const tryDecodeSeg = (s: string): string => {

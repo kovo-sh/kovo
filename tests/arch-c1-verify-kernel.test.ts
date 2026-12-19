@@ -3,8 +3,7 @@
  *
  * Verifies (zero Docker, synthetic fixtures only):
  *  1. Prompt/instruction/guidance builders live in `src/server/agent-prompts.ts` and are not
- *     duplicated in `agent-session.ts` (file size is governed by `scripts/size-baseline.json`,
- *     not by a brittle hard-coded LOC pin here).
+ *     duplicated in `agent-session.ts` (no brittle hard-coded LOC pin here).
  *  2. Full re-export identity parity between `agent-prompts.ts` and `agent-session.ts` (zero
  *     broken external imports).
  *  3. `replay-feedback.ts` short-circuits retired legacy DSL payloads cleanly with
@@ -24,8 +23,7 @@ import { loadRepoMoveLedger, resolveCanonicalPath } from '../scripts/lib/path-al
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-// LOC ceilings for agent-session.ts are owned by the size ratchet (scripts/size-baseline.json,
-// enforced at merge); this suite only pins the structural prompt-builder ownership split.
+// This suite only pins the structural prompt-builder ownership split (never a LOC ceiling).
 test('C1.1: agent-prompts.ts owns prompt builders and agent-session.ts does not duplicate them', () => {
   const sessionSource = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-session.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')
   const promptsSource = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/agent-prompts.ts', loadRepoMoveLedger(REPO_ROOT))), 'utf8')

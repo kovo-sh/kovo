@@ -10,8 +10,9 @@
  *  - `scoped_capability_dominance`: the separating pair on one attested object (same minter, same id), and the actor's
  *    served probe on that object with the superior served the probe's exact request too.
  *  - `equal_tier_peer`: both personas served their OWN distinct attested objects (each minted on the wire by that
- *    persona) through one operation, and both forbidden the same exact request on a third object neither minted. Every
- *    field is mandatory: absent evidence never implies a peer.
+ *    persona) through one operation (one origin, request plane and object-elided `operation` key, so un-templated ids
+ *    still compare), and both forbidden the same exact request on a third object neither minted. Every field is
+ *    mandatory: absent evidence never implies a peer.
  * Identity is the host-attested persona, never credential bytes (a rotated session or a second origin of the same
  * persona is still that persona). R3-05: the ledger must be complete with every witness arm in it; no foreign write
  * may land anywhere inside the witness span (a role change between the separating pair and the probe never orders);
@@ -80,6 +81,14 @@ export interface RoleOrderPort<A extends RoleOrderArm> {
   ) =>
     | { readonly kind: 'bound'; readonly id: AttestedObjectId; readonly minter: A }
     | { readonly kind: 'unbound' }
+  /**
+   * The request's operation with the object it addresses elided, as one comparable key (WRU-K2): two requests to one
+   * handler on different objects share it, so `equal_tier_peer` compares own / third objects whose ids a route
+   * template never generalizes. `unobserved`: never the same operation as anything.
+   */
+  readonly operation: (
+    arm: A,
+  ) => { readonly kind: 'key'; readonly key: string } | { readonly kind: 'unobserved' }
   /** The sender's persona from host login custody (stable across session rotation and origins). */
   readonly persona: (
     arm: A,
@@ -114,6 +123,7 @@ export type RoleOrderReject =
   | 'personas_not_distinct'
   | 'persona_mismatch'
   | 'request_bytes_differ'
+  | 'operation_differs'
   | 'superior_not_served'
   | 'actor_not_denied'
   | 'probe_not_served'
@@ -156,6 +166,11 @@ const SAME_OPERATION = need(
   { kind: 'same', a: 'x', b: 'y', axis: ['origin', 'operation', 'requestPlane'] },
   'role_order_operation_unbound',
 )
+/** One origin and request plane (the operation itself is the port's object-elided `operation` key). */
+const SAME_SURFACE = need(
+  { kind: 'same', a: 'x', b: 'y', axis: ['origin', 'requestPlane'] },
+  'role_order_operation_unbound',
+)
 const SAME_OBJECT = need(
   { kind: 'same', a: 'x', b: 'y', axis: ['origin', 'object'] },
   'role_order_object_unbound',
@@ -164,7 +179,7 @@ const QUIET_XY = all(
   need({ kind: 'before', a: 'x', b: 'y' }, 'role_order_unordered'),
   quiet('x', 'y', 'w', 'role_order_window_intruded'),
 )
-type Spec = typeof SAME_REQUEST | typeof SAME_OPERATION | typeof SAME_OBJECT
+type Spec = typeof SAME_REQUEST | typeof SAME_OPERATION | typeof SAME_OBJECT | typeof SAME_SURFACE
 
 /** Thrown inside one judgement only, never across the kernel boundary. */
 class Reject {
@@ -431,6 +446,13 @@ function boundObject<A extends RoleOrderArm>(
   return o.kind === 'bound' ? o : fail('object_unbound')
 }
 
+/** One origin, request plane and object-elided operation (a route template never has to generalize the ids). */
+function peerOperation<A extends RoleOrderArm>(port: RoleOrderPort<A>, x: A, y: A): void {
+  judge(port, SAME_SURFACE, x, y)
+  const [ox, oy] = [port.operation(x), port.operation(y)]
+  if (ox.kind !== 'key' || oy.kind !== 'key' || ox.key !== oy.key) fail('operation_differs')
+}
+
 /**
  * Both personas served their OWN objects (each minted on the wire by that persona) through one operation, and both
  * forbidden the same exact request on a third object neither of them minted.
@@ -453,8 +475,8 @@ function judgePeer<A extends RoleOrderArm>(
   samePersona(port, w.actorThirdDenied, w.actorOwnServed)
   samePersona(port, w.peerThirdDenied, w.peerOwnServed)
   sameRequest(port, w.actorThirdDenied, w.peerThirdDenied)
-  judge(port, SAME_OPERATION, w.actorOwnServed, w.peerOwnServed)
-  judge(port, SAME_OPERATION, w.actorOwnServed, w.actorThirdDenied)
+  peerOperation(port, w.actorOwnServed, w.peerOwnServed)
+  peerOperation(port, w.actorOwnServed, w.actorThirdDenied)
   if (peerThird.id !== third.id || id(peerThird.minter) !== id(third.minter))
     fail('objects_not_distinct')
   if (new Set([actorOwn.id, peerOwn.id, third.id]).size !== 3) fail('objects_not_distinct')

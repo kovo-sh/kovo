@@ -10,8 +10,7 @@ import ts from 'typescript-v6'
 // `VmRejectionScope.call` (`callInRealm` over a realm-compiled trampoline): a direct host-stack call, or `callInRealm` on
 // the membrane's HOST wrapper of a script callback (its reaction is a host job), runs script code outside the round's V8
 // watchdog, so a spinning callback (or a spinning `message` getter on what it throws) wedges the whole host process.
-// Every bridge is pinned: the `kovo.settle` read, `kovo.diff` arms, `afterEach` (`kovo.matrix` takes
-// one plain-JSON spec and enters no script callback).
+// Every bridge is pinned: the `kovo.settle` read, `kovo.diff` arms, `afterEach`.
 
 const REPO_ROOT = join(import.meta.dirname, '..')
 const CODING_PROVE_DIR = join(REPO_ROOT, 'src/server/verify/coding-prove')

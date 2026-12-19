@@ -16,6 +16,8 @@
  */
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { join } from 'node:path'
+// The queue's state dir (merge-train-queue.mjs `queueStateDir`), imported from its leaf: the queue imports this module.
+import { resolveMergeTrainQueueDir as queueStateDir } from './kovo-state-dir.mts'
 
 type Env = Record<string, string | undefined>
 
@@ -50,9 +52,6 @@ export interface LiveDispatchOwners {
 }
 
 const sibling = (rel: string) => new URL(rel, import.meta.url).href
-const { queueStateDir } = (await import(sibling('./merge-train-queue.mjs'))) as {
-  queueStateDir(env: Env): string
-}
 const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs'))) as {
   readDispatchManifest(
     file: string,

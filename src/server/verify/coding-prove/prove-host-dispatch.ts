@@ -1,6 +1,7 @@
 /**
  * Prove-host wire dispatch (`layer: verify`): one brokered `kovo.http` exchange (mint substitution on
- * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `brokerPreProbeArms`) and
+ * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `brokerPreProbeArms` on a
+ * `role: 'probe'` hop or a `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
@@ -28,6 +29,7 @@ import {
   type ProveHttpRequest,
 } from './prove-sandbox-api.ts'
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
+import { carriesRoundSecretPlaceholder } from './prove-secret-placeholders.ts'
 import { rideAutoReauth } from './prove-carrier-projection.ts'
 import { queryRecordOf } from './prove-exchange-views.ts'
 import {
@@ -51,6 +53,7 @@ import {
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
+import { claimDiffProbeHop } from './prove-diff.ts'
 import { brokerControlFirstWriteArms } from './prove-control-first-arms.ts'
 import {
   captureRenderSweepTwinsBeforeWrite,
@@ -230,6 +233,23 @@ export async function prepareExchange(
     if (!hasContentType) rawHeaders['content-type'] = 'application/json'
   }
 
+  // Fail closed with zero hops: a `user.secret` / `kovo.users.disposable()` placeholder never rides a raw hop as text.
+  const carriers = [
+    rawReq.url,
+    ...Object.values(rawHeaders),
+    ...(rawBody === undefined ? [] : [rawBody]),
+    ...(wireBody ? [proveWireBodyHandleCarrier(wireBody)] : []),
+  ]
+  if (carriesRoundSecretPlaceholder(state, carriers)) {
+    core.onCounter?.(UNSUBSTITUTED_PLACEHOLDER_COUNTER)
+    throw new ProveSandboxApiMisuseError(
+      'kovo.http: the request carries a user.secret() / kovo.users.disposable() placeholder, which kovo.http never ' +
+        'substitutes (the literal placeholder would reach the wire)',
+      'anon.loginAs({ label, steps: [{ request: { method, url, headers, body } }] }) // placeholders resolve in ' +
+        'loginAs steps and page.fill only',
+      'secret_placeholder_unsubstituted',
+    )
+  }
   const urlHandles = new Set(extractHandles(rawReq.url, state.mints))
   const usedHandles = new Set<string>([
     ...urlHandles,
@@ -247,7 +267,10 @@ export async function prepareExchange(
       'off_scope_origin',
     )
   }
-  const hop = { persona, role: rawReq.role, method, resolvedHref, resolvedUrl, resolvedHeaders }
+  // `diffPhase === 'probe'`: a `kovo.diff` probe phase's FIRST hop is the round's probe hop (no script `role` rides a
+  // `user.fetch`), so the host arms its pre-probe negative controls on it exactly like on a `role: 'probe'` hop.
+  const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
+  const hop = { persona, role, method, resolvedHref, resolvedUrl, resolvedHeaders }
   const query = queryRecordOf(resolvedUrl)
   const pre = { ...hop, query, resolvedBody, resolvedWireBody: resolved.resolvedWireBody }
   // C105 W0: the round's anonymous control jar is warmed before the round's first window opens on the origin.
@@ -283,6 +306,9 @@ export async function prepareExchange(
     sessionKey: state.session,
   }
 }
+
+/** A raw hop refused for carrying an unsubstituted secret placeholder (zero hops sent). */
+export const UNSUBSTITUTED_PLACEHOLDER_COUNTER = 'coding_prove.http.secret_placeholder_refused'
 
 /** Membrane snapshot refusals of a hop's script-supplied input: catchable `sandbox_api_misuse` script errors. */
 const httpMisuse = (problem: string): ProveSandboxApiMisuseError =>
@@ -536,7 +562,7 @@ function sendHostControl(
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):
  * the arm's request under its host-owned role tag (failures surface to the sandwich).
  */
-const hostArmDispatch =
+export const hostArmDispatch =
   (
     core: ProveHostCore,
     state: RoundState,

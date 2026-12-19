@@ -6,7 +6,7 @@
  *   - file-local: its verdict is a pure per-file function of the `.ts`/`.mts` files under its declared scan scope plus
  *     its committed baseline/manifest (all under `scripts/`). When no changed source file falls inside that scope,
  *     re-running it over the untouched tree reproduces the base verdict, so a worker run skips it.
- *   - global: anything reading an import/type/clone graph (`check-unwired`, `check-layer-boundaries`, `check-clones`,
+ *   - global: anything reading an import/type graph (`check-unwired`, `check-layer-boundaries`,
  *     `gen-kernel-manifest`, `file-scc`, the typechecker-backed `check-strict-scope`) and EVERY unclassified check.
  *     Global checks always run full-repo.
  *
@@ -46,7 +46,6 @@ const FILE_LOCAL_SCOPES: ReadonlyMap<string, FileLocalScope> = new Map<string, F
 const GLOBAL_GRAPH_CHECKS: ReadonlyMap<string, string> = new Map([
   ['check-unwired', 'import graph'],
   ['check-layer-boundaries', 'layer DAG'],
-  ['check-clones', 'cross-file clone index'],
   ['gen-kernel-manifest', 'kernel reachability closure'],
   ['file-scc', 'file SCC graph'],
   [

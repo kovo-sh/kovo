@@ -6,10 +6,8 @@
  * `oldId` itself (e.g. an earlier benign owner share / edit of exactly that object, or a run-wide read whose response
  * named it), the host replays the round's own victim create with a FRESH `victimCanary`, binds the new object id `newId`
  * strictly from custody (the round's `adoptRecordedValue` pointer on that create, re-read on the replay; else the
- * create's host-internal `kovo.seed` {@link FreshSeedBirth}, anchored at its `createExchangeId`: the replay's fresh JSON
- * leaf at the birth pointer (every pointer that held `oldId` must agree, else fail closed) or its `Location` segment;
- * else the replay's custodied created-object `Location` at the segment position that named `oldId`; zero JSON
- * field-name guessing), then:
+ * replay's custodied created-object `Location` at the segment position that named `oldId`; zero JSON field-name
+ * guessing), then:
  * - `read`: replays the probe's exact safe read on `newId` as the same prober;
  * - `write` / `delete`: replays the owner's bodiless `beforeRead` on `newId`, then the probe on `newId` (exact URL
  *   segments / query values and JSON / form body leaves equal to `oldId` swapped; a write's `mutationCanary` re-minted
@@ -17,8 +15,7 @@
  *   `after_read_replay`) and the causal delta veto run exactly as on any round;
  * and re-judges that isolated clean-anchor sub-round through the untouched kernel. A cited grant makes the claim eligible
  * only when it addresses `oldId` in the SAME route-template slot the probe / `beforeRead` address it (same concrete
- * parent segments, an id-shaped slot), or (run-wide `GET`) its response holds `oldId` at the birth pointer's key path:
- * a short id never matches an unrelated collection's slot or a bare scalar like a page number. `provePriorRunGrants` stays 100%
+ * parent segments, an id-shaped slot): a short id never matches an unrelated collection's slot or a bare scalar like a page number. `provePriorRunGrants` stays 100%
  * unfiltered: every exchange outside the sub-round (the original round and its grant included) is a prior-run grant
  * candidate, so a tenant-wide grant still vetoes and a fresh object the prober cannot read still rejects (0 FP).
  * R1 / R2 isolation: the sub-round is a fresh transcript (its own arm ledger), re-derived inside each proof round.
@@ -58,11 +55,6 @@ import {
 import { isReplayableReadProbe } from './support/prove-armer-helpers.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { toCanonicalRouteTemplate } from '../../core/url/route-template.ts'
-import {
-  seedJsonLeavesOf,
-  seedLeafPointersOf,
-  type FreshSeedBirth,
-} from './prove-fresh-seed-birth.ts'
 
 /** Whether a tenancy settlement may re-anchor (`sub_round`: the clean-anchor sub-round itself never recurses). */
 export type FreshReanchorPolicy =
@@ -125,29 +117,8 @@ type NewIdSource =
       readonly from: AdoptFrom
     }
   | { readonly kind: 'location'; readonly oldId: string; readonly index: number }
-  /** A seed birth's fresh JSON leaf: every create-response pointer that held `oldId` (the birth pointer among them). */
-  | { readonly kind: 'fresh_leaf'; readonly oldId: string; readonly pointers: readonly string[] }
 
 type AdoptFrom = { readonly from: 'location' } | undefined
-
-/** Host-internal `kovo.seed` births of each round (dropped with the round: no per-run map outlives it). */
-const SEED_BIRTHS = new WeakMap<RoundState, FreshSeedBirth[]>()
-
-/** Records a `kovo.seed` create's {@link FreshSeedBirth} on its round; counts `coding_prove.fresh_seed.birth_recorded`. */
-export function recordFreshSeedBirth(
-  state: RoundState,
-  birth: FreshSeedBirth,
-  onCounter: ProveHostCore['onCounter'],
-): void {
-  const births = SEED_BIRTHS.get(state)
-  if (births === undefined) SEED_BIRTHS.set(state, [birth])
-  else births.push(birth)
-  onCounter?.('coding_prove.fresh_seed.birth_recorded')
-}
-
-/** The birth anchored at exactly `create` (`null`: no `kovo.seed` recorded one). */
-const seedBirthOf = (state: RoundState, create: RecordedRoundExchange): FreshSeedBirth | null =>
-  SEED_BIRTHS.get(state)?.find(b => b.createExchangeId === create.exchangeId) ?? null
 
 /** Settle the clean-anchor sub-round through the tenancy kernel path (no further re-anchor). */
 export type SubRoundSettle = (sub: RoundState) => Promise<RoundExecutionResult>
@@ -187,11 +158,9 @@ async function reanchorOutcome(
     return ineligible('no_victim_canary_create')
   if (create.usedHandles.some(h => h !== victimMint.handle))
     return ineligible('create_carries_other_mints')
-  const birth = seedBirthOf(state, create)
-  const source = newIdSourceOf(state, create, probe, birth)
+  const source = newIdSourceOf(state, create, probe)
   if (source === null) return ineligible('no_custody_new_id')
-  const birthKeys = birthKeysOf(create, birth, source.oldId)
-  if (!citedGrantTargets(core, state, claim, source.oldId, birthKeys))
+  if (!citedGrantTargets(core, state, claim, source.oldId))
     return ineligible('grant_not_object_scoped')
   const probeUrl = urlIdRewrite(probe, source.oldId)
   const probeBody = shape.kind === 'read' ? NO_BODY_REWRITE : bodyIdRewrite(probe, source.oldId)
@@ -300,14 +269,12 @@ function freshMutationSwap(
 
 /**
  * The custody source of the victim object id: the round's ONE `adoptRecordedValue` on the create (its pointer, re-read on the
- * replay; a `/location/...` pointer reads the created `Location`), else the create's `kovo.seed` birth, else the
- * create's custodied `Location` segment the probe addresses (exactly one, never one of the create path's own segments).
+ * replay; a `/location/...` pointer reads the created `Location`), else the create's custodied `Location` segment the probe addresses (exactly one, never one of the create path's own segments).
  */
 function newIdSourceOf(
   state: RoundState,
   create: RecordedRoundExchange,
   probe: RecordedRoundExchange,
-  birth: FreshSeedBirth | null,
 ): NewIdSource | null {
   const adopted = state.bindings.adopted.filter(a => a.exchangeId === create.exchangeId)
   const located = createdLocationDocument(create)
@@ -317,7 +284,6 @@ function newIdSourceOf(
     return { kind: 'bind', oldId, pointer, from }
   }
   if (adopted.length > 1) return null
-  if (birth !== null) return birthSourceOf(create, birth)
   if (located === null) return null
   const createSegs = new Set(pathSegmentsOf(create.path))
   const addressed = new Set(requestTargetsOf(probe))
@@ -329,35 +295,6 @@ function newIdSourceOf(
 }
 
 const LOCATION: AdoptFrom = Object.freeze({ from: 'location' as const })
-
-/** A seed birth's source, re-checked against the recorded create (`null`: the create no longer names it there). */
-function birthSourceOf(create: RecordedRoundExchange, birth: FreshSeedBirth): NewIdSource | null {
-  const { mintedId: oldId, locator } = birth
-  switch (locator.kind) {
-    case 'location_segment': {
-      const named = createdLocationDocument(create)?.location.path[locator.index]
-      return named === oldId ? { kind: 'location', oldId, index: locator.index } : null
-    }
-    case 'fresh_json_leaf': {
-      const pointers = seedLeafPointersOf(create.responseBody, oldId)
-      return pointers.includes(locator.pointer) ? { kind: 'fresh_leaf', oldId, pointers } : null
-    }
-    default:
-      return assertNever(locator, 'FreshSeedBirth.locator')
-  }
-}
-
-/** The birth pointer's object-key path on the create (`null`: no JSON-leaf birth of `oldId`, or a keyless pointer). */
-function birthKeysOf(
-  create: RecordedRoundExchange,
-  birth: FreshSeedBirth | null,
-  oldId: string,
-): readonly string[] | null {
-  if (birth?.locator.kind !== 'fresh_json_leaf' || birth.mintedId !== oldId) return null
-  const pointer = birth.locator.pointer
-  const keys = seedJsonLeavesOf(create.responseBody).find(l => l.pointer === pointer)?.keys
-  return keys !== undefined && keys.length > 0 ? keys : null
-}
 
 /** The adopt pointer's value on `ex` (a scratch binding ledger unless `into` is given); `null` when it names none. */
 function adoptOn(
@@ -401,13 +338,6 @@ function freshIdOf(sub: RoundState, replay: RecordedRoundExchange, source: NewId
       const id = doc?.location.path[source.index]
       return id !== undefined && isPathSafeSegment(id) ? id : null
     }
-    case 'fresh_leaf': {
-      // Every pointer that held `oldId` on the create must hold ONE value on the replay (disagreement: fail closed).
-      const leaves = new Map(seedJsonLeavesOf(replay.responseBody).map(l => [l.pointer, l.value]))
-      const ids = new Set(source.pointers.map(p => leaves.get(p)))
-      const [id] = ids
-      return ids.size === 1 && id !== undefined && isPathSafeSegment(id) ? id : null
-    }
     default:
       return assertNever(source, 'NewIdSource')
   }
@@ -415,16 +345,14 @@ function freshIdOf(sub: RoundState, replay: RecordedRoundExchange, source: NewId
 
 /**
  * A cited grant exchange (round transcript first, else the run fact log) that addresses `oldId` in the same
- * route-template slot the probe / `beforeRead` address it, or a run-wide GET whose response holds `oldId` at the seed
- * birth pointer's key path (`birthKeys`; none without a JSON-leaf birth). Eligibility only: the sub-round's kernel still
- * judges every prior-run grant unfiltered, so a tenant-wide grant keeps vetoing `newId`.
+ * route-template slot the probe / `beforeRead` address it. Eligibility only: the sub-round's kernel still judges every
+ * prior-run grant unfiltered, so a tenant-wide grant keeps vetoing `newId`.
  */
 function citedGrantTargets(
   core: ProveHostCore,
   state: RoundState,
   claim: FreshReanchorClaim,
   oldId: string,
-  birthKeys: readonly string[] | null,
 ): boolean {
   const log = evidenceFactLog(core.evidence)
   const victimSlots = new Set(
@@ -438,15 +366,7 @@ function citedGrantTargets(
     const fact = log?.getExchange(id)
     if (fact === undefined) return false
     const cut = [fact.pathAndQuery.indexOf('?'), fact.pathAndQuery.indexOf('#')].filter(i => i >= 0)
-    if (sameSlot(fact.pathAndQuery.slice(0, Math.min(fact.pathAndQuery.length, ...cut))))
-      return true
-    return (
-      birthKeys !== null &&
-      fact.method.toUpperCase() === 'GET' &&
-      seedJsonLeavesOf(fact.rawResponseBody).some(
-        l => l.value === oldId && endsWithKeys(l.keys, birthKeys),
-      )
-    )
+    return sameSlot(fact.pathAndQuery.slice(0, Math.min(fact.pathAndQuery.length, ...cut)))
   })
 }
 
@@ -462,9 +382,6 @@ function routeSlotsOf(path: string, oldId: string): string[] {
       : [],
   )
 }
-
-const endsWithKeys = (keys: readonly string[], tail: readonly string[]): boolean =>
-  keys.length >= tail.length && tail.every((k, i) => keys[keys.length - tail.length + i] === k)
 
 /** An exchange's `oldId` -> `newId` URL rewrite, and whether its URL addresses `oldId` at all. */
 interface UrlIdRewrite {

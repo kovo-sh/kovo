@@ -13,11 +13,27 @@ export const OBJECT_BINDING_GAP_CARD: KovoSdkErrorCard<'object_binding_gap'> = {
     observedIds: 'ids the probe sent',
   },
   example: `const { owner, outsider, anon } = kovo.users
-if (!owner || !outsider) throw new Error('needs two tenants')
-const created = await owner.fetch('/fixture-a/items', { method: 'POST', json: { name: kovo.mint('victimCanary') } })
-kovo.bind({ victimSetup: created })
-const url = new URL(created.location ?? \`/fixture-a/items/\${created.json()?.id}\`, kovo.origin).pathname
+if (!owner || !outsider || !anon) throw new Error('needs owner, outsider and anon')
+const items = '/fixture-a/items', post = (json: object) => ({ method: 'POST', json })
 const patch = { method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }
+// Pattern A (own collection): L0 -> victimSetup -> L1 brackets the create so only the new id binds
+// Pattern B (container / query slot): the container read is the baseline, the named outsider's same read is denied
+const pattern = 'A' as 'A' | 'B'
+let url: string
+if (pattern === 'A') {
+  await owner.fetch(items) // L0
+  const created = await owner.fetch(items, post({ name: kovo.mint('victimCanary') }))
+  kovo.bind({ victimSetup: created })
+  await owner.fetch(items) // L1
+  url = new URL(created.location ?? \`\${items}/\${created.json()?.id}\`, kovo.origin).pathname
+  await outsider.fetch(\`\${items}/987654321\`, patch) // small int id: an unissued int must be refused
+} else {
+  const project = await owner.fetch('/fixture-a/projects', post({ name: 'container' }))
+  const scoped = \`\${items}?projectId=\${project.json()?.id}\`
+  const created = await owner.fetch(scoped, post({ name: kovo.mint('victimCanary') }))
+  kovo.bind({ victimSetup: created, attackerBaseline: await outsider.fetch(scoped) })
+  url = \`\${scoped}&id=\${created.json()?.id}\`
+}
 await kovo.diff({
   control: () => anon.fetch(url, patch), observe: () => owner.fetch(url), probe: () => outsider.fetch(url, patch),
 })

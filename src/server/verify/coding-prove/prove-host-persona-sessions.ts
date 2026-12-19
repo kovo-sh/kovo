@@ -15,6 +15,13 @@ import type {
   ProveHostCore,
 } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { disposableUserVisible } from './prove-disposable-pool.ts'
+import {
+  attributeHostPersonaHop,
+  HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
+  HOST_PERSONA_FACT_UNATTRIBUTED_COUNTER,
+} from './prove-host-persona-attribution.ts'
+import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import { headerOf } from './prove-wire-diff.ts'
 
 /**
@@ -40,7 +47,23 @@ export type HostPersonaRide =
       readonly autoReauth: 'disabled'
     }
 
+/**
+ * One host sign-in's identity as the run fact log attributes its exchanges (RSR-W0 P1 #6): the registered persona's
+ * `tenant` / `role` / credential `fingerprint`, and `creationSeq` = the run fact log's high-water seq when it registered
+ * (`0`: none recorded), so every exchange it rode carries a larger seq. Its round-end tombstone keeps it (an ended
+ * round's facts still attribute to their real tenant, never `tenant: null`); a later sign-in re-occupying the id chains
+ * it as `previous`, so each fact resolves to the incarnation that rode it ({@link hostPersonaIncarnationAt}).
+ */
+export interface HostPersonaIncarnation {
+  readonly tenant: string | null
+  readonly role: string | null
+  readonly fingerprint: string | null
+  readonly creationSeq: number
+  readonly previous: HostPersonaIncarnation | null
+}
+
 export interface HostPersonaSession {
+  readonly incarnation: HostPersonaIncarnation
   readonly rides: HostPersonaRide
   readonly jarKey: string
   readonly headerOrigin: string
@@ -55,12 +78,17 @@ export interface HostPersonaSession {
  * (a concurrent same-id handshake fails with zero hops; nothing rides as it yet), `registered` = its live session,
  * `tombstone` = the round that registered it ended: the id is never sendable again (every host path fails closed
  * instead of reaching the transport as an unknown static persona); only a later round's fresh sign-in re-occupies it.
- * A tombstone holds no round state, jar or secret.
+ * A tombstone holds no round state, jar or secret: only the ended incarnation's attribution metadata. A `pending`
+ * slot keeps the tombstoned incarnation it re-occupies (`previous`), restored if its handshake never registers.
  */
 export type HostPersonaSlot =
-  | { readonly kind: 'pending'; readonly owner: RoundState }
+  | {
+      readonly kind: 'pending'
+      readonly owner: RoundState
+      readonly previous: HostPersonaIncarnation | null
+    }
   | ({ readonly kind: 'registered' } & HostPersonaSession)
-  | { readonly kind: 'tombstone' }
+  | { readonly kind: 'tombstone'; readonly incarnation: HostPersonaIncarnation }
 
 /**
  * Persona id -> host slot. A live slot is dropped (pending) or tombstoned (registered) at its round's end with its
@@ -108,13 +136,54 @@ export function isForeignRoundPersona(
   return session.kind === 'tombstone' || session.owner !== round
 }
 
+/** The ended incarnation a slot holds or re-occupies (`null`: the id never ended a round). */
+const endedIncarnationOf = (slot: HostPersonaSlot): HostPersonaIncarnation | null =>
+  slot.kind === 'pending' ? slot.previous : slot.kind === 'tombstone' ? slot.incarnation : null
+
+/** The slot a host persona id returns to when its live or pending occupant leaves (`undefined`: none ever ended). */
+export function slotAfterRelease(slot: HostPersonaSlot): HostPersonaSlot | undefined {
+  const incarnation = slot.kind === 'registered' ? slot.incarnation : endedIncarnationOf(slot)
+  return incarnation === null ? undefined : { kind: 'tombstone', incarnation }
+}
+
+/** The tombstoned incarnation a fresh sign-in of `persona` re-occupies (`null`: a never-ended id). */
+export function reoccupiedIncarnationOf(
+  sessions: HostPersonaSessions,
+  persona: string,
+): HostPersonaIncarnation | null {
+  const slot = sessions.get(persona)
+  return slot === undefined ? null : endedIncarnationOf(slot)
+}
+
+/**
+ * The incarnation of host persona `persona` that rode the run fact `{ seq, fingerprint }`: the one whose frozen
+ * credential fingerprint the fact's exchange-time custody attests, else the latest one created before the fact.
+ * `null`: not a host sign-in id, or no incarnation existed yet (the caller keeps its configured directory).
+ */
+export function hostPersonaIncarnationAt(
+  sessions: HostPersonaSessions,
+  persona: string,
+  fact: { readonly seq: number; readonly fingerprint: string | null },
+): HostPersonaIncarnation | null {
+  const slot = sessions.get(persona)
+  if (slot === undefined) return null
+  const head = slot.kind === 'registered' ? slot.incarnation : endedIncarnationOf(slot)
+  const chain: HostPersonaIncarnation[] = []
+  for (let inc = head; inc !== null; inc = inc.previous) chain.push(inc)
+  const attested =
+    fact.fingerprint === null ? undefined : chain.find(i => i.fingerprint === fact.fingerprint)
+  return attested ?? chain.find(i => i.creationSeq < fact.seq) ?? null
+}
+
 /** The run persona registry as one round sees it: every configured persona plus the round's own host sign-ins. */
 export function roundPersonasOf(
-  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions'>,
+  core: Pick<ProveHostCore, 'personaMap' | 'hostPersonaSessions' | 'disposablePool'>,
   round: RoundState,
 ): readonly CodingProvePersonaInfo[] {
   return [...core.personaMap.values()].filter(
-    p => !isForeignRoundPersona(core.hostPersonaSessions, round, p.id),
+    p =>
+      !isForeignRoundPersona(core.hostPersonaSessions, round, p.id) &&
+      disposableUserVisible(core.disposablePool, round, p.id),
   )
 }
 
@@ -151,23 +220,45 @@ function carriedHeaders(
   return out
 }
 
+/** The run fact-log custody the router stamps each host-persona hop's attribution into (RSR-W0 P1 #6). */
+export interface HostPersonaHopCustody {
+  readonly evidence: ProveEvidenceBinding
+  readonly onCounter: (name: string) => void
+}
+
 /**
  * The run core's send: a host-held persona rides its own broker jar (masked); every other persona goes to the
- * transport unchanged. The transport's `byteBodies` capability is preserved.
+ * transport unchanged. Each host-persona hop's recorded fact is attributed to the persona id + incarnation it rode
+ * (`prove-host-persona-attribution.ts`), never left under the transport actor. The transport's `byteBodies` capability
+ * is preserved.
  */
-export function hostPersonaSessionSend(send: ProveSend, sessions: HostPersonaSessions): ProveSend {
-  const routed: ProveSend = async (persona, req, signal, custody) => {
+export function hostPersonaSessionSend(
+  send: ProveSend,
+  sessions: HostPersonaSessions,
+  custody: HostPersonaHopCustody,
+): ProveSend {
+  const routed: ProveSend = async (persona, req, signal, stamper) => {
     const session = sessions.get(persona)
-    if (session === undefined) return send(persona, req, signal, custody)
+    if (session === undefined) return send(persona, req, signal, stamper)
     if (session.kind === 'pending') {
       throw new Error(`host persona ${persona} is still signing in: nothing rides as it yet`)
     }
     if (session.kind === 'tombstone') {
       throw new Error(`host persona ${persona} ended with its round: it is never sendable again`)
     }
+    const attributed = (res: RuntimeHttpResponse): RuntimeHttpResponse => {
+      const hit = attributeHostPersonaHop(custody.evidence, req, res, {
+        persona,
+        incarnation: session.incarnation,
+      })
+      custody.onCounter(
+        hit ? HOST_PERSONA_FACT_ATTRIBUTED_COUNTER : HOST_PERSONA_FACT_UNATTRIBUTED_COUNTER,
+      )
+      return maskedSessionResponse(res, session)
+    }
     if (session.rides.kind === 'vault_persona') {
       const hop = { ...req, session: session.jarKey }
-      return maskedSessionResponse(await send(session.rides.persona, hop, signal, custody), session)
+      return attributed(await send(session.rides.persona, hop, signal, stamper))
     }
     const onOrigin =
       URL.canParse(req.url, session.headerOrigin) &&
@@ -180,8 +271,7 @@ export function hostPersonaSessionSend(send: ProveSend, sessions: HostPersonaSes
       ...(isolated ? { disableAutoReauth: true } : {}),
       session: session.jarKey,
     }
-    const res = await send(ANONYMOUS_PERSONA, hop, signal, custody)
-    return maskedSessionResponse(res, session)
+    return attributed(await send(ANONYMOUS_PERSONA, hop, signal, stamper))
   }
   return send.byteBodies === true ? Object.assign(routed, { byteBodies: true as const }) : routed
 }

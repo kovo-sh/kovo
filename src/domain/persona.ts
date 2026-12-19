@@ -228,8 +228,18 @@ const plantedFkEdge = z
 export type PlantedFkEdge = z.infer<typeof plantedFkEdge>
 
 /**
+ * The host owner-FK walk outcome sealed into a custody row: `owned` (the lab `DbPlant` inserted it under the owner's own
+ * FK parents, or seed adoption proved every owner-FK walk owned), or `owner_fk_foreign` (a walk reached another
+ * tenant's anchor). Only an `owned` row is sealed custody ({@link sealedPlantedRowOf}); a foreign walk can never
+ * masquerade as same-tenant ownership, and a custody row without this field is unattested and refused at parse.
+ */
+const plantedRowOwnerFkWalks = ['owned', 'owner_fk_foreign'] as const
+export type PlantedRowOwnerFkWalk = (typeof plantedRowOwnerFkWalks)[number]
+
+/**
  * Lossless host custody of one lab `DbPlant` row (C106 M2): its table, single primary-key column and value, the column
- * holding the planted marker, and the declared FK edges to the parent rows the plant pinned it under.
+ * holding the planted marker, the declared FK edges to the parent rows the plant pinned it under, and the sealed
+ * owner-FK walk outcome ({@link PlantedRowOwnerFkWalk}).
  */
 const plantedRowCustodyShape = {
   table: shortText,
@@ -237,6 +247,7 @@ const plantedRowCustodyShape = {
   markerCol: shortText,
   pk: shortText,
   fkParents: z.array(plantedFkEdge),
+  ownerFkWalk: z.enum(plantedRowOwnerFkWalks),
 }
 export type PlantedRowCustody = z.infer<z.ZodObject<typeof plantedRowCustodyShape>>
 
@@ -252,15 +263,30 @@ export const personaPlantedRow = z.union([
 ])
 export type PersonaPlantedRow = z.infer<typeof personaPlantedRow>
 
-/** A planted-row handle under sealed host custody: the full {@link PlantedRowCustody} arm of {@link personaPlantedRow}. */
-export type SealedPlantedRow = PlantedRowCustody & { readonly plaintext: string }
+/**
+ * A planted-row handle under sealed host custody: the full {@link PlantedRowCustody} arm of {@link personaPlantedRow}
+ * whose sealed owner-FK walk is `owned` (a foreign-walk row is never sealed custody).
+ */
+export type SealedPlantedRow = PlantedRowCustody & {
+  readonly plaintext: string
+  readonly ownerFkWalk: 'owned'
+}
+
+/** True for a custody-arm handle (column custody present), whatever its sealed owner-FK walk outcome. */
+export const isCustodyPlantedRow = (
+  row: PersonaPlantedRow,
+): row is Extract<PersonaPlantedRow, { pkCol: string }> => 'pkCol' in row
+
+const isSealedPlantedRow = (row: PersonaPlantedRow): row is SealedPlantedRow =>
+  isCustodyPlantedRow(row) && row.ownerFkWalk === 'owned'
 
 /**
  * The ONE custody-closure classifier of a planted-row handle: the sealed custody row, or `null` for a legacy
- * `{ plaintext, table, pk }` handle (no column custody, no FK edges: read-mode pk compat only, never sealed custody).
+ * `{ plaintext, table, pk }` handle (no column custody, no FK edges: read-mode pk compat only, never sealed custody) or
+ * a custody row whose sealed owner-FK walk is `owner_fk_foreign` (another tenant's row, never this owner's victim).
  */
 export const sealedPlantedRowOf = (row: PersonaPlantedRow): SealedPlantedRow | null =>
-  'pkCol' in row ? row : null
+  isSealedPlantedRow(row) ? row : null
 
 /** True when two sealed rows attest the identical host row: same table, pk, pk / marker columns and FK edges. */
 export function sameSealedCustody(a: PlantedRowCustody, b: PlantedRowCustody): boolean {
@@ -272,19 +298,24 @@ export function sameSealedCustody(a: PlantedRowCustody, b: PlantedRowCustody): b
     a.pk === b.pk &&
     a.pkCol === b.pkCol &&
     a.markerCol === b.markerCol &&
+    a.ownerFkWalk === b.ownerFkWalk &&
     edges(a) === edges(b)
   )
 }
 
 /**
  * Seal one host-attested row handle (lab `DbPlant` startup or seed adoption): a deep-frozen lossless copy, so the one
- * handle every co-owner persona shares can never drift after the host attested it.
+ * handle every co-owner persona shares can never drift after the host attested it. The caller passes the host's own
+ * owner-FK walk outcome, which must be `owned`: a foreign-walk row is a type error here, never sealed custody.
  */
-export function sealPlantedRow(plaintext: string, custody: PlantedRowCustody): SealedPlantedRow {
-  const { table, pkCol, markerCol, pk } = custody
+export function sealPlantedRow(
+  plaintext: string,
+  custody: PlantedRowCustody & { readonly ownerFkWalk: 'owned' },
+): SealedPlantedRow {
+  const { table, pkCol, markerCol, pk, ownerFkWalk } = custody
   const fkParents = custody.fkParents.map(e => Object.freeze({ ...e }))
   Object.freeze(fkParents)
-  return Object.freeze({ plaintext, table, pkCol, markerCol, pk, fkParents })
+  return Object.freeze({ plaintext, table, pkCol, markerCol, pk, fkParents, ownerFkWalk })
 }
 
 /**
@@ -303,6 +334,16 @@ export const personaTenantRefSchema = z
   .optional()
 export const personaPrivilegeSchema = z.enum(personaPrivileges).nullable().optional()
 
+/**
+ * Persona lifecycle: `shared` (the default) is one long-lived account every round signs in as; `round_owned_disposable`
+ * is an operator pre-provisioned pool account for a closed-registration target, handed to exactly one proof round as
+ * `kovo.users.disposableUser` and retired after it (never re-issued). Its credentials stay in vault custody either way.
+ */
+export const personaLifecycles = ['shared', 'round_owned_disposable'] as const
+export type PersonaLifecycle = (typeof personaLifecycles)[number]
+/** Omitted on create = `shared`; omitted on update = keep the stored lifecycle. */
+export const personaLifecycleSchema = z.enum(personaLifecycles).optional()
+
 export const createPersona = z
   .object({
     requestId: id,
@@ -311,6 +352,7 @@ export const createPersona = z
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
+    lifecycle: personaLifecycleSchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),
@@ -356,6 +398,7 @@ export const updatePersona = z
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
+    lifecycle: personaLifecycleSchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),

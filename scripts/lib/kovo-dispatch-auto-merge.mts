@@ -22,7 +22,9 @@
  * A capacity miss (`pick: pool_saturated`) is a wait, not a verdict: the retry's placement is re-picked through
  * post-job-capacity-wait.mts (budget = the retry's own FLAKE_RECHECK_TIMEOUT_MS) and runs once placed; only a retry
  * that ran and failed is `still-failing`. A spent wait is `capacity-timeout` (still no enqueue, fail closed), ledgered
- * as a `flake_recheck_capacity_timeout` row in `<state>/dispatch-rejections.jsonl`.
+ * as a `flake_recheck_capacity_timeout` row in `<state>/dispatch-rejections.jsonl`, unless every failing file was a
+ * pure wall-cap timeout with zero assertion failures (`gateTimeoutFiles`): that spent wait under a measured saturated
+ * pool is a `load-flake` (DEVEX-FRICTION-FIX b), re-gated by the merge train instead of an AUTO_REPAIR session.
  */
 
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
@@ -42,7 +44,8 @@ import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './kovo-state-di
 import { offloadWithCapacityWait } from './post-job-capacity-wait.mts'
 import { type WaitClock, wallClock } from './post-job-placement.mts'
 import { mergedCommit, type PreEnqueueResult } from './pre-enqueue-check.mts'
-import { recordFlakeRecoveredPass } from './pre-enqueue-deferral.mts'
+import { gateTimeoutFiles } from './kovo-dispatch-unrelated-flake.mts'
+import { recordFlakeRecheckOutcome } from './pre-enqueue-deferral.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 export const HOLD_FLAG = '--hold'
@@ -138,6 +141,7 @@ export function kernelReviewRequiredDetail(
 
 export const PRE_ENQUEUE_FLAKE_RECOVERED = 'PRE_ENQUEUE_FLAKE_RECOVERED'
 export const PRE_ENQUEUE_FLAKE_RECHECK = 'PRE_ENQUEUE_FLAKE_RECHECK'
+const PRE_ENQUEUE_LOAD_FLAKE = 'PRE_ENQUEUE_LOAD_FLAKE'
 /**
  * Operator-set eligibility threshold (stream brief TURN-KILLER-WAVE2: a), not a truncation: a fast-test failure
  * naming more files is never a flake candidate and keeps the normal AUTO_REPAIR path whole.
@@ -158,6 +162,13 @@ export type FlakeRecheckVerdict =
       readonly files: readonly string[]
       readonly detail: string
     }
+  /**
+   * DEVEX-FRICTION-FIX b: every failing file was a pure wall-cap timeout (zero assertion failures, kovo-dispatch-
+   * unrelated-flake `gateTimeoutFiles`) and the isolated retry found the pool saturated (measured headroom / PSI):
+   * an inconclusive load flake. The head's FAIL row became an inconclusive deferral (the merge gate re-gates it);
+   * no AUTO_REPAIR session is spent.
+   */
+  | { readonly kind: 'load-flake'; readonly files: readonly string[]; readonly detail: string }
 
 /** One isolated retry: it ran and passed, ran and failed (or could never run), or found no capacity in time. */
 export type FlakeRerunResult =
@@ -215,11 +226,12 @@ export function preEnqueueFlakeRecheck(
     case 'failed':
       deps.say(`${tag} result=still-failing files=${files.join(',')} detail=${oneLine(r.detail)}`)
       return { kind: 'still-failing', files, detail: r.detail }
-    case 'no_capacity':
-      deps.say(
-        `${tag} result=capacity-timeout files=${files.join(',')} detail=${oneLine(r.detail)}`,
-      )
-      return { kind: 'capacity-timeout', files, detail: r.detail }
+    case 'no_capacity': {
+      const load = wallCapTimeoutsOnly(pre.detail, files)
+      const result = load ? 'load-flake' : 'capacity-timeout'
+      deps.say(`${tag} result=${result} files=${files.join(',')} detail=${oneLine(r.detail)}`)
+      return { kind: result, files, detail: r.detail }
+    }
     default:
       return assertNever(r)
   }
@@ -227,6 +239,12 @@ export function preEnqueueFlakeRecheck(
 
 function assertNever(x: never): never {
   throw new Error(`flake recheck: unhandled variant ${JSON.stringify(x)}`)
+}
+
+/** Every failing file of the first-try log is a wall-cap / case timeout with no assertion evidence anywhere. */
+function wallCapTimeoutsOnly(detail: string, files: readonly string[]): boolean {
+  const timeouts = gateTimeoutFiles(detail)
+  return files.length > 0 && files.every(f => timeouts.has(f))
 }
 
 type Env = Record<string, string | undefined>
@@ -328,13 +346,16 @@ export function rerunIsolatedOnMergedTree(
 }
 
 /**
- * job-done entry point (kovo-dispatch-results failPre): the flake recheck of a failed pre-enqueue check
- * against the job's own commits since `baseSha` and a merged-tree isolated retry.
+ * The ONE flake retry of a failed pre-enqueue check (job-done `recheckPreEnqueueFlake` and the train's background
+ * unverified re-check, merge-train-unverified-recheck.mts): the job's own commits since `baseSha` decide
+ * eligibility, then a merged-tree isolated retry. Its final outcome is ledgered on the head the retry ran on in
+ * `queueDir` (the train's verdict ledger): a recovered retry is a pass, a load flake an inconclusive deferral, a
+ * spent capacity wait an infra fault on the `--status` ledger.
  */
-export function recheckPreEnqueueFlake(
+export function retryPreEnqueueFlake(
   job: { stream: string; branch: string | null; baseSha?: string | null },
   pre: PreEnqueueResult,
-  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
+  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void; queueDir: string },
   offload: FlakeRecheckOffload = defaultOffload(deps.say),
 ): FlakeRecheckVerdict {
   const { branch, baseSha } = job
@@ -354,23 +375,62 @@ export function recheckPreEnqueueFlake(
     if (!branch) throw new Error('no branch')
     const sha = tipOf(branch)
     const r = rerunIsolatedOnMergedTree({ ...deps, branch }, files, undefined, offload)
-    // the head the retry ran on, unmoved
-    retried = r.kind === 'passed' && tipOf(branch) === sha ? { branch, sha } : null
+    // the head the retry ran on (or waited for), unmoved
+    retried = tipOf(branch) === sha ? { branch, sha } : null
     return r
   }
-  const verdict = preEnqueueFlakeRecheck(job.stream, pre, { touched, rerun, say: deps.say })
+  const first = preEnqueueFlakeRecheck(job.stream, pre, { touched, rerun, say: deps.say })
   // The head's final pre-enqueue outcome is a pass: the train's admission must not refuse it on the first-try FAIL.
   // Only the full check's own ledgered FAIL on exactly these files turns into a pass (a crashed full check whose
   // kernel-guard failure recovered leaves the head unchecked).
-  if (verdict.kind === 'recovered' && retried) {
-    const ledger = recordFlakeRecoveredPass(resolveMergeTrainQueueDir(deps.env), retried, verdict)
+  if (first.kind === 'recovered' && retried) {
+    const ledger = recordFlakeRecheckOutcome(deps.queueDir, retried, first, { kind: 'passed' })
     if (ledger.kind === 'not-ledgered')
       deps.say(
         `[kovo-dispatch] PRE_ENQUEUE_FLAKE_PASS_NOT_LEDGERED job=${job.stream} why=${ledger.why} (head unchecked)`,
       )
   }
+  const verdict = first.kind === 'load-flake' ? deferLoadFlake(job, first, retried, deps) : first
   if (verdict.kind === 'capacity-timeout') ledgerCapacityTimeout(job, verdict, deps)
   return verdict
+}
+
+const queueDir = (deps: { env: Env }) => resolveMergeTrainQueueDir(deps.env)
+
+/** job-done entry point (kovo-dispatch-results failPre): `retryPreEnqueueFlake` against the train's queue dir. */
+export function recheckPreEnqueueFlake(
+  job: { stream: string; branch: string | null; baseSha?: string | null },
+  pre: PreEnqueueResult,
+  deps: { repoRoot: string; git: Git; env: Env; say: (line: string) => void },
+  offload: FlakeRecheckOffload = defaultOffload(deps.say),
+): FlakeRecheckVerdict {
+  return retryPreEnqueueFlake(job, pre, { ...deps, queueDir: queueDir(deps) }, offload)
+}
+
+/**
+ * A `load-flake` re-gates in the merge train: the head's first-try FAIL row becomes an inconclusive deferral (an
+ * `unverified` ticket gates solo). A head that moved or a row that cannot be replaced keeps the failure: the verdict
+ * falls back to `capacity-timeout` (fail closed, AUTO_REPAIR as before).
+ */
+function deferLoadFlake(
+  job: { stream: string },
+  v: Extract<FlakeRecheckVerdict, { kind: 'load-flake' }>,
+  head: { readonly branch: string; readonly sha: string } | null,
+  deps: { queueDir: string; say: (line: string) => void },
+): FlakeRecheckVerdict {
+  const tag = `[kovo-dispatch] ${PRE_ENQUEUE_FLAKE_RECHECK} job=${job.stream}`
+  const diagnostic = `timeout pre-enqueue wall-cap load flake files=${v.files.join(',')} (retry: ${oneLine(v.detail)})`
+  const ledger = head
+    ? recordFlakeRecheckOutcome(deps.queueDir, head, v, { kind: 'inconclusive', diagnostic })
+    : ({ kind: 'not-ledgered', why: 'head-moved' } as const)
+  if (ledger.kind === 'ledgered') {
+    deps.say(
+      `${tag} ${PRE_ENQUEUE_LOAD_FLAKE} files=${v.files.join(',')} (AUTO_REPAIR skipped; merge gate re-gates)`,
+    )
+    return v
+  }
+  deps.say(`${tag} load-flake-not-ledgered why=${ledger.why} (failure stands)`)
+  return { kind: 'capacity-timeout', files: v.files, detail: v.detail }
 }
 
 /** A spent capacity wait is an infra fault on the `--status` silent-failure ledger, never a code verdict. */

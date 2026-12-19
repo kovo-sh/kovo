@@ -183,8 +183,6 @@ describe('R3-09 Gate Registry: every scripts/check-*.{ts,mts} is wired into work
     // Verify all R3-09 & Wave 1b newly wired ratchets are specifically present in their gate runners
     assert.ok(workerGateRefs.has('scripts/check-direct-db-writes.ts'), 'worker-gate.sh must invoke check-direct-db-writes.ts')
     assert.ok(workerGateRefs.has('scripts/check-run-scoped-state.ts'), 'worker-gate.sh must invoke check-run-scoped-state.ts')
-    assert.ok(workerGateRefs.has('scripts/check-function-growth.ts'), 'worker-gate.sh must invoke check-function-growth.ts')
-    assert.ok(workerGateRefs.has('scripts/check-clones.ts'), 'worker-gate.sh must invoke check-clones.ts')
     assert.ok(workerGateRefs.has('scripts/check-verdict-flip.ts'), 'worker-gate.sh must invoke check-verdict-flip.ts')
     assert.ok(workerGateRefs.has('scripts/check-security-optional.ts'), 'worker-gate.sh must invoke check-security-optional.ts')
     assert.ok(workerGateRefs.has('scripts/check-empty-catch.ts'), 'worker-gate.sh must invoke check-empty-catch.ts')

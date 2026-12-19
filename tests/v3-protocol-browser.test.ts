@@ -274,6 +274,8 @@ test('v3 WebSocket: probeWebsocket origin/scope/bounds/redaction & ws_chain repl
     }, makeLabGrant(origin, { tier: 2 }), sig)
     assert.equal(boundedFrames.connected, true)
     assert.ok(boundedFrames.receivedFrames <= 2, `expected <= 2 frames, got ${boundedFrames.receivedFrames}`)
+    assert.equal(boundedFrames.captureTruncated, true, 'a maxFrames stop on a still-talking socket is a cut')
+    assert.ok(boundedFrames.truncatedFrames >= 1, 'the frame past maxFrames is counted uncaptured, never logged')
 
     const boundedBytes = await broker.probeWebsocket({
       origin,

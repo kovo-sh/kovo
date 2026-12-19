@@ -22,18 +22,22 @@ import type {
 import { credKey } from '../../kernel/support/request-credentials.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import {
   decodeKisPlantedRow, encodeKisPlantedRow, KIS_PLANTED_ROW_CUSTODY_TAG, kernelPlantedRowOf, liveMintPlantedRowSlot,
+  type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
 import {
   hydrateOobCustodyMacCustody, isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody,
   type KisOobCustodyInput,
 } from './kis-oob-custody-capsule.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
+import { sealHostBindingLedger, type SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
+import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import {
-  kisWireExchange, kisWireWitness, remintedWitness, remintWireWitness, resealWireExchange, scenarioCapsuleParses,
+  headerContractRemintable, kisWireExchange, kisWireWitness, remintedWitness, resealWireExchange, scenarioCapsuleParses,
   type KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
 import {
@@ -41,12 +45,11 @@ import {
   resolveKisExchange, type KisExchangeIntegrityReason, type KisExchangeResolver,
 } from './kis-v3-store-codec.ts'
 import {
-  causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, type KisCausalProofInput,
+  causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, KIS_CAUSAL_SCHEMA_VERSION,
+  type KisCausalProofInput, upcastKisCausalCapsule,
 } from './kis-causal-capsule.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
-/** C95-S1E: the `causal_authz` capsule version (the only `schemaVersion: 2` family; every other family stays `1`). */
-export const KIS_CAUSAL_SCHEMA_VERSION = 2 as const
 /**
  * `KernelCallRecorder` tagged-JSON codec id, stamped as `codec` on persisted rows only (Map / Set / byte values survive
  * persistence); legacy rows carry no stamp and decode as plain JSON.
@@ -82,6 +85,8 @@ export interface KisFact extends KisWindowStamps {
    * when the recorded credential headers are scrubbed, so replay must keep it (persisted as a stable `kis-fp:` digest).
    */
   readonly credentialFingerprint?: string | null
+  /** Broker wire-auth custody plane (run-scoped HMACs + names only): the RBAC principal key replay must keep. */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
   readonly isShareOrGrantMutation?: boolean
   readonly shareGrant?: { readonly target: string | null }
   /** BH83: prove-host event-order stamps; replay keeps the kernel's window / chronology vetoes. */
@@ -100,6 +105,8 @@ export interface KisCanary {
   readonly plantedRow?: { readonly table: string; readonly pk: string }
   /** C106 slot tag (`kis-planted-row-codec.ts`): `custody`; absent on row-less and legacy SWEEP2 (`legacy_pk_only`) rows. */
   readonly plantedRowSlot?: typeof KIS_PLANTED_ROW_CUSTODY_TAG
+  /** OB-W1B sealed owner-FK walk (`kis-planted-row-codec.ts`): `owned` exactly on `custody` slots. */
+  readonly plantedRowOwnerFk?: KisPlantedRowFields['plantedRowOwnerFk']
 }
 /** The kernel planted row of a parsed capsule canary (parse already refused every undecodable slot). */
 const kernelRowOfCanary = (c: KisCanary) => {
@@ -155,6 +162,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly canaries: readonly KisCanary[]
   readonly policyPremise: IntraTenantRolePremise | null
   readonly verdict: KisKernelResult
+  /** OB-W1C: the settlement's sealed host binding ledger (tenancy live settlements); absent on other / legacy capsules. */
+  readonly bindingLedger?: SealedHostBindingLedger
 }
 /** Exchange-fact families (flow / tenancy / RBAC): the kernel input is hydrated from `facts` + `claims`. */
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
@@ -220,23 +229,24 @@ export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
   readonly causal?: never
 }
 /**
- * C95-S1E `causal_authz` (`schemaVersion: 2`, persisted `oracle: 'causal_authz'`, discriminated by `causal`): the exact
- * `kernel.evaluateCausalProof` request of any `CausalProofRequest` family (`kis-causal-capsule.ts`; claim ids per family
- * via `causalCapsuleClaimsOf`, e.g. a cross-tenant delta's probe / victim create / third-tenant / anonymous control;
- * `claims.transcript` = the ledger).
+ * C95-S1E `causal_authz` (`schemaVersion: 3`, discriminated by `causal`): the exact `kernel.evaluateCausalProof` request of
+ * any `CausalProofRequest` family (`kis-causal-capsule.ts`; claim ids via `causalCapsuleClaimsOf`; `claims.transcript` = ledger).
  */
-export interface KisCausalSnapshotV2 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
+export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
   readonly browserExec?: never
   readonly headerContract?: never
   readonly oobCustody?: never
 }
-/** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 2` causal capsule). */
+/** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
 export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
-  KisExchangeSnapshotV1 | KisBrowserExecSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV2>
+  KisExchangeSnapshotV1 | KisBrowserExecSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV3>
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
-export interface KisCaptureMeta { readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[] }
+export interface KisCaptureMeta {
+  readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[]
+  readonly bindingLedger?: SealedHostBindingLedger
+}
 
 // ------------------------------------------------------------------------------------------------
 // Capture (native kernel input -> snapshot)
@@ -249,12 +259,6 @@ const windowStamps = ({ factLogSeq: s, evidenceInvalid: t, attestedAuthHeaders: 
   ...(s !== undefined ? { factLogSeq: s } : {}), ...(t !== undefined ? { evidenceInvalid: t } : {}),
   ...(h !== undefined ? { attestedAuthHeaders: h } : {}) })
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const latin1 = (b: string | Uint8Array | undefined): string | undefined => {
-  if (b === undefined || typeof b === 'string') return b
-  let s = ''
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
-  return s
-}
 export function headerMapToLines(h: Readonly<Record<string, string>> | undefined): string | undefined {
   if (h === undefined) return undefined
   return Object.entries(h).map(([k, v]) => (k.startsWith('x-kis-raw-') ? v : `${k}: ${v}`)).join('\r\n')
@@ -272,6 +276,7 @@ function oracleExchangeToFact(ex: OracleExchange): KisFact {
     ...('actorRole' in ex && ex.actorRole !== undefined ? { actorRole: ex.actorRole } : {}),
     ...('credentialFingerprint' in ex && ex.credentialFingerprint !== undefined
       ? { credentialFingerprint: ex.credentialFingerprint } : {}),
+    ...('wireAuthCustody' in ex && ex.wireAuthCustody !== undefined ? { wireAuthCustody: ex.wireAuthCustody } : {}),
     ...('isShareOrGrantMutation' in ex && ex.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: ex.isShareOrGrantMutation } : {}),
     ...(typeof ex.sentOrder === 'number' ? { sentOrder: ex.sentOrder } : {}),
     ...(typeof ex.doneOrder === 'number' ? { doneOrder: ex.doneOrder } : {}), ...windowStamps(ex),
@@ -322,7 +327,7 @@ function exchangeFamilySnapshot(
   return {
     schemaVersion: KIS_SCHEMA_VERSION, oracle, opId: meta.opId ?? verdict.operationKey, outcome: outcomeOf(verdict.confirmed),
     reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts, personas: personasFromFacts(facts, meta.personas),
-    ...rest,
+    ...rest, ...(meta.bindingLedger ? { bindingLedger: meta.bindingLedger } : {}),
     verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
   }
 }
@@ -427,10 +432,10 @@ export function captureOobCustodySnapshot(
   }
 }
 
-/** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 2` capsule. */
+/** One `kernel.evaluateCausalProof` evaluation (the exact settled request) + its verdict, as a `schemaVersion: 3` capsule. */
 export function captureCausalProofSnapshot(
   request: KisCausalProofInput, result: CausalProofFacadeResult, meta: KisCaptureMeta = {},
-): KisCausalSnapshotV2 {
+): KisCausalSnapshotV3 {
   const v = causalKisVerdictOf(result)
   const personas = new Map((meta.personas ?? []).map(p => [p.handle, p]))
   for (const { actorPersona: h } of request.ledger) {
@@ -516,15 +521,8 @@ export const hydrateBrowserExecInput = (s: KisBrowserExecSnapshotV1): BrowserExe
 export const hydrateOobCustodyInput = (s: KisOobCustodySnapshotV1): OobCustodyInput => hydrateOobCustodyMacCustody(s.oobCustody)
 
 /** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */
-export const hydrateCausalProofInput = (s: KisCausalSnapshotV2): KisCausalProofInput => s.causal
+export const hydrateCausalProofInput = (s: KisCausalSnapshotV3): KisCausalProofInput => s.causal
 
-/** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
-function headerContractRemintable(h: Record<string, unknown>): boolean {
-  const arms = h.mode === 'open_redirect'
-    ? [h.variantProbe, h.benignControl, ...(Array.isArray(h.transcript) ? h.transcript : [null])] : [h.victimRead, h.anonControl]
-  const witness = [h.browserExecWitness, h.browserNavWitness].filter(w => w !== null && w !== undefined)
-  return [...arms, ...witness].every(e => isRec(e) && remintWireWitness(e.hostWitness) !== null)
-}
 /** The captured `header_contract` kernel input with every host witness re-branded and every exchange re-sealed. */
 export function hydrateHeaderContractInput(s: KisHeaderContractSnapshotV1): HeaderContractInput {
   const h = s.headerContract
@@ -558,6 +556,7 @@ function toOracleExchange(f: KisFact): TenancyCanaryExchange & IntraTenantRbacEx
     ...(f.responseBinary ? { responseBinary: f.responseBinary } : {}),
     actorPersona: f.actorPersona, actorTenant: f.actorTenant, actorRole: f.actorRole ?? null,
     ...(f.credentialFingerprint !== undefined ? { credentialFingerprint: f.credentialFingerprint } : {}),
+    ...(f.wireAuthCustody !== undefined ? { wireAuthCustody: f.wireAuthCustody } : {}),
     ...(f.isShareOrGrantMutation !== undefined ? { isShareOrGrantMutation: f.isShareOrGrantMutation } : {}),
     ...(typeof f.sentOrder === 'number' ? { sentOrder: f.sentOrder } : {}),
     ...(typeof f.doneOrder === 'number' ? { doneOrder: f.doneOrder } : {}), ...windowStamps(f),
@@ -656,7 +655,7 @@ export function recordKernelCall(value: unknown): unknown {
     try {
       if (v instanceof Map) return tagged('map', { entries: [...v].map(([k, x]) => [enc(k), enc(x)]) })
       if (v instanceof Set) return tagged('set', { values: [...v].map(enc) })
-      if (v instanceof Uint8Array) return tagged('bytes', { latin1: latin1(v) })
+      if (v instanceof Uint8Array) return tagged('bytes', { latin1: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('latin1') })
       const toJSON = (v as { toJSON?: unknown }).toJSON
       if (typeof toJSON === 'function') return enc(toJSON.call(v))
       if (Array.isArray(v)) return v.map(x => (x === undefined ? null : enc(x)))
@@ -727,16 +726,20 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
     }
     delete (v as Record<string, unknown>).codec
   }
-  const snapshot = validatedCapsule(v)
-  return snapshot ? { ok: true, snapshot, storage } : { ok: false, reason: 'invalid_capsule' }
+  const snapshot = validatedCapsule(v), recorded = snapshot?.bindingLedger
+  if (!snapshot || (recorded !== undefined && !isKisBindingLedger(recorded))) return { ok: false, reason: 'invalid_capsule' }
+  // OB-W1C: the recorded binding ledger re-sealed into the live seal's canonical host order (the identical value).
+  if (recorded === undefined) return { ok: true, snapshot, storage }
+  return { ok: true, snapshot: { ...snapshot, bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded }) }, storage }
 }
 
 /** Self-contained (`kis-tagged/v1`) JSON value of a hydrated capsule, readable with no `kis_exchanges` backing. */
 export const inlineKernelInputSnapshot = (s: KernelInputSnapshotV1): unknown => recordKernelCall({ ...s, codec: KIS_RECORD_CODEC })
 
-function validatedCapsule(v: unknown): KernelInputSnapshotV1 | null {
+function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
+  const v = isRec(raw) && raw.oracle === KIS_CAUSAL_ORACLE ? upcastKisCausalCapsule(raw) : raw
   if (!isRec(v) || typeof v.oracle !== 'string' || !Array.isArray(v.facts)) return null
-  // Exactly one version per family: `2` is the causal capsule (and only it), `1` every other; any other version is refused.
+  // Exactly one version per family: `3` is the causal capsule (a v2 one upcast losslessly), `1` every other.
   const causal = v.oracle === KIS_CAUSAL_ORACLE
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null
   if (causal !== isKisCausalCapsule(v.causal) || (!causal && v.causal !== undefined)) return null

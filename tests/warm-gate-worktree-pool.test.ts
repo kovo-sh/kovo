@@ -9,7 +9,15 @@
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
@@ -64,7 +72,7 @@ function fixture(name: string) {
   return { repo, sha1, sha2, events, cfg }
 }
 
-test('a filled slot is reused at another SHA: dirt wiped, root .kovo kept, deps re-linked', () => {
+test('a filled slot is reused at another SHA: dirt wiped, root .kovo + build/ kept, deps re-linked', () => {
   const f = fixture('reuse')
   const a = acquireWarmGateWorktree(f.cfg(), f.sha1)
   assert.equal(a.kind, 'warm')
@@ -85,9 +93,25 @@ test('a filled slot is reused at another SHA: dirt wiped, root .kovo kept, deps 
   assert.equal(sh(b.worktree, 'rev-parse', 'HEAD'), f.sha2)
   assert.equal(readFileSync(join(b.worktree, 'a.txt'), 'utf8'), 'two\n')
   assert.equal(existsSync(join(b.worktree, 'stray.txt')), false)
-  assert.equal(existsSync(join(b.worktree, 'build')), false)
+  // build/ survives for worker-gate's stamp-checked reuse (gate-build-reuse.sh decides whether it is trusted).
+  assert.equal(readFileSync(join(b.worktree, 'build', 'out.js'), 'utf8'), 'ignored\n')
   assert.equal(readFileSync(join(b.worktree, '.kovo', 'tsc.tsbuildinfo'), 'utf8'), 'warm\n')
   assert.equal(existsSync(join(b.worktree, 'node_modules')), true)
+  b.release()
+})
+
+test('a build/ symlink is dropped on reuse (its shared target untouched): never trusted across slots', () => {
+  const f = fixture('build-link')
+  const a = acquireWarmGateWorktree(f.cfg(), f.sha1)
+  const shared = join(root, 'shared-build-link-target')
+  mkdirSync(shared, { recursive: true })
+  writeFileSync(join(shared, 'server.js'), 'shared\n')
+  symlinkSync(shared, join(a.worktree, 'build'))
+  a.release()
+  const b = acquireWarmGateWorktree(f.cfg(), f.sha2)
+  assert.equal(b.kind, 'warm')
+  assert.equal(existsSync(join(b.worktree, 'build')), false)
+  assert.equal(readFileSync(join(shared, 'server.js'), 'utf8'), 'shared\n')
   b.release()
 })
 

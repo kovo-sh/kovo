@@ -5,23 +5,31 @@
  * holding every other claim while it is in flight (merge-train-critical-scope.mts `unverifiedHold`). During a burst
  * that serializes the whole train. The queued-recheck pass that runs after every landing
  * (merge-train-queued-recheck.mts) calls `recheckUnverifiedTickets`:
- *   1. every queued `unverified` ticket becomes `recheck_pending` (owned by this pid) under ONE queue lock: while it
- *      is pending it never leads a claim, and the verified tickets behind it are claimed and batched
+ *   1. every queued `unverified` ticket (but an emergency critical one, claimed alone at once) becomes
+ *      `recheck_pending` (owned by this pid) under ONE queue lock: while it is pending it never leads a claim, and
+ *      the verified tickets behind it are claimed and batched
  *      (merge-train-batch-size.mts `recheckPendingHold`; a dead owner reverts it to `unverified`);
  *   2. its head's pre-enqueue check re-runs against the current main, and the verdict is ledgered through the one
  *      writer (`recordPreEnqueueVerdict`), then read back through the admission reader (`preEnqueueStanding`):
  *        - a pass makes the ticket `verified` (it batches on the next claim);
  *        - no verdict again (no host) leaves it `unverified`: it gates alone, with the hold, as before;
- *        - a FAIL against the current main refuses it as enqueue does (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the
- *          queued ticket settles `failed` (queued-only CAS) and a row lands on the `--status` dispatch-rejection
- *          ledger.
+ *        - a FAIL first gets the job-done path's ONE flake retry (kovo-dispatch-auto-merge `retryPreEnqueueFlake`:
+ *          an isolated merged-tree re-run of failed test files the branch did not touch), which ledgers its final
+ *          outcome on the head in this queue dir: a recovered retry is a pass (the ticket is `verified`), a load
+ *          flake an inconclusive deferral (it stays `unverified`);
+ *        - an unreadable verdict row (an I/O fault, no verdict) leaves it `unverified`, never ejected;
+ *        - a FAIL that stands against the current main refuses it as enqueue does
+ *          (`ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL`): the queued ticket settles `failed` (queued-only CAS) and a row lands
+ *          on the `--status` dispatch-rejection ledger.
  * No timer and no cap: the re-check's own outcome decides; the next landing re-runs the pass.
  * One `PRE_ENQUEUE_RECHECK start|verified|refused|still_unverified branch=… sha=…` line per transition.
  */
 import { dirname } from 'node:path'
 import { appendDispatchRejection } from './dispatch-rejection-ledger.mts'
+import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { MERGE_STATUS } from './merge-status.mts'
+import { inCriticalScope } from './merge-train-critical-scope.mts'
 import * as queueLib from './merge-train-queue.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
 import {
@@ -43,6 +51,12 @@ export interface RecheckHead {
 
 /** Runs the head's pre-enqueue check against the current main (production: `runPlacedPreEnqueueCheck`). */
 export type RecheckCheck = (head: RecheckHead) => PreEnqueueResult
+
+/**
+ * The flake retry of a failed re-check on the head (production: `retryPreEnqueueFlake` against the train main): it
+ * ledgers its final outcome in the queue dir, read back through `preEnqueueStanding`.
+ */
+export type RecheckFlake = (head: RecheckHead, failed: PreEnqueueResult) => FlakeRecheckVerdict
 
 export interface RecheckTally {
   readonly started: number
@@ -71,14 +85,21 @@ interface QueueEntry {
   state: string
   stream?: unknown
   preEnqueue?: unknown
+  priority?: unknown
+  laneAdmission?: unknown
 }
 
-/** Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid`) under one lock. */
+/**
+ * Step 1: every queued `unverified` ticket becomes `recheck_pending` (owned by `pid`) under one lock. An EMERGENCY
+ * critical ticket is left `unverified`: the emergency lane claims it alone at once (merge-train-critical-scope.mts
+ * `unverifiedHold`), so parking it behind sequential re-checks would only delay a red-main fix (pmr-44b737736710).
+ */
 function startRechecks(file: string, pid: number, since: string): RecheckHead[] {
   return withQueue(file, q => {
     const heads: RecheckHead[] = []
     for (const e of q.entries) {
       if (e.state !== 'queued' || !isUnverifiedTicket(e)) continue
+      if (inCriticalScope(e, 'emergency')) continue
       const diagnostic = String((e.preEnqueue as { diagnostic?: unknown }).diagnostic ?? '')
       const stream = typeof e.stream === 'string' && e.stream ? e.stream : e.branch
       e.preEnqueue = { kind: 'recheck_pending', since, pid, diagnostic }
@@ -107,6 +128,20 @@ function runCheck(check: RecheckCheck, head: RecheckHead): PreEnqueueResult {
   }
 }
 
+/** A failed re-check's flake retry; a retry that threw leaves the FAIL standing, with one line naming why. */
+function retryFlake(
+  flake: RecheckFlake,
+  head: RecheckHead,
+  failed: PreEnqueueResult,
+  say: (line: string) => void,
+) {
+  try {
+    flake(head, failed)
+  } catch (err) {
+    say(`${TAG} flake_retry_error ${at(head)} error=${JSON.stringify((err as Error).message)}`)
+  }
+}
+
 /**
  * Re-check every queued `unverified` ticket of the queue at `file` (verdict ledger beside it). `mainSha`: the train
  * main the re-check runs against (recorded on a refused ticket's failure). Returns the tally; `say` gets one line per
@@ -116,6 +151,7 @@ export function recheckUnverifiedTickets(o: {
   readonly file: string
   readonly mainSha: string
   readonly check: RecheckCheck
+  readonly flake: RecheckFlake
   readonly say: (line: string) => void
   readonly pid?: number
   readonly now?: () => Date
@@ -128,6 +164,7 @@ export function recheckUnverifiedTickets(o: {
   for (const head of heads) {
     const result = runCheck(o.check, head)
     recordPreEnqueueVerdict(queueDir, { branch: head.branch, sha: head.sha, result }, now)
+    if (!result.ok) retryFlake(o.flake, head, result, o.say)
     const outcome = recheckOutcome(preEnqueueStanding(queueDir, head.branch, head.sha), head)
     switch (outcome.kind) {
       case 'refused': {

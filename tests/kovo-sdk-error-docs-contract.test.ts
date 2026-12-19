@@ -46,6 +46,8 @@ const ALL_KINDS = {
   field_scope_claim_gap: true,
   causal_transition_gap: true,
   private_read_custody_gap: true,
+  public_veto: true,
+  seed_custody_fact: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 

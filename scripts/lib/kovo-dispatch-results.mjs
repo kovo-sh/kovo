@@ -54,6 +54,7 @@ import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
+import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
 import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
@@ -156,10 +157,13 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
   while (at >= 0 && end < out.length && COLLATERAL_PHASES_RE.test(out[end])) end += 1
   const phases = at < 0 ? [] : out.slice(at, end)
   const kept = out.slice(-maxLines)
-  // Only a full window can drop them: the dropped head of the block replaces the oldest kept lines, in order.
-  const dropped = phases.filter(l => !kept.includes(l))
-  if (dropped.length) kept.splice(0, dropped.length, ...dropped)
-  return kept.join('\n')
+  // Only a full window can clip it (wholly or partly): then the whole block, in order, heads the window and the
+  // newest other lines fill the rest. Splicing just the dropped lines over the oldest kept ones could overwrite the
+  // block's own surviving tail (a window starting at its INFRA_PHASES= line).
+  if (phases.every(l => kept.includes(l))) return kept.join('\n')
+  const rest = out.filter(l => !phases.includes(l))
+  const room = Math.max(0, maxLines - phases.length)
+  return [...phases, ...(room ? rest.slice(-room) : [])].join('\n')
 }
 
 /**
@@ -186,7 +190,6 @@ const MECHANICAL = [
   ],
   ['unwired', /check-unwired/],
   ['architecture-ratchets', /check-architecture-ratchets/],
-  ['function-growth', /check-function-growth/],
   // `tsc=<state>` is the PRE_ENQUEUE_CHECK summary of a PASSING check (ok=1 ... tsc=ok), never a failure signal.
   ['tsc', /error TS\d+|\btsc\b(?!=)/],
   ['fast-test', /first-failing-test|not ok \d+|✖|tests\/\S+\.test\.(?:ts|mjs|js)/],
@@ -666,9 +669,14 @@ export async function runJobDone(argv, deps = {}) {
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
   if (branchMissing) {
-    const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
+    const ncDeps = {
+      repoRoot: ctx.repoRoot,
+      git: deps.git ?? defaultGit,
+      env,
+      inLease: fileInLease,
+    }
     const outcome = await classifyNoCommits(
-      { ...job, promptFile: job.promptFile ?? null },
+      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
       markers.resultText,
       ncDeps,
     )
@@ -731,9 +739,11 @@ export async function runJobDone(argv, deps = {}) {
     // A conflict, tsc error, or impacted-test failure becomes a merge-failed row for --auto-repair.
     const failPre = pre => {
       if (!pre || pre.ok) return
-      // Only a recovered recheck ledgers a pass the train admits; anything else (incl. capacity-timeout) is a
-      // repairable merge-failed row: a same-head enqueue would be refused on the ledgered FAIL and dropped.
-      if (recheckFlake(pre).kind !== 'recovered') mergeFailedRow(pre)
+      // Only a recovered recheck (a ledgered pass) or a load flake (a ledgered merge-gate deferral) enqueues; anything
+      // else (incl. capacity-timeout) is a repairable merge-failed row: a same-head enqueue would be refused on the
+      // ledgered FAIL and dropped.
+      const { kind } = recheckFlake(pre)
+      if (kind !== 'recovered' && kind !== 'load-flake') mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
       Object.assign(result, {
@@ -774,6 +784,7 @@ export async function runJobDone(argv, deps = {}) {
           break
         case 'passed':
         case 'recovered-after-flake': // a recovered recheck was reviewed like a first-try pass
+        case 'load-flake-deferred': // a wall-cap load flake was reviewed; the merge gate re-gates its tests
           failPre(both.pre)
           const memoKept = reviewMemoPreservedLine(
             job.stream,

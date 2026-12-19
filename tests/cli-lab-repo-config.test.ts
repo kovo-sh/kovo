@@ -188,6 +188,12 @@ test('lab boot refuses a committable .kovo file holding a .kovo/.env value, nami
     result.hint,
     /\.kovo\/seed\.sql contains the value of STRIPE_SECRET_KEY from \.kovo\/\.env/,
   )
+  // A fake key in a JSON seed cannot reference a variable: the hint must offer keeping the value and dropping it
+  // from .kovo/.env instead of only `${NAME}`.
+  assert.match(
+    result.hint,
+    /If it is not a secret .*delete STRIPE_SECRET_KEY from \.kovo\/\.env and keep the value/,
+  )
   assert.ok(!JSON.stringify(result).includes(SECRET))
   assert.equal(calls.length, 0, 'nothing reaches the engine')
 })
@@ -396,6 +402,9 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     'emulate@0.15.0',
     '**every service sets `"strict_scopes": true`**',
     'Stripe also needs `api_keys`',
+    'A fake key that only Emulate accepts is not a secret',
+    'These two names answer only while a Kovo scan runs',
+    'must start without contacting them',
     'stripe-node has no base-URL env var',
     '**Last resort: the real service in test mode.**',
     '`.kovo/lab.json`',

@@ -21,6 +21,7 @@ import {
   boundedContains,
   causalGrantProvenanceVeto,
   FRESH_TENANTS_UNATTESTED,
+  isHostFreshTenantAttestation,
   type FreshTenantAttestation,
   type ProvenanceExchange,
 } from '../../support/tenancy-grant-provenance.ts'
@@ -204,10 +205,9 @@ function runWideMiss(
   // H2 link re-runs unattested over the in-run grant plane (as the legacy tenancy scope does): owner / third-party
   // reads other than the anchor become refused third-party hops, so a directory read never exonerates a prober
   // identity value an in-run owner write then seats; an owner write sending a volunteered value still links.
-  const attested =
-    freshTenant.kind === 'attested' &&
-    freshTenant.freshTenantsAttested === true &&
-    freshTenant.noPreRunCrossTenantLinks === true
+  // Sealed (R3-05): only the host provisioning boundary's own frozen attestation counts. A structurally identical record
+  // (a JSON-decoded replay capsule, agent args, a spread copy) is never that object, so it stays unattested.
+  const attested = isHostFreshTenantAttestation(freshTenant)
   const veto =
     attested && unattested?.kind === 'unattested_cross_tenant_link'
       ? causalGrantProvenanceVeto({

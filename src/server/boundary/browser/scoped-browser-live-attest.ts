@@ -2,6 +2,11 @@
  * Live-page C-8 execution witness (`ScopedBrowser.openLivePage`): every `user.newPage()` root page is auto-armed with
  * the SAME host-owned execution attestor an isolated `kovo.browser.visit` uses (host CDP `Runtime.addBinding` + the
  * main-world shim, installed before the first `goto`), armed with the round's latest host-minted `browserExecNonce`.
+ * Every other window of the lease (a popup, a `window.open` page, `page.waitForEvent('popup')` /
+ * `user.waitForEvent('page')`) is armed with the SAME attestor and nonce the moment Playwright surfaces it
+ * ({@link LiveExecAttestation.armWindow}; Playwright surfaces a popup once its initial URL committed, so that first
+ * document's synchronous scripts precede the binding: a recall gap, never a confirmation), and every lease hop waits
+ * for pending window installs. Its script surface feeds the same taint ledger.
  * No script option arms it and the script surface never sees it: standard Playwright `newPage()` / `goto()` only.
  *
  * Script-surface taint: the lease records every channel through which TEST code (not the target app) could carry an
@@ -28,6 +33,7 @@ import {
 } from './scoped-browser-isolated-visit.ts'
 import type { LiveNavCustody } from './scoped-browser-live-page-types.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
+import { readBeforeAbort } from './page-read-deadline.ts'
 
 /** One script-surface channel that carried (or could rewrite requests to carry) an armed nonce into the lease. */
 export type LiveScriptTaint =
@@ -97,24 +103,33 @@ export class LiveExecAttestation {
   #documentLoad: RuntimeBrowserDocumentLoad | null = null
   #unarmed: LiveWitnessUnarmedReason | null
   #page: Page | null = null
+  /** Every window of the lease the binding was installed on (root + popups), with its install outcome. */
+  readonly #windows = new Map<
+    Page,
+    { done: Promise<boolean>; state: 'pending' | 'armed' | 'failed' }
+  >()
   #sealed: Promise<LiveExecWitnessSnapshot> | null = null
   readonly #scrub: (text: string) => string
   readonly #signal: AbortSignal
+  readonly #sealDeadlineMs: number
 
   /**
    * `nonces` = the round's host-minted `browserExecNonce` plaintexts at open time (the latest one is armed); `scrub` =
-   * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal bounding the seal's
-   * in-flight frame-ancestry drain (an unsettled callback never counts).
+   * the lease's egress scrub (applied to every URL the witness keeps); `signal` = the lease signal and
+   * `sealDeadlineMs` = the seal's own deadline (`LIVE_PAGE_SEAL_DEADLINE_MS`), together bounding the seal's in-flight
+   * frame-ancestry drain (an unsettled callback never counts), short-alias check and markup read.
    */
   constructor(deps: {
     readonly nonces: readonly string[]
     readonly helpers: Pick<ScopedBrowserVisitHelpers, 'createHostExecutionAttestor'>
     readonly scrub: (text: string) => string
     readonly signal: AbortSignal
+    readonly sealDeadlineMs: number
   }) {
     const { nonces, helpers } = deps
     this.#scrub = deps.scrub
     this.#signal = deps.signal
+    this.#sealDeadlineMs = deps.sealDeadlineMs
     this.#nonces = Object.freeze([...nonces])
     const nonce = nonces.at(-1)
     this.#unarmed = nonce === undefined ? 'no_minted_nonce' : null
@@ -133,7 +148,45 @@ export class LiveExecAttestation {
   async attach(page: Page): Promise<void> {
     if (this.#attestor === null) return
     this.#page = page
-    if (!(await this.#attestor.attachToPage(page))) this.#unarmed = 'binding_install_failed'
+    if (!(await this.#install(this.#attestor, page))) this.#unarmed = 'binding_install_failed'
+  }
+
+  /**
+   * Arm a non-root window of the lease (popup / `window.open` page) with the same binding and nonce (once per page).
+   * A failed install leaves only that window unwitnessed: it can never attest a callback (no confirmation from it).
+   */
+  async armWindow(page: Page): Promise<void> {
+    if (this.#attestor !== null) await this.#install(this.#attestor, page)
+  }
+
+  /** Settles once every window install started so far settled: a lease hop waits on it, so no hop issued after a
+   * popup surfaced (its own navigations included) is fulfilled before the popup's binding is in place. */
+  async windowsArmed(): Promise<void> {
+    await Promise.all([...this.#windows.values()].map(w => w.done))
+  }
+
+  #install(attestor: ShortAliasHostExecutionAttestor, page: Page): Promise<boolean> {
+    const known = this.#windows.get(page)
+    if (known !== undefined) return known.done
+    const entry = {
+      done: Promise.resolve(false),
+      state: 'pending' as 'pending' | 'armed' | 'failed',
+    }
+    entry.done = attestor.attachToPage(page).then(
+      ok => {
+        entry.state = ok ? 'armed' : 'failed'
+        return ok
+      },
+      (err: unknown) => {
+        console.warn(
+          `C-8 live window binding install failed: ${err instanceof Error ? err.message : String(err)}`,
+        )
+        entry.state = 'failed'
+        return false
+      },
+    )
+    this.#windows.set(page, entry)
+    return entry.done
   }
 
   /** Expose this lease's witness under its host-only custody. */
@@ -209,19 +262,48 @@ export class LiveExecAttestation {
 
   /**
    * Seal the lease's witness once (memoized): settle the short alias against the live page's own globals (a closed
-   * page cannot prove it unshadowed, so its alias calls fail closed), then snapshot the attestor and the markup.
+   * page cannot prove it unshadowed, so its alias calls fail closed), then snapshot the attestor and the markup. The
+   * lease signal or the seal deadline aborting first fails closed: unsettled callbacks never count, the alias reads
+   * `collided` and the markup `null` (a wedged page never stalls the lease teardown).
    */
   async #seal(attestor: ShortAliasHostExecutionAttestor): Promise<LiveExecWitnessSnapshot> {
+    const deadline = new AbortController()
+    const timer = setTimeout(
+      () => deadline.abort(new DOMException('live witness seal deadline', 'TimeoutError')),
+      this.#sealDeadlineMs,
+    )
+    timer.unref()
+    try {
+      return await this.#sealBefore(attestor, AbortSignal.any([this.#signal, deadline.signal]))
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  /** `evaluate` over every non-failed window of the lease: `true` only when every window answers `true`. */
+  #everyWindow(): Pick<Page, 'evaluate'> {
+    const windows = [...this.#windows].filter(([, w]) => w.state !== 'failed').map(([p]) => p)
+    const evaluate = async (fn: Parameters<Page['evaluate']>[0], arg?: unknown) => {
+      const answers = await Promise.all(windows.map(w => w.evaluate(fn, arg)))
+      return answers.length > 0 && answers.every(a => a === true)
+    }
+    return { evaluate: evaluate as Page['evaluate'] }
+  }
+
+  async #sealBefore(
+    attestor: ShortAliasHostExecutionAttestor,
+    signal: AbortSignal,
+  ): Promise<LiveExecWitnessSnapshot> {
     const page = this.#page
     const open = page !== null && !page.isClosed()
-    if (page !== null) await attestor.settleShortBinding(page, this.#signal)
+    // The alias check runs on EVERY window the binding reached: one shadowed (or closed, unreadable) window voids the
+    // lease's queued alias calls (a still-pending install counts: it cannot prove its alias intact either).
+    if (page !== null) await attestor.settleShortBinding(this.#everyWindow(), signal)
     // Markup only feeds the informational `reflectedInMarkup` fact: an unreadable page is recorded as `null`.
-    const domHtml = open
-      ? await page.content().then(
-          html => html,
-          (): null => null,
-        )
-      : null
+    const markup = open ? await readBeforeAbort(() => page.content(), signal) : null
+    if (signal.aborted)
+      console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
+    const domHtml = markup?.kind === 'read' && !signal.aborted ? markup.value : null
     const finalUrl = open ? this.#scrub(page.url()) : null
     const a = attestor.snapshot()
     return Object.freeze({

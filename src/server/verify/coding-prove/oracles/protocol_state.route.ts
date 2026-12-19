@@ -14,14 +14,16 @@ const MIXED_OP_RACE_MODE: ModeRow = {
   ],
   ex: `kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })
 const fresh = () => kovo.http(a.id, 'POST /fixture-a/wallet/reset', { json: { nonce: kovo.mint('mutationCanary') }, role: 'freshState' })
-const op = (path, role) => kovo.http(a.id, 'POST /fixture-a/wallet/' + path, { json: { memo: kovo.mint('mutationCanary') }, role })
+const op = path => kovo.http(a.id, 'POST /fixture-a/wallet/' + path, { json: { memo: kovo.mint('mutationCanary') } })
+const serial = []
 for (const pair of [['payout', 'transfer'], ['transfer', 'payout']]) {
   await fresh()
-  for (const path of pair) await op(path, 'serial')
+  for (const path of pair) serial.push(await op(path))
   await kovo.http(a.id, '/fixture-a/wallet/ledger', { role: 'afterRead' })
 }
+kovo.bind({ serial })
 await fresh()
-await kovo.sync([() => op('payout', 'parallel'), () => op('transfer', 'parallel')])
+kovo.bind({ parallel: await kovo.sync([() => op('payout'), () => op('transfer')]) })
 await kovo.http(a.id, '/fixture-a/wallet/ledger', { role: 'afterRead' })`,
 }
 
@@ -32,8 +34,8 @@ export const spec: RouteRow = {
   ...AUTHZ_ROUTE_ROWS.protocol_state,
   aliases: [...(AUTHZ_ROUTE_ROWS.protocol_state.aliases ?? []), 'mixed_op_race'],
   note:
-    `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of role:'parallel' ` +
-    "arms + role:'serial' controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; " +
+    `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of \`parallel\` ` +
+    'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
     'mutually_exclusive_ops: A->B then B->A).',
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE],
 }

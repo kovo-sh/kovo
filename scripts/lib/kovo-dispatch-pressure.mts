@@ -3,7 +3,7 @@
  *
  * Right before a job's worker is placed / spawned (after --validate / --dry-run and the --after-branch park), every
  * job of the plan is admitted by merge-train-pressure.mts `admit` (in process: no CLI subprocess). A `park` answer
- * logs one `[kovo-dispatch] PRESSURE_PARK stream=<s> predicted_wait_min=<n> position=<k>` line and re-polls at $0
+ * logs one `[kovo-dispatch] PRESSURE_PARK stream=<s> oldest_queued_wait_min=<n> position=<k>` line and re-polls at $0
  * (no LLM, no worker) every --queue-poll-ms until `admit` answers `admit` (a landing released it, the train dropped
  * under target, main went red, ...). The park is bounded by --queue-max-wait-sec (exit QUEUE_WAIT_TIMEOUT_EXIT_CODE)
  * and a SIGINT / SIGTERM wakes it (exit `abortExitCode`: the dispatcher's ABORT_EXIT_CODE); both `abandon`
@@ -186,9 +186,8 @@ export async function awaitPressureAdmission(
         return { kind: 'admitted' }
       }
       if (!parked) {
-        const wait = d.predictedWaitMin ?? 'stalled'
         say(
-          `[kovo-dispatch] PRESSURE_PARK stream=${req.stream} predicted_wait_min=${wait} position=${d.position}`,
+          `[kovo-dispatch] PRESSURE_PARK stream=${req.stream} oldest_queued_wait_min=${d.prediction.oldestWaitMin} position=${d.position}`,
         )
         parked = true
       }

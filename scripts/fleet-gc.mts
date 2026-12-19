@@ -445,16 +445,23 @@ function gatherHolders(
   return { holders: { registry, processes: scan.processes }, uninspectable: scan.uninspectable }
 }
 
-function listWorktrees(deps: GcDeps, opts: GcOptions, errors: string[]): WorktreeFacts[] | null {
+/** Facts for every listed worktree, or only the one at canonical path `only` (a pre-removal re-verification). */
+function listWorktrees(
+  deps: GcDeps,
+  opts: GcOptions,
+  errors: string[],
+  only: string | null,
+): WorktreeFacts[] | null {
   const args = ['-C', opts.primaryRepo, 'worktree', 'list', '--porcelain']
   const listed = deps.run('git', args)
   if (listed.status !== 0) {
     errors.push(describeFailure('git', args, listed))
     return null
   }
-  return parseWorktreePorcelain(listed.stdout).map((wt, i) =>
-    worktreeFacts(deps.run, opts.primaryRepo, wt, i === 0),
-  )
+  return parseWorktreePorcelain(listed.stdout)
+    .map((wt, i) => ({ wt, isPrimary: i === 0 }))
+    .filter(({ wt }) => only === null || canonicalPath(wt.path) === only)
+    .map(({ wt, isPrimary }) => worktreeFacts(deps.run, opts.primaryRepo, wt, isPrimary))
 }
 
 export function runWorktreeGc(deps: GcDeps, opts: GcOptions, errors: string[]): WorktreeSection {
@@ -484,8 +491,8 @@ export function runWorktreeGc(deps: GcDeps, opts: GcOptions, errors: string[]): 
     section.skipped = `${MERGE_BASE_REF} not resolvable in ${opts.primaryRepo} (${describeFailure('git', baseArgs, baseRef)})`
     return section
   }
-  const plan = (): WorktreePlanEntry[] | null => {
-    const facts = listWorktrees(deps, opts, errors)
+  const plan = (only: string | null): WorktreePlanEntry[] | null => {
+    const facts = listWorktrees(deps, opts, errors, only)
     if (!facts) return null
     const { holders, uninspectable } = gatherHolders(deps, errors)
     section.uninspectableProcesses = uninspectable
@@ -498,7 +505,7 @@ export function runWorktreeGc(deps: GcDeps, opts: GcOptions, errors: string[]): 
       minAgeMs: opts.minAgeMs,
     })
   }
-  const first = plan()
+  const first = plan(null)
   if (!first) {
     section.skipped = 'worktree listing failed'
     return section
@@ -507,7 +514,7 @@ export function runWorktreeGc(deps: GcDeps, opts: GcOptions, errors: string[]): 
   if (!opts.apply) return section
   for (const candidate of first.filter(e => e.action === 'prune')) {
     // Re-verify right before removal: a worker may have claimed the worktree since the first plan.
-    const fresh = plan()?.find(e => e.path === candidate.path)
+    const fresh = plan(candidate.path)?.find(e => e.path === candidate.path)
     if (!fresh || fresh.action !== 'prune' || fresh.head !== candidate.head) {
       const why = fresh ? fresh.reasons.join(',') || 'head-moved' : 'vanished'
       section.failed.push({ path: candidate.path, error: `re-verification kept it: ${why}` })

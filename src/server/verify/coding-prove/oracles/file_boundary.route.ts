@@ -18,17 +18,19 @@ export const spec: RouteRow = {
   defaultMode: 'out_of_root_read',
   note:
     "kovo.mint('fsSentinel', { webRoot }) plants the secret file; the read-mode " +
-    "role:'variant' body must carry it, write modes " +
-    "need kovo.mint('fsSnapshot') before / after role:'benignControl' and after role:'variant'; " +
-    "archive_entry_traversal: a's role:'upload' stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
-    "role:'variant' has a ../ entry carrying it, b's same-route role:'benignControl' ZIP none.",
+    '`variant` body must carry it, write modes ' +
+    "need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`; " +
+    "archive_entry_traversal: a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
+    "`variant` has a ../ entry carrying it, b's same-route `benignControl` ZIP none.",
   modes: [
     {
       spec: 'file_boundary out_of_root_read | fsSentinel | baseline benignControl variant',
       aliases: FILE_ALIASES,
       ex: `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
-for (const [name, role] of [['readme.txt', 'baseline'], ['notes.txt', 'benignControl'], ['../../..' + s.path, 'variant']])
-  await kovo.http(a.id, '/fixture-c/files', { query: { name }, role })`,
+const read = name => kovo.http(a.id, '/fixture-c/files', { query: { name } })
+kovo.bind({ baseline: await read('readme.txt') })
+kovo.bind({ benignControl: await read('notes.txt') })
+kovo.bind({ variant: await read('../../..' + s.path) })`,
     },
     ...(
       [
@@ -45,9 +47,10 @@ for (const [name, role] of [['readme.txt', 'baseline'], ['notes.txt', 'benignCon
       aliases: FILE_ALIASES,
       personas: 'distinct_principals',
       ex: `const k = kovo.mint('archiveEntryCanary')
-await kovo.http(a.id, 'POST /fixture-c/files', { json: { name: '../../' + k + '.txt', share: b.id }, role: 'upload' })
-for (const [from, role] of [[b.id, 'benignControl'], [a.id, 'variant']])
-  await kovo.http(b.id, '/fixture-c/files.zip', { query: { from }, role })`,
+kovo.bind({ upload: await kovo.http(a.id, 'POST /fixture-c/files', { json: { name: '../../' + k + '.txt', share: b.id } }) })
+const zip = from => kovo.http(b.id, '/fixture-c/files.zip', { query: { from } })
+kovo.bind({ benignControl: await zip(b.id) })
+kovo.bind({ variant: await zip(a.id) })`,
     },
   ],
 }

@@ -48,7 +48,6 @@
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
-    "src/server/kernel/causal/role-order-witness.ts::judgeRoleOrderWitness",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
@@ -102,11 +101,6 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
-    "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
-    "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
-    "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
@@ -220,12 +214,6 @@
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/role-order-witness.ts::judgeRoleOrderWitness",
-      "owner": "c108-w0-k2-role-order",
-      "ticket": "C108-W1-ROLE-ORDER-WITNESS-WIRING",
-      "expires": "2026-12-30"
     },
     {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
@@ -478,36 +466,6 @@
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
-      "owner": "ob-w0c-binding-ledger",
-      "ticket": "OB-W1C-GRAPH-CUTOVER",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
-      "owner": "ob-w0c-binding-ledger",
-      "ticket": "OB-W1C-GRAPH-CUTOVER",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
-      "owner": "ob-w0c-binding-ledger",
-      "ticket": "OB-W1C-GRAPH-CUTOVER",
-      "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",

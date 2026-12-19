@@ -225,6 +225,7 @@ export interface HostOobCallbackFact {
 
 interface HostExchangeCommonFields {
   op?: string
+  binaryUploadCanariesCarried?: ReceiptTranscriptEntry['binaryUploadCanariesCarried']
   actorRoleLabel?: string | null
   credentialPlacement?: HostCredentialPlacement
   raceBatchId?: string | null
@@ -404,6 +405,7 @@ function exchangeTimingOf(fact: Readonly<HostExchangeFact>): HostExchangeTiming 
 }
 
 const COMMON_EXCHANGE_KEYS = [
+  'binaryUploadCanariesCarried',
   'credentialPlacement',
   'wireCredentialProvenance',
   'raceBatchId',
@@ -417,16 +419,12 @@ const COMMON_EXCHANGE_KEYS = [
 ] as const
 
 const FACT_SCALAR_KEYS = [
+  ...COMMON_EXCHANGE_KEYS, // the object-valued ones are re-set (frozen / derived) after the pick in `recordExchange`
   'actorRoleLabel',
-  'raceBatchId',
-  'hostRedirectCanaryHost',
-  'startedAt',
-  'endedAt',
   'timestampMs',
   'arm',
   'sessionRole',
   'evidenceRole',
-  'consumedCapabilityId',
   'entityId',
   'cleanSession',
   'replayAttempt',
@@ -468,6 +466,7 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
 ] as const
 
 const STORE_HOST_ENTRY_KEYS = [
+  'binaryUploadCanariesCarried',
   'armProvenance',
   'observedResponseDigests',
   'injectedRequestDigests',

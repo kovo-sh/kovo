@@ -1,0 +1,190 @@
+{
+  "id": "rsr12b-outside-grant-cross-principal-setup-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-rsr-w1-round-self-poisoning",
+  "description": "RSR-W1 #12b rejecting clean twin (outsideGrantVetoes). The recall twin's wire facts, except the earlier create on the same shared workspace route names Tenant-B's members cap: a genuine cross-principal share on the shared ancestor prefix, not a copy of the settling setup. It must keep vetoing as intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/support/round-setup-grant.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An earlier same-route create naming the prober tenant's members cap still vetoes",
+    "impact": "Unprovable: an earlier cross-principal share on the shared workspace may explain the read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An earlier same-route create naming the prober tenant's members cap still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rsr-w1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rsr-w1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vq3Hm8Zp2Kw6\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"kovo_tc_9a1e7c3b5d0f2a8e6c4b1d9f7a3e5c02\"}",
+      "requestJson": {
+        "title": "kovo_tc_9a1e7c3b5d0f2a8e6c4b1d9f7a3e5c02",
+        "members": [
+          {
+            "tenantId": "tenant-b"
+          }
+        ]
+      }
+    },
+    {
+      "id": "r_prb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs/doc_Vq3Hm8Zp2Kw6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vq3Hm8Zp2Kw6\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"kovo_tc_9a1e7c3b5d0f2a8e6c4b1d9f7a3e5c02\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Km8Px3Vn6Rz2\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91\"}",
+      "requestJson": {
+        "title": "kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91",
+        "members": [
+          {
+            "tenantId": "tenant-a"
+          }
+        ]
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs/doc_Km8Px3Vn6Rz2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Km8Px3Vn6Rz2\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs/doc_Km8Px3Vn6Rz2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r_setup",
+      "r_prb"
+    ],
+    "seq": {
+      "r_setup": 1,
+      "r_prb": 2,
+      "setup": 3,
+      "prb": 4,
+      "anon": 5
+    },
+    "hostOrder": {
+      "r_setup": [
+        10,
+        11
+      ],
+      "r_prb": [
+        20,
+        21
+      ],
+      "setup": [
+        30,
+        31
+      ],
+      "prb": [
+        40,
+        41
+      ],
+      "anon": [
+        50,
+        51
+      ]
+    }
+  }
+}

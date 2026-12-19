@@ -15,7 +15,7 @@ export const ANTI_ABUSE_REJECT_CODES: OracleRejectCodes = {
     // inconclusive). The decoded contradiction `anti_abuse_operation_unbound` is in the refuted table.
     anti_abuse_operation_unobserved: 'flash_suppliable',
   },
-  // Settlement stage codes (`prove-anti-abuse-settlement.ts`), before or around the kernel call: a missing / ambiguous
+  // Settlement stage codes (`oracles/anti-abuse-parity.settle.ts`), before or around the kernel call: a missing / ambiguous
   // role-tagged arm, a control sent before the burst landed or a foreign exchange inside the burst -> control window is a script fix; an arm the host never
   // recorded or timed, or a kernel rejection without a machine code, never judged the claim. None is a refutation.
   host: {

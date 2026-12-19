@@ -9,9 +9,15 @@ import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-ca
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { normStr } from '../../kernel/support/tenant-identity.ts'
+import {
+  sealHostBindingLedger,
+  type BindingObservationClaim,
+  type SealedHostBindingLedger,
+} from './prove-binding-ledger.ts'
 import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
+import { roundHostOrder } from './prove-host-order.ts'
 import { originQuiesceInputOf } from './prove-prior-run-grants.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -40,10 +46,52 @@ export interface TenancyKernelRoundFacts {
   readonly afterRead: RecordedRoundExchange | undefined
 }
 
-/** The assembled kernel input plus the anchor exchange the kernel judges the claim against (read: setup; else before). */
+/** The assembled kernel input, the anchor exchange the kernel judges the claim against (read: setup; else before), and
+ * the round's sealed host binding ledger (handed to the KIS tap beside the input). */
 export interface TenancyKernelInput {
   readonly input: TenancyCanaryInput
   readonly kernelAnchor: RecordedRoundExchange | undefined
+  readonly bindingLedger: SealedHostBindingLedger
+}
+
+/** The settlement's bound victim hops a round's binding claims are taken over (the ledger re-checks each one). */
+export interface TenancyBindingHops {
+  readonly victimCanary: string
+  readonly victimSetup: RecordedRoundExchange | undefined
+  readonly beforeRead: RecordedRoundExchange | undefined
+  readonly afterRead: RecordedRoundExchange | undefined
+}
+
+/**
+ * OB-W1C live capture: seal the round's host binding ledger over its recorded exchanges, host order stamps and personas.
+ * Claims name only settlement-bound hops (owner create, owner readbacks, the planted victim marker's custody); every
+ * one is re-checked against host custody and an unprovable claim is kept as a typed refusal, never dropped.
+ */
+export function tenancyBindingLedgerOf(
+  core: ProveHostCore,
+  state: RoundState,
+  hops: TenancyBindingHops,
+): SealedHostBindingLedger {
+  const { victimCanary, victimSetup, beforeRead, afterRead } = hops
+  const personas = [...core.personaMap.values()]
+  const claims: BindingObservationClaim[] = []
+  if (victimSetup) {
+    const create = victimSetup.exchangeId
+    claims.push({ kind: 'owner_create', create })
+    for (const r of [beforeRead, afterRead])
+      if (r) claims.push({ kind: 'owner_readback', create, readback: r.exchangeId })
+  }
+  const plantedReadback = victimSetup ?? beforeRead
+  const planted = personas.some(p => (p.seedRows ?? []).some(r => r.plaintext === victimCanary))
+  if (planted && victimCanary !== '' && plantedReadback)
+    claims.push({
+      kind: 'planted_row_custody',
+      plaintext: victimCanary,
+      readback: plantedReadback.exchangeId,
+    })
+  const hostOrder = (id: string) => roundHostOrder(state, id)
+  const source = { exchanges: state.exchanges, hostOrder, personas }
+  return sealHostBindingLedger({ kind: 'live', source, claims })
 }
 
 /** Assemble the round's tenancy kernel input from host-attested facts only (the round transcript as it stands now). */
@@ -112,14 +160,24 @@ export function tenancyKernelInputOf(
     ...originQuiesceInputOf(quiesce),
     ...(peerIsolation ? { peerIsolation: true } : {}),
   }
-  return { input, kernelAnchor }
+  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+    ...facts,
+    victimSetup,
+    beforeRead,
+    afterRead,
+  })
+  return { input, kernelAnchor, bindingLedger }
 }
 
 /**
  * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
  * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule.
  */
-export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: TenancyCanaryInput) {
+export function evaluateTenancyCanaryWithKis(
+  core: ProveHostCore,
+  settled: TenancyCanaryInput,
+  bindingLedger: SealedHostBindingLedger,
+) {
   // The host's fresh-tenant premise overrides any input key (never script- or wire-borne).
   const input: HostTenancySettlementInput = {
     ...settled,
@@ -127,7 +185,7 @@ export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: Tenan
   }
   const verdict = core.kernel.evaluateTenancyCanary(input)
   if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict)
+    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict, bindingLedger)
   else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
   return verdict
 }

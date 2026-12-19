@@ -149,6 +149,7 @@ import { applyGeminiOptIns, geminiDispatchRefusal, isGeminiAgentDocsAuthor, pick
 import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPlacement, localCliPlacementLine } from './lib/dispatch-agy.mts'
 import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore, startAgyBatch } from './lib/agy-node-registry.mts'
 import { refreshStaleAgyNodesForDispatch } from './lib/agy-node-registry-auto-refresh.mts'
+import { scheduleHousekeeping } from './lib/housekeeping-throttle.mts'
 import { DEFAULT_REVIEW_MODEL, REVIEW_MODEL_CHOICES } from './lib/kovo-dispatch-kernel-review.mjs'
 import { parentPostReviewsProblem } from './lib/kovo-dispatch-review-commit.mts'
 import { computeHeadroom, probePool } from './pool-scheduler.mjs'
@@ -352,7 +353,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          high = council cutover streams, low = background recall / bug-hunt streams.
   --critical-reason <r>  merge-infra|main-red|p0: operator exemption from merge-train backpressure (each new implement
                          job is admitted by scripts/lib/merge-train-pressure.mts before it spawns and parks at $0 with
-                         PRESSURE_PARK while the predicted merge wait is over target; --queue-poll-ms / --queue-max-wait-sec).
+                         PRESSURE_PARK while a queued ticket has waited > 20 min; --queue-poll-ms / --queue-max-wait-sec).
                          Defaults to p0 for a critical job (DAG job field "criticalReason"); critical never parks.
   --drum <id>            value-stream drum the single job's high merge-train ticket feeds (DAG job field "drum";
                          scripts/lib/merge-train-drum.mts). Needs --merge-priority/--priority high; else exit 2.
@@ -367,7 +368,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --allow-plan-doc       let a pgt-* / c10* / recall-* / proof_gt_ceiling branch add plans/*.md (DAG "allowPlanDoc");
                          else PRE_ENQUEUE_FAIL reason=cutover-deferral (CUTOVER_DEFERRAL_FORBIDDEN). Any tracked or
                          untracked plans/ path still fails scripts/check-no-oss-vuln-leaks.mts.
-  --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
+  --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, tsc,
                          fast tests, conflict / moved main) rebase agents/<stream> onto main and re-dispatch a
                          focused repair worker on the same local worktree, then re-merge, up to n times
                          (default ${DEFAULT_AUTO_REPAIR} under auto-merge; 0 disables). Red main / R3-05 kernel review never repair.
@@ -1672,6 +1673,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         promptFile: j.promptFile ?? null, // the brief's `## Deliverable Check` (no-commits-outcome.mts already-on-main)
+        lease: j.lease ?? null, // already-on-main evidence: the landed commits must touch the stream's lease
         autoMerge: Boolean(j.autoMerge), postJobPool: opts.postJobPool ?? 'auto', // decoupled from --pool (local-only CLIs)
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
@@ -1865,7 +1867,7 @@ async function retryTransientSynthetic(res, plan, opts, deps, { planFor, started
   return changed ? { exitCode: finalExitCode(res.rows.map((r) => r.exit)), rows: res.rows } : res
 }
 
-/** One lease-widened retry of each `no-commits` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
+/** One lease-widened retry of each typed `blocked_lease` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
 async function retryWidenedLeases(res, plan, opts, deps, { planFor, say, env }) {
   if (!plan) return res
   const rerun = async (o) => {
@@ -2131,6 +2133,8 @@ export async function runKovoDispatch(argv, deps = {}) {
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
+  // DEVEX-FRICTION-FIX d: worktree / branch GC + log rotation, detached at most every 6h (never blocks this dispatch).
+  if (!repoExternal && !opts.dryRun) scheduleHousekeeping({ env, repo: repoDir, now: Date.now(), say })
   const sessions = createWorkerSessionTracker({ env, git: deps.git ?? defaultGit, say, isLocalCliModel, abortExit: ABORT_EXIT_CODE,
     localDisabled: () => isLocalNodeDisabled(undefined, env), remote: remoteSessionPorts({ registry: () => poolRegistry(deps, env), env }),
     unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })

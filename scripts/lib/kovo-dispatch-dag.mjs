@@ -94,13 +94,19 @@ import {
   withNodeExclusiveGate,
 } from './kovo-dispatch-lease-queue.mts'
 import { EXCLUSIVE_KEY, parseExclusive } from './kovo-dispatch-optimistic-lease.mts'
-import { auditNodeLease, branchTouchedFiles, orderingEdges } from './kovo-dispatch-dag-lease.mjs'
+import {
+  auditNodeLease,
+  branchTouchedFiles,
+  DAG_LEASE_DEFAULT_TARGET,
+  orderingEdges,
+} from './kovo-dispatch-dag-lease.mjs'
 import { SOFT_DEPENDS_ON_KEY, nodeReadiness, parseOrderEdges } from './kovo-dispatch-dag-order.mts'
 import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
 import { onDagNodeFailed } from './dag-runner.mts'
 import { spawnGitRun } from './landed-on-main.mts'
 import { BOUNDED_REPAIR_MODEL, unclassifiedBounceRepair } from './kovo-dispatch-gate-repair.mts'
+import { deriveBranchLease } from './merge-train-orphan-derived-lease.mts'
 import {
   orderConcurrentLeases,
   landWithLeaseGate,
@@ -541,7 +547,8 @@ export function rebaseStreamOntoMain({
 /**
  * Hot-resume loop for one merge-failed implement row. Deps: `rebase(row)` -> rebase verdict,
  * `remerge(row, { flakeRetry })` / `redispatch(row, prompt, attempt)` -> `{ exit, detail, merge }`, `reformat(row)` ->
- * `runPreGateOxfmtAll` verdict. A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
+ * `runPreGateOxfmtAll` verdict, `deriveLease()` -> an unleased bounded round's `deriveBranchLease` verdict.
+ * A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
  * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker.
  * `mainRedLocked(current)` (the bounce about to be repaired) is re-read before every attempt: while main is red
  * (`'lock'` / `'probe'`, the trigger the deferral names; `true` = the lock) nothing starts and the row is returned
@@ -562,6 +569,7 @@ export async function runAutoRepair(
     reformat,
     kernelScope,
     branchFiles,
+    deriveLease,
     mainRedLocked,
     kernelFlakeRetry = kernelFlake.KERNEL_FLAKE_RETRY_UNWIRED,
     lease = null,
@@ -616,7 +624,7 @@ export async function runAutoRepair(
             stream: row.stream,
             branch: row.branch,
             lease,
-            branchFiles, // unleased: the round's lease derives from the branch diff (REPAIR_LEASE_DERIVED)
+            deriveLease, // unleased: the one shared branch-lease rule (REPAIR_LEASE_DERIVED)
             say,
             merge: current.merge ?? null,
             isRedLock: Boolean(hold),
@@ -908,6 +916,7 @@ export async function repairMergeFailedRow(row, deps) {
       reformat,
       kernelScope,
       branchFiles: () => branchFilesFrom(touched()),
+      deriveLease: () => deriveBranchLease(repoRoot, DAG_LEASE_DEFAULT_TARGET, row.branch),
       // A held lock defers only a bounce main can have caused; a branch-local one repairs while main heals.
       mainRedLocked: cur =>
         redMainHold(cur?.merge, {

@@ -746,7 +746,7 @@ export const CODING_SWARM_PROOF_API_PREAMBLE: string = `Script API (kovo.* scrip
   Live HTTP goes through user.fetch / kovo.http; compare personas with ONE kovo.diff({ control: () => owner.fetch(url),
   probe: () => outsider.fetch(url) }) call (/kovo-sdk), never by eye over a user.fetch loop.
 - ${SCRIPT_MEMBERS_LINE}
-- Tag exchanges with { role } or kovo.bind. Send kovo.mint values verbatim in the target slot (never wrap or invent
+- Slots: kovo.diff arms or kovo.bind({ <slot>: res }). Send kovo.mint values verbatim in the target slot (never wrap or invent
   them); keep other bytes identical across arms. Unauthenticated persona: '${ANONYMOUS_PERSONA}'.
 Source-to-live discovery: resolve ids the advisory surface index lacks in an explore round (credentialed
 collection reads; the page and its <script src> bundles).

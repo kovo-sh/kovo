@@ -14,7 +14,8 @@
  *  - `cross_tenant`: the controls of `./cross-tenant-control.ts` (canary-less custody W1b): `peer_denied` (another
  *    tenant's principal, wire-`403`/`404`-denied on the same request; an unsafe-method denial only on the peer's own
  *    `ForgeryPlaneCustody`, `./principal-echo.ts`), its capability-witnessed `canonical_op_denied`, and the 2-tenant
- *    `scope_partition` tiers, which never discharge (the Bedrock `2t_shared_workspace_ambiguous` hold).
+ *    `scope_partition` tiers, which discharge only read-isolated with an item-internal owner slot (a readable or flat
+ *    write is the Bedrock `2t_shared_workspace_ambiguous` hold).
  *  - `intra_tenant_role` (CT5: a peer or anonymous denial never proves a role boundary): `role_denied` (a same-tenant
  *    principal denied the same request), `sibling_op_denied` (the probe's own principal wire-`403`-denied a sibling
  *    operation on the same origin and request plane), wire-witnessed `capability_dominance` (another same-tenant principal served an
@@ -275,7 +276,7 @@ function anonDenied(
     : no({ reason: 'control_not_denied', gap: 'not_denied' })
 }
 
-/** A cross-tenant control (`./cross-tenant-control.ts`): a 2-tenant Bedrock hold never discharges. */
+/** A cross-tenant control (`./cross-tenant-control.ts`): a 2-tenant Bedrock hold rejects with its tier. */
 function crossTenant(
   p: FactEvidenceProjection,
   control: CrossTenantControl,

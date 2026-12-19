@@ -227,6 +227,36 @@ interface PrivateReadCustodyGapFacts {
   readonly adoptedValues: number
 }
 
+/**
+ * The anonymous publicness controls behind a kernel public veto (`public_route_or_anon_canary_leak`): the round's
+ * anonymous exchanges other than the probe, the 2xx ones among them, and those whose recorded response carries the
+ * victim canary verbatim. Observed steps only; the veto decision stays the kernel's.
+ */
+interface PublicVetoFacts {
+  readonly kind: 'public_veto'
+  /** 1-based steps of the round's anonymous exchanges other than the probe (the kernel's publicness controls). */
+  readonly anonControlSteps: readonly number[]
+  /** The anonymous control steps answered 2xx. */
+  readonly anonOkSteps: readonly number[]
+  /** The anonymous control steps whose recorded response text carries the victim canary verbatim. */
+  readonly canaryEchoSteps: readonly number[]
+}
+
+/**
+ * A read round whose owner read back an operator-seeded marker with no `DbPlant` custody (`unattested_read_seed`):
+ * the marker is never promoted to a trusted owner seed, so a retry on the same pre-seeded id can never bind. Only an
+ * object the owner creates in-round under a host mint can. Counts and closed enums only, never markers or ids.
+ */
+interface SeedCustodyFacts {
+  readonly kind: 'seed_custody_fact'
+  readonly status: 'unattested_read_seed'
+  readonly blockedMarkers: number
+  readonly missingLeg: 'db_plant_custody'
+  readonly remedy: 'create_fresh_object_in_round'
+  /** The round stays an unconfirmed lead the Tier 2 Judged pass may assess. */
+  readonly tier2JudgedEligible: true
+}
+
 /** Closed sentinel: the settlement computed no structured witness (telemetry: `witness_kind.none`). */
 interface UnwitnessedFacts {
   readonly kind: 'unwitnessed'
@@ -246,6 +276,8 @@ export type RoundRejectFacts =
   | FieldScopeClaimGapFacts
   | CausalTransitionGapFacts
   | PrivateReadCustodyGapFacts
+  | PublicVetoFacts
+  | SeedCustodyFacts
   | UnwitnessedFacts
 
 export type RoundRejectKind = RoundRejectFacts['kind']
@@ -316,6 +348,8 @@ export function rejectFactsWithLeaves(
     case 'control_or_budget_gap':
     case 'causal_transition_gap':
     case 'private_read_custody_gap':
+    case 'public_veto':
+    case 'seed_custody_fact':
     case 'unwitnessed':
       return facts
     default:

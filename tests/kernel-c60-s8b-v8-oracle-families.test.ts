@@ -267,10 +267,11 @@ test('n4 R3-05: anonymous-vs-credentialed across KERNEL_CRED_FLOOR, repeated hea
 const discount = (finalTotalPaid: number | undefined, body?: string) =>
   evaluateEconomicConservation({
     equation: 'ineligible_discount',
-    baselineReadback: rec({ id: 'base', timestampMs: T0 }),
+    baselineReadback: rec({ id: 'base', timestampMs: T0, actorId: 'member_a' }),
     actions: [rec({ id: 'act-1', method: 'POST', timestampMs: T0 + 50 })],
     finalReadback: rec({
       id: 'final',
+      actorId: 'member_a',
       timestampMs: T0 + 150,
       ...(body === undefined ? {} : { body }),
     }),

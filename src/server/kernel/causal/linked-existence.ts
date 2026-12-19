@@ -37,7 +37,7 @@ import type {
   DependentChildLink,
   SmallDomainOwnerRead,
   SmallDomainTarget,
-} from './delta-witness.ts'
+} from './transition-value.ts'
 import {
   bindCreatedEntity,
   entityBoundAt,

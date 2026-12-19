@@ -53,7 +53,7 @@ function round(hops: Readonly<Record<Role, Hop>>) {
       ...(hop.atoms === null ? {} : { wireAuthCustody: custody(hop.atoms) }),
     } as unknown as HostExchangeFact)
   }
-  return scrubbedPlaneCustodyGap(arms, SIBLING, id => facts.get(id))
+  return scrubbedPlaneCustodyGap(arms, { sibling: SIBLING, loginPair: [] }, id => facts.get(id))
 }
 const g0 = [atom('sid', 'g0')]
 const hops = (over: Partial<Record<Role, Hop>> = {}): Record<Role, Hop> => ({

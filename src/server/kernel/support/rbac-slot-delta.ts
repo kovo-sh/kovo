@@ -18,7 +18,7 @@ import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { boundedCanonicalJson, walkJsonLeavesBounded } from './bounded-json-walk.ts'
 import { HOST_MARKER_RE } from './rbac-probe-marker.ts'
-import { credParity } from './request-credentials.ts'
+import { principalCredParity } from './request-credentials.ts'
 import { sealFactCustodyView, type FactCustodyView } from './scoped-capability-lattice.ts'
 import { normStr } from './tenant-identity.ts'
 import { wireTextIdentity } from './wire-text-identity.ts'
@@ -102,13 +102,13 @@ function isolatedSlotWindow(
   const reader = (x: FactExchange) =>
     normStr(x.actorPersona) === normStr(before.actorPersona) &&
     !x.isAnonymous &&
-    credParity(x, before) === 'same'
+    principalCredParity(x, before) === 'same'
   // R3-05 P0: a named non-prober custody session (a prober-only view proves a hide, never a delete)
   if (before.canonicalActor === null) return refuted('slot_delta_readback_unbound')
   const custody =
     before.canonicalActor !== probe.canonicalActor &&
     before.origin === probe.origin &&
-    credParity(probe, before) === 'distinct'
+    principalCredParity(probe, before) === 'distinct'
   if (!custody || !bc || !ac || !reader(after) || !ports.sameObject(before, after))
     return refuted('slot_delta_readback_unbound')
   const quiet = (open: FactExchange, close: FactExchange, own: FactExchange | null): boolean =>

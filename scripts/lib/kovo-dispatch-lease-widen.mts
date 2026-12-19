@@ -5,12 +5,13 @@
  * `LEASE_WIDEN: <repo-relative path>` line per file (plain, bulleted, backticked or `**bold**`:
  * post-merge-review-p0.mts `parseLeaseWidenRequest`). Before this module only `fix-p0-*` streams read those lines
  * (post-merge-p0-widen.mts); every other stream's request was dropped. `retryLeaseWiden` runs after the dispatch rows
- * settle (kovo-dispatch.mjs `executeDispatch`) and, for each `no-commits` implement row whose relayed RESULT carries a
- * request:
+ * settle (kovo-dispatch.mjs `executeDispatch`) and, for each implement row whose job-done detail decodes to the typed
+ * `blocked_lease` outcome (no-commits-outcome.mts `noCommitsKindOfDetail`) and whose relayed
+ * RESULT carries a request:
  *
  *  - any requested path inside the HARD FENCE (`isHardFencedPath`: kernel / parity fence + agent docs) -> never
  *    auto-widened: `LEASE_WIDEN_HARD_FENCE` names every requested and fenced path, and the row's detail becomes
- *    `no-commits lease-widen-needed=<paths>` so the coordinator re-leases exactly those;
+ *    `blocked-lease: lease-widen-needed=<paths>` so the coordinator re-leases exactly those;
  *  - otherwise the request is admitted with the P0 supervisor's own bounds (`p0WidenLease`: literal repo paths only,
  *    inside the repo, existing parent directory, never `.git` / autofix-owned / already leased) and the stream is
  *    re-dispatched ONCE (`noLeaseWidenRetry` on the retry: no loop) with the widened lease and a host-appended brief
@@ -23,6 +24,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
+import { BLOCKED_LEASE_SLUG, noCommitsKindOfDetail } from './no-commits-outcome.mts'
 import { p0IdOfStream } from './post-merge-p0-superseded.mts'
 import {
   LEASE_WIDEN_PREFIX,
@@ -30,9 +32,6 @@ import {
   p0WidenLease,
   parseLeaseWidenRequest,
 } from './post-merge-review-p0.mts'
-
-/** The `job-done` detail of an exit-0 implement job whose branch has no own commits (kovo-dispatch-results.mjs). */
-const NO_COMMITS_DETAIL = 'no-commits'
 
 /** Hard fence a `LEASE_WIDEN:` request never crosses automatically (a directory request counts as its contents). */
 export function isHardFencedPath(raw: string): boolean {
@@ -80,7 +79,7 @@ export function decideLeaseWiden(
   lease: readonly string[],
   deps: LeaseWidenDecideDeps,
 ): LeaseWidenDecision {
-  if (row.mode !== 'implement' || row.detail !== NO_COMMITS_DETAIL)
+  if (row.mode !== 'implement' || noCommitsKindOfDetail(row.detail) !== 'blocked_lease')
     return { kind: 'not-applicable' }
   if (p0IdOfStream(row.stream) !== null) return { kind: 'p0-supervised' }
   if (!row.log) return { kind: 'no-result', reason: 'row has no job log' }
@@ -183,7 +182,7 @@ export interface LeaseWidenRetryDeps<J, O, R> extends LeaseWidenDecideDeps {
 }
 
 /**
- * Run at most one lease-widened retry per requesting `no-commits` row. Returns the rows (retried rows replaced and
+ * Run at most one lease-widened retry per requesting `blocked-lease` row. Returns the rows (retried rows replaced and
  * tagged `retried: 'lease-widen'`; hard-fenced rows carry `lease-widen-needed=<paths>`) and whether any changed.
  */
 export async function retryLeaseWiden<
@@ -209,7 +208,7 @@ export async function retryLeaseWiden<
     if (decision.kind === 'hard-fence') {
       out[i] = {
         ...row,
-        detail: `${NO_COMMITS_DETAIL} lease-widen-needed=${pathList(decision.requested)}`,
+        detail: `${BLOCKED_LEASE_SLUG}: lease-widen-needed=${pathList(decision.requested)}`,
       }
       changed = true
       continue
