@@ -7,6 +7,7 @@
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
+import { unwrapExpression } from '../lib/ts-unwrap-expression.mts'
 
 const DIR = 'src/server/boundary/browser'
 /** The primitive itself is the one place a resource acquisition is awaited raw. */
@@ -21,8 +22,7 @@ const calleeName = (call: ts.CallExpression): string | null => {
 }
 
 const rawAcquisition = (node: ts.AwaitExpression): string | null => {
-  let operand: ts.Expression = node.expression
-  while (ts.isParenthesizedExpression(operand)) operand = operand.expression
+  const operand = unwrapExpression(node.expression)
   if (!ts.isCallExpression(operand)) return null
   const name = calleeName(operand)
   return name !== null && ACQUIRE_NAME.test(name) ? name : null

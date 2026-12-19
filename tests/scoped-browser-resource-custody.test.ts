@@ -156,7 +156,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
     let originCloses = 0
     const closers: Array<() => Promise<void>> = []
     const crossSite = kovoCrossSiteApi({
-      gate: op => op(),
+      gate: <T>(op: () => Promise<T>) => op(),
       callScript: () => new Promise<never>(() => undefined),
       onCounter: undefined,
       port: {
@@ -180,7 +180,7 @@ describe('cross-site origin sites (addendum b91d56d4b)', () => {
       secrets: {},
       signal: new AbortController().signal,
       emitCounter: () => undefined,
-      onOriginOpened: close => void closers.push(close),
+      onOriginOpened: (close: () => Promise<void>) => void closers.push(close),
       onPageOpened: () => undefined,
     } as unknown as KovoCrossSiteDeps)
     void crossSite(() => ({}))
