@@ -1,91 +1,62 @@
 /**
- * C59 Wave 3 `intra_tenant_rbac` family dispatch (`layer: verify`, selection only; the untouched kernels judge).
- *
- * `--prove self_role_grant` / `--prove resource_scoped_rbac` (route aliases, the same `--mode`, or a round tagging the
- * mode's full exclusive slot shape: `authzSubOracleOf`) settle through their own C59 kernels; every other
- * `intra_tenant_rbac` round keeps the tenant-wide settlement (`settleTenantWideRbac`,
- * `prove-authz-peer-retarget.ts`). The host only names slots
- * from the round's role tags and host custody:
- *
- * - `self_role_grant`: `superiorControl` / `deniedBefore` / `aliveBefore` / `probe` (= `M`) / `grantedAfter` /
- *   `aliveAfter` of principal_a, the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`),
- *   a host-ensured anonymous control of `G`, the schema document the round fetched, else the white-box restriction its
- *   params cite (restriction premise, resolved by `prove-field-restriction-premises.ts`; `switchDenied` for a
- *   foreign-scope self bind), the round's run-log quiesce window and the run's prior-run grant ledger.
- *   `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`), never by its persona custody alone.
- *   Any round whose post-write read of `G` was served 2xx (confirmed or not) holds `EXCLUSIVE_PROVE` through a
- *   post-restore re-probe of `G` + the principal's self read (`holdQuietWindowUntilRestored`).
- * - `resource_scoped_rbac`: the wire-only asymmetric scoped order (`settleResourceScopedRbac`), fed the run's prior-run
- *   grant ledger and the script-bound privileged control (`privilegedControl`, else `kovo.diff`'s `control` arm); `not_applicable` falls through to the tenant-wide settlement. An UNNAMED round auto-routes here (H2)
- *   when the denial ledger holds a global-dominance counter-cell for its tagged pair (`globalDominanceCounterCell`).
- *
- * Every RBAC settlement here (scoped and tenant-wide) reads the live denial ledger minus every principal with an open
- * grant epoch (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
+ * `self_role_grant` variant of the `intra_tenant_rbac` route settlement (`layer: verify`, selection only; the untouched
+ * C59 kernel judges). The host only names slots from the round's role tags and host custody:
+ * `superiorControl` / `deniedBefore` / `aliveBefore` / `probe` (= `M`) / `grantedAfter` / `aliveAfter` of principal_a,
+ * the twin `P'` (`twinControl` / `twinDeniedBefore` / `twinProbe` / `twinGrantedAfter`), a host-ensured anonymous
+ * control of `G`, the schema document the round fetched, else the white-box restriction its params cite (restriction
+ * premise, resolved by `prove-field-restriction-premises.ts`; `switchDenied` for a foreign-scope self bind), the round's
+ * run-log quiesce window and the run's prior-run grant ledger.
+ * `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`), never by its persona custody alone.
+ * Any round whose post-write read of `G` was served 2xx (confirmed or not) holds `EXCLUSIVE_PROVE` through a
+ * post-restore re-probe of `G` + the principal's self read (`holdQuietWindowUntilRestored`).
  */
 import {
   PREMISE_GAP_KEPT_OPEN_COUNTER,
   rolePremiseGapKeptOpen,
   type RolePremiseGapStageOf,
-} from '../../core/coverage/prove-outcome-classifier.ts'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import type { JsonPath } from '../../kernel/oracles/protocol-state-helpers.ts'
-import { isHttpAuthDenied } from '../../kernel/fact-graph/predicates.ts'
-import { assertNever } from '../../run-status.ts'
-import { parseProveJsonPath } from './oracle-spec-registry.ts'
-import { effectiveProveArgs } from './prove-explicit-bindings.ts'
-import type { FieldRestrictionEvidence } from './prove-field-restriction-premises.ts'
-import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
-import { roundFactOf, withAttestedCredential } from './prove-exchange-views.ts'
-import { evidenceFactLog } from './prove-host-ports.ts'
-import { roundHostOrder } from './prove-host-order.ts'
-import {
-  type AutoMatrixReadSettle,
-  type AutoMatrixSweep,
-  runAutoMatrixSweep,
-} from './prove-auto-matrix.ts'
-import { AUTO_MATRIX_NO_WIRE_LEAK } from './prove-explore-auto-matrix.ts'
-import { sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
-import { writerAuthorityPrivilege } from './prove-persona-privilege.ts'
+} from '../../../../core/coverage/prove-outcome-classifier.ts'
+import { isReplaySafeReadMethod } from '../../../../core/http/method-semantics.ts'
+import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
+import type { JsonPath } from '../../../../kernel/oracles/protocol-state-helpers.ts'
+import { isHttpAuthDenied } from '../../../../kernel/fact-graph/predicates.ts'
+import { parseProveJsonPath } from '../../oracle-spec-registry.ts'
+import { effectiveProveArgs } from '../../prove-explicit-bindings.ts'
+import type { FieldRestrictionEvidence } from '../../prove-field-restriction-premises.ts'
+import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
+import { dispatchExchange, ensureAnonControl } from '../../prove-host-dispatch.ts'
+import { roundFactOf, withAttestedCredential } from '../../prove-exchange-views.ts'
+import { evidenceFactLog } from '../../prove-host-ports.ts'
+import { roundHostOrder } from '../../prove-host-order.ts'
+import { sourceMassAssignPremise } from '../../prove-mass-assign-premise.ts'
+import { writerAuthorityPrivilege } from '../../prove-persona-privilege.ts'
 import {
   proveOriginQuiesceWindow,
   quiesceWindowReject,
   roundLeaseWindowOf,
-} from './prove-prior-run-grants.ts'
+} from '../../prove-prior-run-grants.ts'
 import {
   type GrantRestoreProbe,
   holdQuietWindowUntilRestored,
   principalEpochLedgerOf,
   priorRunGrantedPrincipals,
-} from './prove-origin-state-epoch.ts'
-import { noteQuietWindowRace, roundQuiesceWindowOf } from './prove-quiet-window.ts'
-import { epochFilteredRoleWitnesses, settleTenantWideRbac } from './prove-authz-peer-retarget.ts'
-import { authzSubOracleOf } from './prove-authz-sub-oracle.ts'
-import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { isHttp2xx } from './prove-request-targets.ts'
-import {
-  globalDominanceCounterCell,
-  settleResourceScopedRbac,
-} from './prove-resource-rbac-settlement.ts'
+} from '../../prove-origin-state-epoch.ts'
+import { noteQuietWindowRace } from '../../prove-quiet-window.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
+import { isHttp2xx } from '../../prove-request-targets.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
   type RoundState,
-} from './prove-round-state.ts'
+} from '../../prove-round-state.ts'
 import {
   settleSelfRoleGrant,
   type SelfGrantObservations,
   type SelfGrantPremiseObservation,
   type SelfGrantQuiesceObservation,
   type TwinObservation,
-} from './prove-self-grant-settlement.ts'
-import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
-import { replayProveWireBody } from './prove-wire-body.ts'
-import { boundPrivilegedControlOf } from './prove-rbac-settlement.ts'
-import { withRejectFacts } from './prove-reject-facts-types.ts'
-import { roundRoleSlotGap } from './prove-role-arity.ts'
-import type { MissingVictimCanaryCode } from './prove-tenant-choreography.ts'
+} from '../../prove-self-grant-settlement.ts'
+import { confirmedSettlement, machineCode, rejectedSettlement } from '../../prove-terminal-evidence.ts'
+import { replayProveWireBody } from '../../prove-wire-body.ts'
 
 const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
@@ -98,227 +69,6 @@ const TWIN_NOT_MINTED = 'premise_twin_not_host_minted'
 type JsonValue = NonNullable<SelfGrantObservations['afterRead']>['expected']
 
 const norm = (s: string | null | undefined): string => (s ?? '').trim().toLowerCase()
-
-/** `intra_tenant_rbac` route settlement: the named (or slot-shaped) C59 sub-oracle first, else tenant-wide RBAC. */
-export async function settleAuthzRound(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): Promise<RoundExecutionResult> {
-  const choice = authzSubOracleOf(input, new Set(state.exchanges.flatMap(e => e.roleTag ?? [])))
-  if (choice.kind === 'slot_shape')
-    core.onCounter?.(`coding_prove.authz.sub_oracle_from_slots.${choice.sub}`)
-  const sub = choice.kind === 'tenant_wide' ? null : choice.sub
-  switch (sub) {
-    case 'self_role_grant':
-      return settleSelfGrantRound(core, state, input)
-    case 'resource_scoped_rbac':
-      return (
-        (await settleResourceScopedRound(core, state, input)) ??
-        settleTenantWideRbac(core, state, input)
-      )
-    case null:
-      return (await autoScopedRound(core, state, input)) ?? settleTenantWideRbac(core, state, input)
-    default:
-      return assertNever(sub, 'AuthzSubOracle')
-  }
-}
-
-/**
- * Whether a sweep's kernel-confirmed read representative may stand for its round: a READ round (tenancy read, an
- * intra-tenant RBAC round whose ONE tagged probe is a safe read) adopts one, and only on the endpoint template the
- * round itself was proving (`pathTemplate`: never a finding re-labelled onto another route); any other round keeps
- * its own verdict and gets the grouped `auto_matrix` summary.
- */
-export type AutoMatrixAdoption = 'adopt_same_endpoint_read' | 'summary_only'
-
-/** An intra-tenant RBAC round's adoption: a read round (its ONE tagged probe a replay-safe read) adopts same-endpoint. */
-export function rbacAutoMatrixAdoption(state: RoundState): AutoMatrixAdoption {
-  const probes = state.exchanges.filter(e => e.roleTag === 'probe')
-  return probes.length === 1 && isReplaySafeReadMethod(probes[0]!.method)
-    ? 'adopt_same_endpoint_read'
-    : 'summary_only'
-}
-
-/**
- * Every unconfirmed access-control round (tenancy read, intra-tenant RBAC) after its own settlement: the host's
- * read-only planted-row auto-matrix (`prove-auto-matrix.ts`). A confirmed round stays exactly as settled; a rejected
- * one is replaced only by a same-endpoint representative the untouched kernel confirmed.
- */
-export async function settleWithAutoMatrix(
-  core: ProveHostCore,
-  state: RoundState,
-  settled: RoundExecutionResult,
-  adoption: AutoMatrixAdoption,
-  settleRead: AutoMatrixReadSettle,
-): Promise<RoundExecutionResult> {
-  // Read before the sweep appends its own cells: only a host-authored owner readback has no probe of its own.
-  const ownerReadbackOnly = isOwnerReadbackOnly(state)
-  const sweep = await runAutoMatrixSweep(core, state, settled, settleRead)
-  switch (sweep.kind) {
-    case 'skipped':
-      return settled
-    case 'swept':
-      // The round's verdict carries the sweep's typed reading, whichever representative it is.
-      return {
-        ...sweptVerdictOf(core, settled, sweep, adoption, ownerReadbackOnly),
-        autoMatrixSweep: sweep.reading,
-      }
-    default:
-      return assertNever(sweep, 'AutoMatrixSweep')
-  }
-}
-
-/** The verdict a swept round settles on: an adopted same-endpoint confirmation, else its own (or unanchored) verdict. */
-function sweptVerdictOf(
-  core: ProveHostCore,
-  settled: RoundExecutionResult,
-  sweep: Extract<AutoMatrixSweep, { kind: 'swept' }>,
-  adoption: AutoMatrixAdoption,
-  ownerReadbackOnly: boolean,
-): RoundExecutionResult {
-  switch (adoption) {
-    case 'adopt_same_endpoint_read': {
-      const sameEndpoint = (r: RoundExecutionResult) =>
-        settled.pathTemplate !== undefined && r.pathTemplate === settled.pathTemplate
-      const same = sweep.confirmed.find(sameEndpoint)
-      if (same !== undefined) {
-        core.onCounter?.('coding_prove.auto_matrix.adopted')
-        return same
-      }
-      if (!ownerReadbackOnly) return settled
-      const rejection = sweep.rejected.find(sameEndpoint)
-      return unanchoredSweepVerdict(core, settled, rejection, sweep.reading.wire)
-    }
-    case 'summary_only':
-      return settled
-    default:
-      return assertNever(adoption, 'AutoMatrixAdoption')
-  }
-}
-
-/**
- * Whether the round is a host-authored owner readback (`prove-explore-auto-matrix.ts` `proofInputOf`): every exchange is
- * a `victimSetup` read, so it has no probe of its own. A round with any probe (tagged or untagged) keeps its own verdict:
- * its `missing_host_victim_canary` is a real anchor failure (e.g. a prober-written marker), never a sweep artefact.
- */
-function isOwnerReadbackOnly(state: RoundState): boolean {
-  return state.exchanges.length > 0 && state.exchanges.every(e => e.roleTag === 'victimSetup')
-}
-
-/**
- * A host-authored owner-readback round its own settlement rejected only for a missing victim anchor (no probe of
- * its own) carries the sweep's real verdict instead: the same-endpoint representative's kernel rejection, else, when
- * the complete sweep saw no wire leak, the clean pre-kernel `auto_matrix_no_wire_leak`. Any other round (or an
- * inconclusive / unsettled-leak sweep) keeps its own verdict. Never a confirmation: only the caller adopts one.
- */
-/** The tenancy reject of a round no victim anchor bound (`missingVictimCanaryDiagnostic`). */
-const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingVictimCanaryCode
-
-function unanchoredSweepVerdict(
-  core: ProveHostCore,
-  settled: RoundExecutionResult,
-  rejection: RoundExecutionResult | undefined,
-  wire: Extract<AutoMatrixSweep, { kind: 'swept' }>['reading']['wire'],
-): RoundExecutionResult {
-  if (settled.reasonCode !== NO_VICTIM_ANCHOR) return settled
-  if (rejection !== undefined) {
-    core.onCounter?.(`coding_prove.auto_matrix.rejection_surfaced.${rejection.reasonCode}`)
-    return rejection
-  }
-  if (wire !== 'no_wire_leak') return settled
-  core.onCounter?.('coding_prove.auto_matrix.no_wire_leak')
-  return rejectedSettlement(
-    settled.pathTemplate,
-    AUTO_MATRIX_NO_WIRE_LEAK,
-    'auto-matrix: the complete planted-row sweep found no wire leak (every other persona was denied the owner ' +
-      'readback, or the anonymous control was served it too); nothing reached the kernel.',
-    'auto_matrix',
-  )
-}
-
-/**
- * H2 auto-route of an unnamed same-tenant round: when the run's denial ledger orders the tagged `privilegedControl` /
- * `probe` pair BOTH ways across distinct resources (a counter-cell to global dominance), the wire-only scoped settlement
- * runs first. Only its confirmation stands (scoped wire dominance on the probe's resource); anything else falls through
- * to the tenant-wide kernel (its whitebox guard premise stays the last resort below both).
- */
-async function autoScopedRound(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): Promise<RoundExecutionResult | null> {
-  const probe = state.exchanges.find(e => e.roleTag === 'probe')
-  const sup = boundPrivilegedControlOf(state.exchanges)
-  if (!probe || !sup) return null
-  const ledger = liveWitnessesOf(core, probe)
-  if (!globalDominanceCounterCell(ledger, sup.actorPersona, probe.actorPersona)) return null
-  core.onCounter?.('coding_prove.resource_rbac.auto_routed')
-  const scoped = await settleResourceScopedRound(core, state, input)
-  if (scoped?.confirmed) return scoped
-  core.onCounter?.(
-    `coding_prove.resource_rbac.auto_route_fallthrough.${scoped?.reasonCode ?? 'not_applicable'}`,
-  )
-  return null
-}
-
-/** The epoch-filtered live denial witnesses on the probe's origin + tenant. */
-function liveWitnessesOf(core: ProveHostCore, probe: RecordedProveExchange) {
-  const port = epochFilteredRoleWitnesses(core)
-  if (port.kind !== 'bound' || !probe.actorTenant) return []
-  return port.witnesses({ origin: probe.origin, tenant: probe.actorTenant })
-}
-
-/** `resource_scoped_rbac`: the scoped settlement fed the run's grant ledger; `null` = not applicable (tenant-wide). */
-async function settleResourceScopedRound(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): Promise<RoundExecutionResult | null> {
-  const exchanges = state.exchanges.map(withAttestedCredential)
-  const tag = (t: string) => exchanges.find(e => e.roleTag === t)
-  const probe = tag('probe')
-  // `kovo.diff`'s control arm binds `control`: the scoped privileged control when no `privilegedControl` is tagged.
-  const privControl = boundPrivilegedControlOf(exchanges)
-  if (!probe)
-    return withRejectFacts(
-      rejectedSettlement(
-        inferPathTemplate(input, state.exchanges),
-        SLOT_GAP,
-        "resource_scoped_rbac: send principal_a's request on the resource as the kovo.diff probe arm: " +
-          'kovo.diff({ control, probe: () => user.fetch(url, init) })',
-        'resource_scoped_rbac.probe_unbound',
-      ),
-      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
-        control: privControl,
-        probe,
-      }),
-    )
-  if (privControl?.roleTag === 'control')
-    core.onCounter?.('coding_prove.resource_rbac.diff_control')
-  await ensureAnonControl(core, state, probe)
-  const out = settleResourceScopedRbac({
-    kernel: core.kernel,
-    exchanges: [
-      ...exchanges,
-      ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
-    ],
-    probe,
-    privControl,
-    beforeRead: tag('beforeRead'),
-    afterRead: tag('afterRead'),
-    mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
-    tenantGlobalWitnesses: liveWitnessesOf(core, probe),
-    selfTokensOf: p => [personaInfoOf(core, p).id],
-    quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac'),
-    priorRunGrantedPrincipals: priorRunGrantedPrincipals(core, probe.origin),
-    hostOrder: id => roundHostOrder(state, id),
-    onCounter: (name, delta) => core.onCounter?.(name, delta),
-  })
-  if (out.kind === 'settled') return out.result
-  core.onCounter?.(`coding_prove.resource_rbac.not_applicable.${out.reason}`)
-  return null
-}
 
 const SELF_GRANT_ROLES = [
   'superiorControl',
@@ -615,7 +365,7 @@ function selfGrantPremiseOf(
  * `self_role_grant`: shape the round's slots and settle through the untouched kernel; restore custody is held for every
  * wire-served grant once the settlement is done (its prior-run veto never sees this round's own principals).
  */
-async function settleSelfGrantRound(
+export async function settleSelfGrantRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,

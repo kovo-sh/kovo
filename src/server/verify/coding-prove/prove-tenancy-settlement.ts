@@ -1,14 +1,13 @@
 /**
- * Tenancy-family settlement (`layer: verify`; arms of `prove-host-settlement.ts`): the cross-tenant canary read /
- * write / delete claim, `secondary_fk_write` / `derived_copy`, `tenancy_handle_squat`, and the scalar aggregate-count
- * sub-route, each bound from the round's recorded exchanges and judged by the untouched confirmation kernel.
+ * Tenancy-family settlement (`layer: verify`; settled through `oracles/tenancy.settle.ts` and the
+ * `tenancy_handle_squat` arm of `prove-host-settlement.ts`): the cross-tenant canary read / write / delete claim,
+ * `secondary_fk_write` / `derived_copy` and `tenancy_handle_squat`, each bound from the round's recorded exchanges and
+ * judged by the untouched confirmation kernel.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { AGGREGATE_COUNT_ORACLE_ID } from '../../kernel/oracles/tenancy-count-delta-witness.ts'
 import { adoptedBaselineIneligibleHint } from '../inline/live-tenancy-baseline-helpers.ts'
-import { settleWithAutoMatrix } from './prove-authz-settlement-dispatch.ts'
 import {
   settleHandleSquat,
   type HandleSquatSettlementDeps,
@@ -66,34 +65,13 @@ import {
   vetoConfirmedTenancy,
 } from './prove-canaryless-causal-dispatch.ts'
 import type { FreshReanchorPolicy } from './prove-fresh-object-reanchor.ts'
-import { autoArmTenancyRejection, tenancyAutoArmPorts } from './auto-armer/families/tenancy.ts'
+import {
+  autoArmTenancyRejection,
+  tenancyAutoArmPorts,
+} from './oracles/tenancy/rejection-armer.obligation.ts'
 import { roundHopCredentialCustody } from './prove-prior-run-grants.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
-import { settleAggregateCountRound } from './prove-aggregate-count-route.ts'
 import { roundFirstSightOf, settlementAdoptedBindings } from './prove-auto-infer.ts'
-
-/**
- * The `tenancy` arm: the aggregate-count sub-route on its own kernel witness, else the canary claim; a read round then
- * sweeps the auto-matrix (a write / delete round's verdict is its own: no read fact before its replay).
- */
-export async function settleTenancyArm(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-  usedPlaintexts: Set<string>,
-  canonical: string,
-  withTenantHint: (r: RoundExecutionResult) => RoundExecutionResult,
-): Promise<RoundExecutionResult> {
-  // PGT2-K4: a scalar count's causal step linearity (never a canary echo) settles on its own kernel witness.
-  if (canonical === AGGREGATE_COUNT_ORACLE_ID) return settleAggregateCountRound(core, state, input)
-  const settled = withTenantHint(
-    await settleTenancy(core, state, input, { kind: 'enabled', usedPlaintexts }),
-  )
-  // Only a read round sweeps: a write / delete round's verdict is its own (no read fact before its replay).
-  if ((input.mode ?? 'read') !== 'read') return settled
-  const read = autoMatrixRead(core, input, usedPlaintexts)
-  return settleWithAutoMatrix(core, state, settled, 'adopt_same_endpoint_read', read)
-}
 
 /** The auto-matrix representative settlement: the tenancy READ kernel path on its isolated cell transcript. */
 export const autoMatrixRead =
@@ -106,7 +84,8 @@ export const autoMatrixRead =
       { kind: 'enabled', usedPlaintexts },
     )
 
-async function settleTenancy(
+/** The cross-tenant canary claim (`oracles/tenancy.settle.ts` arm), bound and judged by the untouched kernel. */
+export async function settleTenancy(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,

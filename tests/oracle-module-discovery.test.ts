@@ -10,7 +10,16 @@
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
@@ -80,6 +89,25 @@ function tempRoot(t: TestContext, extra: readonly string[] = []): string {
   return root
 }
 
+/**
+ * Drop the committed flat route settlements (`<name>.settle.ts` / `<name>.variant.ts` and their companion helper
+ * directories) from a temp root, so a fixture that loads the regenerated settlement index imports only its own
+ * modules (a real route settlement's runtime closure lives outside the copied oracles tree).
+ */
+function stripRouteSettlements(root: string): void {
+  const dir = join(root, ORACLES_REL)
+  const flat = (name: string) => name.endsWith('.settle.ts') || name.endsWith('.variant.ts')
+  const companions = new Set(
+    readdirSync(dir)
+      .filter(flat)
+      .map(name => name.replace(/\.(?:settle|variant)\.ts$/, '')),
+  )
+  for (const name of readdirSync(dir)) {
+    const companionDir = companions.has(name) && !existsSync(join(dir, name, 'spec.ts'))
+    if (flat(name) || companionDir) rmSync(join(dir, name), { recursive: true, force: true })
+  }
+}
+
 function writeModule(root: string, id: string, files: { spec?: string; settle?: string }): void {
   const dir = join(root, ORACLES_REL, id)
   mkdirSync(dir, { recursive: true })
@@ -145,6 +173,7 @@ describe('per-oracle module index', () => {
 
   it('auto-registers a new module with zero hand edits and settles it through the dispatch table', async t => {
     const root = tempRoot(t)
+    stripRouteSettlements(root)
     writeModule(root, 'fixture_alpha', {
       spec: specFile('fixture_alpha', "['fixture_alpha_alt']"),
       settle: settleFile('alpha'),
@@ -212,6 +241,7 @@ describe('per-oracle module index', () => {
 
   it('auto-registers a flat route settlement under its snake_case arm and leaves the spec index untouched', async t => {
     const root = tempRoot(t)
+    stripRouteSettlements(root)
     const committedSpecs = read(root, SPECS_REL)
     writeOracleFiles(root, {
       'header-contract.settle.ts': routeSettleFile('flat'),

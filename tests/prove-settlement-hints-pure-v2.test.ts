@@ -1,12 +1,12 @@
 /**
- * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `prove-authz-settlement-dispatch.ts` (`resource_scoped_rbac`
+ * FCJ S3 (<1s, `$0`, pure): the slot-gap `hint:` lines `oracles/intra-tenant-rbac.settle.ts` (`resource_scoped_rbac`
  * probe) and `prove-field-scope-settlement.ts` (`baseline` / `probe` arms, victim canary, the six membership arms)
  * render teach pure SDK v2 `kovo.diff` / `kovo.bind` of `user.fetch`: zero legacy `role:'<slot>'` tags and zero
  * `kovo.matrix`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { settleAuthzRound } from '../src/server/verify/coding-prove/prove-authz-settlement-dispatch.ts'
+import { settleAuthzRound } from '../src/server/verify/coding-prove/oracles/intra-tenant-rbac.settle.ts'
 import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { settleFieldScopeRls } from '../src/server/verify/coding-prove/prove-field-scope-settlement.ts'
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
