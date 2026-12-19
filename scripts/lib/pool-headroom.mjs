@@ -416,7 +416,8 @@ export function gateDemandRemotes(nodes) {
  * `nodes` that can take one more merge-gate shard now — admitted (`admissionRefusal`), past priority admission (the
  * `io` PSI invariant), with the billed merge-gate RAM free — but without the CPU headroom floor: shards run in kovo-gates.slice, which
  * outweighs worker load 4:1, so a busy node still beats fewer shards (gate shards outrank worker dispatch load).
- * Ties go to the least recently placed node.
+ * Fewest live gate leases first (a gate's billed CPU decays after launch while its shards keep running, so a concurrent
+ * sharded gate spreads onto idle siblings), then most free; ties go to the least recently placed node.
  * Returns selectNodeForProfile's place / wait shapes.
  */
 export function selectShardFloorNode(
@@ -456,7 +457,9 @@ export function selectShardFloorNode(
         continue
       }
     }
-    rows.push({ node, h, placedAt: Number(lastPlacedAt?.[node.name]) || 0 })
+    // Live gate leases (leaseInflight `gates`); pool-headroom cannot import pool-placement-spread (it loads us).
+    const gates = Math.max(0, Number(inflightByNode?.[node.name]?.gates) || 0)
+    rows.push({ node, h, gates, placedAt: Number(lastPlacedAt?.[node.name]) || 0 })
   }
   if (rows.length === 0) {
     const reason = rejected.some(r => r.reason === 'gates_saturated')
@@ -468,7 +471,12 @@ export function selectShardFloorNode(
           : 'no_eligible_node'
     return { action: 'wait', reason, bestHeadroom: null, bestNode: null, rejected, floorChecks }
   }
-  rows.sort((a, b) => b.h.effectiveFreeRatio - a.h.effectiveFreeRatio || a.placedAt - b.placedAt)
+  rows.sort(
+    (a, b) =>
+      a.gates - b.gates ||
+      b.h.effectiveFreeRatio - a.h.effectiveFreeRatio ||
+      a.placedAt - b.placedAt,
+  )
   const best = rows[0]
   return {
     action: 'place',

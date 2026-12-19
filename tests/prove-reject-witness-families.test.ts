@@ -45,7 +45,7 @@ import {
   roundRoleSlotGap,
 } from '../src/server/verify/coding-prove/prove-role-arity.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { unarmedControlGapOf } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts'
+import { unarmedControlGapOf } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
 import { tenancyRejectFactsOf } from '../src/server/verify/coding-prove/prove-tenancy-reject-facts.ts'
 import { settleXffRateLimitRound } from '../src/server/verify/coding-prove/prove-xff-ratelimit-route.ts'
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'

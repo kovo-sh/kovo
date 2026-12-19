@@ -18,6 +18,9 @@
  *     `unslotted` = first shown only embedded in a string or key, or in a body that has no lossless JSON reading).
  *     Both fail closed.
  * Values compare after the entity-handle fold (`foldIdentityText`), so a sighting and a handle id agree by construction.
+ * A decimal-integer value is read on response planes through `int-key-plane.ts` (a decimal numeral such as `3.5`, or an
+ * HTML document's `class` / `style` / `charset` value or `<style>` body, never shows `3`); request planes keep the raw
+ * token scan, so `requester_supplied` never narrows.
  * C106 response planes beside the JSON body (veto polarity: every one counts toward `public` / `multi_principal`):
  *   - every `Location` value of every exchange (`wireHeaders`, never last-wins), origin authority dropped; its terminal path segment
  *     (`responseUriSlot`) is an exact slot only when it is the value's sole occurrence there, any other mention a slot of
@@ -39,6 +42,7 @@ import type { Attested, AttestedExchangeRef, EvidenceViewSeal } from '../../../s
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
+import { carriesIntKey, responseIntKeyText } from './int-key-plane.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
 import {
@@ -113,20 +117,27 @@ type ResponseSighting =
 type Seen = Extract<ResponseSighting, { kind: 'seen' }>
 const seenOther = (uri: boolean): Seen => ({ kind: 'seen', exactLeaves: 0, otherSlots: 1, uri })
 
+/** A request plane (raw token scan: a value a requester typed is never a mint) or a response plane (`int-key-plane.ts`). */
+type Side = 'request' | 'response'
+
 /**
  * `view` carries `needle` at least `times` times: a decimal-integer needle only as a whole token (`3` in `/items/3`,
- * never in `h3`, `#333` or `2023`), any other needle as a raw substring.
+ * never in `h3`, `#333` or `2023`), on a response plane also never as part of a decimal number (`3.5`, `2.3`); any
+ * other needle as a raw substring.
  */
-function occursIn(view: string, needle: string, times: 1 | 2): boolean {
-  if (isDecimalIntKey(needle)) return carriesToken(view, needle, times)
+function occursIn(view: string, needle: string, times: 1 | 2, side: Side): boolean {
+  if (isDecimalIntKey(needle))
+    return side === 'request'
+      ? carriesToken(view, needle, times)
+      : carriesIntKey(view, needle, times)
   const first = view.indexOf(needle)
   return first >= 0 && (times === 1 || view.indexOf(needle, first + needle.length) >= 0)
 }
 
-function presenceIn(planes: readonly string[], needle: string): Presence {
+function presenceIn(planes: readonly string[], needle: string, side: Side): Presence {
   let unreadable = false
   for (const plane of planes) {
-    const s = searchDecodedPlane(plane, view => occursIn(view.toLowerCase(), needle, 1))
+    const s = searchDecodedPlane(plane, view => occursIn(view.toLowerCase(), needle, 1, side))
     if (s.kind === 'found') return 'found'
     if (s.kind === 'inconclusive') unreadable = true
   }
@@ -135,13 +146,18 @@ function presenceIn(planes: readonly string[], needle: string): Presence {
 
 /** The value is in `text` exactly once on every decoded view (`unreadable` on an inconclusive decode). */
 function soleOccurrence(text: string, needle: string): boolean | 'unreadable' {
-  const twice = searchDecodedPlane(text, view => occursIn(view.toLowerCase(), needle, 2))
+  const twice = searchDecodedPlane(text, view =>
+    occursIn(view.toLowerCase(), needle, 2, 'response'),
+  )
   return twice.kind === 'inconclusive' ? 'unreadable' : twice.kind !== 'found'
 }
 
-/** A body with no lossless JSON reading: one exact HTML attribute slot holding the sole occurrence, else unslotted. */
+/**
+ * A body with no lossless JSON reading: one exact HTML attribute slot holding the sole occurrence, else unslotted. `text`
+ * is the int-key plane for a decimal-integer needle (styling / encoding spans of an HTML document blanked).
+ */
 function nonJsonBodySighting(text: string, needle: string): ResponseSighting {
-  const found = presenceIn([text], needle)
+  const found = presenceIn([text], needle, 'response')
   if (found !== 'found') return found === 'unreadable' ? { kind: 'unreadable' } : { kind: 'none' }
   const hits = htmlAttrAddressSlots(text)?.filter(s => s === needle).length ?? 0
   const sole = soleOccurrence(text, needle)
@@ -162,7 +178,10 @@ function bodySighting(
   const text = view.read(body)
   const wire = parseWireJsonText(text)
   if (wire.kind !== 'unique' || wire.exactNumerals.size > 0)
-    return nonJsonBodySighting(text, needle)
+    return nonJsonBodySighting(
+      isDecimalIntKey(needle) ? responseIntKeyText(view, ref, text) : text,
+      needle,
+    )
   // Every object entry's key is a slot whatever its value (nested object, null, empty array: no leaf carries it), so
   // keys are read per entry, values per scalar leaf, by the one budgeted walker.
   let exactLeaves = 0
@@ -173,11 +192,11 @@ function bodySighting(
       value => {
         const raw = String(value)
         if (typeof value !== 'boolean' && raw.toLowerCase() === needle) exactLeaves += 1
-        else if (presenceIn([raw], needle) !== 'absent') otherSlots += 1
+        else if (presenceIn([raw], needle, 'response') !== 'absent') otherSlots += 1
       },
       {
         onEntry: key => {
-          if (presenceIn([key], needle) !== 'absent') otherSlots += 1
+          if (presenceIn([key], needle, 'response') !== 'absent') otherSlots += 1
           return 'descend'
         },
       },
@@ -194,7 +213,7 @@ function bodySighting(
   if (exactLeaves + otherSlots) return { kind: 'seen', exactLeaves, otherSlots, uri: false }
   // Backstop over the raw bytes: an occurrence no decoded slot carries (a reformatted numeral, a cross-token span) is
   // seen but unslotted, never `none`, so it can still veto (public / multi_principal) and never lets a later leaf mint.
-  const raw = presenceIn([text], needle)
+  const raw = presenceIn([text], needle, 'response')
   if (raw === 'unreadable') return { kind: 'unreadable' }
   return raw === 'found' ? seenOther(false) : { kind: 'none' }
 }
@@ -210,7 +229,7 @@ function locationSighting(values: readonly string[], needle: string): ResponseSi
   let exactLeaves = 0
   let otherSlots = 0
   for (const v of values.map(responseUriLocal)) {
-    const found = presenceIn([v], needle)
+    const found = presenceIn([v], needle, 'response')
     if (found === 'unreadable') return { kind: 'unreadable' }
     if (found === 'absent') continue
     const sole = soleOccurrence(v, needle)
@@ -276,7 +295,7 @@ export function firstSight(
     if (first === null) {
       const surface = extractRequestAddressSurface(ex.request)
       if (surface.kind === 'undecidable') return { kind: 'unplaceable', why: 'unreadable_plane' }
-      const supplied = presenceIn(surface.rawPlanes, needle)
+      const supplied = presenceIn(surface.rawPlanes, needle, 'request')
       if (supplied === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
       if (supplied === 'found') return { kind: 'requester_supplied', at: ex.ref }
     }

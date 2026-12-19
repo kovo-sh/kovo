@@ -1,0 +1,89 @@
+/**
+ * `resource_scoped_rbac` variant of the `intra_tenant_rbac` route settlement (`layer: verify`, selection only; the
+ * untouched C59 kernel judges): the wire-only asymmetric scoped order (`settleResourceScopedRbac`), fed the run's
+ * prior-run grant ledger and the script-bound privileged control (`privilegedControl`, else `kovo.diff`'s `control`
+ * arm). `null` = not applicable: the caller falls through to the tenant-wide settlement.
+ *
+ * The scoped settlement reads the live denial ledger minus every principal with an open grant epoch
+ * (`epochFilteredRoleWitnesses`): a stale pre-grant denial never pairs against an unrestored grantee.
+ */
+import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.ts'
+import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
+import { withAttestedCredential } from '../../prove-exchange-views.ts'
+import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
+import { ensureAnonControl } from '../../prove-host-dispatch.ts'
+import { roundHostOrder } from '../../prove-host-order.ts'
+import { priorRunGrantedPrincipals } from '../../prove-origin-state-epoch.ts'
+import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
+import { boundPrivilegedControlOf } from '../../prove-rbac-settlement.ts'
+import { withRejectFacts } from '../../prove-reject-facts-types.ts'
+import type { RecordedProveExchange } from '../../prove-rejection-diagnostics.ts'
+import { settleResourceScopedRbac } from '../../prove-resource-rbac-settlement.ts'
+import { roundRoleSlotGap } from '../../prove-role-arity.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from '../../prove-round-state.ts'
+import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
+
+/** Registered lattice code (reused: a host slot gap is never a refutation). */
+const SLOT_GAP = 'missing_exchange'
+
+/** The epoch-filtered live denial witnesses on the probe's origin + tenant. */
+export function liveWitnessesOf(core: ProveHostCore, probe: RecordedProveExchange) {
+  const port = epochFilteredRoleWitnesses(core)
+  if (port.kind !== 'bound' || !probe.actorTenant) return []
+  return port.witnesses({ origin: probe.origin, tenant: probe.actorTenant })
+}
+
+/** `resource_scoped_rbac`: the scoped settlement fed the run's grant ledger; `null` = not applicable (tenant-wide). */
+export async function settleResourceScopedRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): Promise<RoundExecutionResult | null> {
+  const exchanges = state.exchanges.map(withAttestedCredential)
+  const tag = (t: string) => exchanges.find(e => e.roleTag === t)
+  const probe = tag('probe')
+  // `kovo.diff`'s control arm binds `control`: the scoped privileged control when no `privilegedControl` is tagged.
+  const privControl = boundPrivilegedControlOf(exchanges)
+  if (!probe)
+    return withRejectFacts(
+      rejectedSettlement(
+        inferPathTemplate(input, state.exchanges),
+        SLOT_GAP,
+        "resource_scoped_rbac: send principal_a's request on the resource as the kovo.diff probe arm: " +
+          'kovo.diff({ control, probe: () => user.fetch(url, init) })',
+        'resource_scoped_rbac.probe_unbound',
+      ),
+      roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {
+        control: privControl,
+        probe,
+      }),
+    )
+  if (privControl?.roleTag === 'control')
+    core.onCounter?.('coding_prove.resource_rbac.diff_control')
+  await ensureAnonControl(core, state, probe)
+  const out = settleResourceScopedRbac({
+    kernel: core.kernel,
+    exchanges: [
+      ...exchanges,
+      ...state.exchanges.slice(exchanges.length).map(withAttestedCredential),
+    ],
+    probe,
+    privControl,
+    beforeRead: tag('beforeRead'),
+    afterRead: tag('afterRead'),
+    mutationMarker: state.canaries.find(c => c.kind === 'mutationCanary')?.plaintext,
+    tenantGlobalWitnesses: liveWitnessesOf(core, probe),
+    selfTokensOf: p => [personaInfoOf(core, p).id],
+    quiesce: window => roundQuiesceWindowOf(core, state, window, 'write', 'rbac'),
+    priorRunGrantedPrincipals: priorRunGrantedPrincipals(core, probe.origin),
+    hostOrder: id => roundHostOrder(state, id),
+    onCounter: (name, delta) => core.onCounter?.(name, delta),
+  })
+  if (out.kind === 'settled') return out.result
+  core.onCounter?.(`coding_prove.resource_rbac.not_applicable.${out.reason}`)
+  return null
+}

@@ -235,6 +235,7 @@ describe('scripts/kovo-db-plant.mts --auto plants UUID-keyed SQLite tables (real
             fkParents: [
               { fkCol: 'userId', parentTable: 'users', parentPkCol: 'id', parentPk: r['userId'] },
             ],
+            ownerFkWalk: 'owned',
           },
         ]),
       )

@@ -39,8 +39,8 @@
  * `opts.requiredCap` (a job's backend capability, e.g. `codex`) refuses nodes without it (`requires_<cap>`). Wait
  * reasons: `no_eligible_node`, `pool_saturated` (admission backpressure), and
  * `insufficient_cores` / `insufficient_ram` (a healthy node exists but the job does not fit it right now).
- * Codex soft affinity (scripts/lib/codex-headroom-spill.mts): a non-Codex job ranks non-attested nodes ahead of remote
- * codexAttested ones and falls back to the full capable set when none admits it.
+ * Codex soft affinity (scripts/lib/codex-headroom-spill.mts): for a non-Codex job a remote codexAttested node ranks as
+ * if it carried CODEX_SOFT_AFFINITY_LEASES more live leases, so free non-attested nodes win and a loaded one spills.
  * Rank-only spread (scripts/lib/pool-placement-spread.mts): among nodes that fit, each live lease costs one near-tie
  * band and each active arena-race / experiment-smoke process costs 20% (coding-worker / merge-gate / code-audit).
  *
@@ -83,7 +83,7 @@ import { ensureCachedGitBundle } from './lib/git-bundle-cache.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
-import { formatGateRank, rankGateRemotes } from './lib/pool-gate-rank.mts'
+import { formatGateRank, idlePreferredGateNodes, rankGateRemotes } from './lib/pool-gate-rank.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
@@ -120,7 +120,7 @@ import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, se
 import { STALE_JOB_REF_PRUNE_CALL, staleJobRefPruneDefinition } from './lib/pool-stale-job-refs.mts'
 import { REMOTE_KVM_PROBE_SH, assertNodeCapability, localClaudeAvailable, localCodexAvailable } from './lib/pool-capabilities.mts'
 import { localKvmAvailable, nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
-import { codexAffinityCandidates } from './lib/codex-headroom-spill.mts'
+import { withCodexSoftAffinity } from './lib/codex-headroom-spill.mts'
 import {
   PRIORITY_YIELD_REASON, criticalPlacement, placementLane, withoutGateCoreFold, yieldToCritical,
 } from './lib/pool-scheduler-priority.mts'
@@ -541,7 +541,9 @@ export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode
   const { capable: capableAny, rejected: incapable } = partitionByCapability(placeable, requiredCap)
   // Node roles (pool-profiles NODE_ROLES, GATE-NODE a): a merge_checks_first node refuses every non-merge class.
   const roles = partitionByJobRole(capableAny, profile)
-  const capable = roles.admitted
+  // Codex soft affinity (lib/codex-headroom-spill.mts): for a non-Codex job the codex-reserved nodes rank as if they
+  // carried CODEX_SOFT_AFFINITY_LEASES more leases, so free non-attested nodes win and a loaded one spills (rank only).
+  const capable = withCodexSoftAffinity(roles.admitted, { jobKind, requiredCap })
   const rejected = [...parked, ...incapable, ...roles.refused]
   // Every capable node refused by role is permanent (no re-probe heals it): refuse so pollers stop instead of waiting.
   if (capable.length === 0 && roles.refused.length > 0)
@@ -556,13 +558,11 @@ export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode
     const rankOpts = { floorRatio: HEADLESS_GATE_FLOOR.ratio, lastPlacedAt: rest.lastPlacedAt }
     return jobKind === 'merge-gate' ? rankGateRemotes(cands, scored, inflightByNode, pick, rankOpts) : scored
   }
-  // Codex soft affinity (lib/codex-headroom-spill.mts): a non-Codex job tries the non-attested nodes first; the full
-  // capable set decides when none of them admits it (work-conserving, never a ban).
-  const preferred = codexAffinityCandidates(capable, { jobKind, requiredCap })
-  // Merge checks try the merge_checks_first nodes first; the full capable set decides when none admits (spill).
-  const roleFirst = roles.preferred.length > 0 && roles.preferred.length < capable.length ? decide(roles.preferred) : null
-  const soft = roleFirst?.action === 'place' ? roleFirst : preferred ? decide(preferred) : null
-  const d = soft?.action === 'place' ? soft : decide(capable)
+  // Merge checks try the idle (no live gate lease) merge_checks_first nodes first; the full capable set decides when
+  // none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
+  const first = idlePreferredGateNodes(roles.preferred, inflightByNode)
+  const roleFirst = first.length > 0 && first.length < capable.length ? decide(first) : null
+  const d = roleFirst?.action === 'place' ? roleFirst : decide(capable)
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
 

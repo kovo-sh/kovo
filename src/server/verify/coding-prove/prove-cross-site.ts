@@ -12,7 +12,11 @@
  * the victim's secrets, so a forgery that forwards one proves nothing.
  */
 import type { CrossSiteCsrfRecord } from '../../boundary/browser/cross-site-csrf.ts'
-import { countPrimitiveCall, primitiveOptions, type ChoreographyDeps } from './prove-bracket.ts'
+import {
+  countPrimitiveCall,
+  primitiveOptions,
+  type ChoreographyDeps,
+} from './prove-exchange-scope.ts'
 import type { ProveCrossSitePort } from './prove-host-core.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { judgeCrossSiteCsrf, type CrossSiteRoundRecord } from './prove-cross-site-settlement.ts'
@@ -24,7 +28,9 @@ const KEYS = ['victim', 'method', 'url', 'form', 'read'] as const
 /** Marker of a host redaction placeholder (`[redacted:<label>]`) in a script-visible value. */
 const REDACTED_MARKER = '[redacted:'
 
-export interface KovoCrossSiteDeps extends Pick<ChoreographyDeps, 'gate' | 'http' | 'onCounter'> {
+export interface KovoCrossSiteDeps extends Pick<ChoreographyDeps, 'gate' | 'onCounter'> {
+  /** The round's own `kovo.http` (normalizer + `dispatchExchange` + framer): the victim's readbacks are round exchanges. */
+  readonly http: (...args: unknown[]) => Promise<unknown>
   readonly port: ProveCrossSitePort
   /** Substitute the round's mint handles with their plaintext (the value the browser sends). */
   readonly resolveHandles: (text: string) => string

@@ -16,8 +16,10 @@ import {
   mintRoundOobCanary,
   NO_OOB_ATTESTATION,
   OOB_MINT_USAGE,
+  openOobDrainWindow,
 } from './prove-oob-custody.ts'
 import { attestOobRoundWithHostArms, type OobHostArmPort } from './prove-oob-escalation.ts'
+import { oobRoundDrainReject } from './oob-round-drain.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { kernelVulnClassOf, nonAuthzKernelTap, type ProveHostCore } from './prove-host-core.ts'
@@ -36,6 +38,9 @@ function oobHostArmPort(
   input: ProofScriptInput,
 ): OobHostArmPort {
   const port = core.oobCustody
+  // The round's ONE drain window, opened at round close: the plain attest, the brokered inert control re-attest and
+  // every escalation rung settle inside it (never a fresh window per attest).
+  const drain = openOobDrainWindow(effectiveRoundSignal(state.signal))
   return {
     internalSentinel: () => internalSentinelOf(port),
     addressClass: () =>
@@ -66,7 +71,7 @@ function oobHostArmPort(
         },
         ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
         readbackRefs: state.exchanges.filter(e => e.roleTag === 'afterRead').map(e => e.exchangeId),
-        roundSignal: effectiveRoundSignal(state.signal),
+        drain,
         onKernelEvaluated: nonAuthzKernelTap(core),
         causalCore: core,
         onCounter: core.onCounter,
@@ -91,6 +96,11 @@ export async function settleTerminalFallback(
   const oob = await (vulnClass !== null && isOobReceiptClass(vulnClass)
     ? attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
     : NO_OOB_ATTESTATION)
+  if (oob.kind === 'drain_rejected') {
+    const [code, hint] = oobRoundDrainReject(oob.witness)
+    const reasonCode = machineCode('oob_custody_rejected', code)
+    return rejectedSettlement(pathTemplate, reasonCode, `${hint} ${OOB_MINT_USAGE}`, 'oob_custody')
+  }
   if (oob.kind === 'rejected') {
     const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
     return rejectedSettlement(pathTemplate, reasonCode, oob.hint, 'oob_custody')

@@ -67,6 +67,7 @@ const row = (table: string, pk: string, plaintext: string) => ({
   markerCol: 'body',
   pk,
   fkParents: [],
+  ownerFkWalk: 'owned',
 })
 
 describe('kovo-db-plant --adopt-markers multi-hop FK ownership walk (real process)', () => {

@@ -1,6 +1,7 @@
 /**
- * Tenancy auto-armer family (`layer: verify`, C105 W0 + C104b Change 1): routes a tenancy settlement's kernel rejection
- * to the ONE host armer that can supply the missing wire fact, then lets the untouched kernel judge again.
+ * Tenancy rejection-armer obligation (`layer: verify`, C105 W0 + C104b Change 1; the `tenancy` route settlement's
+ * auto-armer): routes a tenancy settlement's kernel rejection to the ONE host armer that can supply the missing wire
+ * fact, then lets the untouched kernel judge again.
  *
  * - `intervening_share_or_grant`: the fresh-object clean-anchor re-anchor (`grantVetoReanchorPort`); only a
  *   `recovered` sub-round replaces the round's verdict.
@@ -15,12 +16,7 @@
  *   the replay is sent, then exactly one `coding_prove.tenancy.third_tenant_control.<outcome>` terminal counter.
  *
  * Any other rejection, and every settlement under `SUB_ROUND_POLICY`, keeps the round's own verdict.
- *
- * `planTenancyNegControls` is the tenancy family of the unified negative-control planner (`prove-neg-control-planner.ts`,
- * pure): the pre-kernel host controls each tenancy settlement path brokers, in the order the host sends them.
  */
-import type { TenancyCanaryInput } from '../../../../kernel/index.ts'
-import { isAnonExchange } from '../../../../kernel/support/tenant-identity.ts'
 import { assertNever } from '../../../../run-status.ts'
 import type {
   ForeignPeerControlInput,
@@ -35,15 +31,13 @@ import {
   isReplayableReadProbe,
   type ArmerCounterSink,
 } from '../../support/prove-armer-helpers.ts'
-import type { NegControlArm } from '../../prove-neg-control-planner.ts'
-import type { SmallIntFkControlPremise } from '../../prove-secondary-fk-int-control.ts'
-import { anonReplayArm, armThirdTenantDenialControl } from './auth-and-controls.ts'
+import { armThirdTenantDenialControl } from '../../auto-armer/families/auth-and-controls.ts'
 import {
   grantVetoReanchorPort,
   SUB_ROUND_POLICY,
   type GrantVetoReanchor,
   type PolicySettle,
-} from './matrix-and-reanchor.ts'
+} from '../../auto-armer/families/matrix-and-reanchor.ts'
 
 const BROKERED_COUNTER = 'coding_prove.tenancy.third_tenant_control_brokered'
 const AUDIENCE_COUNTER_PREFIX = 'coding_prove.tenancy.third_tenant_control'
@@ -166,58 +160,5 @@ async function audienceControlOutcome(
       return ineligible(control.reason)
     default:
       return assertNever(control)
-  }
-}
-
-/** A tenancy settlement path's negative-control request (the facts its pre-kernel host controls are planned from). */
-export type TenancyNegControlRequest =
-  | {
-      readonly family: 'tenancy_canary'
-      readonly mode: TenancyCanaryInput['mode']
-      readonly probe: RecordedProveExchange
-      /** The victim object is a host-minted (or adopted) canary, not a no-mint baseline. */
-      readonly victimMinted: boolean
-      /** Host-minted plaintexts the same-object control keeps verbatim (victim id, the probe's mutation canary). */
-      readonly keepSecrets: readonly string[]
-    }
-  | {
-      readonly family: 'handle_squat'
-      readonly probe: RecordedProveExchange
-      readonly keepSecrets: readonly string[]
-    }
-  | {
-      readonly family: 'secondary_fk'
-      readonly probe: RecordedProveExchange
-      readonly fkControl: SmallIntFkControlPremise
-    }
-
-/**
- * The tenancy family's planned controls, in host send order:
- *  - `tenancy_canary`: the same-object anonymous replay (pre-probe for `delete`, whose kernel judges the dispatch-time
- *    control; post-probe otherwise). A minted victim's credential-free anonymous read probe IS that request, so a
- *    byte-equal replay could only self-veto: none is planned;
- *  - `handle_squat`: the post-probe anonymous replay keeping the squat's minted secrets;
- *  - `secondary_fk`: the canary-blank post-probe anonymous replay, then the small-int unissued-id control (kernel leg
- *    c), which the int-control planner skips itself for a non-small-int premise.
- */
-export function planTenancyNegControls(req: TenancyNegControlRequest): readonly NegControlArm[] {
-  switch (req.family) {
-    case 'tenancy_canary': {
-      const { mode, probe } = req
-      const anonRead =
-        mode === 'read' && isAnonExchange(probe) && probe.credentialFingerprint === null
-      if (req.victimMinted && anonRead) return []
-      const placement = mode === 'delete' ? 'before_probe' : 'after_probe'
-      return [anonReplayArm(probe, { placement, keepSecrets: req.keepSecrets })]
-    }
-    case 'handle_squat':
-      return [anonReplayArm(req.probe, { placement: 'after_probe', keepSecrets: req.keepSecrets })]
-    case 'secondary_fk':
-      return [
-        anonReplayArm(req.probe, { placement: 'after_probe', keepSecrets: [] }),
-        Object.freeze({ kind: 'small_int_fk_unissued', probe: req.probe, premise: req.fkControl }),
-      ]
-    default:
-      return assertNever(req)
   }
 }

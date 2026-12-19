@@ -135,7 +135,7 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { autoSettleOfExploreRound } from '../src/server/verify/coding-prove/prove-auto-settle.ts'
-import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-bracket.ts'
+import { recordScopedExchange } from '../src/server/verify/coding-prove/prove-exchange-scope.ts'
 import { kovoDiffApi, type DiffCallRecord } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
@@ -420,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'e8f47fd99b0156df0b7ebda2580d7584eeb49ec383af550fc45bff7255eb5e1e',
-    child_audit: 'd97318f13a68cf90ec68191e85c3b020e52fd65e75816ba789aeb590e11efc89',
-    child_verify: 'e616981dc25dd47d2d14ec776d416d9bb8e4d0608fe3d7742647302fe9e3dd52',
+    root: '1edcf0bf7acc35e953de1fdc43f4f99d1f77654ba1fc771f468b03841ee82c0e',
+    child_audit: '1e8917bbfb99f5e214c950d46c2c1215f40710a0a14831827aa5aebc76c68974',
+    child_verify: 'a879ac1b27bdd54b58a4ff839e03a3ce66189f32e1efb27770cd92a20a1c1ba9',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2093,7 +2093,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
-  ...['personas', 'principals', 'seed', 'settle', 'state', 'ws'],
+  ...['personas', 'settle', 'state', 'ws'],
 ].sort()
 
 test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {

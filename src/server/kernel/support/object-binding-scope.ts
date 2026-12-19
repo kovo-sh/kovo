@@ -38,7 +38,8 @@ import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
-import { carriesToken, isDecimalIntKey } from './carries-token.ts'
+import { isDecimalIntKey } from './carries-token.ts'
+import { responseShowsIntKey } from './int-key-plane.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
@@ -247,12 +248,12 @@ const templateKey = (a: ScopedAddress): string =>
 export const sameAddressTemplate = (a: ScopedAddress, b: ScopedAddress): boolean =>
   templateKey(a) === templateKey(b)
 
-/** Whether a response shows an object key: a token match for a decimal key, any encoded occurrence otherwise. */
+/** Whether a response shows an object key: the int-key plane for a decimal key, any encoded occurrence otherwise. */
 export function responseShowsKey(view: BindingView, x: BindingExchange, key: string): Presence {
   const body = responseTextOf(view, x)
   if (body.kind !== 'text') return body.kind === 'absent' ? 'absent' : 'unreadable'
   const shown = isDecimalIntKey(key)
-    ? carriesToken(body.text.toLowerCase(), key)
+    ? responseShowsIntKey(view, x.ref, body.text, key)
     : carriesCanaryBytes(body.text, key)
   return shown ? 'present' : 'absent'
 }

@@ -48,6 +48,7 @@ export interface OobHostArmPort {
   readonly handleOf: (mint: ProveOobMint) => string | null
   readonly mint: (carrier: ProveOobCarrier) => ProveOobMint
   readonly dispatch: (persona: string, req: ProveHttpRequest) => Promise<RecordedProveExchange>
+  /** Kernel attestation of the round as it stands, inside the round's ONE drain window (re-attests never reopen it). */
   readonly attest: () => Promise<ProveOobRoundAttestation>
   readonly onCounter: (name: string) => void
 }

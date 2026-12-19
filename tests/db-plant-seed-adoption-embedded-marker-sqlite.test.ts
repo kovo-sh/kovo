@@ -84,6 +84,7 @@ describe('kovo-db-plant --adopt-markers adopts DB-verified embedded markers (rea
           markerCol: 'file_path',
           pk: '8101',
           fkParents: aliceFk,
+          ownerFkWalk: 'owned',
         },
       ],
     )

@@ -28,6 +28,7 @@ import {
   syncWireHeadersLength,
 } from './kis-wire-fidelity.ts'
 import { sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
+import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -500,12 +501,41 @@ export function sanitizeKernelInputSnapshotWith(
         : {}),
     }
   }
+  // OB-W1C: the sealed binding ledger's raw wire headers and credentials scrub exactly like its cited facts'.
+  const authOf = new Map(s.facts.map(f => [f.exchangeId, f.attestedAuthHeaders ?? []]))
+  const ledger = s.bindingLedger
+  const bindingLedger: SealedHostBindingLedger | undefined = ledger && {
+    entries: sanitizeValue(ledger.entries, canaries) as SealedHostBindingLedger['entries'],
+    refusals: sanitizeValue(ledger.refusals, canaries) as SealedHostBindingLedger['refusals'],
+    principals: ledger.principals.map(p => ({
+      ...p,
+      wireHeaders: p.wireHeaders.map(({ name, value }) => {
+        const isPrincipalCredential = exchangeAuthHeaderPredicate({
+          attestedAuthHeaders: authOf.get(p.span.exchangeId) ?? [],
+        })
+        const h = { [name]: value }
+        const clean = sanitizeHeaders(
+          h,
+          canaries,
+          isPrincipalCredential,
+          kernelMaskedCredential,
+          credentialValues,
+        )!
+        return { name, value: clean[name]! }
+      }),
+      credentialFingerprint:
+        p.credentialFingerprint === null
+          ? null
+          : sanitizeCredentialFingerprint(p.credentialFingerprint),
+    })),
+  }
   const envelope = {
     facts: s.facts.map(clean),
     policyPremise: s.policyPremise
       ? (sanitizeValue(s.policyPremise, canaries) as IntraTenantRolePremise)
       : null,
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
+    ...(bindingLedger ? { bindingLedger } : {}),
   }
   if (s.browserExec !== undefined)
     return { ...s, ...envelope, browserExec: sanitizeBrowserExecInput(s.browserExec) }

@@ -46,6 +46,7 @@ const ALICE_ROW = {
   markerCol: 'body',
   pk: '7301',
   fkParents: [{ fkCol: 'user_id', parentTable: 'users', parentPkCol: 'id', parentPk: '5101' }],
+  ownerFkWalk: 'owned',
 }
 
 describe('kovo-db-plant --adopt-markers attests pre-existing seed rows from the live DB (real process)', () => {

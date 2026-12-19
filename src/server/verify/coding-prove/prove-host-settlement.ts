@@ -3,15 +3,10 @@
  * untouched confirmation kernel (tenancy, intra-tenant RBAC, secondary FK, compute-expr, query-differential,
  * protocol-state, timing-dose, browser-exec, causal sensitive-disclosure, terminal / OOB fallback). The script's own
  * return value is never consulted. This file is the arm table only: each family's settlement lives in its sibling
- * module (`prove-tenancy-settlement.ts`, `prove-query-diff-settlement.ts`, `prove-terminal-settlement.ts`, ...), or in a
- * flat route settlement `oracles/<name>.settle.ts` that settles its arm ahead of the built-in handler here.
+ * module (`prove-query-diff-settlement.ts`, `prove-terminal-settlement.ts`, ...), or in a flat route settlement
+ * `oracles/<name>.settle.ts` that settles its arm instead of a built-in handler here (`tenancy`, `intra_tenant_rbac`).
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
-import {
-  rbacAutoMatrixAdoption,
-  settleAuthzRound,
-  settleWithAutoMatrix,
-} from './prove-authz-settlement-dispatch.ts'
 import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
 import { settleCrossSiteRound, settlesCrossSite } from './prove-cross-site-settlement.ts'
 import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
@@ -42,11 +37,7 @@ import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { settleSensitiveDisclosureRound } from './prove-sensitive-disclosure-route.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import { settlementPhaseRemainingMs } from './prove-settlement-clock.ts'
-import {
-  autoMatrixRead,
-  settleHandleSquatRound,
-  settleTenancyArm,
-} from './prove-tenancy-settlement.ts'
+import { settleHandleSquatRound } from './prove-tenancy-settlement.ts'
 import { settleQueryDifferential } from './prove-query-diff-settlement.ts'
 import { settleTerminalFallback } from './prove-terminal-settlement.ts'
 
@@ -74,16 +65,8 @@ export async function settleRound(
     withTenantPersonaHint(r, state.exchanges, core.personaMap.values())
   // Built-in arms; an arm a flat `oracles/<name>.settle.ts` claims settles there first (`route-settlement-dispatch.ts`).
   const settlementArms: BuiltInSettlementArms<Settled> = {
-    tenancy: p =>
-      settleTenancyArm(core, state, input, usedPlaintexts, p.route.canonical, withTenantHint),
     tenancy_handle_squat: async () =>
       withTenantHint(await settleHandleSquatRound(core, state, input)),
-    intra_tenant_rbac: async () => {
-      const settled = await settleAuthzRound(core, state, input)
-      const adoption = rbacAutoMatrixAdoption(state)
-      const read = autoMatrixRead(core, input, usedPlaintexts)
-      return settleWithAutoMatrix(core, state, settled, adoption, read)
-    },
     compute_expr: () => settleComputeExpr(core, state, input, usedPlaintexts),
     query_differential: () => settleQueryDifferential(core, state, input, usedPlaintexts),
     file_boundary: () => settleFileBoundary(core, state, input),

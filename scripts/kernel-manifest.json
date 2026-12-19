@@ -284,6 +284,7 @@
     "src/server/kernel/support/hydrate-5.ts",
     "src/server/kernel/support/hydrate-6.ts",
     "src/server/kernel/support/hydrate-7.ts",
+    "src/server/kernel/support/int-key-plane.ts",
     "src/server/kernel/support/json-leaves.ts",
     "src/server/kernel/support/kernel-citations.ts",
     "src/server/kernel/support/lattice-role-order.ts",
@@ -4578,6 +4579,17 @@
       "reachableFrom": [
         "src/server/composite-receipt.ts::verifyCompositeReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/int-key-plane.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {
