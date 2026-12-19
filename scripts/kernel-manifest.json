@@ -82,6 +82,7 @@
     "src/server/kernel/causal/rehome-move.ts",
     "src/server/kernel/causal/role-entitlement.ts",
     "src/server/kernel/causal/role-order-witness.ts",
+    "src/server/kernel/causal/run-grant-isolation.ts",
     "src/server/kernel/causal/sealed-owner-read.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
     "src/server/kernel/causal/state-transition-stage.ts",
@@ -1638,6 +1639,14 @@
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/run-grant-isolation.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/sealed-owner-read.ts",
