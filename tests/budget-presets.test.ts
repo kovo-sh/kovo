@@ -111,4 +111,6 @@ test('the install guide tells the user the cap before the first scan and how to 
     ),
   )
   assert.ok(guide.includes('`--budget quick|standard|deep`'))
+  // The dashboard chips are labelled by dollar amount only (BUDGET_CHIPS in ProjectNewRunSheet.tsx).
+  assert.ok(guide.includes('pick the matching `$10`, `$25` or `$50` budget chip'))
 })
