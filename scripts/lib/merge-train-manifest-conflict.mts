@@ -39,10 +39,11 @@
  *   exit 0 + merge sha on stdout when resolved; exit 1 (worktree reset to <base>) otherwise.
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { withTempWorktree } from './merge-infra-temp-worktree.mts'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { trainGitEnv } from './merge-batch-landing.mts'
 import { mergeJsonByStrategy } from './merge-driver-generated-json.mts'
@@ -573,7 +574,7 @@ type DetachedMerge = {
 }
 
 /**
- * Run `run` in a temporary detached worktree of `rev` under the kovo tmp dir (never /tmp), removed afterwards. Shared
+ * Run `run` in a self-cleaning temporary detached worktree of `rev` (merge-infra-temp-worktree.mts). Shared
  * by the merge resolvers here and merge-train-generated-reset.mts (the composed tip's final normalization).
  */
 export function withDetachedWorktree<T>(
@@ -583,16 +584,7 @@ export function withDetachedWorktree<T>(
   run: (wt: string) => T,
   addFailed: (err: string) => T,
 ): T {
-  const wt = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-merge-manifest-'))
-  rmSync(wt, { recursive: true, force: true })
-  try {
-    const add = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, rev], env)
-    if (!add.ok) return addFailed(`worktree add failed: ${add.err}`)
-    return run(wt)
-  } finally {
-    git(repo, ['worktree', 'remove', '--force', wt], env)
-    rmSync(wt, { recursive: true, force: true })
-  }
+  return withTempWorktree(repo, rev, { prefix: 'kovo-merge-manifest-', env }, run, addFailed)
 }
 
 /** Merge `branch` onto `head` (no commit) in a temporary detached worktree (`withDetachedWorktree`). */
