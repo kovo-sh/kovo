@@ -247,7 +247,7 @@ describe('wire value planes: one codec per format, fail closed on ambiguity', ()
 })
 
 describe('handle-flow cone: B1 run-axis order', () => {
-  const issuer = (seq: number, over: Partial<RawFactExchangeInput> = {}) =>
+  const issuer = (seq: number, over: Parameters<typeof hop>[2] = {}) =>
     victimHop('issuer', seq, {
       pathAndQuery: '/api/loans',
       responseBody: '{"items":[{"id":13}]}',
