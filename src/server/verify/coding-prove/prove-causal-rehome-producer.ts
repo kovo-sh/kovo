@@ -4,9 +4,10 @@
  * prober's own container) or a bodiless `DELETE` that drops it from the owner's collection listing changes no boolean /
  * enum / small-integer leaf, so the K6 field derivation names no target; only then does `planSmallDomainTransition` ask
  * this module, and the derived move settles on the kernel's `judgeRehomeMove` (`kernel/causal/rehome-collection-value.ts`)
- * under the shared small-domain custody bar (a field flip the K6 derivation names is never pre-empted). Reached from the tenancy settlement's canary-less write dispatch
- * (`prove-tenancy-settlement.ts` -> `dispatchCanarylessRound` -> `armCausalTenancyDelta` -> the planner). The host only
- * cites recorded exchanges and positions; it never judges a status, a key name or a flag value:
+ * under the shared small-domain custody bar (a field flip the K6 derivation names is never pre-empted). Reached from
+ * the tenancy settlement's canary-less write dispatch (`prove-tenancy-settlement.ts` -> `dispatchCanarylessRound` ->
+ * `armCausalTenancyDelta` -> the planner). The host only cites recorded exchanges and positions; it never judges a
+ * status, a key name or a flag value:
  *  - `collection_removal`: the probe is a bodiless RFC 9110 `DELETE` whose path is a listing path plus one handle
  *    segment. The listing is the ONE request line (origin, method, path and query) the owner read on that listing path
  *    before the probe (several: `removal_listing_ambiguous`): `listingBefore` is the owner's latest read of it before the
