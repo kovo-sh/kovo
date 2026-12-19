@@ -15,6 +15,7 @@ import ts from 'typescript-v6'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { ALLOWED_MINT_KINDS } from '../src/server/verify/coding-prove/prove-dialects-catalog.ts'
 import {
   ORACLE_SPEC_REGISTRY,
@@ -113,6 +114,16 @@ function compile(files: Readonly<Record<string, string>>): string[] {
 
 describe('kovo.d.ts proof-script SDK contract', () => {
   const dts = renderKovoSdkDts()
+
+  it('documents formatted canaries: every format, the mutation default kind, and the uuid delta refusal', () => {
+    const flat = dts.replace(/\s*\n\s*\*\s*/g, ' ')
+    assert.match(flat, /Every format mints in every mode; a formatted victimCanary binds as the owner's baseline/)
+    assert.match(flat, /A uuid mutationCanary is refused as a typed state delta .*use `format: 'slug'`/)
+    assert.match(flat, /`kind: 'mutation'` \(default\).*the value an owner plants in `victimSetup` takes `\{ kind: 'owner' \}`/)
+    const mintDoc = renderProveSdkDocs().find(d => d.file === '03-mint-and-handles.md')?.markdown ?? ''
+    assert.match(mintDoc, /Strict fields \(slug \/ email \/ uuid \/ httpsUrl\) take a formatted mint/)
+    assert.match(mintDoc, /kovo\.mint\.canary\(\{ kind: 'owner', format: 'slug' \}\)/)
+  })
 
   it('is deterministic and transpiles without syntax errors', () => {
     assert.equal(renderKovoSdkDts(), dts)

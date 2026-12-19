@@ -26,7 +26,8 @@ export const TYPED_MINT_SPECS: Readonly<Record<TypedMintMethod, SdkTypedMintSpec
       'KovoMintHandle',
     doc:
       "128-bit host canary: `kind: 'mutation'` (default) = `kovo.mint('mutationCanary')`, `kind: 'owner'` = " +
-      "`kovo.mint('victimCanary')`; `format` as for those kinds.",
+      "`kovo.mint('victimCanary')`; `format` as for those kinds. The default is NOT the owner's seed: the value an " +
+      "owner plants in `victimSetup` takes `{ kind: 'owner' }`.",
   },
   origin: {
     signature: "origin(): KovoMintCatalog['corsCanaryOrigin']['returns']",

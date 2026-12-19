@@ -58,6 +58,7 @@ import { armPlannedNegControls } from './prove-neg-control-planner.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { canaryReflectedNote } from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   inferPathTemplate,
@@ -301,7 +302,9 @@ export async function settleTenancy(
   const note =
     verdict.rejectedBy === 'canary_provenance_tainted'
       ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
-      : anchorDiag
+      : verdict.rejectedBy === 'canary_reflected_from_request'
+        ? canaryReflectedNote(state.exchanges, probe, victimCanary)
+        : anchorDiag
         ? tenancyAnchorFactsNote(
             state.exchanges,
             kernelAnchor,

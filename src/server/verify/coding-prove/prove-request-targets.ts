@@ -231,6 +231,27 @@ const isPlainObjectNode = (v: unknown): v is Record<string, unknown> =>
 const anchorSentCanary = (anchor: RecordedProveExchange, canary: string): boolean =>
   anchor.pathAndQuery.includes(canary) || (anchor.requestBody ?? '').includes(canary)
 
+/**
+ * Two-line recovery hint for a `canary_reflected_from_request` rejection: where the probe's own wire request carried the
+ * owner's canary (an echo of it proves nothing), then the fix. Facts only; the kernel's rejection stands.
+ */
+export function canaryReflectedNote(
+  exchanges: readonly RecordedProveExchange[],
+  probe: RecordedProveExchange,
+  canary: string,
+): string {
+  const where = [
+    probe.pathAndQuery.includes(canary) ? 'path/query' : '',
+    (probe.requestBody ?? '').includes(canary) ? 'body' : '',
+  ].filter(Boolean)
+  return (
+    `\ncanary_reflected_from_request: probe ${stepOf(exchanges, probe)} sent the owner's victimCanary in its own ` +
+    `request (${where.join(' + ') || 'headers'}), so its echo is a reflection, not a cross-tenant read.` +
+    "\nrecovery: address the owner's object by the id its 2xx setup / readback returned, never the canary; when the " +
+    "canary IS the object's key (slug / email), mint it formatted: kovo.mint.canary({ kind: 'owner', format: 'slug' })."
+  )
+}
+
 /** Rejections the anchor facts serve, keyed to their host counter. */
 export const TENANCY_ANCHOR_DIAG_COUNTERS: ReadonlyMap<string, string> = new Map([
   ['probe_target_object_mismatch', 'coding_prove.diag.target_mismatch'],

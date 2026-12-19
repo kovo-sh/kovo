@@ -178,6 +178,7 @@ function missingVictimHop(
     reasonCode: 'missing_host_victim_canary',
     hint:
       (deferredSetupLine(exchanges, seeds) ?? '') +
+      (mode === 'write' ? '' : mutationSeedKindLine(canaries, exchanges)) +
       (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
       ineligibleTargetedIdNote(exchanges) +
       (formatted.length > 0 && mode !== 'read'
@@ -194,6 +195,24 @@ function missingVictimHop(
               'cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object ' +
               "id the owner's authenticated 2xx response returned; the host binds it by firstSight (it never guesses ids)."),
   }
+}
+
+/**
+ * No victimCanary at all, but a minted `mutationCanary` rode a `victimSetup` send: the script most likely took the
+ * `kovo.mint.canary()` default (`kind: 'mutation'`) for the owner's seed. Names the step and the `kind: 'owner'` fix.
+ */
+function mutationSeedKindLine(cs: readonly ProveCanaryMint[], xs: readonly RecordedProveExchange[]) {
+  if (cs.some(c => c.kind === 'victimCanary')) return ''
+  const handles = cs.filter(c => c.kind === 'mutationCanary').map(c => c.handle)
+  const setups = xs.filter(
+    e => e.roleTag === 'victimSetup' && e.usedHandles.some(h => handles.includes(h)),
+  )
+  if (setups.length === 0) return ''
+  return (
+    `victimSetup ${setups.map(e => stepOf(xs, e)).join(', ')} sent a mutationCanary, not an owner seed: ` +
+    "kovo.mint.canary() defaults to kind: 'mutation'. Mint the owner's value with kovo.mint.canary({ kind: 'owner' }) " +
+    "(= kovo.mint('victimCanary')).\n"
+  )
 }
 
 /** Delete with no victimCanary: name the missing seed-pair half (mutation-only mint, GET/HEAD setup). */

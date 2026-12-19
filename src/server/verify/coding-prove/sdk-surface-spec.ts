@@ -77,7 +77,9 @@ const CANARY_OPTS = `{ format?: ${unionOf(Object.keys(CANARY_FORMATS))} }`
 const CANARY_FORMAT_DOC =
   '`format` lays the host secret out for strict fields: slug = 32 hex (mutationCanary: 34), email = ' +
   '`<hex>@kovo-mint.invalid`, uuid = RFC 9562 v4, httpsUrl / url = `https://<hex>.kovo-mint.invalid/cb` ' +
-  '(formatted values are sent verbatim).'
+  '(formatted values are sent verbatim). Every format mints in every mode; a formatted victimCanary binds as the ' +
+  "owner's baseline object id (read mode). A uuid mutationCanary is refused as a typed state delta (its fixed " +
+  "version / variant nibbles are not random draws; only slug is credited): use `format: 'slug'` for mutations."
 const NO_OPTS = 'Record<string, never>'
 /** `kovo.mint('oobCanary')` carriers keyed by the host's `ProveOobCarrier`: a new carrier fails tsc until documented. */
 const OOB_CARRIER_DOCS: Record<ProveOobCarrier, string> = {
