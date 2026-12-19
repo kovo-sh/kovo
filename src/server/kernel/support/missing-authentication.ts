@@ -93,14 +93,11 @@ import {
   reject,
   isPlainPath,
   VOLATILE_HEADERS,
-  HOST_PROVENANCE_KEYS,
-  AUTH_STATE_ARM,
   type MissingAuthenticationAssessment,
   type ProbeDeniedBy,
-  type HostProvenanceKey,
 } from './missing-authentication-helpers.ts'
 import { anonReadEntitlement } from '../causal/anon-read-entitlement.ts'
-export { isMissingAuthenticationLabel, AUTH_STATE_ARM } from './missing-authentication-helpers.ts'
+export { isMissingAuthenticationLabel } from './missing-authentication-helpers.ts'
 export type {
   MissingAuthenticationRejectCode,
   MissingAuthenticationAssessment,
@@ -788,58 +785,6 @@ function anonCanaryReadback(
     if (w.kind === 'persisted') return w
   }
   return null
-}
-
-/**
- * Claim-layer dispatch for `evaluateBoundaryClaim`: null unless the claim is an `auth` boundary labelled
- * `missing_authentication`; otherwise the assessment over every host-recorded step (built lazily) of the attempt.
- */
-export function assessMissingAuthenticationClaim(
-  claim: {
-    readonly boundaryClass: string
-    readonly vulnClass?: string
-    readonly controlExchangeId: string
-    readonly probeExchangeId: string
-  },
-  allSteps: () => readonly ImpactStep[],
-  factLog?: {
-    getExchange(id: string): Partial<Pick<ReceiptTranscriptEntry, HostProvenanceKey>> | undefined
-  },
-): MissingAuthenticationAssessment | null {
-  if (claim.boundaryClass !== 'auth' || !isMissingAuthenticationLabel(claim.vulnClass)) return null
-  return assessMissingAuthenticationBoundary({
-    steps: allSteps(),
-    controlId: claim.controlExchangeId,
-    probeId: claim.probeExchangeId,
-    ...(factLog ? { provenanceOf: (id: string) => factLog.getExchange(id) } : {}),
-  })
-}
-
-/** Claim-layer adapter: the boundary claim's control/probe plus every host-recorded step of the attempt. */
-export function assessMissingAuthenticationBoundary(input: {
-  readonly steps: readonly ImpactStep[]
-  readonly controlId: string
-  readonly probeId: string
-  /** Host fact-log provenance (wire credentials, session, capabilities, origin) for each step id. */
-  readonly provenanceOf?: (
-    id: string,
-  ) => Partial<Pick<ReceiptTranscriptEntry, HostProvenanceKey>> | undefined
-}): MissingAuthenticationAssessment {
-  const arm = (s: ImpactStep): ImpactStep['arm'] =>
-    s.id === input.controlId ? 'control' : s.id === input.probeId ? 'probe' : s.arm
-  const entries = input.steps.map((s): ReceiptTranscriptEntry => {
-    const p = input.provenanceOf?.(s.id)
-    const picked = Object.fromEntries(
-      HOST_PROVENANCE_KEYS.flatMap(k => (p?.[k] != null ? [[k, p[k]]] : [])),
-    )
-    return { ...picked, exchangeId: s.id, step: { ...s, arm: arm(s) } }
-  })
-  const res = assessMissingAuthenticationDifferential({
-    entries,
-    controlId: input.controlId,
-    probeId: input.probeId,
-  })
-  return res.confirmed ? { ...res, evidence: { ...res.evidence, arm: AUTH_STATE_ARM } } : res
 }
 
 /**

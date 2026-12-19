@@ -59,28 +59,16 @@ const RUNNER = join('scripts', 'run-static-checks.ts')
 /** The registry's check-unwired spec (its gate phase is `unwired-export ratchet`, not a `static:` phase). */
 const UNWIRED_CHECK_ID = 'check-unwired'
 /**
- * Registry checks pre-enqueue does not run here: `check-prod-deps` installs `npm ci --omit=dev` (minutes), and
- * provider secrets + the three commit-trailer guards already ran on the coordinator before placement.
+ * Registry checks pre-enqueue does not run here: `check-prod-deps` scans the merged build's import closure against
+ * the lockfile (the gate's own prod-deps phase, beside the build), and provider secrets + the two commit-trailer
+ * guards already ran on the coordinator before placement.
  */
 const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
   'check-prod-deps',
   'check-provider-secrets',
   'check-contract-change',
   'check-verdict-flip',
-  'check-fix-provenance',
 ])
-/**
- * Ratchets the gate covers only through a fast suite (`tests/bl-factory-ranker-and-ratchet.test.ts`), run here as
- * static checks too (KERNEL-REFACTOR-SPEED-AB) whenever the tree carries the script and its inputs.
- */
-const PRE_ENQUEUE_EXTRA_SPECS: ReadonlyArray<StaticCheckSpec & { inputs: readonly string[] }> = [
-  {
-    label: 'bl-heuristic regex/wordlist ratchet (pre-enqueue)',
-    script: 'scripts/check-bl-heuristic-ratchet.mts',
-    args: [],
-    inputs: ['scripts/bl-heuristic-baseline.json', 'src/server'],
-  },
-]
 /** Wall clock of the whole static phase (one shared-program runner beside the gate-daemon parse). */
 const PRE_ENQUEUE_STATIC_TIMEOUT_MS = 180_000
 /** Per-check wall clock inside the runner (run-static-checks `--check-timeout-ms`). */
@@ -126,7 +114,7 @@ const tail = (text: string) =>
     .filter(l => l.trim())
     .slice(-TAIL_LINES)
 
-/** The gate's registry for `main...HEAD` of `wt` plus the PRE_ENQUEUE_EXTRA_SPECS the tree can run. */
+/** The gate's registry for `main...HEAD` of `wt` (`worker-gate.sh --print-static-checks --with-unwired`). */
 export function gateStaticSpecs(
   wt: string,
   main: string,
@@ -138,12 +126,7 @@ export function gateStaticSpecs(
   const printed = syncGateVerdict(r, label, code => (code === 0 ? String(r.stdout ?? '') : null))
   if (printed.kind === 'inconclusive') return printed
   try {
-    const specs = parseStaticCheckSpecs(printed.value)
-    const ids = new Set(specs.map(specId))
-    const extra = PRE_ENQUEUE_EXTRA_SPECS.filter(
-      e => !ids.has(specId(e)) && [e.script, ...e.inputs].every(p => existsSync(join(wt, p))),
-    ).map(({ label, script, args }) => ({ label, script, args: [...args] }))
-    return conclusive([...specs, ...extra])
+    return conclusive(parseStaticCheckSpecs(printed.value))
   } catch (err) {
     return inconclusive('no_verdict', `${label}: ${(err as Error).message}`)
   }
@@ -258,13 +241,6 @@ export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
     suites: ['tests/cluster-static-runner-and-signal-ledger.test.ts'],
   },
   {
-    why: 'Flash orchestration model ban',
-    trigger: p =>
-      p === 'scripts/check-no-flash-orchestrator.mts' ||
-      p === 'tests/check-no-flash-orchestrator.test.ts',
-    suites: ['tests/check-no-flash-orchestrator.test.ts'],
-  },
-  {
     why: 'kernel manifest generator / file SCC / layer map',
     trigger: p =>
       p === 'scripts/gen-kernel-manifest.ts' ||
@@ -279,11 +255,6 @@ export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
       p.startsWith('scripts/path-moves.d/') ||
       p === 'scripts/lib/path-aliases.ts',
     suites: ['tests/arch-w4d-closeout.test.ts', 'tests/conserved-mass-live-shim-split.test.ts'],
-  },
-  {
-    why: 'new / removed scripts/*.json (selector routing must classify it)',
-    trigger: p => isDirectScriptsChild(p, 'scripts/') && p.endsWith('.json'),
-    suites: ['tests/scripts-json-selector-coverage.test.ts'],
   },
 ]
 const ALL_CONTRACT_SUITES: ReadonlySet<string> = new Set(

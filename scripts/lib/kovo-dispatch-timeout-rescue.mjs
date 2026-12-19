@@ -37,7 +37,7 @@ export const REMOTE_SIGNAL_PID_WAIT_MS = PID_WAIT_TRIES * 500 + 5000
 export const timeoutCheckpointSubject = stream => `wip(${stream}): timeout-checkpoint`
 const resumeCheckpointSubject = stream => `wip(${stream}): resume-checkpoint before placement`
 
-/** check-agent-docs-author trailer value a Neon host checkpoint commit attests (branch-name independent). */
+/** Agent-docs-author trailer value a Neon host checkpoint commit attests (branch-name independent). */
 export const AGENT_DOCS_AUTHOR_TRAILER = 'Agent-docs-author: gemini-4-neon'
 
 /**

@@ -20,6 +20,8 @@ import {
   type ResourceScopedRbacInput,
 } from '../src/server/kernel/oracles/resource-scoped-rbac.ts'
 import { framesNoContent, writeAck, type AckFrame } from '../src/server/kernel/support/write-ack.ts'
+import { stateDelta } from '../src/server/kernel/invariants/oracle-invariants-1.ts'
+import { statusFramesNoContent } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -142,4 +144,20 @@ test('@kernel K4 writeAck: RFC 9110 bodiless frames are an empty ack only when t
     framesNoContent({ ...head, requestHeaders: { 'x-http-method-override': 'GET' } }),
     false,
   )
+})
+
+test('@kernel G9 statusFramesNoContent: a bare status frames no content only as a `204`', () => {
+  assert.equal(statusFramesNoContent(204), true)
+  // A `304` (revalidation) or a `HEAD` needs its request line; a bare status never reads as either.
+  for (const s of [null, 100, 200, 201, 205, 304, 404, 410])
+    assert.equal(statusFramesNoContent(s), false, `${s}`)
+  // The `stateDelta` deletion reading folds onto it: `204` / `404` / `410` with no after-state delete, `304` never does.
+  for (const [s, deleted] of [
+    [204, true],
+    [404, true],
+    [410, true],
+    [304, false],
+    [200, false],
+  ] as const)
+    assert.equal(stateDelta({ a: 1 }, undefined, s).deleted, deleted, `${s}`)
 })

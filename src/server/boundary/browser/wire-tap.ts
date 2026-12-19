@@ -21,9 +21,9 @@ import { randomUUID } from 'node:crypto'
 import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
-import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { headerCI } from '../../core/http/header-read.ts'
-import { CONNECTION_SPECIFIC, HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
+import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
+import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { NamedSecret } from '../../redact.ts'
@@ -31,7 +31,6 @@ import { decodeOperationIntent, operationLedgerForRun } from '../ledger/operatio
 import { BrokerCircuitOpen, BrokerDenied } from '../transport/broker.ts'
 import type { BrokerExchangeResult, Grant, RequestBroker } from '../transport/broker.ts'
 import type { AdmissionBudgetReasonCode } from '../transport/request-admission.ts'
-import { isRfcRequestCredentialHeader } from '../transport/request-admission-headers.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import type {
   AssetOriginScope, BrowserSeedCookie, classifyBrowserHttpRequest, resolvePersonaForBrowserRequest,
@@ -39,7 +38,10 @@ import type {
 import type { BrowserHarvestMode } from './scoped-browser-types.ts'
 import { isFrameworkRpcPost } from './scoped-browser-request-policy.ts'
 import { wireGuardRefuses, type BrowserRequestGuard } from './wire-tap-request-guard.ts'
-import { BROWSER_PLACEHOLDER_MARKER } from './scoped-browser-wire-vault.ts'
+import {
+  brokerBodyFieldsOf, browserForwardedHeaders, isImmutableCacheControl, isStaticResourceType, tappedBodyOf, tappedBodyText,
+  variesOnCredentials, type TappedBody, type TappedBodySource,
+} from './wire-tap-resource-types.ts'
 import { alignSeedCookieDomain, toPlaywrightSeedCookie } from './session-seed.ts'
 import { admitVisitSecrets, pageResponseOf, type PageResponse, type RawUpstreamResponse } from './wire-tap-page-response.ts'
 import { bindVisitRawCustody } from './wire-tap-raw-custody.ts'
@@ -56,8 +58,6 @@ export { affordanceFingerprint, routerTrailInitScript } from './wire-tap-navigat
 const maxXhrBodyCharsPerVisit = 262_144
 /** Per-response ceiling; route maps and config tables are small, listings can be large. */
 const maxXhrBodyCharsPerRecord = 65_536
-/** Passive sub-resources never carry an operation; the ledger records operation-bearing requests only. */
-const STATIC_RESOURCE_TYPES = new Set(['image', 'stylesheet', 'font', 'media', 'script', 'manifest', 'texttrack'])
 /** Read-only-gate denials a bundle-verified APQ hash may clear (never scope / origin / protocol denials). */
 const APQ_PASS_OVERRIDABLE_REASONS = new Set(['tier_too_low', 'readonly_environment'])
 /** Captured-frame ceilings (structural sink): per-frame request / response body chars and per-visit total. */
@@ -75,7 +75,7 @@ const capturableResponseMediaRe = /json|x-component|text\/|javascript|graphql/i
 const APQ_NOT_FOUND_BODY = JSON.stringify({ errors: [{ message: 'PersistedQueryNotFound', extensions: { code: 'PERSISTED_QUERY_NOT_FOUND' } }] })
 
 export interface WireTapRoute {
-  request(): NavigationRequestFacts & { url(): string; method(): string; headers(): Record<string, string>; postData(): string | null }
+  request(): NavigationRequestFacts & TappedBodySource & { url(): string; method(): string; headers(): Record<string, string> }
   abort(errorCode?: string): Promise<void>
   fulfill(response: { status?: number; headers?: Record<string, string>; contentType?: string; body?: string | Buffer }): Promise<void>
 }
@@ -151,6 +151,18 @@ export interface WireTapEvent {
   readonly exchange: BrokerExchangeResult | null
   readonly assetHydration: boolean
   readonly error?: unknown
+  /** What the hop handed the broker: method, forwarded headers, exact body and its admission. */
+  readonly hop: WireTapHopFacts
+}
+
+/** The request one hop forwarded (unredacted host custody) and the origin admission it entered the broker on. */
+export interface WireTapHopFacts {
+  readonly method: string
+  readonly resourceType: string
+  readonly headers: RawCallerHeaders
+  readonly body: TappedBody
+  /** The very admission object `site.quiesceOf` resolved for this hop (`null`: refused before admission). */
+  readonly admission: BrowserHopQuiesce | null
 }
 
 /** Call sites forward step fields verbatim; `undefined` means "absent" and is stripped before the broker call. */
@@ -309,8 +321,11 @@ export function jarDeletedMirrorCookieNames(
  */
 async function mirrorJarCookies(
   context: WireTapContext, site: WireTapSite, persona: string | undefined, origin: string, exchange: BrokerExchangeResult,
+  lease: { readonly assignmentId?: string },
 ): Promise<void> {
-  const { session, runId, assignmentId, sessionGroupRole } = site.brokerScope
+  const { session, runId, sessionGroupRole } = site.brokerScope
+  // The jar the hop actually rode: a round lease's hop is keyed under the lease's worker (`brokerLeaseOf`).
+  const assignmentId = lease.assignmentId ?? site.brokerScope.assignmentId
   try {
     const cookies = site.broker.sessionCookiesForBrowser({ ...(persona ? { persona } : {}), session, runId, assignmentId, sessionGroupRole }, origin)
     if (context.clearCookies) {
@@ -419,35 +434,6 @@ function staticChunkCacheFor(grant: Grant, runId: string, create: boolean): Stat
   return cache
 }
 
-/** RFC 9111 §5.2 `Cache-Control` as a lower-cased name -> value map (quoted-string unquoted; first occurrence wins). */
-function cacheControlDirectives(value: string): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const part of value.split(',')) {
-    const eq = part.indexOf('=')
-    const name = (eq < 0 ? part : part.slice(0, eq)).trim().toLowerCase()
-    if (!name || out.has(name)) continue
-    const raw = eq < 0 ? '' : part.slice(eq + 1).trim()
-    out.set(name, raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw)
-  }
-  return out
-}
-
-/** `Cache-Control` admits cross-visit reuse: `immutable`, or `public` + positive `max-age`, never private / no-store. */
-function isImmutableCacheControl(value: string): boolean {
-  if (!value) return false
-  const directives = cacheControlDirectives(value)
-  if (directives.has('private') || directives.has('no-store') || directives.has('no-cache')) return false
-  if (directives.has('immutable')) return true
-  // RFC 9111 §1.2.2 delta-seconds: ASCII digits only (no sign, exponent, or fraction).
-  const maxAge = directives.get('max-age') ?? ''
-  return directives.has('public') && /^[0-9]+$/.test(maxAge) && Number(maxAge) > 0
-}
-
-/** `Vary` names a canonical credential header (or `*`): the representation is per-principal and never replayable. */
-function variesOnCredentials(value: string): boolean {
-  return value.toLowerCase().split(',').some(v => v.trim() === '*' || CREDENTIAL_HEADERS.has(v.trim()))
-}
-
 /** Persona-partitioned cache key: `(personaId, origin, url)`; one persona's chunk never serves another's page. */
 interface StaticChunkKey {
   readonly runId: string
@@ -552,7 +538,10 @@ interface TappedRequest {
   readonly url: URL
   readonly method: string
   readonly headers: Record<string, string>
+  /** UTF-8 view of {@link TappedRequest.wireBody} (intent decoding, ledgers, guards). */
   readonly body: string | null
+  /** The exact bytes Chromium sent (B5: forwarded losslessly). */
+  readonly wireBody: TappedBody
   readonly resourceType: string
   /** Genuine Chromium navigation fact: only a main-frame document navigation can be a visit's `documentLoad` hop. */
   readonly navigation: TappedNavigation
@@ -563,7 +552,7 @@ type LedgerTap = (disposition: OperationDisposition, persona: string | undefined
 /** Decode the intent BEFORE policy evaluation; returns the row recorder (null when unscoped to a run / passive). */
 function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null {
   const runId = site.brokerScope.runId
-  if (!runId || STATIC_RESOURCE_TYPES.has(req.resourceType)) return null
+  if (!runId || isStaticResourceType(req.resourceType)) return null
   const intent = decodeOperationIntent({ url: req.url, method: req.method, headers: req.headers, body: req.body, secrets: site.secrets })
   const ledger = operationLedgerForRun(runId)
   return (disposition, persona, denyReason) => {
@@ -575,17 +564,6 @@ function openLedgerTap(site: WireTapSite, req: TappedRequest): LedgerTap | null 
       source: disposition === 'denied_policy' ? 'denied_intent' : 'wire',
     })
   }
-}
-
-/**
- * Page header the broker owns and never takes from Chromium (exact lowercase equality): the RFC credential carriers
- * (the broker injects persona custody), RFC 9110 hop-by-hop / framing fields, and the `sec-fetch-*` / `sec-ch-*`
- * fetch-metadata families of the page's own navigation context.
- */
-function isBrowserForwardForbidden(name: string): boolean {
-  const lower = name.toLowerCase()
-  return isRfcRequestCredentialHeader(lower) || HOP_BY_HOP_HEADERS.has(lower) ||
-    lower.startsWith('sec-fetch-') || lower.startsWith('sec-ch-')
 }
 
 /**
@@ -619,14 +597,12 @@ function brokerScopeOf(site: WireTapSite): DefinedBrokerScope {
 
 async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, site: WireTapSite, req: TappedRequest, assetHydration: boolean, persona: string | undefined, tap: LedgerTap | null): Promise<void> {
   const { url, method, resourceType } = req
-  const forwardedHeaders: Record<string, string> = {}
-  for (const [k, v] of Object.entries(req.headers)) {
-    // Host placeholders (wire-vault) never travel to the broker: it injects the persona's real credentials itself.
-    if (isBrowserForwardForbidden(k) || v.includes(BROWSER_PLACEHOLDER_MARKER)) continue
-    // Passive asset hydration never carries persona/tenant context (`x-*`) headers to a CDN origin.
-    if (assetHydration && k.toLowerCase().startsWith('x-')) continue
-    forwardedHeaders[k] = v
-  }
+  // B5: an anonymous page's or a control hop forwards no page-set credential value; B4: never a cache validator.
+  const credentialless = site.persona === undefined || site.brokerScope.sessionGroupRole === 'control'
+  const principal = credentialless ? 'credentialless' : 'credentialed'
+  const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
+  const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
+  let admission: BrowserHopQuiesce | null = null
   const scope = brokerScopeOf(site)
   const base = { method, url: '', origin: url.origin, resourceType }
   const cacheKey = staticChunkKey(site, req, assetHydration, persona)
@@ -635,13 +611,14 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   const hop = openBrowserHopDispatch({ grant: site.grant, url, method, assetHydration })
   try {
     // A proof round's page re-enters the round's own exclusive hold on the origin instead of queueing behind it.
-    const lease = brokerLeaseOf(await site.quiesceOf(url.origin))
+    admission = await site.quiesceOf(url.origin)
+    const lease = brokerLeaseOf(admission)
     const exchange = await site.broker.executeHttp({
       origin: url.origin,
       method: method as 'GET' | 'HEAD' | 'OPTIONS' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
       pathAndQuery: url.pathname + url.search,
       headers: forwardedHeaders,
-      ...(req.body !== null ? { body: req.body } : {}),
+      ...brokerBodyFieldsOf(req.wireBody),
       ...(persona ? { persona } : {}),
       // Host-attested app-JS origin: only page fetch/XHR teaches the jar the app's echoed CSRF cookie (C99 M5).
       ...(!assetHydration && (resourceType === 'fetch' || resourceType === 'xhr')
@@ -666,7 +643,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       return
     }
     // Only responses that rotate the jar (`Set-Cookie`, incl. on followed hops) need a Playwright cookie mirror.
-    if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange)
+    if (!assetHydration && rotatesJar(exchange)) await mirrorJarCookies(context, site, persona, url.origin, exchange, lease)
     if (exchange.bodyTruncated) failTruncatedResponse(req, exchange)
     tap?.('sent', persona)
     const page = pageResponseOf(exchange, capture.raw)
@@ -676,7 +653,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     const previewEligible = url.origin === site.pageOrigin || (!assetHydration && site.grant.canRead(url.origin))
     let frame: WireTapCapturedFrame | undefined
     if (!assetHydration && previewEligible) {
-      if (STATIC_RESOURCE_TYPES.has(resourceType)) emitJsChunk(site, req, exchange)
+      if (isStaticResourceType(resourceType)) emitJsChunk(site, req, exchange)
       else if (site.onCapturedFrame) {
         frame = buildCapturedFrame(site, req, forwardedHeaders, exchange, persona)
         try { site.onCapturedFrame(frame) } catch { /* sink failures never break the page */ }
@@ -690,7 +667,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
       url: redact(url.href, site.secrets),
       status: exchange.status,
       ...(isXhrRecord(req) ? captureXhrJsonBody(exchange, previewEligible, site.secrets, site.xhrBodyBudget) : {}),
-    }, { url, exchange, assetHydration, ...(frame ? { frame } : {}) })
+    }, { url, exchange, assetHydration, hop: { ...facts, admission }, ...(frame ? { frame } : {}) })
     await route.fulfill({
       status: exchange.status,
       headers: safeFulfillHeaders(page.headers, redirectTarget),
@@ -701,7 +678,9 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
     const failure = failureDisposition(err)
     tap?.(failure.disposition, persona, failure.reason)
     site.onDenied(deniedRequestOf(url.href, req.navigation, { kind: 'broker_failed', code: failure.reason }))
-    site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, { url, exchange: null, assetHydration, error: err })
+    site.onRecord({ ...base, url: redact(url.href, site.secrets), status: null }, {
+      url, exchange: null, assetHydration, error: err, hop: { ...facts, admission },
+    })
     await route.abort('blockedbyclient').catch(() => undefined)
   } finally { hop.settle() } // EP-W0 pre-send span: unadmitted = no trace; admitted, never recorded = abandoned span
 }
@@ -723,8 +702,16 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   }
   const url = URL.parse(rawUrl)
   if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(() => undefined); return }
+  const headers = request.headers()
+  const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
+  if (wireBody.kind === 'unavailable') {
+    // B5: a declared body Chromium does not expose (or only lossily) is never sent body-less (fail closed).
+    deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })
+    await route.abort('blockedbyclient').catch(() => undefined)
+    return
+  }
   const req: TappedRequest = {
-    url, method, headers: request.headers(), body: request.postData(), resourceType: request.resourceType(), navigation,
+    url, method, headers, body: tappedBodyText(wireBody), wireBody, resourceType: request.resourceType(), navigation,
   }
   const tap = openLedgerTap(site, req)
   const { grant } = site

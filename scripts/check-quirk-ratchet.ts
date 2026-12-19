@@ -144,15 +144,71 @@ function workingIdentities(repo: string, spec: InventorySpec): { path: string; i
     .map(path => ({ path, id: identityOf(spec, path, readFileSync(resolve(repo, path), 'utf8')) }))
 }
 
-function baseIdentities(repo: string, base: string, spec: InventorySpec): string[] | null {
+/**
+ * Paths under the inventory roots whose content at `base` differs from the working tree (added, modified, deleted,
+ * type-changed; renames split into delete + add). One `git diff`, so an untouched inventory costs zero blob reads.
+ */
+function changedSinceBase(repo: string, base: string): Set<string> {
+  const roots = INVENTORIES.map(spec => spec.root)
+  const out = git(repo, ['diff', '--name-only', '-z', '--no-renames', base, '--', ...roots])
+  if (out === null) throw fail(`cannot diff ${roots.join(' ')} against ${base}`)
+  return new Set(lines(out, '\0'))
+}
+
+/** Reads `<base>:<path>` blobs with ONE `git cat-file --batch` process (fail closed on any missing object). */
+function readBaseBlobs(repo: string, base: string, paths: readonly string[]): Map<string, string> {
+  const blobs = new Map<string, string>()
+  if (!paths.length) return blobs
+  if (paths.some(p => p.includes('\n')))
+    throw fail(`unsupported newline in a record path at ${base}`)
+  let out: Buffer
+  try {
+    out = execFileSync('git', ['-C', repo, 'cat-file', '--batch'], {
+      input: paths.map(p => `${base}:${p}\n`).join(''),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      maxBuffer: 256 << 20,
+    })
+  } catch (err) {
+    throw fail(`cannot read record blobs at ${base}: ${(err as Error).message}`)
+  }
+  let at = 0
+  for (const path of paths) {
+    const eol = out.indexOf(0x0a, at)
+    const header = eol < 0 ? '' : out.toString('utf8', at, eol)
+    const m = /^[0-9a-f]+ blob (\d+)$/.exec(header)
+    if (!m) throw fail(`cannot read ${path} at ${base} (${header || 'truncated cat-file output'})`)
+    const end = eol + 1 + Number(m[1])
+    if (end > out.length) throw fail(`truncated cat-file output for ${path} at ${base}`)
+    blobs.set(path, out.toString('utf8', eol + 1, end))
+    at = end + 1
+  }
+  return blobs
+}
+
+/**
+ * Identities at `base`. A base record whose path is unchanged in the working tree has byte-identical content, so its
+ * identity is the working one; only changed / deleted records are read back from the base blob.
+ */
+function baseIdentities(
+  repo: string,
+  base: string,
+  spec: InventorySpec,
+  working: readonly { path: string; id: string }[],
+  changed: ReadonlySet<string>,
+): string[] | null {
   const listed = git(repo, ['ls-tree', '-r', '-z', '--name-only', base, '--', spec.root])
   if (listed === null) throw fail(`cannot list ${spec.root} at ${base}`)
   const paths = lines(listed, '\0').filter(isRecordPath)
   if (!paths.length) return null
+  const workingId = new Map(working.map(r => [r.path, r.id]))
+  const stale = paths.filter(p => changed.has(p) || !workingId.has(p))
+  const blobs = readBaseBlobs(repo, base, stale)
   return paths.map(path => {
-    const text = git(repo, ['show', `${base}:${path}`])
-    if (text === null) throw fail(`cannot read ${path} at ${base}`)
-    return identityOf(spec, path, text)
+    const text = blobs.get(path)
+    if (text !== undefined) return identityOf(spec, path, text)
+    const id = workingId.get(path)
+    if (id === undefined) throw fail(`cannot read ${path} at ${base}`)
+    return id
   })
 }
 
@@ -209,11 +265,12 @@ function run(argv: string[]): { code: number; report: Record<string, unknown> } 
   const allowNewAxis = values['allow-new-axis']
   const base = resolveBase(repo, values.base)
   const allowed = base ? allowTrailers(repo, base) : new Set<string>()
+  const changed = base ? changedSinceBase(repo, base) : new Set<string>()
   const violations: Violation[] = monolithicLedgers(repo)
   const reports: InventoryReport[] = []
   for (const spec of INVENTORIES) {
     const cur = workingIdentities(repo, spec)
-    const prev = base ? baseIdentities(repo, base, spec) : null
+    const prev = base ? baseIdentities(repo, base, spec, cur, changed) : null
     if (!cur.length && prev === null) continue
     const ids = cur.map(r => r.id)
     const fp = ids.filter(isFpKey)

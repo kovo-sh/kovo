@@ -45,7 +45,7 @@
     },
     {
       "file": "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "maxLines": 1232,
+      "maxLines": 1219,
       "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts)",
       "sunsetTicket": "C95-S4"
     },

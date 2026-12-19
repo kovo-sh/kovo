@@ -23,7 +23,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
-import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
+import { sealLiveEvidenceView, witnessedBodyCustody } from '../evidence-view/seal.ts'
 import type {
   EvidenceView,
   OutcomeOracleSealExchange,
@@ -984,11 +984,12 @@ type ArchiveRead = { readonly bytes: Buffer } | { readonly reject: FileBoundaryR
 /** Raw archive bytes: sealed base64 custody first; the text body only when it round-trips to UTF-8 losslessly. */
 function archiveOf(r: Round, ex: WWE): ArchiveRead {
   if (wireHeaderValues(ex.responseHeaders).malformed) return { reject: 'response_unrecorded' }
-  const b64 = ex.responseBodyBase64
-  if (b64 !== undefined) {
-    if (ex.responseBodyTruncated !== false) return { reject: 'archive_body_truncated' }
-    if (b64.length > MAX_BODY_CHARS) return { reject: 'response_unrecorded' }
-    return { bytes: Buffer.from(b64, 'base64') }
+  const custody = witnessedBodyCustody(ex)
+  if (custody === null) return { reject: 'response_unrecorded' }
+  if (custody.kind === 'withheld') return { reject: 'archive_body_truncated' }
+  if (custody.kind === 'bytes') {
+    if (custody.base64.length > MAX_BODY_CHARS) return { reject: 'response_unrecorded' }
+    return { bytes: Buffer.from(custody.base64, 'base64') }
   }
   const t = r.body(ex, 'response')
   if (t === null || t.length > MAX_BODY_CHARS) return { reject: 'response_unrecorded' }

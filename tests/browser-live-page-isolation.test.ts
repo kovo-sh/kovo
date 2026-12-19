@@ -389,6 +389,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: [],
       entry,
+      jar: { jar: 'lease' },
     })
     await live.close()
     assert.equal(seen.length, 1)

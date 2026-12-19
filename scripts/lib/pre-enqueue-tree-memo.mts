@@ -1,0 +1,57 @@
+/**
+ * `checkMergedTree` behind the content-addressed `tsc` memo (`openGateMemo`; the static ratchets memoize per check).
+ *
+ * Every half that typechecks consults the memo: the unsharded check AND shard 1's `--checks-only` half
+ * (`shard: { kind: 'tsc-and-tests' }`, pre-enqueue-shard-run.mts overlap), so a sharded check hits on exactly the
+ * same (tree, base, toolchain) key as an unsharded one. Only a test-only shard (`shard: 'tests'`) never opens it: it
+ * runs no typecheck to skip or to record.
+ *
+ * A memo hit runs the static ratchets here, then only the test half (`shard: 'tests'`): `tsc: 'memo-hit'`. A miss runs
+ * the full check and records a clean `tsc: 'ok'` pass (a FAIL or a skipped typecheck is never recorded).
+ */
+import { spawnSync } from 'node:child_process'
+import { preEnqueueCommand } from './gate-batch-dispatch.mts'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import type { PreEnqueueDeps, PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
+import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
+import { openGateMemo } from './pre-enqueue-tree-attestation.mts'
+import { checkMergedTree } from './pre-enqueue-tree-check.mts'
+
+type Stats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
+type TreeDeps = Parameters<typeof checkMergedTree>[3]
+/** The memo's collaborators (production: the real memo, tree check and ratchets). */
+interface TreeMemoSeams {
+  readonly open: typeof openGateMemo
+  readonly check: typeof checkMergedTree
+  readonly statics: typeof startPreEnqueueStaticRatchets
+}
+const SEAMS: TreeMemoSeams = {
+  open: openGateMemo,
+  check: checkMergedTree,
+  statics: startPreEnqueueStaticRatchets,
+}
+
+export function memoCheckMergedTree(
+  wt: string,
+  prep: { main: string; changedFiles: readonly string[] },
+  stats: Stats,
+  deps: TreeDeps,
+  seams: TreeMemoSeams = SEAMS,
+): InfraVerdict<PreEnqueueResult> {
+  const memo = deps.shard === 'tests' ? null : seams.open(wt, prep.main, deps.env ?? process.env)
+  if (!memo?.hit('tsc')) {
+    const r = seams.check(wt, prep, stats, deps)
+    if (r.kind === 'conclusive' && r.value.ok && r.value.tsc === 'ok') memo?.pass('tsc')
+    return r
+  }
+  const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)
+  const spawn = deps.spawnSync ?? (spawnSync as NonNullable<PreEnqueueDeps['spawnSync']>)
+  const statics = seams.statics(wt, prep.main, env, preEnqueueCommand(wt, env, spawn))
+  if (statics.kind === 'inconclusive') return statics
+  const settled = statics.value?.settle() ?? conclusive(null)
+  if (settled.kind === 'inconclusive') return settled
+  if (settled.value) return conclusive({ ok: false, ...settled.value, ...stats(0, 0, 'static') })
+  const r = seams.check(wt, prep, stats, { ...deps, shard: 'tests' })
+  return r.kind === 'conclusive' && r.value.ok ? conclusive({ ...r.value, tsc: 'memo-hit' }) : r
+}

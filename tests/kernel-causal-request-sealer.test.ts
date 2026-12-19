@@ -13,7 +13,7 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import { settleCrossTenantDeltaRequest } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import { settleCrossTenantDeltaRequest } from '../src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type {

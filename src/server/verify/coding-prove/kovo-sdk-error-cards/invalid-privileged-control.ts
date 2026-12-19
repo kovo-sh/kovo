@@ -7,24 +7,18 @@ export const INVALID_PRIVILEGED_CONTROL_CARD: KovoSdkRejectCodeCard<'invalid_pri
     codes: ['invalid_privileged_control'],
     oracle: 'intra_tenant_rbac',
     mode: 'bfla',
-    why:
-      'the `privilegedControl` exchange does not show the probed operation committing for a distinct higher-role user ' +
-      "of the probe's tenant, on the probe's exact target, before the probe; the verdict reason names the fault.",
+    why: "no higher role of the probe's tenant commits its exact operation first.",
     steps: [
-      "Send `privilegedControl` as a distinct higher-role user on the probe's exact URL and operation, before " +
-        '`beforeRead` and `probe`.',
-      'A `302` / `303` redirect commits nothing by itself: carry a fresh `kovo.mint("mutationCanary")` in the ' +
-        "control's own request, then bind `beforeRead` to a higher-role read that serves it, before the probe.",
-      'Give the probe its own distinct `kovo.mint("mutationCanary")` and bind `afterRead` to the same read after it.',
+      "Send `privilegedControl` first, as the higher role, on the probe's URL and method.",
+      'A `302` commits nothing: give each write its own canary and read it back.',
     ],
     example: `const { admin, owner, anon } = kovo.users
-if (!admin || !owner || !anon) throw new Error('needs two ranked users of one tenant')
-const url = '/fixture-a/settings'
-const write = (label: string) => ({ method: 'POST', form: { label } })
-kovo.bind({ privilegedControl: await admin.fetch(url, write(kovo.mint('mutationCanary'))) })
+if (!admin || !owner) throw new Error('needs two ranked users')
+const url = '/fixture-a/settings', w = (label: string) => ({ method: 'POST', form: { label } })
+kovo.bind({ privilegedControl: await admin.fetch(url, w(kovo.mint('mutationCanary'))) })
 kovo.bind({ beforeRead: await admin.fetch(url) })
-await anon.fetch(url, write('anon'))
-kovo.bind({ probe: await owner.fetch(url, write(kovo.mint('mutationCanary'))) })
+await anon.fetch(url, w('anon'))
+kovo.bind({ probe: await owner.fetch(url, w(kovo.mint('mutationCanary'))) })
 kovo.bind({ afterRead: await admin.fetch(url) })
 `,
   }

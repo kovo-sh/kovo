@@ -127,6 +127,8 @@ async function renderArm(
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: [],
       entry: { kind: 'sealed', document: doc },
+      // A sealed arm rides its own forked jar: one arm's rotations never reach its twin.
+      jar: { jar: 'lease' },
     })
   } catch (err) {
     // Round cancellation stays a cancellation; any other open failure is the arm's gap.

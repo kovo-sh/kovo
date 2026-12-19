@@ -157,6 +157,8 @@ describe('front-loaded why: / fix: in kovo-run --prove stdout', () => {
     const gap: RoundRejectFacts = {
       kind: 'role_premise_gap',
       probeMethod: 'POST',
+      probePath: '/fixture-a/flags',
+      probePersona: 'member',
       denialWitnessCount: 0,
       unresolved: null,
       writeDenialWitnesses: 0,
@@ -282,6 +284,8 @@ describe('typed topology / slot / field-scope / bfla pivots', () => {
     const gap = (denialWitnessCount: number): RoundRejectFacts => ({
       kind: 'role_premise_gap',
       probeMethod: 'POST',
+      probePath: '/fixture-a/flags',
+      probePersona: 'member',
       denialWitnessCount,
       unresolved: null,
       writeDenialWitnesses: 0,

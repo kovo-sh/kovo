@@ -241,6 +241,18 @@ export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly
       ]
     case 'aborted':
       return [`auto_settle: ${plan.settle.op} not promoted: the run was aborted`]
+    case 'held_destructive': {
+      const { match: m, cause } = plan.settle
+      const why =
+        cause === 'cleanup_warnings'
+          ? 'an afterEach restore of this round failed'
+          : 'this round wrote state no kovo.diff victimSetup created'
+      return [
+        `auto_settle: held ${m.op} control=${m.control} probe=${m.probe} 2xx: ${why}, and a proof replays the ` +
+          'script twice more; not promoted. Create the mutated object in victimSetup (or fix the restore), ' +
+          `or replay explicitly: ${autoSettleProveOf(id, plan.settle)}`,
+      ]
+    }
     case 'ambiguous': {
       const { diffCalls, matches, candidates } = plan.settle
       const ops = matches.map(m => `${m.op} control=${m.control} probe=${m.probe} 2xx`).join('; ')
@@ -268,7 +280,7 @@ function autoSettleJson(id: string, plan: AutoSettlePlan) {
   const prove =
     plan.settle.kind === 'ambiguous'
       ? plan.settle.candidates.map(c => autoSettleProveOf(id, c))
-      : plan.settle.kind === 'promote'
+      : plan.settle.kind === 'promote' || plan.settle.kind === 'held_destructive'
         ? [autoSettleProveOf(id, plan.settle)]
         : []
   return { plan: plan.kind, reading, ...facts, prove }

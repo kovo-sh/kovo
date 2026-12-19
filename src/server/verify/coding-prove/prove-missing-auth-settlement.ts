@@ -1,0 +1,85 @@
+/**
+ * Prove-host `missing_authentication` settlement (`layer: verify`, CWE-306): routes round-recorded fact-log entries to
+ * the untouched `assessMissingAuthenticationDifferential` kernel evaluator. The control arm is the round's
+ * role:'control' exchange (else the first authenticated 2xx), the probe its role:'probe' exchange (else the first
+ * anonymous one); both are rebuilt solely from the host fact log. Never decides a verdict itself.
+ */
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { normalizePathTemplate } from '../../core/url/path-shape.ts'
+import { assessMissingAuthenticationDifferential } from '../../kernel/support/missing-authentication.ts'
+import type { ImpactStep } from '../../oracle-invariants.ts'
+import { assertNever } from '../../run-status.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import { FACT_LOG_UNBOUND } from './prove-host-ports.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
+import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
+
+/** `missing_authentication` (CWE-306) -> `assessMissingAuthenticationDifferential` over round fact-log entries. */
+export function settleMissingAuthentication(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): RoundExecutionResult {
+  const pathTemplate = inferPathTemplate(input, state.exchanges)
+  switch (core.evidence.kind) {
+    case 'recorded':
+      break
+    case 'unbound':
+      return rejectedSettlement(
+        pathTemplate,
+        FACT_LOG_UNBOUND,
+        `Oracle "missing_authentication" requires a bound host fact log (${core.evidence.reason}).`,
+        FACT_LOG_UNBOUND,
+      )
+    default:
+      return assertNever(core.evidence, 'ProveEvidenceBinding')
+  }
+  const { factLog, recordedIds } = core.evidence
+  const recorded = state.exchanges.filter(e => recordedIds.has(e.exchangeId))
+  if (recorded.length === 0) {
+    return rejectedSettlement(
+      pathTemplate,
+      'evidence_not_in_fact_log',
+      'Oracle "missing_authentication" requires recorded fact-log evidence.',
+      'evidence_not_in_fact_log',
+    )
+  }
+  const control =
+    recorded.find(e => e.roleTag === 'control') ??
+    recorded.find(e => e.actorPersona !== 'anonymous' && e.status >= 200 && e.status < 300)
+  const probe =
+    recorded.find(e => e.roleTag === 'probe') ??
+    recorded.find(e => e.actorPersona === 'anonymous' && e.exchangeId !== control?.exchangeId)
+  const armOverrides = new Map<string, ImpactStep['arm']>()
+  if (control) armOverrides.set(control.exchangeId, 'control')
+  if (probe) armOverrides.set(probe.exchangeId, 'probe')
+  const roundIds = new Set(recorded.map(e => e.exchangeId))
+  const entries = (factLog.toReceiptTranscript({ armOverrides }).entries ?? []).filter(e =>
+    roundIds.has(e.exchangeId),
+  )
+  const res = assessMissingAuthenticationDifferential({
+    entries,
+    ...(control ? { controlId: control.exchangeId } : {}),
+    ...(probe ? { probeId: probe.exchangeId } : {}),
+    ...(probe ? { target: { method: probe.method, pathAndQuery: probe.pathAndQuery } } : {}),
+  })
+  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
+  if (!res.confirmed) {
+    return rejectedSettlement(
+      resolvedPath,
+      machineCode('missing_authentication_rejected', res.rejectedBy),
+      res.reason,
+      'missing_authentication',
+    )
+  }
+  return confirmedSettlement(res.confirmed, resolvedPath, 'confirmed', {
+    oracle: 'missing_authentication',
+    vulnClass: 'missing_authentication',
+    evidence: res.evidence,
+    exchangeIds: recorded.map(e => e.exchangeId),
+  })
+}

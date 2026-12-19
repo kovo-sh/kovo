@@ -42,6 +42,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveLocalPath } from './lib/kovo-paths.mts'
 import { parseProgressHeartbeats, timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
+import { installHangupAsTerm, sweepGroupOnExit } from './lib/dispatch-teardown.mts'
 import {
   DEFAULT_JOB_KIND,
   CAPACITY_WAIT_REASONS,
@@ -213,6 +214,7 @@ export function resolveRemoteBundleConfig(job, opts = {}) {
     ...(job.remoteBranch ? { branch: job.remoteBranch } : {}),
     baseRef: job.remoteBaseRef ?? 'HEAD',
     ...(job.remoteExtraRefs?.length ? { extraRefs: job.remoteExtraRefs } : {}),
+    ...(job.remoteAttach?.length ? { attach: job.remoteAttach } : {}),
     ...(job.repoDir || job.cwd ? { repoDir: job.repoDir ?? job.cwd } : {}),
   }
 }
@@ -227,6 +229,7 @@ export function buildRemoteExecArgs(job, node, bundleCfg) {
     ...(bundleCfg.remoteRepoDir ? ['--remote-repo', bundleCfg.remoteRepoDir] : []),
     '--base-ref', bundleCfg.baseRef ?? 'HEAD',
     ...(bundleCfg.extraRefs ?? []).flatMap((ref) => ['--extra-ref', ref]),
+    ...(bundleCfg.attach ?? []).flatMap((path) => ['--attach', path]),
     '--job-name', job.name,
     '--job-kind', job.kind ?? DEFAULT_JOB_KIND,
     '--node-name', node.name,
@@ -781,6 +784,8 @@ export function runBatch(opts, deps = {}) {
         return
       }
       closeSync(fd) // the child holds its own copy
+      const unsweep = sweepGroupOnExit(job.child.pid) // a dying run-batch still SIGTERMs this group (no orphans)
+      job.child.once('close', unsweep)
       if (node) ledger?.bind(job, job.child.pid) // detached: pgid === pid keeps the lease alive past run-batch
       // Explicit --job-timeout-sec, else the job kind's hang-aware ceiling.
       const progress = { readHeartbeats: (p) => parseProgressHeartbeats(readTail(p)), say: (l) => stderr.write(`[run-batch] ${l}\n`) }
@@ -898,6 +903,7 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  installHangupAsTerm() // SIGHUP runs the SIGTERM teardown: every job group is reaped
   main().catch((err) => {
     process.stderr.write(`[run-batch] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1

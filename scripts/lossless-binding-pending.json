@@ -14,7 +14,6 @@
     "src/server/kernel/oracles/tenancy-context-swap.ts": 2,
     "src/server/kernel/oracles/tenancy-peer-unauth.ts": 1,
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts": 2,
-    "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts": 2,
     "src/server/kernel/oracles/tenancy-secondary-fk.ts": 4,
     "src/server/kernel/oracles/tenancy-visibility.ts": 2,
     "src/server/kernel/receipts/proof-receipt-2.ts": 1,

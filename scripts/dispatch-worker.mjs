@@ -116,11 +116,12 @@ import {
   buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS,
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
-import { formatPreExitChecklist, formatPreExitProvenance, runPreExitProvenanceCheck } from './lib/dispatch-preflight.mts'
+import { formatPreExitChecklist } from './lib/dispatch-preflight.mts'
 import { preExitMechanicalLines } from './lib/pre-exit-mechanical-fixer.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
 import { HEADLESS_CLAUDE_ARGS, HEADLESS_CLAUDE_ENV } from './lib/dispatch-headless-claude.mts'
+import { claudeInboxHookArgs } from './lib/worker-inbox-hook.mts'
 import { ensureNodeCompileCacheEnv, nodeCompileCacheNotice } from './lib/node-compile-cache.mts'
 import {
   HANDOFF_POSTCOMMIT_STATUS,
@@ -135,6 +136,7 @@ import {
 } from './lib/dispatch-outcome.mts'
 import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
+import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
@@ -470,6 +472,11 @@ export function resolveGateBaseEnv(worktree, git = gitOut) {
 /** Explicit Claude reasoning effort per mode (`--effort` overrides); never inherit a host default. */
 export const CLAUDE_EFFORT_BY_MODE = Object.freeze({ implement: 'high', review: 'high', research: 'high', [OPS_MODE]: 'high' })
 
+/** True when the mode's Claude worker loads hooks (research / read-only modes run `--safe-mode`, which loads none). */
+export function claudeWorkerLoadsHooks(mode) {
+  return mode === OPS_MODE || !(mode === 'research' || READ_ONLY_MODES.includes(mode))
+}
+
 /**
  * Build the `claude -p` invocation. The prompt is written to stdin. `--strict-mcp-config` (no `--mcp-config`)
  * keeps unversioned host MCP servers out of every worker; `--model opus` stays the alias kovo-dispatch rewrites.
@@ -490,6 +497,8 @@ export function buildClaudeInvocation({
           : ['--permission-mode', 'bypassPermissions']
   const args = ['-p', ...modeArgs, '--strict-mcp-config', '--no-session-persistence', '--model', claudeModel, '--effort', effort]
   args.push(...HEADLESS_CLAUDE_ARGS)
+  // WORKER-STEER-3: per-session operator-inbox hooks (worker-inbox-hook.mts); `--safe-mode` loads no hooks at all.
+  if (claudeWorkerLoadsHooks(mode)) args.push(...claudeInboxHookArgs(worktree))
   args.push('--output-format', 'stream-json', '--verbose')
   assertChoice('--prompt-cache-ttl', promptCacheTtl, Object.keys(PROMPT_CACHE_TTL_ENV))
   const envOverrides = { ...CLAUDE_KILL_SWITCH_ENV, ...PROMPT_CACHE_TTL_ENV[promptCacheTtl] }
@@ -538,7 +547,7 @@ export function prepareWorkerPrompt(prompt, opts, { worktree, exists = existsSyn
     baseline,
     workerEnv: resolveWorkerEnv(baseEnv),
   })
-  const preamble = `${text}${formatPreExitChecklist()}\n---\n` // pre-exit Fixes:/unwired checklist
+  const preamble = `${text}${formatPreExitChecklist()}\n---\n` // pre-exit unwired checklist
   return { prompt: `${preamble}${prompt}`, preamble, headroom }
 }
 
@@ -1435,13 +1444,9 @@ async function runDispatchOnce(options, deps) {
   const deadline = startDeadlineCheckpoint({ ...deadlineArgs, say: (l) => writeLine(stderr, l) })
   try {
     res = await lifecycle()
-    // Post-commit Fixes: provenance re-check of this session's kernel commits (fails fast, before the R3-05 lane).
+    // Mechanical pre-exit repairs (ticket-prefixed test rename) + unwired / contract-change summaries.
     if (opts.mode === 'implement' && res.exitCode === 0 && startHead && isKovoWorktree(worktree)) {
-      // Mechanical pre-exit repairs first (Fixes: stamp, ticket-prefixed test rename), so the re-check sees them.
       for (const line of preExitMechanicalLines(worktree, startHead)) writeLine(stderr, `[dispatch-worker] ${line}`)
-      const check = runPreExitProvenanceCheck({ worktree, base: startHead })
-      const say = check.status === 'skipped' ? note : (l) => writeLine(stderr, l)
-      for (const line of formatPreExitProvenance(check, startHead)) say(`[dispatch-worker] ${line}`)
     }
   } finally {
     heartbeat.stop()
@@ -1535,6 +1540,7 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  installHangupAsTerm() // SIGHUP aborts like SIGTERM: the claude child is terminated, never left running detached
   main().catch((err) => {
     process.stderr.write(`[dispatch-worker] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1

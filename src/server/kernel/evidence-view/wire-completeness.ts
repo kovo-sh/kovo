@@ -46,25 +46,6 @@ export type PayloadWalk =
   | { readonly kind: 'exhausted' }
   | { readonly kind: 'ceiling' }
 
-/**
- * UTF-8 byte length of `text` without allocating: a paired surrogate is 4 bytes, a lone surrogate 3 (U+FFFD, exactly as
- * `TextEncoder` / `Buffer.byteLength` encode it).
- */
-export function utf8ByteLength(text: string): number {
-  let bytes = 0
-  for (let i = 0; i < text.length; i += 1) {
-    const unit = text.charCodeAt(i)
-    if (unit < 0x80) bytes += 1
-    else if (unit < 0x800) bytes += 2
-    else if (unit >= 0xd800 && unit <= 0xdbff && isLowSurrogate(text.charCodeAt(i + 1))) {
-      bytes += 4
-      i += 1
-    } else bytes += 3
-  }
-  return bytes
-}
-const isLowSurrogate = (unit: number): boolean => unit >= 0xdc00 && unit <= 0xdfff
-
 /** Trimmed values of one case-insensitive header name, every repeated line kept in recorded order. */
 const headerValues = (lines: WireHeaderLines | null, name: string): readonly string[] =>
   (lines ?? []).filter(([n]) => n.trim().toLowerCase() === name).map(([, v]) => v.trim())
@@ -154,6 +135,23 @@ function bodyFramingOf(frame: ResponseFrame): BodyFraming | null {
   return frame.status === HTTP_NOT_MODIFIED ? BLIND_304 : null
 }
 
+/** The request line a bare status is framed under: a final-hop `GET` (never `HEAD`), no headers, no revalidation. */
+const BARE_STATUS_LINE = Object.freeze({
+  method: 'GET',
+  target: '/',
+  requestHeaders: [],
+  responseHeaders: [],
+})
+/**
+ * G9: a bare `status` (no request line) frames its response with no content only as a `204` (RFC 9110 15.3.5). A `304`
+ * or a final-hop `HEAD` frames none only through its own request line or revalidation, so a bare status never reads as
+ * either (`frameResponseWireBody` and the write-ack `framesNoContent` take the whole frame).
+ */
+export function statusFramesNoContent(status: number | null): boolean {
+  if (status === null) return false
+  return bodyFramingOf({ ...BARE_STATUS_LINE, status })?.kind === 'framing_bodiless'
+}
+
 const LOSSY_BODY: WireBody = Object.freeze({ kind: 'pre_parsed_lossy' })
 const NO_CONTENT: WireBody = Object.freeze({ kind: 'absent' })
 
@@ -170,7 +168,7 @@ export function frameResponseWireBody(
 ): WireBody {
   if (typeof text !== 'string')
     return preParsed === undefined || preParsed === null ? NO_CONTENT : LOSSY_BODY
-  const wireBytes = utf8ByteLength(text)
+  const wireBytes = Buffer.byteLength(text, 'utf8')
   const captureTruncated =
     captureFlagged || headerValues(frame.responseHeaders, BROKER_TRUNCATED_HEADER).length > 0
   const framing = bodyFramingOf(frame)
@@ -225,7 +223,8 @@ export function assessEnvelopeCompleteness(body: WireBody): EnvelopeCompleteness
   if (body.wireBytes >= ENVELOPE_CEILING_BYTES) {
     return { kind: 'truncated', cause: 'at_registered_ceiling' }
   }
-  if (utf8ByteLength(body.text) !== body.wireBytes)
+  // A caller-built `SealInput` may carry any `wireBytes`: text that does not count them is not that wire body.
+  if (Buffer.byteLength(body.text, 'utf8') !== body.wireBytes)
     return { kind: 'truncated', cause: 'text_length_mismatch' }
   return { kind: 'complete', wireBytes: body.wireBytes }
 }

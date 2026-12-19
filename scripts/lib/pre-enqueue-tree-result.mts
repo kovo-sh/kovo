@@ -44,7 +44,6 @@ const FAIL_REASONS: readonly string[] = [
   'host-deps',
   'contract-change',
   'verdict-flip',
-  'fix-provenance',
   'provider-secret',
   'unwired',
   'static',
