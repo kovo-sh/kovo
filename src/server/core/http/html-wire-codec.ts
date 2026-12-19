@@ -12,6 +12,7 @@
  *   decode character references ({@link decodeHtmlWireCharRefs}). A repeated attribute keeps its first value (WHATWG
  *   drops the rest).
  * - {@link htmlFormScopes}: each `<form>` and the tokens up to its `</form>`; a nested `<form>` start tag is ignored.
+ * - {@link htmlWireValues}: the lossless value projection (every attribute, text node, raw-text body and comment).
  * - EOF inside a tag (an unterminated quoted value) discards the incomplete token and ends tokenization.
  */
 
@@ -119,6 +120,76 @@ export function htmlFormScopes(html: string): HtmlFormScope[] {
     }
   }
   return scopes
+}
+
+/**
+ * One value an HTML document carries (PGI M4), raw (undecoded) with its source element:
+ * - `attribute`: every attribute of every start tag / raw-text element (zero attribute-name allowlist);
+ * - `text`: every data-state text run (a text node, character references undecoded);
+ * - `rawText`: the raw body of a raw-text / RCDATA / script-data element (`<script>` JSON, `<textarea>` text);
+ * - `markup`: source text the tokenizer projects to no value: a comment / doctype / processing instruction, or the
+ *   whole source of a tag whose repeated attribute WHATWG dropped (the dropped value still rode the wire).
+ */
+export type HtmlWireValue =
+  | {
+      readonly kind: 'attribute'
+      readonly element: string
+      readonly name: string
+      readonly raw: string
+      readonly inTemplate: boolean
+    }
+  | { readonly kind: 'text'; readonly raw: string; readonly inTemplate: boolean }
+  | {
+      readonly kind: 'rawText'
+      readonly element: string
+      readonly raw: string
+      readonly inTemplate: boolean
+    }
+  | { readonly kind: 'markup'; readonly raw: string; readonly inTemplate: boolean }
+
+/** {@link htmlWireValues}: every value in document order; `truncated` when EOF inside a tag discarded its source. */
+export interface HtmlWireValues {
+  readonly values: readonly HtmlWireValue[]
+  readonly truncated: boolean
+}
+
+/**
+ * Every value `html` carries, losslessly: no attribute, text node, raw-text body or comment is dropped, inert
+ * `<template>` content included (flagged). `truncated` (EOF inside a tag) means a tail emitted nothing, so a reader
+ * that must see every value fails closed on it.
+ */
+export function htmlWireValues(html: string): HtmlWireValues {
+  const { tokens, truncated } = htmlDomTokens(html)
+  const values: HtmlWireValue[] = []
+  for (const token of tokens) {
+    const { inTemplate } = token
+    switch (token.kind) {
+      case 'text':
+        values.push({ kind: 'text', raw: token.raw, inTemplate })
+        break
+      case 'comment':
+        values.push({ kind: 'markup', raw: html.slice(token.start, token.end), inTemplate })
+        break
+      case 'endTag':
+        break
+      case 'rawText':
+      case 'startTag': {
+        const element = token.name
+        for (const a of token.attributes)
+          values.push({ kind: 'attribute', element, name: a.name, raw: a.value, inTemplate })
+        if (token.kind === 'rawText')
+          values.push({ kind: 'rawText', element, raw: token.text, inTemplate })
+        else if (token.repeatedAttribute)
+          values.push({ kind: 'markup', raw: html.slice(token.start, token.end), inTemplate })
+        break
+      }
+      default: {
+        const unhandled: never = token
+        throw new TypeError(`unhandled HTML DOM token ${JSON.stringify(unhandled)}`)
+      }
+    }
+  }
+  return { values, truncated }
 }
 
 /** The first value of attribute `name` (lowercase) on a token, raw; `undefined` when absent. */

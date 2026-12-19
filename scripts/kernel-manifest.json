@@ -70,6 +70,7 @@
     "src/server/kernel/causal/evaluator.ts",
     "src/server/kernel/causal/form-request-body.ts",
     "src/server/kernel/causal/grant-window.ts",
+    "src/server/kernel/causal/handle-flow.ts",
     "src/server/kernel/causal/html-form-document.ts",
     "src/server/kernel/causal/linked-existence.ts",
     "src/server/kernel/causal/neg-control.ts",
@@ -89,6 +90,7 @@
     "src/server/kernel/causal/visibility-denial.ts",
     "src/server/kernel/causal/visibility-entitlement.ts",
     "src/server/kernel/causal/wire-effect-witness.ts",
+    "src/server/kernel/causal/wire-value-planes.ts",
     "src/server/kernel/evidence-view/custody-view.ts",
     "src/server/kernel/evidence-view/delta.ts",
     "src/server/kernel/evidence-view/event-seal.ts",
@@ -1524,6 +1526,14 @@
       "reachableFrom": []
     },
     {
+      "file": "src/server/kernel/causal/handle-flow.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/html-form-document.ts",
       "reasons": [
         "kernel_directory"
@@ -1687,6 +1697,16 @@
         "assessWireEffectWitness"
       ],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/wire-value-planes.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/evidence-view/custody-view.ts",
