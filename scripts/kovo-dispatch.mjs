@@ -285,7 +285,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          implement needs failed sol-fast + sol-6 codexAttempts in an exit-42 .kovo-handoff.json, or a Neon
                          agent-docs-only DAG lease + --allow-gemini-implement (scripts/lib/dispatch-agy.mts); review runs agy --mode auto.
                          Placement (scripts/lib/agy-node-registry.mts): the stream's session pin, else the signed-in remote
-                         node whose masked account has the most Gemini quota, else local. ${AGY_MOVE_SESSION_FLAG} re-places a
+                         node whose account has the most spare Gemini quota before its reset (GEMINI-SPEND), else local.
+                         ${AGY_MOVE_SESSION_FLAG} re-places a
                          pinned session whose node is unavailable (otherwise AGY_PINNED_NODE_UNAVAILABLE).
   --service-tier <t>     Codex only: opt-in tier (fast|priority|flex) as -c service_tier; omitted = standard; ultrafast removed.
   --effort <level>       Claude only: ${CLAUDE_EFFORT_LEVELS.join('|')} reasoning effort forwarded as dispatch-worker --effort
