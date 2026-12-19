@@ -105,11 +105,11 @@ test('G2 nodesOfflineRefusal: the streak opens, holds until the deadline, and an
     kind: 'bench-scan',
   }
   const rejected = [{ node: 'w0', reason: 'offline' }]
-  const off = { offline: ['w0'], rejected }
+  const off = { offline: ['w0'], rejected, eligible: ['w0'] }
   assert.equal(nodesOfflineRefusal(job, off, 1_000, 5_000), null)
   assert.equal(nodesOfflineRefusal(job, off, 5_999, 5_000), null)
   assert.equal(
-    nodesOfflineRefusal(job, { offline: null, rejected }, 6_000, 5_000),
+    nodesOfflineRefusal(job, { offline: null, rejected, eligible: ['w0'] }, 6_000, 5_000),
     null,
     'a busy wait resets',
   )
