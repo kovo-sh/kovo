@@ -120,7 +120,9 @@ const OUT_TAIL_LINES = 12
  */
 export function selectKernelReviewer(override) {
   if (override != null && !REVIEW_MODEL_CHOICES.includes(override))
-    throw new Error(`invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`)
+    throw new Error(
+      `invalid review model ${JSON.stringify(override)}: kernel reviews are Opus-only`,
+    )
   return {
     kind: 'opus',
     model: KERNEL_REVIEW_MODEL,

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import { REVIEW_MODEL_CHOICES, selectKernelReviewer } from '../scripts/lib/kovo-dispatch-kernel-review.mjs'
+import {
+  REVIEW_MODEL_CHOICES,
+  selectKernelReviewer,
+} from '../scripts/lib/kovo-dispatch-kernel-review.mjs'
 
 test('pre-merge kernel review always selects regular Opus, never Gemini Neon', () => {
   assert.deepEqual([...REVIEW_MODEL_CHOICES], ['opus'])
@@ -17,10 +20,14 @@ test('pre-merge kernel review always selects regular Opus, never Gemini Neon', (
 
 for (const model of ['neon', 'auto']) {
   test(`kovo-dispatch --review-model ${model} exits 2 with an Opus-only message`, () => {
-    const r = spawnSync(process.execPath, ['scripts/kovo-dispatch.mjs', '--review-model', model, '--dry-run', 'x'], {
-      encoding: 'utf8',
-      env: { ...process.env, NODE_TEST_CONTEXT: '' },
-    })
+    const r = spawnSync(
+      process.execPath,
+      ['scripts/kovo-dispatch.mjs', '--review-model', model, '--dry-run', 'x'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, NODE_TEST_CONTEXT: '' },
+      },
+    )
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stderr, /kernel reviews are Opus-only/)
   })
