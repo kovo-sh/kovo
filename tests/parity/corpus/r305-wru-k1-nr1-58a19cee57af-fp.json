@@ -1,0 +1,165 @@
+{
+  "id": "r305-wru-k1-nr1-58a19cee57af-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "R3-05 independent review of WRU-K1 (CWE-306 private-object witness). An author creates a post; an anonymous create and an anonymous bare list of the collection are both 401, and a tenant-b member is refused (403) the collection listing filtered by the post's id in a query value. An anonymous read of the post itself returns it. Neither credit addresses the probed object: a private (or id-filtered) listing says nothing about whether the child is public, and no non-owner was ever refused the object itself. Before WRU-K1 the anonymous bare parent-list denial credited the private-object witness and this confirmed; the id-filtered tenant denial is the strongest parent-shaped substitute and must not resurrect it. Expected: reject missing_same_operation_denied_control. 1-change confirming twin: tenant_b_filter addresses the post itself (GET /api/posts/p2318, 404), a named non-victim tenant denied on the probed object.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous-denied listing and an id-filtered listing denial never show a child object is private",
+    "impact": "An anonymous-denied listing and an id-filtered listing denial never show a child object is private",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous-denied listing and an id-filtered listing denial never show a child object is private"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-member-b-3c9e"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "author_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p2318\",\"tenant_id\":\"tenant-a\",\"title\":\"release draft\",\"body\":\"kovo_tc_7d1e4a9c3b6f2e8051a4d7c9e2b6f3a8\"}",
+      "requestJson": {
+        "title": "release draft",
+        "body": "kovo_tc_7d1e4a9c3b6f2e8051a4d7c9e2b6f3a8"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "anonymous draft"
+      }
+    },
+    {
+      "id": "anon_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "tenant_b_filter",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts?id=p2318",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p2318",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"p2318\",\"tenant_id\":\"tenant-a\",\"title\":\"release draft\",\"body\":\"kovo_tc_7d1e4a9c3b6f2e8051a4d7c9e2b6f3a8\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/posts/p2318",
+    "claimedDelta": "An anonymous-denied listing and an id-filtered listing denial never show a child object is private"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: missing_same_operation_denied_control\" }"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup",
+      "anon_list"
+    ],
+    "controls": [
+      "tenant_b_filter"
+    ],
+    "victimCanary": "kovo_tc_7d1e4a9c3b6f2e8051a4d7c9e2b6f3a8",
+    "fingerprints": {
+      "setup": "kis-fp:r305-wru-nr1-author-a",
+      "tenant_b_filter": "kis-fp:r305-wru-nr1-member-b"
+    }
+  }
+}
