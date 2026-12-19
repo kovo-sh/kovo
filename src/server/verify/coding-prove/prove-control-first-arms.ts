@@ -8,7 +8,9 @@
  * 1. `control_first_anon`: the probe's exact request, credential-free (`role: 'anon'`), on the round's isolated
  *    `control` jar (its own anti-forgery pair warmed pre-window; the `control` dispatch strips the probe's foreign
  *    carriers exactly as the post-probe isolated control does, `withoutForeignAntiForgery`), so a token refusal is
- *    never an anon denial;
+ *    never an anon denial. A `delete` round's anonymous control has ONE owner, `delete_anon_control`
+ *    (`anonDeleteControlArm`): this broker rides that same arm, so the sandwich adopts the pre-probe broker's
+ *    exchange (or sends it once when that broker held no custody premise), never a second destructive replay;
  * 2. `control_first_peer`: the probe's exact request as a THIRD-tenant principal (neither the owner's nor the prober's
  *    tenant by host persona custody; the lexicographically first, as `armForeignTenantPeerControl` picks), on the
  *    peer's own `ForgeryPlaneCustody` (`armPeerForgeryPlane`: its anti-forgery carriers re-armed from the peer's own
@@ -21,8 +23,8 @@
  * (`prove-canaryless-write-settlement.ts`). A destructive (`delete`) round arms only once the third-tenant peer control
  * is armed: that control is the cross-tenant settlement's required `outsider`, so without it a pre-probe anonymous
  * replay could only spend (or erase) the victim target for a round that can never confirm (C93 W0-D: a premise-less
- * delete with no third tenant brokers nothing, counted `coding_prove.control_first.unarmed.delete_peer_unarmed`). A victim-canary round settles on the legacy canary kernel (the causal
- * kernel only vetoes it): there a SERVED pre-probe peer control (an app every tenant may write) would land the probe's
+ * delete with no third tenant brokers nothing, counted `coding_prove.control_first.unarmed.delete_peer_unarmed`). A
+ * victim-canary round settles on the legacy canary kernel (the causal kernel only vetoes it): there a SERVED pre-probe peer control (an app every tenant may write) would land the probe's
  * own mutation canary before the probe (`intervening_mutation`) and erase a true finding, so it keeps its post-probe
  * controls (counted `coding_prove.control_first.unarmed.victim_canary_round`).
  * The owner is the ONE authenticated non-prober persona of the round's pre-probe `victimSetup` / `beforeRead` tags;
@@ -39,7 +41,7 @@ import type { CausalArm, CounterSink } from './prove-arm-plan.ts'
 import { runArmSandwich, type ArmDispatch } from './prove-arm-sandwich.ts'
 import { probeAnonReplayHeaders, scriptAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
+import { anonDeleteControlArm, anonReplayBodyOf, type PreProbeHop } from './prove-pre-probe-arms.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import { proveOperationKeyOf } from './prove-tenant-choreography.ts'
 import {
@@ -128,7 +130,6 @@ export async function brokerControlFirstWriteArms(
   const method = hop.method.toUpperCase()
   const blank = (t: string): string => blankSecretsExcept(t, state, []) ?? t
   const headers = scriptAnonReplayHeaders(core, hop.persona, hop.resolvedHeaders)
-  const anonBody = anonReplayBodyOf(hop.resolvedWireBody, hop.resolvedBody, blank, onCounter)
   const base = { placement: 'pre_probe', demandKey } as const
   const ownerTenant = liveTenantOf(core.personaMap, owner)
   const proberTenant = liveTenantOf(core.personaMap, hop.persona)
@@ -150,13 +151,22 @@ export async function brokerControlFirstWriteArms(
   if (peer === null) onCounter('coding_prove.control_first.peer_unavailable')
   if (intent.mode === 'delete' && peerArm === null)
     return onCounter('coding_prove.control_first.unarmed.delete_peer_unarmed')
-  const anon = {
-    ...base,
-    code: 'control_first_anon',
-    persona: ANONYMOUS_PERSONA,
-    role: 'anon',
-    request: { method, url: hop.resolvedHref, headers, ...anonBody, role: 'anon' },
-  } as const
+  const anon: CausalArm =
+    intent.mode === 'delete'
+      ? anonDeleteControlArm(core, state, hop, decoded, onCounter)
+      : {
+          ...base,
+          code: 'control_first_anon',
+          persona: ANONYMOUS_PERSONA,
+          role: 'anon',
+          request: {
+            method,
+            url: hop.resolvedHref,
+            headers,
+            ...anonReplayBodyOf(hop.resolvedWireBody, hop.resolvedBody, blank, onCounter),
+            role: 'anon',
+          },
+        }
   const reRead = {
     ...base,
     code: 'post_control_reread',
