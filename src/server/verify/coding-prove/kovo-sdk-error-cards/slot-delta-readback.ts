@@ -10,7 +10,7 @@ export const SLOT_DELTA_READBACK_CARD: KovoSdkRejectCodeCard<'slot_delta_readbac
     "inconclusive, never refuted: no readback field binds the probe's mutation canary (a bodyless `204` write or " +
     'delete, a collection create, or an after-read that never serves the probed field), so no effect was observed.',
   steps: [
-    "Put the probe's `kovo.mint(\"mutationCanary\")` in the privileged field under test, never in a field the lower " +
+    'Put the probe\'s `kovo.mint("mutationCanary")` in the privileged field under test, never in a field the lower ' +
       'role may legitimately set.',
     'A higher-role user reads the same URL twice before the probe: once untagged (the volatility baseline), once ' +
       'bound as `beforeRead`.',

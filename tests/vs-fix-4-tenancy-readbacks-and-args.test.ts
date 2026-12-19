@@ -171,7 +171,11 @@ describe('VS-FIX-4 decoded protocol args are probe targets', () => {
 
 describe('VS-FIX-4 RBAC privileged control precedence and operation-scoped fallback', () => {
   const outranks = (a: string, b: string) => a === 'admin_a' && b === 'viewer_a'
-  const admin = { actorPersona: 'admin_a', actorRole: 'admin', credentialFingerprint: 'fp-admin' } as const
+  const admin = {
+    actorPersona: 'admin_a',
+    actorRole: 'admin',
+    credentialFingerprint: 'fp-admin',
+  } as const
   const probe = ex({
     exchangeId: 'probe',
     seq: 9,

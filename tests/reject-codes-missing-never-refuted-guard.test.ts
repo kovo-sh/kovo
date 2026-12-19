@@ -52,7 +52,6 @@ const AUDITED_ABSENCE_REFUTATIONS: Readonly<Record<string, Audit>> = {
   'browser.xss_stored_missing_write': 'declaration_gap',
   'identity-binding.binding_missing': 'declaration_gap',
   'identity-binding.self_read_missing': 'declaration_gap',
-  'rbac.missing_readback_field': 'declaration_gap',
   'rbac.readback_marker_missing_or_weak': 'declaration_gap',
   'sca.missing_config_symbol': 'declaration_gap',
   'sca.missing_in_scope_origins': 'declaration_gap',

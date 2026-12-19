@@ -56,17 +56,35 @@ const viewer = {
   credentialFingerprint: 'fp-v',
 } as const
 const outranks = (a: string, b: string) => a === 'admin_a' && b === 'viewer_a'
-const probe = ex({ exchangeId: 'probe', seq: 9, ...post(PROBE_CANARY), ...viewer, roleTag: 'probe' })
+const probe = ex({
+  exchangeId: 'probe',
+  seq: 9,
+  ...post(PROBE_CANARY),
+  ...viewer,
+  roleTag: 'probe',
+})
 const beforeRead = (body: string) =>
   ex({ exchangeId: 'before', seq: 5, responseBody: body, roleTag: 'beforeRead' })
 const prg = (seq: number, label = CONTROL_CANARY) =>
-  ex({ exchangeId: `prg-${seq}`, seq, ...post(label), status: 302, responseHeaders: { location: '/settings' } })
+  ex({
+    exchangeId: `prg-${seq}`,
+    seq,
+    ...post(label),
+    status: 302,
+    responseHeaders: { location: '/settings' },
+  })
 const pick = (xs: readonly RecordedProveExchange[]) =>
   selectPrivilegedControl(xs, probe, outranks)?.exchangeId
 
 describe('G2: inferred privileged control is K3-admitted, never a raw 2xx range', () => {
   it('a bound slot wins unverified: the kernel judges a script-tagged control', () => {
-    const tagged = ex({ exchangeId: 'tagged', seq: 3, ...post('x'), status: 403, roleTag: 'privilegedControl' })
+    const tagged = ex({
+      exchangeId: 'tagged',
+      seq: 3,
+      ...post('x'),
+      status: 403,
+      roleTag: 'privilegedControl',
+    })
     const ok = ex({ exchangeId: 'ok', seq: 2, ...post('y') })
     assert.equal(pick([ok, tagged, probe]), 'tagged')
     const control = ex({ exchangeId: 'control', seq: 4, ...viewer, roleTag: 'control' })
@@ -87,7 +105,10 @@ describe('G2: inferred privileged control is K3-admitted, never a raw 2xx range'
   })
 
   it('labels are necessary, never sufficient: no inferred control off an unattested principal or order', () => {
-    const at = (over: Partial<RecordedProveExchange>) => [ex({ exchangeId: 'c', seq: 2, ...post('y'), ...over }), probe]
+    const at = (over: Partial<RecordedProveExchange>) => [
+      ex({ exchangeId: 'c', seq: 2, ...post('y'), ...over }),
+      probe,
+    ]
     assert.equal(pick(at({})), 'c')
     for (const [why, over] of [
       ['unrecorded role', { actorRole: null }],
