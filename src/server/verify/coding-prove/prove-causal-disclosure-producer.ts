@@ -13,6 +13,12 @@
  *    read of a WRITE probe's object);
  *  - each anonymous control is the latest recorded anonymous send of the exposure's own request after the victim arm;
  *  - `otherWrites` is every other non-read exchange of the round's ledger.
+ * Canary-less custody W2: a `secret_mint` whose plant a principal of ANOTHER tenant sent (host persona custody) arms
+ * the `cross_tenant` boundary instead: `victim_tenancy` on the plant (the planting principal owns the value) under a
+ * `peer_denied` control, the shared third-tenant broker's denial of the exposure's exact request
+ * (`armThirdTenantDenialControl`: recorded after the plant, else replayed once; a served third tenant voids it). A
+ * cross-tenant `projection_differential` is unarmed (`cross_tenant_projection_unowned`): a privileged reader of a
+ * projection need not own the entity it reads, so no victim tenancy is attributable (the kernel refuses it alike).
  * The host never judges a status, a body or a leaf: the kernel seals the ledger, mints every arm and decides. Each
  * producer miss is a typed `unarmed` reason.
  */
@@ -21,8 +27,9 @@ import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../../kernel/causal/entity-binding.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import { visibilityDenialArms, type SensitiveDisclosureCausalRequest } from '../../kernel/index.ts'
+import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import { derivePersonaTenancy, type ForeignPeerControlOutcome } from './prove-causal-arm-broker.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -83,9 +90,15 @@ type CitedTarget = Extract<
 
 /** A bound citation: the boundary and disclosure, every arm a recorded exchange id (`otherWrites` left to the ledger). */
 export interface SensitiveDisclosureBinding {
-  readonly boundary: Extract<CitedBoundary, { readonly dimension: 'intra_tenant_role' }>
+  readonly boundary: Extract<
+    CitedBoundary,
+    { readonly dimension: 'intra_tenant_role' | 'cross_tenant' }
+  >
   readonly disclosure: CitedDisclosure
 }
+
+/** Why the third-tenant broker armed no `peer_denied` control of a cross-tenant disclosure. */
+export type ThirdTenantControlGap = Extract<ForeignPeerControlOutcome, { readonly ok: false }>['reason']
 
 export type SensitiveDisclosureUnarmedReason =
   | { readonly kind: 'arm_unrecorded'; readonly exchangeId: string }
@@ -99,6 +112,8 @@ export type SensitiveDisclosureUnarmedReason =
   | { readonly kind: 'outranked_peer_denial_missing' }
   | { readonly kind: 'withheld_pair_untagged' }
   | { readonly kind: 'anon_control_missing'; readonly exposure: string }
+  | { readonly kind: 'cross_tenant_projection_unowned' }
+  | { readonly kind: 'third_tenant_control_missing'; readonly reason: ThirdTenantControlGap }
 
 export type SensitiveDisclosureBindResult =
   | { readonly kind: 'bound'; readonly binding: SensitiveDisclosureBinding }
@@ -152,26 +167,27 @@ function plantedSecret(state: RoundState, plant: RecordedProveExchange) {
 
 /**
  * Binds a model citation to host custody (module doc). Every cited id must be a recorded exchange of this round; the
- * secret, tenancies, outranked-peer denial and anonymous controls are host-derived, never model-picked.
+ * secret, tenancies, outranked-peer / third-tenant denials and anonymous controls are host-derived, never model-picked.
+ * A cross-tenant secret may record one third-tenant replay of the exposure (the broker's own send).
  */
-export function bindSensitiveDisclosureSpec(
+export async function bindSensitiveDisclosureSpec(
   core: ProveHostCore,
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
-): SensitiveDisclosureBindResult {
+): Promise<SensitiveDisclosureBindResult> {
   try {
-    return { kind: 'bound', binding: bindOrThrow(core, state, spec) }
+    return { kind: 'bound', binding: await bindOrThrow(core, state, spec) }
   } catch (err) {
     if (!(err instanceof Unarmed)) throw err
     return { kind: 'unarmed', reason: err.reason }
   }
 }
 
-function bindOrThrow(
+async function bindOrThrow(
   core: ProveHostCore,
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
-): SensitiveDisclosureBinding {
+): Promise<SensitiveDisclosureBinding> {
   const at = (exchangeId: string): RecordedProveExchange =>
     state.exchanges.find(e => e.exchangeId === exchangeId) ??
     unarmed({ kind: 'arm_unrecorded', exchangeId })
@@ -241,6 +257,10 @@ function bindOrThrow(
   const victimTenancy = derivePersonaTenancy(core.personaMap, viewer, victim.actorPersona)
   if (!victimTenancy.ok)
     return unarmed({ kind: 'victim_tenancy_unattested', reason: victimTenancy.reason })
+  if (victimTenancy.tenancy === 'cross_tenant') {
+    if (spec.mode !== 'secret_mint') return unarmed({ kind: 'cross_tenant_projection_unowned' })
+    return { boundary: await crossTenantBoundary(core, state, probe, victim), disclosure }
+  }
   const tenant = personaInfoOf(core, viewer).tenant
   const order = settlementPersonaOrder({
     roleWitnesses: core.roleWitnesses,
@@ -267,6 +287,35 @@ function bindOrThrow(
   }
 }
 
+/**
+ * The `cross_tenant` boundary of a secret another tenant's principal planted (module doc): `victim_tenancy` on the plant
+ * under the third-tenant broker's `peer_denied` control of the exposure's exact request after the plant.
+ */
+async function crossTenantBoundary(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+  plant: RecordedProveExchange,
+): Promise<SensitiveDisclosureBinding['boundary']> {
+  const ownerTenantId = personaInfoOf(core, plant.actorPersona).tenant
+  if (ownerTenantId === null || ownerTenantId === '')
+    return unarmed({ kind: 'victim_tenancy_unattested', reason: 'missing_tenant' })
+  const peer = await armThirdTenantDenialControl(core, state, {
+    ownerTenantId,
+    proberPersona: probe.actorPersona,
+    probe,
+    anchorSeq: plant.seq,
+    recorded: state.exchanges,
+  })
+  if (!peer.ok) return unarmed({ kind: 'third_tenant_control_missing', reason: peer.reason })
+  return {
+    dimension: 'cross_tenant',
+    probe: probe.exchangeId,
+    control: { kind: 'peer_denied', ctrl: peer.exchangeId, tenancy: peer.tenancy },
+    entitlement: { kind: 'victim_tenancy', victim: plant.exchangeId, tenancy: 'cross_tenant' },
+  }
+}
+
 /** The served / withheld pair of one exact request: the first target's reads, or the tagged secret pair. */
 function withheldPairOf(
   spec: SensitiveDisclosureCausalSpec,
@@ -281,8 +330,9 @@ function withheldPairOf(
   return { served: at(pair.served).exchangeId, withheld: at(pair.withheld).exchangeId }
 }
 
-/** The arms the boundary's role custody cites (the peer, or the served / withheld pair). */
+/** The arms the boundary's custody cites (the third-tenant denial, the peer, or the served / withheld pair). */
 function custodyIds(b: SensitiveDisclosureBinding['boundary']): readonly string[] {
+  if (b.dimension === 'cross_tenant') return [b.control.ctrl, b.entitlement.victim]
   const c = b.control
   return c.kind === 'same_request_withheld'
     ? [c.served, c.withheld, b.entitlement.victim]
