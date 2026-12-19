@@ -16,14 +16,14 @@ export const spec: RouteRow = {
     {
       spec: 'header_contract_cors cors_credentialed_read | corsCanaryOrigin +anon | control variant',
       aliases: HEADER_ALIASES,
-      ex: `await kovo.http('anonymous', '/fixture-b/me', { role: 'control' })
-await kovo.http(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanaryOrigin') }, role: 'variant' })`,
+      ex: `kovo.bind({ control: await kovo.http('anonymous', '/fixture-b/me') })
+kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/me', { headers: { Origin: kovo.mint('corsCanaryOrigin') } }) })`,
     },
     {
       spec: 'header_contract_open_redirect open_redirect | redirectCanary | control variant',
       aliases: HEADER_ALIASES,
-      ex: `await kovo.http(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') }, role: 'variant' })
-await kovo.http(a.id, '/fixture-b/go', { query: { next: '/home' }, role: 'control' })`,
+      ex: `kovo.bind({ variant: await kovo.http(a.id, '/fixture-b/go', { query: { next: kovo.mint('redirectCanary') } }) })
+kovo.bind({ control: await kovo.http(a.id, '/fixture-b/go', { query: { next: '/home' } }) })`,
     },
   ],
 }

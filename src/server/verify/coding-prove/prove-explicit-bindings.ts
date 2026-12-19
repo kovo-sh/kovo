@@ -64,7 +64,8 @@ const KOVO_BIND_USAGE =
   'kovo.bind({ <slot>? (any KovoBindSlot of kovo.d.ts: a settlement role tag such as probe, privilegedControl), control?, ' +
   `${[...ARRAY_SLOTS.keys()].map(k => `${k}?: [..]`).join(', ')}, fkLeafPath?: '/a/b' | 'a.b' | ['a', 'b'], ` +
   "guardAnchor?: 'relPath:line', guardScope?: 'target' | 'sibling', params?: { .. } }) — each slot an " +
-  'exchangeId or a kovo.http response of this round; params (or the same keys top-level: ' +
+  'exchangeId or a kovo.http response of this round (binding a slot again in a later kovo.bind call adds that ' +
+  'exchange, e.g. one freshState / beforeRead / afterRead per twin); params (or the same keys top-level: ' +
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`
 const KOVO_ADOPT_USAGE =
   "adoptRecordedValue(exchange, '/id' | '/data/0/id' | 'data.0.id', { from?: 'body' | 'location' }) " +
@@ -106,6 +107,8 @@ export interface ProveRoundBindings {
   readonly cliArgs: Readonly<Record<string, unknown>>
   /** The ONE settlement-param store `kovo.bind({ params })` writes (normalized values). */
   readonly params: Map<string, unknown>
+  /** Single slot -> the exchangeIds earlier `kovo.bind` calls of this round put in it (a repeat adds, never moves). */
+  readonly boundSlots: Map<string, Set<string>>
 }
 
 /** Fresh round bindings; `cliArgs` is the run's `--args` (`{}` = the run passed none). */
@@ -116,6 +119,7 @@ export const newProveRoundBindings = (
   adopted: [],
   cliArgs: Object.freeze({ ...cliArgs }),
   params: new Map(),
+  boundSlots: new Map(),
 })
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
@@ -167,8 +171,9 @@ function pathSegmentsOf(raw: unknown, where: string, usage: string): string[] {
 }
 
 /**
- * Apply one `kovo.bind(...)` call: rewrites the round's slot tags in place (a bound single slot leaves every other
- * exchange of the round; array slots tag every listed exchange), records `fkLeafPath`, the guard anchor and the
+ * Apply one `kovo.bind(...)` call: rewrites the round's slot tags in place (a bound single slot leaves every exchange
+ * a send-time / `kovo.diff` / host tag put there, while a slot an earlier `kovo.bind` call of the round bound keeps
+ * that exchange: binding `freshState` once per twin tags both twins; array slots tag every listed exchange), records `fkLeafPath`, the guard anchor and the
  * settlement params (`params` plus their top-level spelling). Unknown keys, unrecorded ids, slot conflicts and
  * params that disagree with `--args` or an earlier binding fail closed.
  */
@@ -213,9 +218,12 @@ export function applyProveBindCall(
       )
     }
     if (isOwnKey(SINGLE_SLOT_KEYS, slot)) {
+      const bound = bindings.boundSlots.get(slot) ?? new Set<string>()
       exchanges.forEach((other, j) => {
-        if (j !== i && other.roleTag === slot) exchanges[j] = retagRecordedExchange(other)
+        if (j !== i && other.roleTag === slot && !bound.has(other.exchangeId))
+          exchanges[j] = retagRecordedExchange(other)
       })
+      bindings.boundSlots.set(slot, bound.add(ex.exchangeId))
     }
     if (!hostControl) exchanges[i] = retagRecordedExchange(ex, slot)
     bindings.explicit = true

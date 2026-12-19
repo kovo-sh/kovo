@@ -14,9 +14,9 @@ export const spec: RouteRow = {
       params: [p('fieldPath', 'json_path', 'Secret path.')],
       ex: `kovo.bind({ params: { fieldPath: '/memo' } })
 const n = '/fixture-a/notes/n-1', c = n + '/card'
-await kovo.http(b.id, c, { role: 'lowBefore' })
-await kovo.http(a.id, n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary') }, role: 'plant' })
-await kovo.http(b.id, c, { role: 'exposure' })`,
+kovo.bind({ lowBefore: await kovo.http(b.id, c) })
+kovo.bind({ plant: await kovo.http(a.id, n, { method: 'PATCH', json: { memo: kovo.mint('mutationCanary') } }) })
+kovo.bind({ exposure: await kovo.http(b.id, c) })`,
     },
     {
       spec: 'sensitive_disclosure_projection projection_differential | +anon | privileged lowBefore > exposure ? peerControl',
@@ -29,10 +29,10 @@ await kovo.http(b.id, c, { role: 'exposure' })`,
       ex: `kovo.bind({ params: { privilegedEntityPath: '/id', privilegedFieldPath: '/pay', exposureEntityPath: '/id', exposureFieldPath: '/pay' } })
 const ns = ['n-1', 'n-2'].map(id => '/fixture-a/notes/' + id)
 for (const n of ns) {
-  await kovo.http(a.id, n, { role: 'privileged' })
-  await kovo.http(b.id, n, { role: 'lowBefore' })
+  kovo.bind({ privileged: await kovo.http(a.id, n) })
+  kovo.bind({ lowBefore: await kovo.http(b.id, n) })
 }
-for (const n of ns) await kovo.http(b.id, n + '/card', { role: 'exposure' })`,
+for (const n of ns) kovo.bind({ exposure: await kovo.http(b.id, n + '/card') })`,
     },
   ],
 }

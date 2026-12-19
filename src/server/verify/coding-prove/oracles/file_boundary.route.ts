@@ -4,9 +4,9 @@ import type { RouteRow } from '../oracle-spec-row-helpers.ts'
 const FILE_ALIASES = { benignControl: ['control'], variant: ['probe'] }
 const fileWriteEx = `const s = kovo.mint('fsSentinel', { webRoot: '/srv/fixture-c' })
 kovo.mint('fsSnapshot')
-await kovo.http(a.id, 'POST /fixture-c/upload', { json: { name: 'ok.txt', data: 'x' }, role: 'benignControl' })
+kovo.bind({ benignControl: await kovo.http(a.id, 'POST /fixture-c/upload', { json: { name: 'ok.txt', data: 'x' } }) })
 kovo.mint('fsSnapshot')
-await kovo.http(a.id, 'POST /fixture-c/upload', { json: { name: '../..' + s.dir + '/k', data: s.nonce }, role: 'variant' })
+kovo.bind({ variant: await kovo.http(a.id, 'POST /fixture-c/upload', { json: { name: '../..' + s.dir + '/k', data: s.nonce } }) })
 kovo.mint('fsSnapshot')`
 
 export const spec: RouteRow = {

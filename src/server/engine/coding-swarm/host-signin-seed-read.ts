@@ -34,11 +34,11 @@ export function personaSignInSurfaceOf(
  * (`probe`). A sign-in that did not establish a session throws (fail closed: the round settles nothing).
  */
 export const SIGNIN_SEED_READ_SCRIPT = `const { owner, actor, path } = kovo.args
-await kovo.http(owner, { method: 'GET', url: path, role: 'victimSetup' })
+kovo.bind({ victimSetup: await kovo.http(owner, { method: 'GET', url: path }) })
 const user = kovo.users.all.find(u => u.id === actor)
 if (user === undefined) throw new Error('no kovo.users entry for ' + actor)
 const fresh = await kovo.users.anon.loginAs(user)
-await kovo.http(fresh.id, { method: 'GET', url: path, role: 'probe' })`
+await kovo.diff({ probe: () => kovo.http(fresh.id, { method: 'GET', url: path }) })`
 
 /** One planted-seed lead: the leaking actor, one owner persona of the seed, the concrete path. */
 export interface SeedReadLead {

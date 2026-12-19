@@ -20,5 +20,5 @@ try {
  * foreign persona reads the same concrete path (`probe`); the kernel alone judges seed exclusivity and the leak.
  */
 export const GRANT_SEED_READ_SCRIPT = `const { owner, actor, path } = kovo.args
-await kovo.http(owner, { method: 'GET', url: path, role: 'victimSetup' })
-await kovo.http(actor, { method: 'GET', url: path, role: 'probe' })`
+kovo.bind({ victimSetup: await kovo.http(owner, { method: 'GET', url: path }) })
+await kovo.diff({ probe: () => kovo.http(actor, { method: 'GET', url: path }) })`

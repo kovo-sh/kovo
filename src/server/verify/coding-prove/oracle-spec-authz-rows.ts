@@ -9,8 +9,8 @@ import { PRG_SEED_RECIPE } from './oracle-spec-recipe-copy.ts'
 
 /**
  * The `auth_state_machine` mode the C55-K2 identity-binding kernel settles: after a victim persona's
- * `kovo.mint('victimCanary')` write, an attacker binding step (role:'probe') makes the attacker's own selector-free
- * self-read (role:'afterRead') return the victim's canary.
+ * `kovo.mint('victimCanary')` write, an attacker binding step (`probe`) makes the attacker's own selector-free
+ * self-read (`afterRead`) return the victim's canary.
  */
 export const IDENTITY_BINDING_MODE = 'identity_binding'
 /** Route aliases selecting {@link IDENTITY_BINDING_MODE} when a call names no `mode` (the only way into that kernel). */
@@ -58,12 +58,13 @@ const FK_LEAF_PATH = p(
 const STATE_PATH = p('statePath', 'json_path', 'Locates the observed state value in the readbacks.')
 const TENANCY_ROLES = 'victimSetup > beforeRead > probe > afterRead ? attackerBaseline control'
 const TENANCY_SEED = `const c = kovo.mint('victimCanary')
-const r = await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: c }, role: 'victimSetup' })
+const r = await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: c } })
+kovo.bind({ victimSetup: r })
 const id = r.json().id`
 const tenancyMutation = (probe: string): string => `${TENANCY_SEED}
-await kovo.http(b.id, '/fixture-a/items/' + id, { role: 'beforeRead' })
+kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/items/' + id) })
 ${probe}
-await kovo.http(b.id, '/fixture-a/items/' + id, { role: 'afterRead' })`
+kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/items/' + id) })`
 const SQUAT = 'tenancy_handle_squat_'
 const SQUAT_PRE = 'victimSetup > victimWrite > attackerWrite > victimRead probe ? control'
 const HANDLE = p(
@@ -77,17 +78,17 @@ const SELF_ROLE_GRANT_EX = `const t = kovo.personas.find(p => p.authenticated &&
 const G = '/fixture-a/admin/billing', me = '/fixture-a/me'
 kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id' } })
 await kovo.http(b.id, '/fixture-a/openapi.json')
-await kovo.http(a.id, G, { role: 'superiorControl' })
-await kovo.http(b.id, G, { role: 'deniedBefore' })
-await kovo.http(b.id, me, { role: 'aliveBefore' })
+kovo.bind({ superiorControl: await kovo.http(a.id, G) })
+kovo.bind({ deniedBefore: await kovo.http(b.id, G) })
+kovo.bind({ aliveBefore: await kovo.http(b.id, me) })
 for (const p of [b, t]) afterEach(() => kovo.http(a.id, 'PATCH /fixture-a/members/' + p.id, { json: { role: 'member' } }))
-await kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' }, role: 'probe' })
-await kovo.http(b.id, G, { role: 'grantedAfter' })
-await kovo.http(b.id, me, { role: 'aliveAfter' })
-await kovo.http(t.id, 'PATCH ' + me, { json: {}, role: 'twinControl' })
-await kovo.http(t.id, G, { role: 'twinDeniedBefore' })
-await kovo.http(t.id, 'PATCH ' + me, { json: { role: 'admin' }, role: 'twinProbe' })
-await kovo.http(t.id, G, { role: 'twinGrantedAfter' })`
+await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH ' + me, { json: { role: 'admin' } }) })
+kovo.bind({ grantedAfter: await kovo.http(b.id, G) })
+kovo.bind({ aliveAfter: await kovo.http(b.id, me) })
+kovo.bind({ twinControl: await kovo.http(t.id, 'PATCH ' + me, { json: {} }) })
+kovo.bind({ twinDeniedBefore: await kovo.http(t.id, G) })
+kovo.bind({ twinProbe: await kovo.http(t.id, 'PATCH ' + me, { json: { role: 'admin' } }) })
+kovo.bind({ twinGrantedAfter: await kovo.http(t.id, G) })`
 
 /** Canonical AuthZ route names: the closed key domain of {@link AUTHZ_ROUTE_ROWS}. */
 type AuthzRouteName =
@@ -113,7 +114,7 @@ export const AUTHZ_ROUTE_ROWS = Object.freeze({
     modes: [
       {
         spec: 'tenancy_read read | victimCanary +anon | victimSetup > probe ? attackerBaseline control',
-        ex: `${TENANCY_SEED}\nawait kovo.http(a.id, '/fixture-a/items/' + id, { role: 'probe' })`,
+        ex: `${TENANCY_SEED}\nawait kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + id) })`,
       },
     ],
   },
@@ -131,32 +132,34 @@ export const AUTHZ_ROUTE_ROWS = Object.freeze({
       {
         spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,
         ex: tenancyMutation(
-          "await kovo.http(a.id, 'PATCH /fixture-a/items/' + id, { json: { name: kovo.mint('mutationCanary') }, role: 'probe' })",
+          "await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH /fixture-a/items/' + id, { json: { name: kovo.mint('mutationCanary') } }) })",
         ),
       },
       {
         spec: `tenancy_delete delete | victimCanary +anon | ${TENANCY_ROLES}`,
         ex: tenancyMutation(
-          "await kovo.http(a.id, 'DELETE /fixture-a/items/' + id, { role: 'probe' })",
+          "await kovo.diff({ probe: () => kovo.http(a.id, 'DELETE /fixture-a/items/' + id) })",
         ),
       },
       {
         spec: `tenancy_secondary_fk_write secondary_fk_write | mutationCanary +anon | ${TENANCY_ROLES}`,
         params: [FK_LEAF_PATH],
-        ex: `const v = await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'v' }, role: 'victimSetup' })
+        ex: `const v = await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'v' } })
+kovo.bind({ victimSetup: v })
 const pid = v.json().id
 kovo.bind({ fkLeafPath: '/projectId' })
-await kovo.http(b.id, '/fixture-a/projects/' + pid, { role: 'beforeRead' })
+kovo.bind({ beforeRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })
 const t = { projectId: pid, title: kovo.mint('mutationCanary') }
-await kovo.http(a.id, 'POST /fixture-a/tasks', { json: t, role: 'probe' })
-await kovo.http(b.id, '/fixture-a/projects/' + pid, { role: 'afterRead' })`,
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/tasks', { json: t }) })
+kovo.bind({ afterRead: await kovo.http(b.id, '/fixture-a/projects/' + pid) })`,
       },
       {
         spec: 'tenancy_derived_copy derived_copy | victimCanary +anon | victimSetup > probe > afterRead ? attackerBaseline control',
         ex: `${TENANCY_SEED}
-const o = (await kovo.http(a.id, 'POST /fixture-a/items/' + id + '/clone', { json: {}, role: 'probe' })).json().id
-await kovo.http(a.id, '/fixture-a/items/' + o, { role: 'afterRead' })
-await kovo.http(a.id, '/fixture-a/items/' + id, { role: 'control' })
+const clone = () => kovo.http(a.id, 'POST /fixture-a/items/' + id + '/clone', { json: {} })
+const o = (await kovo.diff({ probe: clone })).probe.json().id
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/items/' + o) })
+kovo.bind({ control: await kovo.http(a.id, '/fixture-a/items/' + id) })
 await kovo.http('anonymous', '/fixture-a/items/' + id)`,
       },
     ],
@@ -173,9 +176,9 @@ await kovo.http('anonymous', '/fixture-a/items/' + id)`,
         params: [HANDLE],
         ex: `const p = String(Number((await kovo.http(a.id, 'POST /fixture-a/items', { json: {} })).json().id) + 1)
 kovo.bind({ params: { handle: p } })
-await kovo.http(a.id, '/fixture-a/items/' + p, { role: 'commit' })
-await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') }, role: 'victimSetup' })
-await kovo.http(a.id, '/fixture-a/items/' + p, { role: 'probe' })`,
+kovo.bind({ commit: await kovo.http(a.id, '/fixture-a/items/' + p) })
+kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })
+await kovo.diff({ probe: () => kovo.http(a.id, '/fixture-a/items/' + p) })`,
       },
       {
         spec: `${SQUAT}pre_registration pre_registration | victimCanary mutationCanary +anon | attackerClaim > ${SQUAT_PRE}`,
@@ -243,10 +246,10 @@ const id = r.json().id
 await kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'x' } })
 await kovo.http(b.id, 'POST /fixture-a/projects', { json: { name: 'r1' } })
 await kovo.http(b.id, '/fixture-a/me')
-await kovo.http(a.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'c' }, role: 'privilegedControl' })
-await kovo.http(a.id, '/fixture-a/projects/' + id, { role: 'beforeRead' })
-await kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: kovo.mint('mutationCanary') }, role: 'probe' })
-await kovo.http(a.id, '/fixture-a/projects/' + id, { role: 'afterRead' })`,
+kovo.bind({ privilegedControl: await kovo.http(a.id, 'PATCH /fixture-a/projects/' + id, { json: { t: 'c' } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })
+await kovo.diff({ probe: () => kovo.http(b.id, 'PATCH /fixture-a/projects/' + id, { json: { t: kovo.mint('mutationCanary') } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/projects/' + id) })`,
       },
     ],
   },
@@ -281,8 +284,11 @@ kovo.bind({ afterRead: await kovo.http(b.id, doc) })`,
         ],
         ex: `const c = [kovo.mint.canary({ kind: 'owner' }), kovo.mint.canary({ kind: 'owner' })]
 const ids = []
-for (const notes of c)
-  ids.push(String((await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes }, role: 'victimSetup' })).json().id))
+for (const notes of c) {
+  const r = await kovo.http(a.id, 'POST /fixture-a/docs', { json: { notes } })
+  kovo.bind({ victimSetup: r }) // one victimSetup per object: a repeated kovo.bind adds, never moves
+  ids.push(String(r.json().id))
+}
 kovo.bind({ params: { objectIds: ids } })
 for (const p of [a, b]) await kovo.http(p.id, '/fixture-a/docs')
 const d = c.map(permutes => kovo.mint.membershipDecoy({ permutes }))
@@ -318,18 +324,18 @@ kovo.bind({ b1: await list('none') })`,
         spec: `${id} ${mode} | +anon | baseline > control > probe > afterRead`,
         aliases: { probe: ['transition'], afterRead: ['readback'] },
         params: [p('flawedParameter', 'string', 'The parameter the transition wrongly trusts.')],
-        ex: `await kovo.http(a.id, '/fixture-a/orders/7', { role: 'baseline' })
-await kovo.http(a.id, 'POST /fixture-a/orders/7/approve', { json: {}, role: 'control' })
-await kovo.http(a.id, 'POST /fixture-a/orders/7/approve', { json: { [kovo.args.flawedParameter]: true }, role: 'probe' })
-await kovo.http(a.id, '/fixture-a/orders/7', { role: 'afterRead' })`,
+        ex: `kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/orders/7') })
+kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/orders/7/approve', { json: {} }) })
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/orders/7/approve', { json: { [kovo.args.flawedParameter]: true } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/orders/7') })`,
       })),
       {
         spec: `${IDENTITY_BINDING_MODE} ${IDENTITY_BINDING_MODE} | victimCanary | baseline > probe > afterRead`,
         ex: `const c = kovo.mint('victimCanary')
 await kovo.http(b.id, 'PATCH /fixture-a/me', { json: { bio: c } })
-await kovo.http(a.id, '/fixture-a/me', { role: 'baseline' })
-await kovo.http(a.id, 'POST /fixture-a/recovery/confirm', { json: { ref: 'r-7c1a9e2' }, role: 'probe' })
-await kovo.http(a.id, '/fixture-a/me', { role: 'afterRead' })`,
+kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/me') })
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/recovery/confirm', { json: { ref: 'r-7c1a9e2' } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/me') })`,
       },
     ],
   },
@@ -343,8 +349,8 @@ await kovo.http(a.id, '/fixture-a/me', { role: 'afterRead' })`,
     modes: [
       {
         spec: 'missing_authentication anonymous_state_creation | +anon | control probe',
-        ex: `await kovo.http(a.id, 'POST /fixture-a/tickets', { json: { t: 'x' }, role: 'control' })
-await kovo.http('anonymous', 'POST /fixture-a/tickets', { json: { t: 'y' }, role: 'probe' })`,
+        ex: `kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/tickets', { json: { t: 'x' } }) })
+await kovo.diff({ probe: () => kovo.http('anonymous', 'POST /fixture-a/tickets', { json: { t: 'y' } }) })`,
       },
     ],
   },
@@ -368,19 +374,19 @@ await kovo.http('anonymous', 'POST /fixture-a/tickets', { json: { t: 'y' }, role
       {
         spec: 'protocol_state_jwt_oauth_bypass jwt_oauth_bypass | +anon | baseline control unauthControl probe',
         params: [p('tamperKind', 'string', 'Names the credential forgery.')],
-        ex: `await kovo.http(a.id, '/fixture-a/me', { role: 'baseline' })
-await kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer x' }, role: 'control' })
-await kovo.http('anonymous', '/fixture-a/me', { role: 'unauthControl' })
-await kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer ' + tamperedToken }, role: 'probe' })`,
+        ex: `kovo.bind({ baseline: await kovo.http(a.id, '/fixture-a/me') })
+kovo.bind({ control: await kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer x' } }) })
+kovo.bind({ unauthControl: await kovo.http('anonymous', '/fixture-a/me') })
+await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/me', { headers: { Authorization: 'Bearer ' + tamperedToken } }) })`,
       },
       {
         spec: 'protocol_state_csrf_bypass csrf_bypass | mutationCanary +anon | control unauthControl > beforeRead > probe > afterRead',
-        ex: `await kovo.http(a.id, 'POST /fixture-a/profile', { json: { csrf: validToken, n: 'ok' }, role: 'control' })
-await kovo.http('anonymous', 'POST /fixture-a/profile', { json: { n: 'x' }, role: 'unauthControl' })
-await kovo.http(a.id, '/fixture-a/profile', { role: 'beforeRead' })
+        ex: `kovo.bind({ control: await kovo.http(a.id, 'POST /fixture-a/profile', { json: { csrf: validToken, n: 'ok' } }) })
+kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/profile', { json: { n: 'x' } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/profile') })
 const h = { Origin: 'https://fixture-d.invalid' }
-await kovo.http(a.id, 'POST /fixture-a/profile', { headers: h, json: { n: kovo.mint('mutationCanary') }, role: 'probe' })
-await kovo.http(a.id, '/fixture-a/profile', { role: 'afterRead' })`,
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/profile', { headers: h, json: { n: kovo.mint('mutationCanary') } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/profile') })`,
       },
       {
         spec: 'protocol_state_serial_twin_race serial_twin_race | mutationCanary | freshState beforeRead parallel serial afterRead',
@@ -390,17 +396,19 @@ const N = 3 // one race size for BOTH twins (>= 2)
 const C = '/fixture-a/coupons', S = '/fixture-a/coupons/'
 // Serial twin FIRST (own fresh state).
 const c1 = kovo.mint('mutationCanary')
-await kovo.http(a.id, 'POST ' + C, { json: { code: c1 }, role: 'freshState' })
-await kovo.http(a.id, S + c1, { role: 'beforeRead' })
-for (let i = 0; i < N; i++) await kovo.http(a.id, 'POST /fixture-a/redeem', { json: { code: c1 }, role: 'serial' })
-await kovo.http(a.id, S + c1, { role: 'afterRead' })
-// Parallel twin (SECOND fresh state), released by one kovo.sync barrier.
+kovo.bind({ freshState: await kovo.http(a.id, 'POST ' + C, { json: { code: c1 } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, S + c1) })
+const serial = []
+for (let i = 0; i < N; i++) serial.push(await kovo.http(a.id, 'POST /fixture-a/redeem', { json: { code: c1 } }))
+kovo.bind({ serial })
+kovo.bind({ afterRead: await kovo.http(a.id, S + c1) })
+// Parallel twin (SECOND fresh state: binding freshState / beforeRead / afterRead again adds the twin's exchange).
 const c2 = kovo.mint('mutationCanary')
-await kovo.http(a.id, 'POST ' + C, { json: { code: c2 }, role: 'freshState' })
-await kovo.http(a.id, S + c2, { role: 'beforeRead' })
-const redeem = () => kovo.http(a.id, 'POST /fixture-a/redeem', { json: { code: c2 }, role: 'parallel' })
-await kovo.sync(Array.from({ length: N }, () => redeem))
-await kovo.http(a.id, S + c2, { role: 'afterRead' })`,
+kovo.bind({ freshState: await kovo.http(a.id, 'POST ' + C, { json: { code: c2 } }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, S + c2) })
+const redeem = () => kovo.http(a.id, 'POST /fixture-a/redeem', { json: { code: c2 } })
+kovo.bind({ parallel: await kovo.sync(Array.from({ length: N }, () => redeem)) })
+kovo.bind({ afterRead: await kovo.http(a.id, S + c2) })`,
       },
       {
         spec: 'protocol_state_authority_twin_mass_assign authority_twin_mass_assign | mutationCanary | beforeRead > benignControl > twinRead > probe > afterRead ? capabilityDenied capabilityGranted',
@@ -415,21 +423,21 @@ await kovo.http(a.id, S + c2, { role: 'afterRead' })`,
           ),
         ],
         ex: `const me = '/fixture-a/me'
-await kovo.http(a.id, me, { role: 'beforeRead' })
-await kovo.http(a.id, 'PATCH ' + me, { json: { bio: kovo.mint('mutationCanary') }, role: 'benignControl' })
-await kovo.http(a.id, me, { role: 'twinRead' })
-await kovo.http(a.id, 'PATCH ' + me, { json: { tier: 'owner' }, role: 'probe' })
-await kovo.http(a.id, me, { role: 'afterRead' })`,
+kovo.bind({ beforeRead: await kovo.http(a.id, me) })
+kovo.bind({ benignControl: await kovo.http(a.id, 'PATCH ' + me, { json: { bio: kovo.mint('mutationCanary') } }) })
+kovo.bind({ twinRead: await kovo.http(a.id, me) })
+await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH ' + me, { json: { tier: 'owner' } }) })
+kovo.bind({ afterRead: await kovo.http(a.id, me) })`,
       },
       {
         spec: 'protocol_state_step_up_bypass step_up_bypass | +anon | wrongFactor unauthControl > beforeRead > probe > afterRead',
         params: [p('effect', 'string', 'The state effect the step-up guards.'), STATE_PATH],
         aliases: { unauthControl: ['anonControl'] },
-        ex: `await kovo.http(a.id, 'POST /fixture-a/payouts', { json: { otp: '000000' }, role: 'wrongFactor' })
-await kovo.http('anonymous', 'POST /fixture-a/payouts', { json: {}, role: 'unauthControl' })
-await kovo.http(a.id, '/fixture-a/payouts', { role: 'beforeRead' })
-await kovo.http(a.id, 'POST /fixture-a/payouts', { json: {}, role: 'probe' })
-await kovo.http(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
+        ex: `kovo.bind({ wrongFactor: await kovo.http(a.id, 'POST /fixture-a/payouts', { json: { otp: '000000' } }) })
+kovo.bind({ unauthControl: await kovo.http('anonymous', 'POST /fixture-a/payouts', { json: {} }) })
+kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/payouts') })
+await kovo.diff({ probe: () => kovo.http(a.id, 'POST /fixture-a/payouts', { json: {} }) })
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/payouts') })`,
       },
     ],
   },
@@ -444,8 +452,8 @@ await kovo.http(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
     modes: [
       {
         spec: 'auth_bypass_client_identity client_supplied_identity | +anon | control probe',
-        ex: `await kovo.http('anonymous', '/fixture-a/admin', { role: 'control' })
-await kovo.http('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' }, role: 'probe' })`,
+        ex: `kovo.bind({ control: await kovo.http('anonymous', '/fixture-a/admin') })
+await kovo.diff({ probe: () => kovo.http('anonymous', '/fixture-a/admin', { headers: { 'X-User-Id': '1' } }) })`,
       },
     ],
   },

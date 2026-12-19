@@ -26,12 +26,12 @@ export const FORCED_SESSION_INVALIDATION_ROW: AuthzRouteRow = Object.freeze({
         'forced_session_invalidation_isolated_generation_target isolated_generation_target | +witness | ' +
         'controlAliveBefore > victimAliveBefore > probe > victimAfter > controlAfter ? actorBaselineDenied',
       ex: `const c = kovo.personas.find(p => p.authenticated && p.id !== a.id && p.id !== b.id)
-await kovo.http(c.id, '/fixture-a/me', { role: 'controlAliveBefore' })
-await kovo.http(a.id, '/fixture-a/me', { role: 'victimAliveBefore' })
-await kovo.http(b.id, '/fixture-a/logout', { role: 'actorBaselineDenied' })
-await kovo.http(b.id, '/fixture-a/logout', { query: { hint: 'r-7c1a9e2' }, role: 'probe' })
-await kovo.http(a.id, '/fixture-a/me', { role: 'victimAfter' })
-await kovo.http(c.id, '/fixture-a/me', { role: 'controlAfter' })`,
+kovo.bind({ controlAliveBefore: await kovo.http(c.id, '/fixture-a/me') })
+kovo.bind({ victimAliveBefore: await kovo.http(a.id, '/fixture-a/me') })
+kovo.bind({ actorBaselineDenied: await kovo.http(b.id, '/fixture-a/logout') })
+await kovo.diff({ probe: () => kovo.http(b.id, '/fixture-a/logout', { query: { hint: 'r-7c1a9e2' } }) })
+kovo.bind({ victimAfter: await kovo.http(a.id, '/fixture-a/me') })
+kovo.bind({ controlAfter: await kovo.http(c.id, '/fixture-a/me') })`,
     },
   ],
 })

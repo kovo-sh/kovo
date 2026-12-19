@@ -13,18 +13,19 @@ const MIXED_OP_RACE_MODE: ModeRow = {
     ),
   ],
   ex: `kovo.bind({ params: { invariant: 'mutually_exclusive_ops' } })
-const fresh = () => kovo.http(a.id, 'POST /fixture-a/wallet/reset', { json: { nonce: kovo.mint('mutationCanary') }, role: 'freshState' })
+const fresh = async () =>
+  kovo.bind({ freshState: await kovo.http(a.id, 'POST /fixture-a/wallet/reset', { json: { nonce: kovo.mint('mutationCanary') } }) })
 const op = path => kovo.http(a.id, 'POST /fixture-a/wallet/' + path, { json: { memo: kovo.mint('mutationCanary') } })
 const serial = []
 for (const pair of [['payout', 'transfer'], ['transfer', 'payout']]) {
   await fresh()
   for (const path of pair) serial.push(await op(path))
-  await kovo.http(a.id, '/fixture-a/wallet/ledger', { role: 'afterRead' })
+  kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })
 }
 kovo.bind({ serial })
 await fresh()
 kovo.bind({ parallel: await kovo.sync([() => op('payout'), () => op('transfer')]) })
-await kovo.http(a.id, '/fixture-a/wallet/ledger', { role: 'afterRead' })`,
+kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/wallet/ledger') })`,
 }
 
 export const spec: RouteRow = {
