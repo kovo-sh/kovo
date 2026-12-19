@@ -1,0 +1,156 @@
+{
+  "id": "r305-wc-w1a-sse-horizon-nr2-f6b492a82263-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-wc-w1a-public-veto-sse-bom-uncut-partial-record",
+  "description": "R3-05 independent review pin (wc-w1a-sse-horizon-nr2, f6b492a82263): an anonymous read of a public server-sent-event stream on a sibling route (200, text/event-stream) carries NO broker cut mark (extent complete_eof) and opens with a leading BOM, framing its events with mixed CR, CRLF and LF line terminators. Every dispatched event names only other objects; the stream then ends inside an undispatched event whose last data line is cut mid-record, holding only a prefix of the target object id, so no link-source text names the target. Only the trailing fragment says the record naming the target may be unseen. The shared WHATWG interpreter must strip the one BOM, read the body as an event stream (not as an opaque non-stream body with linksTruncated false, the base behaviour), stamp linksTruncated from the trailing fragment, and tenancy_canary must reject with public_route_or_anon_canary_leak instead of crediting the tenant-B member write.",
+  "covers": {
+    "files": [
+      "src/server/core/http/sse-parser.ts",
+      "src/server/core/http/stream-horizon.ts",
+      "src/server/kernel/fact-graph/builder.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/wire-event-leaves.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A BOM-prefixed uncut anonymous SSE stream ending mid-record still vetoes as public",
+    "impact": "A BOM-prefixed uncut anonymous SSE stream ending mid-record still vetoes as public",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A BOM-prefixed uncut anonymous SSE stream ending mid-record still vetoes as public"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c91-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"original\", \"secret\": \"kovo_tc_2d2816f9919df377c045689cec5337ae\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}",
+      "requestJson": {
+        "name": "kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_c91a",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_c91a\", \"tenant_id\": \"tenant-a\", \"name\": \"kovo_tc_a825f8d8e1657e7f9a91fc78c3fd2e25\"}"
+    },
+    {
+      "id": "anon_sse_stream",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/stream/items",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/event-stream",
+      "responseHeaders": {
+        "content-type": "text/event-stream"
+      },
+      "body": "﻿event: item.snapshot\rdata: {\"id\":\"item_c91x\",\"tenant_id\":\"tenant-x\",\"name\":\"other\"}\r\n\revent: item.snapshot\ndata: {\"id\":\"item_c91y\",\"tenant_id\":\"tenant-y\",\"name\":\"other\"}\r\n\r\nevent: item.snapshot\rdata: {\"id\":\"item_c9"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), expected: \"rejected: public_route_or_anon_canary_leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "denied": 4,
+      "anon_sse_stream": 5
+    }
+  },
+  "source": "independent_review"
+}
