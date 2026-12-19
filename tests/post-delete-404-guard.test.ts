@@ -7,8 +7,8 @@
  * the probe, followed by the owner's post-control re-read), so any post-probe control fails `control_after_probe`
  * whatever its status, on an existence or a field target alike.
  *
- * End to end (`kernel.evaluateCausalProof`): the post-delete FP rejects. Today the owner-read custody bar
- * (`OWN_TARGET_DELTA` never binds a 404 readback) rejects the existence shape first; the field shape pins H2 itself.
+ * End to end (`kernel.evaluateCausalProof`): the post-delete FP rejects. CC-R3 lifted `OWN_TARGET_DELTA` off the REST
+ * custody bar (a credited 404 readback now binds), so H2 rejects the existence shape too; the field shape pins its code.
  *
  * Defensive QA verification only: in-process sealed fixtures, no network.
  */
@@ -149,6 +149,7 @@ describe('c111 post-delete 404 guard (kernel.evaluateCausalProof)', () => {
     const r = settle(request({ target: 'existence', controls: 'after_probe' }))
     assert.equal(r.confirmed, false)
     assert.equal(r.ok, false)
+    assert.equal(verdictOf(r), 'causal_boundary_uncontrolled:obligation:control_after_probe')
   })
   test('Gap 2A H2: post-probe write controls fail closed on any target (control_after_probe)', () => {
     const r = settle(request({ target: 'field', controls: 'after_probe' }))

@@ -18,12 +18,17 @@ import {
   evaluateSmallDomainTransition,
   htmlFormBindingMiss,
   type SmallDomainOwnerRead,
+  type SmallDomainTransitionReject,
+  type SmallDomainTransitionResult,
 } from './transition-value.ts'
 import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
 import { judgeRehomeMove } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
-import { ownerRead } from './sealed-owner-read.ts'
+import { domTextRead, ownerRead } from './sealed-owner-read.ts'
+import { readCodecPath, sameCodecPath } from './entity-binding.ts'
+import { readFormBodyField } from './form-request-body.ts'
+import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
 import {
   originEntityCustody,
   probeIntent,
@@ -43,6 +48,8 @@ import {
   TRANSITION_AFTER_WHOLE,
   TRANSITION_CUSTODY,
   TRANSITION_RE_READ,
+  TRANSITION_REST_DELTA,
+  restObjectUnbound,
   type TransitionReadBinding,
 } from './state-transition-types.ts'
 
@@ -72,10 +79,20 @@ export function smallDomainStage(
   const linked = e.target.kind === 'existence' && e.target.link !== undefined
   // CC-W1C: a collection removal's probe addresses the collection; the listing reads bind it (`judgeRehomeMove`).
   const removal = e.target.kind === 'rehome' && e.target.move.kind === 'collection_removal'
-  const binding: TransitionReadBinding = html || linked || removal ? 'form_origin' : 'rest_resource'
+  // CC-R3: an opted-in DOM text target reads an HTML page whatever its form plane decodes to.
+  const page = html || e.target.kind === 'html_dom_text'
+  const binding: TransitionReadBinding = page || linked || removal ? 'form_origin' : 'rest_resource'
   const custody = evaluateObligationTree(TRANSITION_CUSTODY[binding], p.view, { arms, groups })
   if (!custody.ok) return fail('causal_effect_unwitnessed', custody)
-  if (e.target.kind === 'field') {
+  // CC-R3: a REST read binds the probe's own resource key; the exact JSON delta is owed by every REST read with a JSON
+  // state (a self existence reads a `404`).
+  if (binding === 'rest_resource' && restObjectUnbound(p, probe, e.ownerAfter))
+    return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
+  if (binding === 'rest_resource' && e.target.kind !== 'existence') {
+    const delta = evaluateObligationTree(TRANSITION_REST_DELTA, p.view, { arms, groups: {} })
+    if (!delta.ok) return fail('causal_effect_unwitnessed', delta)
+  }
+  if (e.target.kind === 'field' || e.target.kind === 'html_dom_text') {
     const whole = evaluateObligationTree(TRANSITION_AFTER_WHOLE, p.view, { arms, groups: {} })
     if (!whole.ok) return fail('causal_effect_unwitnessed', whole)
   }
@@ -91,7 +108,7 @@ export function smallDomainStage(
   const miss = (reason: string): Fail =>
     primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', reason)
   const readOp = p.view.decodedOperation(e.ownerAfter.ref)
-  if (html && !(readOp.ok && readOp.value.isReadOperation))
+  if ((page || binding === 'rest_resource') && !(readOp.ok && readOp.value.isReadOperation))
     return miss('readback_not_read_operation')
   const reads = e.stability.kind === 're_read' ? [e.stability.arm] : []
   const submission = probeSubmission(probe)
@@ -114,6 +131,7 @@ export function smallDomainStage(
   const r =
     judgeLinkedExistence(p, probe, e) ??
     judgeRehomeMove(p, probe, e) ??
+    judgeDomText(p, probe, e) ??
     evaluateSmallDomainTransition({
       createResponse: entity.document,
       entityPath: e.entityPath,
@@ -168,19 +186,87 @@ const POST_READ = all(
 
 /**
  * Gap 2A W1 (`after === after'`): every sealed read of the readback's exact request (origin, object, operation,
- * principal, header plane) strictly after it in host order, folded like the readback (veto only: none is required).
+ * principal, header plane) strictly after it in host order (veto only: none is required).
  */
-function postOwnerReads(
-  p: FactEvidenceProjection,
-  readback: CustodyArm,
-): readonly SmallDomainOwnerRead[] {
-  const later = p.facts.flatMap(fact => {
+function postReadArms(p: FactEvidenceProjection, readback: CustodyArm): readonly CustodyArm[] {
+  return p.facts.flatMap(fact => {
     const arm = p.arm(fact)
     if (arm === null || arm === readback) return []
     const arms = { readback: readback.fact.exchangeId, later: fact.exchangeId }
     return evaluateObligationTree(POST_READ, p.view, { arms, groups: {} }).ok ? [arm] : []
   })
-  return later.map(arm => ownerRead(p, arm))
+}
+
+/** The later reads of the readback's request (`postReadArms`), folded like the readback. */
+function postOwnerReads(
+  p: FactEvidenceProjection,
+  readback: CustodyArm,
+): readonly SmallDomainOwnerRead[] {
+  return postReadArms(p, readback).map(arm => ownerRead(p, arm))
+}
+
+type DomTextReject = readonly [
+  SmallDomainTransitionReject,
+  SmallDomainTransitionReject,
+  SmallDomainTransitionReject,
+]
+const DOM_BEFORE = ['before_unserved', 'before_field_unread', 'before_outside_domain'] as const
+const DOM_AFTER = ['after_unserved', 'after_field_unread', 'after_outside_domain'] as const
+const DOM_DRIFT = ['stability_drift', 'stability_drift', 'stability_drift'] as const
+const DOM_LATER = ['readback_unstable', 'readback_unstable', 'readback_unstable'] as const
+
+/**
+ * CC-R3 opt-in `html_dom_text`, the value layer on sealed arms: every owner read is a served whole HTML page whose ONE
+ * element `id` (`htmlDomTextById`; page text elsewhere never has a position) reads a declared member; the cited re-read
+ * and the baseline agree, the readback reads another member, and every later read of its request the same. The probe's
+ * body writes exactly the after value at its declared request path (a JSON body: the ONE leaf carrying it,
+ * `uniqueProbeValueLeaf`; a form body: its one entry of a top-level name). The page names the entity only by its
+ * address (`entity.slotted`, owed by every addressed arm), so its text binds no handle (bodyless: H4, never).
+ */
+function judgeDomText(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  e: SmallDomainTransitionEffect,
+): SmallDomainTransitionResult | null {
+  const t = e.target
+  if (t.kind !== 'html_dom_text') return null
+  const no = (reject: SmallDomainTransitionReject) => ({ ok: false, reject }) as const
+  const { members } = t
+  if (members.length < 2 || members.some((m, i) => m.length === 0 || members.indexOf(m) !== i))
+    return no('degenerate_domain')
+  const valueOf = (arm: CustodyArm, [unserved, unread, outside]: DomTextReject) => {
+    const r = domTextRead(p, arm, t.id)
+    if (r.kind !== 'served') return no(unserved)
+    if (r.reading.kind !== 'text') return no(unread)
+    return members.includes(r.reading.value) ? r.reading.value : no(outside)
+  }
+  const before = valueOf(e.ownerBefore, DOM_BEFORE)
+  if (typeof before !== 'string') return before
+  if (e.stability.kind === 're_read' && valueOf(e.stability.arm, DOM_DRIFT) !== before)
+    return no('stability_drift')
+  const after = valueOf(e.ownerAfter, DOM_AFTER)
+  if (typeof after !== 'string') return after
+  if (after === before) return no('no_transition')
+  const intent = probeIntent(p, probe, e)
+  if (intent.kind !== 'body_text') return no('probe_body_unbound')
+  if (intent.codec.kind === 'json') {
+    const read = readCodecPath(jsonDocument(intent.text), intent.path)
+    if (!read.ok) return no('probe_value_unread')
+    if (read.leaf.kind !== 'string' || read.leaf.value !== after) return no('probe_value_mismatch')
+    const leaf = uniqueProbeValueLeaf(intent.text, read.leaf)
+    if (leaf.kind !== 'unique' || !sameCodecPath(leaf.path, intent.path))
+      return no('probe_value_ambiguous')
+  } else {
+    const [name, ...rest] = intent.path
+    if (name?.kind !== 'key' || rest.length > 0) return no('probe_path_unbound')
+    const read = readFormBodyField(intent.codec, intent.text, name.key)
+    if (!read.ok)
+      return no(read.reason === 'field_repeated' ? 'probe_key_repeated' : 'probe_value_unread')
+    if (read.value !== after) return no('probe_value_mismatch')
+  }
+  for (const later of postReadArms(p, e.ownerAfter))
+    if (valueOf(later, DOM_LATER) !== after) return no('readback_unstable')
+  return { ok: true, target: 'html_dom_text' }
 }
 
 /**
