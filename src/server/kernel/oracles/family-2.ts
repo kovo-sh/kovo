@@ -6,6 +6,7 @@ import {
   isAuthDenied,
   isHttpAuthDenied as isDenied,
 } from '../fact-graph/index.ts'
+import { isLoginBounce } from '../support/login-bounce.ts'
 import { SENSITIVE_DATA_KEY_RE, classifyTerminalEffect } from './effect-typing.ts'
 import { sameRecordOperation } from '../support/observed-operation.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -63,7 +64,6 @@ import {
   type HEntry,
   originErr,
   normKey,
-  isRedirect,
   type WithVerifier,
   hasOwnSafe,
   DEFAULT_TOL,
@@ -584,13 +584,27 @@ const factOf = (c: HRec) =>
       },
     ],
   }).exchanges[0]
-/** BH4-07: HTTP, login-redirect or GraphQL/RPC typed denial. */
-export function authDeniedStatus(c: HRec): number | null {
-  const s = c.status ?? 0
-  if (isDenied(s)) return s
+/**
+ * The ONE refusal reading of a host-signed record: an attested auth denial ({@link isAuthDenied}: a wire `401` / `403` or
+ * a typed structured denial) and the canonical login / IdP bounce ({@link isLoginBounce}, `untyped_denial` under
+ * `support/canonical-refusal.ts`). `null`: no fact decodes. No `3xx` / `semanticOutcome` reading of its own.
+ */
+function refusalOf(c: HRec): { authDenied: boolean; bounce: boolean } | null {
   const f = factOf(c)
-  return f && (isAuthDenied(f) || (isRedirect(s) && f.semanticOutcome === 'denied')) ? 401 : null
+  return f ? { authDenied: isAuthDenied(f), bounce: isLoginBounce(f) } : null
 }
+/** A negative control credited as denied: an attested auth denial; a login / IdP bounce is untyped, never a control. */
+export function deniedControl(c: HRec): boolean {
+  const x = refusalOf(c)
+  return x !== null && x.authDenied && !x.bounce
+}
+/** An act vetoed as not accepted: an attested auth denial or a login / IdP bounce (refused, on any status). */
+export function refusedAct(c: HRec): boolean {
+  const x = refusalOf(c)
+  return x === null ? isDenied(c.status) : x.authDenied || x.bounce
+}
+/** An unauthenticated control: a refused act ({@link refusedAct}) short of a wire `403`. */
+export const unauthenticatedControl = (c: HRec): boolean => c.status !== 403 && refusedAct(c)
 type ReqView = Pick<HRec, 'method' | 'origin' | 'pathAndQuery' | 'route' | 'requestHeaders'> & {
   body: string | null | undefined
 }
@@ -700,7 +714,7 @@ export interface WireFramingCacheDifferentialInput extends WithVerifier {
 export function wireControlError(input: WireFramingCacheDifferentialInput): string | null {
   const c = input.control,
     victim = normStr(input.victimDigest)
-  if (authDeniedStatus(c) !== null) return null
+  if (deniedControl(c)) return null
   if (input.property !== 'cache_priming' || !victim) return 'control_not_denied'
   // QA-A66FA24EF: a digest inequality alone never proves non-exposure (a dynamic field differs on the same victim data);
   // only a host-derived `false` (victim data absent from the complete clean-control wire body) clears the control.

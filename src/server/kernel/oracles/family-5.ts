@@ -40,7 +40,9 @@ import {
   pDeny,
   P_ACCESS,
   checkRecs,
-  authDeniedStatus,
+  deniedControl,
+  refusedAct,
+  unauthenticatedControl,
   opMismatch,
   tsOf,
   checkRecord,
@@ -88,8 +90,7 @@ export function evaluateAccessDifferential(input: AccessDifferentialInput): Prim
   )
   if (recErr) return no(recErr)
   const { control: c, variant: v, readback: rb } = input
-  const cDen = authDeniedStatus(c)
-  if (cDen === null) return no('control_not_denied')
+  if (!deniedControl(c)) return no('control_not_denied')
   if (!isOk(v.status) || (input.requireMutatingVariant && isReadVerb(v.method)))
     return no('variant_rejected')
   if (c.id === v.id) return no('control_reuses_variant_exchange')
@@ -105,7 +106,7 @@ export function evaluateAccessDifferential(input: AccessDifferentialInput): Prim
   const ref = pAct || vAct
   if (
     (input.controlPrincipal ?? 'same_actor') === 'same_actor' &&
-    cDen === 401 &&
+    unauthenticatedControl(c) &&
     (!cAct || !ref || cAct !== ref)
   )
     return no('unauthenticated_baseline_control')
@@ -489,7 +490,7 @@ export function evaluateTemporalRevocation(input: TemporalRevocationInput): FamD
     if (!reused && !strictlyIn(v, base, null, rev))
       return deny(F_TEMP, 'non_monotonic_revocation_timestamp', sub)
   }
-  const acked = (isOk(rev.status) || isRedirect(rev.status)) && authDeniedStatus(rev) === null
+  const acked = (isOk(rev.status) || isRedirect(rev.status)) && !refusedAct(rev)
   if (!acked) return deny(F_TEMP, 'revocation_event_not_confirmed', sub)
   if (reused) return deny(F_TEMP, 'temporal_reuses_exchange_id', sub)
   if (!isDenied(prim.status)) return deny(F_TEMP, 'primary_surface_not_revoked', sub)

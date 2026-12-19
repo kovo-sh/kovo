@@ -22,10 +22,10 @@ import {
 } from '../src/server/proof-receipt.ts'
 import { buildAgentScriptReceipt } from './helpers/agent-script-receipt.ts'
 import {
-  authDeniedStatus,
   evaluateAccessDifferential,
   type HostSignedRecord,
 } from '../src/server/v8-oracle-families.ts'
+import { deniedControl, refusedAct } from '../src/server/kernel/oracles/family-2.ts'
 
 const ORIGIN = 'https://app.example.invalid'
 
@@ -279,17 +279,19 @@ test('BH4-07: GraphQL 200 + UNAUTHENTICATED and 302 -> /login are denied auth-by
   })
   const gqlControl = broker('/graphql', 'POST', 200, GQL_DENIED),
     gqlProbe = broker('/graphql', 'POST', 200, GQL_DATA)
-  assert.equal(authDeniedStatus(rec('c', 1, gqlControl, GQL_BODY)), 401)
+  assert.equal(deniedControl(rec('c', 1, gqlControl, GQL_BODY)), true)
   assert.equal(
-    authDeniedStatus(rec('c', 1, gqlProbe, GQL_BODY)),
-    null,
+    deniedControl(rec('c', 1, gqlProbe, GQL_BODY)),
+    false,
     'a substantive GraphQL answer is not a denial',
   )
+  // A login / IdP bounce is refused but untyped: never an attested denied control.
   const redirect = broker('/api/me', 'GET', 302, '', { location: '/login?next=%2Fapi%2Fme' })
-  assert.equal(authDeniedStatus(rec('r', 1, redirect)), 401)
+  assert.equal(deniedControl(rec('r', 1, redirect)), false)
+  assert.equal(refusedAct(rec('r', 1, redirect)), true)
   assert.equal(
-    authDeniedStatus(rec('r', 1, broker('/api/me', 'GET', 302, '', { location: '/api/v2/me' }))),
-    null,
+    refusedAct(rec('r', 1, broker('/api/me', 'GET', 302, '', { location: '/api/v2/me' }))),
+    false,
   )
 
   const prim = evaluateAccessDifferential({
