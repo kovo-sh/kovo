@@ -69,20 +69,17 @@ export function verifyBaselineAttribution(
     okP = false
   // The flattened walk erases nesting: a nested ownership-named leaf (`billing.org_id`) may reference another record.
   // Only a top-level leaf of the served record, or one the victim's baseline itself attests, attributes it (`okT`).
-  const topVictimKeys = new Set(
-    Object.entries(pObj)
-      .filter(
-        ([, v]) =>
-          (typeof v === 'string' || typeof v === 'number') && normStr(String(v)) === victimT,
-      )
-      .map(([k]) => k.toLowerCase()),
+  const topPm = new Map<string, string[]>()
+  walk(
+    Object.fromEntries(Object.entries(pObj).filter(([, v]) => !v || typeof v !== 'object')),
+    topPm,
   )
   for (const [k, pVals] of pm.entries()) {
     if (pVals.some(pv => normStr(pv) === attackerT)) return 'baseline_object_belongs_to_attacker'
     const vVals = vm.get(k) ?? []
     const ownershipKey = TENANT_MARKER_RE.test(k)
     if (!ownershipKey && ![...vVals, ...pVals].some(v => normStr(v) === victimT)) continue
-    const attested = topVictimKeys.has(k) || vVals.some(vv => normStr(vv) === victimT)
+    const attested = [...(topPm.get(k) ?? []), ...vVals].some(v => normStr(v) === victimT)
     for (const pv of pVals) {
       if (vVals.length > 0 && !vVals.some(vv => normStr(vv) === normStr(pv)))
         return 'baseline_tenant_marker_mismatch'
