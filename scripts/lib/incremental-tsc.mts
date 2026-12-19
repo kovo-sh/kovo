@@ -540,10 +540,7 @@ if (
 ) {
   const gate = process.argv[2] === '--gate'
   // GATE-CACHE-S1 shadow: the gate typecheck re-runs as one traced gate unit (null: cache off / already traced).
-  const shadowed =
-    gate && process.argv.length === 3
-      ? shadowThisLane('tsc', [], [])
-      : null
+  const shadowed = gate && process.argv.length === 3 ? shadowThisLane('tsc', [], []) : null
   if (shadowed !== null) process.exitCode = shadowed
   else if (process.argv.length !== (gate ? 3 : 2)) {
     process.stderr.write('usage: node scripts/lib/incremental-tsc.mts [--gate]\n')

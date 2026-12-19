@@ -538,13 +538,20 @@ export interface TracedCommand {
 }
 
 /** Run `cmd` as the traced root of `unit`, then classify / log / record it; its exit status is the unit verdict. */
-export function runTracedUnit(unit: ShadowUnit, cmd: TracedCommand): { readonly status: number; readonly lookup: Lookup } {
+export function runTracedUnit(
+  unit: ShadowUnit,
+  cmd: TracedCommand,
+): { readonly status: number; readonly lookup: Lookup } {
   const t0 = performance.now()
-  const r = spawnSync(process.execPath, [`--import=${cmd.tracer}`, ...cmd.execArgv, cmd.script, ...cmd.args], {
-    cwd: cmd.cwd,
-    stdio: 'inherit',
-    env: { ...cmd.env, ...unit.env },
-  })
+  const r = spawnSync(
+    process.execPath,
+    [`--import=${cmd.tracer}`, ...cmd.execArgv, cmd.script, ...cmd.args],
+    {
+      cwd: cmd.cwd,
+      stdio: 'inherit',
+      env: { ...cmd.env, ...unit.env },
+    },
+  )
   if (r.error) process.stderr.write(`gate-unit-cache: unit spawn failed: ${r.error.message}\n`)
   const status = r.error ? 1 : r.signal ? 128 + constants.signals[r.signal] : (r.status ?? 1)
   return { status, lookup: unit.finish({ pass: status === 0, wallMs: performance.now() - t0 }) }
@@ -565,10 +572,22 @@ export function runGateUnitShadowed(o: {
   readonly log: (line: string) => void
 }): number | null {
   if (o.env[UNIT_TRACE_DIR_ENV]) return null
-  const session = openGateUnitSession({ lane: o.lane, root: process.cwd(), jobs: 1, env: o.env, log: o.log })
+  const session = openGateUnitSession({
+    lane: o.lane,
+    root: process.cwd(),
+    jobs: 1,
+    env: o.env,
+    log: o.log,
+  })
   if (session === null) return null
   const tempRoots = o.tempRoots.map(r => resolve(r))
-  const unit = session.begin({ name: o.args.join(' ') || '-', argv: o.args, env: o.env, tempRoots, inputs: o.inputs })
+  const unit = session.begin({
+    name: o.args.join(' ') || '-',
+    argv: o.args,
+    env: o.env,
+    tempRoots,
+    inputs: o.inputs,
+  })
   const { status } = runTracedUnit(unit, {
     tracer: UNIT_TRACER_HREF,
     execArgv: process.execArgv,
@@ -582,7 +601,11 @@ export function runGateUnitShadowed(o: {
 }
 
 /** `runGateUnitShadowed` for this process's own CLI invocation (stderr log). */
-export const shadowThisLane = (lane: string, inputs: readonly string[], tempRoots: readonly string[]): number | null =>
+export const shadowThisLane = (
+  lane: string,
+  inputs: readonly string[],
+  tempRoots: readonly string[],
+): number | null =>
   runGateUnitShadowed({
     lane,
     script: process.argv[1]!,
