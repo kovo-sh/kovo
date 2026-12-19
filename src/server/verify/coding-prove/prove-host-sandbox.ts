@@ -545,7 +545,7 @@ export function openRoundSandbox(
         kind: 'bound',
         hasOrigin: () => crossSiteClosers.length > 0,
         record: diffInput => {
-          const built = buildCrossSiteDiffRecord(diffInput)
+          const built = buildCrossSiteDiffRecord(diffInput, state)
           recordCrossSiteRound(state, built.record)
           recordCrossSiteClickjackingRound(state, diffInput)
           const mask = (t: string) => scrubMintedSecretsFromBody(t, state)

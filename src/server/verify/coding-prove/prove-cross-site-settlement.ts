@@ -36,6 +36,7 @@ import {
   type SsoJudgedOutcome,
 } from './prove-cross-site-sso.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
+import { crossSiteWindowBreach, type CrossSiteArmWindow } from './prove-cross-site-window.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
@@ -179,9 +180,9 @@ export function recordCrossSiteRound(state: RoundState, entry: CrossSiteRoundRec
 /** Keep one `kovo.diff` cross-site call's framed-click recording for round settlement (dropped on round teardown). */
 export function recordCrossSiteClickjackingRound(
   state: RoundState,
-  input: Parameters<typeof buildCrossSiteClickjackingRecord>[0],
+  input: CrossSiteDiffWindowInput,
 ): void {
-  const entry = buildCrossSiteClickjackingRecord(input)
+  const entry = buildCrossSiteClickjackingRecord(input, state)
   const known = roundClickjackingRecords.get(state)
   if (known !== undefined) return void known.push(entry)
   roundClickjackingRecords.set(state, [entry])
@@ -189,15 +190,10 @@ export function recordCrossSiteClickjackingRound(
 }
 
 /** Assemble a framed-click record from one `kovo.diff` cross-site call (the kernel judges every fact it carries). */
-function buildCrossSiteClickjackingRecord(input: {
-  readonly twinBefore: RecordedProveExchange | null
-  readonly twinPages: readonly CrossSitePageRecord[]
-  readonly twinAfter: RecordedProveExchange | null
-  readonly victimBefore: RecordedProveExchange | null
-  readonly preClickStabilityReadback: RecordedProveExchange | null
-  readonly victimPages: readonly CrossSitePageRecord[]
-  readonly victimAfter: RecordedProveExchange | null
-}): CrossSiteClickjackingRoundRecord {
+function buildCrossSiteClickjackingRecord(
+  input: CrossSiteDiffWindowInput,
+  state: RoundState,
+): CrossSiteClickjackingRoundRecord {
   const readbackExchangeIds = [
     input.twinBefore,
     input.twinAfter,
@@ -238,6 +234,8 @@ function buildCrossSiteClickjackingRecord(input: {
       'clickjacking_missing_readbacks',
       'cross-site framed-click diff requires observe: () => owner.fetch(...) readbacks around both arms',
     )
+  const breach = crossSiteWindowBreach(state, armWindows(input))
+  if (breach !== null) return incomplete(breach.reasonCode, breach.reason)
   return {
     kind: 'recorded',
     readbackExchangeIds,
@@ -262,6 +260,38 @@ function buildCrossSiteClickjackingRecord(input: {
             },
     },
   }
+}
+
+/** One `kovo.diff` cross-site call's pages and `observe` exchanges (`prove-diff.ts` `CrossSiteDiffInput`). */
+interface CrossSiteDiffWindowInput {
+  readonly twinBefore: RecordedProveExchange | null
+  readonly twinPages: readonly CrossSitePageRecord[]
+  readonly twinAfter: RecordedProveExchange | null
+  readonly victimBefore: RecordedProveExchange | null
+  readonly preClickStabilityReadback: RecordedProveExchange | null
+  readonly victimPages: readonly CrossSitePageRecord[]
+  readonly victimAfter: RecordedProveExchange | null
+}
+
+/** Each arm's readback bracket (an arm without both readbacks is already an incomplete record). */
+function armWindows(input: CrossSiteDiffWindowInput): CrossSiteArmWindow[] {
+  const windows: CrossSiteArmWindow[] = []
+  if (input.twinBefore !== null && input.twinAfter !== null)
+    windows.push({
+      label: 'control',
+      before: input.twinBefore,
+      after: input.twinAfter,
+      inWindowReadbacks: [],
+    })
+  if (input.victimBefore !== null && input.victimAfter !== null)
+    windows.push({
+      label: 'probe',
+      before: input.victimBefore,
+      after: input.victimAfter,
+      inWindowReadbacks:
+        input.preClickStabilityReadback === null ? [] : [input.preClickStabilityReadback],
+    })
+  return windows
 }
 
 function readbackOf(ex: RecordedProveExchange): CrossSiteStateReadback | null {
@@ -295,14 +325,10 @@ export function selectCrossSiteRequest(
 }
 
 /** Assemble a `CrossSiteRoundRecord` from one `kovo.diff` cross-site call's pages and `observe` exchanges. */
-export function buildCrossSiteDiffRecord(input: {
-  readonly twinBefore: RecordedProveExchange | null
-  readonly twinPages: readonly CrossSitePageRecord[]
-  readonly twinAfter: RecordedProveExchange | null
-  readonly victimBefore: RecordedProveExchange | null
-  readonly victimPages: readonly CrossSitePageRecord[]
-  readonly victimAfter: RecordedProveExchange | null
-}): {
+export function buildCrossSiteDiffRecord(
+  input: CrossSiteDiffWindowInput,
+  state: RoundState,
+): {
   readonly record: CrossSiteRoundRecord
   readonly twinExchange: CrossSiteWireExchange | null
   readonly victimExchange: CrossSiteWireExchange | null
@@ -382,6 +408,8 @@ export function buildCrossSiteDiffRecord(input: {
       twinEx,
       victimEx,
     )
+  const breach = crossSiteWindowBreach(state, armWindows(input))
+  if (breach !== null) return incomplete(breach.reasonCode, breach.reason, twinEx, victimEx)
   return {
     twinExchange: twinEx,
     victimExchange: victimEx,
@@ -409,62 +437,6 @@ export function buildCrossSiteDiffRecord(input: {
       },
     },
   }
-}
-
-/**
- * Fallback assembly when a round drove `kovo.crossSite()` imperatively without `kovo.diff`: requires 1 unauth twin
- * page + 1 auth victim page on the same virtual origin, strictly bracketed by 4 victim GET readbacks of the same URL.
- */
-function inferImperativeRecord(state: RoundState): CrossSiteRoundRecord | null {
-  const pages = roundPages.get(state) ?? []
-  const twins = pages.filter(p => !p.session.authenticated)
-  const victims = pages.filter(p => p.session.authenticated)
-  if (twins.length !== 1 || victims.length !== 1) return null
-  const [twinPage, victimPage] = [twins[0]!, victims[0]!]
-  if (twinPage.origin !== victimPage.origin) return null
-  const twinEx = selectCrossSiteRequest(twinPage.session, twinPage.targetOrigin, twinPage.origin)
-  const victimEx = selectCrossSiteRequest(
-    victimPage.session,
-    victimPage.targetOrigin,
-    victimPage.origin,
-  )
-  if (twinEx === null || victimEx === null || victimPage.session.persona === null) return null
-  const victimPersona = victimPage.session.persona
-  const gets = state.exchanges
-    .filter(e => e.actorPersona === victimPersona && e.method === 'GET')
-    .map(e => ({ ex: e, span: exchangeHostSpanOf(e) }))
-    .filter((x): x is { ex: RecordedProveExchange; span: CrossSiteHostSpan } => x.span !== null)
-  const tb = [...gets].reverse().find(g => g.span.done < twinEx.hostSpan.sent)
-  const ta = gets.find(
-    g =>
-      g.span.sent > twinEx.hostSpan.done &&
-      g.span.done < victimEx.hostSpan.sent &&
-      (tb === undefined || g.ex.pathAndQuery === tb.ex.pathAndQuery),
-  )
-  const vb = [...gets]
-    .reverse()
-    .find(
-      g =>
-        ta !== undefined &&
-        g.span.sent > ta.span.done &&
-        g.span.done < victimEx.hostSpan.sent &&
-        g.ex.pathAndQuery === ta.ex.pathAndQuery,
-    )
-  const va = gets.find(
-    g =>
-      vb !== undefined &&
-      g.span.sent > victimEx.hostSpan.done &&
-      g.ex.pathAndQuery === vb.ex.pathAndQuery,
-  )
-  if (!tb || !ta || !vb || !va) return null
-  return buildCrossSiteDiffRecord({
-    twinBefore: tb.ex,
-    twinPages: [twinPage],
-    twinAfter: ta.ex,
-    victimBefore: vb.ex,
-    victimPages: [victimPage],
-    victimAfter: va.ex,
-  }).record
 }
 
 /** Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order). */
@@ -651,13 +623,9 @@ function settleCsrfRound(
 ): RoundExecutionResult {
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_csrf.${name}`)
   const recorded = roundRecords.get(state) ?? []
-  const entry =
-    recorded.length === 1
-      ? recorded[0]
-      : recorded.length === 0
-        ? inferImperativeRecord(state)
-        : undefined
-  if (recorded.length > 1 || entry === undefined || entry === null) {
+  // The one assembly path is `kovo.diff`: a round that drove `kovo.crossSite()` without it has no attributable record.
+  const entry = recorded.length === 1 ? recorded[0] : undefined
+  if (entry === undefined) {
     count('rejected.cross_site_recording_count')
     const path = inferPathTemplate(input, state.exchanges)
     const why = `${recorded.length} cross-site diff recording(s) in the round`
