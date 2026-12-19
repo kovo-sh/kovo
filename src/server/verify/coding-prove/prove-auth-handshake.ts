@@ -47,7 +47,14 @@ import { parseCompactJws } from '../../boundary/transport/broker-wire-custody.ts
 import type { WireBindingHmac } from '../../boundary/transport/wire-auth-atoms.ts'
 import { jarCookieRidesToOrigin, selectEligibleJarCookies } from '../../broker-session-isolation.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
-import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import {
+  type AuthHandshakeSpec,
+  type CredentialCapture,
+  type HandshakeStep,
+  isRecord,
+  misuse,
+  parseAuthHandshakeSpec,
+} from './prove-auth-handshake-spec.ts'
 import { holdsSecretPlaceholder, resolveSecretPlaceholders } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
@@ -61,13 +68,6 @@ const AUTH_HANDSHAKE_MINT_UNCONFIRMED_COUNTER = 'coding_prove.auth_handshake.min
 
 /** Live counter: a login never minted a session (its fault class reaches the run events from the vault). */
 const AUTH_HANDSHAKE_MINT_FAULT_COUNTER = 'coding_prove.auth_handshake.mint_fault'
-
-const USAGE =
-  'await anon.loginAs(owner) | anon.loginAs({ label, steps: [{ request, capture? }] }); ' +
-  'user.secret(slot) -> placeholder (header / body only, persona login origins only)'
-
-const misuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(`user.loginAs: ${problem}`, USAGE)
 
 function assertNever(value: never): never {
   throw new TypeError(`unhandled auth-handshake variant: ${JSON.stringify(value)}`)
@@ -250,30 +250,7 @@ export function kovoSecretPlaceholder(
 // ---------------------------------------------------------------------------------------------------------------
 // Spec
 
-/** Where a step's minted session credential lives and how later sends carry it. */
-export type CredentialCapture =
-  | { readonly kind: 'set_cookie' }
-  | {
-      readonly kind: 'json_leaf'
-      readonly path: readonly string[]
-      readonly carrier:
-        | { readonly kind: 'bearer' }
-        | { readonly kind: 'header'; readonly name: string }
-    }
-  | { readonly kind: 'id_token'; readonly path: readonly string[] }
-
-interface HandshakeStep {
-  readonly request: RuntimeHttpRequest
-  readonly captures: readonly CredentialCapture[]
-}
-
-export type AuthHandshakeSpec =
-  | { readonly mode: 'persona_login'; readonly persona: string; readonly repeat: number }
-  | {
-      readonly mode: 'external_flow'
-      readonly label: string
-      readonly steps: readonly HandshakeStep[]
-    }
+export type { AuthHandshakeSpec, CredentialCapture }
 
 export interface MintedGeneration {
   readonly generation: SessionGenerationId
@@ -308,86 +285,6 @@ export type AuthHandshakeResult =
       readonly status: number | null
       readonly hops: readonly VisibleHop[]
     }
-
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  v !== null && typeof v === 'object' && !Array.isArray(v)
-
-function str(rec: Record<string, unknown>, key: string): string {
-  const v = rec[key]
-  if (typeof v !== 'string' || v.trim() === '') throw misuse(`${key} must be a non-empty string`)
-  return v.trim()
-}
-
-function stringPath(raw: unknown): readonly string[] {
-  if (!Array.isArray(raw) || raw.length === 0 || !raw.every(s => typeof s === 'string')) {
-    throw misuse('capture path must be a non-empty string array')
-  }
-  return Object.freeze([...raw])
-}
-
-function parseCapture(raw: unknown): CredentialCapture {
-  if (!isRecord(raw)) throw misuse('capture must be an object')
-  const kind = raw['kind']
-  if (kind === 'set_cookie') return { kind }
-  if (kind === 'id_token') return { kind, path: stringPath(raw['path']) }
-  if (kind === 'json_leaf') {
-    const carrier = raw['carrier']
-    if (!isRecord(carrier)) throw misuse('json_leaf capture needs a carrier')
-    if (carrier['kind'] === 'bearer')
-      return { kind, path: stringPath(raw['path']), carrier: { kind: 'bearer' } }
-    if (carrier['kind'] === 'header') {
-      const name = str(carrier, 'name').toLowerCase()
-      return { kind, path: stringPath(raw['path']), carrier: { kind: 'header', name } }
-    }
-    throw misuse("carrier.kind must be 'bearer' or 'header'")
-  }
-  throw misuse("capture.kind must be 'set_cookie', 'json_leaf' or 'id_token'")
-}
-
-function parseRequest(raw: unknown): RuntimeHttpRequest {
-  if (!isRecord(raw)) throw misuse('step.request must be an object')
-  const headers = raw['headers']
-  if (headers !== undefined) {
-    if (!isRecord(headers) || !Object.values(headers).every(v => typeof v === 'string')) {
-      throw misuse('step.request.headers must map names to strings')
-    }
-  }
-  const body = raw['body']
-  if (body !== undefined && typeof body !== 'string')
-    throw misuse('step.request.body must be a string')
-  return {
-    method: str(raw, 'method').toUpperCase(),
-    url: str(raw, 'url'),
-    ...(headers === undefined ? {} : { headers: { ...(headers as Record<string, string>) } }),
-    ...(body === undefined ? {} : { body }),
-  }
-}
-
-function parseAuthHandshakeSpec(raw: unknown): AuthHandshakeSpec {
-  if (!isRecord(raw)) throw misuse('spec must be a plain object')
-  const mode = raw['mode']
-  if (mode === 'persona_login') {
-    const repeat = raw['repeat'] ?? 1
-    if (typeof repeat !== 'number' || !Number.isSafeInteger(repeat) || repeat < 1) {
-      throw misuse('repeat must be a positive integer')
-    }
-    return { mode, persona: str(raw, 'persona'), repeat }
-  }
-  if (mode === 'external_flow') {
-    const steps = raw['steps']
-    if (!Array.isArray(steps) || steps.length === 0) throw misuse('steps must be a non-empty array')
-    return {
-      mode,
-      label: str(raw, 'label'),
-      steps: steps.map(step => {
-        if (!isRecord(step)) throw misuse('each step must be an object')
-        const captures = step['capture'] === undefined ? [] : [step['capture']].flat()
-        return { request: parseRequest(step['request']), captures: captures.map(parseCapture) }
-      }),
-    }
-  }
-  throw misuse("mode must be 'persona_login' or 'external_flow'")
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Entry
