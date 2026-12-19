@@ -457,3 +457,45 @@ describe('RSR polish: kovo.users.disposableUser allocates lazily on first read',
     runAllRunDisposers(runId)
   })
 })
+
+const ESCAPE_FLAG = '__kovoDisposableUserEscape'
+/** Falsifier: succeeds only where string code generation is allowed (the host realm), never in the proof realm. */
+const ESCAPE = `('return (globalThis.${ESCAPE_FLAG} = typeof process)')()`
+/** Every host-realm route off the real `kovo.users` (lazy getter, its throws, the slot-map Proxy's misuse errors). */
+const ESCAPE_PROBE = `
+  const d = Object.getOwnPropertyDescriptor(kovo.users, 'disposableUser')
+  const vectors = {
+    getCtor: () => d.get.constructor${ESCAPE},
+    getCtorCtor: () => d.get.constructor.constructor${ESCAPE},
+    getProto: () => Object.getPrototypeOf(d.get).constructor${ESCAPE},
+    liftedValue: () => d.get.call({}).constructor.constructor${ESCAPE},
+    proxyMiss: () => { try { kovo.users.nobody } catch (e) { return e.constructor.constructor${ESCAPE} } },
+    proxyMissProto: () => { try { kovo.users.nobody } catch (e) { return Object.getPrototypeOf(e).constructor.constructor${ESCAPE} } },
+    usersCtor: () => kovo.users.constructor.constructor${ESCAPE},
+  }
+  const out = { realmGet: d.get instanceof Function }
+  for (const [k, f] of Object.entries(vectors)) {
+    try { f(); out[k] = 'escaped' } catch (e) { out[k] = e.name }
+  }
+  return JSON.stringify(out)
+`
+
+describe('RSR polish: the lazy disposableUser getter never reaches the host realm', () => {
+  it('descriptor get, its value, its throws and the slot-map Proxy all stay in the proof realm', async () => {
+    delete (globalThis as Record<string, unknown>)[ESCAPE_FLAG]
+    const runId = `rsr-5a-escape-${randomUUID()}`
+    const out = await harness(runId).round(1, new Set(), ESCAPE_PROBE, 'tenancy_canary')
+    assert.deepEqual(out, {
+      realmGet: true,
+      getCtor: 'EvalError',
+      getCtorCtor: 'EvalError',
+      getProto: 'EvalError',
+      liftedValue: 'EvalError',
+      proxyMiss: 'EvalError',
+      proxyMissProto: 'EvalError',
+      usersCtor: 'EvalError',
+    })
+    assert.equal((globalThis as Record<string, unknown>)[ESCAPE_FLAG], undefined, 'host process never reached')
+    runAllRunDisposers(runId)
+  })
+})
