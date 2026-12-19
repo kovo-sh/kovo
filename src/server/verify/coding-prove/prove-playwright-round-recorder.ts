@@ -13,8 +13,10 @@
  */
 import type {
   LiveRoundHop,
+  LiveRoundJarAssignment,
   LiveRoundTap,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
@@ -36,11 +38,28 @@ const LIVE_ROUND_REPEATED_QUERY_UNRECORDED = 'coding_prove.live_round.repeated_q
 /** Counter: one page hop committed into the round's exchange ledger. */
 const LIVE_ROUND_HOP_COMMITTED = 'coding_prove.live_round.hop_committed'
 
+/**
+ * The broker assignment the round's jar is keyed under: the origin quiesce port's mint for the round's caller (the one
+ * its `kovo.http` hops and `user.loginAs` mints ride). Without round custody the key is unknown: pages fail closed.
+ */
+function roundJarAssignmentOf(core: ProveHostCore, state: RoundState): LiveRoundJarAssignment {
+  const port = core.originQuiesce
+  switch (port.kind) {
+    case 'bound':
+      return { kind: 'bound', assignmentId: port.assignmentOf(state.caller) }
+    case 'unavailable':
+      return { kind: 'unavailable', reason: port.reason }
+    default:
+      return assertNever(port, 'ProveOriginQuiescePort')
+  }
+}
+
 /** The round tap every live page of `state` binds (`jar: 'round'`). */
 export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundState): LiveRoundTap {
   const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
+    assignment: roundJarAssignmentOf(core, state),
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
     commit: (hop: LiveRoundHop) => {

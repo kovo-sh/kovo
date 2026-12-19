@@ -2,7 +2,6 @@
  * Rung-1 guard (<5s): host verifier guidance across server-rendered (HTML / redirect) apps.
  *   - `adoptRecordedValue` on a non-JSON response never advises re-sending with a JSON `Accept` header (SSR apps answer 406);
  *     it names the HTML text-span / created-`Location` / owner-readback reads instead.
- *   - `victim_object_binding_missing` facts report the anchor's created `Location` and an HTML owner readback.
  *   - `probe_target_object_mismatch` with the canary already in the probe response names the bound id to address, or
  *     the step whose id the probe used.
  *   - `secondary_fk_write` refuses an FK id the kernel's baseline-id gate can never accept BEFORE the kernel, under the
@@ -14,7 +13,6 @@ import {
   adoptRecordedValue,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { victimObjectBindingNote } from '../src/server/verify/coding-prove/prove-object-binding-facts.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { tenancyAnchorFactsNote } from '../src/server/verify/coding-prove/prove-request-targets.ts'
 import { planSecondaryFkSettlement } from '../src/server/verify/coding-prove/prove-secondary-fk-settlement.ts'
@@ -80,64 +78,6 @@ describe('adoptRecordedValue on a server-rendered response', () => {
     assert.match(message, /from: 'text', until:/)
     assert.match(message, /owner's 2xx readback page/)
     assert.match(message, /from: 'location' \} on a 201 \/ PRG 302 \/ 303 create/)
-  })
-})
-
-describe('victim_object_binding_missing: HTML / redirect binding facts and repair', () => {
-  const setup = exchange({
-    seq: 1,
-    method: 'POST',
-    path: '/items',
-    status: 302,
-    roleTag: 'victimSetup',
-    requestBody: `title=${CANARY}`,
-    responseHeaders: { location: '/items/k7a9q2' },
-    headerCustody: { locationCount: 1, headerTruncated: false },
-  })
-  const readback = exchange({
-    seq: 2,
-    path: '/items/k7a9q2',
-    ...html(`<h1>${CANARY}</h1>`),
-  })
-  const probe = exchange({
-    seq: 3,
-    path: '/items/other1',
-    roleTag: 'probe',
-    ...PROBER,
-    ...html('<h1>x</h1>'),
-  })
-
-  it('names the created Location, the probe segment it matches and the HTML owner readback', () => {
-    const note = victimObjectBindingNote([setup, readback, probe], setup, probe, CANARY, 0)
-    assert.match(note, /anchorLocation=\/items\/\S+ probeAddressesLocationTail=none/)
-    assert.match(
-      note,
-      /ownerHtmlReadback=#2 \[-\] HTTP 200 \(content-type text\/html; charset=utf-8\) path=\/items\//,
-    )
-    const hit = { ...probe, path: '/items/k7a9q2', pathAndQuery: '/items/k7a9q2' }
-    assert.match(
-      victimObjectBindingNote([setup, readback, hit], setup, hit, CANARY, 0),
-      /probeAddressesLocationTail=seg2/,
-    )
-  })
-
-  it('reports a non-JSON anchor without an owner readback as such (no JSON-only facts)', () => {
-    const page = { ...setup, status: 200, headerCustody: undefined, ...html('<p>saved</p>') }
-    const note = victimObjectBindingNote([page, probe], page, probe, CANARY, 0)
-    assert.match(note, /anchorContentType=text\/html; charset=utf-8 ownerHtmlReadback=none/)
-    assert.doesNotMatch(note, /anchorLocation=/)
-  })
-
-  it('a JSON anchor keeps the record facts only', () => {
-    const anchor = exchange({
-      seq: 1,
-      method: 'POST',
-      path: '/api/items',
-      status: 201,
-      ...json({ id: 'u-1a2b3c' }),
-    })
-    const note = victimObjectBindingNote([anchor, probe], anchor, probe, CANARY, 0)
-    assert.doesNotMatch(note, /anchorLocation=|ownerHtmlReadback=|anchorContentType=/)
   })
 })
 

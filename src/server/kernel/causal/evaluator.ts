@@ -206,7 +206,7 @@ function controlOrderMiss<D extends BoundaryDimension>(
   spec: CausalProofSpec<D, DimensionBoundedEffect>,
 ): Fail | null {
   const probe = spec.claim.probe
-  const order = armOrderOf(spec.effect, spec.claim.dimension, probe, armsOf(spec.control.kind))
+  const order = armOrderOf(spec.effect, spec.entitlement, probe, armsOf(spec.control.kind))
   return freshControls(p, probe, controlArms(spec.control), spec.effect, order)
 }
 
@@ -275,7 +275,7 @@ function entitlementStage<D extends BoundaryDimension>(
         otherWrites: controlQuietWrites(spec.effect),
       })
       if (miss !== null) return peerEntitlementMiss(miss)
-      const order = armOrderOf(spec.effect, spec.claim.dimension, spec.claim.probe, 'role_arms')
+      const order = armOrderOf(spec.effect, e, spec.claim.probe, 'role_arms')
       const arms = visibilityDenialArms(e.peer).all
       return freshControls(p, spec.claim.probe, arms, spec.effect, order)
     }

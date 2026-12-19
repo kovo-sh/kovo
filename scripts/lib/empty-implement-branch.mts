@@ -1,6 +1,6 @@
 /**
  * THE content check for an implement job's branch: does it carry any work of its own? Shared by kovo-dispatch's
- * job-done (an exit-0 implement job with no own content fails closed as `no-commits`) and the `JOB_DONE_HOOK_FAILED`
+ * job-done (an exit-0 implement job with no own content is classified by no-commits-outcome.mts) and the `JOB_DONE_HOOK_FAILED`
  * recovery (merge-queue-silent-failures.mts), so neither ever hands the merge train an empty branch that would
  * settle as a no-op "landing".
  *

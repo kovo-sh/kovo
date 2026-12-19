@@ -20,7 +20,7 @@ import {
   decodeWireBodyCustody,
 } from '../src/server/kernel/evidence-view/wire-body-custody.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import { crc32 } from '../src/server/kernel/support/zip-directory.ts'
+import { crc32 } from '../src/server/core/http/inflate.ts'
 import {
   sealWitnessedWireExchange,
   witnessedExchangeError,

@@ -542,6 +542,8 @@ export function enqueueBranch(
  * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone, others stay queued, and while one gates under a
  * live claim only an emergency critical-lane claim proceeds (it gates on main); every other claim is held
  * (`CLAIM_HELD reason=unverified_in_flight`, merge-train-critical-scope.mts `unverifiedHold`): nothing stacks on it.
+ * A ticket whose check re-runs (`recheck_pending`, merge-train-unverified-recheck.mts) is left queued while its owner
+ * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`).
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -566,7 +568,9 @@ export function dequeueReadyBatch({
       )
       return [] // never stack a claim on an unverified gate
     }
-    const waiting = new Set()
+    const rechecks = size.recheckPendingHold(q.entries, pidAlive) // re-checking unverified tickets stay queued
+    for (const line of rechecks.lines) log(line)
+    const waiting = new Set(rechecks.pending)
     for (const e of q.entries) {
       const hold = e.state === 'queued' ? op.activeHold(q, e.branch) : null
       if (!hold) continue
@@ -642,9 +646,10 @@ export function criticalClaimable(file, scope) {
 const claimable = (file, scope) => {
   const q = readQueue(file) // dequeueReadyBatch holds the same claims meanwhile (an emergency one proceeds)
   if (unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), scope).kind !== 'none') return []
+  const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
   return q.entries.filter(
     e =>
-      (e.state === 'queued' && !op.activeHold(q, e.branch)) ||
+      (e.state === 'queued' && !op.activeHold(q, e.branch) && !rechecking.has(e.branch)) ||
       (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
   )
 }

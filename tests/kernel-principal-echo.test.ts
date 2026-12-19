@@ -453,6 +453,7 @@ describe('H1 form_submission end to end (kernel.evaluateCausalProof)', () => {
       outsider: { exchangeId: 'outsider', tenancy: 'cross_tenant' },
       anon: 'anon',
       victimTenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
       anchor: { kind: 'owner_readback' },
       runWide: { priorRunExchanges: [], freshTenant: { kind: 'unattested' } },
     } as CausalProofRequest

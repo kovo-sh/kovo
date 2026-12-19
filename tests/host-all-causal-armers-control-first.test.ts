@@ -34,6 +34,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
 const ORIGIN = 'https://app.example.test'
+const STANDALONE = { kind: 'standalone' } as const
 const ITEM = '/api/items/it-1'
 const BASE = { id: 'it-1', title: 'quarterly', archived: false, tenant_id: 't-b' }
 
@@ -237,7 +238,7 @@ describe('replayAsPersona broker: the unsafe probe cites its CONTROL_FIRST peer 
 describe('small-domain + delta wiring: CONTROL_FIRST + post-control re-read (untouched kernel)', () => {
   test('pre-probe controls with the owner re-read after them confirm (control_order.first)', async () => {
     const { core, state, claim, counters } = round('control_first')
-    const arming = await armCausalTenancyDelta(core, state, claim)
+    const arming = await armCausalTenancyDelta(core, state, claim, STANDALONE)
     assert.equal(arming.kind, 'armed_small_domain', JSON.stringify(arming))
     assert.ok(arming.kind === 'armed_small_domain')
     assert.equal(arming.request.effect.stability.arm, 're-read')
@@ -249,7 +250,7 @@ describe('small-domain + delta wiring: CONTROL_FIRST + post-control re-read (unt
 
   test('FP guard: pre-probe controls with no owner re-read after them never arm', async () => {
     const { core, state, claim, counters } = round('no_post_control_re_read')
-    const arming = await armCausalTenancyDelta(core, state, claim)
+    const arming = await armCausalTenancyDelta(core, state, claim, STANDALONE)
     assert.deepEqual(arming, { kind: 'unarmed', reason: 'post_control_re_read_missing' })
     assert.ok(!counters.some(c => c.startsWith('coding_prove.causal_authz.control_order.')))
   })
@@ -258,7 +259,7 @@ describe('small-domain + delta wiring: CONTROL_FIRST + post-control re-read (unt
     // Verdict-flip: a `small_domain_transition` request cannot tell a victim-canary round from a canary-less one,
     // so the kernel holds every small-domain unsafe denial arm to CONTROL_FIRST.
     const { core, state, claim, counters } = round('control_later')
-    const arming = await armCausalTenancyDelta(core, state, claim)
+    const arming = await armCausalTenancyDelta(core, state, claim, STANDALONE)
     assert.ok(arming.kind === 'armed_small_domain', JSON.stringify(arming))
     const verdict = evaluateCausalProofWithKis(core, arming.request)
     assert.equal(verdict.confirmed, false)
