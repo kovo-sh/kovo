@@ -48,10 +48,12 @@ export function resolveLogDir(opts: { readonly logDir?: string }, env: Env = pro
 
 /** Batch exit code: first failing code; else 42 if any handoff; else 0. */
 export function batchExitCode(jobs: readonly ReportJob[]): number | undefined {
-  const done = jobs.filter((j) => j.state === 'done').sort((a, b) => (a.endedAt as number) - (b.endedAt as number))
-  const failed = done.find((j) => j.exit !== 0 && j.exit !== HANDOFF_EXIT_CODE)
+  const done = jobs
+    .filter(j => j.state === 'done')
+    .sort((a, b) => (a.endedAt as number) - (b.endedAt as number))
+  const failed = done.find(j => j.exit !== 0 && j.exit !== HANDOFF_EXIT_CODE)
   if (failed) return failed.exit
-  if (done.some((j) => j.exit === HANDOFF_EXIT_CODE)) return HANDOFF_EXIT_CODE
+  if (done.some(j => j.exit === HANDOFF_EXIT_CODE)) return HANDOFF_EXIT_CODE
   return 0
 }
 
@@ -75,8 +77,8 @@ export function readTail(path: string, maxBytes = 65536): string {
 function nonEmptyLines(text: string): string[] {
   return text
     .split(/\r?\n/)
-    .map((l) => l.trimEnd())
-    .filter((l) => l.trim())
+    .map(l => l.trimEnd())
+    .filter(l => l.trim())
 }
 
 /** Status line of a log: last `[x] DONE …` / `merge-stream: STATUS …` line, else the last non-empty line. */
@@ -101,28 +103,33 @@ export function formatTable(
   { exitCode, startedAt, now = Date.now(), logDir, reason, pool }: TableOptions = {},
 ): string {
   const count = (pred: (j: ReportJob) => boolean) => jobs.filter(pred).length
-  const ok = count((j) => j.state === 'done' && j.exit === 0)
-  const handoff = count((j) => j.state === 'done' && j.exit === HANDOFF_EXIT_CODE)
-  const failed = count((j) => j.state === 'done' && j.exit !== 0 && j.exit !== HANDOFF_EXIT_CODE)
-  const other = (state: string) => count((j) => j.state === state)
+  const ok = count(j => j.state === 'done' && j.exit === 0)
+  const handoff = count(j => j.state === 'done' && j.exit === HANDOFF_EXIT_CODE)
+  const failed = count(j => j.state === 'done' && j.exit !== 0 && j.exit !== HANDOFF_EXIT_CODE)
+  const other = (state: string) => count(j => j.state === state)
   const header =
     `[run-batch] ${reason ? `${reason} ` : ''}DONE jobs=${jobs.length} ok=${ok} failed=${failed} handoff=${handoff}` +
     `${other('killed') ? ` killed=${other('killed')}` : ''}${other('running') ? ` running=${other('running')}` : ''}` +
     `${other('pending') ? ` skipped=${other('pending')}` : ''} exit=${exitCode} dur=${formatDuration(now - (startedAt as number))} logs=${logDir}` +
     (pool ? ` pool=${pool} nodes=${poolPlacementSummary(jobs) || '-'}` : '')
-  const rows = jobs.map((j) => {
-    const exit = j.state === 'done' ? String(j.exit) : j.state === 'pending' ? 'skipped' : (j.state as string)
+  const rows = jobs.map(j => {
+    const exit =
+      j.state === 'done' ? String(j.exit) : j.state === 'pending' ? 'skipped' : (j.state as string)
     const dur = j.startedAt ? formatDuration((j.endedAt ?? now) - j.startedAt) : '-'
     return [j.name, exit, dur, clip(j.last || '-', 240), j.logPath ?? '-']
   })
   const head = ['NAME', 'EXIT', 'DUR', 'LAST', 'LOG']
-  const widths = head.map((h, c) => (c >= 3 ? 0 : Math.max(h.length, ...rows.map((r) => r[c].length))))
-  const fmt = (r: string[]) => r.map((cell, c) => (c >= 3 ? cell : cell.padEnd(widths[c]))).join('  ')
+  const widths = head.map((h, c) =>
+    c >= 3 ? 0 : Math.max(h.length, ...rows.map(r => r[c].length)),
+  )
+  const fmt = (r: string[]) =>
+    r.map((cell, c) => (c >= 3 ? cell : cell.padEnd(widths[c]))).join('  ')
   const out = [header, fmt(head), ...rows.map(fmt)]
   for (const j of jobs) {
     if (j.state !== 'done' || j.exit === 0 || j.exit === HANDOFF_EXIT_CODE) continue
     out.push(`--- ${j.name} (exit ${j.exit}) last ${FAILED_TAIL_LINES} lines:`)
-    for (const l of nonEmptyLines(j.tail ?? '').slice(-FAILED_TAIL_LINES)) out.push(`  ${clip(l, 240)}`)
+    for (const l of nonEmptyLines(j.tail ?? '').slice(-FAILED_TAIL_LINES))
+      out.push(`  ${clip(l, 240)}`)
   }
   return `${out.join('\n')}\n`
 }
@@ -142,7 +149,10 @@ export function handoffLine(job: ReportJob): string {
 
 /** Env passed to the --on-job-done hook. */
 export function jobDoneEnv(job: ReportJob, env: Env = process.env): Env {
-  const durMs = Math.max(0, (job.endedAt ?? Date.now()) - (job.startedAt ?? job.endedAt ?? Date.now()))
+  const durMs = Math.max(
+    0,
+    (job.endedAt ?? Date.now()) - (job.startedAt ?? job.endedAt ?? Date.now()),
+  )
   return {
     ...env,
     JOB_NAME: job.name,
