@@ -366,7 +366,8 @@ export function installUnitTrace(outDir: string): void {
           : undefined
     // The tracer itself, as a `file:` URL (with or without its token query) or a plain path, is noted above or not.
     const file = spec?.startsWith('file:') ? fileURLToPath(spec.replace(/[?#].*$/, '')) : spec
-    if (spec && file !== undefined && resolvePath(file) !== tracerFile) noteRead(st, raw, spec, false)
+    if (spec && file !== undefined && resolvePath(file) !== tracerFile)
+      noteRead(st, raw, spec, false)
   })
   if (envToken !== null) proxyEnv(st, process.env[UNIT_ENV_KEYS_ENV])
   patchFs(st, raw)

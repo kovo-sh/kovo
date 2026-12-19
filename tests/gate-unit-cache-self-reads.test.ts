@@ -26,15 +26,22 @@ const recordedPaths = (t: Twin): string[] =>
   )
 
 test('a unit records zero tracer / cache self-reads and survives an unrelated scripts/lib edit', () => {
-  const t = twin(scratch, 'plain', `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`, {
-    'fixture.json': '{"a":1}',
-    'scripts/lib/unrelated.mts': 'export const a = 1\n',
-  })
+  const t = twin(
+    scratch,
+    'plain',
+    `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
+    {
+      'fixture.json': '{"a":1}',
+      'scripts/lib/unrelated.mts': 'export const a = 1\n',
+    },
+  )
   assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
   const paths = recordedPaths(t)
   assert.ok(paths.includes('fixture.json'), paths.join('\n'))
   assert.deepEqual(
-    paths.filter(p => p.includes('test-import-trace') || p.includes('gate-unit-cache') || p === 'scripts/lib'),
+    paths.filter(
+      p => p.includes('test-import-trace') || p.includes('gate-unit-cache') || p === 'scripts/lib',
+    ),
     [],
   )
   writeFileSync(join(t.root, 'scripts', 'lib', 'unrelated.mts'), 'export const a = 2\n')
@@ -46,7 +53,11 @@ test('a unit records zero tracer / cache self-reads and survives an unrelated sc
 })
 
 test('soundness twin: a unit that itself lists scripts/lib keeps the listing and misses when a file joins it', () => {
-  const t = twin(scratch, 'lists', `import { readdirSync } from 'node:fs'\nreaddirSync('scripts/lib')\n`)
+  const t = twin(
+    scratch,
+    'lists',
+    `import { readdirSync } from 'node:fs'\nreaddirSync('scripts/lib')\n`,
+  )
   assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
   assert.ok(recordedPaths(t).includes('scripts/lib'))
   writeFileSync(join(t.root, 'scripts', 'lib', 'added.mts'), 'export {}\n')
@@ -60,7 +71,8 @@ test('the tracer modules key every lane harness, so dropping their per-unit read
     (path: string): BlobReader =>
     paths => {
       const m = new Map(real(paths))
-      if (m.has(path)) m.set(path, Buffer.concat([m.get(path) ?? Buffer.alloc(0), Buffer.from('\n// edited\n')]))
+      if (m.has(path))
+        m.set(path, Buffer.concat([m.get(path) ?? Buffer.alloc(0), Buffer.from('\n// edited\n')]))
       return m
     }
   for (const lane of ['test', 'static', 'fixture-lane'])
