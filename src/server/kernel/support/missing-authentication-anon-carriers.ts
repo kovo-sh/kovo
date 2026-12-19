@@ -442,7 +442,8 @@ const binderBodyWithin = (a: Entry, w: Entry, rules: AnonCarrierRules): boolean 
  * review: a host-bound double-submit synchronizer header the witness does not carry is no exception: a value mirror of
  * a probe-sent cookie may mirror the session cookie the anonymous issuer minted, and a guard reading the session from
  * that header refuses the bare witness (sent without it) whatever its session state. ABN R6: a sealed host mirror the
- * witness carries identically (same header, same cookie) keeps the binding single-factor, so it is admitted.
+ * witness carries identically (same header, same cookie) keeps the binding single-factor, so it is admitted; and a
+ * witness host mirror `a` does not carry identically is refused the same way (its 401 may come from that header).
  */
 const cookieOnlyCarrier = (
   a: Entry,
@@ -468,6 +469,9 @@ const cookieOnlyCarrier = (
       : null
   const allowed = (n: string): boolean => lowerName(n) === 'cookie' || lowerName(n) === sync
   return (
+    // Single factor both ways: `bare` sets the witness's host mirror aside, so the witness carries one only when `a`
+    // carries the same admitted one (a Cookie-only `a` beside a mirror-carrying witness differs in two factors).
+    (wMirror?.header ?? null) === sync &&
     !!wire &&
     !!names &&
     names.length > 0 &&
