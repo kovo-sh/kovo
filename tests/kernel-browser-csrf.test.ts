@@ -43,7 +43,9 @@ const clone = (v: BrowserCsrfInput): Record<string, any> => JSON.parse(JSON.stri
 describe('CSO-GAP1 browser CSRF corpus pins (@kernel)', () => {
   it('discovers mutating and top-level GET confirming twins', () => {
     assert.ok(pins.length > 0, 'browser CSRF matrix corpus case missing')
-    const tpMethods = new Set(pins.filter(p => p.side === 'tp').map(p => p.input.crossSiteRequest.method))
+    const tpMethods = new Set(
+      pins.filter(p => p.side === 'tp').map(p => p.input.crossSiteRequest.method),
+    )
     assert.ok(tpMethods.has('GET'), 'top-level GET TP twin')
     assert.ok(tpMethods.has('POST'), 'mutating TP twin')
   })
@@ -99,18 +101,34 @@ describe('browser CSRF confirming twins fail closed under single-field forgery (
     ['request unsealed', x => void (x.crossSiteRequest.sealed = false)],
     ['session HMAC unset', x => void (x.custody.sessionCookie.valueHmac = '')],
     ['canary equals target', x => void (x.canaryOrigin = x.targetOrigin)],
-    ['request headers truncated', x => void (x.crossSiteRequest.requestHeaders = { kind: 'truncated' })],
+    [
+      'request headers truncated',
+      x => void (x.crossSiteRequest.requestHeaders = { kind: 'truncated' }),
+    ],
     ['response 401', x => void (x.crossSiteRequest.status = 401)],
     ['response status unreadable', x => void (x.crossSiteRequest.status = '200')],
-    ['before digest equals after', x => void (x.beforeReadback.stateDigest = x.afterReadback.stateDigest)],
+    [
+      'before digest equals after',
+      x => void (x.beforeReadback.stateDigest = x.afterReadback.stateDigest),
+    ],
     ['after readback unstamped', x => void delete x.afterReadback.hostSpan],
-    ['lower-case method token', x => void (x.crossSiteRequest.method = x.crossSiteRequest.method.toLowerCase())],
+    [
+      'lower-case method token',
+      x => void (x.crossSiteRequest.method = x.crossSiteRequest.method.toLowerCase()),
+    ],
     ['twin URL differs', x => void (x.unauthTwin.crossSiteRequest.url += '&other=1')],
-    ['twin cookies truncated', x => void (x.unauthTwin.crossSiteRequest.attachedCookies = { kind: 'truncated' })],
+    [
+      'twin cookies truncated',
+      x => void (x.unauthTwin.crossSiteRequest.attachedCookies = { kind: 'truncated' }),
+    ],
     ['twin readback not lossless', x => void (x.unauthTwin.beforeReadback.lossless = false)],
     [
       'duplicate session cookie attached',
-      x => void x.crossSiteRequest.attachedCookies.cookies.push({ name: 'sid', valueHmac: 'hmac-sha256:other' }),
+      x =>
+        void x.crossSiteRequest.attachedCookies.cookies.push({
+          name: 'sid',
+          valueHmac: 'hmac-sha256:other',
+        }),
     ],
   ]
   for (const p of pins.filter(pp => pp.side === 'tp')) {
@@ -131,6 +149,7 @@ describe('browser CSRF confirming twins fail closed under single-field forgery (
   })
 
   it('is deterministic over repeated evaluation', () => {
-    for (const p of pins) assert.deepEqual(evaluateBrowserCsrf(p.input), evaluateBrowserCsrf(p.input))
+    for (const p of pins)
+      assert.deepEqual(evaluateBrowserCsrf(p.input), evaluateBrowserCsrf(p.input))
   })
 })

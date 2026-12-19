@@ -17,7 +17,8 @@
  *       `cors` / `no-cors` / iframe `GET` never confirms) and a session cookie that rides top-level navigation
  *       (`None`, `Lax` or omitted); this browser path never routes through `csrf_bypass`, so its mutating-method gate
  *       (`probe_not_mutating`) does not apply here, the causal state change below is what proves the `GET` mutates;
- *   - strict causal host order `beforeReadback < crossSiteRequest < afterReadback`, a 2xx / 3xx response, and a lossless
+ *   - strict causal host order `beforeReadback < crossSiteRequest < afterReadback`, a 2xx or same-origin
+ *     post/redirect/get answer (`typed-outcome.ts`; a login-sink bounce never counts), and a lossless
  *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
@@ -38,6 +39,7 @@ import {
   type RecordedHeaders,
 } from '../support/browser-stack-custody.ts'
 import { compareSchemefulSite } from '../support/schemeful-site.ts'
+import { exchangeIsPostRedirectGet, foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 
 /** Host-attested `SameSite` of the session cookie (`omitted`: the login `Set-Cookie` carried none). */
 export type AttestedSameSite = 'Strict' | 'Lax' | 'None' | 'omitted'
@@ -76,6 +78,7 @@ export interface SealedCdpWireExchange {
   readonly requestEntity: RecordedBody
   readonly attachedCookies: AttachedCookies
   readonly status: number
+  readonly responseHeaders: RecordedHeaders
   readonly hostSpan: HostSpanRecord
 }
 
@@ -154,8 +157,27 @@ function shapeOf(method: unknown): RequestShape | null {
     : null
 }
 
-/** A host-ordered accepted response: 2xx or a 3xx (post/redirect/get) status. */
-const accepted = (status: unknown): boolean => isCount(status) && status >= 200 && status < 400
+/**
+ * The target accepted the request: a 2xx, or a same-origin post/redirect/get bounce (never a login sink) read off
+ * exactly one lossless `Location` line. A truncated or repeated `Location` record never accepts.
+ */
+function accepted(ex: SealedCdpWireExchange, targetOrigin: string): boolean {
+  if (!isCount(ex.status)) return false
+  if (outcomeIsOk(foldStatus(ex.status))) return true
+  const location = headerValues(ex.responseHeaders, 'location')
+  if (location === null || location.length !== 1) return false
+  const url = httpUrlOf(ex.url)
+  return (
+    url !== null &&
+    exchangeIsPostRedirectGet({
+      status: ex.status,
+      origin: targetOrigin,
+      method: ex.method,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      responseHeaders: { location: location[0]! },
+    })
+  )
+}
 
 /** Every attached cookie, or `null` when the list is truncated or malformed. */
 function attachedList(attached: AttachedCookies): readonly AttachedCookie[] | null {
@@ -247,10 +269,16 @@ function ambientIssue(
 
 const sameEntity = (a: RecordedBody, b: RecordedBody): boolean => {
   const [ta, tb] = [losslessBodyText(a), losslessBodyText(b)]
-  return ta !== null && ta === tb && isRecord(a) && isRecord(b) && a.mediaType === b.mediaType
+  if (ta === null || ta !== tb || a.kind !== 'lossless' || b.kind !== 'lossless') return false
+  return a.mediaType === b.mediaType
 }
 
-const chain = (pre: string, b: CsrfStateReadback, ex: SealedCdpWireExchange, a: CsrfStateReadback) =>
+const chain = (
+  pre: string,
+  b: CsrfStateReadback,
+  ex: SealedCdpWireExchange,
+  a: CsrfStateReadback,
+) =>
   [
     { label: `${pre}beforeReadback`, hostSpan: b.hostSpan },
     { label: `${pre}crossSiteRequest`, hostSpan: ex.hostSpan },
@@ -270,7 +298,11 @@ function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null
   )
   if (prov !== null) return `twin request: ${prov[1]}`
   const vx = input.crossSiteRequest
-  if (tx.method !== vx.method || tx.url !== vx.url || !sameEntity(tx.requestEntity, vx.requestEntity))
+  if (
+    tx.method !== vx.method ||
+    tx.url !== vx.url ||
+    !sameEntity(tx.requestEntity, vx.requestEntity)
+  )
     return 'twin request is not the identical method, URL and request entity'
   const cookies = attachedList(tx.attachedCookies)
   if (cookies === null || cookies.some(c => c.name === input.custody.sessionCookie.name))
@@ -299,12 +331,18 @@ function victimIssue(input: BrowserCsrfInput): Issue | null {
     !nonEmpty(session.name) ||
     !nonEmpty(session.valueHmac)
   ) {
-    return ['browser_csrf_custody_unsealed', 'victim context custody is not sealed and authenticated']
+    return [
+      'browser_csrf_custody_unsealed',
+      'victim context custody is not sealed and authenticated',
+    ]
   }
   const site = compareSchemefulSite(input.canaryOrigin, input.targetOrigin)
   if (site.kind !== 'cross-site') {
     const why = site.kind === 'indeterminate' ? site.reason : site.kind
-    return ['browser_csrf_canary_not_cross_site', `canary origin is not provably cross-site (${why})`]
+    return [
+      'browser_csrf_canary_not_cross_site',
+      `canary origin is not provably cross-site (${why})`,
+    ]
   }
   const prov = crossSiteProvenanceIssue(
     ex,
@@ -326,8 +364,8 @@ function victimIssue(input: BrowserCsrfInput): Issue | null {
   }
   const order = strictHostChain(chain('', input.beforeReadback, ex, input.afterReadback))
   if (!order.ok) return ['browser_csrf_host_order_broken', order.reason]
-  if (!accepted(ex.status)) {
-    return ['browser_csrf_request_refused', 'cross-site request was not answered 2xx / 3xx']
+  if (!accepted(ex, input.targetOrigin)) {
+    return ['browser_csrf_request_refused', 'cross-site request was not answered 2xx or a same-origin PRG']
   }
   if (input.afterReadback.stateDigest === input.beforeReadback.stateDigest) {
     return ['browser_csrf_no_state_change', 'protected state did not change after the request']
@@ -342,17 +380,26 @@ export function evaluateBrowserCsrf(input: BrowserCsrfInput): BrowserCsrfVerdict
   }
   const target = httpUrlOf(input.targetOrigin)
   if (target === null || target.origin !== input.targetOrigin) {
-    return reject('browser_csrf_malformed_input', 'target origin is not a serialised http(s) origin')
+    return reject(
+      'browser_csrf_malformed_input',
+      'target origin is not a serialised http(s) origin',
+    )
   }
   const canary = httpUrlOf(input.canaryOrigin)
   if (canary === null || canary.origin !== input.canaryOrigin) {
-    return reject('browser_csrf_malformed_input', 'canary origin is not a serialised http(s) origin')
+    return reject(
+      'browser_csrf_malformed_input',
+      'canary origin is not a serialised http(s) origin',
+    )
   }
   const victim = victimIssue(input)
   if (victim !== null) return reject(victim[0], victim[1])
   const twin = input.unauthTwin
   if (!isRecord(twin)) {
-    return reject('browser_csrf_missing_unauth_twin', 'no unauthenticated cross-site negative control')
+    return reject(
+      'browser_csrf_missing_unauth_twin',
+      'no unauthenticated cross-site negative control',
+    )
   }
   const invalid = twinIssue(input, twin)
   if (invalid !== null) return reject('browser_csrf_unauth_twin_invalid', invalid)
