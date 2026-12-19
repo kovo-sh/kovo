@@ -459,7 +459,10 @@ export function createSmartTriage(o: {
         // Static-only red (typecheck / `static:` phases): the line-blame path owns it, the model is never asked.
         const found = gateFindings(hooks.gateLog)
         if (found.kind !== 'other')
-          return { kind: 'static_only', reason: `line blame owns a static-only red gate (${found.kind})` }
+          return {
+            kind: 'static_only',
+            reason: `line blame owns a static-only red gate (${found.kind})`,
+          }
         let input: TriageInput
         try {
           const openFlaky = [...openFlakyTests(o.opts.stateDir)].sort()

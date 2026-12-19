@@ -236,7 +236,10 @@ describe(
         if (!env.members(tipSha).includes('b2')) return (passed.push(branches), { ok: true })
         const logPath = join(env.stateDir, `gate-${gated.length}.log`)
         const log = ['== md lint', 'FAIL b2.md:1 bad heading', '', '== phase summary']
-        writeFileSync(logPath, [...log, 'worker-gate: FAILED_PHASES=static: md lint', ''].join('\n'))
+        writeFileSync(
+          logPath,
+          [...log, 'worker-gate: FAILED_PHASES=static: md lint', ''].join('\n'),
+        )
         return { ok: false, logPath }
       }
       // A wrong culprit: were the model asked, b1 would be ejected instead of b2.
