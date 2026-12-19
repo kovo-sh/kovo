@@ -11,7 +11,6 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { readBflaStatesMatch } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
   differentialSelfIdentity,
   principalSelfIdentity,
@@ -19,6 +18,7 @@ import {
 import {
   assessMarkupReadback,
   NO_MARKUP_READBACK_ATTESTATION,
+  readBflaStatesMatch,
 } from '../src/server/kernel/support/rbac-wire-readback.ts'
 import { responseTemplate } from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
 import { isHostCsrfScrubDigest } from '../src/server/kernel/support/host-csrf-placeholder.ts'

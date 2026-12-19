@@ -60,8 +60,7 @@ const RANK_TABLES = new Set(['ROLE_RANK', 'CANONICAL_RANK'])
 const QUARANTINED_RANK_READERS_IN_CLOSURE = [
   'src/server/composite-terminal.ts',
   'src/server/core/auth/persona-rank.ts',
-  'src/server/kernel/oracles/intra-tenant-rbac-helpers.ts',
-  'src/server/kernel/support/rbac-role-rank.ts', // C111: ROLE_RANK relocated verbatim from intra-tenant-rbac-helpers
+  'src/server/kernel/support/rbac-role-rank.ts', // C111: ROLE_RANK relocated verbatim from the deleted intra-tenant-rbac-helpers
   'src/server/oracle-invariants.ts',
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',
@@ -273,7 +272,7 @@ test('@kernel C59 transitive import closure: rank-table readers are a frozen shr
   const closure = closureOf([...PURE_C59, ...C59_PRODUCERS])
   for (const f of [...PURE_C59, ...C59_PRODUCERS]) assert.ok(closure.includes(f), f)
   // The intra-tenant RBAC premise module (cleaned by C59-W3-K4B) rides the settlement closure; it stays rank-free.
-  assert.ok(closure.includes('src/server/kernel/oracles/intra-tenant-rbac-premises.ts'))
+  assert.ok(closure.includes('src/server/kernel/causal/rbac-dynamic-premise-eval.ts'))
   const readers = pooledFiles(closure.filter(f => scan(parse(join(ROOT, f)), 'closure').length > 0))
   assert.deepEqual(
     readers,

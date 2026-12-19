@@ -15,7 +15,11 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const KERNEL_DIRS = ['src/server/kernel/oracles', 'src/server/kernel/support']
+const KERNEL_DIRS = [
+  'src/server/kernel/oracles',
+  'src/server/kernel/support',
+  'src/server/kernel/causal',
+]
 /** The canonical refusal module and the legacy predicate's own definition. */
 const EXEMPT = new Set([
   'src/server/kernel/support/canonical-refusal.ts',
@@ -37,7 +41,7 @@ const RESIDUE: Readonly<Record<string, number>> = {
   // Wire-only `isHttpDeniedOrNotFound` control fold (narrower than the canonical reading; migration tracked separately).
   'src/server/kernel/oracles/family-4.ts': 1,
   'src/server/kernel/oracles/field-scope-rls.ts': 1,
-  'src/server/kernel/oracles/intra-tenant-rbac-premises.ts': 1,
+  'src/server/kernel/causal/rbac-dynamic-premise-eval.ts': 1,
   // Delete-readback absence (`after` reads not-found on a structured code), not a refusal decision.
   'src/server/kernel/oracles/intra-tenant-rbac.ts': 1,
   'src/server/kernel/oracles/temporal-revocation.ts': 1,

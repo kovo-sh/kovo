@@ -3,8 +3,6 @@
   "pending": [
     "src/server/kernel/oracles/family-3.ts",
     "src/server/kernel/oracles/family-5.ts",
-    "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-    "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
     "src/server/kernel/oracles/intra-tenant-rbac.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/protocol-state-mass-premise.ts",

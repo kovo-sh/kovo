@@ -1,3 +1,11 @@
+/**
+ * WRU-K4b rank-2 wire causal evaluator for the three dynamic intra-tenant RBAC role premises (`server_page_gate`,
+ * `dynamic_sibling_denial`, `same_handler_read_framing`): `validateDynamicPremise` proves the premise and
+ * `verifyDynamicReadback` the post-probe state readback, each over sealed host facts only (the `EvidenceView` /
+ * `FactCustodyView` seal, the `support/rbac-wire-*` principal, read-premise, readback and soft-denial helpers).
+ * Moved verbatim from the deleted `oracles/intra-tenant-rbac-premises.ts`; zero `kernel/oracles/**` imports.
+ * Pure, sync, deterministic, fail-closed: no I/O, clocks, randomness, or module-level mutable state.
+ */
 import { classifyNextActionResponse, decodeNextFlightPayload } from '../../core/http/next-flight.ts'
 import {
   hasPublicAccessVeto,
@@ -30,9 +38,7 @@ import {
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
 import { isLossyWireJson } from '../support/wire-collision.ts'
-/** C108-W0: the lossy wire-JSON predicate moved to `support/wire-collision.ts` (re-exported until W2). */
-export { isLossyWireJson }
-import { requestTokens } from './intra-tenant-rbac-helpers.ts'
+import { requestTokens } from '../support/rbac-wire-readback.ts'
 import {
   canonicalCustodyAnchors,
   guarded401DenialGap,
@@ -56,10 +62,13 @@ import {
   type TxEntry,
 } from '../support/rbac-wire-read-premise.ts'
 import { assessFactSoftDenial, softTemplateOf } from '../support/rbac-wire-soft-denial.ts'
-import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
-import type { DynamicPremiseContext } from '../support/rbac-wire-principal.ts'
+import type {
+  DynamicPremiseContext,
+  IntraTenantRbacExchange as Ex,
+} from '../support/rbac-wire-principal.ts'
 import { canonicalBodyText, oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import {
+  type CallerCalibration,
   collectCollectionItemPrimaryIds,
   collectSubjectIds,
   type DynamicCheckResult,
@@ -68,9 +77,11 @@ import {
   isSerialEntityId,
   markerSwapLeaves,
   readOwnPrimaryId,
+  NO_CALIBRATION,
   samePathAndQuery,
   type ServerPageGatePremise,
-} from '../support/rbac-premise-helpers.ts'
+  sharedCallerCalibration,
+} from '../support/rbac-wire-premise-kit.ts'
 import { isSubjectIdKey } from '../support/rbac-role-rank.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import {
@@ -80,20 +91,6 @@ import {
 } from '../support/tenancy-visibility-helpers.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 
-/** C111-W1: helpers moved to `kernel/support/`; re-exported until the c111 cutover deletes this oracle. */
-export {
-  type DynamicCheckResult,
-  type DynamicEffectRank,
-  type DynamicSiblingDenialPremise,
-  type DynamicSiblingScope,
-  type ServerPageGatePremise,
-  collectCollectionItemPrimaryIds,
-  hasUnambiguousQuery,
-  isAmbiguousFormBody,
-  isDynamicDeleteProbe,
-  isSerialEntityId,
-  mediaTypeEssence,
-} from '../support/rbac-premise-helpers.ts'
 export type DynamicRolePremise =
   | ServerPageGatePremise
   | DynamicSiblingDenialPremise
@@ -1506,4 +1503,26 @@ export function proberIdentityValues(
     for (const v of s) if ([...v].every(c => c.trim() !== '')) out.add(v)
   }
   return out
+}
+
+/**
+ * R3-05 P0 1accfb5fee7e: the caller calibration `D_cal` the generic read-BFLA confirm may excuse. Only a validated
+ * `same_handler_read_framing` premise licenses one, and only its own: `D_cal` of its owner read vs the probe, outside
+ * which it proved an owner-first canary. No other premise binds a canary outside `D_cal`, and a sibling rendered with
+ * the same caller redaction (privileged-only links / fields) would excuse exactly the privileged-only subtree, so
+ * every other premise is uncalibrated (exact JSON equality). Call only after the premise validated.
+ * WRU-K4b: moved from the deleted `oracles/intra-tenant-rbac-helpers.ts`; the premise narrows through
+ * `isDynamicRolePremise` (same `kind` discriminant) instead of the oracle's `IntraTenantRolePremise` union.
+ */
+export function validatedPremiseCalibration(
+  premise: { readonly kind: string } | null | undefined,
+  transcript: readonly Ex[],
+  graph: EvidenceFactGraph,
+  probeFact: FactExchange,
+): CallerCalibration {
+  if (!premise || !isDynamicRolePremise(premise) || premise.kind !== 'same_handler_read_framing')
+    return NO_CALIBRATION
+  const own = transcript.filter(e => e.exchangeId === premise.ownerReadId)
+  const fact = own.length === 1 ? graph.exchangesById.get(oracleFactId(own[0]!)) : undefined
+  return fact ? sharedCallerCalibration(fact, probeFact, graph.exchanges) : NO_CALIBRATION
 }

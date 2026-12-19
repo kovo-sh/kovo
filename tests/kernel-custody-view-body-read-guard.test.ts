@@ -23,7 +23,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SCAN_DIRS = ['oracles', 'causal'].map(d => join(ROOT, 'src', 'server', 'kernel', d))
 /** C111: oracle helpers extracted into `kernel/support/` keep the oracle-tier scan (relocation is not an escape). */
 const C111_EXTRACTED_SUPPORT = [
-  'rbac-premise-helpers.ts',
+  'rbac-wire-premise-kit.ts',
   'rbac-role-rank.ts',
   'tenancy-context-helpers.ts',
   'tenancy-grant-scope-helpers.ts',
@@ -51,7 +51,7 @@ const LOSSY_TO_EMPTY_FOLD_ALLOWLIST: Counts = {
   'src/server/kernel/oracles/tenancy-peer-unauth.ts::unissuedCapabilityGap': 1,
   'src/server/kernel/oracles/tenancy-secondary-fk.ts::responseCanaryPresence': 1,
   // `responseJson` is read first, so the lossy arm is unreachable here; `''` is its documented "no state" sentinel.
-  'src/server/kernel/support/rbac-premise-helpers.ts::serializedState': 1,
+  'src/server/kernel/support/rbac-wire-premise-kit.ts::serializedState': 1,
   // Moved verbatim from oracles/tenancy-location-id.ts; the same `rawBodyText(.., 'response')` fold awaits migration.
   'src/server/kernel/support/tenancy-wire-primitives.ts::sealedBodies': 1,
 }

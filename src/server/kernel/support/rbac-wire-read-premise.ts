@@ -57,10 +57,10 @@ import {
   jsonStatesDiffer,
   sharedCallerCalibration,
   withinCalibration,
-} from '../support/rbac-premise-helpers.ts'
+} from '../support/rbac-wire-premise-kit.ts'
 import { principalCredIdentity } from '../support/request-credentials.ts'
 import { ownerMintedCustody, readBflaParityArm, requestTokens } from './rbac-wire-readback.ts'
-import type { DynamicCheckResult, DynamicEffectRank } from '../support/rbac-premise-helpers.ts'
+import type { DynamicCheckResult, DynamicEffectRank } from '../support/rbac-wire-premise-kit.ts'
 import type {
   DynamicPremiseContext,
   IntraTenantRbacExchange as Ex,

@@ -16,7 +16,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import { collectCollectionItemPrimaryIds } from '../src/server/kernel/oracles/intra-tenant-rbac-premises.ts'
+import { collectCollectionItemPrimaryIds } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { principalSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
   evaluateIntraTenantRbac,

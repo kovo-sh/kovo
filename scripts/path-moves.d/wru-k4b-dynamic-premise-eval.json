@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "to": "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/support/rbac-premise-helpers.ts",
+      "to": "src/server/kernel/support/rbac-wire-premise-kit.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "move"
+    }
+  ]
+}

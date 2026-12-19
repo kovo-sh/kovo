@@ -1,5 +1,6 @@
 /**
- * C60-1FILE-INTRA-TENANT-RBAC-HELPERS: `intra-tenant-rbac-helpers.ts` reads request and response bodies only through a
+ * C60-1FILE-INTRA-TENANT-RBAC-HELPERS: the former `intra-tenant-rbac-helpers.ts` readers (now in `support/rbac-wire-*` and
+ * `intra-tenant-rbac-twin.ts`) read request and response bodies only through a
  * sealed `EvidenceView` (`sealFactCustodyView`). A complete raw-wire body reads as before. A pre-parsed-only (lossy)
  * body, an unsealable exchange, or a body that repeats a JSON key is unseen: request tokens are unknown (`null`), the
  * body names no requested role and no field-only PATCH write, and a cut response body is no serialized state.
@@ -9,14 +10,16 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+import { extractTargetHint } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import {
-  extractTargetHint,
   fieldOnlyPatchWrites,
-  probeRequestedRole,
   requestTokens,
+} from '../src/server/kernel/support/rbac-wire-readback.ts'
+import { probeRequestedRole } from '../src/server/kernel/support/rbac-role-rank.ts'
+import {
   samePathAndQuery,
   serializedState,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+} from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,

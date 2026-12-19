@@ -21,7 +21,7 @@ import {
   type IntraTenantRbacExchange,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { validateDynamicPremise } from '../src/server/kernel/oracles/intra-tenant-rbac-premises.ts'
+import { validateDynamicPremise } from '../src/server/kernel/causal/rbac-dynamic-premise-eval.ts'
 import {
   nonCredHeadersMatch,
   repeatsHeaderName,
