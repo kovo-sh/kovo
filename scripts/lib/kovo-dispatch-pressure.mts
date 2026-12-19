@@ -33,6 +33,7 @@ import {
   type AdmitRequest,
   type Decision,
 } from './merge-train-pressure.mts'
+import { predictedWaitMin } from './merge-train-e2l.mts'
 import type { RunMode } from './merge-train-pressure-ledger.mts'
 import type { CriticalReason, TicketPriority } from './merge-train-priority.mts'
 
@@ -186,7 +187,7 @@ export async function awaitPressureAdmission(
         return { kind: 'admitted' }
       }
       if (!parked) {
-        const wait = d.predictedWaitMin ?? 'stalled'
+        const wait = predictedWaitMin(d.prediction) ?? d.prediction.kind
         say(
           `[kovo-dispatch] PRESSURE_PARK stream=${req.stream} predicted_wait_min=${wait} position=${d.position}`,
         )
