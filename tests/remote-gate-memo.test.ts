@@ -203,6 +203,7 @@ function runUnitNode(
 
 test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and seeds the next node into a hit', () => {
   const env = {
+    KOVO_GATE_UNIT_CACHE: 'enforce',
     KOVO_DATA_DIR: join(root, 'unit-data'),
     KOVO_CACHE_DIR: join(root, 'unit-coordinator'),
   }
@@ -258,6 +259,7 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
 
 test('spoofed stderr: a unit-printed marker line (no nonce) is rejected; a red gate signs nothing', () => {
   const env = {
+    KOVO_GATE_UNIT_CACHE: 'enforce',
     KOVO_DATA_DIR: join(root, 'spoof-data'),
     KOVO_CACHE_DIR: join(root, 'spoof-coordinator'),
   }
@@ -394,7 +396,7 @@ function roleGateSandbox() {
     KOVO_SCP_BIN: scp,
   }
   delete env.NODE_TEST_CONTEXT
-  delete env.KOVO_GATE_UNIT_CACHE
+  env.KOVO_GATE_UNIT_CACHE = 'enforce'
   const sched = join(process.cwd(), 'scripts', 'pool-scheduler.mjs')
   const run = (gateCmd: string, over: NodeJS.ProcessEnv = {}) => {
     const r = spawnSync(
