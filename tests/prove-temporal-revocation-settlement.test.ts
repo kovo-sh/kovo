@@ -9,7 +9,7 @@ import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-e
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleRound } from '../src/server/verify/coding-prove/prove-host-settlement.ts'
-import { settleAuthStateMachine } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import { settleAuthStateMachine } from '../src/server/verify/coding-prove/oracles/auth-state-machine.settle.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import {
   settlesTemporalSameSurface,

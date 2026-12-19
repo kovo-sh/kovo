@@ -10,6 +10,13 @@ import type {
   RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
 import type { OracleModuleId } from './generated-oracle-specs.ts'
+import { settle as anti_abuse_parity_settle } from './anti-abuse-parity.settle.ts'
+import { settle as auth_state_machine_settle } from './auth-state-machine.settle.ts'
+import { settle as egress_exfil_settle } from './egress-exfil.settle.ts'
+import { settle as file_boundary_settle } from './file-boundary.settle.ts'
+import { settle as header_contract_settle } from './header-contract.settle.ts'
+import { settle as missing_authentication_settle } from './missing-authentication.settle.ts'
+import { settle as signed_url_upload_policy_settle } from './signed-url-upload-policy.settle.ts'
 
 const SETTLEMENTS = {}
 type Settlements = OracleModuleSettlementIndex<OracleModuleId>
@@ -17,7 +24,15 @@ type Settlements = OracleModuleSettlementIndex<OracleModuleId>
 /** The id-keyed module settlements `oracle-module-dispatch.ts` settles a claimed round through. */
 export const GENERATED_ORACLE_SETTLEMENTS: Settlements = Object.freeze(SETTLEMENTS)
 
-const ROUTE_SETTLEMENTS = {} satisfies RouteSettlementIndex
+const ROUTE_SETTLEMENTS = {
+  anti_abuse_parity: anti_abuse_parity_settle,
+  auth_state_machine: auth_state_machine_settle,
+  egress_exfil: egress_exfil_settle,
+  file_boundary: file_boundary_settle,
+  header_contract: header_contract_settle,
+  missing_authentication: missing_authentication_settle,
+  signed_url_upload_policy: signed_url_upload_policy_settle,
+} satisfies RouteSettlementIndex
 
 /** Every settlement arm a flat route settlement `oracles/<name>.settle.ts` claims. */
 export type RouteSettledArm = keyof typeof ROUTE_SETTLEMENTS

@@ -29,7 +29,7 @@ export const AUTH_STATE_MACHINE_REJECT_CODES: OracleRejectCodes = {
     confounding_transition_in_window: 'flash_suppliable',
   },
   host: {
-    // auth_state_machine settlement (`prove-nonauthz-extra-settlement.ts`): missing steps / flawed-parameter claim, or
+    // auth_state_machine settlement (`oracles/auth-state-machine.settle.ts`): missing steps / flawed-parameter claim, or
     // the kernel relay rejected without a machine code; the claim was never judged (never a refutation).
     auth_state_machine_rejected: 'inconclusive',
     missing_auth_state_machine_steps: 'inconclusive',

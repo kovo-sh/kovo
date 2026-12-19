@@ -16,7 +16,7 @@ import {
 } from '../src/server/kernel/oracles/file-boundary.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
 import { sealWitnessedWireExchange } from '../src/server/kernel/wire-leaves.ts'
-import { relayFileBoundary } from '../src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts'
+import { relayFileBoundary } from '../src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { citedIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/verify/coding-prove/prove-nonauthz-extra-settlement.ts",
+      "to": "src/server/verify/coding-prove/oracles/file-boundary/relay.obligation.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split"
+    }
+  ]
+}

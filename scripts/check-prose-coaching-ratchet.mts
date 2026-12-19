@@ -4,6 +4,10 @@
  * coding-prove and coding-swarm trees. Both the working tree and its committed allowance
  * must be subsets of their respective baselines. The Wave 0 file has a separate prose and
  * line freeze, which permits deletion of the file.
+ *
+ * An identity is `<file>#<site>@<digest>`; its file resolves through the move ledger (`scripts/path-moves.json` plus
+ * `scripts/path-moves.d/*.json`, `resolveCanonicalPath`) on both sides of every comparison, so a ledger-recorded move
+ * of an unchanged site keeps its allowance instead of reading as a new site (a changed site still does).
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -12,6 +16,11 @@ import { parseArgs } from 'node:util'
 import ts from 'typescript-v6'
 import { unwrapExpression, unwrapParentheses } from './lib/ts-unwrap-expression.mts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
+import {
+  loadRepoMoveLedger,
+  resolveCanonicalPath,
+  type PathMoveLedger,
+} from './lib/path-aliases.ts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
 
 const BASELINE = 'scripts/prose-coaching-baseline.json'
@@ -612,6 +621,30 @@ function addedIdentities(allowed: readonly string[], actual: readonly string[]):
   })
 }
 
+/** `<file>#<site>@<digest>` with its file resolved to the ledger's canonical current path. */
+function canonicalIdentity(id: string, ledger: PathMoveLedger): string {
+  const hash = id.indexOf('#')
+  return hash < 0 ? id : resolveCanonicalPath(id.slice(0, hash), ledger) + id.slice(hash)
+}
+
+/** The rule comparison over ledger-canonical identities (each delta names the current identity). */
+const compareWith =
+  (ledger: PathMoveLedger) =>
+  (base: Baseline, current: Baseline): string[] => {
+    const canon = (ids: readonly string[]) => ids.map(id => canonicalIdentity(id, ledger))
+    return compare(
+      { ...base, rules: mapRules(base.rules, canon) },
+      { ...current, rules: mapRules(current.rules, canon) },
+    )
+  }
+
+function mapRules(
+  rules: Readonly<Record<Rule, readonly string[]>>,
+  f: (ids: readonly string[]) => string[],
+): Record<Rule, string[]> {
+  return Object.fromEntries(RULES.map(rule => [rule, f(rules[rule])])) as Record<Rule, string[]>
+}
+
 function compare(base: Baseline, current: Baseline): string[] {
   const deltas = RULES.flatMap(rule =>
     addedIdentities(base.rules[rule], current.rules[rule]).map(id => rule + ' ' + id),
@@ -636,6 +669,7 @@ function check(argv: readonly string[], ctx: StaticCheckContext | undefined): 0 
     throw new Error(`--root ${root} is not the ctx checkout ${ctx.tree.root}`)
   const path = join(root, BASELINE)
   const current = scan(root, ctx)
+  const compareCanonical = compareWith(loadRepoMoveLedger(root))
   const committed =
     values['write-baseline'] && !existsSync(path)
       ? null
@@ -645,13 +679,13 @@ function check(argv: readonly string[], ctx: StaticCheckContext | undefined): 0 
     baselineRel: BASELINE,
     candidate: values['write-baseline'] ? current : committed,
     parse: parseBaseline,
-    compare,
+    compare: compareCanonical,
   })
   if (base.exitCode !== 0) {
     process.stderr.write(base.messages.join('\n') + '\n')
     return base.exitCode
   }
-  const deltas = committed ? compare(committed, current) : []
+  const deltas = committed ? compareCanonical(committed, current) : []
   if (deltas.length) {
     process.stderr.write('FAIL prose-coaching ratchet\n' + deltas.join('\n') + '\n')
     return 1
