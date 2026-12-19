@@ -419,8 +419,9 @@ const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime
 // the runner's own bookkeeping (flake ledger) keeps the real state dir.
 const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
 const { removeTestSandboxDir } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-sandbox-cleanup.mts')).href)
-// GATE-CACHE-S1 shadow unit cache (KOVO_GATE_UNIT_CACHE=shadow): every file still runs as one traced unit (isolated
-// child, or one segment of its warm runner process: lib/fast-test-warm-units.mts).
+// GATE-CACHE unit cache (KOVO_GATE_UNIT_CACHE=shadow|enforce): every file runs as one traced unit (isolated child, or
+// one segment of its warm runner process: lib/fast-test-warm-units.mts); under `enforce` a first attempt that hits a
+// coordinator-seeded entry is skipped (`GATE_UNIT test:<file> outcome=hit`, mode `unit-cache-hit`, a PASS with 0 cases).
 const gateUnits = (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/gate-unit-cache.mts')).href))
   .openGateUnitSession({ lane: 'test', root: repoRoot, jobs: Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8) })
 const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
@@ -1511,7 +1512,16 @@ function createRunSandboxDir(rootTmpDir, prefix) {
   return dir
 }
 
-function runOneRaw(file) {
+// A test file skipped on an enforced gate unit cache hit: a PASS that ran nothing (no timings, no cases, no flake row).
+function unitCacheHitResult(file) {
+  return {
+    file, ok: true, ms: 0, cpuMs: null, timedOut: false, tests: 0, pass: 0, fail: 0, quarantinedFail: 0, skipped: 0,
+    unlistedFailures: [], quarantinedFailures: [], nowPassingQuarantined: [], missingQuarantined: [],
+    passingSet: new Set(), reason: '', mode: 'unit-cache-hit', host: null,
+  }
+}
+
+function runOneRaw(file, attempt) {
   const absFile = isDefaultTestsDir ? file : join(testsDirAbs, file.replace(/^tests\//, ''))
   const sandboxDir = createRunSandboxDir(preferredTmpRoot, 'kf-')
   const tapPath = join(sandboxDir, 'r.tap')
@@ -1530,7 +1540,13 @@ function runOneRaw(file) {
     '--test-force-exit',
     `--test-reporter-destination=${tapPath}`,
   ])
-  const unit = gateUnits?.begin({ name: file, argv: args, env, tempRoots: [sandboxDir, stateDir], inputs: [], runs: [] }) ?? null
+  const start = gateUnits?.startTestUnit({ name: file, argv: args, env, tempRoots: [sandboxDir, stateDir], inputs: [], runs: [] }, attempt) ?? null
+  if (start?.kind === 'skip') {
+    removeTestSandboxDir(sandboxDir)
+    removeTestSandboxDir(stateDir)
+    return Promise.resolve({ unitCacheHit: true })
+  }
+  const unit = start?.unit ?? null
   const cmd = wallClock(args, uiFile ? UI_FILE_TIMEOUT_MS : FILE_TIMEOUT_MS)
   return runTestChild(cmd, { ...env, ...unit?.env }, 8 * 1024 * 1024, null, testWeight(file)).then(({ err, stdout, stderr, ms, host }) => {
     const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
@@ -1551,7 +1567,8 @@ function runOneRaw(file) {
 // An isolated file's result carries its child's host block: a flake row of it (overlap or contended retry) needs one.
 // `attempt` (gate-unit-cache.mts UnitAttempt): only a 'first' attempt's PASS is ever recorded by the shadow cache.
 async function runOne(file, attempt) {
-  const raw = await runOneRaw(file)
+  const raw = await runOneRaw(file, attempt)
+  if (raw.unitCacheHit) return unitCacheHitResult(file)
   const r = evaluateFileExecution(file, raw)
   raw.unit?.finish({ pass: r.ok && r.missingQuarantined.length === 0, wallMs: raw.ms, attempt })
   return { ...r, host: raw.host }
@@ -1595,15 +1612,17 @@ async function runWarmUnit(unit, slot) {
         pass: w => warmPasses(judgeWarm(file, warmMod.warmVerdict(w))) }
     : { kind: 'untraced' }
   const lease = testSlots ? await testSlots.acquire(testWeight(file)) : null
-  let warm
+  let ran
   try {
-    ;({ warm } = await openWarmPool().run({
+    ran = await openWarmPool().run({
       file: resolve(testFileAbs(file)), extraEnv, timeoutMs: FILE_TIMEOUT_MS, affinity: unit.affinity, gate,
-    }))
+    })
   } finally {
     lease?.release()
     removeTestSandboxDir(stateDir)
   }
+  if (ran.kind === 'unit_cache_hit') return { results: [unitCacheHitResult(file)], requeue: [] }
+  const { warm } = ran
   let v = warmMod.warmVerdict(warm)
   if (v.kind === 'attributed') {
     const r = judgeWarm(file, v)
@@ -1627,7 +1646,7 @@ async function runPoolUnit(unit, slot) {
   if (unit.kind === 'warm') return runWarmUnit(unit, slot)
   // A re-queued warm file (trap hit or warm failure) re-runs isolated: never a first attempt.
   const r = await runOne(unit.files[0], unit.reason === 'warm-retry' ? 'warm_fallback_rerun' : 'first')
-  r.mode = unit.warmFallbackOf ? 'warm-fallback' : 'isolated'
+  if (r.mode !== 'unit-cache-hit') r.mode = unit.warmFallbackOf ? 'warm-fallback' : 'isolated'
   r.overlapped = slot.overlapped
   if (unit.warmFallbackOf && r.ok) {
     warmPool.telemetry['fast_tests.warm_fallbacks'] += 1
@@ -1966,7 +1985,8 @@ if (jsonOut) {
     scheduling: {
       plannedWarmFiles: warmFileCount,
       warmFiles: results.filter(r => r.mode === 'warm').length,
-      isolatedFiles: results.filter(r => r.mode !== 'warm').length,
+      isolatedFiles: results.filter(r => r.mode !== 'warm' && r.mode !== 'unit-cache-hit').length,
+      unitCacheHits: results.filter(r => r.mode === 'unit-cache-hit').length,
       warmPool: warmPool ? warmPool.telemetry : null,
       interference: warmInterference,
       testSlots: testSlots ? testSlots.stats() : null,
@@ -1981,14 +2001,18 @@ if (jsonOut) {
       ` (${totalPass}/${totalTests} cases passed, ${totalUnlistedFail} unlisted fail, ${totalQuarantinedFail} quarantined fail, ${totalSkip} skipped${qBanner})`,
   )
   // Per-file wall times for merge-gate shard balancing (scripts/lib/gate-shard-balance.mts harvests this line).
-  console.log(`GATE_FILE_MS ${JSON.stringify(Object.fromEntries(results.filter(r => !r.timedOut).map(r => [r.file, r.ms])))}`)
+  // A unit-cache-hit file ran nothing: it has no wall time to balance on.
+  const timed = results.filter(r => !r.timedOut && r.mode !== 'unit-cache-hit')
+  console.log(`GATE_FILE_MS ${JSON.stringify(Object.fromEntries(timed.map(r => [r.file, r.ms])))}`)
   // Must directly follow GATE_FILE_MS: fleet-cpu-profile.mts pairs the two lines into a CPU-to-wall ratio.
-  const cpuTimed = results.filter(r => !r.timedOut && typeof r.cpuMs === 'number')
+  const cpuTimed = timed.filter(r => typeof r.cpuMs === 'number')
   console.log(`GATE_FILE_CPU_MS ${JSON.stringify(Object.fromEntries(cpuTimed.map(r => [r.file, r.cpuMs])))}`)
   if (warmFileCount > 0) {
     const ranWarm = results.filter(r => r.mode === 'warm').length
     console.log(`Warm pool: ${ranWarm} file(s) passed warm, ${results.length - ranWarm} ran isolated`)
   }
+  const unitCacheHits = results.filter(r => r.mode === 'unit-cache-hit').length
+  if (unitCacheHits > 0) console.log(`Gate unit cache: ${unitCacheHits} file(s) skipped on an enforced hit (GATE_UNIT outcome=hit)`)
   if (warmInterference.length > 0) {
     console.log(
       `Note: ${warmInterference.length} file(s) settled on the isolated path after a warm run ` +

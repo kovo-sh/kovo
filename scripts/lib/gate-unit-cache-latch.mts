@@ -7,8 +7,9 @@
  *   latch:   `latchConsult` writes `consult-latch.json` into the coordinator custody dir (outside the repo, never
  *            shipped) on `FULL_SWEEP_OVERDUE`, an unreadable sweep ledger, or a sweep regression. A sweep-state latch
  *            (`full_sweep_overdue` / `full_sweep_unreadable`) follows the sweep state: `releaseSweepStateLatch` closes
- *            it once the sweep is on time again, and a regression supersedes it. A regression latch (or an unreadable
- *            latch file) sticks until an operator removes the file. A
+ *            it once the sweep is on time again, and a regression supersedes it. A regression latch, a
+ *            `skipped_unit_disagreement` latch (a sweep failed a test unit an enforced gate skipped,
+ *            post-merge-full-sweep.mts) or an unreadable latch file sticks until an operator removes the file. A
  *            latched coordinator ships no seed records and exports `KOVO_GATE_UNIT_CONSULT=latched` into its dispatched
  *            gates; a latched session logs `would=miss reason=consult_latched:<reason>` instead of consulting.
  *
@@ -33,7 +34,12 @@ import { gateUnitCustodyDir, shadowFaultLine } from './gate-unit-cache-store.mts
 export const GATE_UNIT_CONSULT_ENV = 'KOVO_GATE_UNIT_CONSULT'
 const LATCH_FILE = 'consult-latch.json'
 
-export type LatchReason = 'full_sweep_overdue' | 'full_sweep_unreadable' | 'full_sweep_regression'
+/** `skipped_unit_disagreement` (Slice 3): a post-merge full sweep failed a test unit an enforced gate skipped. */
+export type LatchReason =
+  | 'full_sweep_overdue'
+  | 'full_sweep_unreadable'
+  | 'full_sweep_regression'
+  | 'skipped_unit_disagreement'
 
 /** Latch reasons that mirror the current sweep state: they close once the sweep is on time again. */
 const SWEEP_STATE_REASONS: ReadonlySet<string> = new Set<LatchReason>([

@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { gateToolchain } from '../../scripts/lib/gate-tree-cache.mts'
+import { gateToolchain } from '../../scripts/lib/gate-toolchain.mts'
 import { ENTRY_VERSION } from '../../scripts/lib/gate-unit-cache-store.mts'
 import { gitTreeReader, harnessKey } from '../../scripts/lib/gate-unit-cache-tree.mts'
 

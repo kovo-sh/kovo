@@ -1,19 +1,12 @@
 // The pre-enqueue check selects with the worker-preflight selector: hop-0 tests, mandatory pins, then the concrete
-// closure within the wall-clock budget. Opaque loaders and over-budget closure suites stay the merge gate's, the label
-// is always `scoped:`, and so its receipt never satisfies a full-lane reuse check. Hermetic fixture repo (no git).
+// closure within the wall-clock budget. Opaque loaders and over-budget closure suites stay the merge gate's, and the
+// label is always `scoped:`. Hermetic fixture repo (no git).
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { planMultiDeltaGate } from '../scripts/lib/pre-enqueue-multi-delta.mts'
 import { selectPreEnqueueScope } from '../scripts/lib/pre-enqueue-test-scope.mts'
-import {
-  attestedLane,
-  planAttestedGate,
-  TREE_ATTESTATION_VERSION,
-  type TreeAttestation,
-} from '../scripts/lib/pre-enqueue-tree-attestation.mts'
 import { selectGatePreflightTests } from '../scripts/lib/preflight-test-select.ts'
 
 const PASS = "import test from 'node:test'\ntest('ok', () => {})\n"
@@ -67,41 +60,4 @@ test('kernel pins stay selected whatever the budget', () => {
     'tests/tp-scenarios-parity.test.ts',
   ])
   assert.match(pick.selection, /^scoped: preflight-affected: .*mandatory: tests\/kernel-parity-pin/)
-})
-
-test('a receipt from the preflight lane never satisfies a full-suite reuse check', () => {
-  const required = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/dyn.test.ts']
-  // Gate selection machinery and package manifests turned the old selection FULL: the preflight lane stays scoped.
-  for (const changed of [
-    ['scripts/worker-gate.sh', 'scripts/lib/a.mts'],
-    ['package.json', 'scripts/lib/a.mts'],
-  ]) {
-    const pick = scope(changed)
-    const lane = attestedLane(pick.selection)
-    assert.equal(lane, 'scoped', pick.selection)
-    const entry: TreeAttestation = {
-      v: TREE_ATTESTATION_VERSION,
-      mergedTreeSha: 'm',
-      baseTreeSha: 'b',
-      gateFingerprint: 'f',
-      toolchain: { deps: 'd', ts: 't', node: 'n', day: 'y' },
-      lane: lane!,
-      passedAt: 0,
-      branch: 'agents/x',
-      headSha: 'h',
-      mergedSha: 'm',
-      ran: pick.tests,
-      checks: ['tsc', 'static'],
-    }
-    const miss = { hit: false, reason: 'lane_narrower_than_required:full' }
-    assert.deepEqual(planAttestedGate({ lane: 'full', tests: required }, [entry]), miss)
-    assert.deepEqual(
-      planMultiDeltaGate({ lane: 'full', tests: required }, [{ entry, rerun: [] }]),
-      miss,
-    )
-    // Per suite, a scoped requirement still reuses exactly what ran.
-    const hit = planAttestedGate({ lane: 'scoped', tests: required }, [entry])
-    assert.ok(hit.hit, JSON.stringify(hit))
-    assert.deepEqual(hit.residual, ['tests/b.test.ts', 'tests/dyn.test.ts'])
-  }
 })

@@ -6,8 +6,8 @@
  * wait marker (merge-train-fast-lane-wait.mts), every rolling-train consumer yields at its next cycle boundary, and
  * the fast lane lands the branch and settles its ticket. The ticket stays queued meanwhile, so a fast lane that dies
  * leaves it to the plain train (never stranded). Classification runs in a private detached checkout of the ticket
- * head against main (pre-enqueue-tree-attestation.mts `inTipWorktree`, the attestation planner's checkout: never a
- * shared gate slot); any failure there is `unclassified`: the ticket keeps its lane.
+ * head against main (`inTipWorktree`: never a shared gate slot); any failure there is `unclassified`: the ticket keeps
+ * its lane.
  *
  * Only a docs plan takes the fast lane: the fast lane ignores ticket priority (consumers yield to its wait marker while
  * it holds the consumer flock through a whole merge-batch run), which is bounded only because a docs-only head's
@@ -15,12 +15,13 @@
  * line, so a queued critical ticket is never held behind its code gate.
  */
 import { spawn, spawnSync } from 'node:child_process'
-import { closeSync, mkdirSync, openSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertNever, type ChildExit, childVerdict, closeExit } from './merge-infra-verdict.mts'
 import { type GateLaneHint, gateLaneHintOfPlan } from './merge-train-lane-hint.mts'
-import { inTipWorktree, type TreeGit } from './pre-enqueue-tree-attestation.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { linkWorktreeDeps, WORKTREE_DEP_LINKS } from './link-worktree-deps.mts'
 import { gateLane, isDocsPlan } from './pre-enqueue-tree-check.mts'
 
 type Env = NodeJS.ProcessEnv
@@ -57,6 +58,9 @@ export interface DocsFastLane {
   readonly log: string
 }
 
+/** Injected git: `{ ok, out }` (stdout trimmed); never throws on a non-zero exit. */
+type TreeGit = (cwd: string, args: string[]) => { ok: boolean; out: string }
+
 /** A crashed / unspawnable git is inconclusive, so `ok` is false (the classifier then reports `unclassified`). */
 const git: TreeGit = (cwd, args) => {
   const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
@@ -66,6 +70,31 @@ const git: TreeGit = (cwd, args) => {
 }
 
 const spawnErrorExit = (err: Error): ChildExit => ({ kind: 'spawn_error', message: err.message })
+
+/**
+ * Runs `fn` on a private detached worktree of `tipSha` (dependency trees linked), then removes it. A failed
+ * `worktree add` or a throw of `fn` is a `{ ok: false }` reason. Never throws.
+ */
+async function inTipWorktree<T extends { ok: true }>(
+  input: { readonly repo: string; readonly tipSha: string },
+  fn: (wt: string) => Promise<T>,
+): Promise<T | { ok: false; reason: string }> {
+  const { repo } = input
+  const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-docs-lane-'))
+  rmSync(wt, { recursive: true, force: true })
+  try {
+    const add = git(repo, ['worktree', 'add', '--quiet', '--detach', wt, input.tipSha])
+    if (!add.ok) return { ok: false, reason: 'plan_worktree_failed' }
+    linkWorktreeDeps(repo, wt, WORKTREE_DEP_LINKS)
+    return await fn(wt)
+  } catch (err) {
+    const msg = String((err as Error).message ?? err).split('\n')[0]!
+    return { ok: false, reason: `plan_failed:${msg.replace(/\s+/g, '_')}` }
+  } finally {
+    git(repo, ['worktree', 'remove', '--force', wt])
+    rmSync(wt, { recursive: true, force: true })
+  }
+}
 
 /** worker-gate.sh's lane for `main...head` (the gate's own `--print-plan`, run ONCE in a checkout of `head`). */
 export async function classifyDocsLane(input: {
@@ -77,8 +106,7 @@ export async function classifyDocsLane(input: {
 }): Promise<DocsLaneDecision> {
   if (!input.mainSha) return { kind: 'unclassified', reason: 'main_unresolvable' }
   const mainSha = input.mainSha
-  const tip = { repo: input.repo, baseSha: mainSha, tipSha: input.head, baseRef: 'main', git }
-  const r = await inTipWorktree(tip, async wt => {
+  const r = await inTipWorktree({ repo: input.repo, tipSha: input.head }, async wt => {
     const run = (cmd: string, args: string[], extra: Env) =>
       spawnSync(cmd, args, {
         cwd: wt,

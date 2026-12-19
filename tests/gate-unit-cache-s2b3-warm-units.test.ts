@@ -67,7 +67,7 @@ async function warmRun(cache: string, order: readonly string[]) {
   try {
     for (const f of order) {
       const file = join(fixtures, f)
-      const { workerId, warm } = await pool.run({
+      const r = await pool.run({
         file,
         extraEnv: {},
         timeoutMs: 60_000,
@@ -81,6 +81,8 @@ async function warmRun(cache: string, order: readonly string[]) {
           pass: w => w.kind === 'completed' && w.ok,
         },
       })
+      assert.equal(r.kind, 'ran', 'a shadow warm unit always runs')
+      const { workerId, warm } = r as Extract<typeof r, { kind: 'ran' }>
       assert.equal(warm.kind === 'completed' && warm.ok, true, JSON.stringify(warm))
       workers.push(workerId)
     }

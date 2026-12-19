@@ -2,7 +2,8 @@
  * merge-batch's default merge gate and its pool placement (moved out of scripts/merge-batch.mjs, which re-exports
  * every name here): leased pool-scheduler picks with a bounded transient re-pick, headless rescue, the solo fan-out /
  * bisect node pickers, the remote gate with one sibling retry, the leased local worktree gate, the sharded gate's
- * first-shard placement, and the gate tree cache / pre-enqueue attestation shortcuts.
+ * first-shard placement, and the FAST_IMPACT_P0 admission. Verdict reuse lives per unit inside the gate (the gate unit
+ * cache, gate-unit-cache.mts), never here.
  * With `local` parked in the compute-pool registry (`localGateState()`), no gate ever runs on this host: `auto` and
  * `off` behave like `force` (an unplaceable / unreachable remote is a typed GATE_UNAVAILABLE retry).
  */
@@ -17,7 +18,7 @@ import { drainUnhealthyGateNodes } from './gate-worker-health.mts'
 import { leaseLocalGate } from './merge-gate-local-lease.mts'
 import { gateOutcome, logTailSince, runLogged, type GateOutcome } from './merge-batch-gate-exit.mts'
 import { shardFilesGateCmd, stageShardFilesList } from './merge-batch-shard-files.mts'
-import { markScopedGatePass } from './post-merge-full-sweep-mark.mts'
+import { markScopedGatePass, recordGateUnitSkips } from './post-merge-full-sweep-mark.mts'
 import {
   type ChildExit,
   INFRA_FAULT_EXIT,
@@ -28,10 +29,7 @@ import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'
 import { identityEnv, mergeGateCmd } from './merge-batch-landing.mts'
-import { gateCacheKey, lookupGateCache, recordGatePass } from './gate-tree-cache.mts'
-import { ownSelectionMiss, resolveAttestedGate } from './pre-enqueue-tree-attestation.mts'
 import { createTipPlans, type TipPlans, withTipPlan } from './merge-tip-plan.mts'
-import { receiptSuites, recordMergeGatePassReceipt } from './merge-gate-pass-receipt.mts'
 import {
   type FastImpactPlan,
   type FastImpactRequest,
@@ -44,7 +42,7 @@ import type { LocalGate } from './merge-batch-solo-fanout.mts'
 import type { FirstShard, ShardedGateRequest, ShardedGateResult } from './remote-sharded-gate.mts'
 import type { ShardRequest } from './merge-batch-shard-request.mts'
 import { isShardRequest, shardRequestExports, withResidual } from './merge-batch-shard-request.mts'
-import { formatGateCacheHitLine, formatGateStartLine } from './merge-batch-gate-log-lines.mts'
+import { formatGateStartLine } from './merge-batch-gate-log-lines.mts'
 import { mergeLogFileName } from './merge-log-clock.mts'
 import {
   isGatePriorityLane,
@@ -431,7 +429,6 @@ export interface GateRequest {
 }
 export type GateResult = (GateOutcome | ShardedGateResult) & {
   readonly logPath: string
-  readonly cached?: true
   readonly fault?: string
   readonly placeMs?: number
 }
@@ -440,8 +437,8 @@ export type GateResult = (GateOutcome | ShardedGateResult) & {
  * Default gate: remote via pool-scheduler remote-gate (exit 75 => unreachable: one sibling headless node via
  * `pick --exclude-node`, then the local worktree gate), else local worktree gate. `local` disabled in the registry
  * (localGateState, read per gate): never the local worktree gate; no remote verdict => `unavailable` (retried).
- * A PASS already recorded in refs/notes/gate-cache for the identical tip tree + base tree + gate fingerprint
- * skips the run (scripts/lib/gate-tree-cache.mts); every fresh PASS goes to `recordGatePass` (never on --dry-run).
+ * Every gate runs: verdict reuse is per unit inside the gate (gate-unit-cache.mts); a PASS whose log shows a skipped
+ * (cache-hit) test unit or a non-full fast lane is marked SCOPED_GATE (post-merge-full-sweep-mark.mts).
  * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and `local`
  * halves pick on their pinned node (`--node-name`; an unplaceable remote pin re-picks unpinned); leases are renewed every
  * 60s while a remote or scheduler-held local gate runs and always released (lib/merge-gate-placement.mjs).
@@ -514,7 +511,7 @@ export function makeDefaultGate(
   const idEnv = identityEnv(opts.repo, process.env)
   const timingsPath = join(opts.stateDir, GATE_TIMINGS_FILE)
   // The pre-pair seam fields (a JS caller passing a lone `shardedGate`) fail closed: a split pair memoizes the sharded
-  // selection in a registry this gate never holds, so every sharded PASS would lose its suites receipt.
+  // selection in a registry this gate never holds (its plan would outlive or miss the gate call holding it).
   for (const k of ['shardedGate', 'tipPlans'])
     if (Object.hasOwn(io, k))
       throw new TypeError(
@@ -522,14 +519,13 @@ export function makeDefaultGate(
       )
   const shardedGate = io.planned?.shardedGate ?? null
   const tipPlans = io.planned?.tipPlans ?? createTipPlans() // no sharded gate: nothing shares this gate's plans
-  const treeGit = (cwd: string, args: string[]) => git(cwd, args, { allowFail: true })
   const tipAt = (req: GateRequest) => ({
     repo: opts.repo,
     baseSha: req.baseSha,
     tipSha: req.tipSha,
     baseRef: opts.base,
   })
-  // One tip plan per (base, tip) for the whole gate call: attestation, sharding and the PASS receipt share it.
+  // One tip plan per (base, tip) for the whole gate call: the sharded gate and its selection share it.
   return async function gate(req) {
     return withTipPlan(tipPlans, tipAt(req), async (): Promise<GateResult> => {
       if (!isGatePriorityLane(req.priorityLane))
@@ -538,35 +534,12 @@ export function makeDefaultGate(
         )
       if (!isShardRequest(req.shardRequest))
         throw new TypeError(`merge-batch gate ${req.label}: shardRequest is off-contract`)
-      const asked = req.shardRequest.kind !== 'default' // a re-gate's own selection: no attestation / FAST_IMPACT_P0
-      const key = gateCacheKey(git, opts.repo, {
-        baseSha: req.baseSha,
-        tipSha: req.tipSha,
-        gateCmd,
-      })
-      const cached = lookupGateCache(git, opts.repo, key)
-      // A cached PASS does not record its fast lane: the tip owes the post-merge full sweep (unmarkable => run the gate).
+      const asked = req.shardRequest.kind !== 'default' // a re-gate's own selection: no FAST_IMPACT_P0
       // A custom (hermetic) gate command has no fast lane to scope, like FAST_IMPACT_P0 admission below: never marked.
       const sweepMarks = !opts.dryRun && !customCmd
-      const cacheMark =
-        cached.hit && sweepMarks ? markScopedGatePass({ ...markAt(req), logPath: null }) : null
-      if (cacheMark?.line) process.stderr.write(`[merge-batch] ${cacheMark.line}\n`)
-      if (cached.hit && cacheMark?.ok !== false) {
-        say(formatGateCacheHitLine(short(key.tree), short(key.baseTree), gateCmd))
-        return { ok: true, host: 'cache', cached: true, rc: 0, logPath: '' }
-      }
-      // An exact-tree PRE_ENQUEUE_CHECK pass cuts the fast suites to the residual (lib/pre-enqueue-tree-attestation.mts).
-      // One GATE_TREE_CACHE_* line per gate (`saved_tests=<n>`): a gate on its own selection never consults receipts.
-      const att =
-        customCmd || asked
-          ? ownSelectionMiss(
-              customCmd ? 'custom_gate_cmd' : `own_selection:${req.shardRequest.kind}`,
-            )
-          : await resolveAttestedGate({ ...tipAt(req), git: treeGit }, { plan: tipPlans.required })
-      process.stderr.write(`[merge-batch] ${att.line}\n`)
       // FAST_IMPACT_P0 (lib/post-merge-full-sweep.mts): an all-p0 non-kernel batch gates on its bounded closure.
       const fast =
-        customCmd || asked || att.hit || opts.dryRun
+        customCmd || asked || opts.dryRun
           ? null
           : await admitFastImpactGate(
               {
@@ -579,9 +552,9 @@ export function makeDefaultGate(
               io.fastImpactPlan,
             )
       if (fast?.line) process.stderr.write(`[merge-batch] ${fast.line}\n`)
-      // A reduced gate (attested residual / FAST_IMPACT_P0 closure) shards its residual; on one node it runs `--shard 1/1
-      // --shard-files-from <list>`: a staged file (scp'd to a remote gate), never argv (MAX_ARG_STRLEN).
-      const request = withResidual(req.shardRequest, att.hit ? att.files : (fast?.files ?? null))
+      // A FAST_IMPACT_P0 closure gate shards its residual; on one node it runs `--shard 1/1 --shard-files-from <list>`:
+      // a staged file (scp'd to a remote gate), never argv (MAX_ARG_STRLEN).
+      const request = withResidual(req.shardRequest, fast?.files ?? null)
       const t = Date.now()
       let placeMs = 0 // LANDING_TIMING gate_place: gate call -> first single-node placement header (pick waits, rescue)
       const started = () => {
@@ -593,23 +566,19 @@ export function makeDefaultGate(
       }
       const list = request.kind === 'residual' ? stageShardFilesList(request.files) : null
       let r: GateResult
-      let sharded = false // the verdict came from the sharded gate (its selection = the tip plan's)
       try {
-        r = await placedGate(
-          req,
-          request,
-          { placed, started, sharded: () => (sharded = true) },
-          list,
-        )
+        r = await placedGate(req, request, { placed, started }, list)
       } finally {
         list?.dispose()
       }
       harvestGateLogTimings(r.logPath, timingsPath) // per-file GATE_FILE_MS -> shard balancing (placement only)
-      // A PASS on a non-full fast lane owes the post-merge full sweep (FAST_IMPACT_P0 tips are marked at admission).
-      const mark =
-        r.ok && sweepMarks && !fast?.files
-          ? markScopedGatePass({ ...markAt(req), logPath: r.logPath })
-          : null
+      // A PASS on a non-full fast lane, or one that skipped a cache-hit test unit, owes the post-merge full sweep
+      // (FAST_IMPACT_P0 tips are marked at admission); either way its skipped test units are recorded for the sweep.
+      const mark = !(r.ok && sweepMarks)
+        ? null
+        : fast?.files
+          ? recordGateUnitSkips({ repo: opts.repo, tipSha: req.tipSha, logPath: r.logPath })
+          : markScopedGatePass({ ...markAt(req), logPath: r.logPath })
       if (mark?.line) process.stderr.write(`[merge-batch] ${mark.line}\n`)
       if (mark && !mark.ok) {
         const fault = `scoped gate PASS without its post-merge sweep mark (${mark.line})`
@@ -623,23 +592,6 @@ export function makeDefaultGate(
           placeMs,
         }
       }
-      // A PASS receipt names the tip plan's selection: any lane for the sharded gate (it shipped exactly it), the full
-      // lane (the whole runnable inventory) for a solo / unsharded default gate; a custom gate command never.
-      if (!opts.dryRun && !customCmd) {
-        const at = tipAt(req)
-        const { label, branches = [] } = req
-        const planned = await tipPlans.shardedSuites(at, request)
-        const suites = receiptSuites(sharded ? 'sharded' : 'single_node', planned)
-        const receipt = recordMergeGatePassReceipt(
-          { ...at, git: treeGit, label, branches, outcome: r, suites },
-          process.env,
-        )
-        process.stderr.write(`[merge-batch] ${receipt.line}\n`)
-      }
-      const kind = fast?.files ? 'fast_impact_p0' : att.hit ? 'attested_residual' : 'full'
-      // A caller's own residual (the parity-pin closer gate) is a scoped verdict, never a recorded full-gate PASS.
-      if (r.ok && !opts.dryRun && req.shardRequest.kind !== 'residual')
-        recordGatePass(git, opts.repo, key, { host: r.host, env: idEnv, kind })
       return { ...r, placeMs }
     })
   }
@@ -650,7 +602,7 @@ export function makeDefaultGate(
   async function placedGate(
     { baseSha, tipSha, label, hint, host: pinned, priorityLane }: GateRequest,
     request: ShardRequest,
-    hooks: { placed(): void; started(): void; sharded(): void },
+    hooks: { placed(): void; started(): void },
     shardList: { readonly path: string } | null,
   ): Promise<GateResult> {
     // The lane and the request env ride only on the spawned command: gate-cache keys see the bare `gateCmd`.
@@ -783,7 +735,6 @@ export function makeDefaultGate(
     const sharded = shardedRun ? await shardedRun.finally(dropAll) : null
     if (sharded) {
       header(sharded.host, sharded.host, 'sharded', null)
-      hooks.sharded()
       return sharded
     }
     let host = ''

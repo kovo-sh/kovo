@@ -14,8 +14,7 @@
  *   merge-batch-solo-fanout.mts                 `SOLO_FANOUT batch=...`
  *   merge-infra-verdict.mts                     `MERGE_INFRA_FAULT site=...`
  *   merge-train-generated-reset.mts             `GENERATED_RESET_FAILED path=...`, `chore(merge-train): regen ...` commits
- *   merge-batch-gate-log-lines.mts              `merge-batch: gate-cache hit (...)` vs `GATE_START label=...`
- *   pre-enqueue-tree-attestation.mts            `GATE_TREE_CACHE_DELTA ...` (delta reuse of a prior attestation)
+ *   merge-batch-gate-log-lines.mts              `GATE_START label=...`
  *   merge-batch-landing-timing.mts              `LANDING_TIMING group=...`
  *   dispatch-lease-rules.mts (enqueue autofix)  `style(autofix): ...` bot commits
  * Dispatch-log lines may carry the dispatcher's `[kovo-dispatch] ` prefix; merge-log tokens match anywhere in a line.
@@ -23,14 +22,14 @@
  * are passed apart and never counted: only their counted-token total is reported (`unclockedTokenLines`).
  *
  * Fail closed per metric: `measuredSingle` / `mergeTrainViolations` check every reduced layer against invariants (a
- * pct within 0..100, reuse hits <= gates, landings <= 2x the window's first-parent `main` commits); each violation
+ * pct within 0..100, landings <= 2x the window's first-parent `main` commits); each violation
  * names its inputs, and every metric built on one of them (`MERGE_TRAIN_INPUTS`) is `invalid` with the reason and
  * evaluates no threshold. Metrics on other inputs (e.g. `trainTimeoutFlakePct` from the ledgers) still alert.
  */
 import { DISPATCH_DONE_MARKER } from './dispatch-summary-marker.mts'
 import { ENQUEUE_AUTOFIX_SUBJECT } from './enqueue-autofix.mts'
 import { PRE_ENQUEUE_SHARD_THRESHOLD } from './gate-batch-dispatch.mts'
-import { GATE_CACHE_HIT_TOKEN, GATE_START_TAG } from './merge-batch-gate-log-lines.mts'
+import { GATE_START_TAG } from './merge-batch-gate-log-lines.mts'
 import { LANDING_TIMING_TAG } from './merge-batch-landing-timing.mts'
 import { SOLO_FANOUT_TAG } from './merge-batch-solo-fanout.mts'
 import { MERGE_INFRA_FAULT_TAG } from './merge-infra-verdict.mts'
@@ -41,10 +40,6 @@ import {
 } from './merge-train-generated-reset.mts'
 import { DISPATCH_LOG_PREFIX, PRE_ENQUEUE_LINE_TAG } from './pre-enqueue-check.mts'
 import { PRE_ENQUEUE_PHASE_FIELDS } from './pre-enqueue-phase-ms.mts'
-import {
-  GATE_TREE_CACHE_DELTA_TAG,
-  GATE_TREE_CACHE_HIT_TAG,
-} from './pre-enqueue-tree-attestation.mts'
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** `head` at line start, optionally after the dispatcher's `[kovo-dispatch] ` prefix; `tail` is raw regex source. */
@@ -113,14 +108,8 @@ export interface MergeTrainHealth {
   readonly queueWaitTickets: number
   readonly trainQueueWaitP50Min: number | null
   readonly trainQueueWaitP90Min: number | null
-  /** Gates: gate-cache skips + started gates. */
+  /** Started gates (every gate runs: verdict reuse is per unit inside it, gate-unit-cache.mts). */
   readonly gates: number
-  /** Gates reusing a prior pass: gate-cache skips + exact-tree + delta attestation hits. */
-  readonly gateReuseHits: number
-  /** Gates reusing a prior pass (gate-cache skip, exact-tree or delta attestation), over all gates. */
-  readonly gateTreeCacheHitPct: Pct
-  /** Gates that reused a prior attestation via delta reuse, over all gates (cache hits + started gates). */
-  readonly gateDeltaReusePct: Pct
   readonly generatedResetFailures: number
   readonly regenCommits: number | null
   readonly regenCommitSharePct: Pct
@@ -193,9 +182,6 @@ export const MERGE_TRAIN_INPUTS = {
   trainQueueWaitP50Min: ['queueFile'],
   trainQueueWaitP90Min: ['queueFile'],
   gates: LOGS,
-  gateReuseHits: LOGS,
-  gateTreeCacheHitPct: LOGS,
-  gateDeltaReusePct: LOGS,
   generatedResetFailures: LOGS,
   regenCommits: ['mainCommits'],
   regenCommitSharePct: ['mainCommits'],
@@ -217,8 +203,6 @@ export function mergeTrainViolations(
   for (const k of Object.keys(MERGE_TRAIN_INPUTS) as (keyof MergeTrainHealth)[])
     for (const reason of pctViolations({ [k]: h[k] }))
       out.push({ inputs: MERGE_TRAIN_INPUTS[k], reason })
-  if (h.gateReuseHits > h.gates)
-    out.push({ inputs: LOGS, reason: `gateReuseHits=${h.gateReuseHits} > gates=${h.gates}` })
   if (firstParentCommits !== null && h.landings > 2 * Math.max(firstParentCommits, 1))
     out.push({
       inputs: LOGS,
@@ -430,10 +414,7 @@ const isRegenCommitSubject = (s: string): boolean =>
   s === GENERATED_RESET_SUBJECT || s.startsWith(`${ENQUEUE_AUTOFIX_SUBJECT}: `)
 
 const BATCH_ADAPT_RE = anywhere(BATCH_ADAPT_TAG, ' outcome=(\\S+)')
-const GATE_CACHE_HIT_RE = anywhere(GATE_CACHE_HIT_TOKEN)
 const GATE_START_RE = anywhere(GATE_START_TAG, ' label=')
-const GATE_DELTA_RE = anywhere(GATE_TREE_CACHE_DELTA_TAG, ' ')
-const GATE_TREE_HIT_RE = anywhere(GATE_TREE_CACHE_HIT_TAG, ' ')
 const LANDING_RE = anywhere(LANDING_TIMING_TAG, ' group=')
 const SOLO_FANOUT_RE = anywhere(SOLO_FANOUT_TAG, ' batch=')
 const GENERATED_RESET_FAILED_RE = anywhere(GENERATED_RESET_FAILED_TAG)
@@ -441,10 +422,7 @@ const MERGE_INFRA_FAULT_RE = anywhere(MERGE_INFRA_FAULT_TAG, ' site=')
 const LANDING_SHA_RE = anywhere(LANDING_TIMING_TAG, ' group=\\S* sha=(\\S+)')
 const COUNTED_RES = [
   BATCH_ADAPT_RE,
-  GATE_CACHE_HIT_RE,
   GATE_START_RE,
-  GATE_DELTA_RE,
-  GATE_TREE_HIT_RE,
   LANDING_RE,
   SOLO_FANOUT_RE,
   GENERATED_RESET_FAILED_RE,
@@ -457,11 +435,7 @@ export function reduceMergeTrain(i: MergeInputs): MergeTrainHealth {
   const adapt = lines.flatMap(l => BATCH_ADAPT_RE.exec(l)?.[1] ?? [])
   const batches = new Set(i.landings.map(l => l.batchId)).size
   const flakeBatches = timeoutFlakeBatchCount(i.landings, i.timeoutFlakeShas)
-  // A gate-cache hit skips the gate (no GATE_START); a tree / delta attestation hit still starts its reduced gate.
-  const skipped = count(GATE_CACHE_HIT_RE)
-  const deltaHits = count(GATE_DELTA_RE)
-  const hits = skipped + count(GATE_TREE_HIT_RE) + deltaHits
-  const gates = skipped + count(GATE_START_RE)
+  const gates = count(GATE_START_RE)
   const regen = i.commitSubjects?.filter(isRegenCommitSubject).length ?? null
   const landedShas = new Set(
     lines.flatMap(l => (LANDING_RE.test(l) ? [LANDING_SHA_RE.exec(l)?.[1] ?? l] : [])),
@@ -479,9 +453,6 @@ export function reduceMergeTrain(i: MergeInputs): MergeTrainHealth {
     trainQueueWaitP50Min: minutes(quantile(i.queueWaitMs, 0.5)),
     trainQueueWaitP90Min: minutes(quantile(i.queueWaitMs, 0.9)),
     gates,
-    gateReuseHits: hits,
-    gateTreeCacheHitPct: pct(hits, gates),
-    gateDeltaReusePct: pct(deltaHits, gates),
     generatedResetFailures: count(GENERATED_RESET_FAILED_RE),
     regenCommits: regen,
     regenCommitSharePct:
@@ -532,19 +503,14 @@ export interface Breach {
   readonly threshold: number
 }
 
-/**
- * Alert thresholds (SYSTEMATIC-PERF-CADENCE a); a `null` metric never trips. `gateTreeCacheHitPct` is a regression
- * floor: an exact-tree hit needs a solo batch on an unmoved main, so ~5-8% is the healthy rate.
- */
+/** Alert thresholds (SYSTEMATIC-PERF-CADENCE a); a `null` metric never trips. */
 export const PERF_THRESHOLDS = [
   { metric: 'preEnqueueSingleNodeFallbackPct', op: '>', threshold: 15 },
-  { metric: 'gateTreeCacheHitPct', op: '<', threshold: 3 },
   { metric: 'trainTimeoutFlakePct', op: '>', threshold: 15 },
   { metric: 'implementRun1PassPct', op: '<', threshold: 75 },
   { metric: 'r305TtlExpiryPct', op: '>', threshold: 10 },
   { metric: 'warmFarmReseedSharePct', op: '>', threshold: 35 },
   { metric: 'regenCommitSharePct', op: '>', threshold: 5 },
-  { metric: 'gateDeltaReusePct', op: '<', threshold: 1 },
 ] as const satisfies readonly Omit<Breach, 'value'>[]
 
 /** Every thresholded metric must be supplied (`null` when its layer is unavailable), so an alert is never hollow. */

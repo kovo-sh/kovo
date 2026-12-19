@@ -34,7 +34,7 @@
  * / push (inside publish; push = publish - ff - queue_write).
  *
  * The line goes to stderr (the merge-train log) AND is appended to the landing group's gate log under
- * `<state>/merge-logs/` beside its `GATE_TIMING` line (a gate-cache hit has no gate log: it gets its own
+ * `<state>/merge-logs/` beside its `GATE_TIMING` line (a landing group with no gate log gets its own
  * `merge-batch-landing-*.log`), so both are harvested from the same files.
  *
  * Report CLI over those logs (newest first; per-phase p50 / p90 of LANDING_TIMING and GATE_TIMING; a landed gate

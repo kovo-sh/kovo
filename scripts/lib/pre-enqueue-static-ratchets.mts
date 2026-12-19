@@ -84,7 +84,7 @@ const DAEMON_LABEL = 'gate-daemon parse of the changed scripts'
 const SCRIPT_PATH_RE = /\.(?:[cm]?[jt]s|[jt]sx)$/
 
 /** The static ratchets run unless the operator opted out (`KOVO_PRE_ENQUEUE_STATIC_CHECKS=0`). */
-export const preEnqueueStaticRatchetsEnabled = (env: Env): boolean => env[OPT_OUT_ENV] !== '0'
+const preEnqueueStaticRatchetsEnabled = (env: Env): boolean => env[OPT_OUT_ENV] !== '0'
 
 type StaticRatchetFailure = PreEnqueueFailure & { reason: 'static' | 'unwired' }
 type CheckFailure = { spec: StaticCheckSpec; output: string }

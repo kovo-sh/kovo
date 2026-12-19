@@ -1,13 +1,13 @@
 /**
  * Gate-runner toolchain attestation: the environment a `run-fast-tests.sh` verdict was produced in, self-reported by
  * the runner that produced it (text: one `Fast-test toolchain: ...` line, which GitHub's `--log-failed` keeps with the
- * failed step; `--json`: the report's `toolchain` field). Fields are the gate-cache toolchain (gate-tree-cache.mts
+ * failed step; `--json`: the report's `toolchain` field). Fields are the gate toolchain (gate-toolchain.mts
  * `gateToolchain`) minus its day bucket and installed-dependency digest: the runner's Node version and installed
  * TypeScript version. ci-auto-heal's CI_ONLY rung compares the failing CI job's attestation with each worker re-run's:
  * a missing, unknown or different attestation is never evidence that a failure is CI-only. The dependency install is
  * not compared: a failure that passes on our workers at the run head never locks main over an install digest.
  */
-import { installedTypeScriptVersion } from './gate-tree-cache.mts'
+import { installedTypeScriptVersion } from './gate-toolchain.mts'
 
 export const TOOLCHAIN_ATTESTATION_PREFIX = 'Fast-test toolchain:'
 /** The compared fields, in attestation order. */

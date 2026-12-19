@@ -186,7 +186,7 @@ export interface Shard {
 }
 /**
  * The merged tree's ONE lane decision (`worker-gate.sh --print-plan`) for every lane whose fast suites run, or
- * `residual`: that selection restricted to an attested residual (merge-batch-shard-request.mts `requestSelection`).
+ * `residual`: that selection restricted to a caller residual (merge-batch-shard-request.mts `requestSelection`).
  */
 export type ShardLane = 'full' | 'graph' | 'scripts-only' | 'residual'
 const SHARD_LANES: ReadonlySet<string> = new Set<ShardLane>(['full', 'graph', 'scripts-only'])
@@ -223,8 +223,6 @@ export interface DeferredSelection {
   readonly reason: string
   /** The selection planned on `first`'s node; once per deferred selection (a gate sharing it reuses the answer). */
   planOn(first: HeldFirstShard): Promise<GateSelection>
-  /** That planned selection, null until some gate called `planOn` (merge-tip-plan `shardedSuites`). */
-  planned(): Promise<GateSelection> | null
 }
 /** `selectFiles`' answer: the merged tip's selection, or a plan deferred to shard 1's node. */
 export type TipSelection = GateSelection | DeferredSelection
@@ -721,7 +719,6 @@ function deferredSelection(
     kind: 'deferred',
     reason,
     planOn: first => (planned ??= plan(first)),
-    planned: () => planned,
   }
 }
 

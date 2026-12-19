@@ -3,7 +3,7 @@
  * by the single-node gate and the sharded gate alike, never folded into the gate command string.
  *
  *   default      the gate's own selection (`worker-gate.sh --print-plan` on the merged tip);
- *   residual     an attested residual / FAST_IMPACT_P0 closure (merge-batch-default-gate.mts): exactly these files.
+ *   residual     a FAST_IMPACT_P0 closure (merge-batch-default-gate.mts) or a caller's own list: exactly these files.
  *                One node: `--shard 1/1 --shard-files-from <list>`; K nodes: the tip selection restricted to them
  *                (`requestSelection`), lane `residual`, so a PASS still owes the post-merge full sweep;
  *   select_base  incremental base-move re-gate (merge-batch-regate.mts): KOVO_GATE_SELECT_BASE_REF=<old base> in the
@@ -112,7 +112,7 @@ export function planCoverFault(
   return `shard plan is not an exact disjoint cover (${why})`
 }
 
-/** A gate's request once its attested residual / FAST_IMPACT_P0 closure is known (null: none, `asked` stands). */
+/** A gate's request once its FAST_IMPACT_P0 closure is known (null: none, `asked` stands). */
 export function withResidual(asked: ShardRequest, files: readonly string[] | null): ShardRequest {
   return files ? { kind: 'residual', files } : asked
 }

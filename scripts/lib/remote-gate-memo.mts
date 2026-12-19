@@ -15,7 +15,8 @@
  * check run, never a failed gate.
  *
  * Gate unit cache (Slice 2, `gate-unit-cache-store.mts`), for a remote gate dispatched with a role:
- *   ship:  `remoteGateUnitSeedLines` exports `KOVO_GATE_UNIT_CACHE=shadow` + the run's producer, sets the run's
+ *   ship:  `remoteGateUnitSeedLines` exports `KOVO_GATE_UNIT_CACHE=<mode>` (`dispatchedGateUnitMode`: `shadow` by
+ *          default, `enforce` only when the coordinator runs with it) + the run's producer, sets the run's
  *          per-dispatch nonce as an UNEXPORTED shell variable (the gate's units never see it: their stdin is
  *          /dev/null and their env holds exported vars only), writes the coordinator's signed records into the node's
  *          replica (`<store>/<index>/<digest>.json`, tmp + rename) and stamps `$REMOTE_TMP/gate-unit.since`.
@@ -31,6 +32,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { installMemoEntry, memoEntriesForTree } from './gate-memo.mts'
+import { gateUnitCacheMode } from './gate-unit-cache.mts'
 import { GATE_UNIT_CONSULT_ENV, readConsultLatch } from './gate-unit-cache-latch.mts'
 import {
   GATE_UNIT_PRODUCER_ENV,
@@ -120,8 +122,19 @@ const UNIT_SINCE = '"$REMOTE_TMP/gate-unit.since"'
 const HEX64_RE = /^[0-9a-f]{64}$/
 const NONCE_RE = /^[0-9a-f]{32}$/
 
+/** A role-dispatched gate's unit cache mode. */
+type DispatchedGateUnitMode = 'shadow' | 'enforce'
+
 /**
- * POSIX sh lines (before the gate): shadow on for this dispatched run, the unexported pull nonce, the latch (when
+ * The mode a coordinator ships into every role-dispatched gate: `enforce` only when the coordinator itself runs with
+ * `KOVO_GATE_UNIT_CACHE=enforce`; otherwise (unset included) the default `shadow`. A malformed value throws.
+ */
+function dispatchedGateUnitMode(env: Env): DispatchedGateUnitMode {
+  return gateUnitCacheMode(env) === 'enforce' ? 'enforce' : 'shadow'
+}
+
+/**
+ * POSIX sh lines (before the gate): the unit cache `mode` for this dispatched run, the unexported pull nonce, the latch (when
  * latched), install the seeded `records`, stamp the start.
  */
 export function remoteGateUnitSeedLines(
@@ -130,11 +143,12 @@ export function remoteGateUnitSeedLines(
   nonce: string,
   records: readonly SeedRecord[],
   latched: boolean,
+  mode: DispatchedGateUnitMode,
 ): string[] {
   if (!NONCE_RE.test(nonce))
     throw new Error('remote-gate-memo: the pull nonce must be 32 hex chars')
   const lines = [
-    'export KOVO_GATE_UNIT_CACHE=shadow',
+    `export KOVO_GATE_UNIT_CACHE=${mode}`,
     `export ${GATE_UNIT_PRODUCER_ENV}=${quote(producerEnvValue(runId, role))}`,
     ...(latched ? [`export ${GATE_UNIT_CONSULT_ENV}=latched`] : []),
     // Never exported: only this script's own pull lines can sign a line with it.
@@ -223,8 +237,10 @@ export function openRemoteGateUnit(o: {
 }): RemoteGateUnit | null {
   let store: CoordinatorStore
   let records: SeedRecord[]
+  let mode: DispatchedGateUnitMode
   const latch = readConsultLatch(o.env)
   try {
+    mode = dispatchedGateUnitMode(o.env)
     store = openCoordinatorStore({ env: o.env, repoDir: o.repoDir, log: o.log })
     store.recordDispatch(o.runId, o.role)
     records = latch.kind === 'latched' ? [] : shippable(store.seedRecords())
@@ -247,12 +263,19 @@ export function openRemoteGateUnit(o: {
     const rej = why.length ? ` rejected=[${why}]` : ''
     const drop = pulled.dropped ? ` dropped=${pulled.dropped}` : ''
     return (
-      `GATE_UNIT_TRANSPORT role=${o.role} run=${o.runId} shipped=${records.length} ` +
+      `GATE_UNIT_TRANSPORT role=${o.role} run=${o.runId} mode=${mode} shipped=${records.length} ` +
       `pulled=${pulled.installed}${drop}${rej}`
     )
   }
   return {
-    seedLines: remoteGateUnitSeedLines(o.runId, o.role, nonce, records, latch.kind === 'latched'),
+    seedLines: remoteGateUnitSeedLines(
+      o.runId,
+      o.role,
+      nonce,
+      records,
+      latch.kind === 'latched',
+      mode,
+    ),
     pullLines: remoteGateUnitPullLines(o.runId, o.role),
     take(line) {
       const r = takeRemoteGateUnitLine(line, nonce)

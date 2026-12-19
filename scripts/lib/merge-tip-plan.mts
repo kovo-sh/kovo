@@ -1,16 +1,12 @@
 /**
- * One merge-gate tip plan per (base, tip) (C11). A merge gate used to plan its tip twice:
- *   - the tree-attestation lookup (`requiredGateTests`: lane + required fast tests, `worker-gate.sh --print-plan`);
- *   - the sharded gate (`selectInTipWorktree`: lane + runnable inventory selection + build consumers).
- * `TipPlans` computes each of them AT MOST once per exact key (repo, base ref, base SHA, tip SHA), lazily, and plans
- * both in ONE place per key (remote-sharded-gate `tipExecutor`):
+ * One merge-gate tip plan per (base, tip) (C11): the sharded gate's selection (`selectInTipWorktree`: lane + runnable
+ * inventory selection + build consumers). `TipPlans` computes it AT MOST once per exact key (repo, base ref, base SHA,
+ * tip SHA), lazily, in ONE place per key (remote-sharded-gate `tipExecutor`):
  *   - `local`: one shared detached tip worktree on this host;
- *   - `pool` (the registry parks `local`): ONE pool-node trip running this module's `tip-plans` CLI, which plans both
- *     halves in that node's tip checkout exactly as the shared local worktree does (same env, same plan content).
- *     A failed trip keeps today's per-call selection path (its capacity deferral to shard 1's node included);
- *   - `unplaced`: each plan's own per-call path (its own miss reason).
- * It also keeps the selection the sharded gate ran, so a green sharded PASS can name its exact suites
- * (`shardedSuites`, merge-gate-pass-receipt.mts).
+ *   - `pool` (the registry parks `local`): ONE pool-node trip running this module's `tip-plans` CLI, which plans in
+ *     that node's tip checkout exactly as the shared local worktree does (same env, same plan content). A failed trip
+ *     keeps today's per-call selection path (its capacity deferral to shard 1's node included);
+ *   - `unplaced`: the plan's own per-call path.
  *
  * Keys are exact: a moved base or another tip is another key and is never reused. An entry lives only while some
  * gate call holds it (`open` ... `close`, or the one plan asked outside any open call). The last release awaits its
@@ -25,20 +21,8 @@ import { pathToFileURL } from 'node:url'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps, WORKTREE_DEP_LINKS } from './link-worktree-deps.mts'
 import { assertNever } from './merge-infra-verdict.mts'
-import { requestSelection, type ShardRequest } from './merge-batch-shard-request.mts'
+import type { ShardRequest } from './merge-batch-shard-request.mts'
 import { observeShardedGate } from './merge-train-speculative.mts'
-import {
-  planInTip,
-  requiredGateTests,
-  requiredOf,
-  runInCheckout,
-  SHA_RE,
-  short,
-  slug,
-  type GateLane,
-  type RequiredGateTests,
-  type TipInput,
-} from './pre-enqueue-tree-attestation.mts'
 import {
   defaultShardedGateDeps,
   emitTipPlan,
@@ -56,48 +40,37 @@ import {
   type TipSelection,
 } from './remote-sharded-gate.mts'
 
+const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+const short = (sha: string): string => sha.slice(0, 12)
+const slug = (why: string): string => why.split('\n')[0]!.replace(/\s+/g, '_')
+
 /** The exact identity of one tip plan. */
 export type TipPlanAt = Pick<ShardedGateRequest, 'repo' | 'baseSha' | 'tipSha' | 'baseRef'>
-/** The suites a green sharded gate ran: its served selection, as a receipt lane (`scoped` = graph / scripts-only). */
-export interface ShardedSuites {
-  readonly lane: GateLane
-  readonly files: readonly string[]
-}
 type Checkout = { ok: true; wt: string; dispose(): void } | { ok: false; reason: string }
-/** Both halves of one (base, tip) planned in one pool-node trip, or why that trip gave no answer. */
+/** One (base, tip) planned in one pool-node trip, or why that trip gave no answer. */
 export type PoolPlans =
-  | {
-      readonly kind: 'planned'
-      readonly required: RequiredGateTests
-      readonly selection: GateSelection
-    }
+  | { readonly kind: 'planned'; readonly selection: GateSelection }
   | { readonly kind: 'failed'; readonly reason: string }
 /** Where an entry plans: `wt` = the shared local checkout, null = the plan's own per-call path. */
 export interface TipPlanSources {
   /** Where every plan of a new entry runs (`local` checkout / one `pool` trip / `unplaced` per-call misses). */
   executor(): TipExecutor
   checkout(at: TipPlanAt): Checkout
-  /** `pool`: ONE node trip planning both halves of `at` (this module's `tip-plans` CLI). */
+  /** `pool`: ONE node trip planning `at` (this module's `tip-plans` CLI). */
   poolPlans(at: TipPlanAt): Promise<PoolPlans>
-  required(input: TipInput, wt: string | null): Promise<RequiredGateTests>
   selection(req: ShardedGateRequest, wt: string | null): Promise<TipSelection>
 }
 export interface TipPlans {
   /** Hold the (base, tip) plan for one gate call; `close()` releases it (the last release removes its checkout). */
   open(at: TipPlanAt): { close(): Promise<void> }
-  /** The tree-attestation plan (`resolveAttestedGate` `plan`). */
-  required(input: TipInput): Promise<RequiredGateTests>
   /** The sharded gate's selection (`ShardedGateDeps.selectFiles`). */
   selection(req: ShardedGateRequest): Promise<TipSelection>
-  /** The exact suites a sharded gate of `at` under `request` ran; null when not provably known. */
-  shardedSuites(at: TipPlanAt, request: ShardRequest): Promise<ShardedSuites | null>
 }
 interface Entry {
   holds: number
   readonly where: TipExecutor
   checkout: Checkout | null
   pool: Promise<PoolPlans> | null
-  required: Promise<RequiredGateTests> | null
   selection: Promise<TipSelection> | null
 }
 
@@ -131,7 +104,6 @@ export function createTipPlans(sources: TipPlanSources = defaultTipPlanSources()
         where: sources.executor(),
         checkout: null,
         pool: null,
-        required: null,
         selection: null,
       }
       entries.set(key, e)
@@ -143,7 +115,7 @@ export function createTipPlans(sources: TipPlanSources = defaultTipPlanSources()
     e.holds -= 1
     if (e.holds > 0) return
     if (entries.get(key) === e) entries.delete(key)
-    await Promise.allSettled([e.required, e.selection])
+    await Promise.allSettled([e.selection])
     if (e.checkout?.ok) e.checkout.dispose()
   }
   const within = async <T,>(at: TipPlanAt, fn: (e: Entry) => Promise<T>): Promise<T> => {
@@ -168,30 +140,6 @@ export function createTipPlans(sources: TipPlanSources = defaultTipPlanSources()
         },
       }
     },
-    required: input =>
-      within(input, e => {
-        e.required ??= (async (): Promise<RequiredGateTests> => {
-          switch (e.where.kind) {
-            case 'local': {
-              const c = checkoutOf(e, input)
-              return c.ok
-                ? sources.required(input, c.wt)
-                : { ok: false, reason: 'plan_worktree_failed' }
-            }
-            case 'pool': {
-              const p = await poolOf(e, input)
-              return p.kind === 'planned'
-                ? p.required
-                : { ok: false, reason: `pool_plan_failed:${slug(p.reason)}` }
-            }
-            case 'unplaced':
-              return sources.required(input, null)
-            default:
-              return assertNever(e.where)
-          }
-        })()
-        return e.required
-      }),
     selection: req => {
       if (!sharesPlan(req.shardRequest)) return sources.selection(req, null)
       return within(req, e => {
@@ -215,27 +163,6 @@ export function createTipPlans(sources: TipPlanSources = defaultTipPlanSources()
         })()
         return e.selection
       })
-    },
-    shardedSuites: async (at, request) => {
-      const planned = sharesPlan(request) ? entries.get(keyOf(at))?.selection : null
-      if (!planned) return null
-      const tip = await planned
-      // A deferred plan's selection is the one shard 1's node planned (none yet: not provably known).
-      const ran = tip.kind === 'deferred' ? await tip.planned() : tip
-      if (!ran) return null
-      const sel = requestSelection(ran, request)
-      if (sel.kind !== 'selected') return null
-      switch (sel.lane) {
-        case 'full':
-          return { lane: 'full', files: sel.files }
-        case 'graph':
-        case 'scripts-only':
-          return { lane: 'scoped', files: sel.files }
-        case 'residual':
-          return null // a residual run is a subset of the lane: the attested receipts already cover the rest
-        default:
-          return assertNever(sel.lane)
-      }
     },
   }
 }
@@ -281,11 +208,10 @@ export function defaultTipPlanSources(planOnPool: PlanOnPool = planOnPoolTip): T
       const p = await planOnPool({ repo, tipSha, baseSha, baseRef, cmd, label })
       if (p.kind === 'failed') return { kind: 'failed', reason: p.reason }
       process.stderr.write(
-        `merge-batch: ${label} (attestation + gate selection) ran on pool node ${p.node}\n`,
+        `merge-batch: ${label} (gate selection) ran on pool node ${p.node}\n`,
       )
       return poolPlansOf(p.value)
     },
-    required: (input, wt) => (wt ? requiredInCheckout(input, wt) : requiredGateTests(input)),
     selection: (req, wt) => (wt ? selectInTip(wt, req) : selectInTipWorktree(req)),
   }
 }
@@ -293,33 +219,10 @@ export function defaultTipPlanSources(planOnPool: PlanOnPool = planOnPoolTip): T
 /** The tip-relative path of this module (its `tip-plans` CLI runs from a pool node's tip checkout). */
 const TIP_PLANS_CLI = 'scripts/lib/merge-tip-plan.mts'
 
-/** A node's `tip-plans` answer; each off-contract half is its own miss (`requiredOf` / `gateSelectionOf`). */
+/** A node's `tip-plans` answer; an off-contract selection is its own miss (`gateSelectionOf`). */
 function poolPlansOf(v: unknown): PoolPlans {
-  const o = (v ?? {}) as Partial<Record<'required' | 'selection', unknown>>
-  return {
-    kind: 'planned',
-    required: requiredOf(o.required),
-    selection: gateSelectionOf(o.selection),
-  }
-}
-
-/** The tree-attestation plan of tip checkout `wt` under the merge gate's env. Never throws. */
-async function requiredInCheckout(
-  at: Pick<TipPlanAt, 'baseSha' | 'baseRef' | 'tipSha'>,
-  wt: string,
-): Promise<RequiredGateTests> {
-  const env = {
-    ...process.env,
-    KOVO_CONTRACT_BASE: at.baseSha,
-    KOVO_GATE_BASE_REF: at.baseSha,
-    KOVO_MERGE_STREAM_BASE: at.baseRef,
-    KOVO_MERGE_BATCH_TIP: at.tipSha,
-  }
-  try {
-    return await planInTip(runInCheckout(wt, env))
-  } catch (err) {
-    return { ok: false, reason: `plan_failed:${slug(String((err as Error).message ?? err))}` }
-  }
+  const o = (v ?? {}) as Partial<Record<'selection', unknown>>
+  return { kind: 'planned', selection: gateSelectionOf(o.selection) }
 }
 
 /** merge-batch's sharded gate + the tip plans its default gate shares with it (one plan per (base, tip)). */
@@ -333,8 +236,8 @@ export function plannedShardedGate() {
 }
 
 /**
- * `node scripts/lib/merge-tip-plan.mts tip-plans`: both plans of this tip checkout, as the shared local worktree
- * plans them, under `pool-scheduler.mjs remote-gate`'s exported base / stream refs (`poolPlans` reads the answer).
+ * `node scripts/lib/merge-tip-plan.mts tip-plans`: this tip checkout's gate selection, as the shared local worktree
+ * plans it, under `pool-scheduler.mjs remote-gate`'s exported base / stream refs (`poolPlans` reads the answer).
  */
 async function cli(argv: readonly string[]): Promise<void> {
   if (argv[0] !== 'tip-plans' || argv.length !== 1)
@@ -349,14 +252,13 @@ async function cli(argv: readonly string[]): Promise<void> {
     )
   const at = { baseSha, baseRef, tipSha }
   const wt = process.cwd()
-  const required = await requiredInCheckout(at, wt)
   const selection = await selectInTip(wt, { ...at, shardRequest: { kind: 'default' } }).catch(
     (err: unknown): GateSelection => ({
       kind: 'fallback',
       reason: `gate plan failed: ${slug(String((err as Error)?.message ?? err))}`,
     }),
   )
-  emitTipPlan({ required, selection })
+  emitTipPlan({ selection })
 }
 
 const entry = process.argv[1]
