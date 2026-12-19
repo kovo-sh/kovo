@@ -1,8 +1,8 @@
 /**
  * Per-session `kovo-run --prove` render state (`layer: engine`; split from `kovo-run-render.ts`): the first-miss
  * recipe cards and the first-hit `/kovo-sdk/errors/<kind>.md` error cards a `WorkerSession` owns. A checkpoint reset (a
- * fresh conversation without the old recipe cards in context) re-cards recipes, while the run-wide identical-rejection
- * counter (`repeats`) and the seen error cards (`seenErrorCards`: the card stays one `docs:` pointer away) survive it.
+ * fresh conversation without the old cards in context) re-cards recipes AND error cards (a `docs:` pointer to a card
+ * the new conversation never saw is no card), while the run-wide identical-rejection counter (`repeats`) survives it.
  */
 import type {
   ProofScriptOutcome,
@@ -46,23 +46,19 @@ function errorCardKindOf(facts: ProveRejectionFactsWire | undefined): ErrorCardK
  * Session-scoped prove render cards. Recipes: the FIRST rejection of an (oracle, mode) that the host diagnosed as a
  * contract miss (missing settlement roles in `expectedRoles`, or a `--dry-run` with contract gaps) carries the one-line
  * registry recipe; later misses of the same contract do not repeat it (bounded by the registry's mode count). Error
- * cards: the FIRST hit of a witness family carries its full card, every later hit only the `docs:` pointer (bounded by
- * the closed `ErrorCardKind` union).
+ * cards: the FIRST hit of a witness family in this conversation carries its full card, every later hit only the
+ * `docs:` pointer (bounded by the closed `ErrorCardKind` union).
  */
 export class KovoRunRecipeCards {
   private readonly carded = new Set<string>()
+  /** Error-card kinds already shown in full in THIS conversation (a checkpoint reset starts a fresh set). */
+  private readonly seenErrorCards = new Set<ErrorCardKind>()
   /** The run's identical-rejection counter (`rejectionDiff.repeatCount`; annotation only, never a cap). */
   readonly repeats: ProveRejectRepeatCounter
-  /** Error-card kinds already shown in full this session (checkpoint-carried by `WorkerSession`). */
-  readonly seenErrorCards: Set<ErrorCardKind>
 
-  /** `repeats` and `seenErrorCards` outlive a conversation reset; the first-miss recipe set is per conversation. */
-  constructor(
-    repeats: ProveRejectRepeatCounter = new ProveRejectRepeatCounter(),
-    seenErrorCards: Set<ErrorCardKind> = new Set(),
-  ) {
+  /** `repeats` outlives a conversation reset; the recipe and error-card sets are per conversation. */
+  constructor(repeats: ProveRejectRepeatCounter = new ProveRejectRepeatCounter()) {
     this.repeats = repeats
-    this.seenErrorCards = seenErrorCards
   }
 
   firstMiss(oracle: string, mode: string | undefined, out: ProofScriptOutcome): string | undefined {

@@ -135,10 +135,20 @@ describe('kovo.bind key tables', () => {
     const dts = renderKovoSdkDts()
     // Slots in `KovoBindSlots`; the top-level param keys in the `KovoBindParamKeys` it extends.
     const slots =
-      /interface KovoBindSlots extends KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
+      /interface KovoBindSlots extends KovoBindParamKeys, [^{]+\{([\s\S]*?)\n\}/.exec(dts)?.[1] ??
+      ''
     const params = /interface KovoBindParamKeys \{([\s\S]*?)\n\}/.exec(dts)?.[1] ?? ''
     const lines = new Set(`${slots}\n${params}`.split('\n').map(l => l.trim()))
-    for (const k of SINGLE_SLOTS) assert.ok(lines.has(`${k}?: KovoExchangeRef`), k)
+    // Single slots: `Partial<Record<KovoBindSlot, ..>>` = every `KovoExchangeRole` minus the excluded non-slot tags.
+    const union = (src: string | undefined) =>
+      (src ?? '').split(' | ').map(t => JSON.parse(t) as string)
+    const roles = union(/^type KovoExchangeRole = (.+)$/m.exec(dts)?.[1])
+    const nonSlot = new Set(
+      union(/^type KovoBindSlot = Exclude<KovoExchangeRole, (.+)>$/m.exec(dts)?.[1]),
+    )
+    assert.deepEqual(new Set(roles.filter(r => !nonSlot.has(r))), SINGLE_SLOTS)
+    for (const k of ['superiorControl', 'twinProbe', 'switchDenied', 'probe'])
+      assert.ok(SINGLE_SLOTS.has(k), k)
     for (const k of ARRAY_SLOTS.keys()) assert.ok(lines.has(`${k}?: readonly KovoExchangeRef[]`), k)
     for (const k of CONFIGURE_PARAM_KINDS.keys()) {
       assert.ok(

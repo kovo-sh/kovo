@@ -2,7 +2,8 @@
  * PROVE-DX W1 contract for the `/kovo-sdk/errors/` cards (`KOVO_SDK_ERROR_DOCS`, <5s, `$0`, no network):
  *   1. every card's SDK v2 example type-checks under `--strict` against `renderKovoSdkDts()`, passes the host's static
  *      `--prove` preflight, names no deleted SDK v1 alias and never passes `role` to `user.fetch`;
- *   2. every role table equals its contract's `oracleModeContractsOf` row (roles, required flag, synonyms);
+ *   2. every recipe line equals its contract's `oracleModeContractsOf` row (`renderOracleRecipe` + synonyms) and every
+ *      card (auto-included verbatim on a family's first hit) stays within its token ceiling;
  *   3. `RoundRejectKind` is disjoint from every closed reject-code registry;
  *   4. card modules on disk and the docs table agree one-to-one (no hand-kept list drifts); every PROVEDX-W2
  *      reject-code card answers registered codes, leads with the valid-role guardrail and routes by exact code.
@@ -25,6 +26,8 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RoundRejectKind } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
+import { renderOracleRecipe } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
+import { estimatePromptTokens } from '../src/server/engine/prompt-budget.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
@@ -47,6 +50,9 @@ const ALL_KINDS = {
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
 
+/** `estimatePromptTokens` ceiling of one rendered card (the median card is ~225). */
+const ERROR_CARD_MAX_TOKENS = 384
+
 const DELETED_V1 =
   /\bkovo\s*\.\s*(note|adopt|burst|race|defer|get|post|put|patch|delete)\b(?![-.\w])/
 
@@ -63,7 +69,7 @@ const cards: readonly Card[] = Object.entries(KOVO_SDK_ERROR_DOCS)
   .map(([file, render]) => {
     const markdown = render()
     const kind = /^errors\/(\w+)\.md$/.exec(file)?.[1]
-    const contract = /^## Roles: `kovo-run --prove (\S+) --mode (\S+)/m.exec(markdown)
+    const contract = /^`kovo-run --prove (\S+) --mode (\S+)/m.exec(markdown)
     const example = /^```ts\n([\s\S]*?)^```$/m.exec(markdown)?.[1]
     assert.ok(kind && contract && example !== undefined, `${file}: malformed card`)
     return { kind, markdown, oracle: contract[1]!, mode: contract[2]!, example }
@@ -187,22 +193,29 @@ describe('/kovo-sdk/errors cards', () => {
     )
   })
 
-  it('every role table equals its oracleModeContractsOf row verbatim', () => {
+  it('every recipe line equals its oracleModeContractsOf row verbatim (no hand-kept role table)', () => {
     for (const c of cards) {
       const rows = oracleModeContractsOf(c.oracle, c.mode)
       assert.equal(rows.length, 1, `${c.kind}: ${c.oracle} --mode ${c.mode}`)
       const m = rows[0]!
-      const cell = (role: string, required: boolean) =>
-        `| ${role} | ${required} | ${(m.roleAliases[role] ?? []).join(', ')} |`
-      const expected = [
-        ...m.requiredRoles.map(r => cell(r, true)),
-        ...m.optionalRoles.map(r => cell(r, false)),
-      ]
+      const canonical = resolveOracleRoute(c.oracle)!.canonical
       const lines = c.markdown.split('\n')
-      const head = lines.indexOf('| role | required | synonyms |')
-      assert.ok(head > 0, c.kind)
-      const end = lines.indexOf('', head)
-      assert.deepEqual(lines.slice(head + 2, end), expected, c.kind)
+      const at = lines.indexOf(`\`${renderOracleRecipe(canonical, m)}\``)
+      assert.ok(at > 0, c.kind)
+      const synonyms = Object.entries(m.roleAliases).map(([r, a]) => `${r}=${a.join('/')}`)
+      if (synonyms.length > 0)
+        assert.equal(lines[at + 1], `synonyms: ${synonyms.join(', ')}`, c.kind)
+      assert.doesNotMatch(c.markdown, /^\| role \| required \|/m, c.kind)
+    }
+  })
+
+  it('every card stays one compact screen (it is auto-included verbatim on the first hit)', () => {
+    for (const c of cards) {
+      const tokens = estimatePromptTokens(c.markdown)
+      assert.ok(
+        tokens <= ERROR_CARD_MAX_TOKENS,
+        `${c.kind}: ${tokens} > ${ERROR_CARD_MAX_TOKENS} tokens`,
+      )
     }
   })
 
@@ -217,7 +230,7 @@ describe('/kovo-sdk/errors cards', () => {
     for (const [kind, codes] of Object.entries(REJECT_CODE_CARDS)) {
       assert.ok(!(kind in ALL_KINDS), `${kind} collides with a witness family`)
       const md = KOVO_SDK_ERROR_DOCS[`errors/${kind}.md`]!()
-      assert.match(md, /^NEVER invent a custom `role` tag or `kovo\.bind` slot: /m, kind)
+      assert.match(md, /^Bind only the recipe's roles \(never a custom tag\); /m, kind)
       assert.match(md, /^1\. \S/m, `${kind}: numbered next moves`)
       for (const code of codes) {
         assert.ok(registered.has(code), `${kind}: ${code} is no registered reject code`)

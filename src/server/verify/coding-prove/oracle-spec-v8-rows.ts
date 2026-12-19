@@ -12,7 +12,7 @@ import { REVOCATION_KINDS } from '../../kernel/oracles/temporal-revocation.ts'
 import { ECON_ROLES } from '../../kernel/support/hydrate-3.ts'
 import type { V8OracleFamilyId } from '../../oracle-spec.ts'
 import type { PersonaPairing } from './oracle-spec-persona-preamble.ts'
-import { ECON_CONTROL_READBACK_ROLES } from './prove-explicit-binding-keys.ts'
+import { ECON_CONTROL_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 
 /** A `kovo.args` / `kovo.bind({ params })` param a v8 mode reads (`OracleParamSpec`-compatible). */
 interface V8ParamRow {

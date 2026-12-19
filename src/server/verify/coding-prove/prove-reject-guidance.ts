@@ -18,6 +18,8 @@ type FactsOf<K extends RoundRejectKind> = Extract<RoundRejectFacts, { readonly k
 
 const NONE: RejectGuidance = { why: [], fix: [] }
 const list = (xs: readonly string[]): string => `[${xs.join(',')}]`
+/** POSIX single-quoted shell word (an embedded `'` closes, escapes and reopens the quote). */
+const shellQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
 const proveCall = (oracle: string, mode: string): string =>
   `kovo-run --prove ${oracle} --mode ${mode}`
 /**
@@ -44,7 +46,9 @@ function rolePremise(f: FactsOf<'role_premise_gap'>): RejectGuidance {
     fix: [
       ...(p === null ? [] : [`${proveCall(p.route, p.mode)} (equal-rank peers ${list(p.peers)})`]),
       ...(f.denialWitnessCount === 0
-        ? [`kovo-run --premise '${f.probeMethod} <path>' --as <probe persona>`]
+        ? [
+            `kovo-run --premise ${shellQuote(`${f.probeMethod} ${f.probePath}`)} --as ${shellQuote(f.probePersona)}`,
+          ]
         : []),
     ],
   }

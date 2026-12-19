@@ -307,6 +307,8 @@ describe('C93 M4 fresh-proof peer tenancy retarget', () => {
     facts: {
       kind: 'role_premise_gap',
       probeMethod: 'PUT',
+      probePath: SETTINGS,
+      probePersona: 'alice',
       denialWitnessCount: 1,
       unresolved: 'owner_does_not_outrank_probe',
       writeDenialWitnesses: 0,

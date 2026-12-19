@@ -31,7 +31,6 @@ import {
   renderSharedPlaneFacts,
 } from './shared-plane-surface.ts'
 import { ProveRejectRepeatCounter } from '../../verify/coding-prove/prove-rejection-facts.ts'
-import type { ErrorCardKind } from '../../verify/coding-prove/kovo-sdk-error-cards/card.ts'
 import { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
 import { renderSwarmBoardEvent } from './swarm-board.ts'
 import { renderNewestWithinBytes } from './swarm-floor.ts'
@@ -150,13 +149,8 @@ export class WorkerSession {
   seenSeq = 0
   /** Run-wide identical-rejection counts (the verdict's `repeat:` line): they survive a conversation reset. */
   private readonly rejectRepeats = new ProveRejectRepeatCounter()
-  /**
-   * Error-card kinds already shown in full: checkpoint-carried, so a fresh conversation gets the `docs:` pointer (the
-   * card stays readable at `/kovo-sdk/errors/<kind>.md`) instead of the full card text again.
-   */
-  private readonly seenErrorCards = new Set<ErrorCardKind>()
-  /** First-miss recipe cards of the CURRENT conversation: a reset starts a fresh set (the old cards left context). */
-  private cards = new KovoRunRecipeCards(this.rejectRepeats, this.seenErrorCards)
+  /** Recipe + error cards of the CURRENT conversation: a reset starts fresh sets (the old cards left context). */
+  private cards = new KovoRunRecipeCards(this.rejectRepeats)
 
   constructor(d: WorkerSessionDeps) {
     this.d = d
@@ -170,7 +164,7 @@ export class WorkerSession {
   get sessionTurns(): number {
     return this.turnsInSession
   }
-  /** The current conversation's first-miss recipe cards + the session's seen error cards (`renderProveRun`). */
+  /** The current conversation's first-miss recipe cards + seen error cards (`renderProveRun`). */
   get recipeCards(): KovoRunRecipeCards {
     return this.cards
   }
@@ -272,7 +266,7 @@ export class WorkerSession {
 
   private async start(checkpointHeader: string | null): Promise<void> {
     this.messages = []
-    this.cards = new KovoRunRecipeCards(this.rejectRepeats, this.seenErrorCards)
+    this.cards = new KovoRunRecipeCards(this.rejectRepeats)
     this.turnsInSession = 0
     this.pendingBytes = 0
     this.lastUsageTokens = 0

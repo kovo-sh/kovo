@@ -214,6 +214,8 @@ describe('ProveRejectionDiff v1: truncation telemetry and threshold-free repeatC
         facts: {
           kind: 'role_premise_gap',
           probeMethod: 'POST',
+          probePath: '/fixture-a/flags',
+          probePersona: 'member',
           denialWitnessCount: 0,
           unresolved: 'no_denial_witnesses',
           writeDenialWitnesses: 1,

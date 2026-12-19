@@ -8,24 +8,8 @@
  * `KovoExchangeRole | (string & {})`: the kernel also reads role fields no registry row names (step-up witness /
  * readback arms), and any tag is recorded verbatim, so an uncatalogued tag is never a preflight refusal.
  */
-import {
-  ORACLE_SPEC_REGISTRY,
-  type OracleModeSpec,
-  type V8FamilyModeSpec,
-} from './oracle-spec-registry.ts'
-import { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
-
-/** Every role tag one registry mode reads (v8 rows add their control / probe role fields). */
-export function modeRoles(m: OracleModeSpec | V8FamilyModeSpec): string[] {
-  const v8 = 'probeRole' in m ? [m.probeRole, ...m.controlRoles] : []
-  return [
-    ...m.requiredRoles,
-    ...m.optionalRoles,
-    ...Object.entries(m.roleAliases).flat(2),
-    ...m.chronologyGroups.flat(),
-    ...v8,
-  ]
-}
+import { ORACLE_SPEC_REGISTRY } from './oracle-spec-registry.ts'
+import { ARRAY_SLOTS, modeRoles, SINGLE_SLOTS } from './prove-explicit-binding-keys.ts'
 
 /** `role -> "<oracle>/<mode>"` readers, in registry declaration order. */
 function registryRoleReaders(): ReadonlyMap<string, readonly string[]> {
