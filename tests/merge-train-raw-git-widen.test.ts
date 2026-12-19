@@ -57,7 +57,11 @@ function setup(t: TestContext) {
     rmSync(root, { recursive: true, force: true })
   })
   const git = (...args: string[]) =>
-    execFileSync(REAL_GIT, args, { cwd: repo, encoding: 'utf8', env: { ...saved, ...IDENTITY } }).trim()
+    execFileSync(REAL_GIT, args, {
+      cwd: repo,
+      encoding: 'utf8',
+      env: { ...saved, ...IDENTITY },
+    }).trim()
   const commit = (file: string, text: string, msg: string) => {
     mkdirSync(join(repo, file, '..'), { recursive: true })
     writeFileSync(join(repo, file), text)
@@ -83,7 +87,11 @@ test('head refusal: a faulted main diff never keeps a head refused; real verdict
   assert.equal(io.mainTouched(base, [file]), true, 'main touched it: the refusal lifts')
   for (const mode of ['exit128', 'kill'] as const) {
     fault('diff', mode)
-    assert.equal(io.mainTouched(base, ['tests/other.test.ts']), true, `${mode}: no verdict, the gate decides again`)
+    assert.equal(
+      io.mainTouched(base, ['tests/other.test.ts']),
+      true,
+      `${mode}: no verdict, the gate decides again`,
+    )
   }
 })
 

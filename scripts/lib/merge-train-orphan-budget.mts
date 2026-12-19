@@ -45,14 +45,7 @@ const REARM_CLEARS = [
  * own reader (not merge-train-manifest-conflict `mergeTreeConflictPaths`): that module's imports reach this sweep.
  */
 function conflictPaths(repo: string, main: string, head: string): string[] | null {
-  const argv = [
-    'merge-tree',
-    '--write-tree',
-    '--name-only',
-    '--no-messages',
-    main,
-    head,
-  ]
+  const argv = ['merge-tree', '--write-tree', '--name-only', '--no-messages', main, head]
   // merge-tree --write-tree: 0 clean, 1 conflicts; any other end names no verdict.
   const r = gitVerdict(trainGit(repo, argv, process.env), 'git merge-tree', [0, 1])
   if (r.kind !== 'verdict') return null
@@ -128,11 +121,7 @@ export function rearmConflictRepairs(o: {
 }
 
 /** Conflicting files (recorded at the attempt or conflicting `now`) main changed since the attempt's main sha. */
-function mainTouched(
-  o: { repo: string; say: Say },
-  e: Entry,
-  now: readonly string[],
-): string[] {
+function mainTouched(o: { repo: string; say: Say }, e: Entry, now: readonly string[]): string[] {
   const attempt = e.orphanRepairConflict
   if (!attempt) return [] // attempted before the record existed, or its main was unreadable: stays spent
   const args = ['diff', '--name-only', '-z', '--no-renames', attempt.mainSha, MAIN]

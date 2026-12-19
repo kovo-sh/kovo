@@ -68,7 +68,8 @@ function landingCommit(repo: string, sha: string, ref: string): string {
     '--reverse',
     `${sha}..${ref}`,
   ])
-  const first = fp.kind === 'exited' && fp.code === 0 ? out(fp).split('\n').find(Boolean) : undefined
+  const first =
+    fp.kind === 'exited' && fp.code === 0 ? out(fp).split('\n').find(Boolean) : undefined
   if (!first) return sha
   const parent = git(repo, ['rev-parse', '--verify', '--quiet', `${first}^1`])
   return parent.kind === 'exited' && out(parent) === sha ? sha : first
@@ -155,7 +156,10 @@ export async function landRevertBranch(io: {
   const row = settled.outcome
   if (settled.kind === 'terminal' && row.status === 'MERGED') {
     const head = git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${base}^{commit}`])
-    return { kind: 'landed', landedSha: row.sha || (head.kind === 'exited' && head.code === 0 && out(head)) || sha }
+    return {
+      kind: 'landed',
+      landedSha: row.sha || (head.kind === 'exited' && head.code === 0 && out(head)) || sha,
+    }
   }
   const gate = `merge-batch ${branch}`
   const dropRef = () => git(repo, ['update-ref', '-d', `refs/heads/${branch}`, sha]) // CAS: only our own revert ref

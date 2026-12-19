@@ -241,7 +241,10 @@ export function readProcCmdline(pid: number): string[] | null {
 }
 
 export function mergeLockDir(repo: string): string {
-  return join(resolve(repo, gitOut(repo, ['rev-parse', '--git-common-dir'], process.env).trim()), MERGE_LOCK_NAME)
+  return join(
+    resolve(repo, gitOut(repo, ['rev-parse', '--git-common-dir'], process.env).trim()),
+    MERGE_LOCK_NAME,
+  )
 }
 
 /** Collect the live stall report for `--status`. */
@@ -482,7 +485,9 @@ export function defaultFastLaneDeps(
   }
   const fetch = gitRun(opts.repo, ['fetch', '--quiet', 'origin', opts.base], [0])
   if (fetch.kind !== 'verdict')
-    io.log(`notice — git fetch origin ${opts.base} failed (${fetch.detail}); using the local ${originRef}`)
+    io.log(
+      `notice — git fetch origin ${opts.base} failed (${fetch.detail}); using the local ${originRef}`,
+    )
   return {
     acquireLock: () => io.acquireQueueLock(io.lockPath, 0),
     lockWaitMs: resolveMergeGateHangBudget('remoteGateWallMs', process.env),

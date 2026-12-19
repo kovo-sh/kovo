@@ -111,7 +111,11 @@ export type GitCode = {
  * for `merge-base --is-ancestor` / `rev-parse --verify --quiet` / `merge-tree --write-tree`), else its infra fault: a
  * run with no exit status of its own or any other exit (128: missing object, stale index.lock, ENOSPC) names no verdict.
  */
-export function gitVerdict(run: GitRun, what: string, codes: readonly number[]): GitCode | GitFault {
+export function gitVerdict(
+  run: GitRun,
+  what: string,
+  codes: readonly number[],
+): GitCode | GitFault {
   if (run.kind === 'fault')
     return { kind: 'infra_fault', fault: run.fault, detail: `${what}: ${run.detail}` }
   if (codes.includes(run.code))

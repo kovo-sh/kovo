@@ -132,7 +132,9 @@ export function parityPinShardRequest(
   // `git diff` (no --exit-code) documents exit 0 only; any other end is a fault: the full gate runs (never scoped).
   const r = gitVerdict(trainGit(repo, args, process.env), 'git diff', [0])
   if (r.kind !== 'verdict') {
-    log(`PARITY_PIN_GATE full reason=git_diff_${r.fault} tip=${req.tipSha} detail=${JSON.stringify(r.detail)}`)
+    log(
+      `PARITY_PIN_GATE full reason=git_diff_${r.fault} tip=${req.tipSha} detail=${JSON.stringify(r.detail)}`,
+    )
     return DEFAULT_SHARD_REQUEST
   }
   const parts = r.stdout.split('\0').filter(Boolean)
