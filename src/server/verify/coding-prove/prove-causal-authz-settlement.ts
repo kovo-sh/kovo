@@ -3,12 +3,10 @@
  * id-addressed `CrossTenantDeltaRequest` from its own producers; `prove-host-settlement.ts` settles it through
  * `kernel.evaluateCausalProof` (the authz bridge over the causal evaluator):
  *  - the probe-carried 128-bit `HostDeltaMint` (`RoundState.deltaMints`, S1A);
- *  - host persona tenancy custody (`derivePersonaTenancy`) and the third-tenant `peer_denied` control
- *    (`armThirdTenantDenialControl` → `armForeignTenantPeerControl`, S1B);
+ *  - host persona tenancy custody (`derivePersonaTenancy`, S1B);
  *  - the positional entity / field `CodecPath`s (`toCodecDocument`, `deriveEntityPath`, `deriveDeltaFieldPath`, S1C);
- *  - the anonymous denial (the host's CONTROL_FIRST one, else `ensureAnonControl`'s) and the round's complete fact ledger;
- *  - Gap 2A W0a2 (H2): a pre-probe (CONTROL_FIRST) control is cited only beside the owner's post-control re-read
- *    (`controlOrderMiss`); every armed claim counts its control order;
+ *  - the anonymous, third-tenant `peer_denied` and refused-replay controls with their H2 order
+ *    (`planCrossTenantControls`, `prove-cross-tenant-control-planner.ts`) and the round's complete fact ledger;
  *  - PGT-E1: on a bound run log, run-wide grant provenance (`proveCausalRunLedger`: every other run exchange on the
  *    run-wide axis, fresh tenants unattested), the victim persona's host-attested planted row (`plantedRowSlotOf`) as a
  *    `planted_row` anchor, and the entity's own tenant handle in the create response (`entityTenant`);
@@ -32,11 +30,8 @@ import type {
   CrossTenantDeltaRequest,
 } from '../../kernel/index.ts'
 import { FRESH_TENANTS_UNATTESTED } from '../../kernel/support/tenancy-grant-provenance.ts'
-import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
-import { derivePersonaTenancy, isControlFirstControlOf } from './prove-causal-arm-broker.ts'
+import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
 import {
-  deriveDeltaFieldPath,
   deriveEntityPath,
   prgCreateLocationRead,
   toCodecDocument,
@@ -45,7 +40,6 @@ import {
 import {
   buildSmallDomainTransitionRequest,
   planSmallDomainTransition,
-  postControlReReadMiss,
   type SmallDomainBoundary,
   type SmallDomainEntityOrigin,
   type SmallDomainPlan,
@@ -53,7 +47,6 @@ import {
 } from './prove-causal-small-domain-producer.ts'
 import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
-import { plantedWriteAnchorOf } from './prove-planted-write-anchor.ts'
 import {
   personaInfoOf,
   type CodingProvePersonaInfo,
@@ -65,6 +58,8 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import { isHttp2xx } from './prove-request-targets.ts'
 import { carriesBodyTruncatedMark } from './prove-response-helpers.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { planCrossTenantControls } from './prove-cross-tenant-control-planner.ts'
+import { deriveDeltaFieldPath, plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
 /** The legacy settlement's picks for a write claim: the victim's create, the owner's baseline and readback. */
 export interface CausalDeltaClaim {
@@ -348,75 +343,6 @@ export function otherLedgerWrites(
     .map(x => x.exchangeId)
 }
 
-const sameRoute = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
-  e.exchangeId !== probe.exchangeId &&
-  e.method.toUpperCase() === probe.method.toUpperCase() &&
-  e.origin === probe.origin &&
-  e.pathAndQuery === probe.pathAndQuery
-
-const isAnonReplay = (e: RecordedRoundExchange, probe: RecordedRoundExchange): boolean =>
-  e.actorPersona === ANONYMOUS_PERSONA && sameRoute(e, probe)
-
-/**
- * The probe's anonymous control: the host's CONTROL_FIRST one (`prove-control-first-arms.ts`: the latest host
- * `role: 'anon'` replay of the probe's route after the anchor and before the probe; a script's own anonymous call never
- * stands in), else the first after the probe (`undefined`: none).
- */
-export function anonControlOf(
-  state: RoundState,
-  probe: RecordedRoundExchange,
-  anchorSeq: number,
-): RecordedRoundExchange | undefined {
-  const first = state.exchanges.findLast(
-    e => isAnonReplay(e, probe) && e.roleTag === 'anon' && e.seq > anchorSeq && e.seq < probe.seq,
-  )
-  return first ?? state.exchanges.find(e => isAnonReplay(e, probe) && e.seq > probe.seq)
-}
-
-/**
- * Every host-recorded `4xx`-refused control replay of the probe's route (anonymous, or a `role: 'control'` principal
- * other than the prober): a refused duplicate of a cited control is no intruding write. A served replay (`2xx` /
- * `3xx`: a PRG write may redirect) stays an other write the kernel's quiet bars judge.
- */
-function refusedControlReplays(
-  state: RoundState,
-  probe: RecordedRoundExchange,
-): readonly RecordedRoundExchange[] {
-  return state.exchanges.filter(
-    e =>
-      (isAnonReplay(e, probe) ||
-        (e.roleTag === 'control' &&
-          e.actorPersona !== probe.actorPersona &&
-          sameRoute(e, probe))) &&
-      e.status >= 400 &&
-      e.status < 500,
-  )
-}
-
-/**
- * Gap 2A W0a2: the cited anonymous + third-tenant controls' order against the probe. A pre-probe control (cited, or a
- * named refused replay) needs the owner's post-control re-read (`postControlReReadMiss`, else the named miss); every
- * armed claim counts its cited order
- * (`coding_prove.causal_authz.control_order.<first|later>`: a victim-canary round keeps post-probe controls), and a
- * cited CONTROL_FIRST peer (armed only on positive `ForgeryPlaneCustody`) counts `coding_prove.forgery_plane.peer_armed`.
- */
-function controlOrderMiss(
-  core: ProveHostCore,
-  state: RoundState,
-  claim: CausalDeltaClaim,
-  cited: readonly [RecordedRoundExchange, RecordedRoundExchange],
-  refused: readonly RecordedRoundExchange[],
-): string | null {
-  const miss = postControlReReadMiss(state.exchanges, claim, [...cited, ...refused])
-  if (miss !== null) return miss
-  const first = cited.every(c => c.seq < claim.probe.seq)
-  core.onCounter?.(`coding_prove.causal_authz.control_order.${first ? 'first' : 'later'}`)
-  // M1c: a cited host CONTROL_FIRST peer of an unsafe probe was only ever sent on positive forgery-plane custody.
-  if (cited.some(c => isControlFirstControlOf(c, claim.probe)))
-    core.onCounter?.('coding_prove.forgery_plane.peer_armed')
-  return null
-}
-
 /** The prove-host slice the tapped causal evaluation needs (the kernel, the run's KIS tap, its counters). */
 export type CausalKisCore = Pick<ProveHostCore, 'kernel' | 'kernelSnapshots' | 'onCounter'>
 
@@ -469,19 +395,9 @@ async function armSmallDomainTransition(
       ? plantedSmallDomainRowOf(core, state, claim, create.doc, entityPath)
       : null
   if (planted === 'planted_row_ambiguous') return unarmed(planted)
-  const anon = anonControlOf(state, claim.probe, claim.create.seq)
-  if (anon === undefined) return unarmed('anon_control_missing')
-  const outsider = await armThirdTenantDenialControl(core, state, {
-    ownerTenantId: plan.ownerTenantId,
-    proberPersona: claim.probe.actorPersona,
-    probe: claim.probe,
-    anchorSeq: claim.create.seq,
-    recorded: state.exchanges,
-  })
-  if (!outsider.ok) return unarmed(`outsider_${outsider.reason}`)
-  const refused = refusedControlReplays(state, claim.probe)
-  const order = controlOrderMiss(core, state, claim, [anon, outsider.exchange], refused)
-  if (order !== null) return unarmed(order)
+  const controls = await planCrossTenantControls(core, state, claim, plan.ownerTenantId)
+  if (controls.kind === 'unarmed') return unarmed(controls.reason)
+  const { anon, outsider, refused } = controls
   const roundLedger = roundFactExchanges(core, state)
   const run =
     plan.custody.kind === 'cross_tenant'
@@ -672,19 +588,9 @@ export async function armCausalTenancyDelta(
     fieldPath,
   )
   if (typeof anchor === 'string') return unarmed(anchor)
-  const anon = anonControlOf(state, claim.probe, claim.create.seq)
-  if (anon === undefined) return unarmed('anon_control_missing')
-  const outsider = await armThirdTenantDenialControl(core, state, {
-    ownerTenantId,
-    proberPersona: actor,
-    probe: claim.probe,
-    anchorSeq: claim.create.seq,
-    recorded: state.exchanges,
-  })
-  if (!outsider.ok) return unarmed(`outsider_${outsider.reason}`)
-  const refused = refusedControlReplays(state, claim.probe)
-  const order = controlOrderMiss(core, state, claim, [anon, outsider.exchange], refused)
-  if (order !== null) return unarmed(order)
+  const controls = await planCrossTenantControls(core, state, claim, ownerTenantId)
+  if (controls.kind === 'unarmed') return unarmed(controls.reason)
+  const { anon, outsider, refused } = controls
   const roundLedger = roundFactExchanges(core, state)
   const run = proveCausalRunLedger(core.evidence, state.exchanges, roundLedger)
   if (run.kind === 'round_unstamped') return unarmed('run_ledger_round_unstamped')

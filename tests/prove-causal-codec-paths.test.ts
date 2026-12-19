@@ -22,11 +22,11 @@ import {
   readFormBodyField,
 } from '../src/server/kernel/causal/form-request-body.ts'
 import {
-  deriveDeltaFieldPath,
   deriveEntityPath,
   toCodecDocument,
   type SealedCodecResponse,
 } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
+import { deriveDeltaFieldPath } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 
 const JSON_CT = { 'Content-Type': 'application/json; charset=utf-8' }
 const sealed = (text: string, over: Partial<SealedCodecResponse> = {}): SealedCodecResponse => ({
