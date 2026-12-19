@@ -10,6 +10,7 @@
  * id-grade value (the kernel's zero-import entity-id floor) can carry it: a generic `true` / `0` / `no-cache` that
  * any response serves is coincidence, not custody. Pure and synchronous.
  */
+import { htmlDomTokens } from '../core/http/html-dom-codec.ts'
 import type { WireCredentialProvenance } from '../core/ports/kernel-host-ports.ts'
 import { isValidBaselineObjectId } from '../kernel/support/value-provenance.ts'
 import { isVolatileTransportHeader } from '../kernel/support/request-credentials.ts'
@@ -170,9 +171,6 @@ function isHostAttachedCookieValue(control: CustodyExchange, value: string): boo
   return [...byName.values()].some(vals => vals.length > 0 && vals.every(v => v === value))
 }
 
-const isAsciiWs = (c: string): boolean => c === ' ' || c === '\t' || c === '\n' || c === '\r'
-const isAsciiAlpha = (c: string): boolean => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-
 /** Standard WHATWG/HTML/SEO/social document metadata `<meta name="...">` tags: never target-issued custody tokens. */
 // @syntactic-regex: wire-grammar
 const META_METADATA_NAMES: ReadonlySet<string> = new Set([
@@ -224,34 +222,8 @@ const META_METADATA_PREFIXES: readonly string[] = [
   'turbo-',
   'turbolinks-',
 ]
-// @syntactic-regex: wire-grammar
-const RAW_HTML_TEXT_TAGS: ReadonlySet<string> = new Set([
-  'script',
-  'style',
-  'textarea',
-  'title',
-  'noscript',
-])
-
 const isMetaDocumentMetadata = (metaName: string): boolean =>
   META_METADATA_NAMES.has(metaName) || META_METADATA_PREFIXES.some(p => metaName.startsWith(p))
-
-function skipRawHtmlElement(html: string, afterTagName: number, tag: string): number {
-  const openEnd = html.indexOf('>', afterTagName)
-  if (openEnd < 0) return html.length
-  const lower = html.toLowerCase()
-  const closeNeedle = `</${tag}`
-  let pos = openEnd + 1
-  while ((pos = lower.indexOf(closeNeedle, pos)) >= 0) {
-    const after = pos + closeNeedle.length
-    if (after >= html.length || isAsciiWs(html[after]!) || html[after] === '>') {
-      const closeEnd = html.indexOf('>', after)
-      return closeEnd < 0 ? html.length : closeEnd + 1
-    }
-    pos = after
-  }
-  return html.length
-}
 
 function isNonHtmlResponse(headers: CustodyExchange['responseHeaders']): boolean {
   for (const [k, raw] of Object.entries(headers ?? {})) {
@@ -266,72 +238,19 @@ function isNonHtmlResponse(headers: CustodyExchange['responseHeaders']): boolean
  * Values structurally issued by HTML markup: `<input type="hidden" value="...">` and named, non-document-metadata
  * `<meta name="..." content="...">` elements (excluding HTML comments, raw-text elements, `http-equiv`, `property`,
  * `itemprop`, and standard HTML/SEO/social metadata tags). Ordinary attributes and non-HTML responses are never custody.
+ * Tags come from the canonical WHATWG tokenizer (`html-dom-codec.ts`): a quoted `>` stays in its value, RCDATA / RAWTEXT
+ * / script bodies never yield tags, a repeated attribute keeps its first value, and values stay raw (never decoded).
  */
 function markupIssuedValues(html: string): Set<string> {
   const out = new Set<string>()
-  let i = 0
-  while ((i = html.indexOf('<', i)) >= 0) {
-    if (html.startsWith('<!--', i)) {
-      const end = html.indexOf('-->', i + 4)
-      if (end < 0) break
-      i = end + 3
-      continue
-    }
-    let j = i + 1
-    while (j < html.length && isAsciiAlpha(html[j]!)) j += 1
-    const tag = html.slice(i + 1, j).toLowerCase()
-    if (
-      RAW_HTML_TEXT_TAGS.has(tag) &&
-      (j >= html.length || isAsciiWs(html[j]!) || html[j] === '>' || html[j] === '/')
-    ) {
-      i = skipRawHtmlElement(html, j, tag)
-      continue
-    }
-    if ((tag !== 'input' && tag !== 'meta') || (j < html.length && !isAsciiWs(html[j]!))) {
-      i = j
-      continue
-    }
-    const attrs = new Map<string, string>()
-    let k = j
-    while (k < html.length && html[k] !== '>') {
-      while (k < html.length && (isAsciiWs(html[k]!) || html[k] === '/')) k += 1
-      if (k >= html.length || html[k] === '>') break
-      const ns = k
-      while (
-        k < html.length &&
-        !isAsciiWs(html[k]!) &&
-        html[k] !== '=' &&
-        html[k] !== '/' &&
-        html[k] !== '>'
-      )
-        k += 1
-      const name = html.slice(ns, k).toLowerCase()
-      while (k < html.length && isAsciiWs(html[k]!)) k += 1
-      let val = ''
-      if (html[k] === '=') {
-        k += 1
-        while (k < html.length && isAsciiWs(html[k]!)) k += 1
-        const q = html[k]
-        if (q === '"' || q === "'") {
-          const vs = k + 1,
-            ve = html.indexOf(q, vs)
-          if (ve < 0) break
-          val = html.slice(vs, ve)
-          k = ve + 1
-        } else {
-          const vs = k
-          while (k < html.length && !isAsciiWs(html[k]!) && html[k] !== '>') k += 1
-          val = html.slice(vs, k)
-        }
-      }
-      if (name && !attrs.has(name)) attrs.set(name, val)
-    }
-    i = k + 1
-    if (tag === 'input' && attrs.get('type')?.toLowerCase() === 'hidden') {
+  for (const token of htmlDomTokens(html).tokens) {
+    if (token.kind !== 'startTag' || (token.name !== 'input' && token.name !== 'meta')) continue
+    const attrs = new Map(token.attributes.map(a => [a.name, a.value]))
+    if (token.name === 'input' && attrs.get('type')?.toLowerCase() === 'hidden') {
       const v = attrs.get('value')
       if (v) out.add(v)
     } else if (
-      tag === 'meta' &&
+      token.name === 'meta' &&
       !attrs.has('http-equiv') &&
       !attrs.has('property') &&
       !attrs.has('itemprop')

@@ -138,6 +138,10 @@ describe('htmlDomTextById (opt-in DOM text codec)', () => {
     })
     assert.deepEqual(read('<b id=state>a &amp; b</b>'), { kind: 'text', value: 'a & b' })
     assert.deepEqual(read('<b id="st&#97;te">on</b>'), { kind: 'text', value: 'on' })
+    assert.deepEqual(read('<b id=state>&copy; open&nbsp;</b>'), {
+      kind: 'text',
+      value: '\u00a9 open\u00a0',
+    })
   })
   test('absent: no live element carries the id (inert template content never answers)', () => {
     assert.deepEqual(read('<span id="other">open</span>'), { kind: 'absent' })
@@ -155,7 +159,9 @@ describe('htmlDomTextById (opt-in DOM text codec)', () => {
       '<span id="state"/>open</span>',
       '<textarea id="state">open</textarea>',
       '<span id="state">open',
-      '<span id="state">open &nbsp;</span>',
+      '<span id="state">open &#0;</span>',
+      '<span id="state">open &Amp;</span>',
+      '<span id="state">open &amp;lt;</span>',
       '<span id="state">open</span><a href="x',
     ]
     for (const html of cases) assert.deepEqual(read(html), { kind: 'ambiguous' }, html)

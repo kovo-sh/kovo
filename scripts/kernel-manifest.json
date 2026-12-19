@@ -14,6 +14,7 @@
     "src/server/core/http/decoded-param-plane.ts",
     "src/server/core/http/flight-framing.ts",
     "src/server/core/http/header-read.ts",
+    "src/server/core/http/html-char-refs.ts",
     "src/server/core/http/html-dom-codec.ts",
     "src/server/core/http/html-table-codec.ts",
     "src/server/core/http/html-wire-codec.ts",
@@ -398,7 +399,6 @@
     "src/server/proof-kernel/control-extra-key-custody.ts",
     "src/server/proof-kernel/control-legitimacy.ts",
     "src/server/proof-kernel/control-route-template.ts",
-    "src/server/proof-kernel/html-char-refs.ts",
     "src/server/proof-kernel/index.ts",
     "src/server/proof-kernel/json-leaf-path.ts",
     "src/server/proof-kernel/owner-binding.ts",
@@ -786,6 +786,27 @@
       ]
     },
     {
+      "file": "src/server/core/http/html-char-refs.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessInjectionImpact",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/oracle-invariants.ts::assessReadDisclosure",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
+    },
+    {
       "file": "src/server/core/http/html-dom-codec.ts",
       "reasons": [
         "call_graph_reachable"
@@ -796,6 +817,10 @@
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle",
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat",
+        "src/server/oracle-invariants.ts::assessImpactEvidence",
+        "src/server/oracle-invariants.ts::assessMarkupImpact",
+        "src/server/proof-receipt.ts::verifyReceipt",
+        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
@@ -6345,22 +6370,6 @@
       ]
     },
     {
-      "file": "src/server/proof-kernel/html-char-refs.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/oracle-invariants.ts::assessAuthorizationImpact",
-        "src/server/oracle-invariants.ts::assessImpactEvidence",
-        "src/server/oracle-invariants.ts::assessInjectionImpact",
-        "src/server/oracle-invariants.ts::assessMarkupImpact",
-        "src/server/oracle-invariants.ts::assessReadDisclosure",
-        "src/server/proof-receipt.ts::verifyReceipt",
-        "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
-      ]
-    },
-    {
       "file": "src/server/proof-kernel/index.ts",
       "reasons": [
         "call_graph_reachable"
@@ -6430,7 +6439,6 @@
         "src/server/oracle-invariants.ts::assessCsrfImpact",
         "src/server/oracle-invariants.ts::assessImpactEvidence",
         "src/server/oracle-invariants.ts::assessInjectionImpact",
-        "src/server/oracle-invariants.ts::assessMarkupImpact",
         "src/server/oracle-invariants.ts::assessMassAssignmentImpact",
         "src/server/oracle-invariants.ts::assessMfaBypass",
         "src/server/oracle-invariants.ts::assessPublicness",

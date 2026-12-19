@@ -45,6 +45,7 @@ import {
   ANTI_FORGERY_HEADER_NAMES,
   isNonCredentialShapingHeader,
 } from '../../core/http/credential-headers.ts'
+import { htmlDomTokens } from '../../core/http/html-dom-codec.ts'
 import { canonicalMethod, isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import {
   anonControlInconclusive,
@@ -556,61 +557,6 @@ const isHtmlSpace = (ch: string | undefined): boolean =>
 // @syntactic-regex: lexer — the WHATWG tokenizer lower-cases ASCII upper alphas only
 const asciiLower = (s: string): string => s.replace(/[A-Z]+/g, run => run.toLowerCase())
 
-interface HtmlTag {
-  readonly name: string
-  readonly attrs: ReadonlyMap<string, string>
-  readonly duplicate: boolean
-  readonly end: number
-}
-/** The start / end tag whose `<` is at `at`, tokenized like the WHATWG tokenizer: lower-cased names, a quoted value may
- * hold `>`, a repeated attribute is dropped (first wins, flagged); `null` at EOF. `lower` is `asciiLower(raw)`. */
-function readHtmlTag(lower: string, raw: string, at: number): HtmlTag | null {
-  const stop = (ch: string | undefined) =>
-    ch === undefined || isHtmlSpace(ch) || ch === '/' || ch === '>'
-  let i = at + (lower[at + 1] === '/' ? 2 : 1),
-    duplicate = false
-  const nameAt = i
-  while (!stop(lower[i])) i++
-  const name = lower.slice(nameAt, i),
-    attrs = new Map<string, string>()
-  for (;;) {
-    while (isHtmlSpace(lower[i]) || lower[i] === '/') i++
-    if (i >= lower.length) return null
-    if (lower[i] === '>') return { name, attrs, duplicate, end: i + 1 }
-    const keyAt = i++
-    while (!stop(lower[i]) && lower[i] !== '=') i++
-    const key = lower.slice(keyAt, i)
-    while (isHtmlSpace(lower[i])) i++
-    let value = ''
-    if (lower[i] === '=') {
-      i++
-      while (isHtmlSpace(lower[i])) i++
-      const q = lower[i]
-      if (q === '"' || q === "'") {
-        const close = lower.indexOf(q, i + 1)
-        if (close < 0) return null
-        value = raw.slice(i + 1, close)
-        i = close + 1
-      } else {
-        const valueAt = i
-        while (i < lower.length && !isHtmlSpace(lower[i]) && lower[i] !== '>') i++
-        value = raw.slice(valueAt, i)
-      }
-    }
-    if (attrs.has(key)) duplicate = true
-    else attrs.set(key, value)
-  }
-}
-
-/** End of a comment opened by `<!--` (`p` just past it): abrupt `<!-->` / `<!--->`, else the first `-->` / `--!>`. */
-function commentEnd(lower: string, p: number): number {
-  if (lower[p] === '>') return p + 1
-  if (lower.startsWith('->', p)) return p + 2
-  const a = lower.indexOf('-->', p),
-    b = lower.indexOf('--!>', p)
-  return a < 0 && b < 0 ? -1 : a >= 0 && (b < 0 || a < b) ? a + 3 : b + 4
-}
-
 /** Head prefix of a document: `refreshes` holds the `content` of every `http-equiv=refresh` meta in order (`null` when a
  * char reference, repeated attribute or missing content makes it ambiguous); `end` is the first index past the prefix. */
 interface HeadScan {
@@ -618,49 +564,51 @@ interface HeadScan {
   readonly end: number
 }
 /**
- * Tokenizes only what a browser inserts into `<head>` before any body content: whitespace, a leading BOM, doctype,
- * comments, `<html>` / `<head>` / `<link>` / `<meta>` tags and `<title>` (RCDATA) / `<style>` (RAWTEXT) elements. Text, an
- * end tag, a bogus comment or any other tag (`<textarea>`, `<pre>`, `<noscript>`, `<template>`, `<body>` ...) ends it, so
- * a commented, escaped, echoed or nested meta is never read as active.
+ * Reads only what a browser inserts into `<head>` before any body content, over the canonical WHATWG tokenizer
+ * (`core/http/html-dom-codec.ts`: a quoted value may hold `>`, a repeated attribute is dropped and flagged): whitespace, a
+ * leading BOM, doctype, comments, `<html>` / `<head>` / `<link>` / `<meta>` tags and closed `<title>` (RCDATA) / `<style>`
+ * (RAWTEXT) elements. Text, an end tag, a bogus comment, an unterminated construct or any other tag (`<textarea>`,
+ * `<pre>`, `<noscript>`, `<template>`, `<body>` ...) ends it, so a commented, escaped, echoed or nested meta is never read
+ * as active.
  */
-function scanHead(raw: string, lower: string): HeadScan {
+function scanHead(raw: string): HeadScan {
   const refreshes: (string | null)[] = []
-  let i = raw.charCodeAt(0) === 0xfeff ? 1 : 0
-  while (i < lower.length) {
-    const at = i
-    if (isHtmlSpace(lower[i])) i++
-    else if (lower.startsWith('<!--', i)) i = commentEnd(lower, i + 4)
-    else if (lower.startsWith('<!doctype', i)) i = lower.indexOf('>', i) + 1 || -1
-    else {
-      const c = lower.charCodeAt(i + 1)
-      const tag = lower[i] === '<' && c >= 97 && c <= 122 ? readHtmlTag(lower, raw, i) : null
-      if (tag === null) return { refreshes, end: at }
-      i = tag.end
-      if (tag.name === 'title' || tag.name === 'style') {
-        // The element ends at the first `</name` followed by whitespace, `/` or `>` (an appropriate end tag).
-        const close = `</${tag.name}`,
-          ends = (j: number) => '/>'.includes(lower[j + close.length] ?? '<')
-        let j = lower.indexOf(close, i)
-        while (j >= 0 && !ends(j) && !isHtmlSpace(lower[j + close.length]))
-          j = lower.indexOf(close, j + 2)
-        i = j < 0 ? -1 : (readHtmlTag(lower, raw, j)?.end ?? -1)
-      } else if (tag.name === 'meta') {
-        const equiv = tag.attrs.get('http-equiv'),
-          content = tag.attrs.get('content')
-        // Any char reference, repeated attribute or padded / embedded `refresh` keyword is an ambiguous refresh.
-        if (equiv !== undefined && (equiv.includes('&') || tag.duplicate)) refreshes.push(null)
-        else if (equiv !== undefined && asciiLower(equiv).includes('refresh'))
-          refreshes.push(
-            asciiLower(equiv) !== 'refresh' || content === undefined || content.includes('&')
-              ? null
-              : content,
-          )
-      } else if (tag.name !== 'html' && tag.name !== 'head' && tag.name !== 'link')
+  const { tokens, truncated } = htmlDomTokens(raw)
+  for (const token of tokens) {
+    const at = token.start
+    if (token.kind === 'text') {
+      let k = at === 0 && raw.charCodeAt(0) === 0xfeff ? 1 : 0
+      while (k < token.raw.length && isHtmlSpace(token.raw[k])) k++
+      if (k < token.raw.length) return { refreshes, end: at + k }
+    } else if (token.kind === 'comment') {
+      const span = asciiLower(raw.slice(at, token.end)),
+        comment = span.startsWith('<!--')
+      const closed = comment
+        ? span.endsWith('-->') || span.endsWith('--!>') || span === '<!-->' || span === '<!--->'
+        : span.endsWith('>')
+      if (!closed || !(comment || span.startsWith('<!doctype'))) return { refreshes, end: at }
+    } else if (token.kind === 'rawText') {
+      if ((token.name !== 'title' && token.name !== 'style') || !token.terminated)
         return { refreshes, end: at }
-    }
-    if (i < 0) return { refreshes, end: at }
+    } else if (token.kind === 'endTag') return { refreshes, end: at }
+    else if (token.name === 'meta') {
+      const attr = (name: string) => token.attributes.find(a => a.name === name)?.value
+      const equiv = attr('http-equiv'),
+        content = attr('content')
+      // Any char reference, repeated attribute or padded / embedded `refresh` keyword is an ambiguous refresh.
+      if (equiv !== undefined && (equiv.includes('&') || token.repeatedAttribute))
+        refreshes.push(null)
+      else if (equiv !== undefined && asciiLower(equiv).includes('refresh'))
+        refreshes.push(
+          asciiLower(equiv) !== 'refresh' || content === undefined || content.includes('&')
+            ? null
+            : content,
+        )
+    } else if (token.name !== 'html' && token.name !== 'head' && token.name !== 'link')
+      return { refreshes, end: at }
   }
-  return { refreshes, end: lower.length }
+  // EOF inside a tag: the prefix ends where the discarded token began (just past the last emitted token).
+  return { refreshes, end: truncated ? (tokens.at(-1)?.end ?? 0) : raw.length }
 }
 
 // kovo-cap: physical:REFRESH_DELAY_MS — browsers keep the refresh timer in signed 32-bit milliseconds; a longer delay
@@ -835,7 +783,7 @@ function declarativeRefresh(ex: WitnessedWireExchange): DeclarativeRefresh {
     return no('a UTF-16 byte-order mark outranks the declared charset')
   if (NAVIGATING_MARKUP.some(t => lower.includes(t)) || inlineHandler(lower))
     return no('the document may run script or a nested context that navigates first')
-  const head = scanHead(body, lower)
+  const head = scanHead(body)
   if (lower.includes('http-equiv', head.end))
     return no('an http-equiv outside the head prefix may override the refresh')
   const metas = head.refreshes

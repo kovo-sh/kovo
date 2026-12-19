@@ -14,7 +14,7 @@
  */
 
 export interface HtmlAttribute {
-  /** Lowercase attribute name. */
+  /** Attribute name, ASCII-lowercased (WHATWG folds ASCII upper alphas only). */
   readonly name: string
   /** Raw (character-reference-encoded) value; `''` for a valueless attribute. */
   readonly value: string
@@ -45,6 +45,8 @@ export interface HtmlDomStartTag extends HtmlDomSpan {
   readonly attributes: readonly HtmlAttribute[]
   /** The tag ends in `/>` (the WHATWG self-closing flag; a `/` inside an unquoted value never sets it). */
   readonly selfClosing: boolean
+  /** A repeated attribute name was dropped (WHATWG keeps the first value): readers that must be unambiguous reject. */
+  readonly repeatedAttribute: boolean
 }
 
 /** A raw-text / RCDATA / script-data element: start tag, raw (undecoded) text body and its end tag, as one token. */
@@ -53,6 +55,12 @@ export interface HtmlDomRawTextElement extends HtmlDomSpan {
   readonly name: string
   readonly attributes: readonly HtmlAttribute[]
   readonly text: string
+  /** Source offset of the text body's first character (just past the start tag). */
+  readonly textStart: number
+  /** The appropriate end tag closed the element; `false` when its text body (or that end tag) ran to EOF. */
+  readonly terminated: boolean
+  /** The start tag ends in `/>` (ignored in HTML content; a foreign-content `<svg><script/>` has no text body). */
+  readonly selfClosing: boolean
 }
 
 export interface HtmlDomEndTag extends HtmlDomSpan {
@@ -97,12 +105,23 @@ interface ReadTag {
   readonly name: string
   readonly attributes: readonly HtmlAttribute[]
   readonly selfClosing: boolean
+  readonly repeatedAttribute: boolean
 }
 
 const isSpace = (c: string | undefined): boolean =>
   c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
 
 const isTagDelimiter = (c: string | undefined): boolean => c === '>' || c === '/' || isSpace(c)
+
+/** WHATWG tokenizer case folding: ASCII upper alphas only (never U+212A KELVIN SIGN or U+0130 into ASCII). */
+function asciiLower(s: string): string {
+  let out = ''
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    out += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i]!
+  }
+  return out
+}
 
 const isAsciiLetter = (c: string | undefined): boolean =>
   c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
@@ -111,16 +130,18 @@ const isAsciiLetter = (c: string | undefined): boolean =>
 function readTag(html: string, at: number): ReadTag | null {
   let cursor = at
   while (cursor < html.length && !isTagDelimiter(html[cursor])) cursor += 1
-  const name = html.slice(at, cursor).toLowerCase()
+  const name = asciiLower(html.slice(at, cursor))
   const attributes: HtmlAttribute[] = []
   const seen = new Set<string>()
+  let repeatedAttribute = false
 
   while (cursor < html.length) {
     // A solidus before an attribute enters the self-closing state, which reconsumes a non-`>` character.
     const next = html[cursor]
-    if (next === '>') return { end: cursor + 1, name, attributes, selfClosing: false }
+    if (next === '>')
+      return { end: cursor + 1, name, attributes, selfClosing: false, repeatedAttribute }
     if (next === '/' && html[cursor + 1] === '>')
-      return { end: cursor + 2, name, attributes, selfClosing: true }
+      return { end: cursor + 2, name, attributes, selfClosing: true, repeatedAttribute }
     if (next === '/' || isSpace(next)) {
       cursor += 1
       continue
@@ -130,7 +151,7 @@ function readTag(html: string, at: number): ReadTag | null {
     cursor += 1
     while (cursor < html.length && !isTagDelimiter(html[cursor]) && html[cursor] !== '=')
       cursor += 1
-    const attribute = html.slice(start, cursor).toLowerCase()
+    const attribute = asciiLower(html.slice(start, cursor))
     while (isSpace(html[cursor])) cursor += 1
 
     let value = ''
@@ -155,7 +176,7 @@ function readTag(html: string, at: number): ReadTag | null {
     if (!seen.has(attribute)) {
       seen.add(attribute)
       attributes.push({ name: attribute, value, at: valueAt })
-    }
+    } else repeatedAttribute = true
   }
   return null
 }
@@ -172,7 +193,7 @@ function afterComment(html: string, at: number): number {
 
 function textTagNameAt(html: string, at: number, name: string): boolean {
   const end = at + name.length
-  return isTagDelimiter(html[end]) && html.slice(at, end).toLowerCase() === name
+  return isTagDelimiter(html[end]) && asciiLower(html.slice(at, end)) === name
 }
 
 /** The text body end (`</name` start) and the position after the appropriate end tag. */
@@ -180,7 +201,7 @@ function textElementExtent(
   html: string,
   at: number,
   name: string,
-): { textEnd: number; end: number } {
+): { textEnd: number; end: number; terminated: boolean } {
   let state: 'data' | 'escaped' | 'doubleEscaped' = 'data'
   for (let cursor = at; cursor < html.length; cursor += 1) {
     if (name === 'script') {
@@ -206,10 +227,11 @@ function textElementExtent(
       state = 'escaped'
       cursor += name.length + 1
     } else {
-      return { textEnd: cursor, end: readTag(html, cursor + 2)?.end ?? html.length }
+      const endTag = readTag(html, cursor + 2)
+      return { textEnd: cursor, end: endTag?.end ?? html.length, terminated: endTag !== null }
     }
   }
-  return { textEnd: html.length, end: html.length }
+  return { textEnd: html.length, end: html.length, terminated: false }
 }
 
 /** Every token of `html` in document order with exact source spans; text runs are maximal (adjacent data merges). */
@@ -286,6 +308,9 @@ export function htmlDomTokens(html: string): HtmlDomTokenization {
         attributes: tag.attributes,
         inTemplate,
         text: html.slice(cursor, extent.textEnd),
+        textStart: cursor,
+        terminated: extent.terminated,
+        selfClosing: tag.selfClosing,
       })
       cursor = extent.end
       textStart = cursor
@@ -297,6 +322,7 @@ export function htmlDomTokens(html: string): HtmlDomTokenization {
         name: tag.name,
         attributes: tag.attributes,
         selfClosing: tag.selfClosing,
+        repeatedAttribute: tag.repeatedAttribute,
         inTemplate,
       })
       break
@@ -308,6 +334,7 @@ export function htmlDomTokens(html: string): HtmlDomTokenization {
         name: tag.name,
         attributes: tag.attributes,
         selfClosing: tag.selfClosing,
+        repeatedAttribute: tag.repeatedAttribute,
         inTemplate,
       })
     }

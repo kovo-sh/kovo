@@ -538,6 +538,13 @@
       "wave": "W4",
       "shimExpiresWave": "W4-D",
       "kind": "move"
+    },
+    {
+      "from": "src/server/proof-kernel/html-char-refs.ts",
+      "to": "src/server/core/http/html-char-refs.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
     }
   ]
 }

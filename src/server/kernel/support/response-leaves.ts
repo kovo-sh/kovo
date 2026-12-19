@@ -1,8 +1,9 @@
 /**
  * C62-W0 unified response-leaf projection (`layer: kernel`; pure, sync, zero-regex, zero-wordlist, fail-closed).
  *
- * JSON projects to path-keyed scalar leaves (`.key` entries, `#i` items); markup / text projects through one `charCode`
- * scanner to path-keyed text nodes and attribute values (form-control values included; no tag name is interpreted).
+ * JSON projects to path-keyed scalar leaves (`.key` entries, `#i` items); markup / text projects through the canonical
+ * WHATWG tokenizer (`core/http/html-dom-codec.ts`) to path-keyed text nodes and attribute values (form-control values
+ * included; character references decoded by `core/http/html-char-refs.ts`; no tag name is interpreted).
  * Walks past a registered physical ceiling are `truncated` (never partial); an absent / empty body is `undecodable`.
  *
  * PGT-E0B binary exports: archive (ZIP: XLSX / DOCX / ODS / CSV bundles; gzip; ustar / pax tar) and PDF bodies, read from
@@ -18,6 +19,8 @@
  * its leaves join (never replace) the body's markup leaves, so no token the text projection showed is ever dropped.
  */
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
+import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
+import { htmlDomTokens, type HtmlAttribute } from '../../core/http/html-dom-codec.ts'
 import { zlibInflate } from '../../core/http/inflate.ts'
 import { strictUtf8 } from '../../core/http/zip-directory.ts'
 import {
@@ -86,128 +89,86 @@ export function jsonPathLeaves(root: unknown): Map<string, string> | null {
   return over ? null : out
 }
 
-/** Markup scanner events: raw text between tags, and each tag with its raw attribute text. */
+/** Markup scanner events: raw text between tags, and each tag with its (raw, undecoded) attributes. */
 export interface MarkupSink {
   text(raw: string): void
-  tag(name: string, closing: boolean, rawAttrs: string): void
+  tag(
+    name: string,
+    closing: boolean,
+    attributes: readonly HtmlAttribute[],
+    selfClosing: boolean,
+  ): void
   /** Comment bodies and raw-text element content: never markup, but still response content. */
   opaque(raw: string): void
 }
-/** HTML raw-text elements: their content is never markup (scanned as `opaque`). */
-const RAW_TEXT_TAGS: ReadonlySet<string> = new Set(['script', 'style'])
 /** HTML void elements: never pushed on the path stack (syntax, not semantics). */
 const VOID_TAGS: ReadonlySet<string> = new Set(
   'area base br col embed hr img input link meta param source track wbr'.split(' '),
 )
-const isAlpha = (c: number): boolean => (c | 32) >= 97 && (c | 32) <= 122
-const isNameChar = (c: number): boolean =>
-  isAlpha(c) || (c >= 48 && c <= 57) || c === 45 || c === 58 || c === 33
 const isSpace = (c: number): boolean => c <= 32 || c === 160
 
+/** The body of a canonical-tokenizer `comment` span: inside `<!--` / `-->` (or `--!>`), else past `<` up to `>`. */
+function commentBody(span: string): string {
+  if (!span.startsWith('<!--')) return span.slice(1, span.endsWith('>') ? -1 : span.length)
+  const close = span.endsWith('--!>') ? 4 : span.endsWith('-->') ? 3 : 0
+  return span.slice(4, Math.max(4, span.length - close))
+}
+
 /**
- * The single `charCode` markup scanner (comments and `script` / `style` content go to `opaque`, a bare `<` stays text).
- * Returns `false` (and stops) once more than {@link KERNEL_MARKUP_WALK_MAX_NODES} tags were seen.
+ * The markup scanner: a projection of the canonical WHATWG tokenizer (`core/http/html-dom-codec.ts`), so a quoted `>`
+ * stays inside its attribute value. RCDATA bodies (`<title>`, `<textarea>`) are text; comments, doctypes and RAWTEXT /
+ * script-data bodies go to `opaque`; a tail the tokenizer discards (EOF inside a tag) is `opaque` too, so no byte of the
+ * response is ever dropped. Returns `false` (and stops) once more than {@link KERNEL_MARKUP_WALK_MAX_NODES} tags were seen.
  */
 export function scanMarkup(body: string, sink: MarkupSink): boolean {
-  const low = body.toLowerCase()
-  let i = 0,
-    at = 0,
-    nodes = 0
-  while (at < body.length) {
-    const lt = body.indexOf('<', at)
-    if (lt < 0) break
-    if (low.startsWith('<!--', lt)) {
-      sink.text(body.slice(i, lt))
-      const end = body.indexOf('-->', lt + 4)
-      sink.opaque(body.slice(lt + 4, end < 0 ? body.length : end))
-      i = at = end < 0 ? body.length : end + 3
-      continue
-    }
-    const closing = body.charCodeAt(lt + 1) === 47
-    let j = lt + (closing ? 2 : 1)
-    while (j < body.length && isNameChar(body.charCodeAt(j))) j++
-    const name = low.slice(lt + (closing ? 2 : 1), j)
-    const gt = name ? body.indexOf('>', j) : -1
-    if (gt < 0) {
-      at = lt + 1
-      continue
-    }
-    if ((nodes += 1) > KERNEL_MARKUP_WALK_MAX_NODES) return false
-    sink.text(body.slice(i, lt))
-    sink.tag(name, closing, body.slice(j, gt))
-    i = at = gt + 1
-    if (!closing && RAW_TEXT_TAGS.has(name)) {
-      const end = low.indexOf(`</${name}`, at)
-      sink.opaque(body.slice(at, end < 0 ? body.length : end))
-      i = at = end < 0 ? body.length : end
+  const { tokens, truncated } = htmlDomTokens(body)
+  let nodes = 0
+  const counted = (n: number): boolean => (nodes += n) <= KERNEL_MARKUP_WALK_MAX_NODES
+  for (const token of tokens) {
+    switch (token.kind) {
+      case 'text':
+        sink.text(token.raw)
+        break
+      case 'comment':
+        sink.opaque(commentBody(body.slice(token.start, token.end)))
+        break
+      case 'endTag':
+        if (!counted(1)) return false
+        sink.tag(token.name, true, [], false)
+        break
+      case 'startTag':
+        if (!counted(1)) return false
+        sink.tag(token.name, false, token.attributes, token.selfClosing)
+        break
+      case 'rawText':
+        if (!counted(token.terminated ? 2 : 1)) return false
+        sink.tag(token.name, false, token.attributes, false)
+        if (token.name === 'title' || token.name === 'textarea') sink.text(token.text)
+        else sink.opaque(token.text)
+        if (token.terminated) sink.tag(token.name, true, [], false)
+        break
+      default: {
+        const unhandled: never = token
+        throw new TypeError(`unhandled HTML DOM token ${JSON.stringify(unhandled)}`)
+      }
     }
   }
-  sink.text(body.slice(i))
+  if (truncated) sink.opaque(body.slice(tokens.at(-1)?.end ?? 0))
   return true
 }
 
-/** XML predefined + `nbsp` character references (markup syntax, never semantics). */
-const NAMED_REFS: ReadonlyMap<string, string> = new Map(
-  Object.entries({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }),
-)
-function charRef(ref: string): string {
-  if (!ref.startsWith('#')) return NAMED_REFS.get(ref) ?? ''
-  const code = Number(ref.startsWith('#x') ? `0x${ref.slice(2)}` : ref.slice(1))
-  return Number.isInteger(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : ''
-}
-/** Character-reference decoding and whitespace collapse (case preserved). */
-const markupText = (raw: string): string => collapseText(raw, true)
-/** Whitespace collapse (case preserved), decoding character references only for markup (`refs`). */
-function collapseText(raw: string, refs: boolean): string {
+/** Character-reference decoding (canonical WHATWG decoder, browser-exact one pass) and whitespace collapse. */
+const markupText = (raw: string): string => collapseText(decodeHtmlCharRefs(raw, 'attribute'))
+/** Whitespace collapse (case preserved). */
+function collapseText(raw: string): string {
   let out = '',
     pendingSpace = false
-  for (let k = 0; k < raw.length; k++) {
-    let ch = raw.charAt(k)
-    const semi = refs && ch === '&' ? raw.indexOf(';', k + 1) : -1
-    const dec = semi > k && semi - k <= 10 ? charRef(raw.slice(k + 1, semi).toLowerCase()) : ''
-    if (dec) {
-      ch = dec
-      k = semi
-    }
+  for (const ch of raw) {
     if (isSpace(ch.charCodeAt(0))) pendingSpace = out.length > 0
     else {
       out += pendingSpace ? ` ${ch}` : ch
       pendingSpace = false
     }
-  }
-  return out
-}
-
-/** Raw attribute text -> name -> raw value (first occurrence wins; bare attributes carry `''`). */
-function attributes(raw: string): Map<string, string> {
-  const out = new Map<string, string>(),
-    len = raw.length
-  const sp = (x: number): number => {
-    while (x < len && isSpace(raw.charCodeAt(x))) x++
-    return x
-  }
-  let k = 0
-  while (k < len) {
-    if (isSpace(raw.charCodeAt(k)) || raw.charAt(k) === '/') {
-      k++
-      continue
-    }
-    const s = k
-    while (k < len && !isSpace(raw.charCodeAt(k)) && '=/'.indexOf(raw.charAt(k)) < 0) k++
-    const name = raw.slice(s, k).toLowerCase()
-    let j = sp(k),
-      value = ''
-    if (raw.charAt(j) === '=') {
-      j = sp(j + 1)
-      const q = raw.charAt(j),
-        quoted = q === '"' || q === "'"
-      let end = quoted ? raw.indexOf(q, j + 1) : j
-      if (!quoted) while (end < len && !isSpace(raw.charCodeAt(end))) end++
-      else if (end < 0) end = len
-      value = raw.slice(quoted ? j + 1 : j, end)
-      k = quoted ? end + 1 : end
-    } else if (k === s) k++
-    if (name && !out.has(name)) out.set(name, value)
   }
   return out
 }
@@ -237,7 +198,7 @@ function markupLeaves(body: string, mode: LeafMode): Map<string, string> | null 
     opaque: raw => {
       if (!over) put(() => `${top().path}/~opaque[${top().children++}]`, raw)
     },
-    tag: (name, closing, rawAttrs) => {
+    tag: (name, closing, attributes, selfClosing) => {
       if (over) return
       if (closing) {
         let d = stack.length - 1
@@ -247,8 +208,7 @@ function markupLeaves(body: string, mode: LeafMode): Map<string, string> | null 
       }
       const parent = top(),
         path = `${parent.path}/${name}[${parent.children++}]`
-      for (const [a, v] of attributes(rawAttrs)) put(() => `${path}@${a}`, v)
-      const selfClosing = rawAttrs.trimEnd().endsWith('/')
+      for (const { name: a, value } of attributes) put(() => `${path}@${a}`, value)
       if (VOID_TAGS.has(name) || selfClosing) return
       if (stack.length > KERNEL_MARKUP_WALK_MAX_DEPTH) over = true
       else stack.push({ name, path, children: 0 })
@@ -465,7 +425,7 @@ function pdfLeaves(b: Uint8Array, mode: LeafMode): Map<string, string> {
   let decoded = 0
   const sink: PdfSink = {
     text: (key, text) => {
-      const v = collapseText(text, false)
+      const v = collapseText(text)
       if (!v) return
       if (out.size >= KERNEL_MARKUP_WALK_MAX_NODES) reject('truncated')
       out.set(key, mode === 'folded' ? v.toLowerCase() : v)

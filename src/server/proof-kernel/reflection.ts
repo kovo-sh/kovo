@@ -12,7 +12,7 @@ import type {
 } from '../kernel/evidence-view/types.ts'
 import { isVolatileTransportHeader } from '../kernel/support/request-credentials.ts'
 import { queryValues } from '../kernel/support/resource-identity.ts'
-import { decodeHtmlCharRefs } from './html-char-refs.ts'
+import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
 
 export interface RequestCarrierInput {
   pathAndQuery?: string | null | undefined

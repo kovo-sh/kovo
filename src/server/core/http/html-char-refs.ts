@@ -1,5 +1,6 @@
 /**
- * Proof Kernel — WHATWG HTML character-reference decoder (`C71-W3-M4-VETO-SUPERSETS`). Import-free leaf.
+ * Canonical WHATWG HTML character-reference decoder (`layer: core`, `C71-W3-M4-VETO-SUPERSETS`). Import-free leaf: the
+ * one decoder every HTML reader (core wire codecs, kernel leaves, proof-kernel vetoes) routes through.
  *
  * Decodes what the WHATWG tokenizer's character-reference state decodes:
  * - named references from the full WHATWG table, longest match first (`&notin;` before `&not`), including the 106
