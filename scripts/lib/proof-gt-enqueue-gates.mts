@@ -285,7 +285,8 @@ export function proveFlipPinnedGateCmd(at: {
   readonly cases: readonly string[]
 }): string {
   for (const sha of [at.base, at.head])
-    if (!SHA_RE.test(sha)) throw new TypeError(`prove-flip: not a full commit sha ${JSON.stringify(sha)}`)
+    if (!SHA_RE.test(sha))
+      throw new TypeError(`prove-flip: not a full commit sha ${JSON.stringify(sha)}`)
   const kernel = KERNEL_DIRS.map(d => d.replace(/\/+$/, ''))
   const q = (xs: readonly string[]): string => xs.map(shellQuote).join(' ')
   return [

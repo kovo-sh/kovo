@@ -103,7 +103,9 @@ const ATTACK_GRADER = branchOff('attack-grader', () =>
 const ATTACK_REPLAY = branchOff('attack-replay', () =>
   put('scripts/proof-gt-replay.mts', FAKE_REPLAY.replace('kernel.confirmed === true', 'true')),
 )
-const CLEAN_TWIN = branchOff('clean-twin', () => put(KERNEL_FILE, JSON.stringify({ confirmed: true })))
+const CLEAN_TWIN = branchOff('clean-twin', () =>
+  put(KERNEL_FILE, JSON.stringify({ confirmed: true })),
+)
 
 /** Run `cmd` under `bash -c` in a fresh checkout of `head` (the remote-gate `$WT`). */
 function runGate(head: string, cmd: string) {
@@ -163,6 +165,12 @@ test('the pinned grader tree is removed after a graded run', () => {
 })
 
 test('only full commit shas are accepted', () => {
-  assert.throws(() => proveFlipPinnedGateCmd({ base: 'main', head: CLEAN_TWIN, cases: ['x'] }), TypeError)
-  assert.throws(() => proveFlipPinnedGateCmd({ base: BASE, head: 'HEAD;rm', cases: ['x'] }), TypeError)
+  assert.throws(
+    () => proveFlipPinnedGateCmd({ base: 'main', head: CLEAN_TWIN, cases: ['x'] }),
+    TypeError,
+  )
+  assert.throws(
+    () => proveFlipPinnedGateCmd({ base: BASE, head: 'HEAD;rm', cases: ['x'] }),
+    TypeError,
+  )
 })
