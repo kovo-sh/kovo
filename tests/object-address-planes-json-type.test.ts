@@ -55,12 +55,23 @@ const exactOf = (body: string, slotPath: string): string | undefined => {
 }
 
 test('OB-R3: a GraphQL document leaf lifts each inline literal to its own typed slot beside a value-free document slot', () => {
-  const doc = 'query Q { list(id: "L1", filter: { tag: "t9" }, ids: ["a", "b"], first: 1.0, on: true) { id } }'
+  const doc =
+    'query Q { list(id: "L1", filter: { tag: "t9" }, ids: ["a", "b"], first: 1.0, on: true) { id } }'
   const slots = bodySlots(JSON.stringify({ query: doc }))
   assert.deepEqual(
-    slots.map(s => [s.carrier.plane === 'body_json' && s.carrier.slotPath, s.valueType, s.exact, s.folded]),
+    slots.map(s => [
+      s.carrier.plane === 'body_json' && s.carrier.slotPath,
+      s.valueType,
+      s.exact,
+      s.folded,
+    ]),
     [
-      ['query', 'graphql_document', doc.replace(/"L1"|"t9"|"a"|"b"|1\.0|true/g, '\u0000'), doc.replace(/"L1"|"t9"|"a"|"b"|1\.0|true/g, '\u0000').toLowerCase()],
+      [
+        'query',
+        'graphql_document',
+        doc.replace(/"L1"|"t9"|"a"|"b"|1\.0|true/g, '\u0000'),
+        doc.replace(/"L1"|"t9"|"a"|"b"|1\.0|true/g, '\u0000').toLowerCase(),
+      ],
       ['query(id)', 'graphql_string', 'L1', 'l1'],
       ['query(filter.tag)', 'graphql_string', 't9', 't9'],
       ['query(ids.0)', 'graphql_string', 'a', 'a'],

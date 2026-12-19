@@ -364,7 +364,11 @@ function selectionPaths(selections: readonly GraphqlSelection[], walk: ArgumentW
  * lexer records no literal span for); a string or number token outside a literal span (a description); a number a
  * double cannot carry; no literal at all.
  */
-function graphqlDocumentSlots(text: string, slotPath: string, listed: boolean): AddressSlot[] | null {
+function graphqlDocumentSlots(
+  text: string,
+  slotPath: string,
+  listed: boolean,
+): AddressSlot[] | null {
   if (text.includes(LITERAL_HOLE)) return null
   const doc = parseGraphqlExecutableDocument(text, null)
   if (!doc.ok || doc.operations.length !== 1 || doc.literalSpans.length === 0) return null
@@ -378,7 +382,12 @@ function graphqlDocumentSlots(text: string, slotPath: string, listed: boolean): 
   const listedAt = new Map(walk.paths)
   const marks = doc.tokens.filter(t => t.kind === 'punct' && t.value === '@').length
   const defaulted = operations.some(op => op.variables.some(x => x.defaultValue !== null))
-  if (walk.enumValue || defaulted || marks !== walk.directives || listedAt.size !== walk.paths.length)
+  if (
+    walk.enumValue ||
+    defaulted ||
+    marks !== walk.directives ||
+    listedAt.size !== walk.paths.length
+  )
     return null
   const starts = new Set(doc.literalSpans.map(s => s.start))
   const valued = (t: { readonly kind: string }) => t.kind !== 'name' && t.kind !== 'punct'

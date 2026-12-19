@@ -117,7 +117,16 @@ const assertRejected = (s: Shape): void => {
 function gqlProbeVerdict(query: string) {
   const gqlReq = { query }
   const viewer = { query: 'query { viewer { name } }' }
-  const ownerGql = ex('owner_gql', 1, OWNER, 'POST', '/graphql', 200, { data: { viewer: { name: 'A' } } }, viewer)
+  const ownerGql = ex(
+    'owner_gql',
+    1,
+    OWNER,
+    'POST',
+    '/graphql',
+    200,
+    { data: { viewer: { name: 'A' } } },
+    viewer,
+  )
   const prb = ex('prb', 4, MEMBER, 'POST', '/graphql', 200, { data: { list: probeBody } }, gqlReq)
   const anon = ex('anon', 5, null, 'POST', '/graphql', 401, { error: 'unauthorized' }, gqlReq)
   return evaluateTenancyCanary({
@@ -627,7 +636,9 @@ describe('tenancy_canary read: R3-05 review hardening for round-minted parent FK
   })
 
   it('FP: GraphQL delimited unissued arg and REST JSON digit-bearing key reject', () => {
-    const v = gqlProbeVerdict(`query { list(id: "${P}", ids: "zq8x7w6v5u,1") { id list_id notes } }`)
+    const v = gqlProbeVerdict(
+      `query { list(id: "${P}", ids: "zq8x7w6v5u,1") { id list_id notes } }`,
+    )
     assert.equal(v.confirmed, false, v.reason)
     assert.equal(v.rejectedBy, 'probe_target_object_mismatch', v.reason)
     const restKeyPrb = ex('prb', 3, MEMBER, 'POST', `/api/lists/${P}`, 200, probeBody, {
