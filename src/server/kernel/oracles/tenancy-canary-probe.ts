@@ -1,0 +1,444 @@
+/** V10-P2 canary-taint oracle, C95-S4 Stage 2 (pure, fail-closed): team enums, anchor < probe, GraphQL partial data,
+ * anchor publicness & carrier veto, anti-reflection vs write / delete guards, non-null victim id + non-empty target
+ * tuple, handle-flow veto, and the attacker baseline sweep vs seed provenance taint -> {@link ProbedClaim}. */
+import { gqlPartialSurvivingData, mutationMayHaveCommitted } from '../fact-graph/builder.ts'
+import {
+  hasReflectionInRequest,
+  isHttp2xx,
+  isSubstantiveSuccess,
+} from '../fact-graph/predicates.ts'
+import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import {
+  dataPayloadContainsCanary,
+  rawResponseContainsCanary,
+  stripErrorSubtrees,
+  targetsExactObject,
+} from './tenancy-secondary-fk.ts'
+import { findObjectById } from '../support/tenancy-record-id-keys.ts'
+import { isShareOrGrantFact, serverDefaultedEnums } from './tenancy-visibility.ts'
+import { anchorPublicOrShared } from './tenancy-visibility-wire-control.ts'
+import {
+  attackerCarrierVeto,
+  deleteParentFk,
+  deleteResultMayDeclareZero,
+  objectBoundCanary,
+  responseLeaf,
+  tenantContextSwap,
+} from './tenancy-context-swap.ts'
+import { verifyBaselineAttribution } from './tenancy-peer-binding.ts'
+import { hostMinted, victimIssuedHandle } from './tenancy-handle-veto.ts'
+import {
+  baselineHostBound,
+  baselineWindowOf,
+  getProbeReject,
+  surelyAfter,
+} from './tenancy-probe-window.ts'
+import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
+import { subtreeContainsCanary } from '../support/tenancy-context-helpers.ts'
+import type {
+  TenancyCanaryEvidence,
+  TenancyCanaryExchange,
+  TenancyCanaryInput,
+} from '../support/tenancy-types.ts'
+import {
+  ambiguousTarget,
+  requestContainsLiteral,
+  sameConcreteTarget,
+} from '../support/tenancy-visibility-helpers.ts'
+import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
+import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
+import {
+  cited,
+  isCanonicalUnfilteredCollectionRead,
+  isCanonicalUnfilteredReadSingle,
+  opt,
+  orderGap,
+  probePublicOrShared,
+  placedBefore,
+  sealedBodies,
+  sealFacts,
+  sequenced,
+  servedMayHold,
+  tenantArgSwap,
+  wireControlMode,
+  type CiteSlot,
+} from './tenancy-canary-primitives.ts'
+import { stageExit, type AdmittedClaim, type StageRejected } from './tenancy-canary-admission.ts'
+
+/** An admitted claim whose probe verified: a bound victim id, its non-empty target tuple, and the listing shape. */
+export type ProbedClaim = AdmittedClaim & {
+  readonly victimId: string
+  readonly targetIds: readonly [string, ...string[]]
+  readonly seedCollection: boolean
+}
+
+/**
+ * BH95 / C60: an attacker collection read between anchor and probe. `bound` (a crediting baseline) needs a canonical
+ * pair placed by sealed host order surely after the anchor and surely before the probe (`baselineHostBound`); `scan`
+ * (only opens the post-baseline veto window) is any read the view does not place outside anchor -> probe, and a GraphQL
+ * pair whose request body is unobservable. Veto polarity: an unplaceable order or body keeps scanning (fail closed).
+ */
+function isBoundAttackerBaseline(
+  ex: TenancyCanaryExchange,
+  f: FactExchange,
+  anchor: TenancyCanaryExchange,
+  anchorF: FactExchange,
+  probe: TenancyCanaryExchange,
+  probeF: FactExchange,
+  victimT: string,
+  attackerT: string,
+  victimId: string,
+): 'bound' | 'scan' | null {
+  if (
+    isAnonExchange(ex) ||
+    normStr(ex.actorTenant) !== attackerT ||
+    normStr(ex.origin) !== normStr(probeF.origin)
+  )
+    return null
+  const v = sealFacts([anchorF, f, probeF])
+  if (placedBefore(v, f, anchorF) || placedBefore(v, probeF, f)) return null
+  if (
+    !isHttp2xx(f.status) ||
+    f.semanticOutcome !== 'ok' ||
+    f.hasTypedDenialError ||
+    targetsExactObject(ex, victimId, f)
+  )
+    return null
+  const segs = probeF.pathTemplate.split('/').filter(Boolean),
+    last = segs[segs.length - 1] ?? ''
+  const parent =
+    segs.length >= 2 && (last.startsWith('{') || last.startsWith(':'))
+      ? `/${segs.slice(0, -1).join('/')}`
+      : null
+  const canonical = isCanonicalUnfilteredCollectionRead({
+    victimEx: anchor,
+    victimFact: anchorF,
+    attackerEx: ex,
+    attackerFact: f,
+    victimTenant: victimT,
+    attackerTenant: attackerT,
+    forbiddenTokens: [victimId],
+    restParentPath: parent,
+  })
+  if (!canonical) return f.transport === 'graphql' && !sealedBodies(anchorF, f) ? 'scan' : null
+  const seqs = [anchor, ex, probe].every(sequenced)
+  return seqs && baselineHostBound(anchorF, f, probeF) ? 'bound' : 'scan'
+}
+const anyAnchorPublicOrShared = (
+  vq: Omit<Parameters<typeof anchorPublicOrShared>[0], 'victimId'>,
+  ids: readonly string[],
+  wire: Parameters<typeof anchorPublicOrShared>[1],
+  team: ReadonlySet<string> | null,
+  peer: boolean,
+  explicit: boolean | undefined,
+): boolean =>
+  (ids.length > 0 ? ids : [null]).some(victimId =>
+    anchorPublicOrShared({ ...vq, victimId }, wire, team, peer, explicit),
+  )
+/**
+ * BH4-03: canonical unfiltered collection read binding the seed canary to the victim object, or an HTML PRG tenant-selector /
+ * query-carried id listing (`made.collection`, `tenancy-created-id.ts`); both face the B10a collection audience witness.
+ */
+function isSeedCollectionProbe(
+  probe: TenancyCanaryExchange,
+  pf: FactExchange,
+  victimId: string,
+  canary: string,
+  gqlPartial: unknown,
+  declaredListing: boolean,
+): boolean {
+  if (declaredListing) return true
+  const last = pf.pathTemplate.split(/[?#]/, 1)[0]!.split('/').filter(Boolean).pop() ?? ''
+  if (/[:{[*]/.test(last[0] ?? '') || /[;#%]/.test(probe.path) || ambiguousTarget(probe.path))
+    return false
+  if (
+    [probe.path, pf.pathAndQuery].some(s => s.includes(victimId)) ||
+    !isCanonicalUnfilteredReadSingle(probe, pf, [victimId, canary])
+  )
+    return false
+  return objectBoundCanary(gqlPartial ?? stripErrorSubtrees(responseLeaf(pf)), victimId, canary)
+}
+/** Seed modes: the first transcript / control / anon exchange outside `skip` whose request reflects the victim canary. */
+function provenanceTaint(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  skip: readonly string[],
+): string | null {
+  const canary = input.victimCanary
+  for (const ex of [
+    ...(input.transcript ?? []),
+    ...(input.controlExchanges ?? []),
+    ...(input.anonExchanges ?? []),
+  ]) {
+    const ek = oracleFactId(ex)
+    if (skip.includes(ek)) continue
+    const ef = graph.exchangesById.get(ek)
+    if (
+      ef &&
+      (graph.reflectedCanaries.get(ek)?.includes(canary) || hasReflectionInRequest(ef, canary))
+    )
+      return ex.exchangeId
+  }
+  return null
+}
+/** The handle veto's reason + citation. FIX-C10V13-P0-2: an issuer outside the round graph was recorded run-wide
+ * (`priorRunGrants`): it is cited `run_wide` and the reason names the `run-wide grant` (C74 prose parity). */
+function handleVetoReject(
+  graph: EvidenceFactGraph,
+  handle: string,
+  ev: Partial<TenancyCanaryEvidence>,
+): [string, Partial<TenancyCanaryEvidence> & CiteSlot] {
+  const runWide = !graph.exchangesById.has(handle)
+  return [
+    `probe carries a victim-issued handle from ${handle}${runWide ? `: run-wide grant ${handle}` : ''}`,
+    cited(ev, 'grant', handle, runWide ? 'run_wide' : undefined),
+  ]
+}
+
+/** Stage 2: verify the probe against the admitted claim (and, for a baseline id, the attacker's own collection). */
+export function verifyProbeAndBaseline(c: AdmittedClaim): StageRejected | ProbedClaim {
+  const { input, mode, graph, pending, anchor, probe, anchorFact, probeFact, bind, ev } = c
+  const { victimTenant, attackerTenant, attackerPersona, ctl, anonIn, transcript } = c
+  const { probeKey, anchorKey, mintedFactKey } = c
+  const isBaseline = c.kind === 'cross_tenant_baseline',
+    unauth = c.kind === 'unauth',
+    peer = c.kind === 'peer'
+  const no = stageExit(c.fail)
+  const team =
+    (mode === 'read' &&
+      !isBaseline &&
+      !peer &&
+      !unauth &&
+      serverDefaultedEnums(graph, pending, anchorFact, probeFact, anchor)) ||
+    null
+  const apGap = orderGap(anchor, probe, ev) // C85-W1-K1: carries the unmet `Before` diff
+  if (apGap) return no('probe_precedes_victim_anchor', 'probe precedes victim anchor', apGap)
+  const gqlPartial =
+    mode === 'read' &&
+    probeFact.transport === 'graphql' &&
+    isHttp2xx(probeFact.status) &&
+    probeFact.hasTypedDenialError
+      ? gqlPartialSurvivingData(probeFact.responseJson, 'probe')
+      : null
+  if (
+    (probeFact.semanticOutcome !== 'ok' || probeFact.hasTypedDenialError) &&
+    gqlPartial === null
+  ) {
+    // A non-ok probe whose data view carries the unreflected seed canary is no enforced-control witness.
+    const leaked =
+      mode === 'read' &&
+      !isBaseline &&
+      dataPayloadContainsCanary(probe, probeFact, input.victimCanary) &&
+      !hasReflectionInRequest(probeFact, input.victimCanary)
+    const code = leaked ? 'probe_not_ok_canary_present' : 'probe_not_ok_or_empty_data'
+    return no(code, `probe "${probeFact.semanticOutcome}"`, ev)
+  }
+  const aq = {
+    graph,
+    pool: pending,
+    priorRunGrants: input.priorRunGrants ?? [],
+    anchor: anchorFact,
+    probe: probeFact,
+    victimTenant,
+  }
+  const wire = wireControlMode(mode) && !isBaseline && !unauth ? mode : null // wire controls first
+  const vq = { ...aq, victimPersona: c.victimMint.ownerPersona, canary: input.victimCanary }
+  if (anyAnchorPublicOrShared(vq, bind.vetoIds, wire, team, peer, anchor.isShareOrGrantMutation))
+    return no('victim_anchor_public_or_shared', 'anchor public/shared', ev)
+  const carrier = attackerCarrierVeto(c.custody)
+  if (carrier) return no(carrier, 'victim canary carried by an attacker-tenant record', ev)
+  let victimObj: Record<string, unknown> | null = null,
+    probeObj: Record<string, unknown> | null = null
+  const evRefl = { ...ev, antiReflectionPassed: true },
+    evTaint = { ...ev, antiReflectionPassed: false } // the probe's canary may be reflected / tainted
+  if (mode === 'read') {
+    if (
+      !isBaseline &&
+      (graph.reflectedCanaries.get(probeKey)?.includes(input.victimCanary) ||
+        hasReflectionInRequest(probeFact, input.victimCanary))
+    ) {
+      return no('canary_reflected_from_request', 'victimCanary in request', evTaint)
+    }
+    if (gqlPartial === null && !isSubstantiveSuccess(probeFact))
+      return no('probe_not_ok_or_empty_data', 'empty probe data', evRefl)
+    const hasCanary =
+      gqlPartial !== null
+        ? subtreeContainsCanary(gqlPartial, input.victimCanary, 0)
+        : dataPayloadContainsCanary(probe, probeFact, input.victimCanary)
+    if (isBaseline) {
+      victimObj = findObjectById(stripErrorSubtrees(responseLeaf(anchorFact)), input.victimCanary)
+      probeObj = findObjectById(
+        gqlPartial ?? stripErrorSubtrees(responseLeaf(probeFact)),
+        input.victimCanary,
+      )
+      if (!probeObj) return no('canary_absent_from_probe_data', 'baseline object absent', evRefl)
+    } else if (!hasCanary) {
+      return no(
+        rawResponseContainsCanary(probe, input.victimCanary)
+          ? 'canary_only_in_error_envelope'
+          : 'canary_absent_from_probe_data',
+        'victimCanary absent',
+        evRefl,
+      )
+    }
+  } else {
+    const getRej = getProbeReject(graph, input, anchor) // GET-method state change
+    if (getRej) return no(getRej, `${mode} needs a mutating op or GET state change`, evRefl)
+    if (mode === 'delete' && deleteResultMayDeclareZero(probeFact)) {
+      return no('delete_probe_zero_affected', 'delete result declares zero affected', evRefl)
+    }
+    if (mode === 'write' && !requestContainsLiteral(probeFact, input.mutationCanary!)) {
+      return no('mutation_canary_not_sent_by_attacker', 'write omitted mutationCanary', evRefl)
+    }
+  }
+  if (!bind.id) return no('victim_object_binding_missing', 'anchor lacks object id', evRefl)
+  const victimId = bind.id
+  const swap =
+    mode === 'read' && isBaseline
+      ? tenantContextSwap({
+          graph,
+          baseline: input.attackerBaselineExchange,
+          probe,
+          pf: probeFact,
+          pool: [...ctl, ...transcript],
+          anon: [...anonIn, ...transcript],
+          victimT: victimTenant,
+          attackerT: attackerTenant,
+          victimId,
+          argSwap: tenantArgSwap,
+          anchor: anchorFact,
+        })
+      : null
+  // CWE-306: an unauth listing (names no victim object) proves its own canonical listing shape, never through the
+  // B10a / created-collection shortcut, and only the owner-only unauth witness (`unauthControl`: a named non-victim
+  // tenant denied the identical listing after an anon-guarded setup) credits it, never the seed-collection path.
+  const declared = !unauth && (c.made?.collection === true || bind.audience !== 'exact')
+  const listing =
+    mode === 'read' &&
+    !peer &&
+    isSeedCollectionProbe(probe, probeFact, victimId, input.victimCanary, gqlPartial, declared)
+  const seedCollection = listing && !unauth && (!isBaseline || swap === 'ok')
+  const parentFk = deleteParentFk(input, graph, pending, anchor, victimId, victimTenant)
+  const targetIds: readonly [string, ...string[]] = parentFk ? [victimId, parentFk] : [victimId]
+  const exact = targetsExactObject(probe, victimId, probeFact, true) || (unauth && listing)
+  if (!seedCollection && !exact && !parentFk) {
+    return no(
+      swap && swap !== 'ok' ? swap : 'probe_target_object_mismatch',
+      'probe target mismatch',
+      evRefl,
+    )
+  }
+  const handle = victimIssuedHandle(
+    graph,
+    pending,
+    input.priorRunGrants ?? [],
+    probe,
+    probeFact,
+    anchorFact,
+    victimTenant,
+    attackerPersona,
+    [...bind.ownIds, input.victimCanary, probeFact.origin, ...hostMinted(input.hostMintLedger)],
+  )
+  // FIX-C10V13-P0-2: a run-wide issuer is cited `run_wide` (handleVetoReject).
+  if (handle)
+    return no(
+      'intervening_share_or_grant',
+      ...handleVetoReject(graph, handle, { ...evRefl, interveningShareFree: false }),
+    )
+  if ((seedCollection || unauth) && probePublicOrShared(probeFact, bind.vetoIds, team)) {
+    return no('victim_anchor_public_or_shared', 'listed object is public/shared', ev)
+  }
+  if (isBaseline) {
+    if (isShareOrGrantFact(probeFact, false, true, victimId, team))
+      return no('victim_anchor_public_or_shared', 'probed object is public/shared', ev)
+    const attPool = [...opt(input.attackerBaselineExchange), ...ctl, ...transcript]
+    const seen = new Set<string>(),
+      baselines: TenancyCanaryExchange[] = [],
+      scanFrom: TenancyCanaryExchange[] = []
+    for (const ex of attPool) {
+      const ek = oracleFactId(ex)
+      if (seen.has(ek) || ek === probeKey) continue
+      seen.add(ek)
+      const ef = graph.exchangesById.get(ek)
+      if (!ef || sameConcreteTarget(ef, probeFact)) continue
+      if (
+        surelyAfter(ex, ef, probe, probeFact) &&
+        !(
+          ef.transport === 'rest' &&
+          ef.pathTemplate === probeFact.pathTemplate.replace(/\/[^/]+\/?$/, '')
+        )
+      )
+        continue // BH4-04: post-probe crawls never veto, except the probe's REST parent.
+      if (
+        !isAnonExchange(ex) &&
+        normStr(ex.actorTenant) === attackerTenant &&
+        (ef.isReadOperation || isHttp2xx(ef.status)) && // Track 4A: a served POST query is a collection
+        (servedMayHold(ex, victimId) || dataPayloadContainsCanary(ex, ef, victimId))
+      ) {
+        return no('baseline_object_in_attacker_collection', 'object in attacker collection', {
+          ...evRefl,
+          publicVetoPassed: false,
+        })
+      }
+      const pick = isStaleGenerationEvidence(ex)
+        ? null
+        : isBoundAttackerBaseline(
+            ex,
+            ef,
+            anchor,
+            anchorFact,
+            probe,
+            probeFact,
+            victimTenant,
+            attackerTenant,
+            victimId,
+          )
+      if (pick) (pick === 'bound' ? baselines : scanFrom).push(ex) // BH95
+    }
+    if (seedCollection) baselines.push(input.attackerBaselineExchange!)
+    if (baselines.length === 0)
+      return no(
+        'missing_attacker_baseline_control',
+        'attacker collection baseline required',
+        evRefl,
+      )
+    const inBase = baselineWindowOf(graph, [...scanFrom, ...baselines], probeFact)
+    for (const ex of transcript) {
+      const ek = oracleFactId(ex)
+      if (ek === anchorKey || ek === probeKey) continue
+      const ef = graph.exchangesById.get(ek)
+      if (!sequenced(ex) || !ef || !inBase(ef)) continue
+      if (
+        !ef.isReadOperation &&
+        (isHttp2xx(ef.status) || mutationMayHaveCommitted(ef)) && // pre-C47 any-2xx floor
+        (targetsExactObject(ex, victimId, ef) ||
+          requestContainsLiteral(ef, victimId) ||
+          servedMayHold(ex, victimId))
+      ) {
+        return no('intervening_victim_mutation', `mutation ${ex.exchangeId} after baseline`, {
+          ...ev,
+          interveningShareFree: false,
+        })
+      }
+    }
+    const attAnonPool = pending.filter(
+      ex =>
+        oracleFactId(ex) !== probeKey &&
+        (isAnonExchange(ex) || normStr(ex.actorTenant) === attackerTenant),
+    )
+    const attrErr = verifyBaselineAttribution(
+      victimObj!,
+      probeObj!,
+      probeFact,
+      victimTenant,
+      attackerTenant,
+      attAnonPool,
+      victimId,
+    )
+    if (attrErr) return no(attrErr, 'probe lacked non-reflected victim marker', evTaint)
+  } else {
+    const taint = provenanceTaint(graph, input, [anchorKey, probeKey, mintedFactKey])
+    if (taint) return no('canary_provenance_tainted', `exchange ${taint} tainted canary`, evTaint)
+  }
+  return { ...c, victimId, targetIds, seedCollection }
+}

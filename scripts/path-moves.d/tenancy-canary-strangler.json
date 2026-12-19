@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary.ts",
+      "to": "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "TenancyCanaryVerdict",
+        "CiteSlot",
+        "CanaryFail",
+        "rejectVerdict",
+        "cited",
+        "witnessed",
+        "withSlots",
+        "orderGap",
+        "opt",
+        "tenantArgSwap",
+        "isCanonicalUnfilteredReadSingle",
+        "isCanonicalUnfilteredCollectionRead",
+        "sealFacts",
+        "placedBefore",
+        "sequenced",
+        "sealedBodies",
+        "servedMayHold",
+        "VICTIM_NODE_PORT",
+        "targetsAnyObject",
+        "boundProbeState",
+        "DeniedControlScope",
+        "deniedVictim",
+        "probePublicOrShared",
+        "wireControlMode"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary.ts",
+      "to": "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "CanaryStageMode",
+        "StageRejected",
+        "stageExit",
+        "AdmittedFacts",
+        "AdmittedClaim",
+        "consAnon",
+        "admitTenancyClaim"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary.ts",
+      "to": "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "ProbedClaim",
+        "verifyProbeAndBaseline"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary.ts",
+      "to": "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "settleTenancyControls"
+      ],
+      "liveShimUntil": "c95-s4"
+    },
+    {
+      "from": "src/server/kernel/oracles/tenancy-canary.ts",
+      "to": "src/server/kernel/oracles/tenancy-canary-orchestrator.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": [
+        "evaluateTenancyCanary"
+      ],
+      "liveShimUntil": "c95-s4"
+    }
+  ]
+}

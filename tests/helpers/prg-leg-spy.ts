@@ -1,7 +1,7 @@
 /**
  * OB-B2: the tenancy canary's created-object binding with the k2 PRG binding recorded (test-only spy).
  *
- * `prg-leg-spy-hooks.ts` resolves ONLY `tenancy-canary.ts`'s import of `tenancy-created-id.ts` to this module, so the real
+ * `prg-leg-spy-hooks.ts` resolves ONLY `tenancy-canary-admission.ts`'s import of `tenancy-created-id.ts` to this module, so the real
  * canary runs unchanged while every PRG-eligible `createdObjectBinding` call it makes (a read, or a non-peer write over a
  * non-JSON create) is recorded here: the authoritative k2 PRG binding (`prgNodeBinding`, the sole PRG authority since the
  * legacy bindings were deleted), the created-object id the canary actually received, and the k2 PRG leg replayed
