@@ -562,7 +562,6 @@
   "tests/contended-timeout-retry.test.ts": 400,
   "tests/context-compactor.test.ts": 300,
   "tests/context-window-discovery.test.ts": 1000,
-  "tests/contract-change-range.test.ts": 800,
   "tests/contract-egress-gateway.test.ts": 7100,
   "tests/contract-wiring.test.ts": 600,
   "tests/control-legitimacy-batch-binding-and-round-scope.test.ts": 100,
