@@ -32,11 +32,12 @@ import {
   type QueryPkPorts,
 } from '../support/planted-row-target.ts'
 import { exchangeNamesCreatedLocation, foldStatus } from '../support/typed-outcome.ts'
+import { addressesObjectForCredit, targetsExactObject } from './tenancy-secondary-fk.ts'
 import {
-  addressesObjectForCredit,
+  isIdScalar,
+  isRec,
   stripErrorSubtrees,
-  targetsExactObject,
-} from './tenancy-secondary-fk.ts'
+} from '../support/tenancy-response-leaf-primitives.ts'
 import { ID_KEY_RE } from '../support/tenancy-record-id-keys.ts'
 import {
   attestedScopeSwap,
@@ -128,8 +129,6 @@ function createdIdKeys(last: string | undefined): ReadonlySet<string> | null {
     ...[...stems].flatMap(stem => ID_SUFFIXES.map(sfx => stem + sfx)),
   ])
 }
-const isRec = (v: unknown): v is Record<string, unknown> =>
-  !!v && typeof v === 'object' && !Array.isArray(v)
 /** `f`'s sealed request target carries no query pair (an undecodable, contradicted or unsealed target does). */
 function queryFree(f: FactExchange): boolean {
   return sealedQueryPairs(f)?.length === 0
@@ -327,8 +326,6 @@ export function createdParentSubresourceId(
     ? id
     : null
 }
-const isIdScalar = (v: unknown): v is string | number =>
-  typeof v === 'string' || (typeof v === 'number' && Number.isSafeInteger(v))
 /**
  * Root-level created-object record: a plain JSON object whose own `id|uid|uuid|pk` scalar (or, only when it has none, a
  * `<collection>` + `id|uid|uuid|pk` scalar) equals `id`, with `canary` in its stripped data subtree. Callers already required an
