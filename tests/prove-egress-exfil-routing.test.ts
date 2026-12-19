@@ -319,9 +319,19 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
       targetContainers: () => new Set(['c-app', 'c-worker']),
       relay: 'bound',
     }
-    const proxy = await proveEgress('egress-lab-proxy', 'vulnerable', CROSS_TENANT_SCRIPT, lab, 'c-proxy')
+    const proxy = await proveEgress(
+      'egress-lab-proxy',
+      'vulnerable',
+      CROSS_TENANT_SCRIPT,
+      lab,
+      'c-proxy',
+    )
     assert.equal(proxy.outcome.confirmed, false)
-    assert.equal(proxy.outcome.reasonCode, 'egress_exfil_no_victim_echo', JSON.stringify(proxy.outcome))
+    assert.equal(
+      proxy.outcome.reasonCode,
+      'egress_exfil_no_victim_echo',
+      JSON.stringify(proxy.outcome),
+    )
     assert.ok(!proxy.counters.includes('coding_prove.egress_exfil.confirmed'))
     const app = await proveEgress('egress-lab-app', 'vulnerable', CROSS_TENANT_SCRIPT, lab, 'c-app')
     assert.equal(app.outcome.confirmed, true, JSON.stringify(app.outcome))
