@@ -10,11 +10,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { scanLeaseCallerGaps } from '../scripts/lib/brief-lease-caller-gap.mts'
-import { fileInLease } from '../scripts/lib/kovo-dispatch-greening.mjs'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const greening = pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-greening.mjs')).href
+const { fileInLease } = (await import(greening)) as {
+  fileInLease: (file: string, lease: readonly string[]) => boolean
+}
 const roots: string[] = []
 after(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })))
 const tmp = () => {
