@@ -62,7 +62,6 @@ function refusal(ex: RecordedProveExchange): string {
       undefined,
       {
         maskMinted: t => t,
-        resolveHandles: t => t,
         onCounter: () => {},
       },
     )

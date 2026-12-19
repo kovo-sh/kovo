@@ -54,7 +54,7 @@ export function mintMembershipDecoy(
       MEMBERSHIP_DECOY_USAGE,
     )
   }
-  const handle = mintHandle()
+  const handle = mintHandle(derived.decoy)
   state.mints.set(handle, { handle, kind: 'membershipDecoy', plaintext: derived.decoy })
   ledger.push({
     handle,

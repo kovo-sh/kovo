@@ -108,11 +108,11 @@ export function mintBlindExecChallenge(
   const [opsA, opsB] = drawOperands(template, controlLiteral)
   const pair = (operands: [string, string]): BlindExecPairMint => {
     const expr = template.replace('{a}', () => operands[0]).replace('{b}', () => operands[1])
-    const exprHandle = mintHandle()
+    const exprHandle = mintHandle(expr)
     state.mints.set(exprHandle, { handle: exprHandle, kind: 'blindExecChallenge', plaintext: expr })
     return Object.freeze({ operands: Object.freeze(operands), expr, exprHandle })
   }
-  const controlHandle = mintHandle()
+  const controlHandle = mintHandle(controlLiteral)
   state.mints.set(controlHandle, {
     handle: controlHandle,
     kind: 'blindExecChallenge',

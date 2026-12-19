@@ -90,8 +90,8 @@ const refusal = (code: ChainBindRefusalCode, detail: string) =>
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
-/** The host's only `ChainValueHandle` minter: a fresh opaque mint handle. */
-const mintChainValueHandle = (): ChainValueHandle => mintHandle() as ChainValueHandle
+/** The host's only `ChainValueHandle` minter: a fresh opaque mint handle length-matched to the chain value. */
+const mintChainValueHandle = (value: string): ChainValueHandle => mintHandle(value) as ChainValueHandle
 
 function declaredChainOf(
   state: Pick<RoundState, 'chain'>,
@@ -310,7 +310,7 @@ export function bindChainValueFromHop(
       `${id}'s own request already sent the value it answered with`,
     )
   }
-  const handle = mintChainValueHandle()
+  const handle = mintChainValueHandle(value)
   state.mints.set(handle, { handle, kind: 'chainValue', plaintext: value })
   chain.values.push({ handle, producer: id })
   return handle

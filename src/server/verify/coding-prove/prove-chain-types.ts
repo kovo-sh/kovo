@@ -19,7 +19,7 @@ import type { ExchangeId, ScopedScratchPath } from '../../../shared/brands.ts'
 declare const chainValueHandleTag: unique symbol
 
 /**
- * Opaque host mint handle `__KOVO_MINT_<16 lowercase hex>__` naming a chain value the host substitutes on egress.
+ * Opaque host mint handle `__KOVO_MINT_<16+ lowercase hex>__` (byte-length-matched to its plaintext) naming a chain value the host substitutes on egress.
  * The unexported tag makes the brand unforgeable from a raw `string`.
  */
 export type ChainValueHandle = string & { readonly [chainValueHandleTag]: true }

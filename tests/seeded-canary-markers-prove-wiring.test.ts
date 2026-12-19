@@ -1,13 +1,12 @@
 /**
- * Rung-1 (<5s, `$0`, loopback) pins for operator-seeded canary markers on `kovo-run --prove` and `adoptRecordedValue` over
+ * Rung-1 (<5s, `$0`, loopback) pins for operator-seeded canary markers on `kovo-run --prove` and DOMParser reads of
  * HTML bodies. Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault injection) -> real
  * `HostFactLog` -> real `CodingProveHost` (prove personas from the real `resolvePersonas`) -> untouched kernel.
  *   a. a grant canary marker failing the host marker grammar is reported as a structured drop (persona + reason,
  *      never the marker) and never admitted as a seed mint;
  *   b. an attested grant seed marker on the victim persona binds a `victim_seed` mint anchored on the owner's readback,
  *      so a cross-tenant read of the seeded object confirms on the vulnerable twin and rejects on the clean twin;
- *   c. `adoptRecordedValue(res, before, { from: 'text', until })` adopts a server-generated id from a 2xx HTML body and keeps
- *      every custody refusal (minted-secret value, ambiguous / missing span, non-2xx);
+ *   c. a proof script reads a server-generated id from a 2xx HTML body with the standard `DOMParser` and probes with it;
  *   d. mode parity: the no-LLM retest projection (`provePersonasOfGrant`, bound by Gate-6 and replay) carries the same
  *      seed markers as the live seam, so a grant-seed-bound finding reproduces on the vulnerable twin and is refuted
  *      (`fixed`) on the clean twin instead of settling `inconclusive` on a missing victim canary.
@@ -22,13 +21,8 @@ import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/
 import { resolvePersonas } from '../src/server/engine/coding-swarm/seam-runtime-assembly.ts'
 import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
-import {
-  adoptRecordedValue,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { GRANT_SEED_BOUND_COUNTER } from '../src/server/verify/coding-prove/prove-grant-seed-binding.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { seedHostMintLedgerFromGrant } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import { gate6ProveRetestDeps } from '../src/server/remediation/patch-workflow-gate6-prove.ts'
 import { buildPersistedProveArtifact } from '../src/server/verify/coding-prove/prove-artifact.ts'
@@ -318,92 +312,7 @@ describe('b2) a write round settles on the grant seed through its minted mutatio
   })
 })
 
-function htmlExchange(body: string, status = 200): RecordedProveExchange {
-  return {
-    exchangeId: 'page',
-    seq: 1,
-    origin: 'http://app.test',
-    method: 'GET',
-    path: '/records/4711/page',
-    pathAndQuery: '/records/4711/page',
-    query: {},
-    rawRequestUrl: '/records/4711/page',
-    rawRequestHeaders: {},
-    rawRequestBody: undefined,
-    requestHeaders: {},
-    requestBody: undefined,
-    requestJson: undefined,
-    status,
-    responseHeaders: { 'content-type': 'text/html' },
-    responseBody: body,
-    responseJson: undefined,
-    actorPersona: 'victim',
-    actorTenant: TENANTS.victim,
-    actorRole: 'member',
-    credentialFingerprint: 'fp-v',
-    usedHandles: [],
-  }
-}
-
-describe("c) adoptRecordedValue(res, before, { from: 'text', until }) over HTML bodies", () => {
-  const MINT = 'kovo_tc_mintedPlaintextZ9x8c7v6'
-  const adopt = (ex: RecordedProveExchange, before: unknown, options: unknown) => {
-    const bindings = newProveRoundBindings({})
-    const counters: string[] = []
-    const value = adoptRecordedValue(bindings, [ex], 'page', before, options, {
-      maskMinted: t => t.split(MINT).join('__KOVO_MINT_0000000000000001__'),
-      resolveHandles: t => t,
-      onCounter: name => counters.push(name),
-    })
-    return { value, bindings, counters }
-  }
-  const PAGE = '<article data-id="4711"><p class="note">\n  hello\n</p></article><span data-id="9">'
-
-  it('adopts an attribute value and a trimmed text node, recording provenance + counter', () => {
-    const attr = adopt(htmlExchange(PAGE), '<article data-id="', { from: 'text', until: '"' })
-    assert.equal(attr.value, '4711')
-    assert.deepEqual(attr.bindings.adopted, [
-      { value: '4711', exchangeId: 'page', pointer: '<article data-id="' },
-    ])
-    assert.deepEqual(attr.counters, ['prove.adopt.text_span'])
-    assert.equal(
-      adopt(htmlExchange(PAGE), '<p class="note">', { from: 'text', until: '</p>' }).value,
-      'hello',
-    )
-  })
-
-  it('custody refusals stay intact: minted value, ambiguous / missing / markup-crossing span, non-2xx, bad options', () => {
-    const minted = htmlExchange(`<b data-ref="${MINT}">`)
-    assert.throws(
-      () => adopt(minted, 'data-ref="', { from: 'text', until: '"' }),
-      /reflects a host-minted value/,
-    )
-    assert.throws(
-      () => adopt(htmlExchange(PAGE), 'data-id="', { from: 'text', until: '"' }),
-      /more than once/,
-    )
-    assert.throws(
-      () => adopt(htmlExchange(PAGE), 'data-slug="', { from: 'text', until: '"' }),
-      /does not occur/,
-    )
-    assert.throws(
-      () => adopt(htmlExchange(PAGE), '<article ', { from: 'text', until: '</p>' }),
-      /crosses markup/,
-    )
-    assert.throws(
-      () => adopt(htmlExchange(PAGE, 403), '<article data-id="', { from: 'text', until: '"' }),
-      /not 2xx/,
-    )
-    assert.throws(
-      () => adopt(htmlExchange(PAGE), '<article data-id="', { from: 'text' }),
-      /options must be/,
-    )
-    assert.throws(
-      () => adopt(htmlExchange(PAGE), '/id', { from: 'body', until: '"' }),
-      /options must be/,
-    )
-  })
-
+describe('c) a proof script reads HTML bodies with the standard DOMParser', () => {
   it('a proof script reads the id from the owner HTML page with DOMParser and probes with it', async t => {
     const origin = await startSeededApp(t, 'vulnerable')
     const { host } = brokeredProveHost(origin, grantOf(origin, []))

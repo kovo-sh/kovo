@@ -4,8 +4,13 @@
  * while keeping every other byte exactly as the script wrote it.
  */
 
+/** Fewest random hex chars in a handle (64 bits); a handle grows past it to match its plaintext's byte length. */
+export const MINT_HANDLE_MIN_HEX = 16
+/** The fixed `__KOVO_MINT_` + `__` frame around a handle's hex run. */
+export const MINT_HANDLE_FRAME_CHARS = '__KOVO_MINT_'.length + '__'.length
+
 // @syntactic-regex: wire-grammar
-const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16}__/g
+const MINT_HANDLE_RE = /__KOVO_MINT_[a-f0-9]{16,}__/g
 
 export function tryParseJson(text: string | undefined): unknown {
   if (typeof text !== 'string') return undefined

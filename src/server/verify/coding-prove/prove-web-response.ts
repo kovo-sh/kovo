@@ -1,7 +1,8 @@
 /**
  * The script-facing `kovo.http` / `user.fetch` response for `CodingProveHost` (`layer: verify`): a frozen Web Platform
- * `Response` read surface over an already-scrubbed recorded exchange: `status`, `ok`, `url`, a fetch-`Headers` plane,
- * and the standard async body readers `text()` / `json()` / `bytes()` / `arrayBuffer()` with exact standard semantics
+ * `Response` read surface over an already-scrubbed recorded exchange: `status`, `statusText`, `ok`, `url`, `type`,
+ * `redirected`, a fetch-`Headers` plane, `clone()`, and the standard async body readers `text()` / `json()` /
+ * `bytes()` / `arrayBuffer()` / `blob()` with exact standard semantics
  * (`json()` is `JSON.parse` of the body text and rejects with a `SyntaxError` on non-JSON; XML / CSV / HTML bodies are
  * read with `text()` plus `DOMParser`). Kovo adds only `exchangeId` (the `kovo.bind` / `kovo.hop` reference) and
  * `bodyTruncated` (the broker cut the body at its response-size cap). Body reads are repeatable.
@@ -52,10 +53,27 @@ interface ProveFetchHeaderReads {
   values(): string[]
 }
 
+/**
+ * A `res.blob()` result on the host side: the response bytes and their `content-type`. The realm membrane turns it into
+ * a realm `Blob` (`new Blob([bytes], { type })`), so the script reads a standard Blob, never a host object.
+ */
+export class ProveBlobSnapshot {
+  constructor(
+    readonly bytes: Uint8Array,
+    readonly type: string,
+  ) {}
+}
+
 /** The frozen script-facing `Response` view (`KovoResponse` in `kovo.d.ts`). */
 export interface ProveResponseView {
   readonly status: number
+  /** Always `''`: the host records no HTTP/1.1 reason phrase (HTTP/2 has none), exactly as HAR `statusText`. */
+  readonly statusText: string
   readonly ok: boolean
+  /** `'basic'`: a same-origin, non-opaque response (proof exchanges are never opaque or cross-origin views). */
+  readonly type: 'basic'
+  /** Always `false`: the view answers the request exactly as sent (a 3xx is the response; `redirect: 'manual'`). */
+  readonly redirected: boolean
   /** The request URL (origin + path and query, mint-scrubbed). */
   readonly url: string
   readonly headers: ProveResponseHeaders
@@ -71,12 +89,18 @@ export interface ProveResponseView {
   json(): Promise<unknown>
   bytes(): Promise<Uint8Array>
   arrayBuffer(): Promise<ArrayBuffer>
+  blob(): Promise<ProveBlobSnapshot>
+  /** A fresh view over the same recorded exchange (reads are repeatable, so both stay readable). */
+  clone(): ProveResponseView
 }
 
 /** Every own key of the response view (`satisfies`: a view key added without listing it fails tsc). */
 const RESPONSE_VIEW_KEYS = Object.keys({
   status: 0,
+  statusText: 0,
   ok: 0,
+  type: 0,
+  redirected: 0,
   url: 0,
   headers: 0,
   trailers: 0,
@@ -86,6 +110,8 @@ const RESPONSE_VIEW_KEYS = Object.keys({
   json: 0,
   bytes: 0,
   arrayBuffer: 0,
+  blob: 0,
+  clone: 0,
 } satisfies Record<keyof ProveResponseView, 0>)
 
 /** Whether a host value is a response view (the realm membrane guards its copy against reads of absent members). */
@@ -219,9 +245,12 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
   const headers = normalizeHeaders(raw.headers)
   const body = typeof raw.body === 'string' ? raw.body : ''
   const settle = <T>(read: () => T): Promise<T> => new Promise(resolve => resolve(read()))
-  return Object.freeze({
+  const view: ProveResponseView = Object.freeze({
     status: raw.status,
+    statusText: '',
     ok: raw.status >= 200 && raw.status < 300,
+    type: 'basic' as const,
+    redirected: false,
     url: raw.url,
     headers,
     trailers: normalizeHeaders(raw.trailers),
@@ -235,5 +264,9 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
         const b = raw.bytes()
         return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
       }),
+    blob: (): Promise<ProveBlobSnapshot> =>
+      settle(() => new ProveBlobSnapshot(new Uint8Array(raw.bytes()), headers.get('content-type') ?? '')),
+    clone: (): ProveResponseView => buildProveWebResponse(raw),
   })
+  return view
 }

@@ -14,13 +14,24 @@ import { registerWatchedRunSecret } from '../../boundary/transport/canary-broker
 import { snapshotFsSentinelTree } from '../../runtime/lab/fs-sentinel-snapshot.ts'
 import { FS_SENTINEL_READ_ONLY } from './prove-host-ports.ts'
 import { FS_SENTINEL_USAGE, fsSentinelPlantSiteOf } from './prove-fs-sentinel-site.ts'
+import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
 
-export function mintHandle(): string {
-  return `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
+/**
+ * A fresh opaque `__KOVO_MINT_<hex>__` handle for `plaintext`, byte-length-matched to it: the hex run fills the
+ * plaintext's UTF-8 byte length (never fewer than `MINT_HANDLE_MIN_HEX` random hex chars), so substituting the handle
+ * inside a binary body keeps every offset, length field and CRC valid. A plaintext shorter than the minimum handle
+ * gets the minimum handle (a binary carrier then fails closed with `binary_substitution_length_mismatch`).
+ */
+export function mintHandle(plaintext: string): string {
+  const hexChars = Math.max(
+    MINT_HANDLE_MIN_HEX,
+    Buffer.byteLength(plaintext, 'utf8') - MINT_HANDLE_FRAME_CHARS,
+  )
+  return `__KOVO_MINT_${randomBytes(Math.ceil(hexChars / 2)).toString('hex').slice(0, hexChars)}__`
 }
 
 // kovo-cap: physical:FS_SENTINEL_BYTES — 256-bit read secret / write nonce (kernel `file_boundary` sentinel floor).
@@ -171,7 +182,7 @@ export function plantFsSentinel(
     core.onCounter?.('coding_prove.fs_sentinel.mounted_lab_minted')
   }
   const targetRoot = site.shared ? posix.join(site.targetParent, basename(root)) : root
-  const handle = mintHandle()
+  const handle = mintHandle(secret)
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: secret })
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: secret })
   const rec: FsSentinelRecord = {
@@ -202,7 +213,7 @@ function readOnlyFsSentinel(
   webRoot: string,
 ): FsSentinelRecord {
   core.onCounter?.('coding_prove.fs_sentinel.read_only_bound')
-  const handle = mintHandle()
+  const handle = mintHandle(mount.readSecret)
   state.mints.set(handle, { handle, kind: 'fsSentinel', plaintext: mount.readSecret })
   watchRunSecret(core, state, { secretKind: 'fs_sentinel', value: mount.readSecret })
   const rec: FsSentinelRecord = {
@@ -364,12 +375,9 @@ export function mintTimingDoseHandle(
   mechanism: string,
   seconds: number,
 ): string {
-  const handle = mintHandle()
-  state.mints.set(handle, {
-    handle,
-    kind: 'timingDose',
-    plaintext: timingDoseLiteral(mechanism, seconds),
-  })
+  const plaintext = timingDoseLiteral(mechanism, seconds)
+  const handle = mintHandle(plaintext)
+  state.mints.set(handle, { handle, kind: 'timingDose', plaintext })
   return handle
 }
 
@@ -467,7 +475,7 @@ export function mintPasswordCanary(
   }
   const { alphabet, length } = MINT_CONTRACT.passwordCanary
   const value = drawPasswordCanary()
-  const handle = mintHandle()
+  const handle = mintHandle(value)
   state.mints.set(handle, { handle, kind: 'passwordCanary', plaintext: value })
   nonAuthzSlotOf(state).ledger.passwordCanaries.push({
     mint: Object.freeze({ mintId: handle, alphabet, length, value }),

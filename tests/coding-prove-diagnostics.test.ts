@@ -638,7 +638,7 @@ describe('raw-wire trace tags', () => {
     assert.match(trace[0] ?? '', / -> 500 json \| .* body:\{error="internal"\}$/)
     assert.match(
       trace[1] ?? '',
-      /body:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16}__\\" for .*", /,
+      /body:\{code="VALIDATION_ERROR", message="Invalid project \\"__KOVO_MINT_[0-9a-f]{16,}__\\" for .*", /,
     )
     assert.match(trace[1] ?? '', /, issues\.0\.message="Required", issues\.0\.path\.0="slug"\}$/)
     assert.match(

@@ -516,7 +516,7 @@ function randomOperandValue(format: BooleanOperandFormat, shape?: string): strin
 export function mintBooleanOperands(
   usedPlaintexts: Set<string>,
   format: BooleanOperandFormat,
-  mintHandle: () => string,
+  mintHandle: (plaintext: string) => string,
 ): BooleanOperandsMintRecord {
   const nextFresh = (exclude?: string): string => {
     for (let i = 0; i < 64; i += 1) {
@@ -540,9 +540,9 @@ export function mintBooleanOperands(
   usedPlaintexts.add(aValue).add(bUnequalValue)
   return {
     challengeId: `bo_${randomBytes(4).toString('hex')}`,
-    aHandle: mintHandle(),
-    bEqualHandle: mintHandle(),
-    bUnequalHandle: mintHandle(),
+    aHandle: mintHandle(aValue),
+    bEqualHandle: mintHandle(aValue),
+    bUnequalHandle: mintHandle(bUnequalValue),
     format,
     aValue,
     bEqualValue: aValue,

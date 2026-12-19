@@ -73,7 +73,7 @@ describe('c82 proof-chain sandbox calls', () => {
       const issued = await kovo.http('alice', '/issue', { method: 'POST', json: {} })
       console.log('step0', kovo.hop(issued).step)
       const h = kovo.bindFromHop(issued, '/token')
-      console.log('handleShape', /^__KOVO_MINT_[a-f0-9]{16}__$/.test(h))
+      console.log('handleShape', /^__KOVO_MINT_[a-f0-9]{16,}__$/.test(h))
       console.log('again', kovo.bindFromHop(issued, 'token') === h)
       console.log('issued body', (await issued.text()))
       const redeem = await kovo.http('alice', '/redeem', { method: 'POST', json: { token: h } })
@@ -92,7 +92,7 @@ describe('c82 proof-chain sandbox calls', () => {
     const logged = [...(out.console?.round1 ?? []), ...(out.console?.round2 ?? [])].join('\n')
     assert.ok(logged.includes('issued body'), `console captured: ${logged}`)
     assert.equal(logged.includes(ISSUED), false, 'logged body leaks the chain plaintext')
-    assert.match(logged, /__KOVO_MINT_[a-f0-9]{16}__/)
+    assert.match(logged, /__KOVO_MINT_[a-f0-9]{16,}__/)
     assert.equal(hint.includes(ISSUED), false, 'hint leaks the chain plaintext')
   })
 

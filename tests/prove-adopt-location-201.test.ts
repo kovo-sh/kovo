@@ -62,7 +62,6 @@ function adopter(source: Fixture) {
   const bindings = newProveRoundBindings()
   const ports: ProveAdoptPorts = {
     maskMinted: t => t,
-    resolveHandles: t => t,
     onCounter: (name, delta) => counters.push(`${name}+${delta}`),
   }
   const adopt = (pointer: string, options?: unknown): string =>

@@ -470,19 +470,23 @@ type KovoResponseHeaders = Readonly<Record<string, string>> & {
   entries(): [string, string][]; keys(): string[]; values(): string[]
 }
 /**
- * Web Platform \`Response\` (read-only, mint-scrubbed; body reads are repeatable): \`await res.text()\`,
- * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`. Read HTML
- * with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with \`res.headers.get('location')\`.
+ * Web Platform \`Response\` (read-only, mint-scrubbed; body reads are repeatable, \`clone()\` optional): \`await res.text()\`,
+ * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`, \`await res.blob()\`.
+ * Read HTML with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with
+ * \`res.headers.get('location')\` (redirects are never followed: \`redirected\` is false, a 3xx is the response).
  */
 interface KovoResponse {
   readonly status: number; readonly ok: boolean
+  /** Always \`''\` (no recorded reason phrase; HTTP/2 has none). */
+  readonly statusText: string; readonly type: 'basic'; readonly redirected: boolean
   /** The request URL (origin + path and query). */
   readonly url: string
   readonly headers: KovoResponseHeaders
   /** Trailer fields (HTTP/1.1 chunked / HTTP/2 trailing HEADERS; send \`te: 'trailers'\` to ask for them); empty if none. */
   readonly trailers: KovoResponseHeaders
   text(): Promise<string>; json(): Promise<any>
-  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>
+  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>; blob(): Promise<Blob>
+  clone(): KovoResponse
   /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
   /** Pass to \`kovo.bind\` / \`kovo.hop\`. */
@@ -490,8 +494,16 @@ interface KovoResponse {
 }
 /** Fetch \`BodyInit\`: a string, \`URLSearchParams\`, \`FormData\`, or bytes (\`Blob\` / \`ArrayBuffer\` / any view, byte-exact). */
 type KovoBodyInit = string | Blob | ArrayBuffer | ArrayBufferView | FormData | URLSearchParams
-/** \`user.fetch\` init: the Fetch \`RequestInit\` fields plus the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). */
-type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body'> & { body?: KovoBodyInit | null }
+/** Fetch \`HeadersInit\`: a record or \`[name, value]\` pairs (repeated names join with \`, \`). */
+type KovoHeadersInit = Record<string, string | number | boolean> | ReadonlyArray<readonly [string, string]>
+/**
+ * \`user.fetch\` init: the Fetch \`RequestInit\` fields (\`method\`, \`headers\`, \`body\`, \`redirect\`) plus the kovo carriers
+ * (\`json\`, \`form\`, \`multipart\`, ...). \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'follow'\` is
+ * explore-only (a proof exchange pairs one request with its own response).
+ */
+type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'> & {
+  headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: 'manual' | 'follow'
+}
 
 /** Pass the url once: \`(persona, url | 'METHOD /path', opts?)\`, \`(persona, req)\` or \`({ persona, url, ... })\`. */
 interface KovoHttp {
