@@ -185,7 +185,11 @@ interface SealerPin {
   readonly id: string
   readonly side: 'tp' | 'fp'
   readonly request: CausalProofRequest
-  readonly expected: { readonly confirmed: boolean; readonly rejectCode?: string; readonly reason?: string }
+  readonly expected: {
+    readonly confirmed: boolean
+    readonly rejectCode?: string
+    readonly reason?: string
+  }
 }
 const CORPUS = 'tests/parity/corpus/r305-cc-r4-canonical-op-denied-fp.json'
 
@@ -197,6 +201,7 @@ describe(`CC-R4 Item 3: ${CORPUS} sealer pins`, () => {
     test(`${pin.side.toUpperCase()}: ${pin.id}`, () => {
       const r = settle(pin.request)
       assert.equal(r.confirmed, pin.expected.confirmed, JSON.stringify(r.ok ? null : r.unsat))
-      if (!pin.expected.confirmed) assert.equal(rejects(r), `${pin.expected.rejectCode}:${pin.expected.reason}`)
+      if (!pin.expected.confirmed)
+        assert.equal(rejects(r), `${pin.expected.rejectCode}:${pin.expected.reason}`)
     })
 })
