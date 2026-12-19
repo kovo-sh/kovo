@@ -330,7 +330,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
   test("same-principal execution (the writer's own live page) is rejected by the kernel", async () => {
     const { out } = await liveRound('alice', 1)
     assert.equal(out.confirmed, false)
-    assert.match(out.reasonCode, /^xss_stored_(same_context|self_render)$/)
+    assert.equal(out.reasonCode, 'xss_stored_self_render', 'the writer persona rendered its own stored content')
   })
 
   test('a second label riding the writer credential is the same principal: never chosen as distinct', async () => {
@@ -338,6 +338,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     const shared: CredentialOf = p => (p === 'bob' ? 'fp-alice' : `fp-${p}`)
     const { out, visits } = await liveRound('bob', 1, () => undefined, { credentialOf: shared })
     assert.equal(out.confirmed, false, 'one credential behind two labels never confirms')
+    assert.equal(out.reasonCode, 'xss_stored_same_context', 'the shared credential reuses the writer browser context')
     assert.deepEqual(visits, [], 'no distinct principal_b: the host renders no pre-write twin')
     const fresh = await liveRound('bob', 1)
     assert.equal(fresh.out.confirmed, true, 'the same round with distinct credentials confirms')
