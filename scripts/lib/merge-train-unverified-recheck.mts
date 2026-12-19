@@ -53,9 +53,11 @@ export interface RecheckTally {
   readonly skipped: number
 }
 
-// `withQueue` is a queue internal outside the typed `.d.mts` surface (as in merge-train-orphan-sweep.mts).
+// `withQueue` is a queue internal outside the typed `.d.mts` surface: typed at a dynamic import (as in
+// merge-train-orphan-sweep.mts), never an escape cast.
 const { markFailed } = queueLib
-const { withQueue } = queueLib as unknown as {
+const sibling = (rel: string) => new URL(rel, import.meta.url).href
+const { withQueue } = (await import(sibling('./merge-train-queue.mjs'))) as {
   withQueue<T>(file: string, mutate: (q: { entries: QueueEntry[] }) => T): T
 }
 
