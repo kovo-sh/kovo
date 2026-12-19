@@ -45,6 +45,7 @@ import {
   type UnitState,
   type UnitTraceLine,
 } from './gate-unit-cache-tracer-hooks.mts'
+import type { Taint as UnitTaint } from './gate-unit-cache.mts'
 
 export const IMPORT_TRACE_DIR_ENV = 'KOVO_IMPORT_TRACE_DIR'
 export const IMPORT_TRACE_ROOT_ENV = 'KOVO_IMPORT_TRACE_ROOT'
@@ -186,18 +187,78 @@ export const UNIT_TRACER_HREF = import.meta.url.replace(/[?#].*$/, '')
 const UNIT_STATE = Symbol.for('kovo.gate-unit-trace.state')
 type UnitGlobal = typeof globalThis & { [UNIT_STATE]?: UnitState }
 
+interface UnitStream {
+  readonly emit: (line: UnitTraceLine) => void
+  readonly close: () => void
+}
+
 /** Open this process / thread's streamed record; a failed write stops the stream (its missing `end` fails closed). */
-function openUnitStream(outDir: string): (line: UnitTraceLine) => void {
+function openUnitStream(outDir: string): UnitStream {
   const path = join(outDir, `${UNIT_RECORD_PREFIX}${process.pid}-${threadId}${UNIT_RECORD_SUFFIX}`)
   let fd: number | null = fs.openSync(path, 'a')
-  return line => {
-    if (fd === null) return
-    try {
-      fs.writeSync(fd, `${JSON.stringify(line)}\n`)
-    } catch (err) {
+  return {
+    emit: line => {
+      if (fd === null) return
+      try {
+        fs.writeSync(fd, `${JSON.stringify(line)}\n`)
+      } catch (err) {
+        fd = null
+        process.stderr.write(`gate-unit-trace: trace_write_failed ${(err as Error).message}\n`)
+      }
+    },
+    close: () => {
+      if (fd !== null) fs.closeSync(fd)
       fd = null
-      process.stderr.write(`gate-unit-trace: trace_write_failed ${(err as Error).message}\n`)
-    }
+    },
+  }
+}
+
+/** `Symbol.for` key of a traced root's `UnitSegmentApi` (the warm runner driver's per-file units). */
+export const UNIT_SEGMENT_API = 'kovo.gate-unit-trace.segment'
+
+/**
+ * Per-file units of one long-lived traced root (GATE-CACHE S2b-3, `fast-test-runner-driver.mts`): each `open` starts
+ * the next unit's own record (a `start` with that unit's token) and replays every read and taint the process already
+ * holds, so a unit's trace is the process's whole cumulative read set (its key orders the files run before it).
+ */
+export interface UnitSegmentApi {
+  open(o: { readonly dir: string; readonly token: string; readonly tempRoots: readonly string[] }): void
+  /** The unit's clean-exit handshake (`cpuMs`: its own CPU); lines until the next `open` are dropped. */
+  close(cpuMs: number): void
+}
+
+function segmentApi(st: UnitState, boot: UnitStream): UnitSegmentApi {
+  let stream: UnitStream | null = boot
+  const start = (): UnitTraceLine => ({
+    t: 'start',
+    v: UNIT_TRACE_VERSION,
+    pid: process.pid,
+    thread: threadId,
+    token: st.token,
+    node: process.version,
+    exec: process.execPath,
+  })
+  return {
+    open({ dir, token, tempRoots }) {
+      stream?.close()
+      stream = openUnitStream(dir)
+      st.emit = stream.emit
+      st.token = token
+      st.tempRoots = tempRoots
+      // A prior unit's own dirs and sockets are not this unit's: touching them again is a taint / unbound connect.
+      st.ownDirs.length = 0
+      st.listens.clear()
+      st.connects.clear()
+      st.emit(start())
+      for (const read of st.reads.values()) st.emit({ t: 'read', read })
+      for (const t of st.taints) st.emit({ t: 'taint', taint: JSON.parse(t) as UnitTaint })
+    },
+    close(cpuMs) {
+      st.emit({ t: 'end', cpuMs })
+      stream?.close()
+      stream = null
+      st.emit = () => {}
+    },
   }
 }
 
@@ -228,6 +289,7 @@ export function installUnitTrace(outDir: string): void {
   const root = resolvePath(process.env[UNIT_ROOT_ENV] ?? process.cwd())
   const raw = captureRaw()
   const real = (p: string): string[] => (fs.existsSync(p) ? [p, raw.realpathSync(p)] : [p])
+  const stream = openUnitStream(outDir)
   const st: UnitState = {
     // An explicit env token opens a unit root even inside an outer traced unit (whose handshake then fails closed).
     token: envToken ?? urlToken,
@@ -247,7 +309,7 @@ export function installUnitTrace(outDir: string): void {
     scopeDirs: new Set(),
     listens: new Set(),
     connects: new Set(),
-    emit: openUnitStream(outDir),
+    emit: stream.emit,
   }
   g[UNIT_STATE] = st
   // The startup handshake: written before any hook, so a child that dies later still proves it was traced.
@@ -324,6 +386,7 @@ export function installUnitTrace(outDir: string): void {
     const cpu = process.cpuUsage()
     st.emit({ t: 'end', cpuMs: isMainThread ? Math.round((cpu.user + cpu.system) / 1000) : 0 })
   })
+  if (envToken !== null) Reflect.set(globalThis, Symbol.for(UNIT_SEGMENT_API), segmentApi(st, stream))
 }
 
 function main(argv: readonly string[]): number {

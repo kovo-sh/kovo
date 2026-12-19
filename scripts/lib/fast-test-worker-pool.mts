@@ -38,6 +38,7 @@ import { type ChildProcess, fork, spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import {
   buildHermeticNodeTestArgs,
   buildHermeticTestEnv,
@@ -49,6 +50,15 @@ import {
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { WARM_TEST_DRIVER_ARGV_MARKER } from './velocity-watchdog-hung.mts'
 import { removeTestSandboxDir } from './fast-test-sandbox-cleanup.mts'
+import {
+  beginWarmUnit,
+  freshUnitHistory,
+  warmBoot,
+  warmTraceKey,
+  type WarmGateUnit,
+  type WarmSegment,
+  type WarmUnitHistory,
+} from './fast-test-warm-units.mts'
 import {
   type ChildExit,
   childVerdict,
@@ -345,6 +355,9 @@ interface WorkerSlot {
   exited: Promise<void>
   /** Resolves on the driver's one `ready` message (its IPC loop and isolation trap are installed). */
   ready: Promise<void>
+  /** The driver's command line (exec flags, driver, args): a warm gate unit's argv key. */
+  readonly argv: readonly string[]
+  readonly history: WarmUnitHistory
 }
 
 type WorkerMessage =
@@ -374,6 +387,8 @@ export interface WarmRunRequest {
   timeoutMs: number
   /** Only processes of this affinity run the file (`warmEligibility`). */
   affinity: WarmAffinity
+  /** The file's shadow gate unit (`fast-test-warm-units.mts`), or untraced when the cache is off. */
+  gate: WarmGateUnit
 }
 
 export interface WarmRunnerPool {
@@ -411,7 +426,7 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
     telemetry,
     async run(req) {
       if (closed) throw new Error('warm runner pool is closed')
-      const key = affinityKey(req.affinity)
+      const key = affinityKey(req.affinity) + warmTraceKey(req.gate)
       const reuse = idle.findLastIndex(s => s.key === key)
       let slot: WorkerSlot
       if (reuse >= 0) [slot] = idle.splice(reuse, 1)
@@ -422,23 +437,34 @@ export function createWarmRunnerPool(opts: WarmRunnerPoolOptions): WarmRunnerPoo
           await retire(stale)
         }
         const imports = req.affinity.kind === 'repo-guard' ? opts.repoGuardImports : []
-        slot = startWorker(scratchDir, (nextWorkerId += 1), key, imports)
+        slot = startWorker(scratchDir, (nextWorkerId += 1), key, imports, req.gate)
       }
       all.add(slot)
       const sandbox = prepareHermeticTestDir(opts.sandboxRoot, 'kw-')
       let warm: WarmFileResult
+      let residue = false
       try {
         telemetry['fast_tests.warm_process_executions'] += 1
         const profileEnv = req.affinity.kind === 'env-profile' ? req.affinity.env : {}
         const env = buildHermeticTestEnv(sandbox, { extraEnv: { ...req.extraEnv, ...profileEnv } })
+        const unit = beginWarmUnit(req.gate, slot.history, {
+          file: req.file,
+          argv: [...slot.argv, req.file],
+          affinity: key,
+          env,
+          tempRoots: [sandbox, scratchDir],
+        })
         const bootLost = await awaitWorkerReady(slot, opts.bootTimeoutMs)
+        const fileEnv = { ...env, ...unit.env }
         warm =
-          bootLost ?? (await runWarmFile(slot, req.file, env, (nextTaskId += 1), req.timeoutMs))
+          bootLost ??
+          (await runWarmFile(slot, req.file, fileEnv, unit.segment, (nextTaskId += 1), req.timeoutMs))
+        residue = unit.finish(warm)
       } finally {
         removeTestSandboxDir(sandbox)
       }
       if (warm.kind === 'worker_lost') await retire(slot)
-      else if (warm.heapUsedBytes > opts.heapRecycleBytes || warm.leakedHandles.length > 0) {
+      else if (warm.heapUsedBytes > opts.heapRecycleBytes || warm.leakedHandles.length > 0 || residue) {
         telemetry['fast_tests.worker_recycles'] += 1
         await retire(slot)
       } else if (closed) await retire(slot)
@@ -462,23 +488,29 @@ function startWorker(
   id: number,
   key: string,
   imports: readonly string[],
+  gate: WarmGateUnit,
 ): WorkerSlot {
+  const baseEnv = {
+    ...poolEnv(),
+    KOVO_FAST_TEST_DRIVER_SCRATCH: scratchDir,
+    KOVO_FAST_TEST_DRIVER_ID: String(id),
+    KOVO_FAST_TEST_DRIVER_EXEC_ARGV: JSON.stringify(isolatedTestExecArgv()),
+  }
+  const boot = warmBoot(gate, scratchDir, id, baseEnv)
+  // Production flags (+ the affinity's preloads + a traced runner's trace preload, so the driver answers its
+  // handshakes, + a shadow unit cache's own traced boot) only: no other inherited `--test`/`--import`.
+  const execArgv = [
+    ...PRODUCTION_NODE_FLAGS,
+    ...imports.map(spec => `--import=${spec}`),
+    ...tracerImports(process.execArgv),
+    ...boot.execArgv,
+  ]
   // `--test` after the script: the driver's /proc cmdline marks it a test runner for helpers it spawns (see the driver).
   // The marker tells the velocity watchdog this long-lived driver is not a hung `node --test` runner.
-  const child = fork(DRIVER_URL, ['--test', WARM_TEST_DRIVER_ARGV_MARKER], {
-    // Production flags (+ the affinity's preloads + a traced runner's trace preload, so the driver answers its
-    // handshakes) only: no other inherited `--test`/`--import` (no lazy node:test root).
-    execArgv: [
-      ...PRODUCTION_NODE_FLAGS,
-      ...imports.map(spec => `--import=${spec}`),
-      ...tracerImports(process.execArgv),
-    ],
-    env: {
-      ...poolEnv(),
-      KOVO_FAST_TEST_DRIVER_SCRATCH: scratchDir,
-      KOVO_FAST_TEST_DRIVER_ID: String(id),
-      KOVO_FAST_TEST_DRIVER_EXEC_ARGV: JSON.stringify(isolatedTestExecArgv()),
-    },
+  const args = ['--test', WARM_TEST_DRIVER_ARGV_MARKER]
+  const child = fork(DRIVER_URL, args, {
+    execArgv,
+    env: { ...baseEnv, ...boot.env },
     // Own process group: retiring a slot also reaps any children a test file leaked.
     detached: true,
     serialization: 'advanced',
@@ -494,6 +526,8 @@ function startWorker(
     dead: null,
     exited: new Promise<void>(r => (markExited = r)),
     ready: new Promise<void>(r => (markReady = r)),
+    argv: [...execArgv, fileURLToPath(DRIVER_URL), ...args],
+    history: freshUnitHistory(),
   }
   child.on('message', (msg: WorkerMessage) => {
     if (msg.type === 'ready') markReady()
@@ -558,6 +592,7 @@ function runWarmFile(
   slot: WorkerSlot,
   file: string,
   env: NodeJS.ProcessEnv,
+  segment: WarmSegment | null,
   taskId: number,
   timeoutMs: number,
 ): Promise<WarmFileResult> {
@@ -602,7 +637,7 @@ function runWarmFile(
     slot.child.on('message', onMessage)
     slot.child.on('error', onError)
     slot.child.on('exit', onExit)
-    slot.child.send({ type: 'run', taskId, file, env })
+    slot.child.send({ type: 'run', taskId, file, env, segment })
   })
 }
 
@@ -668,6 +703,7 @@ export async function runFastTestWorkerPool(
         extraEnv: {},
         timeoutMs: opts.fileTimeoutMs,
         affinity: { kind: 'plain' },
+        gate: { kind: 'untraced' },
       })
       out.set(file, await settleFile(opts, warmPool.telemetry, file, workerId, warm))
     }

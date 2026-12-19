@@ -21,17 +21,23 @@ import {
   type SpawnSyncReturns,
   spawnSync,
 } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+// Harness metrology: under a shadow gate unit tracer this helper's own `getconf` / `/proc/self/stat` are not inputs.
+import { metrology } from '../../scripts/lib/gate-unit-metrology.mts'
 
 let clockTicksPerSecond: number | null = null
 
 /** `getconf CLK_TCK`: the unit of the /proc/self/stat time fields (read once per test process). */
 function clockTicks(): number {
   if (clockTicksPerSecond !== null) return clockTicksPerSecond
-  const r = spawnSync('getconf', ['CLK_TCK'], { encoding: 'utf8' })
-  const ticks = Number(r.stdout.trim())
-  if (r.status !== 0 || !Number.isInteger(ticks) || ticks <= 0)
-    throw new Error(`cpu-time: getconf CLK_TCK failed (status ${r.status}): ${r.stderr}`)
+  let out: string
+  try {
+    out = metrology().execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8' })
+  } catch (err) {
+    throw new Error(`cpu-time: getconf CLK_TCK failed: ${(err as Error).message}`)
+  }
+  const ticks = Number(out.trim())
+  if (!Number.isInteger(ticks) || ticks <= 0)
+    throw new Error(`cpu-time: getconf CLK_TCK returned ${JSON.stringify(out)}`)
   clockTicksPerSecond = ticks
   return ticks
 }
@@ -40,7 +46,7 @@ function clockTicks(): number {
 function reapedChildTicks(): number {
   let stat: string
   try {
-    stat = readFileSync('/proc/self/stat', 'utf8')
+    stat = metrology().readFileSync('/proc/self/stat', 'utf8')
   } catch (err) {
     throw new Error(`cpu-time: child CPU time needs /proc/self/stat (Linux): ${String(err)}`)
   }

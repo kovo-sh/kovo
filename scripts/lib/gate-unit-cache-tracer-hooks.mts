@@ -90,14 +90,16 @@ export interface UnitState {
   readonly treeRoots: readonly string[]
   readonly depsRoots: readonly string[]
   readonly ownDirs: string[]
-  readonly tempRoots: readonly string[]
+  /** Replaced when a warm runner opens the next unit's segment (`test-import-trace.mts` SEGMENT_API). */
+  tempRoots: readonly string[]
   readonly reads: Map<string, TracedRead>
   readonly taints: Set<string>
   /** Dirs whose `package.json` scope chain is already recorded. */
   readonly scopeDirs: Set<string>
   readonly listens: Set<number>
   readonly connects: Set<number>
-  readonly emit: (line: UnitTraceLine) => void
+  /** The current segment's record stream (a warm runner re-points it per unit). */
+  emit: (line: UnitTraceLine) => void
 }
 
 const sha256 = (b: string | Buffer): string => createHash('sha256').update(b).digest('hex')
@@ -314,6 +316,28 @@ function wrap(obj: object, name: string, before: (args: unknown[]) => unknown[] 
   Reflect.set(obj, name, patched)
 }
 
+/**
+ * Each root plus its `realpath` when that differs: a runner-owned temp dir reached through a symlink (the short
+ * `/tmp/kt-*` link to a `/dev/shm` or on-disk run dir) is the unit's own under both spellings, so a test that
+ * realpaths its sandbox stays inside it. Only the given roots gain an alias: every other `/dev/shm` path still taints.
+ */
+export function withRealAliases(
+  realpath: (p: string) => string,
+  roots: readonly string[],
+): string[] {
+  const out = new Set<string>()
+  for (const r of roots) {
+    out.add(r)
+    try {
+      out.add(realpath(r))
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      if (code !== 'ENOENT' && code !== 'ENOTDIR') throw err
+    }
+  }
+  return [...out]
+}
+
 /** Capture the raw handles every digest (and runner metrology) reads through, before any patch installs. */
 export function captureRaw(): RawFs {
   const raw: RawFs = {
@@ -388,7 +412,7 @@ export function patchFs(st: UnitState, raw: RawFs): void {
     wrap(fs, n, () => taint(st, { kind: 'untraced_read', api: `fs.${n}` }))
   wrap(fs.promises, 'glob', () => taint(st, { kind: 'untraced_read', api: 'fs.promises.glob' }))
   const ownDir = (ret: unknown) => {
-    if (typeof ret === 'string') st.ownDirs.push(resolvePath(ret))
+    if (typeof ret === 'string') st.ownDirs.push(...withRealAliases(raw.realpathSync, [resolvePath(ret)]))
     return ret
   }
   const mkdtempSyncOrig = fs.mkdtempSync

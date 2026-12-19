@@ -417,7 +417,8 @@ const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime
 // the runner's own bookkeeping (flake ledger) keeps the real state dir.
 const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
 const { removeTestSandboxDir } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-sandbox-cleanup.mts')).href)
-// GATE-CACHE-S1 shadow unit cache (KOVO_GATE_UNIT_CACHE=shadow): every file still runs; isolated files are traced units.
+// GATE-CACHE-S1 shadow unit cache (KOVO_GATE_UNIT_CACHE=shadow): every file still runs as one traced unit (isolated
+// child, or one segment of its warm runner process: lib/fast-test-warm-units.mts).
 const gateUnits = (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/gate-unit-cache.mts')).href))
   .openGateUnitSession({ lane: 'test', root: repoRoot, jobs: Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8) })
 const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
@@ -1570,17 +1571,32 @@ function noteAffectedFailure(r) {
 // (WARM_FALLBACK_RED) and learned host-side, never a silent green.
 // Warm files the isolated path settled (trap hits, red fallbacks): learned host-side so later runs isolate them up front.
 const warmLearned = []
+// An attributed warm result judged exactly as an isolated run's TAP (case-level quarantine applied); null otherwise.
+function judgeWarm(file, v) {
+  if (v.kind !== 'attributed') return null
+  const parsed = parseTapOutput(v.warm.tap, repoRoot)
+  enrichTapFailureErrors(parsed, v.warm.tap)
+  return evaluateFileExecution(file, {
+    parsed, tapText: v.warm.tap, err: null, ms: v.warm.wallMs, cpuMs: v.warm.cpuMs, timedOut: false, stderrSnippet: '',
+  })
+}
+const warmPasses = r => r !== null && r.ok && r.missingQuarantined.length === 0
 async function runWarmUnit(unit, slot) {
   const file = unit.files[0]
   const stateDir = freshSuiteState()
   const extraEnv = suiteStateEnv(stateDir)
   if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
   if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
+  // GATE-CACHE S2b-3: a warm file is one traced shadow unit of its runner process (lib/fast-test-warm-units.mts).
+  const gate = gateUnits
+    ? { kind: 'shadow', session: gateUnits, root: repoRoot, name: file, tempRoots: [stateDir],
+        pass: w => warmPasses(judgeWarm(file, warmMod.warmVerdict(w))) }
+    : { kind: 'untraced' }
   const lease = testSlots ? await testSlots.acquire(testWeight(file)) : null
   let warm
   try {
     ;({ warm } = await openWarmPool().run({
-      file: resolve(testFileAbs(file)), extraEnv, timeoutMs: FILE_TIMEOUT_MS, affinity: unit.affinity,
+      file: resolve(testFileAbs(file)), extraEnv, timeoutMs: FILE_TIMEOUT_MS, affinity: unit.affinity, gate,
     }))
   } finally {
     lease?.release()
@@ -1588,13 +1604,8 @@ async function runWarmUnit(unit, slot) {
   }
   let v = warmMod.warmVerdict(warm)
   if (v.kind === 'attributed') {
-    const parsed = parseTapOutput(v.warm.tap, repoRoot)
-    enrichTapFailureErrors(parsed, v.warm.tap)
-    const r = evaluateFileExecution(file, {
-      parsed, tapText: v.warm.tap, err: null, ms: v.warm.wallMs, cpuMs: v.warm.cpuMs, timedOut: false, stderrSnippet: '',
-    })
-    if (r.ok && r.missingQuarantined.length === 0) {
-      gateUnits?.untraced(file, 'warm_pool_shared_process', v.warm.wallMs)
+    const r = judgeWarm(file, v)
+    if (warmPasses(r)) {
       r.mode = 'warm'
       r.overlapped = slot.overlapped
       return { results: [r], requeue: [] }
