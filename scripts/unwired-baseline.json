@@ -112,6 +112,9 @@
     "src/server/storage/repos/findings.ts::floorEnvelopeTrustForFinding",
     "src/server/storage/store-session.ts::STORE_SCHEMA_VERSION",
     "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
+    "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
+    "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
+    "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
     "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
     "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
@@ -545,6 +548,24 @@
       "owner": "c57-w1-resolver-auth",
       "ticket": "c57-w2-lab-runner-resolver-wire",
       "expires": "2026-12-25"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
+      "owner": "ob-w0c-binding-ledger",
+      "ticket": "OB-W1C-GRAPH-CUTOVER",
+      "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
+      "owner": "ob-w0c-binding-ledger",
+      "ticket": "OB-W1C-GRAPH-CUTOVER",
+      "expires": "2027-01-15"
+    },
+    {
+      "key": "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
+      "owner": "ob-w0c-binding-ledger",
+      "ticket": "OB-W1C-GRAPH-CUTOVER",
+      "expires": "2027-01-15"
     },
     {
       "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
