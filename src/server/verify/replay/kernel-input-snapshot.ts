@@ -30,7 +30,7 @@ import {
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
 import {
-  hydrateOobCustodyMacCustody, isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody, type KisOobCustodyInput,
+  isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody, type KisOobCustodyInput,
 } from './kis-oob-custody-capsule.ts'
 import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
 import { decodeKisMintCustody, encodeKisMintDraw, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
@@ -39,17 +39,24 @@ import { sealHostBindingLedger, type SealedHostBindingLedger } from '../coding-p
 import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import {
-  headerContractRemintable, kisWireExchange, kisWireWitness, remintedWitness, resealWireExchange, scenarioCapsuleParses,
+  headerContractRemintable, kisWireExchange, kisWireWitness, scenarioCapsuleParses,
   type KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
 import {
-  externalizeKisExchanges, KIS_BLOB_TAG, KIS_CAS_CODEC, KIS_EXCHANGE_TAG, KIS_SUBTREE_TAG, KisExchangeIntegrityError, kisBlobBytes,
-  parseKisSubtree, resolveKisExchange, type KisExchangeIntegrityReason, type KisExchangeResolver,
+  externalizeKisExchanges, KIS_CAS_CODEC, KisExchangeIntegrityError, resolveKisExchange, type KisExchangeIntegrityReason,
+  type KisExchangeResolver,
 } from './kis-v3-store-codec.ts'
 import {
   causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, KIS_CAUSAL_SCHEMA_VERSION,
   type KisCausalProofInput, upcastKisCausalCapsule,
 } from './kis-causal-capsule.ts'
+import { recordKernelCall, replayKernelRecord, replayRecordWith } from './kis-kernel-record.ts'
+
+export { recordKernelCall, replayKernelRecord } from './kis-kernel-record.ts'
+export {
+  hydrateBrowserExecInput, hydrateCausalProofInput, hydrateHeaderContractInput, hydrateOobCustodyInput, kernelFamilyOf,
+  type KisKernelFamily,
+} from './kis-capsule-hydrate.ts'
 
 export const KIS_SCHEMA_VERSION = 1 as const
 /**
@@ -495,46 +502,6 @@ export function captureHeaderContractSnapshot(
 // Hydrate (snapshot -> native kernel input); exact inverse of capture for the kernel-relevant shape
 // ------------------------------------------------------------------------------------------------
 
-export type KisKernelFamily = 'flow_canary' | 'tenancy_canary' | 'access_control' | 'browser_exec' | 'header_contract'
-/** Closed oracle-registry names (prove oracle / its vuln classes) of the capsule families that carry their kernel input. */
-const CAPSULE_FAMILY_OF: Readonly<Record<string, 'browser_exec' | 'header_contract'>> = {
-  browser_exec: 'browser_exec', xss_stored: 'browser_exec', xss_reflected: 'browser_exec', xss_dom: 'browser_exec',
-  header_contract: 'header_contract', open_redirect: 'header_contract', cors_credentialed_read: 'header_contract',
-}
-export function kernelFamilyOf(oracle: KisOracle): KisKernelFamily | null {
-  if (oracle === 'flow_canary') return 'flow_canary'
-  if (oracle === 'tenancy_canary' || oracle === 'matrix_sweep') return 'tenancy_canary'
-  if (oracle === 'access_control' || oracle === 'intra_tenant_rbac_bfla') return 'access_control'
-  return Object.hasOwn(CAPSULE_FAMILY_OF, oracle) ? CAPSULE_FAMILY_OF[oracle]! : null
-}
-
-/** The captured `browser_exec` kernel input, verbatim (capture stored the exact dispatched input). */
-export const hydrateBrowserExecInput = (s: KisBrowserExecSnapshotV1): BrowserExecInput => s.browserExec
-
-/** The captured `oob_custody` kernel input under the public replay key (signed tokens re-signed per binding). */
-export const hydrateOobCustodyInput = (s: KisOobCustodySnapshotV1): OobCustodyInput => hydrateOobCustodyMacCustody(s.oobCustody)
-
-/** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */
-export const hydrateCausalProofInput = (s: KisCausalSnapshotV3): KisCausalProofInput => s.causal
-
-/** The captured `header_contract` kernel input with every host witness re-branded and every exchange re-sealed. */
-export function hydrateHeaderContractInput(s: KisHeaderContractSnapshotV1): HeaderContractInput {
-  const h = s.headerContract
-  if (h.mode === 'open_redirect') {
-    return {
-      mode: h.mode, canaryOrigin: h.canaryOrigin, variantProbe: resealWireExchange(h.variantProbe),
-      benignControl: resealWireExchange(h.benignControl), transcript: h.transcript.map(resealWireExchange),
-      browserNavWitness: h.browserNavWitness
-        ? { ...h.browserNavWitness, hostWitness: remintedWitness(h.browserNavWitness.hostWitness) } : null,
-    }
-  }
-  const w = h.browserExecWitness
-  return {
-    mode: h.mode, canaryOrigin: h.canaryOrigin, victimRead: resealWireExchange(h.victimRead),
-    anonControl: resealWireExchange(h.anonControl), browserExecWitness: w ? { ...w, hostWitness: remintedWitness(w.hostWitness) } : null,
-  }
-}
-
 const factIndex = (s: KernelInputSnapshotV1): Map<string, KisFact> => new Map(s.facts.map(f => [f.exchangeId, f]))
 /** Placeholder for a claimed-but-absent probe: the kernel then rejects on its own missing-evidence path (never guessed). */
 const absentFact = (exchangeId: string): KisFact =>
@@ -627,67 +594,6 @@ export function hydrateIntraTenantRbacInput(s: KernelInputSnapshotV1): IntraTena
     ...(c.readbackMarker !== undefined ? { readbackMarker: c.readbackMarker } : {}),
     ...(c.readbackField !== undefined ? { readbackField: c.readbackField } : {}),
   }
-}
-
-// ------------------------------------------------------------------------------------------------
-// KernelCallRecorder: ONE generic Map/Set-aware codec for every kernel family's persisted capsule
-// ------------------------------------------------------------------------------------------------
-
-const KIS_TAG = '$kis'
-const tagged = (tag: string, body: Record<string, unknown>): Record<string, unknown> => ({ [KIS_TAG]: tag, ...body })
-
-/**
- * Encode a kernel-call value as plain JSON: `Map` / `Set` / byte arrays become `$kis`-tagged records (nested at any depth),
- * a plain object that itself carries a `$kis` key is escaped, `undefined` fields drop (JSON semantics). Cycles throw.
- */
-export function recordKernelCall(value: unknown): unknown {
-  const open = new Set<object>()
-  const enc = (v: unknown): unknown => {
-    if (v === null || typeof v !== 'object') return v
-    if (open.has(v)) throw new TypeError('kis: cyclic kernel record')
-    open.add(v)
-    try {
-      if (v instanceof Map) return tagged('map', { entries: [...v].map(([k, x]) => [enc(k), enc(x)]) })
-      if (v instanceof Set) return tagged('set', { values: [...v].map(enc) })
-      if (v instanceof Uint8Array) return tagged('bytes', { latin1: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('latin1') })
-      const toJSON = (v as { toJSON?: unknown }).toJSON
-      if (typeof toJSON === 'function') return enc(toJSON.call(v))
-      if (Array.isArray(v)) return v.map(x => (x === undefined ? null : enc(x)))
-      const out: Record<string, unknown> = {}
-      for (const [k, x] of Object.entries(v)) if (x !== undefined && typeof x !== 'function') out[k] = enc(x)
-      return KIS_TAG in out ? tagged('object', { value: out }) : out
-    } finally {
-      open.delete(v)
-    }
-  }
-  return enc(value)
-}
-
-/** A `kis-tagged/v1` (v2) record never carries a content-addressed reference: one there is malformed. */
-const inlineOnlyExchange = (): never => { throw new TypeError(`kis: ${KIS_TAG}:${KIS_EXCHANGE_TAG} reference outside ${KIS_CAS_CODEC}`) }
-
-/** Exact inverse of `recordKernelCall`; a malformed `$kis` tag throws `TypeError` (fail closed, never guessed). */
-export const replayKernelRecord = (value: unknown): unknown => replayRecordWith(value, inlineOnlyExchange)
-
-/** `replayKernelRecord` with `kis-cas/v3` exchange / subtree references hydrated by `deref` (digest-verified by caller). */
-function replayRecordWith(value: unknown, deref: (sha256: unknown) => string): unknown {
-  const replay = (x: unknown): unknown => replayRecordWith(x, deref)
-  const fields = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).map(([k, x]) => [k, replay(x)]))
-  if (value === null || typeof value !== 'object') return value
-  if (Array.isArray(value)) return value.map(replay)
-  const rec = value as Record<string, unknown>
-  if (!(KIS_TAG in rec)) return fields(rec)
-  const tag = rec[KIS_TAG]
-  if (tag === 'map' && Array.isArray(rec.entries) && rec.entries.every(e => Array.isArray(e) && e.length === 2)) {
-    return new Map((rec.entries as Array<[unknown, unknown]>).map(([k, x]) => [replay(k), replay(x)]))
-  }
-  if (tag === 'set' && Array.isArray(rec.values)) return new Set(rec.values.map(replay))
-  if (tag === 'bytes' && typeof rec.latin1 === 'string') return Uint8Array.from(Buffer.from(rec.latin1, 'latin1'))
-  if (tag === 'object' && isRec(rec.value)) return fields(rec.value)
-  if (tag === KIS_EXCHANGE_TAG && Object.keys(rec).length === 2) return deref(rec.sha256)
-  if (tag === KIS_SUBTREE_TAG && Object.keys(rec).length === 2) return replay(parseKisSubtree(deref(rec.sha256)))
-  if (tag === KIS_BLOB_TAG && Object.keys(rec).length === 2) return kisBlobBytes(deref(rec.sha256))
-  throw new TypeError(`kis: malformed ${KIS_TAG} record (${String(tag)})`)
 }
 
 /** Persisted layout a capsule was read from: v1 plain JSON / v2 `kis-tagged/v1` (both upcast on read) / v3 `kis-cas/v3`. */

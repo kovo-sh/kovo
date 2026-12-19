@@ -1,0 +1,92 @@
+/**
+ * KernelCallRecorder: ONE generic Map/Set-aware `$kis`-tagged JSON codec for every kernel family's persisted capsule.
+ * Split from `kernel-input-snapshot.ts` (which re-exports the public symbols).
+ */
+import {
+  KIS_BLOB_TAG,
+  KIS_CAS_CODEC,
+  KIS_EXCHANGE_TAG,
+  KIS_SUBTREE_TAG,
+  kisBlobBytes,
+  parseKisSubtree,
+} from './kis-v3-store-codec.ts'
+
+const isRec = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+const KIS_TAG = '$kis'
+const tagged = (tag: string, body: Record<string, unknown>): Record<string, unknown> => ({
+  [KIS_TAG]: tag,
+  ...body,
+})
+
+/**
+ * Encode a kernel-call value as plain JSON: `Map` / `Set` / byte arrays become `$kis`-tagged records (nested at any depth),
+ * a plain object that itself carries a `$kis` key is escaped, `undefined` fields drop (JSON semantics). Cycles throw.
+ */
+export function recordKernelCall(value: unknown): unknown {
+  const open = new Set<object>()
+  const enc = (v: unknown): unknown => {
+    if (v === null || typeof v !== 'object') return v
+    if (open.has(v)) throw new TypeError('kis: cyclic kernel record')
+    open.add(v)
+    try {
+      if (v instanceof Map)
+        return tagged('map', { entries: [...v].map(([k, x]) => [enc(k), enc(x)]) })
+      if (v instanceof Set) return tagged('set', { values: [...v].map(enc) })
+      if (v instanceof Uint8Array)
+        return tagged('bytes', {
+          latin1: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('latin1'),
+        })
+      const toJSON = (v as { toJSON?: unknown }).toJSON
+      if (typeof toJSON === 'function') return enc(toJSON.call(v))
+      if (Array.isArray(v)) return v.map(x => (x === undefined ? null : enc(x)))
+      const out: Record<string, unknown> = {}
+      for (const [k, x] of Object.entries(v))
+        if (x !== undefined && typeof x !== 'function') out[k] = enc(x)
+      return KIS_TAG in out ? tagged('object', { value: out }) : out
+    } finally {
+      open.delete(v)
+    }
+  }
+  return enc(value)
+}
+
+/** A `kis-tagged/v1` (v2) record never carries a content-addressed reference: one there is malformed. */
+const inlineOnlyExchange = (): never => {
+  throw new TypeError(`kis: ${KIS_TAG}:${KIS_EXCHANGE_TAG} reference outside ${KIS_CAS_CODEC}`)
+}
+
+/** Exact inverse of `recordKernelCall`; a malformed `$kis` tag throws `TypeError` (fail closed, never guessed). */
+export const replayKernelRecord = (value: unknown): unknown =>
+  replayRecordWith(value, inlineOnlyExchange)
+
+/** `replayKernelRecord` with `kis-cas/v3` exchange / subtree references hydrated by `deref` (digest-verified by caller). */
+export function replayRecordWith(value: unknown, deref: (sha256: unknown) => string): unknown {
+  const replay = (x: unknown): unknown => replayRecordWith(x, deref)
+  const fields = (o: Record<string, unknown>) =>
+    Object.fromEntries(Object.entries(o).map(([k, x]) => [k, replay(x)]))
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map(replay)
+  const rec = value as Record<string, unknown>
+  if (!(KIS_TAG in rec)) return fields(rec)
+  const tag = rec[KIS_TAG]
+  if (
+    tag === 'map' &&
+    Array.isArray(rec.entries) &&
+    rec.entries.every(e => Array.isArray(e) && e.length === 2)
+  ) {
+    return new Map(
+      (rec.entries as Array<[unknown, unknown]>).map(([k, x]) => [replay(k), replay(x)]),
+    )
+  }
+  if (tag === 'set' && Array.isArray(rec.values)) return new Set(rec.values.map(replay))
+  if (tag === 'bytes' && typeof rec.latin1 === 'string')
+    return Uint8Array.from(Buffer.from(rec.latin1, 'latin1'))
+  if (tag === 'object' && isRec(rec.value)) return fields(rec.value)
+  if (tag === KIS_EXCHANGE_TAG && Object.keys(rec).length === 2) return deref(rec.sha256)
+  if (tag === KIS_SUBTREE_TAG && Object.keys(rec).length === 2)
+    return replay(parseKisSubtree(deref(rec.sha256)))
+  if (tag === KIS_BLOB_TAG && Object.keys(rec).length === 2) return kisBlobBytes(deref(rec.sha256))
+  throw new TypeError(`kis: malformed ${KIS_TAG} record (${String(tag)})`)
+}
