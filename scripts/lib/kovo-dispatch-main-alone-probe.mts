@@ -76,7 +76,9 @@ export function probeMainPreEnqueueRed({
       if (tree.kind !== 'conclusive' || !tree.value.ok) return tree
       // No diff gates the replay here: main alone can fail it, and `whole-tree` means this probe decides.
       const replay = proofGtTreeReplayFailure(wt, { env: runEnv })
-      return replay ? conclusive({ ok: false, ...replay, ...stats(0, 0, 'proof-gt-replay') }) : tree
+      if (replay.kind === 'inconclusive') return replay
+      const fail = replay.value
+      return fail ? conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') }) : tree
     })
   } catch (err) {
     return {

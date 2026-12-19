@@ -315,7 +315,10 @@ export function isDocsLane(main: string, run: Parameters<typeof gateLane>[1]): b
   return isDocsPlan(gateLane(main, run))
 }
 
-/** The merged tree's Proof-GT replay verdict (pre-enqueue-proof-gt-replay.mts): null = passed / not applicable. */
+/**
+ * The merged tree's Proof-GT replay verdict (pre-enqueue-proof-gt-replay.mts): null = passed / not applicable; an
+ * inconclusive replay (spawn fault, kill, timeout, infra exit) stays inconclusive, never a blame.
+ */
 export function proofGtReplay(
   wt: string,
   prep: { changedFiles: readonly string[] },
@@ -323,6 +326,8 @@ export function proofGtReplay(
   spawn: NonNullable<PreEnqueueDeps['spawnSync']>,
   stats: TreeStats,
 ): InfraVerdict<PreEnqueueResult> | null {
-  const fail = proofGtReplayFailure(wt, prep.changedFiles, { env, spawn })
+  const verdict = proofGtReplayFailure(wt, prep.changedFiles, { env, spawn })
+  if (verdict.kind === 'inconclusive') return verdict
+  const fail = verdict.value
   return fail && conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') })
 }
