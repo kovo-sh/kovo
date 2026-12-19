@@ -37,21 +37,14 @@
  */
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  appendFileSync,
-  closeSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  realpathSync,
-  rmSync,
-} from 'node:fs'
+import { appendFileSync, closeSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-cyber-env.mts'
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
+import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
+import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
 import {
   type P0DispatchDeps,
@@ -224,10 +217,10 @@ export const defaultReview: ReviewFn = async ({
   if (host.kind === 'unresolved') return { verdict: 'DEGRADED_ASYNC', reason: host.reason }
   const tierEnv = reviewTierEnv(tier, host.env)
   if (!tierEnv.env) return { verdict: 'DEGRADED_ASYNC', reason: tierEnv.reason }
-  const wt = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-post-merge-review-'))
-  rmSync(wt, { recursive: true, force: true })
+  const opened = openTempWorktree(repo, headSha, 'kovo-post-merge-review-', process.env)
+  if (!opened.ok) throw new Error(opened.err)
+  const wt = opened.wt
   try {
-    git(repo, ['worktree', 'add', '--quiet', '--detach', wt, headSha])
     const args = [
       join(SCRIPTS_DIR, 'opus-diff-review.mjs'),
       ...['--base', baseSha, '--head', 'HEAD', '--cwd', wt, '--queue-file', queueFile, '--json'],
@@ -253,8 +246,7 @@ export const defaultReview: ReviewFn = async ({
         : {}
     return { verdict: 'DEGRADED_ASYNC', reason, ...flags }
   } finally {
-    git(repo, ['worktree', 'remove', '--force', wt], { allowFail: true })
-    rmSync(wt, { recursive: true, force: true })
+    closeTempWorktree(repo, wt, process.env)
   }
 }
 
