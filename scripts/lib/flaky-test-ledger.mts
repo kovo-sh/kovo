@@ -23,6 +23,10 @@
  *                         dispatcher's last DONE / *FAILED line, log = its dispatch log); once per owner.
  *   flaky_redispatch      one quarantine-sweep re-dispatch attempt for the auto-quarantine generation `expiresAt`.
  *   flaky_escalated       the sweep filed post-merge P0 `p0Id` for that generation (flaky-quarantine-sweep.mts).
+ *   flaky_quarantined     scripts/auto-quarantine-tooling-tests.mts quarantined these `cases` (AUTO-QUARANTINE: b, first
+ *                         strike); a later qualification of the same case is its second strike.
+ *   flaky_hatcheted       the second strike cut these `cases` with scripts/test-hatchet.mts (SYSTEMATIC-HATCHET: c): never
+ *                         processed again, and the test's pending de-flake intent (`deferred`) is cleared.
  *
  * `merge-queue-daemon.mjs --status` renders collectFlakyStatus() / flakyStatusLines().
  */
@@ -125,6 +129,22 @@ export type FlakyRow =
       readonly reason: string
       readonly ts: string
     }
+  | {
+      readonly kind: 'flaky_quarantined'
+      readonly test: string
+      readonly cases: readonly string[]
+      readonly expiresAt: string
+      readonly ts: string
+    }
+  | {
+      readonly kind: 'flaky_hatcheted'
+      readonly test: string
+      readonly cases: readonly string[]
+      readonly policy: typeof SYSTEMATIC_HATCHET_POLICY
+      readonly ts: string
+    }
+
+export const SYSTEMATIC_HATCHET_POLICY = 'SYSTEMATIC-HATCHET: c'
 
 const KINDS = new Set([
   'flaky_test',
@@ -137,6 +157,8 @@ const KINDS = new Set([
   'flaky_dispatch_failed',
   'flaky_redispatch',
   'flaky_escalated',
+  'flaky_quarantined',
+  'flaky_hatcheted',
 ])
 
 export function appendFlakyRows(stateDir: string, rows: readonly FlakyRow[]): void {
@@ -270,6 +292,12 @@ export function foldFlakyLedger(rows: readonly FlakyRow[]): Map<string, FlakyTes
         break
       case 'flaky_escalated':
         out.set(r.test, { ...s, escalated: { p0Id: r.p0Id, expiresAt: r.expiresAt } })
+        break
+      case 'flaky_quarantined':
+        out.set(r.test, s)
+        break
+      case 'flaky_hatcheted':
+        out.set(r.test, { ...s, deferred: null })
         break
       default:
         assertNever(r)

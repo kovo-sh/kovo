@@ -9,20 +9,29 @@
  * auto entries are pruned. Every newly quarantined test gets a de-flake fix intent in the same ledger: a
  * `flaky_deferred` row, which merge-batch's rule-b dispatcher (flaky-test-dispatch.mts `handleFlakyRows`) retries
  * until a fix worker starts, unless the test already has a dispatched owner (then the daemon's quarantine sweep
- * tracks it). Quarantined cases still run on every sweep (run-fast-tests.sh reports them as `quarantinedFail`).
+ * tracks it). Quarantined cases still run on every sweep (run-fast-tests.sh reports them as `quarantinedFail`), and
+ * each quarantine is ledgered `flaky_quarantined`.
+ *
+ * SYSTEMATIC-HATCHET: c (operator-approved): a case that qualifies again after a prior `flaky_quarantined` row (its
+ * second strike, on failures dated after that quarantine) is cut, not re-quarantined and not re-dispatched: one
+ * `node scripts/test-hatchet.mts delete --file <f> --case <c>...` per file (a deletion-only tree change for the merge
+ * train's test-deletion lane), then a `flaky_hatcheted` row. test-hatchet re-checks its own refusals; a refused cut
+ * writes no row (the case is retried next run) and exits 1.
  *
  *   node scripts/auto-quarantine-tooling-tests.mts [--ledger <path>] [--quarantine <path>] [--root <dir>]
  *                                                   [--now <iso>] [--dry-run]
  *
- * stdout: one JSON summary { ok, dryRun, quarantined, rejected, expiredPruned, dispatchQueued }. Exit 0 = planned
- * (and written unless --dry-run); 1 = unreadable ledger / manifest (fail closed, nothing written); 2 = usage.
+ * stdout: one JSON summary { ok, dryRun, quarantined, hatcheted, rejected, expiredPruned, dispatchQueued }. Exit 0 =
+ * planned (and written unless --dry-run); 1 = unreadable ledger / manifest (fail closed, nothing written) or a
+ * refused hatchet cut (`hatcheted[].status`); 2 = usage.
  */
+import { spawnSync } from 'node:child_process'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  type CrossBranchFlakyHit,
-  FLAKY_EVIDENCE_WINDOW_MS,
+  flakyCandidates,
+  type HatchetDeleteAction,
   planAutoQuarantine,
   type QuarantineDoc,
   QUARANTINE_REL,
@@ -31,10 +40,10 @@ import {
   appendFlakyRows,
   FLAKY_LEDGER_FILE,
   type FlakyRow,
-  type FlakyTestRow,
   flakyStream,
   foldFlakyLedger,
   readFlakyRows,
+  SYSTEMATIC_HATCHET_POLICY,
 } from './lib/flaky-test-ledger.mts'
 import { resolveKovoStatePath } from './lib/kovo-state-dir.mts'
 import { importGraphSession } from './lib/test-impact.ts'
@@ -42,6 +51,7 @@ import { isPureToolingTest } from './lib/test-execution-tiers.mts'
 import { isKernelOrCriticalTestFile, readTestFileTags } from './test-tiers.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const HATCHET_CLI = join(REPO_ROOT, 'scripts', 'test-hatchet.mts')
 const DEFLAKE_REASON =
   'auto-quarantined pure-tooling flake: awaiting its de-flake fix worker (AUTO-QUARANTINE: b)'
 
@@ -54,6 +64,23 @@ interface Args {
 }
 
 type DispatchStatus = 'queued' | 'would-queue' | 'already-queued' | 'owned'
+type HatchetStatus =
+  | { readonly kind: 'cut'; readonly deleted: readonly string[] }
+  | { readonly kind: 'would-cut' }
+  | { readonly kind: 'refused'; readonly reason: string }
+
+/** One `test-hatchet.mts delete` real process (argv array, no shell) for `a` over `root`. */
+function runHatchet(root: string, a: HatchetDeleteAction): HatchetStatus {
+  const argv = [HATCHET_CLI, 'delete', '--root', root, '--file', a.file]
+  for (const c of a.cases) argv.push('--case', c)
+  const r = spawnSync(process.execPath, argv, { encoding: 'utf8', maxBuffer: 16 << 20 })
+  if (r.status !== 0)
+    return {
+      kind: 'refused',
+      reason: (r.stderr || r.error?.message || `exit ${r.status ?? r.signal}`).trim(),
+    }
+  return { kind: 'cut', deleted: (JSON.parse(r.stdout) as { deleted: string[] }).deleted }
+}
 
 function parseArgs(argv: readonly string[]): Args | string {
   const flags = new Map<string, string>()
@@ -80,31 +107,6 @@ function parseArgs(argv: readonly string[]): Args | string {
   return { root, ledger, quarantine, nowMs, dryRun }
 }
 
-/** One cross-branch candidate per test with a ledgered failure inside the evidence window. */
-function candidatesFrom(rows: readonly FlakyRow[], nowMs: number): CrossBranchFlakyHit[] {
-  const byTest = new Map<string, FlakyTestRow[]>()
-  for (const r of rows)
-    if (r.kind === 'flaky_test') byTest.set(r.test, [...(byTest.get(r.test) ?? []), r])
-  const recent = (r: FlakyTestRow) => {
-    const at = Date.parse(r.ts)
-    return at <= nowMs && nowMs - at <= FLAKY_EVIDENCE_WINDOW_MS
-  }
-  const out: CrossBranchFlakyHit[] = []
-  for (const [test, testRows] of [...byTest].sort(([a], [b]) => a.localeCompare(b))) {
-    const live = testRows.filter(recent)
-    if (!live.length) continue
-    out.push({
-      kind: 'cross-branch',
-      test,
-      cases: [...new Set(live.flatMap(r => r.cases))].sort(),
-      ownerStream: flakyStream(test),
-      ledgerRef: `${FLAKY_LEDGER_FILE}#${live[live.length - 1].id}`,
-      failures: testRows.map(r => ({ baseSha: r.baseSha, at: r.ts })),
-    })
-  }
-  return out
-}
-
 function main(argv: readonly string[]): number {
   const args = parseArgs(argv)
   if (typeof args === 'string') {
@@ -126,7 +128,12 @@ function main(argv: readonly string[]): number {
     return 1
   }
   const graphs = importGraphSession()
-  const plan = planAutoQuarantine(doc, candidatesFrom(rows, args.nowMs), {
+  const candidates = flakyCandidates(rows, {
+    nowMs: args.nowMs,
+    ownerStream: flakyStream,
+    ledgerRef: r => `${FLAKY_LEDGER_FILE}#${r.id}`,
+  })
+  const plan = planAutoQuarantine(doc, candidates, {
     nowMs: args.nowMs,
     isKernelTest: f => isKernelOrCriticalTestFile(f) || readTestFileTags(f, args.root).kernel,
     isPureToolingTest: f => isPureToolingTest(f, { root: args.root, graphs }),
@@ -137,6 +144,27 @@ function main(argv: readonly string[]): number {
   const fold = foldFlakyLedger(rows)
   const ts = new Date(args.nowMs).toISOString()
   const intents: FlakyRow[] = []
+  const hatcheted = plan.hatchet.map(a => {
+    const status: HatchetStatus = args.dryRun ? { kind: 'would-cut' } : runHatchet(args.root, a)
+    if (status.kind === 'cut')
+      intents.push({
+        kind: 'flaky_hatcheted',
+        test: a.file,
+        cases: a.cases,
+        policy: SYSTEMATIC_HATCHET_POLICY,
+        ts,
+      })
+    return { file: a.file, cases: a.cases, ledgerRefs: a.ledgerRefs, status }
+  })
+  if (!args.dryRun)
+    for (const [test, added] of Map.groupBy(plan.added, e => e.file))
+      intents.push({
+        kind: 'flaky_quarantined',
+        test,
+        cases: added.map(e => e.testName),
+        expiresAt: added[0].autoQuarantine.expiresAt,
+        ts,
+      })
   const dispatchQueued: { test: string; stream: string; status: DispatchStatus }[] = []
   for (const test of [...new Set(plan.added.map(e => e.file))]) {
     const state = fold.get(test)
@@ -159,16 +187,18 @@ function main(argv: readonly string[]): number {
     testName: e.testName,
     expiresAt: e.autoQuarantine?.expiresAt ?? '',
   })
+  const refused = hatcheted.some(h => h.status.kind === 'refused')
   const summary = {
-    ok: true,
+    ok: !refused,
     dryRun: args.dryRun,
     quarantined: plan.added.map(brief),
+    hatcheted,
     rejected: plan.skipped,
     expiredPruned: plan.pruned.map(brief),
     dispatchQueued,
   }
   process.stdout.write(`${JSON.stringify(summary)}\n`)
-  return 0
+  return refused ? 1 : 0
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))
