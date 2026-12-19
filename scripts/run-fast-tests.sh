@@ -384,8 +384,6 @@ export FAST_TEST_PREV_QUARANTINE="$PREV_QUARANTINE_PATH"
 export FAST_TEST_FORBID_KERNEL_VERDICTS="$FORBID_KERNEL_VERDICTS"
 export FAST_TEST_AFFECTED_FIRST="${KOVO_AFFECTED_FIRST:-1}"
 export FAST_TEST_AFFECTED_BASE="${KOVO_AFFECTED_BASE:-main}"
-# Execution-tier diff base: the gate's base ref (post-merge sweeps pass the swept sha = a whole-tree sweep).
-export FAST_TEST_TIER_BASE="${KOVO_GATE_BASE_REF:-${KOVO_AFFECTED_BASE:-main}}"
 export FAST_TEST_BATCH_SEED="${KOVO_FAST_TEST_BATCH_SEED:-}"
 export FAST_TEST_UI_MODE="$UI_MODE"
 export FAST_TEST_UI_JOBS="${KOVO_UI_TEST_JOBS:-4}"
@@ -527,7 +525,6 @@ const discoveredSet = new Set(allDiscovered)
 
 // 2. Validate QUARANTINE.json (schema v2: per-case entries + R3-06 hardened rules): scripts/test-tiers.ts
 //    checkQuarantineManifest, the same in-process check tests/r3-06-quarantine.test.ts runs on the real manifest.
-const nowEnv = (process.env.FAST_TEST_NOW || '').trim()
 const quarantineCheck = quarantinePath
   ? checkQuarantineManifest({
       repoRoot,
@@ -543,7 +540,6 @@ const quarantineCheck = quarantinePath
         : skipGitCapCheck ? { kind: 'none' } : { kind: 'git' },
       forbidKernelVerdicts,
       today: todayStr,
-      nowMs: nowEnv && Number.isFinite(Date.parse(nowEnv)) ? Date.parse(nowEnv) : Date.now(),
       excluded: excludedMap,
       discovered: discoveredSet,
     })
@@ -671,31 +667,12 @@ function shardRunFiles() {
     .sort((a, b) => stratumOf(a) - stratumOf(b) || a.localeCompare(b))
     .filter((_, i) => i % shardTotal === shardIndex - 1)
 }
-const tierCandidates = onlyFilesActive
+// A fresh array: the admission pass below appends to it.
+const selectedRunFiles = onlyFilesActive
   ? onlyFiles.filter(f => !excludedMap.has(f))
   : shardActive
-    ? shardRunFiles()
-    : runFiles
-// Conditional ops-scripts / bench-harness tiers (scripts/lib/test-execution-tiers.mts), after shard packing so every
-// shard host splits the same inventory. Explicit file lists, --ui-only and --tests-dir runs are never tier-filtered.
-async function planTiers() {
-  const helper = resolve(repoRoot, 'scripts/lib/test-execution-tiers.mts')
-  if (onlyFilesActive || uiMode === 'only' || !isDefaultTestsDir || !existsSync(helper)) return null
-  try {
-    const mod = await import(pathToFileURL(helper).href)
-    const change = mod.readChangeSet(repoRoot, process.env.FAST_TEST_TIER_BASE || 'main', process.env)
-    const plan = mod.planExecutionTiers({ root: repoRoot, candidates: tierCandidates, change, env: process.env })
-    console.error(mod.formatTierPlan(plan))
-    return plan
-  } catch (err) {
-    console.error(`WARN: execution-tier planning failed, running every tier: ${err instanceof Error ? err.message : err}`)
-    return null
-  }
-}
-const tierPlan = await planTiers()
-const tierSkipped = tierPlan?.kind === 'graph-triggered' ? tierPlan.skipped : new Map()
-const executionTiers = tierPlan && { plan: tierPlan.kind, reason: tierPlan.reason, skipped: [...tierSkipped.keys()] }
-const selectedRunFiles = tierCandidates.filter(f => !tierSkipped.has(f))
+    ? [...shardRunFiles()]
+    : [...runFiles]
 
 if (checkOnly) {
   if (jsonOut) {
@@ -706,7 +683,6 @@ if (checkOnly) {
       // Always the exact list this invocation would run (full lane too: the gate-tree cache's inventory contract).
       selectedFiles: selectedRunFiles,
       ...(onlyFilesActive ? { skippedExcludedSelected: skippedSelectedExcluded } : {}),
-      ...(executionTiers ? { executionTiers } : {}),
       discovered: allDiscovered.length,
       fast: runFiles.length,
       uiMode,
@@ -1793,8 +1769,7 @@ if (filesWithNowPassing.length > 0) {
       const firstRun = filesWithNowPassing[sIdx++]
       const secondRun = await runOne(firstRun.file)
       for (const entry of firstRun.nowPassingQuarantined) {
-        // A flaky auto entry passing 2/2 is expected (it fails sometimes); it retires by its <=24h expiry instead.
-        if (secondRun.passingSet.has(entry.testName) && !entry.auto) {
+        if (secondRun.passingSet.has(entry.testName)) {
           staleEntries.push({
             file: entry.file,
             testName: entry.testName,
@@ -1923,7 +1898,6 @@ if (jsonOut) {
           skippedExcludedSelected: skippedSelectedExcluded,
         }
       : {}),
-    ...(executionTiers ? { executionTiers } : {}),
     wallSec,
     discovered: allDiscovered.length,
     fast: results.length,
