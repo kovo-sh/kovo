@@ -476,8 +476,8 @@ export function recordPreparedExchange(
   const echo = maskHopVaultEcho(p.vaultSecrets, {
     headers: res.headers ?? {},
     body: typeof res.body === 'string' ? res.body : '',
-    trailers: res.trailers,
-    binaryCustody: res.binaryCustody,
+    ...(res.trailers ? { trailers: res.trailers } : {}),
+    ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
   })
   const { headers: resHeaders, body: resBody } = echo
   const pInfo = personaInfoOf(core, persona)
@@ -489,7 +489,7 @@ export function recordPreparedExchange(
       ? { headers: p.vaultSecrets.labeledHeaders, body: p.vaultSecrets.labeledBody }
       : { headers: p.resolvedHeaders, body: p.resolvedBody }
   const committed = commitRoundExchange(core, state, {
-    recorderExchangeId: res.headers?.[EXCHANGE_ID_HEADER] ?? null,
+    recorderExchangeId: resHeaders[EXCHANGE_ID_HEADER] ?? null,
     persona,
     usedHandles,
     status: res.status,

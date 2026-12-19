@@ -489,7 +489,10 @@ test('(f) a target echoing a substituted user.secret value never leaks it throug
   assert.deepEqual(rt.loginBodies, [`{"account":"alice","password":"${VAULT_CREDENTIAL}"}`])
   const body = out.consoleLines.find(l => l.startsWith('BODY '))
   const header = out.consoleLines.find(l => l.startsWith('HEADER '))
-  assert.ok(body?.includes('"signedIn":true') && header !== undefined && header !== 'HEADER null', text)
+  assert.ok(
+    body?.includes('"signedIn":true') && header !== undefined && header !== 'HEADER null',
+    text,
+  )
   // ... while neither the plaintext nor its base64 encoding reaches the script or the round record.
   for (const leak of [VAULT_CREDENTIAL, Buffer.from(VAULT_CREDENTIAL).toString('base64')])
     assert.ok(!text.includes(leak), `plaintext leak ${leak}: ${text}`)
@@ -525,7 +528,8 @@ test('(f) maskHopVaultEcho masks every substituted password / apiKey / email ech
     wireBodyCarrier: undefined,
   })
   assert.equal(hop.secrets.kind, 'substituted')
-  for (const value of Object.values(ECHO_SLOTS)) assert.ok(hop.body?.includes(value) || hop.headers['x-api-key'] === value)
+  for (const value of Object.values(ECHO_SLOTS))
+    assert.ok(hop.body?.includes(value) || hop.headers['x-api-key'] === value)
   const echoed = JSON.stringify({ echo: ECHO_SLOTS, encoded: encodeURIComponent(ECHO_SLOTS.email) })
   const masked = maskHopVaultEcho(hop.secrets, {
     headers: {
@@ -534,7 +538,10 @@ test('(f) maskHopVaultEcho masks every substituted password / apiKey / email ech
     },
     body: echoed,
     trailers: { 'x-echo-trailer': ECHO_SLOTS.password },
-    binaryCustody: { bodyBase64: Buffer.from(`\xff${echoed}`, 'latin1').toString('base64'), truncated: false },
+    binaryCustody: {
+      bodyBase64: Buffer.from(`\xff${echoed}`, 'latin1').toString('base64'),
+      truncated: false,
+    },
   })
   const surface = JSON.stringify({
     ...masked,
@@ -555,7 +562,12 @@ test('(f) maskHopVaultEcho masks every substituted password / apiKey / email ech
     resolvedBody: '{}',
     wireBodyCarrier: undefined,
   })
-  const plain = { headers: { a: ECHO_SLOTS.apiKey }, body: echoed, trailers: undefined, binaryCustody: undefined }
+  const plain = {
+    headers: { a: ECHO_SLOTS.apiKey },
+    body: echoed,
+    trailers: undefined,
+    binaryCustody: undefined,
+  }
   assert.equal(maskHopVaultEcho(none.secrets, plain), plain)
 })
 
@@ -579,5 +591,6 @@ test('(f) a login persona registers its apiKey and email vault slots as exact se
   const builder = createSecretNeedleBuilder()
   builder.addPersona(persona, { refreshFromDisk: false })
   const values = new Set(builder.build().map(n => n.value))
-  for (const value of Object.values(ECHO_SLOTS)) assert.ok(values.has(value), `missing needle ${value}`)
+  for (const value of Object.values(ECHO_SLOTS))
+    assert.ok(values.has(value), `missing needle ${value}`)
 })

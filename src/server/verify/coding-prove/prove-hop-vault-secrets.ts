@@ -12,7 +12,7 @@
  * substituted value out of the hop's recorded response, exactly as `user.loginAs` masks its flow responses.
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { RuntimeResponseBinaryCustody } from '../../core/ports/kovo-scan-runtime.ts'
+import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
@@ -130,12 +130,10 @@ export function substituteHopVaultSecrets(
 }
 
 /** The response carriers of one answered hop a round records (and so a script, snapshot or HAR can read). */
-export interface HopResponseCarriers {
-  readonly headers: Readonly<Record<string, string>>
-  readonly body: string
-  readonly trailers: Readonly<Record<string, string>> | undefined
-  readonly binaryCustody: RuntimeResponseBinaryCustody | undefined
-}
+export type HopResponseCarriers = Pick<
+  RuntimeHttpResponse,
+  'headers' | 'body' | 'trailers' | 'binaryCustody'
+>
 
 /**
  * Mask every host-substituted vault value (and its encodings) out of an answered hop's response carriers. A hop that
@@ -148,26 +146,28 @@ export function maskHopVaultEcho(
   if (secrets.kind === 'none') return res
   const { masks } = secrets
   const mask = (text: string): string => redactExactValues(text, masks)
-  const maskFields = (fields: Readonly<Record<string, string>>): Record<string, string> =>
+  const maskFields = (fields: HopResponseCarriers['headers']): Record<string, string> =>
     Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, mask(value)]))
   const latin1Masks = masks.map(m => ({
     placeholder: m.placeholder,
     value: Buffer.from(m.value, 'utf8').toString('latin1'),
   }))
-  const binary = res.binaryCustody
+  const latin1Body = (b64: string): string => Buffer.from(b64, 'base64').toString('latin1')
+  const { trailers, binaryCustody } = res
   return {
     headers: maskFields(res.headers),
     body: mask(res.body),
-    trailers: res.trailers === undefined ? undefined : maskFields(res.trailers),
-    binaryCustody:
-      binary === undefined
-        ? undefined
-        : {
-            ...binary,
+    ...(trailers === undefined ? {} : { trailers: maskFields(trailers) }),
+    ...(binaryCustody === undefined
+      ? {}
+      : {
+          binaryCustody: {
+            ...binaryCustody,
             bodyBase64: Buffer.from(
-              redactExactValues(Buffer.from(binary.bodyBase64, 'base64').toString('latin1'), latin1Masks),
+              redactExactValues(latin1Body(binaryCustody.bodyBase64), latin1Masks),
               'latin1',
             ).toString('base64'),
           },
+        }),
   }
 }
