@@ -338,7 +338,8 @@ function samePlane(a: GrantHopSent, b: GrantHopSent): boolean {
   return sameSet(a.held, b.held) && sameSet(a.readings, b.readings)
 }
 
-const subset = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => [...a].every(v => b.has(v))
+const subset = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  [...a].every(v => b.has(v))
 
 /** `w` carried only values the probe's own request carried (`held` and `readings`); a blind side never replays. */
 function replaysProbe(w: GrantHopSent, probe: GrantHopSent): boolean {
@@ -461,7 +462,9 @@ export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeV
   // b1.2 / W1.6: the probe presents `v` at request slot `(plane, key)` exactly where the anchor's own request held it
   // (path segment `k` or query parameter `key`). Never a header or body value, never anchor-issued only.
   const anchorRequestSlot = (v: string): boolean =>
-    probe.requestPath.path.some((slot, k) => slot.has(v) && anchor.requestPath.path[k]?.has(v) === true) ||
+    probe.requestPath.path.some(
+      (slot, k) => slot.has(v) && anchor.requestPath.path[k]?.has(v) === true,
+    ) ||
     [...probe.requestPath.query].some(
       ([key, slot]) => slot.has(v) && anchor.requestPath.query.get(key)?.has(v) === true,
     )
@@ -691,7 +694,8 @@ function unattestedLink(
       }
   }
   const hostMinted = (v: string): boolean => input.hostMinted.has(v)
-  const folded = (vs: string[] | null): string[] | null => (vs === null ? null : vs.map(foldIdentity))
+  const folded = (vs: string[] | null): string[] | null =>
+    vs === null ? null : vs.map(foldIdentity)
   const carried = [
     unionPlane(relayPlane(anchor.sent), anchor.issued),
     ...owners.map(w => relayPlane(w.sent)),

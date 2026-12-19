@@ -773,7 +773,9 @@ describe('evaluateRunGrantIsolation: PGI W1.6 ruling 2', () => {
       doneOrder: null,
     })
     // A raw `seq` after the probe never discharges an owner write as `sent_after_probe` off the single timeline.
-    const run = [anchor(), control(2), probe(3), victim('late', 4, { method: 'PUT' })].map(unstamped)
+    const run = [anchor(), control(2), probe(3), victim('late', 4, { method: 'PUT' })].map(
+      unstamped,
+    )
     assert.equal(codeOf(isolate(run)), 'authority_unordered')
     assert.deepEqual(discharges(isolate(run, { unstampedAxis: 'single_timeline' })), [
       'control:clean_refusal',

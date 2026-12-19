@@ -160,7 +160,10 @@ function authorityCustody(axis: UnstampedAxis): SealCustody {
 }
 
 /** The sealed `ObligationView` over the run (`null`: the seal refused, fail closed). */
-function sealRunView(exchanges: readonly FactExchange[], custody: SealCustody): EvidenceView | null {
+function sealRunView(
+  exchanges: readonly FactExchange[],
+  custody: SealCustody,
+): EvidenceView | null {
   try {
     return sealLiveEvidenceView({
       kind: 'fact_exchanges',
@@ -411,7 +414,8 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
     .sort(byExchangeId)
   const sealed = [probe, anchor, ...others]
   const custodyView = sealFactCustodyView(sealed)
-  const view = custodyView === null ? null : sealRunView(sealed, authorityCustody(input.unstampedAxis))
+  const view =
+    custodyView === null ? null : sealRunView(sealed, authorityCustody(input.unstampedAxis))
   if (custodyView === null || view === null)
     return runGrantVeto(
       'seal',

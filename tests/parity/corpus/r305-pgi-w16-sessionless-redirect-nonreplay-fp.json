@@ -7,6 +7,8 @@
     "files": [
       "src/server/kernel/causal/authority-edge.ts",
       "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/support/wire-identity-floor.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts"
     ],
     "classes": [

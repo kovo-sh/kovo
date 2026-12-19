@@ -68,7 +68,8 @@ const set = (vs: readonly string[] | null): ReadonlySet<string> | null =>
 const pathSlots = (target: string): RequestPathSlots => {
   const [path = '', search = ''] = target.split('?')
   const query = new Map<string, Set<string>>()
-  for (const [k, v] of new URLSearchParams(search)) query.set(k, new Set([...(query.get(k) ?? []), v]))
+  for (const [k, v] of new URLSearchParams(search))
+    query.set(k, new Set([...(query.get(k) ?? []), v]))
   return { path: path.split('/').map(seg => new Set(seg === '' ? [] : [seg])), query }
 }
 const NO_SLOTS: RequestPathSlots = { path: [], query: new Map() }
@@ -284,7 +285,12 @@ describe('authority-edge: window and identity premises', () => {
   it('an anchor naming a prober identity vetoes (folded: zero padding, NFKC, case); handle_squat skips it', () => {
     const named = (issued: readonly string[]): AuthorityAnchor =>
       stamp(
-        { id: `anchor-${issued.join('-')}`, sent: plane([]), requestPath: NO_SLOTS, issued: set(issued) },
+        {
+          id: `anchor-${issued.join('-')}`,
+          sent: plane([]),
+          requestPath: NO_SLOTS,
+          issued: set(issued),
+        },
         [10, 11],
       )
     vetoed(run({ anchor: named([OBJ, '007']) }), 'authority_prober_identity_in_anchor')
@@ -842,7 +848,10 @@ describe('authority-edge: PGI W1.6 rulings 1-2', () => {
     )
     // Clean twin: a different UUID volunteered to the prober links nothing.
     const other = '6ba7b810-9dad-11d1-80b4-00c04fd430c8'
-    assert.equal(run({ anchor, proberHops: [hop('h-uuid-twin', [2, 3], [other])] }).kind, 'isolated')
+    assert.equal(
+      run({ anchor, proberHops: [hop('h-uuid-twin', [2, 3], [other])] }).kind,
+      'isolated',
+    )
   })
 
   it('ruling 1(b): a volunteered mailbox counts (`review6`), a dotted enum code never does (`c10v12` TP)', () => {
@@ -862,8 +871,10 @@ describe('authority-edge: PGI W1.6 rulings 1-2', () => {
       [10, 11],
     )
     assert.equal(
-      run({ anchor: enumAnchor, proberHops: [hop('h-list', [2, 3], ['cli_Hv3Pk7Rz2Wm9', ...ENUMS])] })
-        .kind,
+      run({
+        anchor: enumAnchor,
+        proberHops: [hop('h-list', [2, 3], ['cli_Hv3Pk7Rz2Wm9', ...ENUMS])],
+      }).kind,
       'isolated',
     )
   })
@@ -911,8 +922,16 @@ describe('authority-edge: PGI W1.6 rulings 1-2', () => {
     for (const w of [
       cand('w-bounce-token', { ...at, sent: [OBJ, TOKEN] }),
       cand('w-bounce-reading', { ...at, sent: [OBJ], readings: ['k'] }),
-      cand('w-bounce-owner', { ...at, actor: { grantor: 'owner', persona: 'principal_a' }, sent: [OBJ] }),
-      cand('w-bounce-outsider', { ...at, actor: { grantor: 'outsider', persona: 'p_c' }, sent: [OBJ] }),
+      cand('w-bounce-owner', {
+        ...at,
+        actor: { grantor: 'owner', persona: 'principal_a' },
+        sent: [OBJ],
+      }),
+      cand('w-bounce-outsider', {
+        ...at,
+        actor: { grantor: 'outsider', persona: 'p_c' },
+        sent: [OBJ],
+      }),
       cand('w-bounce-blind', { ...at, sent: null }),
     ])
       vetoed(run({ candidates: [w] }), 'authority_undischarged_exchange', w.id)
