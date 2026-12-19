@@ -172,6 +172,30 @@ export function freshControls(
   return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
 }
 
+const WITNESS_BEFORE_PROBE = need({ kind: 'before', a: 'ctrl', b: 'probe' }, 'control_after_probe')
+
+/**
+ * CC-R3 K3: a control's served capability witness (`canonical_op_denied`'s peer twin on its own object) is cited, so no
+ * window poisons on it: it is never write-quiet against the probe, yet it always precedes the probe and, under an
+ * anchored `control_first` order, the owner's post-control re-read (its write can never seat the observed flip).
+ */
+export function witnessOrderMiss(
+  p: FactEvidenceProjection,
+  probe: CustodyArm,
+  witnesses: readonly CustodyArm[],
+  order: ArmOrder,
+): Fail | null {
+  for (const arm of witnesses) {
+    const bound = { arms: { probe: probe.fact.exchangeId, ctrl: arm.fact.exchangeId }, groups: {} }
+    const r = evaluateObligationTree(WITNESS_BEFORE_PROBE, p.view, bound)
+    if (!r.ok) return fail('causal_boundary_uncontrolled', r)
+  }
+  if (order.kind === 'either_side' || order.reRead === null) return null
+  const { baseline, reRead } = order.reRead
+  const miss = postControlReReadMiss(p, probe, baseline, reRead, witnesses)
+  return miss === null ? null : primitiveMiss('causal_boundary_uncontrolled', 'neg_control', miss)
+}
+
 export function boundaryMiss(reject: NegControlReject): Fail {
   if (reject.reason === 'obligation_unsat')
     return fail('causal_boundary_uncontrolled', reject.unsat)

@@ -580,6 +580,8 @@ const boundaryControls = (b: Boundary): readonly string[] => {
     case 'role_denied':
     case 'sibling_op_denied':
       return [c.ctrl]
+    case 'canonical_op_denied':
+      return [c.ctrl, c.peerOwn]
     case 'capability_dominance':
       return [c.dominance.denied]
     case 'policy_toggle_diff':

@@ -62,6 +62,7 @@ import {
   boundaryMiss,
   fail,
   freshControls,
+  witnessOrderMiss,
   OBSERVER_IS_OTHER,
   OWN_TARGET_DELTA,
   primitiveMiss,
@@ -97,6 +98,7 @@ import {
   assertNeverEffect,
   assertNeverEntitlement,
   controlArms,
+  controlWitnessArms,
   victimArm,
   controlQuietWrites,
   victimOwnsTarget,
@@ -188,7 +190,9 @@ const ANON_ROUND_WRITE_CREDENTIALED = primitiveMiss(
 
 /** The arms a control kind cites are the host's own anonymous / third-tenant controls, or same-tenant role arms. */
 const armsOf = (kind: NegControlKind): 'host_controls' | 'role_arms' =>
-  kind === 'anon_denied' || kind === 'peer_denied' ? 'host_controls' : 'role_arms'
+  kind === 'anon_denied' || kind === 'peer_denied' || kind === 'canonical_op_denied'
+    ? 'host_controls'
+    : 'role_arms'
 
 function boundaryStage<D extends BoundaryDimension>(
   p: FactEvidenceProjection,
@@ -207,7 +211,10 @@ function controlOrderMiss<D extends BoundaryDimension>(
 ): Fail | null {
   const probe = spec.claim.probe
   const order = armOrderOf(spec.effect, spec.entitlement, probe, armsOf(spec.control.kind))
-  return freshControls(p, probe, controlArms(spec.control), spec.effect, order)
+  return (
+    freshControls(p, probe, controlArms(spec.control), spec.effect, order) ??
+    witnessOrderMiss(p, probe, controlWitnessArms(spec.control), order)
+  )
 }
 
 /** The one dimension each custody kind serves (a decoded or cast spec pairing any other fails closed). */
