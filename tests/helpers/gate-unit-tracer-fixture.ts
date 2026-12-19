@@ -1,6 +1,6 @@
 /**
  * Gate unit cache twins' fixture: the unit tracer as a synthetic checkout carries it (`test-import-trace.mts` and its
- * hook module `gate-unit-cache-tracer-hooks.mts`, type-stripped once into `<dir>/*.mjs` so every traced unit process
+ * hook modules `gate-unit-cache-tracer-hooks.mts` / `gate-unit-cache-host-paths.mts`, type-stripped once into `<dir>/*.mjs` so every traced unit process
  * loads plain JS instead of re-stripping them), and `twin`: one synthetic checkout whose `unit.mjs` runs as a real
  * traced unit root (`runTracedUnit`) under a shadow session.
  */
@@ -17,13 +17,17 @@ import {
 } from '../../scripts/lib/gate-unit-cache.mts'
 
 const LIB = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'scripts', 'lib')
-const MODULES = ['test-import-trace', 'gate-unit-cache-tracer-hooks'] as const
+const MODULES = [
+  'test-import-trace',
+  'gate-unit-cache-tracer-hooks',
+  'gate-unit-cache-host-paths',
+] as const
 const stripped = new Map(
   MODULES.map(m => [
     m,
-    stripTypeScriptTypes(readFileSync(join(LIB, `${m}.mts`), 'utf8')).replaceAll(
-      "./gate-unit-cache-tracer-hooks.mts'",
-      "./gate-unit-cache-tracer-hooks.mjs'",
+    MODULES.reduce(
+      (js, dep) => js.replaceAll(`./${dep}.mts'`, `./${dep}.mjs'`),
+      stripTypeScriptTypes(readFileSync(join(LIB, `${m}.mts`), 'utf8')),
     ),
   ]),
 )

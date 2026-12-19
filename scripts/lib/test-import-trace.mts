@@ -45,6 +45,7 @@ import {
   type UnitState,
   type UnitTraceLine,
 } from './gate-unit-cache-tracer-hooks.mts'
+import { HOST_PATHS_HREF } from './gate-unit-cache-host-paths.mts'
 import type { Taint as UnitTaint } from './gate-unit-cache.mts'
 
 export const IMPORT_TRACE_DIR_ENV = 'KOVO_IMPORT_TRACE_DIR'
@@ -349,6 +350,7 @@ export function installUnitTrace(outDir: string): void {
   if (urlToken === null) {
     noteRead(st, raw, fileURLToPath(UNIT_TRACER_HREF), false)
     noteRead(st, raw, fileURLToPath(HOOKS_HREF), false)
+    noteRead(st, raw, fileURLToPath(HOST_PATHS_HREF), false)
   }
   process.execArgv.forEach((a, i) => {
     const spec =
