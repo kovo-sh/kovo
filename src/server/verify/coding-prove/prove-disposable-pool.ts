@@ -185,7 +185,8 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
       default:
         assertNever(rotation)
     }
-    for (const [placeholder, entry] of entries) deps.run.retired.set(placeholder, endedEntryOf(entry))
+    for (const [placeholder, entry] of entries)
+      deps.run.retired.set(placeholder, endedEntryOf(entry))
     leases.length = 0
     entries.clear()
     current = null

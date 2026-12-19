@@ -41,7 +41,9 @@ const hits: { readonly path: string; readonly body: string }[] = []
 let origin = ''
 
 function reply(res: ServerResponse, status: number, value: unknown, headers = {}): void {
-  res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value))
+  res
+    .writeHead(status, { 'content-type': 'application/json', ...headers })
+    .end(JSON.stringify(value))
 }
 
 function handle(req: IncomingMessage, res: ServerResponse, raw: string): void {
@@ -268,7 +270,10 @@ describe('RSR-W0 kovo.http refuses unsubstituted secret placeholders (zero hops)
       timeoutMs: 10_000,
     })
     const lines = out.consoleLines.join('\n')
-    assert.match(lines, /REFUSED kovo\.http: the request carries a user\.secret\(\) \/ kovo\.users\.disposable\(\)/)
+    assert.match(
+      lines,
+      /REFUSED kovo\.http: the request carries a user\.secret\(\) \/ kovo\.users\.disposable\(\)/,
+    )
     assert.match(lines, /HEADER kovo\.http: the request carries/)
     assert.match(lines, /PUBLIC 200/, lines)
     const sent = hits.slice(from)

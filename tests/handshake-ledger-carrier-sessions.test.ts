@@ -245,10 +245,14 @@ describe('C104a Edge E3: carrier-isolated persona rides', () => {
   it('a carrier_isolated send carries only the carrier: script Cookie dropped, broker re-auth off', async () => {
     const sent: { persona: string; req: RuntimeHttpRequest }[] = []
     const sessions: HostPersonaSessions = new Map()
-    const send = hostPersonaSessionSend(async (persona, req) => {
-      sent.push({ persona, req })
-      return { status: 200, headers: {}, body: `token ${BEARER}` }
-    }, sessions, UNBOUND_HOP_CUSTODY)
+    const send = hostPersonaSessionSend(
+      async (persona, req) => {
+        sent.push({ persona, req })
+        return { status: 200, headers: {}, body: `token ${BEARER}` }
+      },
+      sessions,
+      UNBOUND_HOP_CUSTODY,
+    )
     sessions.set('auth-handshake:api', {
       kind: 'registered',
       incarnation: { tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },

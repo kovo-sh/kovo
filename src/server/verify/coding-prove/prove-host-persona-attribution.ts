@@ -16,6 +16,7 @@ import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/k
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
+import { headerOf } from './prove-wire-diff.ts'
 import type { HostPersonaIncarnation } from './prove-host-persona-sessions.ts'
 
 /** The host persona id a hop rode as and the incarnation (sign-in) of that id it rode. */
@@ -49,7 +50,8 @@ export function attributeHostPersonaHop(
   attribution: HostPersonaAttribution,
 ): boolean {
   const factLog = evidenceFactLog(evidence)
-  const id = res.headers[EXCHANGE_ID_HEADER]
+  // Host-stamped by the recording transport over the target's own headers (never a target-authored id).
+  const id = headerOf(res.headers, EXCHANGE_ID_HEADER)
   const fact = factLog === undefined || id === undefined ? undefined : factLog.getExchange(id)
   if (fact === undefined || FACT_HOST_PERSONA.has(fact)) return false
   const sentOrigin = URL.canParse(sent.url) ? new URL(sent.url).origin : null

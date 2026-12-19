@@ -53,7 +53,9 @@ const sessions = new Map<string, string>([[SHARED_SID, 'tenant-a']])
 let origin = ''
 
 function reply(res: ServerResponse, status: number, value: unknown, headers = {}): void {
-  res.writeHead(status, { 'content-type': 'application/json', ...headers }).end(JSON.stringify(value))
+  res
+    .writeHead(status, { 'content-type': 'application/json', ...headers })
+    .end(JSON.stringify(value))
 }
 
 function handle(req: IncomingMessage, res: ServerResponse, raw: string): void {
