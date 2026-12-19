@@ -70,7 +70,20 @@ test('no note on the tip (git exit 1) is none: an unmarked tip owes nothing', t 
 test('a valid note reads back as the mark', t => {
   const f = fixture(t)
   const mark = { lane: SCOPED_GATE_LANE, stateDir: f.gateState, baseSha: f.sha, fastLane: 'graph' }
-  f.git('notes', `--ref=${NOTES_REF}`, 'add', '-f', '-m', JSON.stringify(mark), f.sha)
+  // Explicit identity: the hermetic fast-test env has no global git config.
+  f.git(
+    '-c',
+    'user.name=t',
+    '-c',
+    'user.email=t@t',
+    'notes',
+    `--ref=${NOTES_REF}`,
+    'add',
+    '-f',
+    '-m',
+    JSON.stringify(mark),
+    f.sha,
+  )
   assert.deepEqual(readSweepMark(f.repo, f.sha), { kind: 'mark', mark })
 })
 
