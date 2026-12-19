@@ -90,6 +90,7 @@ const FAIL_REASONS: readonly string[] = [
   'unwired',
   'static',
   'parity-pin',
+  'proof-gt-replay',
 ] satisfies PreEnqueueFailReason[]
 const isFailReason = (v: unknown): v is PreEnqueueFailReason =>
   typeof v === 'string' && FAIL_REASONS.includes(v)

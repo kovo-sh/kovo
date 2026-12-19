@@ -124,6 +124,7 @@ const LOCK_SCOPE: Readonly<Record<PreEnqueueFailReason, LockScope>> = {
   'provider-secret': 'own',
   'stale-revert': 'own',
   'parity-pin': 'own',
+  'proof-gt-replay': 'whole-tree',
   'cutover-deferral': 'own',
   'prove-flip-not-met': 'own',
   'contract-change': 'own',
