@@ -275,7 +275,7 @@ const PINNED_OUTCOME_CHECKS: Counts = {
   'src/server/kernel/support/grant-ablation-witness.ts::grantAblationDischarges::semanticOutcome': 1,
   'src/server/kernel/support/observed-read-semantics.ts::cleanPostAnswer::semanticOutcome': 1,
   'src/server/kernel/support/rbac-priv-control.ts::isOk2xx::semanticOutcome': 1,
-  'src/server/kernel/support/rbac-probe-marker.ts::wholeJsonRead::semanticOutcome': 1,
+  'src/server/kernel/support/rbac-slot-delta.ts::wholeJsonRead::semanticOutcome': 1,
   'src/server/kernel/support/redirect-live-submit-nav.ts::isSubmit::outcome': 2,
   'src/server/kernel/support/redirect-live-submit-nav.ts::liveSubmitNavWitnessError::outcome': 2,
   'src/server/kernel/support/tenancy-visibility-helpers.ts::isDeniedOrNotFoundFact::semanticOutcome': 2,
