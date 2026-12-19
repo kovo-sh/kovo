@@ -20,9 +20,20 @@
  *    rotates: a `429` keeps the lease live (counted, never excluded), and Round 2 of the same proof call re-leases
  *    Round 1's identity (fresh placeholders, same account). The lease retires at its proof's Round 2 end; a proof that
  *    never reaches Round 2 drops it with the proof call (the pinned map is keyed on the proof call's own scope).
+ *
+ * RSR P1 #5a, the vault pool (`kovo.users.disposableUser`): a closed-registration target cannot sign up a fresh
+ * account, so the operator pre-provisions vault personas with `lifecycle: 'round_owned_disposable'`. Their credentials
+ * stay in vault custody exactly like a shared persona's (the broker injects them; the script only holds a `KovoUser`
+ * handle). Every round allocates the first `unused` pool persona (run persona order) at round open: Round 1 holds pool
+ * user 1, Round 2 rotates to pool user 2, and round end retires the held user for the run, so a retired account is
+ * NEVER re-issued; an empty pool (or none configured) yields `undefined`. A pool persona is visible (`kovo.http`, ws,
+ * `kovo.browser`, `loginAs`) only to the round holding it (`disposableUserVisible`). FP-2: a pinned (rate-limit) proof's
+ * Round 1 user is parked `pinned` at Round 1's end and re-held by that proof's Round 2 (never a fresh account), then
+ * retired at Round 2's end; a pinned proof that never reaches Round 2 leaves its user parked, never re-issued.
  */
 import { randomBytes } from 'node:crypto'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
+import type { PersonaLifecycle } from '../../../domain.ts'
 import { assertNever } from '../../run-status.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import type { SecretPlaceholderEntry } from './prove-secret-placeholders.ts'
@@ -91,6 +102,19 @@ export function disposableRotationOf(
   }
 }
 
+/** One `round_owned_disposable` vault persona's pool slot (module doc): `unused -> held -> (pinned -> held ->) retired`. */
+export type VaultDisposableSlot =
+  | { readonly kind: 'unused' }
+  | { readonly kind: 'held'; readonly round: object }
+  | { readonly kind: 'pinned'; readonly proof: object }
+  | { readonly kind: 'retired' }
+
+/** Vault pool counters: a user allocated, re-held by its pinned proof's Round 2, retired, or none left to allocate. */
+export const DISPOSABLE_VAULT_ALLOCATED_COUNTER = 'coding_prove.disposable.vault_allocated'
+export const DISPOSABLE_VAULT_PINNED_REUSED_COUNTER = 'coding_prove.disposable.vault_pinned_reused'
+export const DISPOSABLE_VAULT_RETIRED_COUNTER = 'coding_prove.disposable.vault_retired'
+export const DISPOSABLE_VAULT_EMPTY_COUNTER = 'coding_prove.disposable.vault_pool_empty'
+
 /** The run-scoped pool (`ProveHostCore.disposablePool`): the lease ordinal allocator and every ended lease. */
 export interface DisposableRunPool {
   /** Fresh on every lease, never reused across rounds. */
@@ -99,11 +123,61 @@ export interface DisposableRunPool {
   readonly retired: Map<string, SecretPlaceholderEntry>
   /** Proof call scope -> its pinned identity (FP-2): disposed with the proof call, never an unbounded run map. */
   readonly pinned: WeakMap<object, DisposableLease>
+  /** Vault pool persona id -> its slot, in run persona order (bounded by the run's configured persona set). */
+  readonly vaultUsers: Map<string, VaultDisposableSlot>
 }
 
-export function openDisposableRunPool(): DisposableRunPool {
+/** The run pool over the run's personas: every `round_owned_disposable` one seeds an `unused` vault slot. */
+export function openDisposableRunPool(
+  personas: readonly { readonly id: string; readonly lifecycle?: PersonaLifecycle }[],
+): DisposableRunPool {
   let ordinal = 0
-  return { nextOrdinal: () => ordinal++, retired: new Map(), pinned: new WeakMap() }
+  const vaultUsers = new Map<string, VaultDisposableSlot>()
+  for (const p of personas)
+    if (p.lifecycle === 'round_owned_disposable') vaultUsers.set(p.id, { kind: 'unused' })
+  return { nextOrdinal: () => ordinal++, retired: new Map(), pinned: new WeakMap(), vaultUsers }
+}
+
+/** True unless `persona` is a vault pool persona the round `round` does not hold (unused, parked or retired). */
+export function disposableUserVisible(
+  run: Pick<DisposableRunPool, 'vaultUsers'>,
+  round: object,
+  persona: string,
+): boolean {
+  const slot = run.vaultUsers.get(persona)
+  return slot === undefined || (slot.kind === 'held' && slot.round === round)
+}
+
+/** Allocate the round's vault pool user (module doc): its pinned proof's parked user, else the first unused one. */
+function allocateVaultUser(deps: RoundDisposableDeps): string | undefined {
+  const { run, rotation, round } = deps
+  if (rotation.kind === 'pinned') {
+    for (const [id, slot] of run.vaultUsers) {
+      if (slot.kind !== 'pinned' || slot.proof !== rotation.proof) continue
+      run.vaultUsers.set(id, { kind: 'held', round })
+      deps.onCounter(DISPOSABLE_VAULT_PINNED_REUSED_COUNTER)
+      return id
+    }
+  }
+  for (const [id, slot] of run.vaultUsers) {
+    if (slot.kind !== 'unused') continue
+    run.vaultUsers.set(id, { kind: 'held', round })
+    deps.onCounter(DISPOSABLE_VAULT_ALLOCATED_COUNTER)
+    return id
+  }
+  if (run.vaultUsers.size > 0) deps.onCounter(DISPOSABLE_VAULT_EMPTY_COUNTER)
+  return undefined
+}
+
+/** Round end of the round's vault user: parked for its pinned proof's Round 2, else retired for the run. */
+function endVaultUser(deps: RoundDisposableDeps, id: string): void {
+  const { rotation } = deps
+  if (rotation.kind === 'pinned' && !rotation.final) {
+    deps.run.vaultUsers.set(id, { kind: 'pinned', proof: rotation.proof })
+    return
+  }
+  deps.run.vaultUsers.set(id, { kind: 'retired' })
+  deps.onCounter(DISPOSABLE_VAULT_RETIRED_COUNTER)
 }
 
 export interface RoundDisposableDeps {
@@ -116,6 +190,8 @@ export interface RoundDisposableDeps {
   readonly atRoundEnd: (fn: () => void) => void
   /** The round's rotation (`disposableRotationOf`). */
   readonly rotation: DisposableRotation
+  /** The round's identity (its `RoundState`): the holder of its vault pool user. */
+  readonly round: object
   readonly onCounter: (name: string) => void
 }
 
@@ -124,6 +200,8 @@ export interface RoundDisposablePool {
   readonly account: () => DisposableAccount
   /** One external-flow hop as sent (placeholders substituted) and its status: a `429` excludes the leases it carried. */
   readonly observeHop: (sent: RuntimeHttpRequest, status: number) => void
+  /** `kovo.users.disposableUser`: the vault pool persona id this round holds (`undefined`: pool empty / none). */
+  readonly vaultUser: string | undefined
 }
 
 const placeholderOf = (): string => `kovo-secret-${randomBytes(12).toString('hex')}`
@@ -163,6 +241,8 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
   for (const [placeholder, entry] of deps.run.retired) deps.placeholders.set(placeholder, entry)
   let current: { readonly lease: DisposableLease; readonly account: DisposableAccount } | null =
     null
+  // Held for the whole round: a `429` never rotates it mid-round (a stable `KovoUser` handle), only round end does.
+  const vaultUser = allocateVaultUser(deps)
   const retire = (lease: DisposableLease, reason: DisposableRetirement): void => {
     if (lease.state.kind === 'retired') return
     lease.state = { kind: 'retired', reason }
@@ -171,6 +251,7 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
     )
   }
   deps.atRoundEnd(() => {
+    if (vaultUser !== undefined) endVaultUser(deps, vaultUser)
     switch (rotation.kind) {
       case 'rotating':
         for (const lease of leases) retire(lease, 'round_ended')
@@ -220,6 +301,7 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
     return hold(minted)
   }
   return Object.freeze({
+    vaultUser,
     account: () => {
       if (current === null || current.lease.state.kind !== 'leased') current = lease()
       return current.account

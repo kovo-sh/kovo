@@ -6,7 +6,7 @@
  * verify entry points (retired in DEL-LEGACY W1/W2A), so those modules carry no live edge. Nothing here evaluates the kernel: mint ledgers, own-scope
  * builders, role premises, fact logs and the rejection lead tap are host custody only.
  */
-import type { PersonaPlantedRow } from '../../../../domain.ts'
+import type { PersonaLifecycle, PersonaPlantedRow } from '../../../../domain.ts'
 import {
   personaRoutingHeaders,
   type PersonaRoutingAttestation,
@@ -139,6 +139,8 @@ export interface GrantProvePersonaAttestations {
   /** The vault's host-attested DB-plant row handles of `seedMarkers` (`ResolvedPersona.plantedRows`). */
   readonly seedRows: readonly PersonaPlantedRow[]
   readonly routingHeaders: Readonly<Record<string, PersonaRoutingAttestation>>
+  /** The vault lifecycle (`ResolvedPersona.lifecycle`): a `round_owned_disposable` persona is a pool user. */
+  readonly lifecycle: PersonaLifecycle
 }
 
 /**
@@ -156,9 +158,20 @@ export function grantProvePersonaAttestationsOf(
     byHandle.set(m.ownerPersona, [...(byHandle.get(m.ownerPersona) ?? []), m.canary])
   return (id, tenant) => {
     const grant = personas?.get(id)
-    if (!grant) return { seedMarkers: [], seedRows: [], routingHeaders: {} }
+    if (!grant) return { seedMarkers: [], seedRows: [], routingHeaders: {}, lifecycle: 'shared' }
     const seedMarkers = tenant && grant.handle ? (byHandle.get(grant.handle) ?? []) : []
     const seedRows = (grant.plantedRows ?? []).filter(r => seedMarkers.includes(r.plaintext))
-    return { seedMarkers, seedRows, routingHeaders: personaRoutingHeaders(grant) }
+    const lifecycle = grant.lifecycle ?? 'shared'
+    return { seedMarkers, seedRows, routingHeaders: personaRoutingHeaders(grant), lifecycle }
   }
+}
+
+/**
+ * The `CodingProvePersonaInfo.lifecycle` spread of a grant persona: only a vault pool persona carries the key, so every
+ * `shared` projection (live seam and retests alike) stays byte-identical to its pre-pool shape.
+ */
+export function disposableLifecycleOf(lifecycle: PersonaLifecycle): {
+  readonly lifecycle?: 'round_owned_disposable'
+} {
+  return lifecycle === 'round_owned_disposable' ? { lifecycle } : {}
 }
