@@ -81,7 +81,18 @@ function setup(t: TestContext) {
   const runLoop = (tag: string, extra: string[]) => {
     const poolLog = join(dir, `${tag}-pool.jsonl`)
     const logDir = join(dir, `${tag}-logs`)
-    const argv = ['--worktree', wt, '--base', base, '--bypass-id', BYPASS, '--review-id', RID, '--max-rounds', '1']
+    const argv = [
+      '--worktree',
+      wt,
+      '--base',
+      base,
+      '--bypass-id',
+      BYPASS,
+      '--review-id',
+      RID,
+      '--max-rounds',
+      '1',
+    ]
     argv.push('--max-fuzz-fixes', '0', '--fuzz-attested', landed, '--log-dir', logDir, ...extra)
     const r = spawnSync(process.execPath, [LOOP, ...argv], {
       cwd: wt,
