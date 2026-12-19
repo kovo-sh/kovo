@@ -162,6 +162,11 @@ await kovo.http(principal_a.id, route, {
 const { writer: principal_a, viewer: principal_b } = kovo.principals('distinct_pair')
 const nonce = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + nonce + "')"
+// The clean twin: the SAME page rendered by principal_b BEFORE the write, armed with the same handle.
+const control_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
+  attestationNonce: nonce,
+  role: 'control',
+})
 await kovo.http(principal_a.id, '/fixture-a/comments', {
   method: 'POST',
   json: { body: '<script>' + call + '</script>' },
@@ -169,11 +174,6 @@ await kovo.http(principal_a.id, '/fixture-a/comments', {
 const variant_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments', {
   attestationNonce: nonce,
   role: 'probe',
-})
-// The clean twin: the same page without the planted payload, armed with the same handle.
-const control_arm = await kovo.browser.visit(principal_b.id, '/fixture-a/comments?plain=1', {
-  attestationNonce: nonce,
-  role: 'control',
 })
 console.log('attested', [variant_arm.c8Attested, control_arm.c8Attested])
 `,

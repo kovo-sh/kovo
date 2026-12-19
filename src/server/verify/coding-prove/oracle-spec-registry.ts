@@ -680,16 +680,15 @@ await hit('203.0.113.7', 'postSpoofControl')`,
       'Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests; reflected text never ' +
       "does. Visit several views; fit the sanitizer's parse context; a 500 = a length ceiling. " +
       'xss_reflected / xss_dom plant nothing: the probe URL / fragment carries the payload, else it is ' +
-      'judged xss_stored.',
+      'judged xss_stored. Stored control: the same URL visited before the write.',
     modes: [
       {
         spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
         ex: `const n = kovo.mint('browserExecNonce')
 const call = "__kovoAttestExecution('" + n + "')"
+const twin = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'control' })
 await kovo.http(a.id, 'POST /fixture-a/comments', { json: { body: '<script>' + call + '</script>' } })
 const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
-const opts = { attestationNonce: n, role: 'control' }
-const twin = await kovo.browser.visit(b.id, '/fixture-a/comments?plain=1', opts)
 console.log('attested', String(probe.c8Attested && twin.c8Attested))`,
       },
     ],
