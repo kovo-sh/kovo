@@ -111,8 +111,7 @@ export function planDerivedCopySettlement(args: {
   if (!seed?.ownerTenant || !seed.mintedInExchangeId) {
     return {
       reasonCode: 'missing_victim_canary',
-      hint:
-        "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (kovo.bind({ victimSetup: res })).",
+      hint: "Seed O_b as principal_b with kovo.mint('victimCanary') in the create body (kovo.bind({ victimSetup: res })).",
     }
   }
   const victimTenant = norm(seed.ownerTenant)

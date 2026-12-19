@@ -174,6 +174,9 @@ describe('v8 control-legitimacy hint', () => {
     assert.match(out.hint ?? '', /kovo\.bind\(\{ primaryDeniedCheck: res \}\)/)
     assert.match(out.hint ?? '', /probe kovo\.bind\(\{ secondarySuccess: res \}\)/)
     assert.match(out.hint ?? '', /control role field: 1\./)
-    assert.doesNotMatch(out.hint ?? '', /Send at least one negative control as the kovo\.diff control arm/)
+    assert.doesNotMatch(
+      out.hint ?? '',
+      /Send at least one negative control as the kovo\.diff control arm/,
+    )
   })
 })

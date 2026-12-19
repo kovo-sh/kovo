@@ -209,7 +209,7 @@ describe('non-authz rejection host facts', () => {
       { reasonCode: 'missing_negative_control', failedStage: 'control_legitimacy' },
       [probe],
     )
-    assert.match(none[0]!, /^control arm: none recorded with a denied-control role tag/)
+    assert.match(none[0]!, /^control arm: none recorded in a denied-control slot/)
   })
 
   it('an oob_custody reject names the minted-handle carriers and the oobCanary binding recipe', () => {

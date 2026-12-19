@@ -98,7 +98,10 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   const arms = (role: string): [RecordedProveExchange, ...RecordedProveExchange[]] => {
     const [first, ...rest] = armsOf(role)
     if (first === undefined)
-      throw new ClaimGap('missing_witness_role', `Bind the ${role} arm: kovo.bind({ ${role}: res }).`)
+      throw new ClaimGap(
+        'missing_witness_role',
+        `Bind the ${role} arm: kovo.bind({ ${role}: res }).`,
+      )
     return [first, ...rest]
   }
   const args = effectiveProveArgs(state.bindings)

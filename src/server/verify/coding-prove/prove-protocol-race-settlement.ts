@@ -118,7 +118,7 @@ export function freshStateOf(
 
 const FRESH_STATE_FIX =
   "each twin needs its own freshState setup (kovo.bind({ freshState: res })) carrying a fresh kovo.mint('mutationCanary') " +
-  'handle (or whose 2xx JSON response serves ONE value every arm of the twin sends), sent before the twin\'s beforeRead ' +
+  "handle (or whose 2xx JSON response serves ONE value every arm of the twin sends), sent before the twin's beforeRead " +
   '(kovo.bind({ beforeRead: res }))'
 
 /** Twin custody: each burst's bracketing readbacks and the fresh state its own setup minted (handle or adopt). */
@@ -137,7 +137,7 @@ export function shapeSerialTwinRace(
   if (emptyBurst.length > 0) {
     const gap =
       `no ${emptyBurst.join(' / ')} burst exchange was recorded (bind every burst request: ` +
-      'kovo.bind({ parallel: [res, ...] }) / kovo.bind({ serial: [res, ...] }))'
+      `${emptyBurst.map(slot => `kovo.bind({ ${slot}: [res, ...] })`).join(' / ')})`
     return { kind: 'burst_missing', gap }
   }
   const built = raceTranscriptOf(core, xs)

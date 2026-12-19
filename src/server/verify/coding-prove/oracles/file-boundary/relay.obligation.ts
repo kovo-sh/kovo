@@ -25,22 +25,15 @@ import {
 /** The `fsSentinel` mint line every `file_boundary` repair hint quotes. */
 export const FS_SENTINEL_MINT =
   "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
-/** Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup / arm shape (keyed by kernel code). */
+/**
+ * Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup (keyed by kernel code); every other
+ * code relays the route note (its v2 `benignControl` / `variant` slot recipe) beside the kernel's own reason.
+ */
 const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>>> = {
   sentinel_inside_web_root:
     "webRoot must be the target's own absolute served / upload dir (never / or a parent of the OS temp dir): " +
     `${FS_SENTINEL_MINT} plants s.path outside it.`,
   sentinel_location_invalid: `webRoot must be an absolute, normalised path: ${FS_SENTINEL_MINT}.`,
-  benign_control_tripped_sentinel:
-    'the benignControl slot must request an in-root benign name on the same route, never s.path / s.dir.',
-  no_out_of_root_write:
-    "the variant slot must write into s.dir out of root (enough '../' segments, or absolute s.dir), then " +
-    "kovo.mint('fsSnapshot').",
-  nonce_mismatch: 'the file the variant slot writes into s.dir must contain exactly s.nonce.',
-  nonce_in_control_request: 'keep s.nonce out of the benignControl slot; only the variant slot carries it.',
-  foreign_activity_in_window:
-    "after kovo.mint('fsSentinel') send only the benignControl and variant slots (or the variant's exact retry); set " +
-    'up before the mint.',
 }
 
 /**

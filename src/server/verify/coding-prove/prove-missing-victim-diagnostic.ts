@@ -191,7 +191,7 @@ function missingVictimHop(
             ? `Recipe (no canary): ${WRITE_RECIPE}.`
             : 'Recipe: mint a canary via kovo.mint("victimCanary"), have the victim-tenant owner persona write it into a ' +
               'text field of an object it owns in a 2xx setup (kovo.bind({ victimSetup: res })), then probe that object ' +
-              "cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object " +
+              'cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object ' +
               "id the owner's authenticated 2xx response returned; the host binds it by firstSight (it never guesses ids)."),
   }
 }
