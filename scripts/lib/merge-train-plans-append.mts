@@ -7,22 +7,21 @@
  * each hunk becomes ours, a blank line, then theirs. Any hunk with base lines, a missing stage (add/add,
  * modify/delete), a file without a trailing newline, or text colliding with the marker lines stays a conflict.
  * A `git merge-file` run that named no verdict (spawn failure, signal, error exit) is an `infra_fault` the caller
- * retries, never a conflict refusal of the branch.
+ * retries, never a conflict refusal of the branch; so is a failed `git add` of the resolved ledger (merge-infra-git.mts).
  */
-import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { trainGitEnv } from './merge-batch-landing.mts'
+import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { stageText } from './merge-train-conflict-stages.mts'
+import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import {
   assertNever,
-  type ChildExit,
-  childVerdict,
-  closeExit,
+  conclusive,
   type FaultOutcome,
   faultOutcome,
   foldInfraVerdict,
+  inconclusive,
+  type InfraVerdict,
 } from './merge-infra-verdict.mts'
 
 type Env = Record<string, string | undefined>
@@ -48,15 +47,6 @@ const [OURS, BASE, SEP, THEIRS] = ['<', '|', '=', '>'].map(ch => ch.repeat(MARKE
   string,
   string,
 ]
-
-function gitOut(cwd: string, args: readonly string[], env: Env) {
-  return spawnSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    env: ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) }),
-    maxBuffer: 64 << 20,
-  })
-}
 
 /** Replace every diff3 conflict hunk of `merged` by ours + blank line + theirs; any base line in a hunk refuses. */
 function keepBothSides(merged: string): AppendMerge {
@@ -96,17 +86,19 @@ function mergeAppendOnly(sides: readonly [string, string, string], env: Env): Ap
     })
     const labels = ['-L', 'ours', '-L', 'base', '-L', 'theirs']
     const args = ['merge-file', '-p', '--diff3', `--marker-size=${MARKER_WIDTH}`, ...labels]
-    const r = gitOut(dir, [...args, ours!, base!, theirs!], env)
-    const exit: ChildExit = r.error
-      ? { kind: 'spawn_error', message: r.error.message }
-      : closeExit(r.status, r.signal, '')
+    const r = trainGit(dir, [...args, ours!, base!, theirs!], env)
     // exit: 0 clean, 1..127 conflict count, other = error (no verdict); a clean re-merge contradicts the index (refuse)
-    const read = childVerdict(exit, 'git merge-file', code =>
-      code === 0 ? refuse('clean re-merge contradicts the index') : code <= 127 ? r.stdout : null,
-    )
+    const read: InfraVerdict<string | FaultOutcome> =
+      r.kind === 'fault'
+        ? inconclusive(r.fault, `git merge-file: ${r.detail}`)
+        : r.code === 0
+          ? conclusive(refuse('clean re-merge contradicts the index'))
+          : r.code <= 127
+            ? conclusive(r.stdout)
+            : inconclusive('no_verdict', `git merge-file: exited ${r.code}: ${r.stderr.trim()}`)
     return foldInfraVerdict<string | FaultOutcome, AppendMerge>(read, {
       conclusive: v => (typeof v === 'string' ? keepBothSides(v) : v),
-      inconclusive: (fault, detail) => faultOutcome(fault, `${detail}: ${r.stderr?.trim() ?? ''}`),
+      inconclusive: (fault, detail) => faultOutcome(fault, detail),
     })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -139,7 +131,8 @@ export function resolvePlansAppend(
         return assertNever(m)
     }
     writeFileSync(join(wt, path), m.text)
-    if (gitOut(wt, ['add', '--', path], env).status !== 0) return refuse(`${path}: git add failed`)
+    const staged = gitStepFault(trainGit(wt, ['add', '--', path], env), `${path}: git add`)
+    if (staged) return staged
     process.stderr.write(`PLANS_APPEND_RESOLVED path=${path} hunks=${m.hunks}\n`)
   }
   return null
