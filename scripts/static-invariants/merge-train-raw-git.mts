@@ -15,6 +15,7 @@ const GUARDED = [
   'scripts/lib/merge-train-manifest-conflict.mts',
   'scripts/lib/merge-train-plans-append.mts',
   'scripts/lib/merge-train-thrown-fail.mts',
+  'scripts/lib/merge-train-kernel-review.mts',
 ] as const
 
 const SPAWNERS: ReadonlySet<string> = new Set([
