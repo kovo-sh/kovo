@@ -2092,7 +2092,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 /** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
   ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff'],
-  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http', 'matrix'],
+  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'principals', 'seed', 'settle', 'state', 'ws'],
 ].sort()
 
