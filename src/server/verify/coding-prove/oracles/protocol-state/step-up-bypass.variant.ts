@@ -34,6 +34,7 @@ export const variant: ProtocolVariant = {
     return shapeStepUp(core, state, {
       effect: stringParam(state, 'effect'),
       statePath: () => pathArg(state, 'statePath'),
+      identityPath: () => pathArg(state, 'identityPath'),
       contract,
       malformed: (subGap, message) => {
         throw new ProtocolParamError(subGap, message)

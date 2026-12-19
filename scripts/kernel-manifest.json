@@ -3122,9 +3122,12 @@
     {
       "file": "src/server/kernel/oracles/protocol-state-reauth.ts",
       "reasons": [
-        "call_graph_reachable"
+        "call_graph_reachable",
+        "export_signature"
       ],
-      "matchedExports": [],
+      "matchedExports": [
+        "assessFactorJarArms"
+      ],
       "reachableFrom": [
         "src/server/kernel/oracles/protocol-state.ts::evaluateProtocolStateOracle"
       ]
