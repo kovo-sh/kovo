@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# Per-commit kernel parity-trailer step of scripts/worker-self-check.sh.
+# Per-commit contract-change / parity-trailer step of scripts/worker-self-check.sh.
 #
-#   printf '%s\n' <changed paths...> | bash scripts/self-check-kernel-parity.sh --base <ref>
+#   bash scripts/self-check-kernel-parity.sh --base <ref>
 #
-# When any changed path is under src/server/kernel/ or is a scripts/kernel-manifest.json member, runs the merge
-# gate's own checker (scripts/check-contract-change.ts, which replays the parity gate on EVERY commit in
-# merge-base(<ref>, HEAD)..HEAD) so a kernel commit without its `Parity-case:` trailer fails here, before enqueue.
+# Always runs the merge gate's own checker (scripts/check-contract-change.ts, ~0.05s: one `git diff --name-status`
+# decides the common case), which replays the parity gate on EVERY commit in merge-base(<ref>, HEAD)..HEAD. Kernel
+# membership is the checker's alone (HEAD manifest, base manifest when it changed, deleted kernel files included):
+# no shell pre-filter here may disagree with it, so a kernel commit without its `Parity-case:` / `Kernel-cosmetic:` /
+# `Contract-change:` trailer fails here (with the checker's exact requirement) instead of 0.1s into merge-enqueue.
 # <ref> (worker-self-check.sh passes its $KOVO_GATE_BASE_REF-derived base) is resolved to a commit here and passed
 # as that sha: an unresolvable ref fails closed instead of the checker's soft fallback to HEAD~1 / local main.
-# Exit 0 = no kernel path or the checker passed; 1 = checker failed, the base does not resolve, or the manifest is
-# unreadable (fail closed); 2 = usage error.
+# Exit 0 = the checker passed; 1 = checker failed or the base does not resolve (fail closed); 2 = usage error.
 set -uo pipefail
 
 BASE=""
@@ -26,21 +27,6 @@ done
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null)" || { echo "self-check-kernel-parity: not a git checkout" >&2; exit 1; }
-
-HITS="$(KOVO_ROOT="$ROOT" node -e '
-  const fs = require("node:fs")
-  const path = require("node:path")
-  const manifest = path.join(process.env.KOVO_ROOT, "scripts/kernel-manifest.json")
-  const files = new Set(JSON.parse(fs.readFileSync(manifest, "utf8")).files)
-  const hits = fs.readFileSync(0, "utf8").split("\n").filter(f => f && (f.startsWith("src/server/kernel/") || files.has(f)))
-  process.stdout.write(hits.join(" "))
-')" || { echo "self-check-kernel-parity: FAILED: cannot read scripts/kernel-manifest.json (kernel membership unknown)" >&2; exit 1; }
-
-if [[ -z "$HITS" ]]; then
-  echo "no kernel files touched"
-  exit 0
-fi
-echo "kernel files touched: $HITS"
 BASE_SHA="$(git -C "$ROOT" rev-parse --verify --quiet "$BASE^{commit}")" \
   || { echo "self-check-kernel-parity: FAILED: base ref '$BASE' does not resolve to a commit" >&2; exit 1; }
 echo "trailer lint base: $BASE ($BASE_SHA)"

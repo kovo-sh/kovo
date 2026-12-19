@@ -40,7 +40,9 @@ function checkout(t: { after(fn: () => void): void }, o: { oxfmt: number; ratche
     stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0),
   )
   put('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
-  put('scripts/self-check-kernel-parity.sh', 'cat >/dev/null\n')
+  put('scripts/self-check-kernel-parity.sh', 'exit 0\n')
+  put('scripts/lib/stale-revert-guard.mts', stub(['stale-revert: PASS'], 0))
+  put('scripts/check-zero-contention-registries.ts', stub(['zero-contention: PASS'], 0))
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
   git(
