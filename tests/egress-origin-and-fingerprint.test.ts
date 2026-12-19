@@ -55,6 +55,9 @@ const SECRET_BIN = Buffer.concat([
 ])
 
 const server = createServer((req, res) => {
+  // The fixture wire must be byte-identical across sends: Node's auto `Date` header is wall-clock and flips when
+  // sequential sends straddle a second boundary, which breaks the verdict-invariance comparison under load.
+  res.sendDate = false
   if (req.url === '/blob') {
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
