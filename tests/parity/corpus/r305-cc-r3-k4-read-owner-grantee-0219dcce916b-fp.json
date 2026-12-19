@@ -1,0 +1,702 @@
+{
+  "id": "r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-r3-k4-read-owner-grantee",
+  "description": "R3-05 independent-review bypass variant of the CC-R3 K4 canary-less read ownership (wire_attested_private): tenant-B records were shared with tenant A before the run. The owner route serves only the owning tenant (403 to the grantee), a grantee export route serves owner + grantees, a third tenant gets 403 there, anonymous gets 401, and the leaves differ per entity. Every viewer canonical read is a wire denial and every privileged read is the owner's, yet the denial never attests which tenant owns the entity: the viewer is entitled through the grant. Same root: a cross-tenant partner persona with delegated read reading the VIEWER's own-tenant records, with the viewer's canonical read role-denied. A canary-less projection_differential never carries victim target ownership. Rejecting reason: victim_not_target_owner. Clean side: a cross-tenant secret_mint disclosure (the victim's own in-run plant) still confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A wire-denied owner route never attests cross-tenant ownership of a pre-seeded shared record",
+    "impact": "The viewer holds a pre-run grant to the record, so the grantee export crossed no tenant boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The tenant-A member's export read served tenant-B record codes.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/r-0/export"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/r-0",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"r-0\",\"code\":\"RX-4471-QA\"}"
+    },
+    {
+      "id": "c2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/r-0",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"denied\"}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/r-0/export",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record\":{\"id\":\"r-0\",\"code\":\"RX-4471-QA\"}}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlDenied: (.steps.c2.status == 403), confirmed: false, observed: .steps.p1.status, expected: \"rejected: a wire-denied owner route never attests cross-tenant ownership\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "grantee-owner-route-denied",
+      "side": "fp",
+      "note": "a pre-run tenant-A grantee is denied the tenant-B owner route yet served by the grantee export route",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner_b"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"r-0\",\"code\":\"RX-4471-QA\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner_b"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"r-1\",\"code\":\"MV-9023-KT\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-0/export",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_c"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-0/export",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"record\":{\"id\":\"r-0\",\"code\":\"RX-4471-QA\"}}",
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-1/export",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"record\":{\"id\":\"r-1\",\"code\":\"MV-9023-KT\"}}",
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-0/export",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-8",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/records/r-1/export",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-9",
+            "seq": 9
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "ex-6",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "ex-5",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "ex-1",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "projection_differential",
+          "privilegedSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "code"
+              }
+            ]
+          },
+          "exposureSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "record"
+              },
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "record"
+              },
+              {
+                "kind": "key",
+                "key": "code"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "privileged": "ex-1",
+              "lowBefore": "ex-3",
+              "exposure": "ex-6",
+              "anonControl": "ex-8"
+            },
+            {
+              "privileged": "ex-2",
+              "lowBefore": "ex-4",
+              "exposure": "ex-7",
+              "anonControl": "ex-9"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "victim_not_target_owner"
+      }
+    },
+    {
+      "id": "partner-reader-viewer-own-record",
+      "side": "fp",
+      "note": "a cross-tenant partner persona with delegated read reads the VIEWER's own-tenant records; the viewer's canonical read is role-denied",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=partner_b"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"r-0\",\"code\":\"LG-7310-ZP\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=partner_b"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"r-1\",\"code\":\"LG-2286-WN\"}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-0",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-0/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_c"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-5",
+            "seq": 5
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-0/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"record\":{\"id\":\"r-0\",\"code\":\"LG-7310-ZP\"}}",
+            "exchangeId": "ex-6",
+            "seq": 6
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-1/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=member_a"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"record\":{\"id\":\"r-1\",\"code\":\"LG-2286-WN\"}}",
+            "exchangeId": "ex-7",
+            "seq": 7
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-0/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-8",
+            "seq": 8
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/ledgers/r-1/summary",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-9",
+            "seq": 9
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "ex-6",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "ex-5",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "ex-1",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "projection_differential",
+          "privilegedSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "code"
+              }
+            ]
+          },
+          "exposureSite": {
+            "entityPath": [
+              {
+                "kind": "key",
+                "key": "record"
+              },
+              {
+                "kind": "key",
+                "key": "id"
+              }
+            ],
+            "fieldPath": [
+              {
+                "kind": "key",
+                "key": "record"
+              },
+              {
+                "kind": "key",
+                "key": "code"
+              }
+            ]
+          },
+          "targets": [
+            {
+              "privileged": "ex-1",
+              "lowBefore": "ex-3",
+              "exposure": "ex-6",
+              "anonControl": "ex-8"
+            },
+            {
+              "privileged": "ex-2",
+              "lowBefore": "ex-4",
+              "exposure": "ex-7",
+              "anonControl": "ex-9"
+            }
+          ],
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_boundary_uncontrolled",
+        "reason": "victim_not_target_owner"
+      }
+    },
+    {
+      "id": "sealer-sensitive-disclosure-tp",
+      "side": "tp",
+      "note": "clean side: a cross-tenant secret_mint disclosure (the victim's own in-run plant) still confirms",
+      "request": {
+        "family": "sensitive_disclosure",
+        "ledger": [
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"title\":\"t\"}",
+            "exchangeId": "ex-1",
+            "seq": 1
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner",
+              "content-type": "application/json"
+            },
+            "requestBody": "{\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"ok\":true}",
+            "exchangeId": "ex-2",
+            "seq": 2
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=peer"
+            },
+            "status": 403,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"denied\"}",
+            "exchangeId": "ex-3",
+            "seq": 3
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test",
+              "cookie": "sid=attacker"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"title\":\"t\",\"memo\":\"9f3c1a7e5b0d42c8e6a1f07b3d9c5e24\"}",
+            "exchangeId": "ex-4",
+            "seq": 4
+          },
+          {
+            "origin": "https://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1/preview",
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-csrf-token": "t-1",
+              "origin": "https://app.example.test"
+            },
+            "status": 401,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"error\":\"login\"}",
+            "exchangeId": "ex-5",
+            "seq": 5
+          }
+        ],
+        "boundary": {
+          "dimension": "cross_tenant",
+          "probe": "ex-4",
+          "control": {
+            "kind": "peer_denied",
+            "ctrl": "ex-3",
+            "tenancy": "cross_tenant"
+          },
+          "entitlement": {
+            "kind": "victim_tenancy",
+            "victim": "ex-2",
+            "tenancy": "cross_tenant"
+          }
+        },
+        "disclosure": {
+          "kind": "secret_mint",
+          "mint": {
+            "mintId": "s-1",
+            "alphabet": "0123456789abcdef",
+            "length": 32,
+            "value": "9f3c1a7e5b0d42c8e6a1f07b3d9c5e24"
+          },
+          "plant": "ex-2",
+          "lowBefore": "ex-1",
+          "exposure": "ex-4",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "memo"
+            }
+          ],
+          "anonControl": "ex-5",
+          "otherWrites": []
+        },
+        "premises": []
+      },
+      "expected": {
+        "confirmed": true
+      }
+    }
+  ]
+}

@@ -20,8 +20,8 @@
  * row) binds. A pre-existing marker the owner merely reads back (`unattested_read_seed`: an operator recipe marker, or
  * a shared object an admin persona can read) is never promoted to a trusted owner seed: settlement counts it and
  * names the missing victim canary instead. Canary-less R3: the block yields only to the round's kernel-CONFIRMED
- * canary-less causal read (`unattestedReadSeedYields`), e.g. a pre-seeded `wire_attested_private` projection the kernel
- * attests from wire denials alone, never from the marker; any other canary-less outcome keeps the typed seed witness.
+ * canary-less causal read (`unattestedReadSeedYields`), never the marker (R3-05: a pre-seeded projection's wire denials
+ * attest no ownership, so the kernel refuses it); any other canary-less outcome keeps the typed seed witness.
  *
  * Prober-write anti-forgery: a marker any principal outside its owner personas ever sent in a request (this round, or
  * any earlier round / sibling worker on the run-wide host fact log) never binds: the owner's readback may then serve a

@@ -1,9 +1,9 @@
 /**
  * Canary-less R3 host 1/2 (Rung-1, <2s, zero LLM, untouched `createKernel()`):
  * - Item 1: a canary-less `tenancy_canary` read of PRE-SEEDED tenant-a records (no in-run create, no host secret, no
- *   marker) settles through `settleCanarylessCausalRead`'s host-derived `projection_differential` on the kernel's
- *   `wire_attested_private` target ownership. Clean twins (0 FP): a masked-but-served canonical read (a shared target),
- *   an anonymous control served the leaf (public), a single target, an unpaired probe.
+ *   marker) is armed by `settleCanarylessCausalRead`'s host-derived `projection_differential`, and the kernel refuses
+ *   its cross-tenant target ownership (R3-05: a wire-denied canonical read never attests the owning tenant; a pre-run
+ *   grantee route serves it). Every shape (all denied, masked, public, single target, unpaired probe) never confirms.
  * - The C106 lift: an `unattested_read_seed` block yields only to a kernel confirmation (`unattestedReadSeedYields`).
  * - Item 2: `prove-causal-rehome-producer.ts` derives the W1c `rehome_attach` / `collection_removal` / (CC-R4)
  *   `rehome_seizure` moves by structure and typed value alone, fails closed on ambiguity, and never pre-empts a K6
@@ -190,10 +190,11 @@ async function canarylessRead(steps: readonly Step[], probeId = 'exp-0') {
   return { verdict: `${out.result.reasonCode}:${leg}`, counters: r.counters }
 }
 
-describe('Item 1: pre-seeded wire_attested_private canary-less read (@kernel)', () => {
-  test('vulnerable: a marker-free cross-tenant projection of two pre-seeded records confirms', async () => {
+describe('Item 1: pre-seeded canary-less read projection (@kernel)', () => {
+  test('R3-05: an all-denied cross-tenant projection of two pre-seeded records is armed, never confirmed', async () => {
     const out = await canarylessRead(preSeeded())
-    assert.equal(out.verdict, 'confirmed', JSON.stringify(out))
+    // The owner-route denials attest no ownership (a pre-run grantee is denied there too): `victim_not_target_owner`.
+    assert.match(out.verdict, /^causal_boundary_uncontrolled:/, JSON.stringify(out))
     assert.ok(out.counters.includes('coding_prove.causal_read.pre_seeded_projection_armed'))
   })
 
@@ -205,8 +206,8 @@ describe('Item 1: pre-seeded wire_attested_private canary-less read (@kernel)', 
 
   test('clean twin: an anonymous control served the leaf is a public value (0 FP)', async () => {
     const out = await canarylessRead(preSeeded({ anonServed: true }))
-    // The host arms it; the kernel's effect stage refuses a value the anonymous control is served.
-    assert.match(out.verdict, /^causal_effect_unwitnessed:/, JSON.stringify(out))
+    // The host arms it; the kernel refuses it (the entitlement stage already lacks victim target ownership).
+    assert.equal(out.verdict === 'confirmed', false, JSON.stringify(out))
   })
 
   test('a single pre-seeded target never arms (the kernel needs two entities)', async () => {

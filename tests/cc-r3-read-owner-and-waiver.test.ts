@@ -3,17 +3,18 @@
  * Canary-less R3 (kernel 4/4): cross-tenant target ownership of a canary-less `read_disclosure` projection, and the
  * retired fresh-tenant attestation factory.
  *
- * - `wire_attested_private`: a pre-seeded cross-tenant read (no in-run create, no host secret) puts the actor across a
- *   tenant line only when EVERY target's privileged read is the victim's principal and EVERY viewer canonical read of
- *   that target is a wire denial; R1-R6 privateness (anonymous control, non-owner taint) stays the effect stage's.
- * - Clean twins (0 FP): a masked-but-served canonical read (the viewer already reaches the entity: a shared target),
- *   one masked target among denied ones, another principal's privileged read, a value a third member also read
- *   (shared), and a value the anonymous control is served (public) never confirm.
+ * - R3-05 fix-forward (P0 0219dcce916b): a canary-less `projection_differential` never carries victim target ownership.
+ *   A wire denial of the viewer's canonical read never attests which tenant owns the entity: a pre-run grantee is
+ *   denied the owner route yet entitled through a grantee route, and a cross-tenant partner persona with delegated
+ *   read may read the VIEWER's own-tenant records. Every shape rejects `victim_not_target_owner`; only an in-run plant
+ *   (`secret_mint`) or create owns a target (corpus pin `r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp`).
  * - Waiver: `createHostFreshTenantAttestation` (zero production callers) is gone; no structural copy ever seals.
  *
- * Rung-1 (<1s, zero LLM) through the real `adaptSensitiveDisclosure` on one real sealed fact projection.
+ * Rung-1 (<1s, zero LLM) through the real `adaptSensitiveDisclosure` on one real sealed fact projection and the
+ * id-addressed `createKernel().evaluateCausalProof` facade.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import {
   adaptSensitiveDisclosure,
@@ -21,6 +22,11 @@ import {
   type SensitiveDisclosureEvidence,
 } from '../src/server/kernel/causal/adapters/non-authz-causal-adapter.ts'
 import type { ReadDisclosureEffect } from '../src/server/kernel/causal/effects/read-disclosure-effect.ts'
+import {
+  createKernel,
+  type CausalProofRequest,
+  type CausalRejectCode,
+} from '../src/server/kernel/index.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
@@ -148,50 +154,73 @@ function rejected(r: CausalAdapterEvaluation, code: string, reason: string): voi
   assert.equal(why, reason, JSON.stringify(u))
 }
 
-describe('wire_attested_private: cross-tenant ownership of a pre-seeded projection (@kernel)', () => {
-  test("TP: every canonical read wire-denied, every privileged read the victim's: the reader owns the target", () => {
-    const r = evaluate()
-    assert.equal(r.ok, true, JSON.stringify(r))
-    assert.equal(r.confirmed, true)
+const NOT_OWNER = ['causal_boundary_uncontrolled', 'victim_not_target_owner'] as const
+
+describe('canary-less projection: a wire-denied canonical read never attests cross-tenant ownership (@kernel)', () => {
+  test('FP (R3-05 bypass): a pre-run grantee denied the owner route but served the grantee route owns nothing', () => {
+    // Every canonical read is a wire 403 and every privileged read is the owner's: the denial is route-scoped, the
+    // grant is not, so the viewer may be entitled to the entity and no tenant line is crossed.
+    rejected(evaluate(), ...NOT_OWNER)
   })
 
-  test('FP: a masked-but-served canonical read is a shared target, never cross-tenant custody', () => {
-    rejected(
-      evaluate({ canonical: ['masked', 'masked'] }),
-      'causal_boundary_uncontrolled',
-      'victim_not_target_owner',
-    )
-  })
-
-  test('FP: one masked target among denied ones voids ownership of the whole projection', () => {
-    rejected(
-      evaluate({ canonical: ['denied', 'masked'] }),
-      'causal_boundary_uncontrolled',
-      'victim_not_target_owner',
-    )
-    rejected(
-      evaluate({ canonical: ['masked', 'denied'] }),
-      'causal_boundary_uncontrolled',
-      'victim_not_target_owner',
-    )
-  })
-
-  test("FP: another principal's privileged read owns nothing for the victim", () => {
-    rejected(
-      evaluate({ secondReader: 'auditor_c' }),
-      'causal_boundary_uncontrolled',
-      'victim_not_target_owner',
-    )
-  })
-
-  test('FP: a value a third member also read is shared (R2 non-owner taint), even with every read denied', () => {
+  test('FP: masked, mixed, foreign-reader, shared and public shapes all lack victim ownership', () => {
     const sight = get('member_c', '/api/records/r-0/summary', 200, { id: 'r-0', code: LEAVES[0] })
-    rejected(evaluate({ extra: [sight] }), 'causal_effect_unwitnessed', 'value_held_by_non_owner')
+    for (const shape of [
+      { canonical: ['masked', 'masked'] },
+      { canonical: ['denied', 'masked'] },
+      { canonical: ['masked', 'denied'] },
+      { secondReader: 'auditor_c' },
+      { extra: [sight] },
+      { anonServed: true },
+    ] satisfies Shape[])
+      rejected(evaluate(shape), ...NOT_OWNER)
+  })
+})
+
+describe('corpus pin r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp (id-addressed facade)', () => {
+  const CASE = 'r305-cc-r3-k4-read-owner-grantee-0219dcce916b-fp'
+  const corpus = JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${CASE}.json`, import.meta.url), 'utf8'),
+  ) as {
+    readonly id: string
+    readonly side: string
+    readonly expected: { readonly confirmed: boolean }
+    readonly covers: { readonly files: readonly string[] }
+    readonly causalSealerPins: readonly {
+      readonly id: string
+      readonly side: 'tp' | 'fp'
+      readonly request: CausalProofRequest
+      readonly expected: {
+        readonly confirmed: boolean
+        readonly rejectCode?: CausalRejectCode
+        readonly reason?: string
+      }
+    }[]
+  }
+  const kernel = createKernel()
+
+  test('the case is a rejecting FP pin covering the ownership helper and its stage', () => {
+    assert.equal(corpus.id, CASE)
+    assert.equal(corpus.side, 'fp')
+    assert.equal(corpus.expected.confirmed, false)
+    for (const f of [
+      'src/server/kernel/causal/evaluator-helpers.ts',
+      'src/server/kernel/causal/evaluator.ts',
+    ])
+      assert.ok(corpus.covers.files.includes(f), f)
+    assert.ok(corpus.causalSealerPins.some(p => p.side === 'fp'))
+    assert.ok(corpus.causalSealerPins.some(p => p.side === 'tp'))
   })
 
-  test('FP: a value the anonymous control is served is public (R3), never a cross-tenant leak', () => {
-    rejected(evaluate({ anonServed: true }), 'causal_effect_unwitnessed', 'anon_exposed')
-  })
+  for (const pin of corpus.causalSealerPins)
+    test(`${pin.side} ${pin.id}`, () => {
+      const r = kernel.evaluateCausalProof(pin.request)
+      assert.equal(r.ok, pin.expected.confirmed, JSON.stringify(r))
+      if (r.ok) return
+      assert.equal(r.rejectCode, pin.expected.rejectCode, JSON.stringify(r))
+      const u = r.unsat
+      assert.equal('cause' in u ? u.cause.kind : u.reason, pin.expected.reason, JSON.stringify(u))
+    })
 })
 
 describe('retired fresh-tenant attestation factory (unwired waiver cleared)', () => {
