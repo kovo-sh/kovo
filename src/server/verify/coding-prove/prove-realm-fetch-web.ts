@@ -98,7 +98,9 @@ export const realmHeadersPairsOf = (
  * A realm `Headers` as the `[name, value]` pairs `kovo.http` sends (`undefined` for any other value), one per name: a
  * repeated name joins its values with `, ` exactly as `Headers.get` reads it. Host-owned strings only (no script runs).
  */
-export function realmHeadersJoinedPairsOf(v: unknown): readonly (readonly [string, string])[] | undefined {
+export function realmHeadersJoinedPairsOf(
+  v: unknown,
+): readonly (readonly [string, string])[] | undefined {
   const pairs = realmHeadersPairsOf(v)
   if (pairs === undefined) return undefined
   const joined = new Map<string, string>()
