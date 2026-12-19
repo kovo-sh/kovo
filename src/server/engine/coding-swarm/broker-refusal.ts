@@ -14,6 +14,7 @@ export const SEAM_BROKER_REFUSAL_CODES = [
 ] as const
 export type SeamBrokerRefusalCode = (typeof SEAM_BROKER_REFUSAL_CODES)[number]
 
+import { BrokerDenied } from '../../boundary/transport/broker-types.ts'
 import { isOwnPrincipalMutationRefusal } from '../../boundary/transport/persona-self-principal.ts'
 import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-grant-guard.ts'
 
@@ -21,14 +22,24 @@ import { CrossTenantSelfGrantBlocked } from '../../verify/cross-tenant-self-gran
  * The refusal's operator/agent-facing detail: an explicit detail wins; otherwise a host guard refusal whose own
  * message is a secret-free diagnostic keeps it instead of collapsing to `BROKER_DENIED: <origin>` (the own-principal
  * guard names the persona and principal id, the cross-tenant membership-grant guard the grantor/grantee personas and
- * the legitimate alternative), so the agent sees WHY instead of retrying blind. Every other denial stays terse.
+ * the legitimate alternative, a caller-header denial how to present the credential), so the agent sees WHY instead of
+ * retrying blind. Every other denial stays terse.
  */
 function refusalDetailOf(cause: unknown, detail: string | undefined): string | undefined {
   if (detail !== undefined) return detail
-  return cause instanceof CrossTenantSelfGrantBlocked || isOwnPrincipalMutationRefusal(cause)
+  return cause instanceof CrossTenantSelfGrantBlocked ||
+    isOwnPrincipalMutationRefusal(cause) ||
+    isCallerHeaderRefusal(cause)
     ? cause.message
     : undefined
 }
+
+/**
+ * A caller-header admission denial (`forbidden_header`): its message is host-authored static text naming only the header
+ * name (`validateCallerHeaders`, never a header value), e.g. how to register an in-round redeemed Bearer.
+ */
+const isCallerHeaderRefusal = (cause: unknown): cause is BrokerDenied =>
+  cause instanceof BrokerDenied && cause.reasonCode === 'forbidden_header'
 
 export class SeamBrokerRefusal extends Error {
   readonly ok = false
