@@ -55,3 +55,9 @@ Why: a partial cutover was declared complete after the executing room checked on
 - **Executing room:** never declare the work 100% complete. Send the originating room `<pino-msg to="<origin>" kind="signoff">` listing the merged SHAs.
 - **Originating room:** run a deep read-only audit against live `main` (one dispatched Opus research pass). Check every locked decision, the live runtime and declared surfaces, docs, tests, and worker commit notes for silent deferrals.
 - **Reply:** `ACCEPTED` closes the handoff; `GAPS FOUND` lists each missing item for follow-up work. The milestone stays open until `ACCEPTED`.
+
+## Perf sign-off (performance landings)
+
+- **When:** a dev, test, pre-enqueue, merge-train or scan performance stream lands on `main`.
+- **Shipping room** (`@coordinator` or the room that shipped it): send `<pino-msg to="perf-velocity-ops" kind="signoff">` with the merged SHAs and the expected live metric changes (for example cache hit rate, wall-clock p50/p90, CPU-seconds, shard balance).
+- **`@perf-velocity-ops`:** check each expected change against live fleet telemetry and reply `ACCEPTED`, or `GAPS FOUND` listing each metric that missed.
