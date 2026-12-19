@@ -16,6 +16,7 @@ import { createSeamKernelPort } from '../src/server/engine/coding-swarm/seam-ker
 import { CodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome, FindingSink } from '../src/server/verify/finding-sink.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const origin = 'http://127.0.0.1:1'
 const SCRIPT = "await kovo.prove('file_boundary', { mode: 'read' })"
@@ -470,6 +471,7 @@ test('explore auto-matrix rows settle as source explore_auto_matrix; a clean no-
     notes: [],
     exchanges: [],
     browserExchanges: 0,
+    autoSettle: NO_AUTO_SETTLE,
     autoMatrix: [
       {
         owner: 'alice',

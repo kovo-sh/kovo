@@ -9,6 +9,7 @@
  *      `[matrix-hit] ... --from r<N> --cell <persona>@<rowId>` copy-paste line (an unbound / forged cell never does),
  *      and the pasted `--cell` reaches `ProofScriptInput.matrixCell`.
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import assert from 'node:assert/strict'
@@ -87,6 +88,7 @@ const EXPLORE: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   exchanges: [
     ex('gx-1', 'a', '/api/items', 201, 30),
     ex('gx-2', 'b', '/api/items/7', 200, 40, { foreignCanaryHits: canaryHit('a') }),

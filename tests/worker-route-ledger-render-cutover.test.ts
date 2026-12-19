@@ -34,6 +34,7 @@ import {
   runMinimalCodingWorker,
   type MinimalSwarmRuntime,
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const TARGET = 'http://app.test'
 const dirs: string[] = []
@@ -149,6 +150,7 @@ describe('(a) explore rounds render the run route ledger, never a round-local di
       consoleLines: [],
       notes: [],
       browserExchanges: 0,
+      autoSettle: NO_AUTO_SETTLE,
       exchanges: [
         ex('admin', 'GET', '/api/items/1', 200),
         ex('member', 'GET', '/api/items/1', 403),
@@ -257,6 +259,7 @@ describe('(c) worker-tail last_reject through the runtime observer', () => {
       consoleLines: [],
       notes: [],
       browserExchanges: 0,
+      autoSettle: NO_AUTO_SETTLE,
       exchanges: [],
     }
     const base = runtime(explore, () => {})

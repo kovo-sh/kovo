@@ -248,12 +248,13 @@ export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly
         diffCalls > 1
           ? `${diffCalls} kovo.diff calls in one round (one diff per round auto-settles)`
           : `${candidates.length} registry (oracle, mode) fit`
-      const fill = matches.map(
-        m => `  kovo-run --prove <oracle> --mode <mode> --op ${shellWord(m.op)} --from ${id}`,
-      )
-      const lines =
-        candidates.length > 0 ? candidates.map(c => `  ${autoSettleProveOf(id, c)}`) : fill
-      return [`auto_settle: ambiguous ${ops}: ${why}; not promoted, pass one explicitly:`, ...lines]
+      const head = `auto_settle: ambiguous ${ops}: ${why}; not promoted`
+      // No registry fit: no concrete proof command to cite (never a placeholder `--prove` line).
+      if (candidates.length === 0) return [head]
+      return [
+        `${head}, pass one explicitly:`,
+        ...candidates.map(c => `  ${autoSettleProveOf(id, c)}`),
+      ]
     }
     default:
       return assertNever(plan, 'AutoSettlePlan')
@@ -378,7 +379,6 @@ export function renderExploreOutput(
         : {}),
       ...(autoSettle.kind !== 'none' ? { autoSettle: autoSettleJson(id, autoSettle) } : {}),
       artifacts,
-      prove: `kovo-run --prove <oracle> --mode <mode> --from ${id}`,
     }
     return JSON.stringify(doc, null, 2)
   }

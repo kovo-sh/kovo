@@ -45,6 +45,7 @@ import { Store } from '../src/server/store.ts'
 import { brokerQuiesceLeaseMethods } from './helpers/verify-quiesce-custody.ts'
 import { inertScanRuntimePorts } from './helpers/inert-scan-runtime-ports.ts'
 import { setupApprovedRun } from './v4-tier-helpers.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const ROOT = COORDINATOR_BOARD_ID
@@ -163,6 +164,7 @@ function runtime(llm: SwarmLlmPort, o: RuntimeOpts) {
           notes: [],
           exchanges: [],
           browserExchanges: 0,
+          autoSettle: NO_AUTO_SETTLE,
         })),
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
@@ -455,6 +457,7 @@ describe('mid-run 401 drift is a raw footer fact, never a stop', () => {
         },
       ],
       browserExchanges: 0,
+      autoSettle: NO_AUTO_SETTLE,
     })
     const { rt, counters } = runtime(llm, {
       personas: [ANON, ALICE],

@@ -124,6 +124,7 @@ import {
   capabilityPersonaFactsOf,
   disableConcurrentV8Recompilation,
 } from './prove-host-helpers.ts'
+import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 export {
   personaCapabilityVerdicts,
   disableConcurrentV8Recompilation,
@@ -152,6 +153,7 @@ const EXPLORE_REFUSED_UNDER_PROMISE_HOOKS = Object.freeze({
   notes: [],
   exchanges: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
 } as const)
 
 /**

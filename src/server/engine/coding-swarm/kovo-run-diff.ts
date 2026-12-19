@@ -1,7 +1,7 @@
 /**
  * C98 M1a: raw renderings of an explore round's run-wide facts, appended to the round's host `notes` (never the
  * exchange table): the route ledger's in-round / cross-round / cross-worker differentials (`SwarmRouteLedger`) and a one-line
- * round footer of the round's personas, their host-attested role tags and auto-matrix cells. Raw facts only (Harness
+ * round footer of the round's personas and their host-attested role tags. Raw facts only (Harness
  * Law 3): counts and wire values, no directive.
  */
 import type {
@@ -26,22 +26,18 @@ export function renderRouteLedgerDiff(delta: RouteLedgerDelta): string | null {
     .join('; ')
 }
 
-/** Raw round footer facts: the round's personas, their host-attested role tags, and auto-matrix cells. */
+/** Raw round footer facts: the round's personas and their host-attested role tags. */
 export interface RoundRawFacts {
   readonly roundId: string
   readonly personas: readonly string[]
   readonly roleTags: readonly string[]
-  readonly matrixCells: number
 }
 
 const listOrNone = (xs: readonly string[]): string => (xs.length > 0 ? xs.join(',') : 'none')
 
-/** `[r2 facts] personas=member · role_tags=none · matrix_cells=0 · dry-run: kovo-run --prove <oracle> --dry-run --from r2`. */
+/** `[r2 facts] personas=member · role_tags=none` (raw facts only: no count of absent cells, no placeholder command). */
 export function renderRoundRawFacts(f: RoundRawFacts): string {
-  return (
-    `[${f.roundId} facts] personas=${listOrNone(f.personas)} · role_tags=${listOrNone(f.roleTags)} · ` +
-    `matrix_cells=${f.matrixCells} · dry-run: kovo-run --prove <oracle> --dry-run --from ${f.roundId}`
-  )
+  return `[${f.roundId} facts] personas=${listOrNone(f.personas)} · role_tags=${listOrNone(f.roleTags)}`
 }
 
 /**
@@ -77,7 +73,6 @@ export function foldExploreRound(o: {
     roundId,
     personas,
     roleTags,
-    matrixCells: o.outcome.autoMatrix?.length ?? 0,
   })
   return {
     ...o.outcome,

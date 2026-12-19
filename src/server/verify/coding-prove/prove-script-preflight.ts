@@ -54,6 +54,7 @@ import {
   syntaxDiagnostic,
 } from './prove-script-scan.ts'
 import { wrongOraclePivotOf } from './prove-wire-diff.ts'
+import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 
 const KOVO_RUN_USAGE_LINE = 'kovo-run --help prints every --prove flag'
 
@@ -243,6 +244,7 @@ export function lintExploreScriptBeforeRun(script: unknown): ProveExploreOutcome
     notes: [],
     exchanges: [],
     browserExchanges: 0,
+    autoSettle: NO_AUTO_SETTLE,
     error: {
       name: 'PreflightError',
       message: `${d.observed}. Fix: ${d.fix.join('; ')}`,

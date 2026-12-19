@@ -44,6 +44,7 @@ import {
 } from '../src/server/engine/coding-swarm/worker-loop.ts'
 import type { RootWorkerMode } from '../src/server/engine/coding-swarm/coordinator-tool-surface.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const TARGET = 'http://127.0.0.1:9'
 const dirs: string[] = []
@@ -159,6 +160,7 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
       consoleLines: [],
       notes: [],
       browserExchanges: 2,
+      autoSettle: NO_AUTO_SETTLE,
       exchanges: [
         {
           exchangeId: 'x1',

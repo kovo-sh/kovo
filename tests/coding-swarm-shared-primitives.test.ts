@@ -35,6 +35,7 @@ import { ProviderFailureError } from '../src/server/runtime/llm/provider-core-er
 import { withEnv } from './helpers/with-env.ts'
 import { testKernelPort } from './helpers/kernel-port-test-factory.ts'
 import { factBoundBoard } from './helpers/swarm-board-test-factory.ts'
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 
 const TARGET = 'http://app.test'
 const scratchDirs: string[] = []
@@ -174,6 +175,7 @@ function fakeRuntime(llm: SwarmLlmPort | null, over: Partial<MinimalSwarmRuntime
           notes: [],
           exchanges,
           browserExchanges: 0,
+          autoSettle: NO_AUTO_SETTLE,
         }
       },
     }),

@@ -90,6 +90,7 @@ import {
   grantSeedHitCountOf,
   type OwnedPersonaCanary,
 } from './prove-explore-foreign-canary.ts'
+import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
 
 /** Wrapper lines that precede the script's first line (`(async () => {` / `(async () => (`). */
 export const PROVE_SCRIPT_LINE_OFFSET = 1
@@ -484,6 +485,7 @@ const INVALID_EXPLORE_SCRIPT: ProveExploreOutcome = Object.freeze<ProveExploreOu
   notes: [],
   exchanges: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   error: {
     name: 'TypeError',
     message: 'script must be a non-empty string of JS (or a 1-line expression) using kovo.*',
@@ -647,6 +649,7 @@ export async function runExploreRound(
     notes: [...round.notes.values()].map(n => ({ ...n })),
     exchanges,
     browserExchanges,
+    autoSettle: NO_AUTO_SETTLE, // the host replaces it with the opened round's `kovo.diff` reading
     ...(error ? { error } : {}),
     ...(roundHar ? { roundHar } : {}),
     ...(round.cleanupWarnings.length > 0 ? { cleanupWarnings: [...round.cleanupWarnings] } : {}),
