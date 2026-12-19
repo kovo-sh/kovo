@@ -7,7 +7,8 @@ export const PROTOCOL_CUSTODY_GAP_CARD: KovoSdkErrorCard<'protocol_custody_gap'>
   mode: 'csrf_bypass',
   fields: {
     subOracle: 'the `protocol_state` sub-oracle',
-    subGap: '`gap`: sub-oracle, missing slot arm, mint, param, token custody, arm target / order or credential',
+    subGap:
+      '`gap`: sub-oracle, missing slot arm, mint, param, token custody, arm target / order or credential',
   },
   // `csrf: 'omit'`: a probe the host may have bound the jar's token onto settles as carrying a valid token.
   example: `const { owner, anon } = kovo.users
