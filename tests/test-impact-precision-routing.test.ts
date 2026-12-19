@@ -9,8 +9,7 @@
  *     a stale import makes only its own file opaque (its suite is always selected), never the FULL inventory.
  *  4. Repo-wide guard tests (`test-impact-repo-guards.mts`, GUARD-SET: a) are always on in every scoped selection
  *     (merge-gate graph lane and pre-enqueue alike), named as `repo-guards: N`.
- * Every case runs on a hermetic fixture repo (see `guardFixture`); the live repo's guards are pinned by
- * `tests/test-impact-repo-guards.test.ts`.
+ * Every case runs on a hermetic fixture repo (see `guardFixture`).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -221,7 +220,7 @@ test('test-impact CLI (real process): cold and warm repo-guard caches give a byt
  * The fixture plus a repo-root walker (a repo-wide guard), the advisory timing seed with its routed suites, and a
  * boundary-layer module with one importer. Hermetic on purpose: a closure call on the real repo pays a whole-repo
  * repo-guard scan whose cost hangs on the shared per-host cache (cold: ~75 s CPU), which timed this file out under
- * gate load. The live repo's guards are pinned by `test-impact-repo-guards.test.ts`.
+ * gate load.
  */
 function guardFixture(t: { after: (fn: () => void) => void }): string {
   const root = fixture(t)

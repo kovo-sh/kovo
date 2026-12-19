@@ -1,5 +1,6 @@
 // Single source of truth for the CLI version and the container image tags it pins.
 import { readFileSync } from 'node:fs'
+import { isAbsolute, join, relative } from 'node:path'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
@@ -107,4 +108,15 @@ export function versionLabel(source) {
     default:
       throw new Error(`unhandled install source: ${JSON.stringify(source)}`)
   }
+}
+
+/**
+ * Which Node runs this CLI, for bug reports: the installers either download a private runtime into
+ * ~/.kovo/runtime/node or reuse the system Node that was new enough at install time.
+ */
+export function nodeRuntimeLabel(ctx) {
+  const privateRoot = join(ctx.homedir, '.kovo', 'runtime', 'node')
+  const rel = relative(privateRoot, ctx.nodeExecPath)
+  const isPrivate = rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+  return isPrivate ? `(Kovo's private Node at ${ctx.nodeExecPath})` : `(system Node at ${ctx.nodeExecPath})`
 }

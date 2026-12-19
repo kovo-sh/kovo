@@ -7,7 +7,7 @@
  *      on the base bytes. The binary is looked up in `--root` first, then in the trusted script checkout
  *      (merge-slot worktrees have no `node_modules`), then beside the git common dir; whichever is found
  *      must still report the exact pinned semver.
- *   2. Strict paren-tolerant AST identity (`verifyFormatEquivalentTsAst` in `kernel-cosmetic-ast.ts`).
+ *   2. Strict paren-tolerant AST identity (`verifyFormatEquivalentTsAst` in `kernel-format-ast.ts`).
  *
  * Every doubt keeps the file BEHAVIORAL (normal review): added / deleted / renamed / type-changed files,
  * a kernel-manifest or formatter-config edit anywhere in the range, an unresolvable ref, a non-TS file, a
@@ -30,7 +30,7 @@ import {
 import { tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { verifyFormatEquivalentTsAst } from './kernel-cosmetic-ast.ts'
+import { verifyFormatEquivalentTsAst } from './kernel-format-ast.ts'
 
 /** The formatter pin (binary version + config) is always read from this ref, never from the branch. */
 export const FORMATTER_REF = 'main'
@@ -172,9 +172,7 @@ export function verifyFormatEquivalentPair(
   if (head !== formattedBase)
     return { ok: false, reason: 'head is not byte-identical to pinned oxfmt(base)' }
   const ast = verifyFormatEquivalentTsAst(file, base, head)
-  return ast.ok
-    ? { ok: true, value: null }
-    : { ok: false, reason: `strict AST: ${ast.reason ?? 'mismatch'}` }
+  return ast.ok ? { ok: true, value: null } : { ok: false, reason: `strict AST: ${ast.reason}` }
 }
 
 /** Split touched kernel files into format-equivalent (review-exempt) vs. behavioral (fail-closed). */

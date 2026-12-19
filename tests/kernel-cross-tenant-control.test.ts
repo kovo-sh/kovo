@@ -5,8 +5,10 @@
  *
  * Discharges: `peer_denied` and its capability-witnessed `canonical_op_denied` (owner `a`, prober `b`, third tenant
  * `c`). Rejecting FP pins: a role-gated peer (denied the operation on its own object too), a `/flag` review route, and
- * every 2-tenant partition (shared workspace, maker-checker approval, allow-listed and open drop inboxes), which is the
- * Bedrock `2t_shared_workspace_ambiguous` hold at best.
+ * every readable or flat 2-tenant partition (shared workspace, maker-checker approval, allow-listed and open drop
+ * inboxes), which is the Bedrock `2t_shared_workspace_ambiguous` hold at best. A 2-tenant partition discharges only
+ * read-isolated (base read denied, reverse read isolated) with an item-internal owner slot kept in place; every
+ * incomplete or out-of-place completion rejects.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -88,6 +90,8 @@ const discharge = (
 ): NegControlResult<'cross_tenant'> =>
   dischargeNegControl(s.p, { dimension: 'cross_tenant', probe: s.arms[probe]! }, control)
 const rejectOf = (r: NegControlResult<BoundaryDimension>) => (r.ok ? null : r.reject)
+/** The Bedrock hold's completions: no wire read denial witnessed, no item-internal owner slot. */
+const READABLE_FLAT = { isolation: { kind: 'readable' }, ownerSlot: { kind: 'flat' } } as const
 
 describe('3 tenants: peer_denied and canonical_op_denied discharge', () => {
   const DOC = '/api/docs/41'
@@ -200,7 +204,7 @@ describe('3 tenants: peer_denied and canonical_op_denied discharge', () => {
   })
 })
 
-describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_ambiguous hold', () => {
+describe('2 tenants: a readable or flat scope_partition is at best the Bedrock 2t_shared_workspace_ambiguous hold', () => {
   const HOLD_2T1 = { reason: '2t_shared_workspace_ambiguous', tier: '2T-1' }
   const HOLD_2T2 = { reason: '2t_shared_workspace_ambiguous', tier: '2T-2' }
   const swap = (s: Sealed, sw: number, own: number): CrossTenantControl => ({
@@ -211,16 +215,19 @@ describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_
       swap: s.arms[sw]!,
       proberOwn: s.arms[own]!,
       ownerTenancy: 'cross_tenant',
+      ...READABLE_FLAT,
     },
   })
-  const base = (s: Sealed, owner: number, prober: number): CrossTenantControl => ({
+  const base = (s: Sealed, owner: number, prober: number, cal: number): CrossTenantControl => ({
     kind: 'scope_partition',
     partition: {
       tier: '2T-2',
       kind: 'sym_base_read_isolated',
       ownerBase: s.arms[owner]!,
       proberBase: s.arms[prober]!,
+      proberCal: s.arms[cal]!,
       ownerTenancy: 'cross_tenant',
+      ...READABLE_FLAT,
     },
   })
 
@@ -262,13 +269,16 @@ describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_
   })
 
   test('FP open drop inbox: each tenant reads only its own inbox (symmetric isolation) while anyone drops (2T-2)', () => {
+    const drop = (id: number) =>
+      ex('b', 'POST', `/api/inboxes/${id}/messages`, 201, { requestBody: '{"text":"hello"}' })
     const s = seal([
       ex('a', 'GET', '/api/inbox', 200),
       ex('b', 'GET', '/api/inbox', 200),
-      ex('b', 'POST', '/api/inboxes/101/messages', 201, { requestBody: '{"text":"hello"}' }),
+      drop(202),
+      drop(101),
     ])
-    assert.deepEqual(rejectOf(discharge(s, 2, base(s, 0, 1))), HOLD_2T2)
-    assert.deepEqual(crossTenantControlArms(base(s, 0, 1)), [s.arms[0], s.arms[1]])
+    assert.deepEqual(rejectOf(discharge(s, 3, base(s, 0, 1, 2))), HOLD_2T2)
+    assert.deepEqual(crossTenantControlArms(base(s, 0, 1, 2)), [s.arms[0], s.arms[1], s.arms[2]])
   })
 
   test('2T structural rejects: a 404 swap, a media-type edge, base reads on two targets, a write as base read', () => {
@@ -299,7 +309,7 @@ describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_
       ex('b', 'GET', '/api/docs/101', 200),
     ])
     assert.equal(
-      rejectOf(discharge(twoTargets, 2, base(twoTargets, 0, 1)))?.reason,
+      rejectOf(discharge(twoTargets, 2, base(twoTargets, 0, 1, 2)))?.reason,
       'obligation_unsat',
     )
     const writes = seal([
@@ -307,7 +317,7 @@ describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_
       ex('b', 'POST', '/api/inbox', 200, { requestBody: '{}' }),
       ex('b', 'GET', '/api/docs/101', 200),
     ])
-    assert.deepEqual(rejectOf(discharge(writes, 2, base(writes, 0, 1))), {
+    assert.deepEqual(rejectOf(discharge(writes, 2, base(writes, 0, 1, 2))), {
       reason: 'base_not_read',
     })
   })
@@ -326,6 +336,7 @@ describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_
         swap: s.arms[0]!,
         proberOwn: s.arms[1]!,
         ownerTenancy: 'same_tenant',
+        ...READABLE_FLAT,
       },
     }
     assert.deepEqual(rejectOf(discharge(s, 2, c)), {
@@ -350,5 +361,229 @@ describe('2 tenants: scope_partition is at best the Bedrock 2t_shared_workspace_
       reason: 'dimension_mismatch',
       control: 'scope_partition',
     })
+  })
+})
+
+describe('2 tenants: a read-isolated partition with an item-internal owner slot discharges', () => {
+  const MINE = '/api/docs/202'
+  const THEIRS = '/api/docs/101'
+  const item = (id: number, ws: string, title: string): Partial<Raw> => ({
+    responseBody: JSON.stringify({ id, workspaceId: ws, title, tags: ['a'] }),
+  })
+  const patch = (who: Who, path: string, status: number, over: Partial<Raw> = {}): Raw =>
+    ex(who, 'PATCH', path, status, { requestBody: '{"title":"t2"}', ...over })
+  /** Indices of the vulnerable write's arms (2T-1 and 2T-2 share every completion arm). */
+  const I = {
+    before: 0,
+    read: 1,
+    reverse: 2,
+    item: 3,
+    cal: 4,
+    swap: 5,
+    probe: 6,
+    after: 7,
+    ownerBase: 8,
+    proberBase: 9,
+  }
+  type Over = Partial<Record<keyof typeof I, Raw>>
+  type Partition = Extract<CrossTenantControl, { kind: 'scope_partition' }>['partition']
+  type Completions = Pick<Partition, 'isolation' | 'ownerSlot'>
+  /** A tenant-b PATCH of tenant-a's doc 101: refused its read, served in place; `over` swaps one arm. */
+  const world = (over: Over = {}): Sealed => {
+    const base: Record<keyof typeof I, Raw> = {
+      before: ex('a', 'GET', THEIRS, 200, item(101, 'ws-a', 'draft')),
+      read: ex('b', 'GET', THEIRS, 403),
+      reverse: ex('a', 'GET', MINE, 403),
+      item: ex('b', 'GET', MINE, 200, item(202, 'ws-b', 'mine')),
+      cal: patch('b', MINE, 200),
+      swap: patch('a', MINE, 403),
+      probe: patch('b', THEIRS, 200),
+      after: ex('a', 'GET', THEIRS, 200, item(101, 'ws-a', 't2')),
+      ownerBase: ex('a', 'GET', '/api/docs', 200),
+      proberBase: ex('b', 'GET', '/api/docs', 200),
+    }
+    const order = Object.keys(I) as (keyof typeof I)[]
+    return seal(order.map(k => over[k] ?? base[k]))
+  }
+  const ISOLATED = (s: Sealed) =>
+    ({
+      kind: 'read_isolated',
+      proberRead: s.arms[I.read]!,
+      ownerReverseRead: s.arms[I.reverse]!,
+    }) as const
+  const SLOT = (s: Sealed, path = [{ kind: 'key', key: 'workspaceId' }] as const) =>
+    ({
+      kind: 'item_internal',
+      path,
+      ownerBefore: s.arms[I.before]!,
+      ownerAfter: s.arms[I.after]!,
+      proberItem: s.arms[I.item]!,
+    }) as const
+  const swap = (s: Sealed, completions: Completions): CrossTenantControl => ({
+    kind: 'scope_partition',
+    partition: {
+      tier: '2T-1',
+      kind: 'scope_swap_denied',
+      swap: s.arms[I.swap]!,
+      proberOwn: s.arms[I.cal]!,
+      ownerTenancy: 'cross_tenant',
+      ...completions,
+    },
+  })
+  const baseRead = (s: Sealed, completions: Completions): CrossTenantControl => ({
+    kind: 'scope_partition',
+    partition: {
+      tier: '2T-2',
+      kind: 'sym_base_read_isolated',
+      ownerBase: s.arms[I.ownerBase]!,
+      proberBase: s.arms[I.proberBase]!,
+      proberCal: s.arms[I.cal]!,
+      ownerTenancy: 'cross_tenant',
+      ...completions,
+    },
+  })
+  const complete = (s: Sealed): Completions => ({ isolation: ISOLATED(s), ownerSlot: SLOT(s) })
+  const DISCHARGED = { ok: true, dimension: 'cross_tenant', control: 'scope_partition' }
+
+  test('TP 2T-1 and 2T-2: base read denied, reverse read isolated, slot kept in place and partitioned', () => {
+    const s = world()
+    assert.deepEqual(discharge(s, I.probe, swap(s, complete(s))), DISCHARGED)
+    assert.deepEqual(discharge(s, I.probe, baseRead(s, complete(s))), DISCHARGED)
+    assert.deepEqual(crossTenantControlArms(baseRead(s, complete(s))), [
+      s.arms[I.ownerBase],
+      s.arms[I.proberBase],
+      s.arms[I.cal],
+      s.arms[I.read],
+      s.arms[I.reverse],
+      s.arms[I.before],
+      s.arms[I.after],
+      s.arms[I.item],
+    ])
+  })
+
+  test('FP readable flat writes keep the Bedrock hold (a share fits a readable target or a flat item)', () => {
+    const s = world({ read: ex('b', 'GET', THEIRS, 200, item(101, 'ws-a', 'draft')) })
+    const readable = { kind: 'readable' } as const
+    const flat = { kind: 'flat' } as const
+    const t = world()
+    for (const [w, c] of [
+      [t, { isolation: readable, ownerSlot: flat }],
+      [t, { isolation: readable, ownerSlot: SLOT(t) }],
+      [t, { isolation: ISOLATED(t), ownerSlot: flat }],
+    ] as const) {
+      assert.deepEqual(rejectOf(discharge(w, I.probe, swap(w, c))), {
+        reason: '2t_shared_workspace_ambiguous',
+        tier: '2T-1',
+      })
+      assert.deepEqual(rejectOf(discharge(w, I.probe, baseRead(w, c))), {
+        reason: '2t_shared_workspace_ambiguous',
+        tier: '2T-2',
+      })
+    }
+    // A served prober read of the target is no base-read denial: claiming isolation over it rejects.
+    assert.deepEqual(rejectOf(discharge(s, I.probe, baseRead(s, complete(s)))), {
+      reason: 'control_not_denied',
+      gap: 'not_denied',
+    })
+  })
+
+  test('FP incomplete sym_base_read_isolated: a served reverse read, a reverse read of a third object', () => {
+    const served = world({ reverse: ex('a', 'GET', MINE, 200, item(202, 'ws-b', 'mine')) })
+    assert.deepEqual(rejectOf(discharge(served, I.probe, baseRead(served, complete(served)))), {
+      reason: 'control_not_denied',
+      gap: 'not_denied',
+    })
+    const elsewhere = world({ reverse: ex('a', 'GET', '/api/docs/303', 403) })
+    assert.deepEqual(
+      rejectOf(discharge(elsewhere, I.probe, baseRead(elsewhere, complete(elsewhere)))),
+      { reason: 'twin_target_unbound' },
+    )
+    // The prober's own principal on the reverse read contrasts no owner.
+    const self = world({ reverse: ex('b', 'GET', MINE, 403) })
+    assert.equal(
+      rejectOf(discharge(self, I.probe, baseRead(self, complete(self))))?.reason,
+      'obligation_unsat',
+    )
+  })
+
+  test('FP P_cal parity: a prober twin on the probe target, or a refused twin, witnesses no own object', () => {
+    const onTarget = world({ cal: patch('b', THEIRS, 200) })
+    assert.deepEqual(
+      rejectOf(discharge(onTarget, I.probe, baseRead(onTarget, complete(onTarget)))),
+      {
+        reason: 'twin_target_unbound',
+      },
+    )
+    const refused = world({ cal: patch('b', MINE, 403) })
+    assert.deepEqual(rejectOf(discharge(refused, I.probe, baseRead(refused, complete(refused)))), {
+      reason: 'control_not_served',
+    })
+  })
+
+  test('FP not in place: a rehomed slot, a collection append, a created object, a shared partition', () => {
+    const rehomed = world({ after: ex('a', 'GET', THEIRS, 200, item(101, 'ws-b', 't2')) })
+    assert.deepEqual(rejectOf(discharge(rehomed, I.probe, swap(rehomed, complete(rehomed)))), {
+      reason: 'not_in_place',
+    })
+    const appended = world({
+      after: ex('a', 'GET', THEIRS, 200, {
+        responseBody: JSON.stringify({
+          id: 101,
+          workspaceId: 'ws-a',
+          title: 'draft',
+          tags: ['a', 'b'],
+        }),
+      }),
+    })
+    assert.deepEqual(rejectOf(discharge(appended, I.probe, swap(appended, complete(appended)))), {
+      reason: 'not_in_place',
+    })
+    const created = world({ probe: patch('b', THEIRS, 201) })
+    assert.deepEqual(rejectOf(discharge(created, I.probe, swap(created, complete(created)))), {
+      reason: 'probe_created',
+    })
+    const shared = world({ item: ex('b', 'GET', MINE, 200, item(202, 'ws-a', 'mine')) })
+    assert.deepEqual(rejectOf(discharge(shared, I.probe, swap(shared, complete(shared)))), {
+      reason: 'owner_slot_not_partitioned',
+    })
+  })
+
+  test('FP owner slot custody: reads out of host order, a collection element path, a missing slot', () => {
+    const s = world()
+    const late = seal([
+      ex('a', 'GET', THEIRS, 200, item(101, 'ws-a', 'draft')),
+      ex('b', 'GET', THEIRS, 403),
+      ex('a', 'GET', MINE, 403),
+      ex('b', 'GET', MINE, 200, item(202, 'ws-b', 'mine')),
+      patch('b', MINE, 200),
+      ex('a', 'GET', THEIRS, 200, item(101, 'ws-a', 't2')),
+      patch('a', MINE, 403),
+      patch('b', THEIRS, 200),
+    ])
+    // Here the "after" read (5) precedes the probe (7): no in-place bracket.
+    const lateSlot = { ...SLOT(late), ownerAfter: late.arms[5]! }
+    const lateSwap: CrossTenantControl = {
+      kind: 'scope_partition',
+      partition: {
+        tier: '2T-1',
+        kind: 'scope_swap_denied',
+        swap: late.arms[6]!,
+        proberOwn: late.arms[4]!,
+        ownerTenancy: 'cross_tenant',
+        isolation: ISOLATED(late),
+        ownerSlot: lateSlot,
+      },
+    }
+    assert.equal(rejectOf(discharge(late, 7, lateSwap))?.reason, 'obligation_unsat')
+    const indexed = swap(s, {
+      isolation: ISOLATED(s),
+      ownerSlot: SLOT(s, [{ kind: 'index', index: 0 }] as never),
+    })
+    assert.deepEqual(rejectOf(discharge(s, I.probe, indexed)), { reason: 'owner_slot_unbound' })
+    const missing = swap(s, {
+      isolation: ISOLATED(s),
+      ownerSlot: SLOT(s, [{ kind: 'key', key: 'tenant' }] as never),
+    })
+    assert.deepEqual(rejectOf(discharge(s, I.probe, missing)), { reason: 'owner_slot_unread' })
   })
 })

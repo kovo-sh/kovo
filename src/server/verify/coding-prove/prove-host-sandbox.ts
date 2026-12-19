@@ -92,6 +92,8 @@ import {
 } from './unsat-callsite-table.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
+import { kovoCrossSiteApi } from './prove-cross-site.ts'
+import { recordCrossSiteRound } from './prove-cross-site-settlement.ts'
 import {
   beginScopedSeries,
   recordScopedExchange,
@@ -334,7 +336,8 @@ export function openRoundSandbox(
   const callScript = (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) =>
     scope.call(fn, args.map(unboxRealmValue)).then(realmCallValue)
   // Host auth handshakes: their personas ride their own broker jars on every path (the run core's `sendFn`).
-  const handshake = openRoundAuthHandshake(core, state)
+  // The proof call's `usedPlaintexts` ledger is its identity (one per call, shared by its rounds): FP-2 lease pinning.
+  const handshake = openRoundAuthHandshake(core, state, usedPlaintexts)
   // A revocation round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
   const sendCore = scopeRevocationLogins(core, state, plan)
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).
@@ -519,6 +522,14 @@ export function openRoundSandbox(
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
+    }),
+    crossSite: kovoCrossSiteApi({
+      ...choreography,
+      port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
+      resolveHandles: t => replaceHandlesRaw(t, state.mints),
+      targetOrigin: core.targetOrigin,
+      signal: state.signal,
+      record: entry => recordCrossSiteRound(state, entry),
     }),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),

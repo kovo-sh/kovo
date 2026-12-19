@@ -4,7 +4,6 @@
  * declared-surface ingestion and the repo route IR share.
  *
  * Consolidates the former tests/v4-m7-discovery, tests/v4-m7-heldout2 and tests/v4-m7-spa files.
- * (tests/v4-m7-orch stays standalone: it is pinned in scripts/test-tiers.ts CORE_GATE_INVARIANT_TESTS.)
  */
 
 import assert from 'node:assert/strict'

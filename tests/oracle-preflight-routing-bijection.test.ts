@@ -15,6 +15,7 @@ import {
   resolveOracleRoute,
   settlementOracleName,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { settlesCrossSite } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
 import { VULN_TAXONOMY } from '../src/vuln-taxonomy.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
@@ -64,8 +65,11 @@ describe('oracle preflight ↔ routing bijection', () => {
       accepted++
       if (v8.includes(name)) continue
       const route = resolveOracleRoute(name)
+      // `browser_csrf` settles inside the terminal arm through its own handler, never the terminal fallback.
       const terminal =
-        route === null || ['terminal', 'auth_state_machine'].includes(route.settlement)
+        route === null ||
+        (['terminal', 'auth_state_machine'].includes(route.settlement) &&
+          !settlesCrossSite({ oracle: name }))
       if (!terminal) {
         // A live route settles a route-table name (a near miss settles as the name its taxonomy maps to).
         assert.equal(resolveOracleRoute(settlementOracleName(name)), route, name)

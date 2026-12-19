@@ -122,9 +122,10 @@ import { REMOTE_KVM_PROBE_SH, assertNodeCapability, localClaudeAvailable, localC
 import { localKvmAvailable, nodeCapabilities, partitionByCapability } from './lib/pool-capabilities.mts'
 import { codexAffinityCandidates } from './lib/codex-headroom-spill.mts'
 import {
-  PRIORITY_YIELD_REASON, admissionBoardDir, criticalPlacement, criticalWaiterKey, fileBoard, memoryBoard, placementLane,
-  withoutGateCoreFold, yieldToCritical,
+  PRIORITY_YIELD_REASON, criticalPlacement, placementLane, withoutGateCoreFold, yieldToCritical,
 } from './lib/pool-scheduler-priority.mts'
+import { boardWaiters, postCriticalWait, priorityBoard } from './lib/pool-critical-waiter.mts'
+export { dropCriticalWait } from './lib/pool-critical-waiter.mts'
 import { HEAVY_PS_ARGS, PGID_PS_ARGS, REMOTE_HEAVY_PROC_AWK, countHeavyProcesses, parseHeavyField } from './lib/pool-heavy-procs.mjs'
 import {
   REMOTE_CMD_PID_LINE,
@@ -1778,38 +1779,6 @@ function pickLane(raw, env) {
     return placementLane(raw, env)
   } catch (err) {
     throw new PoolConfigError(`--priority / KOVO_JOB_PRIORITY: ${err.message}`)
-  }
-}
-
-let processBoard = null
-/** The admission board picks share with run-batch: the ledger's file board, or a process-local one. */
-function priorityBoard(env) {
-  const dir = admissionBoardDir(env)
-  return dir === null ? (processBoard ??= memoryBoard()) : fileBoard(dir)
-}
-
-/** Board waiters for one pick; an unreadable board is logged and yields nothing (advisory ordering only). */
-function boardWaiters(board, job) {
-  try {
-    return board.list()
-  } catch (err) {
-    process.stderr.write(`[pool-scheduler] POOL_PRIORITY_BOARD_UNREADABLE job=${job} (${err?.message ?? err})\n`)
-    return []
-  }
-}
-
-/**
- * A critical pick's own waiter: posted on a wait (every candidate node) so non-critical checks yield to it, taken
- * down once placed (or refused). Board write failures are logged; a dead owner pid is pruned by readers.
- */
-function postCriticalWait(board, { job, ownerPid, decision, nodes, now }) {
-  const key = criticalWaiterKey(ownerPid, job)
-  try {
-    if (decision.action !== 'wait') return board.drop(key)
-    const entry = { owner: key, pid: ownerPid, job, priority: 'critical', since: now, nodes: nodes.map((n) => n.name) }
-    board.put(key, entry)
-  } catch (err) {
-    process.stderr.write(`[pool-scheduler] POOL_PRIORITY_BOARD_WRITE_FAILED job=${job} (${err?.message ?? err})\n`)
   }
 }
 

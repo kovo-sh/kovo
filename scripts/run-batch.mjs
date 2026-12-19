@@ -36,10 +36,9 @@
  * code (in completion order); 42 when the only non-zero exits are 42 (dispatch-worker handoffs).
  */
 
-import { closeSync, mkdirSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { resolveLocalPath } from './lib/kovo-paths.mts'
 import { parseProgressHeartbeats, timeoutKillGraceMs } from './lib/kovo-dispatch-timeout-rescue.mjs'
 import { ProcessGroupSet, signalGroup } from './lib/process-group-reaper.mts'
 import { installHangupAsTerm, sweepGroupOnExit } from './lib/dispatch-teardown.mts'
@@ -60,15 +59,16 @@ import { armJobDeadline } from './lib/lease-hang-policy.mts'
 import { isLocalDisabledRefusal, rehomeLeaseToLocal } from './lib/pool-lease-rehome.mts'
 import { createPoolPlanner as createPoolPlannerFor, createPoolProbeCache } from './lib/run-batch-pool-planner.mts'
 import { CODEX_SPILL_SATURATED_MS, enterSpill, parseNodeScopeFields, spillDue, spillLine } from './lib/codex-headroom-spill.mts'
+import { FAILED_TAIL_LINES, HANDOFF_EXIT_CODE, batchExitCode, formatTable, handoffLine, jobDoneEnv } from './run-batch-report.mts'
+import { poolJobEnv, readTail, resolveLogDir, statusLine } from './run-batch-report.mts'
 import { ADMISSION_WAIT_REASONS, admitPending, createAdmissionBoard, createWaitReporter, jobPriorityField, poolRefusalLine } from './lib/run-batch-admission.mjs'
 
 export { createInflightLedger, createPoolProbeCache } // shared across concurrent batches (kovo-dispatch --dag)
-
+export { formatDuration, poolPlacementSummary } from './run-batch-report.mts'
+export { FAILED_TAIL_LINES, HANDOFF_EXIT_CODE, batchExitCode, formatTable, handoffLine, jobDoneEnv, poolJobEnv, resolveLogDir, statusLine }
 const POOL_SCHEDULER_SCRIPT = fileURLToPath(new URL('./pool-scheduler.mjs', import.meta.url))
 
-export const HANDOFF_EXIT_CODE = 42
 export const USAGE_EXIT_CODE = 2
-export const FAILED_TAIL_LINES = 10
 export const KILL_GRACE_MS = 3000
 export const TIMEOUT_EXIT_CODE = 124
 export const MAX_JOB_TIMEOUT_SEC = 7 * 24 * 3600
@@ -80,7 +80,6 @@ export const DEFAULT_POOL_POLL_SEC = 5
 export const POOL_PROBE_TTL_MS = 2000
 /** Exit code of a job no pool node can ever run (capability missing / every node offline). */
 export const POOL_UNAVAILABLE_EXIT_CODE = 69
-const STATUS_LINE_RE = /^(?:\[[\w.-]+\] DONE\b|merge-stream: [A-Z_]+\b)/
 
 export const USAGE = `Usage: node scripts/run-batch.mjs [options] --job '<name>=<shell command>' [--job ...] [--jobs-file <json>]
 
@@ -359,93 +358,6 @@ export function parseArgs(argv, { readFile = (p) => readFileSync(p, 'utf8'), env
   return opts
 }
 
-export function resolveLogDir(opts, env = process.env) {
-  if (opts.logDir) return resolve(opts.logDir)
-  if (env.KOVO_DISPATCH_LOG_DIR?.trim()) return resolve(env.KOVO_DISPATCH_LOG_DIR.trim())
-  return join(resolveLocalPath('state', { node: null, env }), 'worker-logs')
-}
-
-/** Batch exit code: first failing code; else 42 if any handoff; else 0. */
-export function batchExitCode(jobs) {
-  const done = jobs.filter((j) => j.state === 'done').sort((a, b) => a.endedAt - b.endedAt)
-  const failed = done.find((j) => j.exit !== 0 && j.exit !== HANDOFF_EXIT_CODE)
-  if (failed) return failed.exit
-  if (done.some((j) => j.exit === HANDOFF_EXIT_CODE)) return HANDOFF_EXIT_CODE
-  return 0
-}
-
-/** Read at most the last `maxBytes` of a file as UTF-8 (never loads huge logs whole). */
-function readTail(path, maxBytes = 65536) {
-  let fd
-  try {
-    const size = statSync(path).size
-    const start = Math.max(0, size - maxBytes)
-    const buf = Buffer.alloc(size - start)
-    fd = openSync(path, 'r')
-    readSync(fd, buf, 0, buf.length, start)
-    return buf.toString('utf8')
-  } catch {
-    return ''
-  } finally {
-    if (fd !== undefined) closeSync(fd)
-  }
-}
-
-function nonEmptyLines(text) {
-  return text.split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim())
-}
-
-/** Status line of a log: last `[x] DONE …` / `merge-stream: STATUS …` line, else the last non-empty line. */
-export function statusLine(text) {
-  const lines = nonEmptyLines(text)
-  for (let i = lines.length - 1; i >= 0; i--) if (STATUS_LINE_RE.test(lines[i])) return lines[i]
-  return lines.at(-1) ?? ''
-}
-
-export function formatDuration(ms) {
-  const s = Math.max(0, Math.round(ms / 1000))
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m${String(s % 60).padStart(2, '0')}s`
-}
-
-function clip(s, n) {
-  return s.length > n ? `${s.slice(0, n - 1)}…` : s
-}
-
-/** Render the final summary (header line, aligned table, failed-job tails). */
-export function formatTable(jobs, { exitCode, startedAt, now = Date.now(), logDir, reason, pool } = {}) {
-  const count = (pred) => jobs.filter(pred).length
-  const ok = count((j) => j.state === 'done' && j.exit === 0)
-  const handoff = count((j) => j.state === 'done' && j.exit === HANDOFF_EXIT_CODE)
-  const failed = count((j) => j.state === 'done' && j.exit !== 0 && j.exit !== HANDOFF_EXIT_CODE)
-  const other = (state) => count((j) => j.state === state)
-  const header = `[run-batch] ${reason ? `${reason} ` : ''}DONE jobs=${jobs.length} ok=${ok} failed=${failed} handoff=${handoff}` +
-    `${other('killed') ? ` killed=${other('killed')}` : ''}${other('running') ? ` running=${other('running')}` : ''}` +
-    `${other('pending') ? ` skipped=${other('pending')}` : ''} exit=${exitCode} dur=${formatDuration(now - startedAt)} logs=${logDir}` +
-    (pool ? ` pool=${pool} nodes=${poolPlacementSummary(jobs) || '-'}` : '')
-  const rows = jobs.map((j) => {
-    const exit = j.state === 'done' ? String(j.exit) : j.state === 'pending' ? 'skipped' : j.state
-    const dur = j.startedAt ? formatDuration((j.endedAt ?? now) - j.startedAt) : '-'
-    return [j.name, exit, dur, clip(j.last || '-', 240), j.logPath ?? '-']
-  })
-  const head = ['NAME', 'EXIT', 'DUR', 'LAST', 'LOG']
-  const widths = head.map((h, c) => (c >= 3 ? 0 : Math.max(h.length, ...rows.map((r) => r[c].length))))
-  const fmt = (r) => r.map((cell, c) => (c >= 3 ? cell : cell.padEnd(widths[c]))).join('  ')
-  const out = [header, fmt(head), ...rows.map(fmt)]
-  for (const j of jobs) {
-    if (j.state !== 'done' || j.exit === 0 || j.exit === HANDOFF_EXIT_CODE) continue
-    out.push(`--- ${j.name} (exit ${j.exit}) last ${FAILED_TAIL_LINES} lines:`)
-    for (const l of nonEmptyLines(j.tail ?? '').slice(-FAILED_TAIL_LINES)) out.push(`  ${clip(l, 240)}`)
-  }
-  return `${out.join('\n')}\n`
-}
-
-/** `local:3,kovo-worker-1:2` (jobs launched per node, pool order of first launch). */
-export function poolPlacementSummary(jobs) {
-  const counts = new Map()
-  for (const j of jobs) if (j.node) counts.set(j.node, (counts.get(j.node) ?? 0) + 1)
-  return [...counts].map(([n, c]) => `${n}:${c}`).join(',')
-}
-
 function clearJobTimers(job) {
   if (job.timeoutTimer) clearTimeout(job.timeoutTimer)
   if (job.killTimer) clearTimeout(job.killTimer)
@@ -454,29 +366,6 @@ function clearJobTimers(job) {
 }
 
 const killGroup = (job, signal) => signalGroup(job.child?.pid, signal) // ESRCH (already gone) -> false
-
-/** The immediate stderr line for a dispatch-worker handoff (exit 42). */
-export function handoffLine(job) {
-  return `[run-batch] HANDOFF_IMMEDIATE job=${job.name} exit=${job.exit} dur=${formatDuration((job.endedAt ?? Date.now()) - (job.startedAt ?? Date.now()))} log=${job.logPath}\n`
-}
-
-/** Env passed to the --on-job-done hook. */
-export function jobDoneEnv(job, env = process.env) {
-  const durMs = Math.max(0, (job.endedAt ?? Date.now()) - (job.startedAt ?? job.endedAt ?? Date.now()))
-  return {
-    ...env,
-    JOB_NAME: job.name,
-    JOB_EXIT: String(job.exit),
-    JOB_LOG: job.logPath ?? '',
-    JOB_DUR_SEC: String(Math.round(durMs / 1000)),
-    ...(job.node ? { JOB_NODE: job.node } : {}),
-  }
-}
-
-/** Env added to a pool-placed job. */
-export function poolJobEnv(node, kind) {
-  return { KOVO_POOL_NODE: node.name, KOVO_POOL_HOST: node.local ? '' : node.host ?? node.name, KOVO_POOL_REMOTE: node.local ? '0' : '1', KOVO_POOL_JOB_KIND: kind }
-}
 
 /**
  * Pool planner for one batch (scripts/lib/run-batch-pool-planner.mts): which nodes each job may use, plus a

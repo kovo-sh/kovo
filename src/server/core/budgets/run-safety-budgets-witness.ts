@@ -34,3 +34,13 @@ export const HOST_EXECUTION_ATTESTATION_BUDGETS = Object.freeze({
   // kovo-cap: physical:HOST_EXECUTION_ATTESTATION_LEDGER (armed nonces kept across runs; oldest run evicted)
   maxLedgerNonces: 4096,
 } as const)
+
+/**
+ * Live-page C-8 witness seal deadline (ms) (`boundary/browser/scoped-browser-live-attest.ts`): the one bounded window
+ * a `user.newPage()` lease's seal gives its in-flight frame-ancestry drain, the short-alias collision check
+ * (`page.evaluate`) and the markup read (`page.content()`) on a page that may be wedged. Fail closed, never silent: a
+ * seal that misses the deadline warns, voids every queued short-alias call (`shortAlias.status = 'collided'`) and
+ * records no markup (`domHtml = null`); the lease teardown proceeds either way.
+ */
+// kovo-cap: physical:LIVE_PAGE_SEAL_DEADLINE (wedged-page seal window; a missed seal fails closed, teardown proceeds)
+export const LIVE_PAGE_SEAL_DEADLINE_MS = 10_000

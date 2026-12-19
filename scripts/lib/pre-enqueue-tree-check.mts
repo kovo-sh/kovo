@@ -11,8 +11,9 @@ import {
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { hostDepsFailure } from './pre-enqueue-host-deps.mts'
+import { phaseClock } from './pre-enqueue-phase-ms.mts'
 import { pinSignatureFailure } from './pre-enqueue-pin-signature-guard.mts'
-import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { NODE_RUNTIME_MISMATCH, NODE_RUNTIME_MISMATCH_EXIT } from './node-runtime-pin.mts'
 import type {
   PreEnqueueDeps,
@@ -63,20 +64,36 @@ function fastTestFailure(output: string): Pick<PreEnqueueFailure, 'failedFiles' 
   return { failedFiles, firstError: first.trim() }
 }
 
+type TreeCheckDeps = PreEnqueueDeps & {
+  git: NonNullable<PreEnqueueDeps['git']>
+  warmBuildInfo?: string
+  tests?: readonly string[]
+  /**
+   * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
+   * (pre-enqueue-shard-run.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
+   */
+  shard?: 'tests' | { kind: 'tsc-and-tests'; checksPassed: (tsc: CheckedTsc) => void }
+}
+type TreeStats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
+
+/** The merged tree's check; every verdict carries its node-side `phasesMs` (pre-enqueue-phase-ms.mts). */
 export function checkMergedTree(
   wt: string,
   prep: { main: string; changedFiles: readonly string[] },
-  stats: (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats,
-  deps: PreEnqueueDeps & {
-    git: NonNullable<PreEnqueueDeps['git']>
-    warmBuildInfo?: string
-    tests?: readonly string[]
-    /**
-     * `tests`: a test-only shard. `tsc-and-tests`: shard 1's checks; its suites run in a sibling `--test-only` process
-     * (pre-enqueue-shard-run.mts overlap), so this half gets an empty list and reports CHECKS_PASSED once green.
-     */
-    shard?: 'tests' | { kind: 'tsc-and-tests'; checksPassed: (tsc: CheckedTsc) => void }
-  },
+  stats: TreeStats,
+  deps: TreeCheckDeps,
+): InfraVerdict<PreEnqueueResult> {
+  const clock = phaseClock()
+  const r = checkMergedTreeTimed(wt, prep, stats, deps, clock)
+  return r.kind === 'conclusive' ? conclusive({ ...r.value, phasesMs: clock.snapshot() }) : r
+}
+
+function checkMergedTreeTimed(
+  wt: string,
+  prep: { main: string; changedFiles: readonly string[] },
+  stats: TreeStats,
+  deps: TreeCheckDeps,
+  clock: ReturnType<typeof phaseClock>,
 ): InfraVerdict<PreEnqueueResult> {
   // A parent `node --test` context would make children report into it (exit 0) instead of failing.
   // The gate runner selects the pinned node itself (scripts/lib/prefer-mise-node.sh), whatever node runs this check.
@@ -105,6 +122,7 @@ export function checkMergedTree(
           deps.git(wt, ['ls-tree', '--name-only', prep.main, '--', ...files]),
         )
   // The gate's static ratchets run beside the typecheck (the test-only shard leaves them to the tsc shard).
+  const staticDone = clock.start('static')
   const statics =
     deps.shard === 'tests'
       ? conclusive(null)
@@ -112,7 +130,9 @@ export function checkMergedTree(
   if (statics.kind === 'inconclusive') return statics
   let typecheckFailed: InfraVerdict<PreEnqueueResult> | null
   try {
-    typecheckFailed = tscSkip ? null : typecheck(wt, prep.main, childEnv, run, deps, stats)
+    typecheckFailed = tscSkip
+      ? null
+      : clock.time('tsc', () => typecheck(wt, prep.main, childEnv, run, deps, stats))
   } catch (err) {
     statics.value?.cancel()
     throw err
@@ -122,6 +142,7 @@ export function checkMergedTree(
     return typecheckFailed
   }
   const staticResult = statics.value?.settle() ?? conclusive(null)
+  staticDone()
   if (staticResult.kind === 'inconclusive') return staticResult
   if (staticResult.value)
     return conclusive({ ok: false, ...staticResult.value, ...stats(0, 0, 'static') })
@@ -129,10 +150,11 @@ export function checkMergedTree(
     deps.shard.checksPassed(tscSkip ?? 'ok')
   const { tests, selection } = deps.tests
     ? { tests: [...deps.tests], selection: `pin-only: ${deps.tests.length} file(s)` }
-    : selectPreEnqueueTests(wt, prep.changedFiles, childEnv)
+    : clock.time('plan', () => selectPreEnqueueTests(wt, prep.changedFiles, childEnv))
   const tscState = tscSkip ?? 'ok'
   if (tests.length === 0) return conclusive({ ok: true, tsc: tscState, ...stats(0, 0, selection) })
   const done = { ...stats(tests.length, 0, selection), sharded: 0 }
+  const testsDone = clock.start('tests')
   // A selected build-artifact consumer runs, never defers: build the bundle once first (a consumer such as the bundle
   // hash contract skips when it is missing, so it could not be attested otherwise). `needsBuild` decides only this.
   const bundle = join(wt, 'build/server/server.js')
@@ -168,6 +190,7 @@ export function checkMergedTree(
     },
     !deps.spawnSync,
   )
+  testsDone()
   if (runnerFault) return runnerFault
   if (t.status === 0) return conclusive({ ok: true, tsc: tscState, ran: tests, ...done })
   const { output } = t
@@ -219,17 +242,26 @@ function typecheck(
   })
   const verdict = syncGateVerdict(tsc, 'typecheck', code => code)
   if (verdict.kind === 'inconclusive') return verdict
-  const budget = verdict.value === 0 ? gateTscBudgetVerdict(tsc) : null
-  if (budget?.ok) return null
-  if (budget)
-    return conclusive({
-      ok: false,
-      reason: 'tsc',
-      detail: budget.line,
-      failedFiles: [],
-      firstError: budget.line,
-      ...stats(0, 0, 'typecheck'),
-    })
+  if (verdict.value === 0) {
+    const budget = gateTscBudgetVerdict(tsc)
+    switch (budget.kind) {
+      case 'pass':
+        return null
+      case 'unjudged': // an unreadable compiler identity or a host-load wall-time overrun: no verdict on the tree
+        return inconclusive('no_verdict', `typecheck: ${budget.line}`)
+      case 'over-budget':
+        return conclusive({
+          ok: false,
+          reason: 'tsc',
+          detail: budget.line,
+          failedFiles: [],
+          firstError: budget.line,
+          ...stats(0, 0, 'typecheck'),
+        })
+      default:
+        return assertNever(budget)
+    }
+  }
   const output = [tsc.stdout, tsc.stderr].filter(Boolean).join('\n')
   const lines = output.split('\n').filter(line => TSC_ERROR_RE.test(line))
   const detail =

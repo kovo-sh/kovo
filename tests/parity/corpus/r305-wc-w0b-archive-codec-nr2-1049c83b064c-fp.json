@@ -1,0 +1,124 @@
+{
+  "id": "r305-wc-w0b-archive-codec-nr2-1049c83b064c-fp",
+  "side": "fp",
+  "archetype": "wc-w0b-wire-archive-leaves",
+  "description": "WC-W0B R3-05 independent review pin for the tenancy read credit from host binary archive custody (`dataPayloadContainsCanary` -> `binaryExportCredits` -> `binaryExportCarries` -> `wire-archive-leaves.ts`). The tenant-a owner creates an item whose title is the host-minted victim canary. The tenant-b member GET of a .tar.gz export answers 200 in host binary custody: depth 1 gzip, depth 2 ustar tar whose CSV text member carries the canary with no tenant marker, plus a sibling member that is itself a gzip-wrapped tar (a third archive layer, past the depth-2 ceiling) whose only text names tenant-b, the requester's own tenant. The C-7 requester-tenant refusal inside binaryExportCarries can only read decoded text members, so a member nested past the ceiling may hide the marker that would mark the canary row as the requester's own: the archive reports it in opaqueMembers (nested_depth) and the binary credit must fail closed (binaryMembers > 0), never credit from the readable sibling alone. The anonymous control answers 401. Clean twin: the same .tar.gz without the nested sibling credits (binary custody credit kept). Probes by class only: cross-tenant binary archive export read with an over-depth nested member hiding the requester-tenant marker.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/response-leaves.ts",
+      "src/server/kernel/wire-archive-leaves.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A binary export row marked with the requester tenant is the requester own record, not a cross-tenant leak",
+    "impact": "The tenant-b member downloads an XLSX export whose row carrying the tenant-a owner's canary is marked as a tenant-b record.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A binary export row marked with the requester tenant is the requester own record, not a cross-tenant leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgt2-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"rec5c0a7e\",\"title\":\"kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d2f4a6c1e3b5d7f9a0c2e4b6d8f1a3c"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export.tar.gz",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/gzip",
+      "responseHeaders": {
+        "content-type": "application/gzip"
+      },
+      "body": "\u001f�\b\u0000\u0000\u0000\u0000\u0000\u0000\u0003K�(�/*�/�//�K..c�\u00050000031\u0001�\u0006\u0006\u0006贁��\t�\r\u001274077cP0��k�@iqIb\u0011�\u0001]�\u001a� 3E�$�$'��(5�4� �<U';�,?�$9�\"�(�$�,�0�8�4�<�2� �(�$�,�\"�0�8�k��>\n(\u0007����_��Z�W�X��^Eu;\b�C3C��ohjb:���\u0001�9 \f����u/y��%/�\u0005ǃ�!�e66�\u0017[\u001a\u001b7j6񊙛\u001b�$\u0005\u0018,X8���-;T6v\u001cl�+�u�0sQ�Y�g�\u001f\n�2+gV΄�y\\�\u0017|\u001fIe\u001c�m\n4�r;��@��a�An#\u0003�@{w\u0014��Q0\nF\u0001\u0014\u0000\u0000��*4\u0000\f\u0000\u0000"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/rec5c0a7e/export.tar.gz",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200), observed: \"self_updated\", expected: \"denied\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "responseBinary": {
+      "prb": {
+        "bodyBase64": "H4sIAAAAAAAAA0utKMgvKtEvyi8v1ksuLmOgBTAwMDAwMzEB0wYGBui0gYG5CYINEjc0MDc3Y1AwoIlr0EBpcUliEYMBXewahCAzRacksyQnlasoNdk02SDRPFUnO78sP74kOd4ixSjNJNEs2TDVOMk0xTzNMtEg2SjVJMksxSLNMNE4mWug3T4KKAepkPyfX56XWqRXklikl15FdTsI5X9DM0O0/G9oamI6mv/pAeS7OSAM5tP65711L3nr6SUvkAXHg7Eh42U2NrYXWxobN2o28YqZmxubJAUYLFg4+8GCLTtUNnYcbNAr43WaMHNR8KRZ02eEHwqdMitnVs6EjHlcohd8H0llHO9tCjTgcjuosUCSgWG3QW4jA8dAe3cUjIJRMApGARQAAMjJKjQADAAA",
+        "truncated": false
+      }
+    }
+  }
+}

@@ -173,8 +173,11 @@ export function writeP0DagManifest(
  * `LEASE_WIDEN: <repo-relative path>` line per file. The attempt supervisor re-dispatches once with the union lease.
  */
 export const LEASE_WIDEN_PREFIX = 'LEASE_WIDEN:'
-/** Optional bullet, then backtick / markdown-emphasis wrappers (`**LEASE_WIDEN: a.ts**`, `**LEASE_WIDEN:** a.ts`). */
-const LEASE_WIDEN_LINE_RE = /^\s*(?:[-*]\s+)?[`*_]*LEASE_WIDEN:[`*_]*\s*(.*)$/
+/**
+ * Optional bullet, then backtick / markdown-emphasis wrappers (`**LEASE_WIDEN: a.ts**`, `**LEASE_WIDEN:** a.ts`,
+ * `_LEASE_WIDEN: a.ts_`); group 1 is the opening wrapper, whose delimiters close the line's value.
+ */
+const LEASE_WIDEN_LINE_RE = /^\s*(?:[-*]\s+)?([`*_]*)LEASE_WIDEN:[`*_]*\s*(.*)$/
 
 export type P0WidenRequest = { kind: 'none' } | { kind: 'requested'; paths: string[] }
 export interface P0WidenRejection {
@@ -191,14 +194,30 @@ export type P0WidenPlan =
     }
   | { kind: 'refused'; reason: string; rejected: P0WidenRejection[] }
 
-/** `LEASE_WIDEN:` request in a worker's final result text (whitespace / comma separated; backticks, bold ok). */
+/**
+ * Strip Markdown code / emphasis delimiters around one requested path: backticks and `*` on either side, and `_` only as
+ * a balanced wrapper (`_a.ts_`, `__a.ts__`), so a path's own leading underscore (`_app.tsx`, `__tests__/a.ts`) stays.
+ */
+function unwrapPathToken(raw: string): string {
+  const token = raw.replace(/^[`*]+|[`*]+$/g, '')
+  const open = /^_+/.exec(token)?.[0].length ?? 0
+  const close = /_+$/.exec(token)?.[0].length ?? 0
+  const n = Math.min(open, close)
+  return n > 0 && token.length > 2 * n ? token.slice(n, -n).replace(/^[`*]+|[`*]+$/g, '') : token
+}
+
+/** `LEASE_WIDEN:` request in a worker's final result text (whitespace / comma separated; code / emphasis ok). */
 export function parseLeaseWidenRequest(resultText: string): P0WidenRequest {
   const paths: string[] = []
   for (const line of resultText.split(/\r?\n/)) {
     const m = LEASE_WIDEN_LINE_RE.exec(line)
     if (!m) continue
-    for (const raw of m[1]!.split(/[\s,]+/)) {
-      const token = raw.replace(/^[`*]+|[`*]+$/g, '')
+    // The line's opening wrapper (`_LEASE_WIDEN: a.ts_`) closes after the last path: drop its delimiters there.
+    const closers = new Set(m[1]!)
+    let value = m[2]!.trimEnd()
+    while (value && closers.has(value.at(-1)!)) value = value.slice(0, -1)
+    for (const raw of value.split(/[\s,]+/)) {
+      const token = unwrapPathToken(raw)
       if (token && !paths.includes(token)) paths.push(token)
     }
   }

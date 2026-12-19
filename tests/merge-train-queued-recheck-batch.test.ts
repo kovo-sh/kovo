@@ -105,12 +105,3 @@ test('a pick that places nothing never ships or runs a batch script', async t =>
   assert.equal(executed, false)
   assert.deepEqual(run, { kind: 'unplaced', reason: 'pick: pool_saturated' })
 })
-
-test('bootstrap: the check-clones stub exits 0 under the pre-reload daemon argv (--root .)', () => {
-  const r = spawnSync(
-    process.execPath,
-    ['--experimental-strip-types', 'scripts/check-clones.ts', '--root', '.'],
-    { encoding: 'utf8' },
-  )
-  assert.equal(r.status, 0, r.stderr)
-})

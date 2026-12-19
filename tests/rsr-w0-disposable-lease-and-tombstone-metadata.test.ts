@@ -94,7 +94,7 @@ function harness(opts: { readonly limited?: boolean } = {}) {
       PROOF_ROUND_IO,
       null,
     )
-    const api = openRoundAuthHandshake(core, state)
+    const api = openRoundAuthHandshake(core, state, {})
     // The whole round teardown (its origin lease included): a later round's flow hops never wait on this one.
     const teardown = () => {
       for (const fn of state.deferred.splice(0).reverse()) fn()

@@ -15,6 +15,7 @@
  * `unleased_branch` (fail closed, never an unfenced repair).
  */
 import { posix } from 'node:path'
+import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 import { changedFiles, git } from './merge-train-orphan-lock.mts'
 import type { DerivedLease, QueueEntry } from './merge-train-orphan-sweep.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
@@ -48,30 +49,53 @@ function derivedLeaseGlobs(changed: readonly string[], testFiles: readonly strin
   return [...new Set([...changed, ...tests])].sort()
 }
 
-const underivable = (detail: string): OrphanTicketScope => ({
-  kind: 'underivable',
-  escalation: { kind: 'escalate', reason: 'unleased_branch', detail },
+/**
+ * The one derived-lease rule for an unleased branch (the orphan sweep and kovo-dispatch's bounded repair both call
+ * it): every path `head` changed since its merge base with `base`, plus each changed file's same-stem tests at `head`,
+ * minus the train-regenerated artifacts no lease may name (`isAutofixOwnedLeasePath`). Kernel-fenced paths stay: the
+ * repair is then a kernel repair (`requiresKernelReview`), never unfenced. An unreadable diff or test listing, or a
+ * diff naming no leasable path, escalates `unleased_branch` (fail closed).
+ */
+export function deriveBranchLease(repo: string, base: string, head: string): BranchLeaseDerivation {
+  const at = /^[0-9a-f]{40}$/.test(head) ? head.slice(0, 12) : head
+  const changed = changedFiles(repo, base, head)
+  if (changed === null)
+    return underivable(`branch diff of ${at} against ${base} unreadable: no lease can be derived`)
+  const listing = git(repo, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'tests'])
+  if (listing === null)
+    return underivable(`test listing of ${at} unreadable: no lease can be derived`)
+  const globs = derivedLeaseGlobs(changed, listing.split('\0').filter(Boolean)).filter(
+    f => !isAutofixOwnedLeasePath(f),
+  )
+  if (globs.length === 0)
+    return underivable(
+      `branch changes no leasable path against ${base} at ${at}: no lease can be derived`,
+    )
+  return { kind: 'derived', globs }
+}
+
+export type BranchLeaseDerivation =
+  | { readonly kind: 'derived'; readonly globs: readonly string[] }
+  | EscalateDecision
+
+const underivable = (detail: string): EscalateDecision => ({
+  kind: 'escalate',
+  reason: 'unleased_branch',
+  detail,
 })
 
 /**
  * The scope a repair of `entry` runs under: a recorded lease as-is, else one derived from the ticket sha's diff
- * against main (module doc). Reads git only for an unleased ticket; a legacy ticket (`lease` absent) is the caller's.
+ * against main (`deriveBranchLease`). Reads git only for an unleased ticket; a legacy ticket (`lease` absent) is the
+ * caller's.
  */
 export function scopeOrphanTicket(repo: string, entry: QueueEntry): OrphanTicketScope {
   if (!unleased(entry)) return { kind: 'recorded', entry }
-  const sha = entry.sha.slice(0, 12)
-  const changed = changedFiles(repo, 'refs/heads/main', entry.sha)
-  if (changed === null)
-    return underivable(`branch diff of ${sha} against main unreadable: no lease can be derived`)
-  if (changed.length === 0)
-    return underivable(`branch changes nothing against main at ${sha}: no lease can be derived`)
-  const listing = git(repo, ['ls-tree', '-r', '-z', '--name-only', entry.sha, '--', 'tests'])
-  if (listing === null)
-    return underivable(`test listing of ${sha} unreadable: no lease can be derived`)
-  const globs = derivedLeaseGlobs(changed, listing.split('\0').filter(Boolean))
+  const derived = deriveBranchLease(repo, 'refs/heads/main', entry.sha)
+  if (derived.kind === 'escalate') return { kind: 'underivable', escalation: derived }
   const lease: DerivedLeaseSource = {
     kind: 'derived',
-    globs,
+    globs: [...derived.globs],
     allowLedgers: false,
     fromSha: entry.sha,
   }

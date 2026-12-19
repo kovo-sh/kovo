@@ -5,8 +5,8 @@
  * `LEASE_WIDEN: <repo-relative path>` line per file (plain, bulleted, backticked or `**bold**`:
  * post-merge-review-p0.mts `parseLeaseWidenRequest`). Before this module only `fix-p0-*` streams read those lines
  * (post-merge-p0-widen.mts); every other stream's request was dropped. `retryLeaseWiden` runs after the dispatch rows
- * settle (kovo-dispatch.mjs `executeDispatch`) and, for each implement row whose job-done detail is the typed
- * `blocked_lease` outcome (no-commits-outcome.mts `noCommitsResult`: `blocked-lease: <paths>`) and whose relayed
+ * settle (kovo-dispatch.mjs `executeDispatch`) and, for each implement row whose job-done detail decodes to the typed
+ * `blocked_lease` outcome (no-commits-outcome.mts `noCommitsKindOfDetail`) and whose relayed
  * RESULT carries a request:
  *
  *  - any requested path inside the HARD FENCE (`isHardFencedPath`: kernel / parity fence + agent docs) -> never
@@ -24,7 +24,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { isKernelFencedPath } from './dispatch-lease-overrun.mts'
-import { BLOCKED_LEASE_SLUG, isBlockedLeaseDetail } from './no-commits-outcome.mts'
+import { BLOCKED_LEASE_SLUG, noCommitsKindOfDetail } from './no-commits-outcome.mts'
 import { p0IdOfStream } from './post-merge-p0-superseded.mts'
 import {
   LEASE_WIDEN_PREFIX,
@@ -79,7 +79,7 @@ export function decideLeaseWiden(
   lease: readonly string[],
   deps: LeaseWidenDecideDeps,
 ): LeaseWidenDecision {
-  if (row.mode !== 'implement' || !isBlockedLeaseDetail(row.detail))
+  if (row.mode !== 'implement' || noCommitsKindOfDetail(row.detail) !== 'blocked_lease')
     return { kind: 'not-applicable' }
   if (p0IdOfStream(row.stream) !== null) return { kind: 'p0-supervised' }
   if (!row.log) return { kind: 'no-result', reason: 'row has no job log' }

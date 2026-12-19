@@ -73,6 +73,7 @@ import { type DeliverBatch, deliverGateBatch } from './gate-batch-dispatch.mts'
 import {
   medianExpectedMs,
   planDynamicShards,
+  plannedShardCount,
   readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
@@ -1159,7 +1160,8 @@ export async function runShardedRemoteGate(
       if (placed.kind === 'unavailable') return unavailable(placed)
       if (placed.kind === 'local') local = placed
     }
-    // Provisional K: the pool width (held + unplaced online headless), within [SHARD_MIN_NODES, spreadable files].
+    // Provisional K: the pool width (held + unplaced online headless), scaled up for a large selection
+    // (`plannedShardCount`), within [SHARD_MIN_NODES, spreadable files].
     const held = new Set(nodes.map(n => n.name))
     const width = nodes.length + first.unplaced.filter(n => !held.has(n)).length
     // Check lane (worker-gate --shard 0/K) on the freest held node beside K = N-1 `--shard-role tests` shards.
@@ -1167,7 +1169,12 @@ export async function runShardedRemoteGate(
     if (checkLane.kind === 'dedicated') freestFirst(nodes)
     const lanes = checkLane.kind === 'dedicated' ? 1 : 0
     const spreadable = selection.files.length - (selection.buildConsumers?.length ?? 0) + lanes
-    const total = Math.max(SHARD_MIN_NODES, nodes.length, Math.min(width, spreadable))
+    const total = plannedShardCount({
+      minNodes: SHARD_MIN_NODES,
+      held: nodes.length,
+      width,
+      spreadable,
+    })
     const lateJoin = nodes.length < total
     const caps = Array.from({ length: total }, (_, i) => (nodes[i] ?? nodes[0]).capacity)
     const planned = await planWithCheckLane(checkLane, caps, selection, (c, s) =>

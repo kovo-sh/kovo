@@ -60,4 +60,4 @@ Why: a partial cutover was declared complete after the executing room checked on
 
 - **When:** a dev, test, pre-enqueue, merge-train or scan performance stream lands on `main`.
 - **Shipping room** (`@coordinator` or the room that shipped it): send `<pino-msg to="perf-velocity-ops" kind="signoff">` with the merged SHAs and the expected live metric changes (for example cache hit rate, wall-clock p50/p90, CPU-seconds, shard balance).
-- **`@perf-velocity-ops`:** check each expected change against live fleet telemetry and reply `ACCEPTED`, or `GAPS FOUND` listing each metric that missed.
+- **`@perf-velocity-ops`:** check each expected change against live fleet telemetry and reply `ACCEPTED`, `GAPS FOUND` listing each metric that missed, or `TOO FEW SAMPLES` (under about 20 events since the landing).

@@ -41,7 +41,7 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -75,6 +75,7 @@ import {
   recordGroupPrecheck,
   restPrecheckVerdict,
 } from './merge-train-group-precheck.mts'
+import { retryPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
 import { markFailed, queuePath, readQueue } from './merge-train-queue.mjs'
 import { recheckUnverifiedTickets } from './merge-train-unverified-recheck.mts'
@@ -688,6 +689,17 @@ async function recheckQueue(o: {
         place(h.stream),
         { env: o.env },
       ),
+    flake: (h, failed) =>
+      retryPreEnqueueFlake({ stream: h.stream, branch: h.branch, baseSha: mainSha }, failed, {
+        repoRoot: o.repo,
+        git: (cwd, args) => {
+          const r = git(cwd, args, o.env)
+          return { code: r.status ?? 1, stdout: r.out }
+        },
+        env: o.env,
+        say,
+        queueDir: dirname(o.file),
+      }),
   })
   if (jobs.length > 0) {
     const row = groupPrecheckRow({

@@ -282,6 +282,7 @@ test('CORS settlement hands the KIS tap the browser-witnessed input its verdict 
       kind: 'bound' as const,
       forRound: () => assert.fail('kovo.browser is not driven by CORS settlement'),
       crossOriginRead: read,
+      crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
     },
     onCounter: (name: string) => void counters.push(name),
   })

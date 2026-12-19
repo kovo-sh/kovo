@@ -414,6 +414,7 @@ describe('round exchange ledger bridge', () => {
       exchangeRef: 'run-ex-browser-1',
       sentOrder,
       doneOrder,
+      redirectedFrom: null,
     })
     const after = commitHttpHop(core, state, false)
     assert.deepEqual(
@@ -472,6 +473,7 @@ describe('round exchange ledger bridge', () => {
       exchangeRef: null,
       sentOrder: tapRound.tick(),
       doneOrder: tapRound.tick(),
+      redirectedFrom: null,
     })
     const anon = state.exchanges[0]!
     assert.equal(anon.actorPersona, 'anonymous')
@@ -494,6 +496,7 @@ describe('round exchange ledger bridge', () => {
       exchangeRef: 'run-ex-upload',
       sentOrder: tapRound.tick(),
       doneOrder: tapRound.tick(),
+      redirectedFrom: null,
     })
     assert.equal(state.exchanges.length, 1, 'no re-encoded body ever enters the ledger')
     assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
@@ -504,6 +507,7 @@ describe('round exchange ledger bridge', () => {
       exchangeRef: 'run-ex-repeated',
       sentOrder: tapRound.tick(),
       doneOrder: tapRound.tick(),
+      redirectedFrom: null,
     })
     assert.equal(
       state.exchanges.length,

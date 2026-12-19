@@ -353,7 +353,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          high = council cutover streams, low = background recall / bug-hunt streams.
   --critical-reason <r>  merge-infra|main-red|p0: operator exemption from merge-train backpressure (each new implement
                          job is admitted by scripts/lib/merge-train-pressure.mts before it spawns and parks at $0 with
-                         PRESSURE_PARK while the predicted merge wait is over target; --queue-poll-ms / --queue-max-wait-sec).
+                         PRESSURE_PARK while a queued ticket has waited > 20 min; --queue-poll-ms / --queue-max-wait-sec).
                          Defaults to p0 for a critical job (DAG job field "criticalReason"); critical never parks.
   --drum <id>            value-stream drum the single job's high merge-train ticket feeds (DAG job field "drum";
                          scripts/lib/merge-train-drum.mts). Needs --merge-priority/--priority high; else exit 2.
@@ -1673,6 +1673,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         promptFile: j.promptFile ?? null, // the brief's `## Deliverable Check` (no-commits-outcome.mts already-on-main)
+        lease: j.lease ?? null, // already-on-main evidence: the landed commits must touch the stream's lease
         autoMerge: Boolean(j.autoMerge), postJobPool: opts.postJobPool ?? 'auto', // decoupled from --pool (local-only CLIs)
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
@@ -1866,7 +1867,7 @@ async function retryTransientSynthetic(res, plan, opts, deps, { planFor, started
   return changed ? { exitCode: finalExitCode(res.rows.map((r) => r.exit)), rows: res.rows } : res
 }
 
-/** One lease-widened retry of each `no-commits` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
+/** One lease-widened retry of each typed `blocked_lease` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
 async function retryWidenedLeases(res, plan, opts, deps, { planFor, say, env }) {
   if (!plan) return res
   const rerun = async (o) => {

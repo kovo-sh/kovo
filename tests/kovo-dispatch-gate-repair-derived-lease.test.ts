@@ -1,15 +1,21 @@
 /**
- * An unleased branch (a hand-enqueued ticket) whose merge bounce the gate classifier calls `auto_repair` gets its
- * bounded round under a lease derived from its own branch diff (`REPAIR_LEASE_DERIVED`), instead of escalating
- * `unleased_branch`. A branch touching a kernel-fenced path still escalates. Real `runAutoRepair` ->
- * `unclassifiedBounceRepair` -> `renderBoundedRepairBrief` chain; the redispatch argv is captured.
+ * An unleased branch whose merge bounce the gate classifier calls `auto_repair` gets its bounded round under the lease
+ * the ONE shared rule derives from its own branch diff (`deriveBranchLease`, the orphan sweep's `scopeOrphanTicket`
+ * rule: changed paths + same-stem tests, minus train-regenerated artifacts), instead of escalating `unleased_branch`.
+ * Real git repo -> `runAutoRepair` -> `unclassifiedBounceRepair` -> `renderBoundedRepairBrief`; redispatch argv captured.
  */
 import { describe, it, type TestContext } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { unclassifiedBounceRepair } from '../scripts/lib/kovo-dispatch-gate-repair.mts'
+import {
+  deriveBranchLease,
+  scopeOrphanTicket,
+} from '../scripts/lib/merge-train-orphan-derived-lease.mts'
+import type { QueueEntry } from '../scripts/lib/merge-train-orphan-sweep.mts'
 
 type RunAutoRepair = (row: object, deps: Record<string, unknown>) => Promise<Record<string, any>>
 const { runAutoRepair } = (await import(
@@ -45,7 +51,32 @@ function bouncedRow(t: TestContext) {
   }
 }
 
+/** A repo with `main` and an unleased `agents/hand-fix` branch changing `files` (a same-stem test exists on main). */
+function repoWith(t: TestContext, files: readonly string[]) {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-derived-repair-repo-')))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      encoding: 'utf8',
+    }).trim()
+  const put = (f: string, body: string) => {
+    mkdirSync(join(dir, f, '..'), { recursive: true })
+    writeFileSync(join(dir, f), body)
+  }
+  git('init', '-q', '-b', 'main')
+  put('tests/shape.test.ts', 'base\n')
+  put('README.md', 'base\n')
+  git('add', '-A')
+  git('commit', '-qm', 'base')
+  git('checkout', '-qb', 'agents/hand-fix')
+  for (const f of files) put(f, 'changed\n')
+  git('add', '-A')
+  git('commit', '-qm', 'fix')
+  return { dir, sha: git('rev-parse', 'HEAD') }
+}
+
 async function repair(t: TestContext, files: readonly string[]) {
+  const { dir } = repoWith(t, files)
   const said: string[] = []
   const argv: unknown[][] = []
   await runAutoRepair(bouncedRow(t), {
@@ -59,6 +90,7 @@ async function repair(t: TestContext, files: readonly string[]) {
     reformat: async () => null,
     kernelScope: { touchesKernel: false },
     branchFiles: () => ({ kind: 'known', files }),
+    deriveLease: () => deriveBranchLease(dir, 'main', 'agents/hand-fix'),
     mainRedLocked: () => false,
     say: (l: string) => said.push(l),
   })
@@ -66,11 +98,11 @@ async function repair(t: TestContext, files: readonly string[]) {
 }
 
 describe('unleased bounded repair: lease derived from the branch diff', () => {
-  it('a non-kernel unleased branch dispatches the bounded round under its derived lease', async t => {
+  it('dispatches the bounded round under the shared derived lease (same-stem tests in, regenerated out)', async t => {
     const files = ['src/widget/shape.ts', FAILING, 'scripts/kernel-manifest.json']
     const { said, argv } = await repair(t, files)
     assert.ok(
-      said.includes('merge-train: REPAIR_LEASE_DERIVED branch=agents/hand-fix files=2'),
+      said.includes('merge-train: REPAIR_LEASE_DERIVED branch=agents/hand-fix files=3'),
       said.join('\n'),
     )
     assert.ok(!said.some(l => l.includes('unleased_branch')), said.join('\n'))
@@ -81,6 +113,7 @@ describe('unleased bounded repair: lease derived from the branch diff', () => {
     assert.deepEqual(tier, { model: 'opus', effort: null })
     assert.match(brief, /- `src\/widget\/shape\.ts`/)
     assert.match(brief, /- `tests\/widget-shape\.test\.ts`/)
+    assert.match(brief, /- `tests\/shape\.test\.ts`/, 'the same-stem test joins the lease')
     assert.doesNotMatch(
       brief,
       /kernel-manifest\.json/,
@@ -88,19 +121,35 @@ describe('unleased bounded repair: lease derived from the branch diff', () => {
     )
   })
 
-  it('an unleased branch touching src/server/kernel/** still escalates unleased_branch', async t => {
-    const { said, argv } = await repair(t, ['src/server/kernel/x.ts', FAILING])
-    assert.equal(argv.length, 0)
-    assert.ok(!said.some(l => l.includes('REPAIR_LEASE_DERIVED')), said.join('\n'))
-    assert.ok(
-      said.some(l =>
-        /AUTO_REPAIR_STOP job=hand-fix reason=unleased_branch .*src\/server\/kernel\/x\.ts/.test(l),
-      ),
-      said.join('\n'),
-    )
+  it('kovo-dispatch and the orphan sweep derive the identical lease for the same branch (one rule)', t => {
+    const { dir, sha } = repoWith(t, [
+      'src/server/kernel/x.ts',
+      'src/widget/shape.ts',
+      'scripts/kernel-manifest.json',
+    ])
+    const dispatch = deriveBranchLease(dir, 'main', 'agents/hand-fix')
+    const entry = { branch: 'agents/hand-fix', sha, lease: null } as unknown as QueueEntry
+    const orphan = scopeOrphanTicket(dir, entry)
+    assert.equal(dispatch.kind, 'derived')
+    assert.equal(orphan.kind, 'derived')
+    const globs = dispatch.kind === 'derived' ? dispatch.globs : []
+    assert.deepEqual(orphan.kind === 'derived' && orphan.lease.globs, [...globs])
+    assert.deepEqual(globs, [
+      'src/server/kernel/x.ts',
+      'src/widget/shape.ts',
+      'tests/shape.test.ts',
+    ])
   })
 
-  it('an unreadable branch diff escalates (fail closed), a declared lease is never re-derived', t => {
+  it('a branch naming only train-regenerated artifacts escalates unleased_branch (fail closed)', t => {
+    const { dir } = repoWith(t, ['scripts/kernel-manifest.json'])
+    const d = deriveBranchLease(dir, 'main', 'agents/hand-fix')
+    assert.equal(d.kind === 'escalate' && d.reason, 'unleased_branch')
+    const missing = deriveBranchLease(dir, 'main', 'agents/no-such-branch')
+    assert.equal(missing.kind === 'escalate' && missing.reason, 'unleased_branch')
+  })
+
+  it('a failed derivation escalates; a declared lease is never re-derived', t => {
     const { merge } = bouncedRow(t)
     const base = {
       stream: 'hand-fix',
@@ -114,7 +163,11 @@ describe('unleased bounded repair: lease derived from the branch diff', () => {
     const unknown = unclassifiedBounceRepair({
       ...base,
       lease: null,
-      branchFiles: () => ({ kind: 'unknown' }),
+      deriveLease: () => ({
+        kind: 'escalate',
+        reason: 'unleased_branch',
+        detail: 'diff unreadable',
+      }),
       say: () => {},
     })
     assert.equal(unknown.kind, 'escalate')
@@ -122,7 +175,7 @@ describe('unleased bounded repair: lease derived from the branch diff', () => {
     const leased = unclassifiedBounceRepair({
       ...base,
       lease: ['src/a.ts'],
-      branchFiles: () => assert.fail('a declared lease never reads the branch diff'),
+      deriveLease: () => assert.fail('a declared lease never reads the branch diff'),
     })
     assert.equal(leased.kind, 'bounded_repair')
   })
