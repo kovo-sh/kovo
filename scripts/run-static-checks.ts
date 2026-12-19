@@ -45,8 +45,10 @@
  *        # gate mode: writes <dir>/static-<i>.log + static-<i>.rc.t (start/end epoch seconds) + static-<i>.rc per
  *        # check, and <dir>/static-firstfail (label of the first failing check, for fail-fast; first writer wins)
  *   node scripts/run-static-checks.ts --specs <file.tsv> --log-dir <dir> --shard 2/4
- *        # gate lane (scripts/lib/gate-static.sh): run only contiguous block 2 of 4 in registry order (one shared
- *        # parse cache per lane); <i> stays the spec's position in <file.tsv>, so lanes share one log dir
+ *        # one lane (merge gate: scripts/lib/gate-static.sh; pre-enqueue: scripts/lib/pre-enqueue-static-ratchets.mts):
+ *        # run only the checks the longest-first partitioner (scripts/lib/static-check-lanes.mts) gives lane 2 of 4, in
+ *        # registry order, on one shared parse cache; <i> stays the spec's position in <file.tsv>, so lanes share a log dir
+ *   node scripts/run-static-checks.ts --specs <file.tsv> --print-lanes 4   # the lane (1..4) of each spec, one per line
  *   node scripts/run-static-checks.ts --only check-empty-catch,check-layer-boundaries [--json] [--stats]
  *   node scripts/run-static-checks.ts --subprocess         # force one process per check (A/B timing)
  *   node scripts/run-static-checks.ts --changed-only --base main  # worker run: skip file-local checks no changed
@@ -81,6 +83,12 @@ import {
   supportsInProcess,
   type StaticCheckSpec,
 } from './lib/static-check-specs.mts'
+import {
+  parseStaticCheckShard,
+  staticCheckLanes,
+  staticCheckShardIndices,
+  type StaticCheckShard,
+} from './lib/static-check-lanes.mts'
 
 export { installSharedTypescript } from './lib/static-typescript-hook.mts'
 export type { ParseCacheOptions, ParseCacheStats } from './lib/static-typescript-hook.mts'
@@ -128,34 +136,6 @@ export const CHECK_KILL_GRACE_MS = 3_000
 export const GIT_VERIFY_TIMEOUT_MS = 30_000
 /** `timeout(1)` convention for a check killed by its wall clock. */
 export const CHECK_TIMEOUT_EXIT_CODE = 124
-
-// ---------------------------------------------------------------------------------------------
-// Lane sharding (spec parsing: scripts/lib/static-check-specs.mts)
-// ---------------------------------------------------------------------------------------------
-
-export interface StaticCheckShard {
-  /** 1-based lane number. */
-  k: number
-  n: number
-}
-
-/** Parse `--shard <k>/<n>` (1 <= k <= n). */
-export function parseStaticCheckShard(value: string): StaticCheckShard {
-  const m = /^([1-9]\d*)\/([1-9]\d*)$/.exec(value.trim())
-  const k = m ? Number(m[1]) : NaN
-  const n = m ? Number(m[2]) : NaN
-  if (!m || k > n) throw new Error(`--shard must be <k>/<n> with 1 <= k <= n (got ${JSON.stringify(value)})`)
-  return { k, n }
-}
-
-/**
- * Lane k of n owns the contiguous registry block [start, end) of `count` specs (registry order groups checks over
- * the same tree, so a lane's shared parse cache sees repeats). Lanes are disjoint and cover every index; a lane is
- * empty only when n > count. `static_lane_range` in scripts/lib/gate-static.sh is the same integer formula.
- */
-export function staticCheckShardRange(count: number, { k, n }: StaticCheckShard): { start: number; end: number } {
-  return { start: Math.floor(((k - 1) * count) / n), end: Math.floor((k * count) / n) }
-}
 
 // ---------------------------------------------------------------------------------------------
 // Shared single-parse cache
@@ -359,8 +339,8 @@ export interface RunStaticChecksOptions {
   subprocess?: boolean
   /** Hard wall clock per check (default DEFAULT_CHECK_TIMEOUT_MS). */
   checkTimeoutMs?: number
-  /** Registry index of `specs[0]` (a `--shard` lane runs a slice but reports registry indices). Default 0. */
-  indexOffset?: number
+  /** Registry index of each spec (a `--shard` lane runs a subset but reports registry indices). Default: position. */
+  indices?: readonly number[]
   /** The checkout's shared per-tree context handed to every in-process `main` (null: standalone semantics). */
   ctx: StaticCheckContext | null
   /** Per-check child-process counter (required in-process; `null` only with `subprocess`). */
@@ -384,10 +364,10 @@ export async function runStaticChecks(specs: readonly StaticCheckSpec[], options
   const rootDir = resolve(options.rootDir ?? process.cwd())
   const timeoutMs = options.checkTimeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS
   const results: StaticCheckResult[] = []
-  const indexOffset = options.indexOffset ?? 0
+  if (options.indices && options.indices.length !== specs.length) throw new Error('runStaticChecks: one index per spec')
   for (let pos = 0; pos < specs.length; pos += 1) {
     const spec = specs[pos]!
-    const index = indexOffset + pos
+    const index = options.indices?.[pos] ?? pos
     const abs = resolve(rootDir, spec.script)
     let source: string | null = null
     try {
@@ -485,6 +465,8 @@ interface CliOptions {
   logDir?: string
   only?: Set<string>
   shard?: StaticCheckShard
+  /** `--print-lanes <n>`: print each spec's lane of n and run nothing (the gate's lane plan). */
+  printLanes?: number
   json: boolean
   stats: boolean
   subprocess: boolean
@@ -522,13 +504,15 @@ function parseCli(argv: readonly string[]): CliOptions {
     else if (arg === '--from-gate') opts.specsPath = undefined
     else if (arg === '--log-dir') opts.logDir = value()
     else if (arg === '--shard') opts.shard = parseStaticCheckShard(value())
+    else if (arg === '--print-lanes') opts.printLanes = parseStaticCheckShard(`1/${value()}`).n
     else if (arg === '--only') opts.only = new Set(value().split(',').map(s => s.trim()).filter(Boolean))
     else if (arg === '--json') opts.json = true
     else if (arg === '--stats') opts.stats = true
     else if (arg === '--subprocess') opts.subprocess = true
     else if (arg === '-h' || arg === '--help') {
       process.stdout.write(
-        'Usage: node scripts/run-static-checks.ts [--specs <tsv> | --from-gate] [--log-dir <dir>] [--only id,id | --shard k/n]' +
+        'Usage: node scripts/run-static-checks.ts [--specs <tsv> | --from-gate] [--log-dir <dir>]' +
+          ' [--only id,id | --shard k/n | --print-lanes n]' +
           ' [--require <cmd prefix>]... [--changed-only --base <ref>] [--parse-cache-mb N] [--check-timeout-ms N] [--json] [--stats] [--subprocess]' +
           ' | --resolve-ci-base <sha|\'\'>\n',
       )
@@ -574,7 +558,7 @@ function epochRealtime(epochMs: number): string {
 async function main(argv: readonly string[]): Promise<{ code: number; abandoned: boolean }> {
   let opts: CliOptions
   let specs: StaticCheckSpec[]
-  let indexOffset = 0
+  let indices: number[] | undefined
   let skipped: string[] = []
   try {
     opts = parseCli(argv)
@@ -587,6 +571,13 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     specs = parseStaticCheckSpecs(opts.specsPath ? readFileSync(resolve(opts.specsPath), 'utf8') : loadGateSpecs(REPO_ROOT))
     const missing = missingRequiredChecks(specs, opts.require)
     if (missing.length > 0) throw new Error(`--require: registry no longer declares: ${missing.join(' | ')}`)
+    if (opts.printLanes !== undefined) {
+      if (opts.only || opts.shard || opts.changedOnly) {
+        throw new Error('--print-lanes plans the whole registry: never with --only / --shard / --changed-only')
+      }
+      process.stdout.write(staticCheckLanes(specs, opts.printLanes).map(k => `${k}\n`).join(''))
+      return { code: 0, abandoned: false }
+    }
     if (opts.only) {
       const known = new Set(specs.map(specId))
       const unknown = [...opts.only].filter(id => !known.has(id))
@@ -609,9 +600,9 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     }
     if (opts.shard) {
       if (opts.only) throw new Error('--shard and --only are mutually exclusive (a lane reports registry indices)')
-      const { start, end } = staticCheckShardRange(specs.length, opts.shard)
-      indexOffset = start
-      specs = specs.slice(start, end)
+      indices = staticCheckShardIndices(specs, opts.shard)
+      const all = specs
+      specs = indices.map(i => all[i]!)
       // An empty lane (n > declared checks) has nothing to report: success, not "no static checks declared".
       if (specs.length === 0) {
         process.stdout.write(`run-static-checks: PASS — lane ${opts.shard.k}/${opts.shard.n} owns no checks\n`)
@@ -657,7 +648,7 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     rootDir: process.cwd(),
     subprocess: opts.subprocess,
     checkTimeoutMs: opts.checkTimeoutMs,
-    indexOffset,
+    indices,
     ctx: shared?.ctx ?? null,
     spawnMeter,
     onStart: spec => parseKeys.setCheck(spec.label),
