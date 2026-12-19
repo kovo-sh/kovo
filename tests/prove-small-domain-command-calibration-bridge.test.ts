@@ -236,7 +236,7 @@ function settle(r: Round) {
     create: claim.create.exchangeId,
     entityPath: ENTITY_PATH,
     anon: 'anon',
-    outsider: { exchangeId: 'outsider', tenancy: 'cross_tenant' as const },
+    outsider: { kind: 'peer_denied', exchangeId: 'outsider', tenancy: 'cross_tenant' } as const,
     ledger,
     otherWrites: otherLedgerWrites(ledger, named),
   }

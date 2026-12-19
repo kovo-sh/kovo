@@ -39,6 +39,7 @@ interface Arm {
   readonly response?: string
   readonly contentType?: string
   readonly location?: string
+  readonly setCookie?: string
 }
 
 function sealed(arms: readonly Arm[]) {
@@ -74,6 +75,7 @@ function sealed(arms: readonly Arm[]) {
         responseHeaders: [
           ['content-type', a.contentType ?? 'application/json'] as const,
           ...(a.location === undefined ? [] : [['location', a.location] as const]),
+          ...(a.setCookie === undefined ? [] : [['set-cookie', a.setCookie] as const]),
         ],
       },
     })),
@@ -128,6 +130,13 @@ function legsOf(
         ? { kind: 'absent' }
         : { kind: 'sealed', ledger: q.bindingLedger },
     refOf: id => (arms.some(a => a.id === id) ? s.ref(id) : null),
+    responseHeaderValues: x => {
+      const names = ['content-type', 'location', 'set-cookie']
+      const lines = names.map(n => s.view.wireHeaders(x.ref, 'response', n))
+      return lines.some(l => 'kind' in l)
+        ? null
+        : lines.flatMap(l => ('kind' in l ? [] : l.map(v => s.view.read(v))))
+    },
   }
   return { claims: resolveObjectBindingLegs(c), select: () => selectBoundObjectLeg(c), ...s }
 }
@@ -385,19 +394,27 @@ test('selector: a probe addressing two leg-named containers binds neither (ambig
     status: 201,
     response: '{"id":"org5"}',
   }
-  const nested = {
-    id: 'org5',
-    boards: [{ id: 'brd9k2x', cards: [{ id: 'crd4m7q', text: CANARY }] }],
-  }
+  // `org5`: an earlier parent mint on its own collection (arm 3); `brd9k2x`: a container the card create mints in its
+  // own record, addressed under another collection (arm 2). The probe addresses both; the owner's own board listing
+  // issued the probe's `boards` segment.
+  const record = { id: 'crd4m7q', org_id: 'org5', board_id: 'brd9k2x', text: CANARY }
   const mint: Arm = {
     id: 'mint',
     who: 'alice',
     method: 'POST',
-    target: '/boards/brd9k2x/cards',
+    target: '/orgs/org5/cards',
     status: 201,
-    response: JSON.stringify(nested),
+    response: JSON.stringify(record),
   }
-  const arms: Arm[] = [org, boardMint, mint, probe('/orgs/org5/boards/brd9k2x')]
+  const boards: Arm = {
+    id: 'nav',
+    who: 'alice',
+    method: 'GET',
+    target: '/boards',
+    status: 200,
+    response: '[]',
+  }
+  const arms: Arm[] = [org, mint, boards, probe('/orgs/org5/boards/brd9k2x')]
   const { leg } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
   assert.equal(leg.kind === 'vetoed' ? leg.veto : leg.leg, 'ambiguous')
 })
@@ -469,4 +486,126 @@ test('prep 6 selector: a listing before the owner mint, or a node a non-owner ho
   assert.equal(vetoOf([listing([LISTED]), cardMint]), 'not_addressed')
   const peek: Arm = { ...listing([LISTED]), id: 'peek', target: '/cards/feed' }
   assert.equal(vetoOf([cardMint, listing([OWN, LISTED]), peek]), 'not_addressed')
+})
+
+// OB-W2A prep 7: standalone container arms, started from the innermost canary record (`crd4m7q`).
+const selectedOf = (
+  arms: readonly Arm[],
+  q: Parameters<typeof legsOf>[1] = { node: 'crd4m7q', mint: 'mint', shows: ['mint'] },
+): string => {
+  const { leg } = pick(arms, q)
+  return leg.kind === 'vetoed' ? `vetoed:${leg.veto}` : `${leg.leg}:${leg.node}`
+}
+const create = (record: object, target = '/entries'): Arm => ({
+  id: 'mint',
+  who: 'alice',
+  method: 'POST',
+  target,
+  status: 201,
+  response: JSON.stringify(record),
+})
+const FK_RECORD = { id: 'crd4m7q', media_id: 'mdx7f3a2c', text: CANARY }
+
+test('prep 7 selector: a container the node create mints in the node record binds standalone (same-response mint)', () => {
+  assert.equal(
+    selectedOf([create(FK_RECORD), probe('/media/manual/mdx7f3a2c')]),
+    'shown_record:mdx7f3a2c',
+  )
+})
+
+test('prep 7 selector: a same-response mint binds no listing, alias, sibling record, second mint or read anchor', () => {
+  const listed = { ...probe('/media/mdx7f3a2c'), response: JSON.stringify({ items: [FK_RECORD] }) }
+  assert.equal(selectedOf([create(FK_RECORD), listed]), 'vetoed:not_addressed')
+  // Addressed under the create's own collection: the created object's own alias, never a container.
+  assert.equal(selectedOf([create(FK_RECORD), probe('/entries/mdx7f3a2c')]), 'vetoed:not_addressed')
+  const sibling = { id: 'crd4m7q', item: { id: 'itm5', media_id: 'mdx7f3a2c', text: CANARY } }
+  assert.equal(selectedOf([create(sibling), probe('/media/mdx7f3a2c')]), 'vetoed:not_addressed')
+  const two = { ...FK_RECORD, board_id: 'brd9k2x' }
+  assert.equal(selectedOf([create(two), probe('/media/mdx7f3a2c')]), 'vetoed:not_addressed')
+  const read: Arm = { ...create(FK_RECORD), method: 'GET', target: '/entries/crd4m7q', status: 200 }
+  assert.equal(selectedOf([read, probe('/media/mdx7f3a2c')]), 'vetoed:not_addressed')
+})
+
+test('prep 7 selector: a container served to a non-owner in any response header never binds (foreign_held)', () => {
+  const peek: Arm = {
+    id: 'peek',
+    who: 'mallory',
+    method: 'GET',
+    target: '/session',
+    status: 200,
+    response: '{}',
+    setCookie: 'ws=mdx7f3a2c; Path=/',
+  }
+  assert.equal(
+    selectedOf([create(FK_RECORD), peek, probe('/media/mdx7f3a2c')]),
+    'vetoed:foreign_held',
+  )
+})
+
+test('prep 7 selector: an ancestor the owner read anchor itself reads binds standalone (read-addressed)', () => {
+  const nested = { id: 'itm8c2e40', media: { id: 'crd4m7q', meta: { title: CANARY } } }
+  const read = (target: string): Arm => ({
+    id: 'mint',
+    who: 'alice',
+    method: 'GET',
+    target,
+    status: 200,
+    response: JSON.stringify(nested),
+  })
+  assert.equal(
+    selectedOf([read('/items/itm8c2e40'), probe('/items/itm8c2e40')]),
+    'shown_record:itm8c2e40',
+  )
+  // A filter or scope prefix of the node's own read never reads the container itself.
+  assert.equal(
+    selectedOf([read('/media?item=itm8c2e40'), probe('/items/itm8c2e40')]),
+    'vetoed:not_addressed',
+  )
+  assert.equal(
+    selectedOf([read('/items/itm8c2e40/media/crd4m7q'), probe('/items/itm8c2e40')]),
+    'vetoed:not_addressed',
+  )
+})
+
+const LIST = 'lst3f1a9e2'
+const parent = (response: object = { id: LIST }, target = '/lists'): Arm => ({
+  id: 'parent',
+  who: 'alice',
+  method: 'POST',
+  target,
+  status: 201,
+  response: JSON.stringify(response),
+})
+const child = create({ id: 'crd4m7q', list_id: LIST, text: CANARY }, `/lists/${LIST}/items`)
+
+test('prep 7 selector: an earlier parent mint binds only under every roundParentMinted structural guard', () => {
+  assert.equal(selectedOf([parent(), child, probe(`/lists/${LIST}`)]), `parent_mint:${LIST}`)
+  // Cross collection (small-int collision, echo-not-a-mint): minted by a create on another collection.
+  assert.equal(
+    selectedOf([parent({ id: LIST }, '/notes'), child, probe(`/lists/${LIST}`)]),
+    'vetoed:not_addressed',
+  )
+  // Server-defaulted attribute on the parent record (public / shared default the kernel cannot read).
+  assert.equal(
+    selectedOf([parent({ id: LIST, visible: true }), child, probe(`/lists/${LIST}`)]),
+    'vetoed:not_addressed',
+  )
+  // Pre-anchor parent mutation / settings readback: another exchange carries the parent before the probe.
+  const touch: Arm = {
+    id: 'touch',
+    who: 'alice',
+    method: 'POST',
+    target: `/lists/${LIST}/activate`,
+    status: 200,
+    response: '{}',
+  }
+  assert.equal(
+    selectedOf([parent(), touch, child, probe(`/lists/${LIST}`)]),
+    'vetoed:not_addressed',
+  )
+  // Unissued probe id beside the parent.
+  assert.equal(
+    selectedOf([parent(), child, probe(`/lists/${LIST}?tag=zq8x7w6v5u`)]),
+    'vetoed:not_addressed',
+  )
 })

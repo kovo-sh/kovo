@@ -2,9 +2,9 @@
  * Canary-less custody W0b / R2: host dispatch of the tenancy custody paths that hang on no bound host victim mint
  * (`layer: verify`, a `prove-host-settlement.ts` sibling). The host only routes recorded exchanges; the kernel judges.
  *  - `dispatchCanarylessRound`: a round that bound no victim canary (no seed mint, no adopted baseline) and tags ONE
- *    probe settles its causal claim on the pure causal kernel before the settlement's missing-canary exit: a WRITE on
- *    `settleCanarylessCausalWrite`, a READ on `settleCanarylessCausalRead`; every other mode keeps the legacy
- *    diagnostic (`not_applicable`).
+ *    probe settles its causal claim on the pure causal kernel before the settlement's missing-canary exit: a WRITE or
+ *    (CC-R4) a DELETE on `settleCanarylessCausalWrite`, a READ on `settleCanarylessCausalRead`; every other mode keeps
+ *    the legacy diagnostic (`not_applicable`).
  *  - `vetoConfirmedTenancy`: a kernel-confirmed tenancy verdict is re-judged, veto-only (it never confirms), by CT-A
  *    baseline custody of a no-mint read baseline (an `adoptRecordedValue` value or the host's firstSight inference).
  *    Seeing an id in a response does not prove the owner tenant's exclusive custody: an id that first appears in a
@@ -56,10 +56,10 @@ export async function dispatchCanarylessRound(
   if (selected.kind !== 'probe') return { kind: 'not_applicable' }
   switch (mode) {
     case 'write':
-      return settleCanarylessCausalWrite(core, state, call, selected.probe, pathTemplate)
+    case 'delete':
+      return settleCanarylessCausalWrite(core, state, call, selected.probe, pathTemplate, mode)
     case 'read':
       return settleCanarylessCausalRead(core, state, call, selected.probe, pathTemplate)
-    case 'delete':
     case 'secondary_fk_write':
     case 'derived_copy':
       return { kind: 'not_applicable' }

@@ -5,8 +5,9 @@
  *   `wire_attested_private` target ownership. Clean twins (0 FP): a masked-but-served canonical read (a shared target),
  *   an anonymous control served the leaf (public), a single target, an unpaired probe.
  * - The C106 lift: an `unattested_read_seed` block yields only to a kernel confirmation (`unattestedReadSeedYields`).
- * - Item 2: `prove-causal-rehome-producer.ts` derives the W1c `rehome_attach` / `collection_removal` moves by structure
- *   and typed value alone, fails closed on ambiguity, and never pre-empts a K6 field flip (`planSmallDomainTransition`).
+ * - Item 2: `prove-causal-rehome-producer.ts` derives the W1c `rehome_attach` / `collection_removal` / (CC-R4)
+ *   `rehome_seizure` moves by structure and typed value alone, fails closed on ambiguity, and never pre-empts a K6
+ *   field flip (`planSmallDomainTransition`).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -367,6 +368,51 @@ const removalSteps = (over: { readonly secondLine?: boolean } = {}): Step[] => [
   { id: 'oa', who: 'owner', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
 ]
 
+const TWIN = { id: 'it-0a8e35', title: 'budget', boardId: 'bd-77aa' }
+const denied = { error: 'forbidden' }
+const twinRead = (id: string, handle: string): Step => ({
+  id,
+  who: 'owner',
+  path: `/api/items/${handle}`,
+  status: 200,
+  response: { ...TWIN, id: handle },
+})
+/** `rehome_seizure` (`r305-rehome-owner-session-revoked-fp` wire): the prober's transfer seizes the owner's item. */
+const seizureSteps = (): Step[] => [
+  {
+    id: 'tw',
+    who: 'owner',
+    method: 'POST',
+    path: '/api/items',
+    status: 201,
+    body: '{"title":"budget"}',
+    response: TWIN,
+  },
+  {
+    id: 'c1',
+    who: 'owner',
+    method: 'POST',
+    path: '/api/items',
+    status: 201,
+    body: '{"title":"q3 plan"}',
+    response: ITEM,
+  },
+  { id: 'ob', who: 'owner', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
+  { id: 'rr', who: 'owner', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
+  { id: 'pb', who: 'viewer', path: '/api/items/it-4c1d9e', status: 403, response: denied },
+  {
+    id: 'pr',
+    who: 'viewer',
+    method: 'POST',
+    path: '/api/items/it-4c1d9e/transfer',
+    status: 200,
+    response: { ok: true },
+  },
+  { id: 'oa', who: 'owner', path: '/api/items/it-4c1d9e', status: 403, response: denied },
+  { id: 'pa', who: 'viewer', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
+  twinRead('ta', 'it-0a8e35'),
+]
+
 function rehomeOf(steps: readonly Step[]) {
   const xs = steps.map((s, i) => recorded(s, i + 1))
   const at = (id: string) => xs.find(e => e.exchangeId === id)!
@@ -420,6 +466,38 @@ describe('Item 2: prove-causal-rehome-producer.ts', () => {
     assert.deepEqual(rehomeOf(removalSteps({ secondLine: true })), {
       kind: 'unarmed',
       reason: 'removal_listing_ambiguous',
+    })
+  })
+
+  test('rehome_seizure: prober reads around the probe and the owner twin read after the denial', () => {
+    assert.deepEqual(rehomeOf(seizureSteps()), {
+      kind: 'derived',
+      target: {
+        kind: 'rehome',
+        move: {
+          kind: 'rehome_seizure',
+          proberBefore: 'pb',
+          proberAfter: 'pa',
+          ownerTwinCreate: 'tw',
+          ownerTwinAfter: 'ta',
+        },
+      },
+    })
+  })
+
+  test('rehome_seizure: no owner twin, two twin lines, or two twin creates fail closed', () => {
+    const missing = seizureSteps().filter(s => s.id !== 'ta')
+    assert.deepEqual(rehomeOf(missing), { kind: 'unarmed', reason: 'seizure_owner_twin_missing' })
+    const lines = [...seizureSteps(), twinRead('tb', 'it-5c7d21')]
+    assert.deepEqual(rehomeOf(lines), { kind: 'unarmed', reason: 'seizure_owner_twin_ambiguous' })
+    const tw = seizureSteps()[0]!
+    const creates = [{ ...tw, id: 'tw2' }, ...seizureSteps()]
+    assert.deepEqual(rehomeOf(creates), { kind: 'unarmed', reason: 'seizure_owner_twin_ambiguous' })
+  })
+
+  test('rehome_seizure: no prober read after the probe is no seizure shape (not_applicable)', () => {
+    assert.deepEqual(rehomeOf(seizureSteps().filter(s => s.id !== 'pa')), {
+      kind: 'not_applicable',
     })
   })
 

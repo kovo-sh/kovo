@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
-import { describe, it } from 'node:test'
+import { after, describe, it } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
+import { spawnAsync } from './helpers/spawn-async.ts'
 
 // Script callbacks a `kovo.*` bridge invokes later (on the host queue) must enter the realm through ONE boundary,
 // `VmRejectionScope.call` (`callInRealm` over a realm-compiled trampoline): a direct host-stack call, or `callInRealm` on
@@ -79,19 +79,27 @@ const spinningChild = `
   console.log(JSON.stringify(out))
 `
 
-describe('script callbacks of every kovo.* bridge run under the realm watchdog', () => {
-  it('a spinning settle read / diff arm / afterEach cleanup never wedges the host', () => {
-    const env = Object.fromEntries(
+// Started at module load (out of process: it IS the hang guard) so the in-process static guards below overlap it.
+const spinningRun = spawnAsync(
+  // Module-level teardown (the helper registers a zero-arg group kill; the suite hook supplies no TestContext).
+  { after: teardown => after(teardown as () => unknown) },
+  process.execPath,
+  ['--input-type=module', '-e', spinningChild],
+  {
+    cwd: REPO_ROOT,
+    env: Object.fromEntries(
       Object.entries(process.env).filter(
         ([k]) => k !== 'NODE_TEST_CONTEXT' && k !== 'NODE_OPTIONS',
       ),
-    )
-    const run = spawnSync(process.execPath, ['--input-type=module', '-e', spinningChild], {
-      cwd: REPO_ROOT,
-      env,
-      encoding: 'utf8',
-      timeout: CHILD_TIMEOUT_MS,
-    })
+    ),
+    timeout: CHILD_TIMEOUT_MS,
+  },
+)
+spinningRun.catch(() => undefined)
+
+describe('script callbacks of every kovo.* bridge run under the realm watchdog', () => {
+  it('a spinning settle read / diff arm / afterEach cleanup never wedges the host', async () => {
+    const run = await spinningRun
     assert.equal(run.status, 0, `child wedged or crashed (signal=${run.signal}): ${run.stderr}`)
     const out = JSON.parse(run.stdout.trim().split('\n').at(-1) ?? 'null') as Record<
       string,
@@ -195,7 +203,10 @@ function directRealmCallbackCalls(sf: ts.SourceFile): string[] {
   return hits
 }
 
+let codingProveSources: ts.SourceFile[] | undefined
+/** Every coding-prove source, parsed by ONE program shared across the static guards. */
 function codingProveSourceFiles(): ts.SourceFile[] {
+  if (codingProveSources) return codingProveSources
   const files: string[] = []
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
@@ -206,11 +217,12 @@ function codingProveSourceFiles(): ts.SourceFile[] {
   }
   walk(CODING_PROVE_DIR)
   const program = ts.createProgram(files, { noResolve: true, noLib: true, allowJs: false })
-  return files.map(f => {
+  codingProveSources = files.map(f => {
     const sf = program.getSourceFile(f)
     assert.ok(sf, `unparsed ${f}`)
     return sf
   })
+  return codingProveSources
 }
 
 /**
@@ -328,9 +340,12 @@ describe('static guard: callInRealm is entered only through the realm boundary (
 
 /** A coding-prove source re-parsed WITH parent pointers (program-built source files carry none). */
 function parentedSource(rel: string): ts.SourceFile {
-  const sf = codingProveSourceFiles().find(f => relative(REPO_ROOT, f.fileName) === rel)
-  assert.ok(sf, `unparsed ${rel}`)
-  return ts.createSourceFile(rel, sf.text, ts.ScriptTarget.Latest, true)
+  return ts.createSourceFile(
+    rel,
+    readFileSync(join(REPO_ROOT, rel), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+  )
 }
 
 describe('static guard: script input is snapshotted at its one host boundary before any host read', () => {

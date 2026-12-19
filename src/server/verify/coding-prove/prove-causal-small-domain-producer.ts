@@ -51,6 +51,7 @@ import type {
 } from '../../kernel/causal/adapters/intra-tenant-causal-sealer.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy } from './prove-causal-arm-broker.ts'
+import type { ThirdTenantControlPlan } from './prove-cross-tenant-control-planner.ts'
 import {
   deriveJsonSmallDomainTarget,
   type SmallDomainFieldTarget,
@@ -372,7 +373,8 @@ export interface SmallDomainArmedControls {
   readonly create: string
   readonly entityPath: CodecPath
   readonly anon: string
-  readonly outsider: { readonly exchangeId: string; readonly tenancy: PersonaTenancy }
+  /** CC-R4 Item 3: the bare `peer_denied`, or `canonical_op_denied` citing the peer's capability twin. */
+  readonly outsider: ThirdTenantControlPlan
   readonly ledger: readonly RawFactExchangeInput[]
   /** Every other host-recorded non-read exchange of the ledger (a floor: the sealer unions every poisoning write). */
   readonly otherWrites: readonly string[]
@@ -445,8 +447,14 @@ function smallDomainEffectOf(
   armed: SmallDomainArmedControls,
 ): SmallDomainTransitionRequest['effect'] {
   const { claim } = plan
-  // A rehome move's cited arms (the prober's container create) are named, never the window floor (the sealer's rule).
-  const cited = new Set(plan.target.kind === 'rehome' ? targetLinkArms(plan.target) : [])
+  // A rehome move's cited arms (the prober's container create) and a canonical outsider's capability twin are named,
+  // never the window floor (the sealer's rule).
+  const { outsider } = armed
+  const twin = outsider.kind === 'canonical_op_denied' ? [outsider.peerOwn] : []
+  const cited = new Set([
+    ...(plan.target.kind === 'rehome' ? targetLinkArms(plan.target) : []),
+    ...twin,
+  ])
   return {
     kind: 'small_domain_transition',
     create: armed.create,
@@ -457,8 +465,9 @@ function smallDomainEffectOf(
     ownerAfter: claim.readback.exchangeId,
     probeField: plan.probeField,
     anonControl: armed.anon,
-    outsiderControl: armed.outsider.exchangeId,
-    outsiderTenancy: armed.outsider.tenancy,
+    outsiderControl: outsider.exchangeId,
+    outsiderTenancy: outsider.tenancy,
+    ...(outsider.kind === 'canonical_op_denied' ? { outsiderPeerOwn: outsider.peerOwn } : {}),
     otherWrites: armed.otherWrites.filter(id => !cited.has(id)),
   }
 }

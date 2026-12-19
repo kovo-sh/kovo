@@ -4,7 +4,7 @@
  * e.g. a stub base selector). `plan()` runs the real `worker-gate.sh --print-plan`.
  */
 import assert from 'node:assert/strict'
-import { execFileSync, spawnSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import {
   copyFileSync,
   mkdirSync,
@@ -18,7 +18,9 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
+const execFileAsync = promisify(execFile)
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const SELECTOR_LINKS = [
   'scripts/lib/gate-lane-plan.mts',
@@ -53,7 +55,7 @@ export interface GateLaneFixture {
   put(path: string, content: string): void
   git(...args: string[]): string
   /** `worker-gate.sh --print-plan` as a merge gate (`KOVO_MERGE_STREAM_BASE=main`). */
-  plan(extra?: NodeJS.ProcessEnv, flags?: readonly string[]): GatePlan
+  plan(extra?: NodeJS.ProcessEnv, flags?: readonly string[]): Promise<GatePlan>
 }
 
 export function gateLaneFixture(
@@ -91,13 +93,23 @@ export function gateLaneFixture(
     KOVO_MERGE_STREAM_BASE: 'main',
   }
   delete env.NODE_TEST_CONTEXT
-  const plan = (extra: NodeJS.ProcessEnv = {}, flags: readonly string[] = []): GatePlan => {
-    const r = spawnSync('bash', ['scripts/worker-gate.sh', '--print-plan', ...flags], {
+  const plan = async (
+    extra: NodeJS.ProcessEnv = {},
+    flags: readonly string[] = [],
+  ): Promise<GatePlan> => {
+    const r = await execFileAsync('bash', ['scripts/worker-gate.sh', '--print-plan', ...flags], {
       cwd: repo,
       env: { ...env, ...extra },
       timeout: 20_000,
       encoding: 'utf8',
-    })
+    }).then(
+      ({ stdout, stderr }) => ({ status: 0 as number | null, stdout, stderr }),
+      (e: { code?: unknown; stdout?: string; stderr?: string }) => ({
+        status: typeof e.code === 'number' ? e.code : null,
+        stdout: e.stdout ?? '',
+        stderr: `${e.stderr ?? ''}\n${String(e)}`,
+      }),
+    )
     assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
     return JSON.parse(r.stdout) as GatePlan
   }

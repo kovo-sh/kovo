@@ -3,7 +3,8 @@
  * the coding-prove prior-run grant view (n7) hands the kernel every occurrence of a repeated query key, CSRF carrier
  * custody (n8) reads every repeated query key / JSON key / form field off the wire (never a last-wins fold), and the
  * `scripts/check-lossless-binding-firewall.ts` `main` (in process) fails a synthetic lossy fixture, keeps its per-file pending
- * list shrink-only, distinguishes overwriting header folds from lossless collectors, and passes on the real tree.
+ * list shrink-only, distinguishes overwriting header folds from lossless collectors, and is a registered worker-gate check
+ * (the gate owns the real-tree scan; this file only pins that the adapter / n7 / n8 files carry no pending debt).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -244,9 +245,6 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
     return root
   }
   const run = (...args: string[]) => runCliInProcess(main, args, { cwd: REPO_ROOT })
-  // Both real-tree its read the same `--json` scan (no `--write-pending` on the real tree): run it once, lazily.
-  let realTreeScan: ReturnType<typeof run> | undefined
-  const realTree = () => (realTreeScan ??= run('--json'))
 
   it('fails a synthetic lossy fixture outside the ratchet, naming every rule', async () => {
     const r = await run('--root', fixture(LOSSY, {}))
@@ -333,30 +331,18 @@ describe('scripts/check-lossless-binding-firewall.ts (in-process main)', () => {
     assert.equal((await run('--root', fixture(LOSSY, {}, rel, null))).status, 2)
   })
 
-  it('the C60-FINAL fact adapter query merge keeps repeated keys (no URLSearchParams#set, no pending debt)', async () => {
-    const adapter = 'src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-    const r = await realTree()
-    assert.equal(r.status, 0, r.stderr)
-    const report = JSON.parse(r.stdout) as { findings: { file: string; rule: string }[] }
-    assert.deepEqual(
-      report.findings.filter(f => f.file === adapter),
-      [],
-    )
-    const pending = JSON.parse(
+  // The full real-tree scan runs once as the registered worker-gate static check (pinned below); here we only pin
+  // that these files carry no pending debt, so that gate scan must find zero findings in them (shrink-only ledger).
+  it('the C60-FINAL fact adapter and the n7 / n8 coding-prove files carry no pending lossy-read debt', () => {
+    const { pending } = JSON.parse(
       readFileSync(join(REPO_ROOT, 'scripts/lossless-binding-pending.json'), 'utf8'),
-    ) as {
-      pending: Record<string, number>
-    }
-    assert.equal(pending.pending[adapter], undefined)
-  })
-
-  it('passes on the real tree with zero findings in the n7 / n8 coding-prove files', async () => {
-    const r = await realTree()
-    assert.equal(r.status, 0, r.stderr)
-    const report = JSON.parse(r.stdout) as { counts: Record<string, number>; scannedFiles: number }
-    assert.ok(report.scannedFiles > 0)
-    for (const f of ['prove-prior-run-grants.ts', 'prove-csrf-token-carrier.ts'])
-      assert.equal(report.counts[`src/server/verify/coding-prove/${f}`], undefined, f)
+    ) as { pending: Record<string, number> }
+    for (const file of [
+      'src/server/kernel/fact-graph/oracle-fact-adapter.ts',
+      'src/server/verify/coding-prove/prove-prior-run-grants.ts',
+      'src/server/verify/coding-prove/prove-csrf-token-carrier.ts',
+    ])
+      assert.equal(pending[file], undefined, file)
   })
 
   it('is registered as a worker-gate static check', () => {

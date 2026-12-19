@@ -597,6 +597,7 @@ async function settleHost(t: HostTwin = {}) {
     TENANCY_WRITE_CALL,
     probe,
     ROW_PATH,
+    'write',
   )
   return { settled, captured, counters }
 }

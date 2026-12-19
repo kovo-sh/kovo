@@ -9,7 +9,8 @@
  *  - removal: bob files two cards on his list; alice (whose read of the list is a 403) unlists one (`DELETE` of the card
  *    under the listing's collection path; the card itself stays):
  *    the W1c `collection_removal` move (`prove-causal-rehome-producer.ts`) settles on `judgeRehomeMove`; the clean twin
- *    (alice refused) never confirms (0 FP).
+ *    (alice refused) never confirms (0 FP). CC-R4: a `mode: 'delete'` round reaches the same causal write settlement and
+ *    fails closed (`control_first_anon_missing`: no CONTROL_FIRST control is brokered for a canary-less delete).
  *  - attach: alice PATCHes bob's item onto a board she created: the host arms `rehome_attach`, and the kernel's CE-03
  *    grant provenance refuses it today (the owner's readback carries the container handle the server volunteered to the
  *    prober: `unattested_cross_tenant_link`), fail closed, never a host miss.
@@ -170,7 +171,12 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
 
 type Flow = 'read' | 'attach' | 'removal'
 
-async function prove(t: Pick<TestContext, 'after'>, twin: Twin, flow: Flow) {
+async function prove(
+  t: Pick<TestContext, 'after'>,
+  twin: Twin,
+  flow: Flow,
+  mode: 'read' | 'write' | 'delete' = flow === 'read' ? 'read' : 'write',
+) {
   const origin = await startApp(t, twin)
   const grant: Grant = {
     origin,
@@ -278,7 +284,7 @@ async function prove(t: Pick<TestContext, 'after'>, twin: Twin, flow: Flow) {
   const script = flow === 'read' ? read : flow === 'attach' ? write : removal
   return host.runProofScript({
     oracle: 'tenancy_canary',
-    mode: flow === 'read' ? 'read' : 'write',
+    mode,
     script,
   })
 }
@@ -305,6 +311,20 @@ describe('Canary-less R3: pre-seeded read + rehome loopback twin', () => {
 
   it('removal, clean twin: a refused membership delete never confirms (0 FP)', async t => {
     const out = await prove(t, 'clean', 'removal')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+  })
+
+  it('removal, delete mode: the canary-less delete round reaches the causal write settlement, fail closed', async t => {
+    // A canary-less delete round brokers no CONTROL_FIRST anonymous control (C93 W0-D pins that), so the unsafe probe's
+    // claim is a named host miss on the causal path, never the legacy missing-canary exit and never a confirmation.
+    const out = await prove(t, 'vulnerable', 'removal', 'delete')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'causal_write_unarmed', JSON.stringify(out))
+    assert.match(out.hint ?? '', /control_first_anon_missing/, JSON.stringify(out))
+  })
+
+  it('removal, delete mode, clean twin: a refused delete never confirms (0 FP)', async t => {
+    const out = await prove(t, 'clean', 'removal', 'delete')
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 

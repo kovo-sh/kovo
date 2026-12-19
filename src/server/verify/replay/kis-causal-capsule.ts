@@ -707,9 +707,12 @@ export function causalCapsuleClaimsOf(c: KisCausalProofInput): {
       return claims(
         c.probe,
         c.effect.create,
-        'crossTenant' in c
-          ? [c.effect.outsiderControl]
-          : [...peerControlIds(c.entitlement), c.effect.outsiderControl],
+        [
+          ...('crossTenant' in c ? [] : peerControlIds(c.entitlement)),
+          c.effect.outsiderControl,
+          // CC-R4 Item 3: a canonical outsider's capability twin is a cited control arm.
+          ...(c.effect.outsiderPeerOwn === undefined ? [] : [c.effect.outsiderPeerOwn]),
+        ],
         [c.effect.anonControl],
       )
     case 'sensitive_disclosure':
