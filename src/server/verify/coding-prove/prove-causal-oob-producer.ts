@@ -21,9 +21,17 @@ import type {
 } from '../../kernel/causal/effects/oob-blind-exec-effect.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofFacadeResult, OobCustodyCausalRequest } from '../../kernel/index.ts'
-import type { OobReceiptCustodyBoundary } from '../../kernel/oracles/oob-custody.ts'
-import type { OobAddressClassAttestation } from '../../kernel/support/oob-custody-trigger.ts'
-import type { ProveOobCallback } from './prove-host-ports.ts'
+import type {
+  OobBoundaryTier,
+  OobCustodyInput,
+  OobReceiptCustodyBoundary,
+} from '../../kernel/oracles/oob-custody.ts'
+import {
+  attestOobAddressClass,
+  type OobAddressClassAttestation,
+} from '../../kernel/support/oob-custody-trigger.ts'
+import type { ProveOobCallback, ProveOobCustodyPort, ProveOobMint } from './prove-host-ports.ts'
+import { carriedMints, type OobTriggerLineage } from './support/oob-trigger-lineage.ts'
 import { factEndMs, factStartMs } from './support/oob-custody-assembly.ts'
 import { evaluateCausalProofWithKis, type CausalKisCore } from './prove-causal-authz-settlement.ts'
 
@@ -229,4 +237,66 @@ export function settleOobCustodyCausal(
     result: evaluateCausalProofWithKis(core, arming.request),
     custodyBoundary: arming.custodyBoundary,
   }
+}
+
+/**
+ * PGT-E3: settles the round through `kernel.evaluateCausalProof` (this module) beside the K4
+ * verdict. Counters only: broker canaries carry 96 random bits, below the causal oracle's 128-bit canary floor, so a
+ * causal veto here would reject every OOB round until the broker mints wider tokens.
+ */
+export async function countRoundOobCausal(
+  round: {
+    readonly port: Extract<ProveOobCustodyPort, { readonly kind: 'bound' }>
+    readonly runId: string
+    readonly mints: readonly ProveOobMint[]
+    readonly facts: readonly Readonly<HostExchangeFact>[]
+    readonly settled: { readonly input: OobCustodyInput; readonly lineage: OobTriggerLineage }
+  },
+  opts: {
+    readonly tier: OobBoundaryTier | null
+    readonly reread: { readonly deadlineMs: number; readonly signal: AbortSignal }
+    readonly onCounter: ((name: string, delta?: number) => void) | undefined
+    readonly causalCore: CausalKisCore
+  },
+): Promise<void> {
+  const { port, facts, settled } = round
+  const carrierOf = (exchangeId: string | undefined, inert: boolean) => {
+    const fact = facts.find(f => f.exchangeId === exchangeId)
+    const own = round.mints.filter(m => (m.carrier === 'inert') === inert)
+    const [m, ...more] = fact ? carriedMints(own, fact) : []
+    return fact && m && more.length === 0
+      ? { canary: brokerCanaryOf(m.token), token: m.token, exchangeId: fact.exchangeId }
+      : null
+  }
+  const probe = carrierOf(settled.input.probe.exchangeId, false)
+  if (probe === null)
+    return opts.onCounter?.('coding_prove.oob.causal.unarmed.probe_carrier_unbound')
+  const control = carrierOf(settled.input.inertControl?.exchangeId, true)
+  const l = settled.lineage
+  const watchUntilMs = Date.now()
+  const tokens = [probe.token, ...(control ? [control.token] : [])]
+  const arming = buildOobCustodyCausalRequest({
+    ...{ runId: round.runId, facts, probe, watchUntilMs },
+    control: control ? { kind: 'sent', carrier: control } : { kind: 'missing' },
+    window:
+      l.kind === 'stored_trigger_bound'
+        ? {
+            kind: 'stored_trigger',
+            probeTrigger: l.probeTrigger.exchangeId,
+            controlTrigger: l.controlTrigger.exchangeId,
+          }
+        : { kind: 'direct_trigger' },
+    callbacks: await port.drainOobEvents(tokens, opts.reread),
+    addressClass: attestOobAddressClass(port.collector(() => facts).addressClass()),
+    custodyBoundary: opts.tier ? { tier: opts.tier, probeExchangeId: probe.exchangeId } : null,
+  })
+  if (arming.kind === 'unarmed')
+    return opts.onCounter?.(`coding_prove.oob.causal.unarmed.${arming.reason}`)
+  const { result, custodyBoundary } = settleOobCustodyCausal(opts.causalCore, arming)
+  const boundary = custodyBoundary?.tier ?? 'no_k4_boundary'
+  opts.onCounter?.(
+    result.ok
+      ? `coding_prove.oob.causal.confirmed.${boundary}`
+      : `coding_prove.oob.causal.rejected.${result.rejectCode}.${boundary}`,
+  )
 }
