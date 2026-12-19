@@ -1,0 +1,216 @@
+/**
+ * TD-FASTTRACK b: a `critical` (P0) job never parks on merge-train pressure and never starves behind non-critical
+ * pool traffic.
+ *  - kovo-dispatch-pressure `jobCriticalReason`: a critical merge / fleet lane defaults its reason to `p0`; explicit
+ *    reasons are kept; a non-critical job fabricates none.
+ *  - merge-train-pressure `admit`: `priority: critical` with no reason is admitted (`critical_priority`) far over
+ *    target, while a `normal` run in the same state parks (negative control).
+ *  - kovo-dispatch-dag-lease `nodeTicketFacts`: the critical reason rides the merge-train ticket handoff.
+ *  - pool-scheduler `selectNode`: a critical coding-worker / pre-enqueue-check is placed on a node whose free cores a
+ *    live merge-gate lease reserves (`gate_cores_reserved` for normal), and still waits on the RAM ceiling.
+ *  - pool-scheduler `pickWithLeases`: a waiting critical pick posts itself on the admission board, a non-critical
+ *    pre-enqueue-check yields its node (`priority_yield`), and the critical pick takes itself down once placed.
+ * Pure in-process (temp state dir, in-memory lease store + board); no child processes.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
+import { jobCriticalReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
+import { admit } from '../scripts/lib/merge-train-pressure.mts'
+import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
+import {
+  memoryBoard,
+  placementLane,
+  type WaiterBoard,
+} from '../scripts/lib/pool-scheduler-priority.mts'
+
+type Row = Record<string, unknown>
+type Decision = { action: string; reason?: string; node?: string; behind?: string }
+const { nodeTicketFacts } = (await import(
+  '../scripts/lib/kovo-dispatch-dag-lease.mjs' as string
+)) as {
+  nodeTicketFacts: (job: Row) => { priority?: string; criticalReason: string | null }
+}
+const { leaseInflight } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
+  leaseInflight: (leases: Row[], now: number) => Row
+}
+const { pickWithLeases, selectNode } = (await import(
+  '../scripts/pool-scheduler.mjs' as string
+)) as {
+  selectNode: (nodes: Row[], job: string, inflight: Row, opts: Row) => Decision
+  pickWithLeases: (
+    nodes: Row[],
+    opts: Row,
+    leaseOpts: { store: unknown; board: WaiterBoard; env: Record<string, string> },
+  ) => { decision: Decision }
+}
+
+const GB = 1024 * 1024
+const MIN = 60_000
+const W1 = 'kovo-worker-1'
+const node = (memAvailGb = 110) => ({
+  name: W1,
+  host: W1,
+  local: false,
+  interactive: false,
+  online: true,
+  load1: 6,
+  load5: 6,
+  nproc: 32,
+  memTotalKb: 128 * GB,
+  memAvailKb: memAvailGb * GB,
+  hasClaude: true,
+  hasDocker: true,
+  hasKvm: true,
+  heavyProcs: { total: 0 },
+  diskAvailGb: 500,
+  activeContainers: 0,
+  activeEphemeralContainers: 0,
+})
+/** One live merge-gate lease on W1, 10 min old (its launch reservation fully decayed). */
+const gateInflight = (cores: number) => {
+  const now = Date.now()
+  const lease = {
+    id: 'g',
+    node: W1,
+    jobKind: 'merge-gate',
+    cores,
+    ramGb: 8,
+    startedAt: now - 10 * MIN,
+    renewedAt: now,
+  }
+  return leaseInflight([{ ...lease, ttlMs: 15 * MIN, expiresAt: now + 15 * MIN }], now)
+}
+const quiet = <T>(fn: () => T): T => {
+  const write = process.stderr.write
+  process.stderr.write = (() => true) as typeof process.stderr.write
+  try {
+    return fn()
+  } finally {
+    process.stderr.write = write
+  }
+}
+
+describe('critical reason defaults (kovo-dispatch)', () => {
+  it('a critical merge or fleet lane defaults to p0; explicit reasons win; non-critical fabricates none', () => {
+    assert.equal(jobCriticalReason({ mergePriority: 'critical' }, {}), 'p0')
+    assert.equal(jobCriticalReason({ priority: 'critical' }, {}), 'p0')
+    assert.equal(jobCriticalReason({}, { priority: 'critical' }), 'p0')
+    assert.equal(
+      jobCriticalReason({ priority: 'critical', criticalReason: 'main-red' }, {}),
+      'main-red',
+    )
+    assert.equal(
+      jobCriticalReason({}, { priority: 'critical', criticalReason: 'merge-infra' }),
+      'merge-infra',
+    )
+    assert.equal(jobCriticalReason({ priority: 'normal' }, { priority: 'critical' }), null)
+    assert.equal(jobCriticalReason({ mergePriority: 'high' }, {}), null)
+  })
+
+  it('the merge-train ticket handoff carries the critical reason', () => {
+    const facts = nodeTicketFacts({ stream: 's', mergePriority: 'critical', criticalReason: 'p0' })
+    assert.deepEqual([facts.priority, facts.criticalReason], ['critical', 'p0'])
+    assert.equal(nodeTicketFacts({ stream: 's' }).criticalReason, null)
+  })
+})
+
+describe('merge-train-pressure admits critical priority far over target', () => {
+  it('priority critical without a reason is admitted; a normal run in the same state parks', async t => {
+    const root = mkdtempSync(join(tmpdir(), 'p0-pressure-'))
+    t.after(() => rmSync(root, { recursive: true, force: true }))
+    const state = join(root, 'state')
+    mkdirSync(state, { recursive: true })
+    mkdirSync(join(root, 'gate'), { recursive: true })
+    const entries = Array.from({ length: 4 }, (_, i) => ({
+      branch: `agents/q${i}`,
+      state: 'queued',
+    }))
+    const queue = { schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries }
+    writeFileSync(join(state, 'merge-train-queue.json'), JSON.stringify(queue))
+    const landing = {
+      schemaVersion: 1,
+      sha: '1'.padStart(40, '0'),
+      branch: 'agents/old',
+      stream: 'old',
+    }
+    const event = { ...landing, priority: 'normal', changedFiles: ['a.txt'], touchesKernel: false }
+    const mergedAt = new Date(Date.now() - 50 * MIN).toISOString()
+    appendFileSync(
+      join(state, 'main-landings.jsonl'),
+      `${JSON.stringify({ ...event, mergedAt })}\n`,
+    )
+    const env = { HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: join(root, 'gate') }
+    const req = { mode: 'implement', criticalReason: null, lease: [], repair: null } as const
+    const p0 = await admit({ ...req, stream: 'p0-fix', priority: 'critical' }, env, process.pid)
+    assert.deepEqual(p0, {
+      kind: 'admit',
+      stream: 'p0-fix',
+      why: { kind: 'exempt', reason: 'critical_priority' },
+    })
+    const plain = await admit({ ...req, stream: 'feat', priority: 'normal' }, env, process.pid)
+    assert.equal(plain.kind, 'park')
+  })
+})
+
+describe('pool-scheduler P0 placement', () => {
+  it('placementLane: CLI value, else KOVO_JOB_PRIORITY, else normal; unknown values throw', () => {
+    assert.equal(placementLane(undefined, {}), 'normal')
+    assert.equal(placementLane(undefined, { KOVO_JOB_PRIORITY: 'P0' }), 'critical')
+    assert.equal(placementLane('high', { KOVO_JOB_PRIORITY: 'critical' }), 'high')
+    assert.throws(() => placementLane('urgent', {}), /priority must be/)
+  })
+
+  it('a critical coding-worker / pre-enqueue-check is placed past gate_cores_reserved; normal waits', () => {
+    const inflight = gateInflight(20)
+    for (const job of ['coding-worker', 'pre-enqueue-check']) {
+      const normal = selectNode([node()], job, inflight, { priority: 'normal' }) as Decision
+      const p0 = selectNode([node()], job, inflight, { priority: 'critical' }) as Decision
+      assert.deepEqual([normal.action, normal.reason], ['wait', 'gate_cores_reserved'], job)
+      assert.deepEqual([p0.action, p0.node], ['place', W1], job)
+    }
+  })
+
+  it('a critical pick still respects the RAM safety ceiling', () => {
+    const p0 = selectNode([node(6)], 'coding-worker', gateInflight(20), {
+      priority: 'critical',
+    }) as Decision
+    assert.deepEqual([p0.action, p0.reason], ['wait', 'insufficient_ram'])
+  })
+
+  it('a waiting critical pick holds its node: non-critical checks yield until it is placed', () => {
+    const board = memoryBoard()
+    const store = createMemoryLeaseStore()
+    const pick = (rows: Row[], o: Row) =>
+      quiet(
+        () =>
+          pickWithLeases(rows, { job: 'pre-enqueue-check', ...o }, { store, board, env: {} })
+            .decision as Decision,
+      )
+    const p0Wait = pick([node(6)], { priority: 'critical', leasePid: process.pid })
+    assert.equal(p0Wait.action, 'wait')
+    assert.deepEqual(
+      board.list().map(w => [w.priority, w.pid, w.nodes]),
+      [['critical', process.pid, [W1]]],
+    )
+    const feature = pick([node()], { priority: 'normal', leasePid: process.ppid, noLease: true })
+    assert.deepEqual(
+      [feature.action, feature.reason, feature.behind],
+      ['wait', 'priority_yield', 'pre-enqueue-check:critical'],
+    )
+    const featureWorker = pick([node()], {
+      job: 'coding-worker',
+      leasePid: process.ppid,
+      noLease: true,
+    })
+    assert.equal(featureWorker.reason, 'priority_yield')
+    const gate = pick([node()], { job: 'worker-gate', leasePid: process.ppid, noLease: true })
+    assert.equal(gate.action, 'place', 'only coding-worker / pre-enqueue-check yield')
+    const p0Placed = pick([node()], { priority: 'critical', leasePid: process.pid, noLease: true })
+    assert.deepEqual([p0Placed.action, board.list().length], ['place', 0])
+    const after = pick([node()], { priority: 'normal', leasePid: process.ppid, noLease: true })
+    assert.equal(after.action, 'place')
+  })
+})

@@ -285,6 +285,7 @@ export function nodeTicketFacts(job) {
   return {
     stream: job.stream,
     priority: job.mergePriority ?? undefined,
+    criticalReason: job.criticalReason ?? null, // a critical ticket's reason (kovo-dispatch buildJobPlan; default p0)
     drum: job.drum ?? null, // DAG job field "drum": the value-stream drum a high ticket feeds
     lease: leased ? job.lease : undefined,
     allowLedgers: leased ? leasePolicy(job, job.lease, job.allowLedgers).allowLedgers : undefined,

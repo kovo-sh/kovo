@@ -31,11 +31,10 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { CAPACITY_WAIT_REASONS } from '../pool-scheduler.mjs'
-import { leasesDisabled } from './pool-leases.mjs'
+import { PRIORITY_YIELD_REASON, admissionBoardDir } from './pool-scheduler-priority.mts'
 import { LEDGER_ERROR_REASON, guardedPoolWrite } from './run-batch-leases.mjs'
-import { resolveKovoStateDir } from './kovo-state-dir.mts'
 import {
   TICKET_PRIORITIES,
   effectiveRank,
@@ -43,15 +42,12 @@ import {
   priorityAgeBoostMs,
 } from './merge-train-priority.mts'
 
-/** A job yielding every eligible node to a more urgent waiter of another batch (never a terminal refusal). */
-export const PRIORITY_YIELD_REASON = 'priority_yield'
 /** Decision reasons that park a job (re-probed) instead of failing it. */
 export const ADMISSION_WAIT_REASONS = Object.freeze([
   ...CAPACITY_WAIT_REASONS,
   PRIORITY_YIELD_REASON,
   LEDGER_ERROR_REASON,
 ])
-const WAITERS_DIR = 'pool-admission-waiters'
 
 /** run-batch job `priority` field: absent -> `{}`; a lane or p0..p3 alias -> `{ priority: <lane> }`; else throws. */
 export function jobPriorityField(job, UsageError) {
@@ -144,14 +140,8 @@ function fileWaiters(dir, stderr) {
   }
 }
 
-/** Waiting-board location: beside the pool-leases ledger; `null` (process-local) when the ledger is too. */
-export function admissionBoardDir(env = process.env) {
-  if (leasesDisabled(env, process.execArgv)) return null
-  const root = env.KOVO_POOL_LEASES_PATH
-    ? dirname(env.KOVO_POOL_LEASES_PATH)
-    : resolveKovoStateDir(env)
-  return join(root, WAITERS_DIR)
-}
+// Waiting-board location + yield reason: one definition, shared with pool-scheduler picks (pool-scheduler-priority).
+export { PRIORITY_YIELD_REASON, admissionBoardDir }
 
 /**
  * One batch's handle on the waiting board. deps: { env, now, stderr, dir (null = process-local; default
