@@ -239,7 +239,10 @@ test('kovo runs approvals / approve / deny decide pending steps over commandRun'
   const deny = await call('deny', RUN_ID, APPROVAL_B)
   assert.equal(deny.code, 0)
   assert.equal(fake.commands().at(-1).decision, 'denied')
-  assert.deepEqual(deny.env.data.decided.map((d: { id: string }) => d.id), [APPROVAL_B])
+  assert.deepEqual(
+    deny.env.data.decided.map((d: { id: string }) => d.id),
+    [APPROVAL_B],
+  )
 })
 
 test('kovo runs approve / deny reject ambiguous or unknown input before calling the server', async t => {
@@ -253,7 +256,10 @@ test('kovo runs approve / deny reject ambiguous or unknown input before calling 
     [['approve', RUN_ID, APPROVAL_A, '--all'], list],
     [['approve', RUN_ID, 'not-an-id'], list],
     [['approve', RUN_ID, '--all', '--scope', 'route'], list],
-    [['approve', RUN_ID, APPROVAL_A, '--scope', 'everything'], `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`],
+    [
+      ['approve', RUN_ID, APPROVAL_A, '--scope', 'everything'],
+      `kovo runs approve ${RUN_ID} ${APPROVAL_A} --json`,
+    ],
   ]
   for (const [argv, fix] of cases) {
     const r = await call(...argv)
@@ -261,7 +267,11 @@ test('kovo runs approve / deny reject ambiguous or unknown input before calling 
     assert.equal(r.env.status, 'usage')
     assert.deepEqual(commandsOf(r.env), [fix], argv.join(' '))
   }
-  assert.equal((await call('deny', RUN_ID, APPROVAL_A, '--scope', 'route')).env.status, 'usage', 'deny takes no --scope')
+  assert.equal(
+    (await call('deny', RUN_ID, APPROVAL_A, '--scope', 'route')).env.status,
+    'usage',
+    'deny takes no --scope',
+  )
   const unknown = await call('approve', RUN_ID, APPROVAL_B)
   assert.equal(unknown.code, 1)
   assert.match(unknown.env.data.message, /no pending approval/)
@@ -269,7 +279,10 @@ test('kovo runs approve / deny reject ambiguous or unknown input before calling 
 })
 
 test('kovo runs stop / pause / resume / budget drive the run lifecycle', async t => {
-  const { fake, call } = await runs(t, { run: { phase: 'investigation', status: 'paused' }, approvals: [] })
+  const { fake, call } = await runs(t, {
+    run: { phase: 'investigation', status: 'paused' },
+    approvals: [],
+  })
   for (const action of ['stop', 'pause', 'resume']) {
     const r = await call(action, RUN_ID)
     assert.equal(r.code, 0, action)
@@ -279,7 +292,11 @@ test('kovo runs stop / pause / resume / budget drive the run lifecycle', async t
   const raised = await call('budget', RUN_ID, '--budget-usd', '60', '--resume')
   assert.equal(raised.code, 0)
   assert.deepEqual(
-    { action: fake.commands().at(-1).action, budgetUsd: fake.commands().at(-1).budgetUsd, resume: fake.commands().at(-1).resume },
+    {
+      action: fake.commands().at(-1).action,
+      budgetUsd: fake.commands().at(-1).budgetUsd,
+      resume: fake.commands().at(-1).resume,
+    },
     { action: 'raise_budget', budgetUsd: 60, resume: true },
   )
   const missing = await call('budget', RUN_ID)
@@ -293,7 +310,9 @@ test('kovo runs resume on a spent budget points at kovo runs budget instead of c
   })
   const r = await call('resume', RUN_ID)
   assert.equal(r.code, 1)
-  assert.deepEqual(commandsOf(r.env), [`kovo runs budget ${RUN_ID} --budget-usd 50 --resume --json`])
+  assert.deepEqual(commandsOf(r.env), [
+    `kovo runs budget ${RUN_ID} --budget-usd 50 --resume --json`,
+  ])
   assert.deepEqual(fake.commands(), [])
 })
 
@@ -313,7 +332,10 @@ test('kovo runs inspect reports the hold, pending approvals and next commands', 
 })
 
 test('kovo runs inspect of an ended run points at kovo runs export', async t => {
-  const { call } = await runs(t, { run: { phase: 'complete', status: 'complete' }, approvals: [approval(APPROVAL_A)] })
+  const { call } = await runs(t, {
+    run: { phase: 'complete', status: 'complete' },
+    approvals: [approval(APPROVAL_A)],
+  })
   const done = await call('inspect', RUN_ID)
   assert.deepEqual(done.env.data.hold, { kind: 'none' })
   assert.deepEqual(commandsOf(done.env), [`kovo runs export ${RUN_ID} --json`])
