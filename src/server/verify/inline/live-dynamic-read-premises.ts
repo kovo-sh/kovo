@@ -14,7 +14,13 @@ import {
 import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { nonCredHeadersMatch } from '../../kernel/support/request-credentials.ts'
 import type { ResponseCarrier } from '../../kernel/support/response-leaves.ts'
-import { decodeProtocolRequest, type DecodedRequest } from '../../protocol/operation-ir.ts'
+import { stableJson } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
+import {
+  decodeProtocolRequest,
+  decodeProtocolResponse,
+  isSemanticSuccess,
+  type DecodedRequest,
+} from '../../protocol/operation-ir.ts'
 import { parseJsonSafe } from '../../protocol/slot-codec-framings.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
@@ -147,6 +153,33 @@ const sameOp = (a: Req, b: Req): boolean =>
   a.op.operationKey === b.op.operationKey && a.op.isReadOperation && b.op.isReadOperation
 const sameFraming = (a: Req, w: Req, att: Att): boolean =>
   planeMatch(a, w, att) && pairsWithin(a, w, true)
+/**
+ * The kernel's object address of a read: REST = the base path; any other transport (GraphQL / tRPC / JSON-RPC, where
+ * every operation shares one endpoint) = the exact wire target plus the decoded operation args (variables).
+ */
+const sameTarget = (a: Req, b: Req): boolean => a.base === b.base && pairsWithin(a, b, true)
+const sameObject = (a: Req, b: Req): boolean =>
+  a.op.transport === 'rest'
+    ? a.base === b.base
+    : sameTarget(a, b) && stableJson(a.op.args) === stableJson(b.op.args)
+const otherObject = (a: Req, b: Req): boolean =>
+  a.op.transport === 'rest'
+    ? a.base !== b.base
+    : sameTarget(a, b) && stableJson(a.op.args) !== stableJson(b.op.args)
+/** A semantic (protocol-envelope) success: a `2xx` GraphQL / tRPC error envelope is never a served read. */
+const servedOn = (
+  e: Pick<IntraTenantRbacExchange, 'status' | 'responseHeaders' | 'responseBody' | 'responseJson'>,
+  r: Req,
+): boolean =>
+  is2xx(e.status) &&
+  isSemanticSuccess(
+    decodeProtocolResponse(r.op, {
+      status: e.status,
+      headers: e.responseHeaders,
+      ...(typeof e.responseBody === 'string' ? { body: e.responseBody } : {}),
+      ...(e.responseJson !== undefined ? { json: e.responseJson } : {}),
+    }),
+  )
 /** `p` strictly extends `w`'s framing: keeps every header (projected onto `w`'s names) and query pair, adds >= 1. */
 function framingExtends(w: Req, p: Req, att: Att): boolean {
   const names = new Set(Object.keys(w.plane.requestHeaders).map(k => k.trim().toLowerCase()))
@@ -201,9 +234,9 @@ export function resolveLiveReadFramingPremise(
     if (!deniedOn(w.memberExchange, m) || !is2xx(w.ownerExchange.status)) return []
     const bound =
       sameOp(m, pReq) &&
-      m.base === pReq.base &&
+      sameObject(m, pReq) &&
       framingExtends(m, pReq, att) &&
-      o.base === m.base &&
+      sameObject(o, m) &&
       sameFraming(o, m, att)
     return bound ? [{ w, ownerRole: owner.role, wReq: m }] : []
   })
@@ -242,9 +275,9 @@ export function resolveLiveReadFramingPremise(
     const controls = mine.filter(e => {
       const r = txReq(e)
       return (
-        is2xx(e.status) &&
+        servedOn(e, r) &&
         sameOp(r, wReq) &&
-        r.base !== wReq.base &&
+        otherObject(r, wReq) &&
         sameFraming(r, wReq, att) &&
         afterDenial(e)
       )
@@ -260,7 +293,7 @@ export function resolveLiveReadFramingPremise(
         typeof e.seq === 'number' &&
         e.seq > probeSeq &&
         sameOp(r, wReq) &&
-        r.base === wReq.base &&
+        sameObject(r, wReq) &&
         sameFraming(r, wReq, att)
       )
     })
