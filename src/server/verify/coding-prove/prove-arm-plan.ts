@@ -43,9 +43,15 @@ export type ArmPlacement = 'pre_probe' | 'post_probe' | 'sandwich_replay'
 /** The tenancy hop modes whose kernel judges host-brokered pre-probe arms. */
 export type TenancyHopMode = 'read' | 'write' | 'delete'
 
-/** What a round's settlement will judge, from the declared proof call only (`none`: no arm is ever brokered). */
+/**
+ * What a round's settlement will judge, from the declared proof call only (`none`: no arm is ever brokered).
+ * `intra_tenant_rbac`: a same-tenant RBAC round. Its declared modes never name a destructive probe, so the hop's own
+ * protocol semantics do: an HTTP `DELETE` probe (RFC 9110 §9.3.5) gets the same-object anonymous control strictly
+ * BEFORE it (afterwards the object is gone and no control can witness its boundary).
+ */
 export type RoundSettlementIntent =
   | { readonly kind: 'tenancy'; readonly mode: TenancyHopMode }
+  | { readonly kind: 'intra_tenant_rbac' }
   | {
       readonly kind: 'none'
       readonly reason: 'explore' | 'non_tenancy_oracle' | 'non_hop_tenancy_mode'
@@ -76,9 +82,9 @@ export interface ArmPlan<A extends AnyCausalArm = CausalArm> {
 }
 
 /**
- * The round's settlement intent from its DECLARED proof call: a tenancy-settled oracle (never the handle-squat
- * sub-route, whose kernel orders its own arms) with a resolved `read` / `write` / `delete` mode (the settlement default
- * is `read`). Explore rounds never settle, so they never broker an arm.
+ * The round's settlement intent from its DECLARED proof call: an `intra_tenant_rbac`-settled oracle, or a
+ * tenancy-settled oracle (never the handle-squat sub-route, whose kernel orders its own arms) with a resolved `read` /
+ * `write` / `delete` mode (the settlement default is `read`). Explore rounds never settle, so they never broker an arm.
  */
 export function roundSettlementIntentOf(
   round: 0 | 1 | 2,
@@ -86,6 +92,7 @@ export function roundSettlementIntentOf(
 ): RoundSettlementIntent {
   if (round === 0 || input.oracle === undefined) return { kind: 'none', reason: 'explore' }
   const route = resolveOracleRoute(settlementOracleName(input.oracle))
+  if (route?.settlement === 'intra_tenant_rbac') return { kind: 'intra_tenant_rbac' }
   if (route?.settlement !== 'tenancy' || route.canonical === HANDLE_SQUAT_ORACLE)
     return { kind: 'none', reason: 'non_tenancy_oracle' }
   const mode = input.mode ?? 'read'

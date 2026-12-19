@@ -112,6 +112,14 @@ const HOST_AUTO_BROKERED_ARMS: Readonly<Record<TenancyHopMode, readonly HostAuto
   ],
 }
 
+/** An RBAC round's host-brokered arm: the destructive probe's same-object anonymous control, sent before it. */
+const RBAC_DELETE_ANON_CONTROL: HostAutoBrokeredArm = {
+  code: 'delete_anon_control',
+  placement: 'pre_probe',
+  role: 'anon',
+  premise: 'an HTTP DELETE probe (on the isolated control jar, its foreign anti-forgery carriers stripped)',
+}
+
 /** The host auto-brokered arms of a declared proof call (`[]`: a non-tenancy or non-hop call brokers none). */
 function hostAutoBrokeredArmsOf(
   input: Pick<ProofScriptInput, 'oracle' | 'mode'>,
@@ -120,6 +128,8 @@ function hostAutoBrokeredArmsOf(
   switch (intent.kind) {
     case 'none':
       return []
+    case 'intra_tenant_rbac':
+      return [RBAC_DELETE_ANON_CONTROL]
     case 'tenancy':
       return HOST_AUTO_BROKERED_ARMS[intent.mode]
     default:
