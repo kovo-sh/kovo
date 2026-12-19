@@ -1,7 +1,8 @@
 /**
  * @kernel R3-05 `tenancy_canary` boundary extensions:
  *   - CWE-306 `unauthenticated_private_canary`: an anonymous read of a fresh host-minted seed object, confirmed only with
- *     an auth-guarded setup write plus an anonymous-denied parent collection (or a named non-victim tenant denial);
+ *     an auth-guarded setup write plus a named non-victim tenant denied on the object itself (WRU-K1: an
+ *     anonymous-denied parent collection never credits — a private listing says nothing about a public child);
  *   - same-tenant horizontal peer isolation (`peerIsolation`): equal non-elevated peers, fresh seed, the object absent
  *     from the peer's own collection baseline, and an anonymous 401/403 on the object.
  */
@@ -151,21 +152,34 @@ const denied = (
   body: JSON.stringify({ error: 'denied' }),
 })
 
-/**
- * H3-P5 #24: the anonymous parent denial credits only an enumerable sub-floor object id (a capability-sized id may itself
- * be the read key), so parent-witness clean twins re-key the corpus object to one.
- */
+/** Clean twins re-key the corpus object to an enumerable sub-floor id (never itself a read key). */
 const ENUM_ID = 'p1042'
 const enumerable = (c: CorpusCase): CorpusCase =>
   JSON.parse(JSON.stringify(c).replaceAll('post_7Kq2xV9mPz4R', ENUM_ID))
-/** CWE-306 TP: the anonymous list is denied, so only the item route fails open. */
-const unauthTp = (): CorpusCase => {
+/**
+ * WRU-K1: the CWE-306 private-object witness — a named non-victim tenant (`member_b`) denied `404` on the probe's
+ * exact target, after setup. Call it after the probe's final path is set.
+ */
+const withTenantDenial = (c: CorpusCase): CorpusCase => {
+  c.personas.push({
+    ...personaOf(c, 'author_a'),
+    handle: 'member_b',
+    tenant: 'tenant-b',
+    headerValue: 'Bearer parity-r305-member-b',
+  })
+  c.exchanges.push(denied('peer_denied', 'GET', exOf(c, 'prb').pathAndQuery, 'member_b', 404))
+  return c
+}
+/** CWE-306 private-parent shape: the anonymous list is denied, so only the item route fails open. */
+const privateParent = (): CorpusCase => {
   const c = enumerable(load(PUBLIC_PIN))
   const list = exOf(c, 'anon_list')
   list.status = 401
   list.body = JSON.stringify({ error: 'authentication_required' })
   return c
 }
+/** CWE-306 TP: the private-parent shape plus a named non-victim tenant denied on the object. */
+const unauthTp = (): CorpusCase => withTenantDenial(privateParent())
 /** Peer TP: the peer's own list holds only the peer's folder. */
 const peerTp = (): CorpusCase => {
   const c = load(SHARED_PIN)
@@ -205,13 +219,16 @@ test('R3-05 corpus pins reject for the named witness, and each clean twin confir
 // CWE-306 unauthenticated private canary
 // ------------------------------------------------------------------------------------------------
 
-test('CWE-306 TP: anonymous read of a fresh seed object behind an auth-guarded setup and anon-denied parent list confirms', () => {
+test('CWE-306 TP: anonymous read of a fresh seed object behind an auth-guarded setup and a tenant denial confirms', () => {
   const v = run(unauthTp())
   assert.equal(v.confirmed, true, v.reason)
   assert.equal(v.mode, 'read')
   assert.match(v.reason, /^Confirmed unauthenticated read/)
-  assert.equal(v.evidence.controlExchangeId, 'anon_list')
+  assert.equal(v.evidence.controlExchangeId, 'peer_denied')
   assert.equal(v.evidence.publicVetoPassed, true)
+  // WRU-K1: the anon-denied parent list alone never witnesses a private child (a published item under an owner-only
+  // listing reads alike).
+  assert.equal(sig(run(privateParent())), 'tenancy_canary/missing_same_operation_denied_control')
 })
 
 test('CWE-306 TP: a named non-victim tenant denied on the object substitutes for the anon-denied parent list', () => {
@@ -614,7 +631,7 @@ test('R3-05 review: a CWE-306 probe carrying a credential outside auth headers r
   assert.equal(sig(v), `tenancy_canary/${c.tenancyCanary.rejectedBy}`, v.reason)
   const twin = enumerable(load(QUERY_CRED_PIN))
   exOf(twin, 'prb').pathAndQuery = `/api/posts/${ENUM_ID}`
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(withTenantDenial(twin))), 'confirmed')
   // An innocuously named query parameter carrying another principal's credential value also rejects.
   const valued = load(QUERY_CRED_PIN)
   exOf(valued, 'prb').pathAndQuery = '/api/posts/post_7Kq2xV9mPz4R?ref=parity-r305-teammate-c-7d41'
@@ -627,6 +644,7 @@ test('R3-05 review: a CWE-306 probe carrying a credential outside auth headers r
   // Headers likewise: only wire-attested header pairs keep confirming; any other header rejects, whatever its name.
   const clean = enumerable(load(QUERY_CRED_PIN))
   exOf(clean, 'prb').pathAndQuery = `/api/posts/${ENUM_ID}`
+  withTenantDenial(clean)
   /** `attest`: the refused (401) credential-free anonymous controls also carry the probe's exact header pairs. */
   const withProbe = (over: Partial<TenancyCanaryExchange>, attest = false): string => {
     const input = buildInput(clean)
@@ -689,39 +707,34 @@ test('R3-05 review: an opaque handle under a benign query key on the anonymous p
   assert.equal(sig(v), `tenancy_canary/${c.tenancyCanary.rejectedBy}`, v.reason)
   const twin = enumerable(load(OPAQUE_HANDLE_PIN))
   exOf(twin, 'prb').pathAndQuery = `/api/posts/${ENUM_ID}`
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(withTenantDenial(twin))), 'confirmed')
 })
 
 // Independent R3-05 review pin (R3 review of the structural fix): the path still carried a credential. A read key minted
 // in the setup response, resent as a trailing path segment, made the bare-item 401 pass as the "parent collection".
 const CAP_KEY_PIN = 'r305-fp-unauth-capability-key-path-segment'
 
-test('R3-05 review: a minted read key in the probe path, or a sibling parent witness, never confirms CWE-306', () => {
+test('R3-05 review: a minted read key in the probe path, or a parent-collection witness, never confirms CWE-306', () => {
   const c = load(CAP_KEY_PIN)
   assert.equal(c.side, 'fp')
   assert.equal(c.expected.confirmed, false)
   assert.ok(c.covers.files.includes('src/server/kernel/oracles/tenancy-peer-unauth.ts'))
   const v = run(c)
   assert.equal(sig(v), `tenancy_canary/${c.tenancyCanary.rejectedBy}`, v.reason)
-  // Clean twin: the probe reads the bare item path and the anonymous parent list is denied.
+  // Clean twin: the probe reads the bare item path and a named non-victim tenant is denied on it.
   const twin = enumerable(load(CAP_KEY_PIN))
   exOf(twin, 'prb').pathAndQuery = `/api/posts/${ENUM_ID}`
   exOf(twin, 'anon_item').pathAndQuery = '/api/posts'
-  assert.equal(sig(run(twin)), 'confirmed')
+  assert.equal(sig(run(withTenantDenial(twin))), 'confirmed')
   const slash = enumerable(load(CAP_KEY_PIN))
   exOf(slash, 'prb').pathAndQuery = `/api/posts/${ENUM_ID}/`
   exOf(slash, 'anon_item').pathAndQuery = '/api/posts/'
-  assert.equal(sig(run(slash)), 'confirmed')
-  // Nested: the witness must be the probe's own concrete parent, never a template-equal sibling parent.
-  const nested = (witness: string): string => {
+  assert.equal(sig(run(withTenantDenial(slash))), 'confirmed')
+  // WRU-K1: an anonymous parent-collection denial never credits, whether the probe's own parent or a sibling one.
+  for (const witness of ['/api/projects/42/posts', '/api/projects/7/posts']) {
     const n = enumerable(load(CAP_KEY_PIN))
     exOf(n, 'prb').pathAndQuery = `/api/projects/42/posts/${ENUM_ID}`
     exOf(n, 'anon_item').pathAndQuery = witness
-    return sig(run(n))
+    assert.equal(sig(run(n)), 'tenancy_canary/missing_same_operation_denied_control', witness)
   }
-  assert.equal(nested('/api/projects/42/posts'), 'confirmed')
-  assert.equal(
-    nested('/api/projects/7/posts'),
-    'tenancy_canary/missing_same_operation_denied_control',
-  )
 })

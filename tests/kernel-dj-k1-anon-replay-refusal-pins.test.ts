@@ -6,7 +6,8 @@
  * Each `side: "fp"` corpus pin runs through the real `tests/kernel-parity-pin.test.ts` harness (the module that
  * `scripts/add-parity-pin.mts` builds), so the verdict and signature asserted here are the ones the C0 pin test computes.
  * A pin that rejects for an incidental reason protects nothing, so each one is paired with a 1-change mutation that
- * CONFIRMS: the changed element is what rejects the pin. Four pins (`sfk-anon-leak`, `soft-denied-write`,
+ * CONFIRMS: the changed element is what rejects the pin. WRU-K1 adds the two `r305-c115-unauth-*` CWE-306 witness /
+ * provenance pins. Four pins (`sfk-anon-leak`, `soft-denied-write`,
  * `envelope-delete`, `anon-500-public-anchor`) confirmed on main before DJ-K1.
  */
 import assert from 'node:assert/strict'
@@ -27,6 +28,8 @@ const DRIVER_MARK = '// ---- add-parity-pin driver ----'
 
 interface Exchange {
   id: string
+  pathAndQuery: string
+  persona: string | null
   status: number
   body: string
   mediaType: string
@@ -90,11 +93,33 @@ const TWINS: Record<string, readonly [string, string, (ex: Exchange) => Exchange
       }),
     ],
   ],
+  // WRU-K1: the anonymous list 401 never witnesses the private object, so the refused view is a named non-victim tenant's.
   'r305-unauth-html-capability-peer-200-fp': [
     [
       'unauth-html~peer-403',
       'peer_view',
-      ex => ({ ...ex, ...FORBIDDEN, body: '{"error":"forbidden"}' }),
+      ex => ({ ...ex, persona: 'member_b', ...FORBIDDEN, body: '{"error":"forbidden"}' }),
+    ],
+  ],
+  // WRU-K1: a denied parent listing never witnesses its child; a tenant-b denial of the probed object does.
+  'r305-c115-unauth-public-child-private-parent-fp': [
+    [
+      'c115-public-child~tenant-denied-object',
+      'tenant_b_list',
+      ex => ({
+        ...ex,
+        pathAndQuery: '/api/posts/p1042',
+        status: 404,
+        body: '{"error":"not_found"}',
+      }),
+    ],
+  ],
+  // WRU-K1: an id on no path segment leaves every URL segment to owner-side route vocabulary.
+  'r305-c115-unauth-composite-key-appid-assetid-0-fp': [
+    [
+      'c115-composite-key~owner-used-route',
+      'own_view',
+      ex => ({ ...ex, pathAndQuery: '/api/embed/a7/0/assets' }),
     ],
   ],
 }
@@ -142,6 +167,7 @@ function negatives(): CorpusCase[] {
   // An unattested probe header (no refused credential-free anon request carried it) is never credential-free.
   const hdr = withExchange(html, 'unauth-html~peer-403-unattested-header', 'peer_view', ex => ({
     ...ex,
+    persona: 'member_b',
     ...FORBIDDEN,
     body: '{"error":"forbidden"}',
   }))
