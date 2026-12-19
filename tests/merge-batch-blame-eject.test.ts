@@ -275,13 +275,24 @@ describe('attributeFailingTests / runBlameEjection units', () => {
       owners: [owner(group[1]!, ['t1'], []), owner(group[2]!, ['t1'], [])],
       tests: ['t1'],
     })
-    assert.deepEqual(at(['t1', 't9']), { kind: 'ambiguous', reason: 'no member reaches t9' })
-    assert.equal(at([]).kind, 'ambiguous')
+    const reach = (branch: string, tests: number, claimed: string[]) =>
+      ({ branch, kind: 'closure', tests, claimed }) as const
+    assert.deepEqual(at(['t1', 't9']), {
+      kind: 'ambiguous',
+      reason: 'no member reaches t9',
+      reach: [reach('aa', 0, []), reach('bb', 2, ['t1']), reach('cc', 0, [])],
+    })
+    assert.deepEqual(at([]), {
+      kind: 'ambiguous',
+      reason: 'no branch-caused failing test file in the gate log',
+      reach: [],
+    })
     assert.equal(at(['t1', 't8']).kind, 'eject', "base-red files are nobody's")
     const full = { reach: () => closureReach({ mode: 'full', reason: 'kernel', closureTests: [] }) }
     assert.deepEqual(at(['t1'], full), {
       kind: 'ambiguous',
       reason: 'every member reaches a failing test',
+      reach: group.map(b => ({ branch: b.name, kind: 'full', reason: 'kernel', claimed: ['t1'] })),
     })
     // A full-reach member is a candidate for every failing file: ejected with the owners, never proven (exclusive).
     const aaFull = {
@@ -306,6 +317,7 @@ describe('attributeFailingTests / runBlameEjection units', () => {
     assert.deepEqual(at(['t1'], all), {
       kind: 'ambiguous',
       reason: 'every member reaches a failing test',
+      reach: group.map(b => reach(b.name, 1, ['t1'])),
     })
     assert.equal(
       at(['t1'], undefined, [group[0]!, { ...group[1]!, carry: true }, group[2]!]).kind,
@@ -330,6 +342,7 @@ describe('attributeFailingTests / runBlameEjection units', () => {
       blame: (m: string, tests: readonly string[]) => void calls.push(`blame:${m}:${tests.join()}`),
       land: async (r: { group: readonly string[] }) => void calls.push(`land:${r.group.join()}`),
       fanout: async (g: readonly string[]) => void calls.push(`fanout:${g.join()}`),
+      record: (own: { kind: string }) => void calls.push(`record:${own.kind}`),
     })
     const eject = (...owners: [string, string[]][]) => ({
       kind: 'eject' as const,
@@ -341,12 +354,12 @@ describe('attributeFailingTests / runBlameEjection units', () => {
       tests: ['t1'],
     })
     await runBlameEjection(eject(['o', ['t1']]), ['a', 'o', 'b'], io(true))
-    assert.deepEqual(calls.splice(0), ['blame:o:t1', 'land:a,b'])
+    assert.deepEqual(calls.splice(0), ['record:eject', 'blame:o:t1', 'land:a,b'])
     await runBlameEjection(eject(['o', ['t2']], ['p', []]), ['a', 'o', 'p', 'b'], io(true))
-    assert.deepEqual(calls.splice(0), ['blame:o:t2', 'land:a,b', 'fanout:p'])
+    assert.deepEqual(calls.splice(0), ['record:eject', 'blame:o:t2', 'land:a,b', 'fanout:p'])
     await runBlameEjection(eject(['o', ['t1']]), ['a', 'o', 'conflict'], io(false))
-    assert.deepEqual(calls.splice(0), ['fanout:o,a'])
-    await runBlameEjection({ kind: 'ambiguous', reason: 'r' }, ['a', 'o'], io(true))
-    assert.deepEqual(calls.splice(0), ['fanout:a,o'])
+    assert.deepEqual(calls.splice(0), ['record:eject', 'fanout:o,a'])
+    await runBlameEjection({ kind: 'ambiguous', reason: 'r', reach: [] }, ['a', 'o'], io(true))
+    assert.deepEqual(calls.splice(0), ['record:ambiguous', 'fanout:a,o'])
   })
 })

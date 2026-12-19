@@ -16,11 +16,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { GitRunner } from './merge-batch-blame.mts'
-import {
-  type BatchDecision,
-  type TriageConfidence,
-  appendBatchDecision,
-} from './merge-batch-decision-ledger.mts'
+import type { TriageConfidence, TriageDecision } from './merge-batch-decision-ledger.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 import { failingTestFilesFromGateLog, openFlakyTests } from './merge-batch-main-red.mts'
 import { gateFindings } from './merge-batch-static-findings.mts'
@@ -360,7 +356,8 @@ export interface SmartTriageIo<M extends TriageMember, R> {
   readonly regateFailed: (result: R) => Promise<void>
   /** Today's path on the original red batch. */
   readonly fallback: () => Promise<void>
-  readonly record: (row: BatchDecision) => void
+  /** Decision-ledger sink (merge-batch-decision-ledger `triage_*` rows; a dry run records nothing). */
+  readonly record: (row: TriageDecision) => void
   readonly say: (line: string) => void
 }
 
@@ -428,14 +425,15 @@ export interface RedBatch<M extends TriageMember> {
 }
 
 /**
- * One triage runner per merge-batch run: binds the git runner, state dir (ledger + open FLAKY records) and model
- * (`model` injected by tests, else the reviewer's Claude invocation; null in hermetic test runs). Dry runs write
- * no ledger rows. A re-gate passes only with >= 1 gated member (conflict / NOOP drops excluded).
+ * One triage runner per merge-batch run: binds the git runner, state dir (open FLAKY records) and model
+ * (`model` injected by tests, else the reviewer's Claude invocation; null in hermetic test runs). The caller's
+ * `record` hook is the run's decision ledger (dry runs write no rows). A re-gate passes only with >= 1 gated member
+ * (conflict / NOOP drops excluded).
  */
 export function createSmartTriage(o: {
   readonly git: GitRunner
   readonly repo: string
-  readonly opts: { readonly stateDir: string; readonly dryRun?: boolean }
+  readonly opts: { readonly stateDir: string }
   readonly model: TriageModel | null | undefined
   readonly say: (line: string) => void
 }) {
@@ -445,7 +443,7 @@ export function createSmartTriage(o: {
     R extends { readonly group: readonly M[]; readonly pass: boolean },
   >(
     res: RedBatch<M>,
-    hooks: Omit<SmartTriageIo<M, R>, 'batch' | 'triage' | 'record' | 'say' | 'isPass'> & {
+    hooks: Omit<SmartTriageIo<M, R>, 'batch' | 'triage' | 'say' | 'isPass'> & {
       readonly gateLog: string
       readonly baseRed: readonly string[]
     },
@@ -455,7 +453,6 @@ export function createSmartTriage(o: {
       batch: res.tip.slice(0, 12),
       say: o.say,
       isPass: r => r.group.length > 0 && r.pass,
-      record: row => (o.opts.dryRun ? undefined : appendBatchDecision(o.opts.stateDir, row)),
       triage: async group => {
         // Static-only red (typecheck / `static:` phases): the line-blame path owns it, the model is never asked.
         const found = gateFindings(hooks.gateLog)

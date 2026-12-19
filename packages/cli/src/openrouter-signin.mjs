@@ -11,7 +11,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { startDetachedNode } from './detached-process.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
-import { prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
+import { OPENROUTER_KEYS_URL, prepareOpenRouter, saveOpenRouter, SIGN_IN_TIMEOUT_MS } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { runWindowsPowerShell } from './runtime/index.mjs'
@@ -40,6 +40,8 @@ const LISTENER_START_MS = 10_000
  *   | {kind:'needs_human', reason:string, action:string, url:string|null}
  *   | {kind:'retry', failure:SignInFailure, action:string, url:string} the previous listener failed (now recorded);
  *     a fresh one waits at `url`
+ *   | {kind:'remote', reason:string, action:string} an SSH session: the localhost callback cannot reach the user's
+ *     browser, so no listener is started and the key route leads
  *   | {kind:'blocked', reason:string, remediation:{title:string, command:string}[]}} SignInResult
  */
 
@@ -210,21 +212,38 @@ function spawnDetached(ctx, config) {
 const waitingResult = (url, fresh) => ({
   kind: /** @type {const} */ ('needs_human'),
   reason: fresh
-    ? `Sign in to OpenRouter and approve Kovo at ${url} (a browser window may already be open).`
-    : `Waiting for the OpenRouter sign-in. Open ${url} if the browser window is gone.`,
-  action: 'Sign in to OpenRouter in the browser, then run kovo setup --json again.',
+    ? `Sign in to OpenRouter and approve Kovo: ${url} (a browser tab may already be open).`
+    : `Waiting for the OpenRouter sign-in. Sign in and approve Kovo: ${url}`,
+  action: `Sign in to OpenRouter and approve Kovo: ${url} Then run kovo setup --json again.`,
   url,
 })
+
+/** True when Kovo runs over SSH: the browser sign-in's localhost redirect would land on another computer. */
+const isRemoteSession = env => Boolean(String(env.SSH_CONNECTION ?? '').trim() || String(env.SSH_TTY ?? '').trim())
+
+/** The remote fallback: the existing OPENROUTER_API_KEY route (never a key pasted into chat). */
+const REMOTE_KEY_STEPS =
+  'If your browser is on another computer, the browser sign-in cannot finish. Create a key at ' +
+  `${OPENROUTER_KEYS_URL}, add export OPENROUTER_API_KEY=<key> to your shell profile, restart the agent from a new ` +
+  'shell, and run setup again. Kovo saves the key, so the line can be removed afterwards.'
 
 /**
  * One non-blocking look at the background sign-in; starts a listener when none is live. Returns within ~10 s.
  * @param {ReturnType<typeof createContext>} ctx @param {string} home
  * @param {{ sink: SignInSink, conn: {url:string, origin:string} | null, openUrl: (url:string) => Promise<void>,
- *   openRouterOrigin?: string, timeoutMs?: number,
+ *   forceBrowser: boolean, openRouterOrigin?: string, timeoutMs?: number,
  *   spawnListener?: (ctx: object, config: ListenerConfig) => number }} options
  * @returns {Promise<SignInResult>}
  */
 export async function browserSignIn(ctx, home, options) {
+  if (isRemoteSession(ctx.env) && !options.forceBrowser) {
+    stopSignInListener(home)
+    return {
+      kind: 'remote',
+      reason: `This looks like a remote (SSH) session. ${REMOTE_KEY_STEPS}`,
+      action: `${REMOTE_KEY_STEPS} To forward the sign-in port yourself instead, run kovo setup --json --browser-signin.`,
+    }
+  }
   const state = readSignInState(home)
   /** @type {SignInFailure | null} */
   let prior = null
@@ -276,7 +295,7 @@ export async function browserSignIn(ctx, home, options) {
         return {
           kind: 'retry',
           failure: prior,
-          action: 'Sign in to OpenRouter in the browser again, then run kovo setup --json.',
+          action: `Sign in to OpenRouter again and approve Kovo: ${now.url} Then run kovo setup --json.`,
           url: now.url,
         }
       return waitingResult(now.url, true)

@@ -68,6 +68,8 @@ export interface RollingFanoutIo<M, R> {
   readonly now: () => number
   /** ROLLING_LAND telemetry sink. */
   readonly say: (line: string) => void
+  /** Decision-ledger sink (merge-batch-decision-ledger `rolling_land`): the passers one rolling group landed. */
+  readonly landed: (landed: readonly R[]) => void
 }
 
 /**
@@ -101,6 +103,7 @@ export async function runRollingFanout<M, R>(
     if (!landed.length) return
     const waitMs = io.now() - Math.min(...landed.map(p => p.passedAt))
     io.say(formatRollingLandLine({ group: k, passers: landed.length, waitMs }))
+    io.landed(landed.map(p => p.result))
   }
   // First gate/roll rejection: siblings stop pulling new work, but in-flight gates/rolls are awaited (no orphaned
   // landing keeps mutating the base after the caller has seen the rejection); then the first error is rethrown.
@@ -175,6 +178,8 @@ export interface BlameEjectionIo<M, R> {
   readonly land: (result: R) => Promise<void>
   /** Today's solo fan-out over `group`. */
   readonly fanout: (group: readonly M[]) => Promise<void>
+  /** Decision-ledger sink (merge-batch-decision-ledger `blame_eject` / `blame_ambiguous`), before acting on `own`. */
+  readonly record: (own: TestOwnership<M>) => void
 }
 
 /**
@@ -190,6 +195,7 @@ export async function runBlameEjection<M, R>(
   group: readonly M[],
   io: BlameEjectionIo<M, R>,
 ): Promise<void> {
+  io.record(own)
   switch (own.kind) {
     case 'ambiguous':
       return io.fanout(group)
@@ -211,6 +217,10 @@ export interface SoloFanoutIo<M, R extends SoloGateResult> {
   /** Resolved pool hosts for the fan-out (null: the pool offers no eligible remote). */
   readonly hosts: () => Promise<readonly string[] | null>
   readonly local: () => LocalGate
+  /** Decision-ledger sink (merge-batch-decision-ledger `solo_fanout`): the members and the slots they fan out to. */
+  readonly fanout: (group: readonly M[], slots: readonly FanoutSlot[]) => void
+  /** Decision-ledger sink (merge-batch-decision-ledger `rolling_land`): the passers one rolling group landed. */
+  readonly landed: (landed: readonly R[]) => void
   readonly gateOne: (member: M, slot: FanoutSlot) => Promise<R>
   readonly roll: (passers: readonly R[], slot: FanoutSlot) => Promise<void>
   readonly isLanded: (result: R) => boolean
@@ -230,9 +240,11 @@ export async function runSoloFanout<M, R extends SoloGateResult>(
 ): Promise<void> {
   const t = io.now()
   const slots = soloFanoutSlots(await io.hosts(), io.local())
+  io.fanout(group, slots)
   const solos = await runRollingFanout(group, slots, {
     now: io.now,
     say: io.say,
+    landed: io.landed,
     gateOne: io.gateOne,
     isPass: res => res.group.length > 0 && res.pass,
     roll: io.roll,

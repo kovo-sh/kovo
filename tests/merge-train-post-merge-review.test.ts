@@ -6,8 +6,11 @@
  *   (ii') a partial-shard BLOCK and a terminated review child stay replayable review_error ranges;
  *   (iii') --fail-on-open also fails while any range is errored or pending (blind review);
  *   (iv)  a kernel branch without a passing R3-05 review is still BLOCKED_KERNEL_REVIEW pre-merge.
- * Hermetic: temp git repos + temp state dirs, injected gate / kernel review / reviewer.
+ * Hermetic: temp git repos + temp state dirs + a private subsystem-lock dir, injected gate / kernel review / reviewer.
  */
+// Before any env spread: `--dispatch-open` locks `src/x.ts` keys here, never in the host-global
+// ~/.config/kovo/subsystem-locks where a concurrent copy of this suite holds them (exit 0 COALESCED).
+import './helpers/subsystem-lock-dir.ts'
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import {

@@ -89,6 +89,7 @@ import { defaultFlakyDispatchDeps } from './lib/flaky-test-dispatch.mts'
 import { isKernelOrCriticalTestFileWithTags } from './test-tiers.ts'
 import { runBlameEjection, runSoloFanout } from './lib/merge-batch-solo-fanout.mts'
 import { testReachIn } from './lib/merge-batch-flake-attribution.mts'
+import { createBatchDecisionLedger } from './lib/merge-batch-decision-ledger.mts'
 import { redGateOwnership } from './lib/merge-batch-static-findings.mts'
 import { createSmartTriage } from './lib/merge-batch-smart-triage.mts'
 import { LANDING_GIT_TIMEOUT_MS, createLandingPublisher, defaultRunHook, runPostLandingHooks, spawnRemoteSync }
@@ -442,6 +443,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
 
   // --- Step 2/3: speculative gate + parallel binary bisect ----------------------------------------
   const state = { base: startBase }
+  const ledger = createBatchDecisionLedger({ ...opts, batchId: `${short(startBase)}-${t0}`, now, base: () => state.base })
   const label = (group) => `merge-batch-${group.length}-${slug(group[0].name)}`
   /** `regate` (lib/merge-batch-regate.mts): earlier gate runs' wall -> LANDING_TIMING `regate`, worker-gate cmd override. */
   async function test(group, hint, host, regate = null) {
@@ -485,10 +487,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
    *  lanes + R3-05 bound to the tip. The only lease held is the early Layer-1 pool placement: a lapse is `fault: 'infra'`. */
   const tipChecks = createTipChecks({ repo, integration: opts.integration, stateDir: opts.stateDir, landingChecks, kernelReview })
   const postGateChecks = (baseSha, tip, refs, rec) => tipChecks(baseSha, tip, refs, (phase, run) => timing.timeAsync(rec, phase, run))
-  const opusNote = (b) => {
-    const v = opusCleared.get(b.sha)
-    return v ? `; opus=${v}` : ''
-  }
+  const opusNote = (b) => (opusCleared.has(b.sha) ? `; opus=${opusCleared.get(b.sha)}` : '')
   /** One REGATE line + the re-gate plan of `res` (last gated on res.baseSha) re-gating on `to`. */
   const regateOf = (res, reason, { to = state.base, sameGroup = true } = {}) => planRegate({ reason, from: res.baseSha, to,
     sameGroup, priorMs: gateRunMs(res.timing || {}), say,
@@ -631,6 +630,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     if (unreachable) return land({ ...res, flakyNote: unreachable }, retries)
     // An unreachable gate host is nobody's fault (no split); a transient landing fault still isolates per member.
     if ((unavailable && !res.landingFault) || res.group.length === 1) return fail(res, red?.tests ?? [])
+    ledger.batchFail(res, red?.tests ?? [])
     const mix = splitPiggybacked(res.group, rawOpts) // eject piggybacked riders: critical / drum leads re-gate alone now
     if (mix.kind === 'none') return split === soloFanout ? ejectOrFanout(res, red, retries) : split(res.group, retries)
     say(formatPiggybackEjectLine(mix))
@@ -640,11 +640,12 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const gateLog = res.logPath && existsSync(res.logPath) ? readFileSync(res.logPath, 'utf8') : '', baseRed = red?.tests ?? []
     if (!res.triaged) return smartTriage(res, { gateLog, baseRed, regate: (rest) => test(rest, 'any'), land: (r) => land(r, retries),
       eject: (b, note) => set(b.name, 'GATE_FAILED', b.sha, note, res.logPath, null, baseRed),
-      regateFailed: (r) => settleFail({ ...r, triaged: true }, retries),
+      regateFailed: (r) => settleFail({ ...r, triaged: true }, retries), record: (d) => ledger.triage(d, res.baseSha),
       fallback: () => ejectOrFanout({ ...res, triaged: true }, red, retries) })
     const { own, lines, note } = redGateOwnership(git, repo, { ...res, gateLog, baseRed }, { reach: testReachIn(repo) })
     for (const line of lines) say(line)
-    return runBlameEjection(own, res.group, { gated: (r) => r.group, regate: (rest) => test(rest, 'any'),
+    return runBlameEjection(own, res.group, { record: (o) => ledger.blame(o, res.baseSha), gated: (r) => r.group,
+      regate: (rest) => test(rest, 'any'),
       isPass: (r) => r.group.length > 0 && r.pass, land: (r) => land(r, retries), fanout: (g) => soloFanout(g, retries),
       blame: (b, tests) => foldInfraVerdict(blameVerdict(tests.length ? [b] : [], `${b.name} reaches no failing test alone`), {
         inconclusive: (f, detail) => fault([b], 'gate', f, detail, { logPath: res.logPath }),
@@ -652,7 +653,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   }
   /** Red batch: every member solo (one gate per pool node); passers land in rolling groups as slots free up. */
   async function soloFanout(group, retries) { // lib/merge-batch-solo-fanout.mts runSoloFanout; each failure settles on its solo log
-    return runSoloFanout(group, { hosts: soloHosts, local: localGateState, now, say, gateOne: (b, slot) => test([b], slot.hint, slot.host),
+    return runSoloFanout(group, { hosts: soloHosts, local: localGateState, now, say, fanout: ledger.soloFanout, landed: ledger.rollingLand,
+      gateOne: async (b, slot) => ledger.solo(await test([b], slot.hint, slot.host)),
       roll: (passers, slot) => rollPassers(passers, slot, retries), settle: (res) => settleFail(res, retries),
       isLanded: (res) => ['MERGED', 'WOULD_MERGE'].includes(results.get(res.group[0].name)?.status) })
   }
@@ -664,17 +666,15 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     if (combined.group.length) await (combined.pass ? land(combined, retries) : settleFail(combined, retries, bisect))
   }
   async function bisect(group, retries) {
-    const mid = Math.ceil(group.length / 2)
-    const halves = [group.slice(0, mid), group.slice(mid)]
+    const mid = Math.ceil(group.length / 2), halves = [group.slice(0, mid), group.slice(mid)]
+    ledger.bisect(group, halves)
     // Both halves speculate in parallel on the same base: top-2 pool nodes (worker-1 + worker-2), else remote/local
     // (`local` parked in the registry: both halves remote-only, never a local hint).
     const hosts = await bisectHosts()
     const second = localGateState() === 'enabled' ? 'local' : 'remote'
     const [l, r] = await Promise.all([test(halves[0], 'remote', hosts?.[0]), test(halves[1], second, hosts?.[1])])
     for (const res of [l, r]) if (res.group.length && res.pass) await land(res, retries)
-    for (const res of [l, r]) {
-      if (res.group.length && !res.pass) await settleFail(res, retries, bisect)
-    }
+    for (const res of [l, r]) if (res.group.length && !res.pass) await settleFail(res, retries, bisect)
   }
   async function solve(group, retries, regate = null, split = soloFanout) {
     if (!group.length) return

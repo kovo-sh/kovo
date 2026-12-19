@@ -211,10 +211,10 @@ export type LandingStage = 'full' | 'prepare' | 'follow'
  * `redLockFile` (optional): refuse with BLOCKED_RED_MAIN when it exists, checked under that same flock —
  * unless it still is exactly the `waived` snapshot (same inode + content) that --clear-red-lock observed at preflight.
  * A base worktree whose local files would block `merge --ff-only` refuses before the stamp (FF_FAILED).
- * Sweep custody of a FAST_IMPACT_P0-marked `newSha` (post-merge-full-sweep.mts `scheduleFullSweepAfterLanding`): a
- * passing `prepare` ledgers the owed sweep before the push publishes the tip; `follow` runs only after origin accepted
- * the tip, so it spawns the sweep whatever the local outcome (a BASE_MOVED / FF_FAILED follow still landed); a
- * passing `full` ledgers and spawns once the base moved.
+ * Sweep custody of a FAST_IMPACT_P0- / SCOPED_GATE-marked `newSha` (post-merge-full-sweep.mts
+ * `scheduleFullSweepAfterLanding`): a passing `prepare` (before the push publishes the tip) or a passing `full` (once
+ * the base moved) only ledgers the owed sweep; `follow` adds nothing (already ledgered at `prepare`). No landing
+ * spawns a runner: the hourly `kovo-merge-hourly-sweep.timer` sweeps the newest owed head, origin's included.
  */
 export function fastForward(
   repo: string,
@@ -258,16 +258,8 @@ export function fastForward(
       })
     : spawnSync('bash', shArgs, { cwd: repo, encoding: 'utf8', env })
   const line = (r.stdout || '').trim().split('\n').pop() || (r.stderr || '').trim()
-  // Origin already holds newSha on `follow`: its sweep is owed (and run) even when the local base did not follow.
-  if (stage === 'follow') scheduleFullSweepAfterLanding(repo, base, newSha, 'sweep')
   if (r.status === 0) {
-    if (stage !== 'follow')
-      scheduleFullSweepAfterLanding(
-        repo,
-        base,
-        newSha,
-        stage === 'prepare' ? 'owe' : 'owe_and_sweep',
-      )
+    if (stage !== 'follow') scheduleFullSweepAfterLanding(repo, base, newSha)
     return { ok: true }
   }
   if (r.status === 3) return { ok: false, status: 'BASE_MOVED', current: line.split(' ')[1] || '' }

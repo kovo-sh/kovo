@@ -100,6 +100,7 @@ Stop the stack. Data volumes (projects, runs, findings) are kept unless --volume
   setup: {
     options: {
       json: bool, resume: bool, reset: bool, 'restart-now': bool, 'restart-later': bool, 'key-stdin': bool,
+      'browser-signin': bool,
       'skip-model-key': bool, 'model-key': bool, 'app-current': bool, 'app-folder': str, 'app-github': str, 'app-url': str,
       runtime: str,
     },
@@ -111,6 +112,8 @@ Use --app-current, --app-folder <path>, --app-github <url>, or --app-url <url> t
 Setup never waits for the OpenRouter browser sign-in: it continues in the background (15 minutes);
 re-run \`kovo setup --json\` to check on it.
 Use --key-stdin to read an existing OpenRouter key from stdin.
+Over SSH Kovo skips the browser sign-in (its localhost redirect cannot reach a remote browser);
+use --browser-signin to force it when you forward the sign-in port yourself.
 Use --skip-model-key to continue without a key (add it later in the dashboard, or with --model-key).
 On Windows, use --restart-now or --restart-later when Kovo asks about restarting.
 On Linux, Kovo runs in its own small VM (no password needed). Use --runtime native to use Docker on this

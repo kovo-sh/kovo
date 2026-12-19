@@ -24,8 +24,8 @@ import {
   runSmartTriage,
 } from '../scripts/lib/merge-batch-smart-triage.mts'
 import {
-  BATCH_DECISIONS_FILE,
-  type BatchDecision,
+  BATCH_DECISION_LEDGER_FILE,
+  type BatchDecisionRow,
 } from '../scripts/lib/merge-batch-decision-ledger.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -144,12 +144,14 @@ async function run(env: Env, model: TriageModel, branches: string[], gate: unkno
     },
   )
   const row = (b: string): Row => s.results.find((r: Row) => r.branch === b)
-  const file = join(env.stateDir, BATCH_DECISIONS_FILE)
-  const ledger: Array<BatchDecision & { ts: string }> = existsSync(file)
+  const file = join(env.stateDir, BATCH_DECISION_LEDGER_FILE)
+  // The smart-triage rows of the shared decision ledger (blame / solo / batch_fail rows ride the same file).
+  const ledger: BatchDecisionRow[] = existsSync(file)
     ? readFileSync(file, 'utf8')
         .trim()
         .split('\n')
-        .map(l => JSON.parse(l))
+        .map(l => JSON.parse(l) as BatchDecisionRow)
+        .filter(r => r.kind.startsWith('triage_'))
     : []
   return { s, row, stderr: errLines.join(''), prompts, ledger }
 }
