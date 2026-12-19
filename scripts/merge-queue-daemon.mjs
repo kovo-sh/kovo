@@ -94,6 +94,7 @@ import { lastClaimStatusLine } from './lib/merge-train-priority.mts'
 import { docsLaneStatusLine, openDocsLaneTickets } from './lib/merge-batch-docs-lane.mts'
 import { forceLandStatusLines, readForceLandRows } from './lib/merge-train-force-land.mts'
 import { livenessStatusLine, readLivenessStatus } from './merge-train-liveness.mts'
+import { fullSweepOverdueLine, readFullSweepOverdue } from './lib/merge-queue-full-sweep-overdue.mts'
 export { acquireQueueLock }
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -980,6 +981,7 @@ export function collectStatus(opts) {
     lastClaim: queueDoc.lastClaim ?? null, // the last claim's lane + oldest-normal rider (merge-train-priority.mts)
     docsLane: openDocsLaneTickets(entries), // docs-only tickets on the fast lane (merge-batch-docs-lane.mts)
     silentFailureCount: silent.silentFailureCount + stall.silentCount,
+    fullSweep: readFullSweepOverdue(opts.repo, p.dir, Date.now()), // owed post-merge sweep the hourly timer missed
     firstE2l: firstEnqueueToLand(entries, Date.now() - FIRST_E2L_WINDOW_MS, Date.now()), // merge-train-first-enqueue.mts
   }
 }
@@ -1005,6 +1007,8 @@ function printStatus(s) {
   const stallLine = trainStallLine(s.stall)
   if (stallLine) lines.push(stallLine)
   lines.push(livenessStatusLine(s.mergeTrainLiveness))
+  const fullSweep = fullSweepOverdueLine(s.fullSweep)
+  if (fullSweep) lines.push(fullSweep)
   const pushBlocked = landingPushIncidentStatusLine(s.landingPushBlocked)
   if (pushBlocked) lines.push(pushBlocked)
   const redRevert = redRevertStatusLine(s.redRevert)

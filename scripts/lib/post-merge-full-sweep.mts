@@ -23,8 +23,10 @@
  * Sweep (`scheduleFullSweepAfterLanding`, called by merge-batch-landing.mts `fastForward`): a tip carrying that note
  * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended BEFORE the tip can be
  * published (the --push `prepare` stage, or a `full` landing once the base moved). Landings never spawn a runner: the
- * hourly devbox `kovo-merge-hourly-sweep.timer` runs `run` (below), which sweeps the newest owed base head (local or
- * origin, so a published landing whose local <base> did not follow is still swept). The obligation settles only on a conclusive row (`passed` / `regression` /
+ * hourly systemd user timer `kovo-merge-hourly-sweep.timer` (installed on the train host by
+ * scripts/install-merge-hourly-sweep-timer.sh) runs `run` (below), which sweeps the newest owed base head (local or
+ * origin, so a published landing whose local <base> did not follow is still swept). A missed hour shows up as the
+ * `FULL_SWEEP_OVERDUE` line of `merge-queue-daemon.mjs --status` (merge-queue-full-sweep-overdue.mts). The obligation settles only on a conclusive row (`passed` / `regression` /
  * `not_reproduced`) for a head containing it; an `inconclusive` sweep leaves it pending for the next runner. The runner
  * holds `<state>/post-merge-full-sweep.lock` (a live holder => `coalesced`; it re-reads the base heads after each
  * sweep and once more after releasing, even after an inconclusive one), so rapid landings sweep the newest base head
@@ -445,7 +447,7 @@ const COVERING: ReadonlySet<SweepEvent> = new Set(['passed', 'regression', 'not_
 /**
  * merge-batch-landing `fastForward` / merge-stream-sweep-mark `landed` hook: a FAST_IMPACT_P0- or SCOPED_GATE-marked
  * tip ledgers its owed full sweep (a `scheduled` row) and nothing else — no runner is spawned per landing. The hourly
- * `kovo-merge-hourly-sweep.timer` runs `run`, which sweeps the newest owed base head once (`sweepTarget`); that head
+ * `kovo-merge-hourly-sweep.timer` (scripts/install-merge-hourly-sweep-timer.sh) runs `run`, which sweeps the newest owed base head once (`sweepTarget`); that head
  * contains, and so settles, every older owed landing. An unmarked (full-gate) tip owes nothing. Never throws.
  */
 export function scheduleFullSweepAfterLanding(repo: string, base: string, landedSha: string): void {
@@ -493,13 +495,25 @@ function sweepTarget(repo: string, base: string, stateDir: string): string | nul
       : !local || contains(repo, local, origin)
         ? [origin]
         : [origin, local]
+  const pending = owedFullSweeps(repo, stateDir).map(r => r.sha)
+  return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
+}
+
+/** A `scheduled` ledger row: one landing's owed full sweep. */
+export type ScheduledSweep = Extract<SweepRecord, { readonly event: 'scheduled' }>
+
+/**
+ * Every still-owed `scheduled` row of `<state>/post-merge-full-sweep.jsonl` in ledger (append) order: no conclusive row
+ * (`passed` / `regression` / `not_reproduced`) names a head containing it. The runner's `sweepTarget` and the
+ * merge-queue `--status` FULL_SWEEP_OVERDUE line both read the obligation here. A git fault throws.
+ */
+export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
   const rows = readLedger(stateDir)
   const covered = rows.filter(r => COVERING.has(r.event)).map(r => r.sha)
-  const pending = rows
-    .filter(r => r.event === 'scheduled')
-    .map(r => r.sha)
-    .filter(s => !covered.some(c => contains(repo, s, c)))
-  return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
+  return rows.filter(
+    (r): r is ScheduledSweep =>
+      r.event === 'scheduled' && !covered.some(c => contains(repo, r.sha, c)),
+  )
 }
 
 type SweepRun =
