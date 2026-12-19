@@ -14,7 +14,12 @@ const rb = await import(
 )
 
 const noLive = { owners: [], unreadable: [] }
-const queued = (stream: string) => ({ branch: `agents/${stream}`, sha: 'a'.repeat(40), stream, state: 'queued' })
+const queued = (stream: string) => ({
+  branch: `agents/${stream}`,
+  sha: 'a'.repeat(40),
+  stream,
+  state: 'queued',
+})
 const rebuildOf = (of: string, candidate: string): string | null =>
   rb.liveRebuildOf({ stream: of }, { live: noLive, entries: [queued(candidate)] })
 
@@ -34,6 +39,12 @@ test('another stream family or an older/equal generation is never a rebuild', ()
 
 test('a live dispatcher declaring a same-family later round counts; an unrelated one does not', () => {
   const live = (streams: string[]) => ({ owners: [{ streams }], unreadable: [] })
-  assert.equal(rb.liveRebuildOf({ stream: 'x-r2' }, { live: live(['y-r9', 'x-r4']), entries: [] }), 'x-r4')
-  assert.equal(rb.liveRebuildOf({ stream: 'x-r2' }, { live: live(['x-extra-r9']), entries: [] }), null)
+  assert.equal(
+    rb.liveRebuildOf({ stream: 'x-r2' }, { live: live(['y-r9', 'x-r4']), entries: [] }),
+    'x-r4',
+  )
+  assert.equal(
+    rb.liveRebuildOf({ stream: 'x-r2' }, { live: live(['x-extra-r9']), entries: [] }),
+    null,
+  )
 })
