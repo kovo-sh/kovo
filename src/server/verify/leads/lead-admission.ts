@@ -120,24 +120,35 @@ function operationOf(f: KisFact, s: KernelInputSnapshotV1): string | null {
   return `${leadOrigin(f.origin)} ${canonicalLeadOperationKey(f.method, f.path, opId || s.opId)}`
 }
 
-interface RowView {
-  readonly row: SealedKisRow
-  readonly probe: KisFact
+/** The probe-bound part of a row's projection: its operation identity and the probe scalars the selector reads. */
+interface BoundRowSummary {
+  readonly op: string
   readonly origin: string
   readonly operationKey: string
-  readonly op: string
+  readonly probeExchangeId: string
+  readonly probeStatus: number
+  readonly probeIsAnon: boolean
+  readonly probeActorPersona: string | null
+  readonly probePath: string
   /** Every other sealed fact of the capsule on the probe's operation (the Judged pass truth table). */
-  readonly sameOp: readonly KisFact[]
+  readonly sameOpExchangeIds: readonly string[]
+  /** Kernel-refuted / integrity-failed / Stage E dropped rejection: suppresses its refutation scope. */
+  readonly suppresses: boolean
+  /** A sealed anonymous 2xx on the row's operation (its probe, same-operation facts, or anon arm). */
+  readonly anonServed: boolean
 }
 
-function viewOf(row: SealedKisRow): RowView | null {
-  const s = row.snapshot
-  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
-  const op = probe ? operationOf(probe, s) : null
-  if (!probe || !op) return null
-  const sameOp = s.facts.filter(f => f !== probe && operationOf(f, s) === op)
-  const space = op.indexOf(' ')
-  return { row, probe, origin: op.slice(0, space), operationKey: op.slice(space + 1), op, sameOp }
+/**
+ * The scalar projection of one decoded row: everything the selector reads, so the hydrated capsule (its `facts`) is
+ * released right after `add`. `bound` is `null` when the probe is absent or its operation cannot be bound.
+ */
+interface WireLeadRowSummary {
+  readonly id: string
+  readonly outcome: KernelInputSnapshotV1['outcome']
+  readonly oracle: string
+  readonly reasonCode: string
+  readonly missingFact: string | null
+  readonly bound: BoundRowSummary | null
 }
 
 /**
@@ -182,78 +193,137 @@ function wireEffectRefutes(s: KernelInputSnapshotV1): boolean {
 }
 
 const rowCode = (s: KernelInputSnapshotV1): string => s.reasonCode ?? s.verdict.reasonCode ?? ''
-const suppresses = (v: RowView): boolean => {
-  if (v.row.snapshot.outcome !== 'rejected') return false
-  const cls = classifyKernelRejectCode(rowCode(v.row.snapshot))
-  return cls === 'refuted' || cls === 'integrity' || wireEffectRefutes(v.row.snapshot)
+const suppresses = (s: KernelInputSnapshotV1): boolean => {
+  if (s.outcome !== 'rejected') return false
+  const cls = classifyKernelRejectCode(rowCode(s))
+  return cls === 'refuted' || cls === 'integrity' || wireEffectRefutes(s)
 }
+/** A sealed anonymous 2xx on the row's operation: its own same-operation facts, or the capsule's anon arm. */
+const anonServed = (
+  s: KernelInputSnapshotV1,
+  probe: KisFact,
+  sameOp: readonly KisFact[],
+): boolean => {
+  const anonArm = s.facts.filter(f => s.claims.anonControls.includes(f.exchangeId))
+  return [probe, ...sameOp, ...anonArm].some(f => isAnon(f) && is2xx(f.status))
+}
+
+function boundSummaryOf(s: KernelInputSnapshotV1): BoundRowSummary | null {
+  const probe = s.facts.find(f => f.exchangeId === s.claims.probe)
+  const op = probe ? operationOf(probe, s) : null
+  if (!probe || !op) return null
+  const sameOp = s.facts.filter(f => f !== probe && operationOf(f, s) === op)
+  const space = op.indexOf(' ')
+  return {
+    op,
+    origin: op.slice(0, space),
+    operationKey: op.slice(space + 1),
+    probeExchangeId: probe.exchangeId,
+    probeStatus: probe.status,
+    probeIsAnon: isAnon(probe),
+    probeActorPersona: probe.actorPersona ?? null,
+    probePath: probe.path,
+    sameOpExchangeIds: sameOp.map(f => f.exchangeId),
+    suppresses: suppresses(s),
+    anonServed: anonServed(s, probe, sameOp),
+  }
+}
+
+const summaryOf = (row: SealedKisRow): WireLeadRowSummary => ({
+  id: row.id,
+  outcome: row.snapshot.outcome,
+  oracle: row.snapshot.oracle,
+  reasonCode: rowCode(row.snapshot),
+  missingFact: row.snapshot.verdict.missingFact ?? null,
+  bound: boundSummaryOf(row.snapshot),
+})
+
 /**
  * The refutation scope of a row: its operation, probing persona, and concrete probed path. A refutation (e.g. an
  * entitled admin, or a canary absent from one object) speaks only for that persona on that object, never for every
  * other persona / object of the same route template.
  */
-const refutationKey = (v: RowView): string =>
-  JSON.stringify([v.op, v.probe.actorPersona ?? null, v.probe.path])
-/** A sealed anonymous 2xx on the row's operation: its own same-operation facts, or the capsule's anon arm. */
-const anonServed = (v: RowView): boolean => {
-  const s = v.row.snapshot
-  const anonArm = s.facts.filter(f => s.claims.anonControls.includes(f.exchangeId))
-  return [v.probe, ...v.sameOp, ...anonArm].some(f => isAnon(f) && is2xx(f.status))
+const refutationKey = (b: BoundRowSummary): string =>
+  JSON.stringify([b.op, b.probeActorPersona, b.probePath])
+
+const coveredBy = (c: ConfirmedLeadOperation, b: BoundRowSummary): boolean =>
+  c.origin === b.origin &&
+  (leadOperationKeyCovers(c.operationKey, b.operationKey) ||
+    leadOperationKeyCovers(b.operationKey, c.operationKey))
+
+/**
+ * The streaming form of the selector: `add` each decoded row in attempt order (the caller may release the hydrated
+ * capsule right after), then `select` once. Retains only each row's scalar projection, never its `facts`.
+ */
+export interface WireLeadAccumulator {
+  add(row: SealedKisRow): void
+  select(confirmed: readonly ConfirmedLeadOperation[], maxLeads: number): WireLeadSelection
 }
 
-const coveredBy = (c: ConfirmedLeadOperation, v: RowView): boolean =>
-  c.origin === v.origin &&
-  (leadOperationKeyCovers(c.operationKey, v.operationKey) ||
-    leadOperationKeyCovers(v.operationKey, c.operationKey))
+export function createWireLeadAccumulator(): WireLeadAccumulator {
+  const rows: WireLeadRowSummary[] = []
+  return {
+    add: row => void rows.push(summaryOf(row)),
+    select: (confirmed, maxLeads) => selectFromSummaries(rows, confirmed, maxLeads),
+  }
+}
+
+function selectFromSummaries(
+  rows: readonly WireLeadRowSummary[],
+  confirmed: readonly ConfirmedLeadOperation[],
+  maxLeads: number,
+): WireLeadSelection {
+  const drops = new Map<WireLeadDrop, number>()
+  const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
+  const live = rows.flatMap(r => (r.bound ? [{ outcome: r.outcome, b: r.bound }] : []))
+  const refuting = live.filter(r => r.b.suppresses)
+  const refuted = new Set(refuting.map(r => refutationKey(r.b)))
+  const anonPublic = new Set(live.filter(r => r.b.anonServed).map(r => r.b.op))
+  const kernelConfirmed = new Set(live.filter(r => r.outcome === 'confirmed').map(r => r.b.op))
+  const leads: VerificationLead[] = []
+  const selected = new Set<string>()
+  for (const r of rows) {
+    if (r.outcome !== 'rejected') continue
+    const b = r.bound
+    if (!b) {
+      count('probe_operation_unbound')
+      continue
+    }
+    const cls = classifyKernelRejectCode(r.reasonCode)
+    if (!is2xx(b.probeStatus) || b.probeIsAnon) count('probe_not_live_authenticated_2xx')
+    else if (isHardDropRejectClass(cls)) count('reject_class_not_admissible')
+    else if (kernelConfirmed.has(b.op) || confirmed.some(c => coveredBy(c, b)))
+      count('operation_already_confirmed')
+    else if (refuted.has(refutationKey(b))) count('operation_kernel_refuted')
+    else if (anonPublic.has(b.op)) count('operation_anon_2xx')
+    else if (selected.has(b.op)) count('duplicate_operation')
+    else if (leads.length >= maxLeads) count('tier2_budget_exhausted')
+    else {
+      selected.add(b.op)
+      leads.push(
+        mintVerificationLead({
+          admitClass: cls as LeadAdmitClass,
+          origin: b.origin,
+          operationKey: b.operationKey,
+          family: r.oracle,
+          oracle: r.oracle,
+          reasonCode: r.reasonCode,
+          probeExchangeId: b.probeExchangeId,
+          witnesses: [
+            { kind: 'wire_probe_2xx', exchangeIds: [b.probeExchangeId, ...b.sameOpExchangeIds] },
+          ],
+          kisSnapshotId: r.id,
+          missingFact: r.missingFact,
+        }),
+      )
+    }
+  }
+  return { leads, drops, refutingCapsules: refuting.length }
+}
 
 /** The pure pre-close selector: one open lead per operation, bounded by the registered Tier 2 budget. */
 export function selectWireLeads(input: WireLeadSelectionInput): WireLeadSelection {
-  const drops = new Map<WireLeadDrop, number>()
-  const count = (reason: WireLeadDrop): void => void drops.set(reason, (drops.get(reason) ?? 0) + 1)
-  const views = input.rows.map(viewOf)
-  const live = views.filter((v): v is RowView => v !== null)
-  const refuting = live.filter(suppresses)
-  const refuted = new Set(refuting.map(refutationKey))
-  const anonPublic = new Set(live.filter(anonServed).map(v => v.op))
-  const kernelConfirmed = new Set(
-    live.filter(v => v.row.snapshot.outcome === 'confirmed').map(v => v.op),
-  )
-  const leads: VerificationLead[] = []
-  const selected = new Set<string>()
-  input.rows.forEach((row, i) => {
-    const s = row.snapshot
-    const v = views[i]
-    if (s.outcome !== 'rejected') return
-    if (!v) return count('probe_operation_unbound')
-    const cls = classifyKernelRejectCode(rowCode(s))
-    if (!is2xx(v.probe.status) || isAnon(v.probe)) return count('probe_not_live_authenticated_2xx')
-    if (isHardDropRejectClass(cls)) return count('reject_class_not_admissible')
-    if (kernelConfirmed.has(v.op) || input.confirmed.some(c => coveredBy(c, v)))
-      return count('operation_already_confirmed')
-    if (refuted.has(refutationKey(v))) return count('operation_kernel_refuted')
-    if (anonPublic.has(v.op)) return count('operation_anon_2xx')
-    if (selected.has(v.op)) return count('duplicate_operation')
-    if (leads.length >= input.maxLeads) return count('tier2_budget_exhausted')
-    selected.add(v.op)
-    leads.push(
-      mintVerificationLead({
-        admitClass: cls as LeadAdmitClass,
-        origin: v.origin,
-        operationKey: v.operationKey,
-        family: s.oracle,
-        oracle: s.oracle,
-        reasonCode: rowCode(s),
-        probeExchangeId: v.probe.exchangeId,
-        witnesses: [
-          {
-            kind: 'wire_probe_2xx',
-            exchangeIds: [v.probe.exchangeId, ...v.sameOp.map(f => f.exchangeId)],
-          },
-        ],
-        kisSnapshotId: row.id,
-        missingFact: s.verdict.missingFact ?? null,
-      }),
-    )
-  })
-  return { leads, drops, refutingCapsules: refuting.length }
+  const acc = createWireLeadAccumulator()
+  for (const row of input.rows) acc.add(row)
+  return acc.select(input.confirmed, input.maxLeads)
 }
