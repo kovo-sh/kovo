@@ -9,8 +9,8 @@
  * consumer restart would otherwise kill it) via its own `systemd-run --user --scope` unit `kovo-pmr-<id>` in the
  * dispatcher's worker slice (worker-memcap config + probe); without a usable user systemd it is a plain detached
  * spawn. A child killed anyway is ledgered `review_orphaned` by the next ledger reader (recordOrphanedReviews). The child reviews `<pre-batch base>..<landed head>` in its own
- * worktree with the trusted scripts/opus-diff-review.mjs, attributes each finding to the landed branch(es) via
- * merge-batch-blame (git blame + hunk overlap), and appends the outcome to the ledger. The reviewer's PATH is the
+ * pooled worktree (post-merge-review-worktree-pool.mts) with the trusted scripts/opus-diff-review.mjs, attributes
+ * each finding to the landed branch(es) via merge-batch-blame (git blame + hunk overlap), and appends the outcome to the ledger. The reviewer's PATH is the
  * standing consumer unit's (reviewer-spawn.mts `consumerUnitEnv`), never the PATH of whoever landed or replayed
  * the range. The R3-05 kernel review lane
  * stays a hard PRE-merge gate (scripts/check-kernel-review.ts); it is not this module.
@@ -46,8 +46,9 @@ import { CYBER_SHADOWING_ENV, cyberEnvPresent, loadCyberEnv } from './dispatch-c
 import { nextEscalationModel } from './kovo-dispatch-escalation.mts'
 import { parseOpusQuotaOutage } from './opus-quota-outage.mts'
 import { REVIEWER_OUTAGE_REASON } from './opus-diff-review-remote.mts'
+import { clearOutage, recordOutage } from './review-proxy-outage.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
-import { closeTempWorktree, openTempWorktree } from './merge-infra-temp-worktree.mts'
+import { acquireReviewWorktree, releaseReviewWorktree } from './post-merge-review-worktree-pool.mts'
 import { attributeFindings, type BatchBranch, type Finding } from './merge-batch-blame.mts'
 import {
   type P0DispatchDeps,
@@ -149,7 +150,10 @@ export function classifyReviewError(
   reason: string,
   rv: Pick<ReviewOutcome, 'authMissing' | 'transportError' | 'outage'>,
 ): Pick<ReviewErrorRecord, 'reason' | 'errorClass' | 'gateFailures'> {
-  if (rv.authMissing !== true && !isClaudeLoginPrompt(reason)) {
+  // The typed `outage` flag outranks a login prompt in the reason: a route-level outage (e.g. a local 503 capacity
+  // error) names every failed route, including remote nodes that answered "Not logged in".
+  const loginFailed = rv.outage !== true && (rv.authMissing === true || isClaudeLoginPrompt(reason))
+  if (!loginFailed) {
     const quota = parseOpusQuotaOutage(reason)
     if (rv.outage === true || quota !== null) {
       const typed = reason.includes(REVIEWER_OUTAGE_REASON)
@@ -163,6 +167,10 @@ export function classifyReviewError(
   const first = reason.split('\n').find(l => l.trim()) ?? reason
   return { reason: `auth-missing: ${first.trim()}`, errorClass: 'auth_missing', gateFailures: [] }
 }
+
+/** A `review_error` typed as a reviewer outage by classifyReviewError (its `reviewer_outage:` reason). */
+const isReviewerOutage = (r: ReviewErrorRecord): boolean =>
+  r.errorClass === 'transport_failed' && r.reason.includes(`${REVIEWER_OUTAGE_REASON}:`)
 
 function git(cwd: string, args: string[], { allowFail = false } = {}) {
   const r = spawnSync('git', args, {
@@ -217,7 +225,7 @@ export function reviewTierEnv(
   return { env: Object.assign(env, cyber.authEnv), reason: null }
 }
 
-/** Default review: the trusted opus-diff-review.mjs over base..head in a detached worktree at `headSha`. */
+/** Default review: the trusted opus-diff-review.mjs over base..head in a pooled detached worktree at `headSha`. */
 export const defaultReview: ReviewFn = async ({
   tier,
   repo,
@@ -231,9 +239,11 @@ export const defaultReview: ReviewFn = async ({
   if (host.kind === 'unresolved') return { verdict: 'DEGRADED_ASYNC', reason: host.reason }
   const tierEnv = reviewTierEnv(tier, host.env)
   if (!tierEnv.env) return { verdict: 'DEGRADED_ASYNC', reason: tierEnv.reason }
-  const opened = openTempWorktree(repo, headSha, 'kovo-post-merge-review-', process.env)
+  // A pooled worktree moved to exactly headSha (only changed paths written); a faulted / dirty one is discarded.
+  const opened = acquireReviewWorktree(repo, headSha, process.env)
   if (!opened.ok) throw new Error(opened.err)
-  const wt = opened.wt
+  const wt = opened.worktree.wt
+  process.stderr.write(`post-merge-review: worktree ${wt} reused=${opened.worktree.reused}\n`)
   try {
     const args = [
       join(SCRIPTS_DIR, 'opus-diff-review.mjs'),
@@ -260,7 +270,7 @@ export const defaultReview: ReviewFn = async ({
         : {}
     return { verdict: 'DEGRADED_ASYNC', reason, ...flags }
   } finally {
-    closeTempWorktree(repo, wt, process.env)
+    releaseReviewWorktree(opened.worktree)
   }
 }
 
@@ -355,6 +365,7 @@ export async function runPostMergeReview(
         { kind: 'rule', reviewId, error: rec.reason, now: rec.ts },
         say,
       )
+    if (isReviewerOutage(rec)) settleReviewerOutage(range.stateDir, rec, say)
     return { reviewId, records: [rec] }
   }
   let rv: ReviewOutcome
@@ -457,6 +468,7 @@ export async function runPostMergeReview(
       say,
     )
   else recordReviewerHealthy(range.stateDir, { kind: 'rule', reviewId, now: done.ts }, say)
+  settleReviewerOutage(range.stateDir, partial.find(isReviewerOutage) ?? null, say)
   const lines = p0.map(
     f =>
       `POST_MERGE_P0 id=${f.id} branch=${f.branch ?? 'unattributed'} file=${f.file}:${f.line ?? '-'}`,
@@ -471,6 +483,23 @@ export async function runPostMergeReview(
     )
   }
   return { reviewId, records: rows }
+}
+
+/**
+ * The recorded reviewer outage (review-proxy-outage.mts lane `reviewer`, which pauses auto-replay): a typed outage
+ * error opens / re-stamps it, a verdict without one clears it. A state write failure is announced, never fatal.
+ */
+function settleReviewerOutage(
+  stateDir: string,
+  outage: ReviewErrorRecord | null,
+  say: (m: string) => void,
+): void {
+  try {
+    if (outage) recordOutage(stateDir, 'reviewer', outage.reason, Date.parse(outage.ts))
+    else if (clearOutage(stateDir, 'reviewer')) say('POST_MERGE_REVIEWER_OUTAGE_CLEARED')
+  } catch (err) {
+    say(`POST_MERGE_REVIEWER_OUTAGE_STATE_ERROR state=${stateDir} reason=${message(err)}`)
+  }
 }
 
 /** Ledger an intentional skip so `--status` never reports the landing as a silent review gap. */

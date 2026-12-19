@@ -52,7 +52,7 @@ import {
   reviewRouteFailsOver,
 } from './lib/opus-diff-review-remote.mts'
 import { resolveStateDir } from './lib/post-merge-review-ledger.mts'
-import { clearProxyOutage, recordProxyOutage } from './lib/review-proxy-outage.mts'
+import { clearOutage, recordOutage } from './lib/review-proxy-outage.mts'
 import {
   REVIEWER_KILL_GRACE_MS, describeSpawnFailure, resolveSpawnCommand, signalGroup, unresolvedSpawnReason,
 } from './lib/reviewer-spawn.mts'
@@ -583,8 +583,8 @@ function settleProxyOutage(env, result, failover) {
   const stateDir = resolveStateDir(env)
   try {
     if (result.ok) {
-      if (clearProxyOutage(stateDir)) process.stderr.write('opus-diff-review: proxy outage cleared\n')
-    } else if (failover === 'outage') recordProxyOutage(stateDir, result.reason, Date.now())
+      if (clearOutage(stateDir, 'proxy')) process.stderr.write('opus-diff-review: proxy outage cleared\n')
+    } else if (failover === 'outage') recordOutage(stateDir, 'proxy', result.reason, Date.now())
   } catch (err) {
     process.stderr.write(`opus-diff-review: proxy outage state ${stateDir} not updated (${err?.message ?? err})\n`)
   }
@@ -594,8 +594,8 @@ function settleProxyOutage(env, result, failover) {
  * Run the reviewer: the KOVO_OPUS_REVIEW_CMD stub (`bash -c`), else each route of the run's reviewer router in order
  * (regular Opus first: remote headless `claude` nodes, an authenticated local `claude`; then the Claude proxy custody
  * route; scripts/lib/opus-diff-review-remote.mts). A login failure or a typed quota outage (any route), or a proxy /
- * remote transport failure, fails over to the next route. When none is left the shard defers: `authMissing` when a
- * login failed (or no route ran), else `outage` (replayable); the reason names every failed route. A local crash
+ * remote transport failure, fails over to the next route. When none is left the shard defers: `outage` (replayable)
+ * when any route answered a typed outage, else `authMissing`; the reason names every failed route. A local crash
  * stays a plain failure.
  */
 export async function runReviewer({
@@ -640,7 +640,8 @@ export async function runReviewer({
     failures.push(`${route.id}: ${result.reason}`)
     process.stderr.write(`opus-diff-review: shard ${shard} reviewer ${route.id} unavailable (${result.reason})\n`)
   }
-  const cause = failed.has('outage') && !failed.has('auth') ? 'outage' : 'auth'
+  // A typed outage on any route is the class: the remote nodes' standing login failure never masks it.
+  const cause = failed.has('outage') ? 'outage' : 'auth'
   const reason = noReviewerReason(notes, failures, cause)
   return cause === 'outage' ? { ok: false, outage: true, reason } : { ok: false, authMissing: true, reason }
 }

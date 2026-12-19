@@ -39,8 +39,8 @@ import { join } from 'node:path'
 import { claudeAuthWarning } from './dispatch-claude-auth.mts'
 import { CYBER_SHADOWING_ENV, OPUS_CYBER_MODEL, loadCyberEnv } from './dispatch-cyber-env.mts'
 import type { CyberEnv } from './dispatch-cyber-env.mts'
-import { proxyOutageGate, readProxyOutage } from './review-proxy-outage.mts'
-import type { ProxyOutageState } from './review-proxy-outage.mts'
+import { outageGate, readOutage } from './review-proxy-outage.mts'
+import type { OutageState } from './review-proxy-outage.mts'
 import { resolveStateDir } from './post-merge-review-ledger.mts'
 import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir, remoteTmpExpr } from './kovo-paths.mts'
 import { BROKER_NODE_REASON, isBrokerNode, loadPoolConfig } from './pool-registry.mts'
@@ -177,8 +177,8 @@ export interface ReviewRouteDeps {
   readonly authWarning?: (env: Env) => string | null
   /** Proxy custody loader (tests); default `loadCyberEnv(OPUS_CYBER_MODEL, env)`. */
   readonly proxyCustody?: (env: Env) => CyberEnv
-  /** Recorded proxy quota outage (tests); default `readProxyOutage(resolveStateDir(env))`. */
-  readonly proxyOutage?: (env: Env) => ProxyOutageState
+  /** Recorded proxy quota outage (tests); default `readOutage(resolveStateDir(env), 'proxy')`. */
+  readonly proxyOutage?: (env: Env) => OutageState
   readonly now?: () => number
 }
 
@@ -426,7 +426,7 @@ export async function planReviewRoutes(
     select = scheduler.selectNode,
     authWarning = claudeAuthWarning,
     proxyCustody = (e: Env) => loadCyberEnv(OPUS_CYBER_MODEL, e),
-    proxyOutage = (e: Env) => readProxyOutage(resolveStateDir(e)),
+    proxyOutage = (e: Env) => readOutage(resolveStateDir(e), 'proxy'),
     now = Date.now,
   } = deps
   const notes: string[] = []
@@ -491,7 +491,7 @@ export async function planReviewRoutes(
   const proxy = proxyRoute(proxyCustody(env), claudeArgs)
   if (!proxy.route) notes.push(proxy.note)
   else {
-    const gate = proxyOutageGate(proxyOutage(env), now())
+    const gate = outageGate('proxy', proxyOutage(env), now())
     if (gate.note) notes.push(gate.note)
     if (gate.kind === 'use') routes.push(proxy.route)
   }
@@ -531,7 +531,7 @@ export const REVIEWER_OUTAGE_REASON = 'reviewer_outage'
 
 /**
  * Fail-closed reason when no route produced a review: every attempt + every skipped node, never an empty pass.
- * `outage`: no route failed on login and at least one answered a quota outage (the review defers, replayable).
+ * `outage`: at least one route answered a typed outage (the review defers, replayable), whatever the others said.
  */
 export function noReviewerReason(
   notes: readonly string[],

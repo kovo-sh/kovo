@@ -58,7 +58,7 @@ function registered(repo: string, env: Env): Listing {
 
 const real = (p: string): string => (existsSync(p) ? realpathSync(p) : p)
 
-function pidAlive(pid: number): boolean {
+export function pidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -71,7 +71,7 @@ function pidAlive(pid: number): boolean {
 }
 
 /** Real cwds of every live process; null when /proc is unavailable (no proof of absence: keep). */
-function liveCwds(): readonly string[] | null {
+export function liveCwds(): readonly string[] | null {
   if (!existsSync('/proc')) return null
   const cwds: string[] = []
   for (const pid of readdirSync('/proc')) {

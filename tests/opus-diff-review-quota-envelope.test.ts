@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url'
 import { createReviewRouter } from '../scripts/lib/opus-diff-review-remote.mts'
 import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts'
 import { classifyReviewError, runPostMergeReview } from '../scripts/lib/post-merge-review.mts'
-import { readProxyOutage } from '../scripts/lib/review-proxy-outage.mts'
+import { readOutage } from '../scripts/lib/review-proxy-outage.mts'
 
 const SCRIPT = resolve('scripts/opus-diff-review.mjs')
 /** opus-diff-review.mjs ships no typings: the members read here, typed. */
@@ -237,7 +237,7 @@ test('a proxy quota outage is recorded, skips the proxy, and both routes down de
   assert.match(first.reason, /proxy: reviewer_outage: http=503/)
   assert.match(first.reason, /local: no claude credentials/)
   assert.deepEqual(s.seenRoutes(), ['http://127.0.0.1:9/proxy'])
-  assert.equal(readProxyOutage(s.state).kind, 'outage')
+  assert.equal(readOutage(s.state, 'proxy').kind, 'outage')
   // The standard route is back but also out of quota; the recorded proxy outage keeps the proxy out of the plan.
   const next = router(s.env, proxyDeps({}))
   const plan = await next.plan()

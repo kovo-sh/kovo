@@ -10,6 +10,10 @@
  *      own `kernel-*` reviews on landing, so they are never double-dispatched here);
  *   3. the reviewer preflight must pass (consumer-unit PATH resolves the reviewer CLI + a Claude auth source is
  *      visible). A failing preflight replays nothing and prints ONE `REVIEW_BLIND` line per trigger;
+ *   3b. a recorded reviewer outage (review-proxy-outage.mts lane `reviewer`: a typed HTTP 429 / 503 on a reviewer
+ *      route, e.g. a local "503 connection capacity reached") replays nothing and prints ONE `REVIEWER_OUTAGE` line
+ *      naming it and the next probe; once the probe is due, one range replays as the probe (its verdict clears the
+ *      outage and the next pass replays the rest; another outage re-stamps it);
  *   4. each range is claimed with a fresh `review_started` (ledger `replayStartedRecord`: the fold makes it pending,
  *      so a second trigger selects nothing until its outcome) and its `--replay-errors` child command
  *      (`replayChildArgv`) is spawned detached in its own `kovo-pmr-<id>-<attempt>` scope (post-merge-review-spawn.mts), so a
@@ -44,6 +48,7 @@ import {
   spawnScopedReviewChild,
 } from './post-merge-review-spawn.mts'
 import { commitTerminalRows, recordOrphanedReviews } from './post-merge-review-writer.mts'
+import { outageGate, readOutage, recordOutage } from './review-proxy-outage.mts'
 
 /** Error classes whose cause is reviewer infra (re-dispatched once the preflight passes) vs. a review outcome. */
 export const INFRA_ERROR_CLASS: Readonly<Record<ReviewErrorClass, boolean>> = {
@@ -94,6 +99,7 @@ export type AutoReplayOutcome =
       readonly fault: Extract<AutoReplayPreflight, { kind: 'fault' }>['fault']
       readonly errored: number
     }
+  | { readonly kind: 'outage'; readonly errored: number; readonly note: string }
   | { readonly kind: 'replayed'; readonly reviewIds: readonly string[] }
 
 const isAutoReplayable = (r: FoldedReview): boolean =>
@@ -122,11 +128,29 @@ export async function autoReplayErroredReviews(
     )
     return { kind: 'blind', fault: pf.fault, errored: due.length }
   }
+  const outage = readOutage(target.stateDir, 'reviewer')
+  const gate = outageGate('reviewer', outage, deps.nowMs)
+  if (gate.kind === 'skip') {
+    deps.say(
+      `REVIEWER_OUTAGE trigger=${deps.trigger} auto_replay=0 errored=${due.length} ${gate.note}`,
+    )
+    return { kind: 'outage', errored: due.length, note: gate.note }
+  }
   const entries = await readReplayQueue(target.trainQueue, deps.env)
   const ledger = ledgerPath(target.stateDir)
-  const plans = planReplay(readLedger(ledger).records, entries).filter(p =>
+  const planned = planReplay(readLedger(ledger).records, entries).filter(p =>
     isAutoReplayable(p.review),
   )
+  // A due probe replays one range; re-stamping first keeps every other trigger paused until it settles.
+  const plans = gate.probe ? planned.slice(0, 1) : planned
+  if (gate.probe && plans.length) {
+    const detail = outage.kind === 'outage' ? outage.detail : 'probe after unreadable outage state'
+    recordOutage(target.stateDir, 'reviewer', detail, deps.nowMs)
+    deps.say(
+      `REVIEWER_OUTAGE_PROBE trigger=${deps.trigger} id=${plans[0]!.review.reviewId} ` +
+        `held=${planned.length - 1} ${gate.note}`,
+    )
+  }
   const ts = new Date(deps.nowMs).toISOString()
   appendLedger(
     ledger,
