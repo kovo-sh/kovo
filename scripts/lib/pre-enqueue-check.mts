@@ -347,7 +347,8 @@ function checkInScratch(
       const diff = { changed: prep.changedFiles, mainChanged: prep.mainChangedFiles }
       return planTimed(
         () => testScope(env, deps.tests, stats, { wt, diff }),
-        scope => memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
+        scope =>
+          memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
       )
     },
   )

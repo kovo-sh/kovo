@@ -271,7 +271,9 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     if (start.kind === 'single-node') return conclusive(null)
     const { slots } = start
     if (!placed.picks.length)
-      say(`pre-enqueue fanout: no peer placed yet; ${req.primary.node} starts, ${slots} late-join slot(s)`)
+      say(
+        `pre-enqueue fanout: no peer placed yet; ${req.primary.node} starts, ${slots} late-join slot(s)`,
+      )
     const plan = planPreEnqueueStream(req.tests, start.capacities, slots, verifyExactCover)
     const gate = newStreamGateId()
     const fanStart = performance.now()

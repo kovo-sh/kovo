@@ -640,7 +640,13 @@ async function runStreamShard(
     deferredBuild: 0,
     selection: `stream: ${groups} group(s)`,
     sharded: 0,
-    phasesMs: { plan: 0, setup: 0, tsc: 0, static: 0, tests: Math.round(performance.now() - started) },
+    phasesMs: {
+      plan: 0,
+      setup: 0,
+      tsc: 0,
+      static: 0,
+      tests: Math.round(performance.now() - started),
+    },
   }
   io.out(`${RESULT_MARKER}${JSON.stringify(receipt)}`)
   return 0

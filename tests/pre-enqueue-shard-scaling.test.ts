@@ -46,11 +46,14 @@ test('(b) a >200-test fanout with 2 reachable nodes starts sharded, never sharde
     slots: 1,
   })
   // Mixed: placed peers start, busy online ones late-join (bounded by the files left after the held heads).
-  assert.deepEqual(decideFanoutStart({ picks: [{ capacity: 8 }, { capacity: 4 }], unplaced: 3 }, 250), {
-    kind: 'stream',
-    capacities: [4, 8, 4],
-    slots: 3,
-  })
+  assert.deepEqual(
+    decideFanoutStart({ picks: [{ capacity: 8 }, { capacity: 4 }], unplaced: 3 }, 250),
+    {
+      kind: 'stream',
+      capacities: [4, 8, 4],
+      slots: 3,
+    },
+  )
   assert.equal(decideFanoutStart({ picks: [], unplaced: 5 }, 3).kind, 'stream')
   // Literally one reachable node: the single-node check.
   assert.deepEqual(decideFanoutStart({ picks: [], unplaced: 0 }, 250), { kind: 'single-node' })
@@ -73,8 +76,17 @@ test('(c) a large graph gate plans K >= 4 even on a 2-wide pool; small selection
 })
 
 test('(d) PRE_ENQUEUE_CHECK carries plan/setup/tsc/static/tests ms; setup is the unmeasured rest', () => {
-  const phases = withSetupMs({ plan: 1200, setup: 0, tsc: 40_000, static: 25_000, tests: 90_000 }, 150_000)
-  assert.deepEqual(phases, { plan: 1200, setup: 18_800, tsc: 40_000, static: 25_000, tests: 90_000 })
+  const phases = withSetupMs(
+    { plan: 1200, setup: 0, tsc: 40_000, static: 25_000, tests: 90_000 },
+    150_000,
+  )
+  assert.deepEqual(phases, {
+    plan: 1200,
+    setup: 18_800,
+    tsc: 40_000,
+    static: 25_000,
+    tests: 90_000,
+  })
   const ok: PreEnqueueResult = {
     ok: true,
     tsc: 'ok',
