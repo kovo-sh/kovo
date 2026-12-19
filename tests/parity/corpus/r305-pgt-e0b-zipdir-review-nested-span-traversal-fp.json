@@ -6,9 +6,9 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/file-boundary.ts",
-      "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "src/server/kernel/wire-archive-leaves.ts",
       "src/server/kernel/support/response-leaves.ts",
-      "src/server/kernel/support/zip-directory.ts"
+      "src/server/core/http/zip-directory.ts"
     ],
     "classes": [
       "path_traversal",
