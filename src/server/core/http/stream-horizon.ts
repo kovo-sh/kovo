@@ -91,3 +91,14 @@ export function streamExtentIsCut(extent: StreamCaptureExtent): boolean {
       return unhandled(extent, 'StreamCaptureExtent')
   }
 }
+
+/**
+ * The broker's reserved response cut mark: every custody plane (fact log, recorded exchange, vault frame, prove
+ * response) stamps it on a capture whose body is not whole, and every reader treats it as a cut (any case, any value).
+ */
+export const BROKER_CUT_MARK_HEADER = 'x-kovo-truncated'
+
+/** True when a recorded header record names the reserved broker cut mark (RFC 9110 field names: any case; any value). */
+export function carriesBrokerCutMark(headers: Readonly<Record<string, unknown>> | null | undefined): boolean {
+  return Object.keys(headers ?? {}).some(k => k.trim().toLowerCase() === BROKER_CUT_MARK_HEADER)
+}

@@ -29,6 +29,7 @@ import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
 import { protocolOpIdOf } from '../../protocol/operation-key.ts'
 import type { KernelInputSnapshotV1, KisFact } from '../replay/kernel-input-snapshot.ts'
 import { classifyKernelRejectCode, isHardDropRejectClass } from './reject-lattice.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 /** One decoded `kernel_input_snapshots` row (`id` = the persisted row identity, `verification_leads.kis_snapshot_id`). */
 export interface SealedKisRow {
@@ -144,9 +145,7 @@ function viewOf(row: SealedKisRow): RowView | null {
  * `null`, so a truncated read never refutes nor hides a canary.
  */
 function wireEffectFactOf(f: KisFact): WireEffectFact {
-  const cut = Object.keys(f.responseHeaders ?? {}).some(
-    k => k.trim().toLowerCase() === 'x-kovo-truncated',
-  )
+  const cut = carriesBrokerCutMark(f.responseHeaders)
   const json = f.responseJson !== undefined ? JSON.stringify(f.responseJson) : null
   return {
     exchangeId: f.exchangeId,
