@@ -10,8 +10,6 @@ import { formatUnverifiedLeadsJson, selectStoredLeads, selectUnverifiedLeads } f
 import { getAppRuntime } from '../src/server/app-runtime.ts'
 import { autoCertifyAdvisoriesForRun, runAdvisoryCli } from '../src/server/app/cli/advisory-cli.ts'
 import { runSeedCli } from '../src/server/app/cli/seed-cli.ts'
-import { armScanPolicy, loadScanPolicy, runPolicyCli } from '../src/server/app/cli/policy-cli.ts'
-import { disarmDeclaredRolePolicy, type DeclaredRolePolicy } from '../src/server/boundary/policy/declared-role-policy.ts'
 import { dispatchAgentCli } from '../src/server/app/cli/cli-dispatch.ts'
 import type { AgentExitCode } from '../src/shared/agent-contract/index.ts'
 import {
@@ -293,14 +291,11 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
   assertCliObjectPrototypeIntegrity()
   if (argv[0] === 'advisory') return runAdvisoryCli(argv.slice(1))
   if (argv[0] === 'seed') return runCliSeed(argv.slice(1))
-  if (argv[0] === 'policy') return runPolicyCli(argv.slice(1))
   const agentExit = await runCliAgentCommand(argv)
   if (agentExit !== null) return agentExit
   let opts: CliOptions
-  let declaredPolicy: DeclaredRolePolicy | null // opt-in `--policy` (null = untouched scan)
   try {
     opts = parseCliArgs(argv)
-    declaredPolicy = loadScanPolicy(opts.policyPath)
   } catch (err) {
     console.error(`[kovo] ${err instanceof Error ? err.message : String(err)}`)
     return 1
@@ -498,10 +493,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
       // CLI already booted this stack via shared labRunner; enabled: false so Execution does not boot a duplicate (M-20).
       ...(labHandle ? { labConfig: { enabled: false, ...labConfig } } : {}),
     })
-    if (declaredPolicy) { // arm for the scan origins + surface the declared rules as a run scope note
-      const note = (name: string, content: string) => storage.upsertProjectSpecRaw(projectId, { name, kind: 'notes', content })
-      armScanPolicy(declaredPolicy, effectiveOrigins, note)
-    }
 
     const mountedRepos = opts.repos.length > 0
       ? mountLocalReposReadOnlyCopy(opts.repos, projectReposDir(dataDir, projectId))
@@ -683,7 +674,6 @@ export async function runCli(argv: readonly string[]): Promise<AgentExitCode> {
     await engine.stop().catch(() => undefined)
     await labRunner.stopAll().catch(() => undefined)
     scanSentinel?.release()
-    disarmDeclaredRolePolicy()
     // Closes the OOB relay + canary broker (listen socket, oob-relay.sqlite FD) and the owned store.
     await cliRuntime.dispose().catch(() => undefined)
     storage.close()

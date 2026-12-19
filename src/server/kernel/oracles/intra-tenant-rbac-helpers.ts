@@ -47,10 +47,8 @@ import {
 
 /** C111-W1: helpers moved to `kernel/support/`; re-exported until the c111 cutover deletes this oracle. */
 export {
-  type DeclaredPolicyRule,
   collectSubjectIds,
   custodyResponseHdrs,
-  declaredPolicyRuleFailure,
   findFieldValue,
   isNullDataPayload,
   jsonStatesDiffer,

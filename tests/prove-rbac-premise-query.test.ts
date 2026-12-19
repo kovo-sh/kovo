@@ -1,7 +1,7 @@
 /**
  * Rung-1 (<5s, `$0`) pins for the zero-send `kovo-run --premise '<METHOD> <path>' --as <persona>` RBAC premise query:
  *   - parity: on the same settlement inputs the query reports exactly what `settleProveIntraTenantRbac` resolves
- *     (live-ledger denial witness count + resolver miss, named / auto guard anchor, declared policy) and names the
+ *     (live-ledger denial witness count + resolver miss, named / auto guard anchor) and names the
  *     source the settlement binds first;
  *   - zero egress: no fetch, no `memberAlive` send, no anon control, no kernel evaluation;
  *   - CLI: grammar, fail-closed usage errors (missing `--as`, malformed operation, a script, `--prove` mix), the
@@ -260,7 +260,6 @@ describe('premise query parity with settleProveIntraTenantRbac', () => {
     assert.equal(q.autoGuard.status, 'resolved')
     assert.equal(q.binds, 'auto_guard')
     assert.equal(q.roleLedger, 'unavailable')
-    assert.deepEqual(q.declaredPolicy, { status: 'unavailable', reason: 'no_policy' })
     assert.equal(h.counters.get('coding_prove.premise_query.guard_anchor.auto_resolved'), 1)
     assert.equal(h.counters.get('coding_prove.guard_anchor.auto_resolved'), undefined)
     const out = await h.settle(SETTINGS)

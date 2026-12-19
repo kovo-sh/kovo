@@ -307,7 +307,6 @@
     "src/server/kernel/support/object-binding-types.ts",
     "src/server/kernel/support/observed-baseline.ts",
     "src/server/kernel/support/observed-operation.ts",
-    "src/server/kernel/support/observed-read-semantics.ts",
     "src/server/kernel/support/oob-custody-trigger.ts",
     "src/server/kernel/support/oob-internal-address-gate.ts",
     "src/server/kernel/support/oracle-availability.ts",
@@ -4892,16 +4891,6 @@
         "src/server/proof-receipt.ts::verifyReceipt",
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle",
         "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
-      ]
-    },
-    {
-      "file": "src/server/kernel/support/observed-read-semantics.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
       ]
     },
     {

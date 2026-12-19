@@ -16,7 +16,6 @@ import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1:41234'
 const TENANT = 'tenant-a'
-const DIGEST = 'a'.repeat(64)
 type Persona = { handle: string; role: string | null }
 const ANON: Persona = { handle: 'anonymous', role: null }
 const PERSONAS = [
@@ -77,7 +76,7 @@ interface Claims {
 }
 function replay(
   opId: string,
-  premise: { requiredRole: string; pathPattern: string; effect: string },
+  premise: { requiredRole: string; symbol: string },
   exs: readonly Ex[],
   c: Claims,
 ) {
@@ -91,12 +90,15 @@ function replay(
     facts: exs.map(fact),
     personas: PERSONAS,
     canaries: [],
+    // WRU-K4: the host-verified route guard premise (the retired declared policy's stand-in).
     policyPremise: {
-      kind: 'declared_policy',
+      kind: 'whitebox_guard',
       hostVerified: hostVerifiedPremiseForTest(),
       operationKey: opId,
-      policyRuleId: 'tenant.rule',
-      policyDigest: DIGEST,
+      file: 'src/routes/peel.ts',
+      line: 12,
+      guardPattern: `requireRole("${premise.requiredRole}")`,
+      scope: 'target',
       ...premise,
     },
     claims: {
@@ -154,8 +156,7 @@ const memberList = () => ({ total: 1, items: [record()], _links: { self: LINK(LI
 const READ_OP = `GET ${LIST}`
 const READ_PREMISE = {
   requiredRole: 'editor',
-  pathPattern: '/api/content/:app/:schema',
-  effect: 'read',
+  symbol: 'listContent',
 }
 function readCase(
   opts: {
@@ -379,8 +380,7 @@ const clients = (name: string, role = 'mgr') => ({
 })
 const WRITE_PREMISE = {
   requiredRole: 'owner',
-  pathPattern: '/api/apps/:app/clients/:id',
-  effect: 'write',
+  symbol: 'updateClient',
 }
 function markerCase(
   opts: {

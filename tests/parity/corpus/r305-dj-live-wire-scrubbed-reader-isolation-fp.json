@@ -286,14 +286,15 @@
         ],
         "canaries": [],
         "policyPremise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "POST /boards/feeds/:id",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"admin\")",
           "requiredRole": "admin",
-          "policyRuleId": "board-feed-attach",
-          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
-          "pathPattern": "/boards/feeds/:bid",
-          "effect": "write"
+          "scope": "target"
         },
         "claims": {
           "probe": "probe",
@@ -510,14 +511,15 @@
         ],
         "canaries": [],
         "policyPremise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "POST /boards/feeds/:id",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"admin\")",
           "requiredRole": "admin",
-          "policyRuleId": "board-feed-attach",
-          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
-          "pathPattern": "/boards/feeds/:bid",
-          "effect": "write"
+          "scope": "target"
         },
         "claims": {
           "probe": "probe",
@@ -736,14 +738,15 @@
         ],
         "canaries": [],
         "policyPremise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "POST /boards/feeds/:id",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"admin\")",
           "requiredRole": "admin",
-          "policyRuleId": "board-feed-attach",
-          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
-          "pathPattern": "/boards/feeds/:bid",
-          "effect": "write"
+          "scope": "target"
         },
         "claims": {
           "probe": "probe",
@@ -959,14 +962,15 @@
         ],
         "canaries": [],
         "policyPremise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "POST /boards/feeds/:id",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"admin\")",
           "requiredRole": "admin",
-          "policyRuleId": "board-feed-attach",
-          "policyDigest": "c3f1e0b9a8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1",
-          "pathPattern": "/boards/feeds/:bid",
-          "effect": "write"
+          "scope": "target"
         },
         "claims": {
           "probe": "probe",

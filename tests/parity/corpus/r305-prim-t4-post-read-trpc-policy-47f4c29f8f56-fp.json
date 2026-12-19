@@ -6,8 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
-      "src/server/kernel/support/declared-policy-binding.ts",
-      "src/server/kernel/support/observed-read-semantics.ts"
+      "src/server/kernel/support/declared-policy-binding.ts"
     ],
     "classes": [
       "bfla",

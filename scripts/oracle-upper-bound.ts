@@ -19,7 +19,6 @@
  *     (JSON array or NDJSON stream of requests, with one scorecard response per request; see upper-bound-batch.ts)
  *   [--force-browser-floor]  (keep the browser landing crawl even on HTTP-only external cases)
  *   [--dump-snapshot <path>]  (single case only: write the run's sealed `KernelInputSnapshotV1` JSON, else `null`)
- *   [--policy <path>]  (`kovo.role-policy/v1` for every case, overriding a case's `policyPremise`: upper-bound-role-policy.ts)
  *
  * Exit codes: 0 >= 1 case ran and every ran case matched `expectedConfirmed`; 1 mismatch / clean-twin FP / error /
  * zero ran cases (all skipped: unreachable farm, missing state); 2 usage error.
@@ -59,7 +58,6 @@ import {
   resolveRoles,
   type UpperBoundPersona,
 } from './lib/upper-bound-personas.ts'
-import * as rolePolicy from './lib/upper-bound-role-policy.ts'
 import { resolveCanaryHost } from '../src/server/core/config/canary-host.ts'
 import {
   type LabFsSentinelMap,
@@ -431,8 +429,6 @@ export interface UpperBoundRunOptions extends FarmTargetOptions, ProveGuardAncho
   readonly fsSentinels: LabFsSentinelMap
   /** Single-case only: export the run's sealed `KernelInputSnapshotV1` (or `null`) to this path before teardown. */
   readonly dumpSnapshotPath?: string
-  /** `--policy <path>` (`none` without it): overrides every external case's own declared role policy. */
-  readonly rolePolicy: rolePolicy.UpperBoundRolePolicy
 }
 
 /** A case after target resolution: a settled row (skip / quarantine / resolution error) or a live target to run. */
@@ -474,7 +470,6 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
   const results = new Array<UpperBoundCaseResult>(specs.length)
   let next = 0
   const canaryPinned = oobRelay.operatorPinnedCanary(process.env)
-  const policyGate = rolePolicy.createRolePolicyGate(opts.rolePolicy)
   const secrets = new Array<readonly string[]>(specs.length)
   const resolveCase = async (spec: UpperBoundCaseSpec, i: number): Promise<PreparedCase> => {
     if (verifier === 'stub' && SANDBOX_TRACE_MODES.has(spec.mode))
@@ -526,9 +521,7 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
       const { listener } = canary
       // The HTTP floor still supplies persona-auth preflight evidence for scripted cases.
       const browserFloor = opts.forceBrowserFloor ? 'visit' : (ext?.browserFloor ?? 'visit')
-      return await policyGate(ext, target.origin, () =>
-        runUpperBoundCase(spec, target, ctx, listener, mount, browserFloor),
-      )
+      return await runUpperBoundCase(spec, target, ctx, listener, mount, browserFloor)
     } finally {
       await canary?.release()
       await target.stop()

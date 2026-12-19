@@ -16,11 +16,10 @@
  *     "cleanPersonasFile"?, "proveMode"?, "title"?, "traceMode"?, "credentialHeader"?, "endpoints"?: [[method, path]],
  *     "oobRelay"?: { "socketPath", "publicUrl" } | { "stateDir" } | { "farmDir" },     // paths relative to the case file
  *     "quarantine"?: "markup_inert_under_csp" | "policy_premise_off_wire" | "async_sink_unattested",
- *     "policyPremise"?: { "schema": "kovo.role-policy/v1", "rules": [...] } | "policyFile"?: "<relative path>"
  *   }
  *
- * `policyPremise` / `policyFile` declare the app's role policy (`upper-bound-role-policy.ts`: the `kovo scan --policy`
- * loader, fail closed on a malformed document; the CLI `--policy` overrides it), armed for both variants' runs.
+ * The retired operator-declared role policy keys (`policyPremise` / `policyFile`) fail closed at load: a declared
+ * policy no longer binds an RBAC premise (WRU-K4), so a case relying on one would silently score a different run.
  *
  * `quarantine` (benchmark-cohort-integrity.mts) marks a row the wire/policy planes cannot attest: the runner reports it
  * as `outcome: 'quarantined'` with that code (never run, never an unmodeled-transport miss); unknown codes fail closed.
@@ -55,7 +54,6 @@ import {
   type UpperBoundVariant,
 } from './upper-bound-cases.ts'
 import { shellManifest, SHELL_PROVE_TOOL } from './synth-llm/shell-surface.ts'
-import { caseRolePolicy, type UpperBoundRolePolicy } from './upper-bound-role-policy.ts'
 import type { SynthExecutionResult } from './synth-llm/execution-harness.ts'
 import type { SynthChainStep } from './synth-llm/types.ts'
 import { externalBrowserFloor } from './upper-bound-runtime-capabilities.ts'
@@ -85,8 +83,6 @@ export interface ExternalUpperBoundCase {
   readonly repoDir: string | null
   /** Declared fail-closed quarantine disposition (`quarantine`); `null` = the case runs and is scored. */
   readonly quarantine: QuarantineDisposition | null
-  /** Case-declared `kovo.role-policy/v1` (`policyPremise` / `policyFile`), validated at load; `none` = undeclared. */
-  readonly rolePolicy: UpperBoundRolePolicy
 }
 
 /** CLI overrides applied to every loaded case (`--target-url` replaces the vulnerable origin). */
@@ -217,7 +213,11 @@ export function parseExternalCase(
   const quarantined = parseQuarantineDisposition(c.quarantine)
   if (!quarantined.ok) throw new ExternalCaseError(`${where}: ${quarantined.reason}`)
   const quarantine = quarantined.value
-  const rolePolicy = caseRolePolicy(c, caseDir, where, m => new ExternalCaseError(m))
+  for (const retired of ['policyPremise', 'policyFile'] as const)
+    if (c[retired] !== undefined)
+      throw new ExternalCaseError(
+        `${where}: \`${retired}\` is retired (a declared role policy no longer binds an RBAC premise)`,
+      )
   const caseTarget = optionalString(c, 'targetOrigin', where)
   const cleanTarget = optionalString(c, 'cleanOrigin', where)
   const vulnRaw = overrides.targetUrl ?? caseTarget
@@ -265,7 +265,6 @@ export function parseExternalCase(
       oobRelay,
       repoDir,
       quarantine,
-      rolePolicy,
     })
   if (cleanTarget)
     out.push({
@@ -276,7 +275,6 @@ export function parseExternalCase(
       oobRelay,
       repoDir: cleanRepoDir,
       quarantine,
-      rolePolicy,
     })
   return out
 }

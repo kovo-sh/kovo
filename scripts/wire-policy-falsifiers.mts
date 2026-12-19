@@ -2,8 +2,7 @@
  * C101 Wave 0 (`$0 / <20s`) deterministic falsifiers, run BEFORE the C101 Wave 1-2 kernel changes land:
  *
  * - F0-1 corpus default-premise census: every parity-corpus case whose verdict rests on a role premise
- *   (`whitebox_guard`, `schema_role_annotation`, `role_defining_mutation`, `declared_policy`,
- *   `calibrated_capability`), whether the premise is a pin literal, a pin helper, embedded in the corpus case, or the
+ *   (`whitebox_guard`, `schema_role_annotation`, `role_defining_mutation`, `calibrated_capability`), whether the premise is a pin literal, a pin helper, embedded in the corpus case, or the
  *   silent `RBAC_PREMISE_KEY_ROTATION` default the parity pin injects for any `targetTenant` pin without a premise.
  *   Cases are grouped by `expected.confirmed` and the pinned `rejectedBy` code (pin-signatures), so a re-key can be
  *   checked non-vacuously (no FP pin may silently pass on `missing_role_restriction_premise`).
@@ -11,8 +10,7 @@
  *   decoy `explicitlyRejected / evaluated` denominator of a `proof_gt_replay_report_v2` report (`--proof-gt`, else
  *   `~/runs/proof-gt-latest.json` when present), plus the replay hard gate
  *   `fpP0 === 0 && explicitlyRejectedTwins === decoysChecked` (`decoyGate`).
- * - F0-3 HEAD off-wire FP_P0 reproduction: AST checks that `kovo policy draft` stamps `decision: UNREVIEWED` and
- *   whether lead admission synthesizes a `whitebox_guard` premise.
+ * - F0-3 HEAD off-wire FP_P0 reproduction: an AST check whether lead admission synthesizes a `whitebox_guard` premise.
  *
  * Read-only; no network, LLM, clock or env reads beyond `os.homedir()`. Exit 0 ok, 2 usage / unreadable input.
  */
@@ -35,7 +33,6 @@ const PREMISE_KINDS = [
   'whitebox_guard',
   'schema_role_annotation',
   'role_defining_mutation',
-  'declared_policy',
   'calibrated_capability',
 ] as const
 const DEFAULT_INJECTION_HELPER = 'RBAC_PREMISE_KEY_ROTATION'
@@ -46,7 +43,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CORPUS_DIR = join(ROOT, 'tests/parity/corpus')
 const SIGNATURE_DIR = join(ROOT, 'tests/parity/pin-signatures')
 const PIN_TEST = join(ROOT, 'tests/kernel-parity-pin.test.ts')
-const POLICY_CLI = join(ROOT, 'src/server/app/cli/policy-cli.ts')
 const LEAD_ADMISSION = join(ROOT, 'src/server/verify/leads/lead-admission.ts')
 
 class UsageError extends Error {}
@@ -441,48 +437,11 @@ function proofGt(explicit: string | undefined) {
   }
 }
 
-function findFunction(sf: ts.SourceFile, name: string): ts.FunctionDeclaration | null {
-  return (
-    sf.statements.find(
-      (s): s is ts.FunctionDeclaration => ts.isFunctionDeclaration(s) && s.name?.text === name,
-    ) ?? null
-  )
-}
-
-/** `decision: 'UNREVIEWED'` as an object property, or as text the draft writes (YAML line). */
-function stampsUnreviewed(fn: ts.Node): boolean {
-  let hit = false
-  const visit = (n: ts.Node): void => {
-    if (
-      ts.isPropertyAssignment(n) &&
-      propName(n) === 'decision' &&
-      ts.isStringLiteralLike(n.initializer)
-    )
-      hit ||= n.initializer.text === 'UNREVIEWED'
-    if (
-      ts.isStringLiteralLike(n) ||
-      ts.isTemplateHead(n) ||
-      ts.isTemplateMiddle(n) ||
-      ts.isTemplateTail(n)
-    ) {
-      const t = n.text
-      hit ||= t.includes('decision') && t.includes('UNREVIEWED')
-    }
-    ts.forEachChild(n, visit)
-  }
-  visit(fn)
-  return hit
-}
-
 function lineOf(sf: ts.SourceFile, n: ts.Node): number {
   return sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1
 }
 
 function offWire() {
-  const cli = parseSource(POLICY_CLI)
-  const draft = findFunction(cli, 'draftText')
-  if (!draft) throw new UsageError(`${POLICY_CLI}: draftText not found (fail closed)`)
-  const stamps = stampsUnreviewed(draft)
   const la = parseSource(LEAD_ADMISSION)
   const synth: { fn: string; line: number }[] = []
   const visit = (n: ts.Node, fn: string): void => {
@@ -494,18 +453,13 @@ function offWire() {
   }
   visit(la, '<module>')
   return {
-    policyCliDraftStampsUnreviewed: {
-      pass: stamps,
-      file: 'src/server/app/cli/policy-cli.ts',
-      fn: 'draftText',
-    },
     leadAdmissionWhiteboxGuardSynthesis: {
       present: synth.length > 0,
       pass: synth.length === 0,
       file: 'src/server/verify/leads/lead-admission.ts',
       sites: synth,
     },
-    fpP0Reproduced: !stamps || synth.length > 0,
+    fpP0Reproduced: synth.length > 0,
   }
 }
 
@@ -559,8 +513,7 @@ function main(argv: readonly string[]): number {
       : `F0-2 decoys explicitlyRejected/evaluated=${f02.decoys.explicitlyRejected}/${f02.decoys.evaluated} ` +
         `confirmed=${f02.decoys.confirmed} gate=${f02.gate.passed ? 'pass' : 'FAIL'} ` +
         `${MISSING_PREMISE_CODE}=${f02.missingRolePremise.findings}`,
-    `F0-3 draftStampsUnreviewed=${f03.policyCliDraftStampsUnreviewed.pass} ` +
-      `whiteboxGuardSynthesis=${f03.leadAdmissionWhiteboxGuardSynthesis.present} fpP0Reproduced=${f03.fpP0Reproduced}`,
+    `F0-3 whiteboxGuardSynthesis=${f03.leadAdmissionWhiteboxGuardSynthesis.present} fpP0Reproduced=${f03.fpP0Reproduced}`,
   ]
   process.stdout.write(`${lines.join('\n')}\n`)
   return 0

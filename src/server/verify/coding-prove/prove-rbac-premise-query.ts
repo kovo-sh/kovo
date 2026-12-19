@@ -4,8 +4,7 @@
  * probe view of the named operation:
  *   1. live-ledger denial witnesses (`ledgerWitnessesOf` + `resolveProbeLivePremise`),
  *   2. the advisory named `--guard-anchor` (`adviseNamedAnchor`),
- *   3. the mounted repo's auto-resolved route guard (`autoResolvedGuardPremise`),
- *   4. the operator's declared role policy (`probeDeclaredPolicy`).
+ *   3. the mounted repo's auto-resolved route guard (`autoResolvedGuardPremise`).
  * The query sends nothing: its deps type carries no `memberAlive` / `ensureAnonControl` seam, so a resolver miss that a
  * proof round would answer with one host-brokered liveness read (`missing_member_active_exchange`) is reported as is.
  * It takes no lease, gates nothing, mints nothing and never reaches the kernel; the settlement shares these helpers.
@@ -14,18 +13,14 @@
  */
 import { createPersonaRankPort, isDenialWitness } from '../../core/auth/persona-rank.ts'
 import type { PersonaRankPort } from '../../core/auth/persona-rank.ts'
-import * as rolePolicy from '../../boundary/policy/declared-role-policy.ts'
 import type {
   RbacPremiseOperationQuery,
   RbacPremiseQuery,
   RbacPremiseQueryResult,
   RbacPremiseSource,
 } from '../../core/ports/kovo-scan-runtime.ts'
-import { buildOracleFactGraph } from '../../kernel/oracles/tenancy-visibility.ts'
-import { oracleFactId } from '../../kernel/fact-graph/oracle-fact-adapter.ts'
 import { assertNever } from '../../run-status.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
-import { toRbacExchange } from './prove-exchange-views.ts'
 import type { ProveRoleWitnessPort, ProveRoleWitnesses } from './prove-host-ports.ts'
 import { resolveProbeLivePremise } from './prove-rbac-cutover-wiring.ts'
 import { adviseNamedAnchor, autoResolvedGuardPremise } from './prove-rbac-premise-source.ts'
@@ -76,16 +71,6 @@ export function settlementPersonaOrder(
     witnesses: ledgerWitnessesOf(deps.roleWitnesses, undefined)?.list ?? [],
     roleOf: p => deps.personaInfoOf(p).role,
   })
-}
-
-/** The cascade's last step: the armed `kovo scan --policy` rule matching the probe (`no_policy` without one). */
-export function probeDeclaredPolicy(
-  probe: RecordedProveExchange,
-  onCounter: (name: string) => void,
-): rolePolicy.DeclaredPolicyResolution {
-  const pv = toRbacExchange(probe)
-  const pf = () => buildOracleFactGraph([pv]).exchangesById.get(oracleFactId(pv))!
-  return rolePolicy.declaredPolicyOf(pv, pf, onCounter)
 }
 
 type QueryError = Extract<RbacPremiseQueryResult, { ok: false }>
@@ -245,12 +230,10 @@ function queryOperationPremise(
   }
   const named = adviseNamedAnchor(q, query.guardAnchor, probe)
   const auto = autoResolvedGuardPremise(q, probe)
-  const declared = probeDeclaredPolicy(probe, onCounter)
   const cascade: readonly (readonly [RbacPremiseSource, boolean])[] = [
     ['live_witness', live],
     ['named_anchor', named?.kind === 'bound'],
     ['auto_guard', auto.kind === 'bound'],
-    ['declared_policy', declared.kind === 'bound'],
   ]
   const binds = cascade.find(([, bound]) => bound)?.[0] ?? null
   onCounter(`binds.${binds ?? 'none'}`)
@@ -284,17 +267,6 @@ function queryOperationPremise(
               reason:
                 q.guardAnchors.kind === 'unavailable' ? q.guardAnchors.reason : 'probe_unparsable',
             },
-    declaredPolicy:
-      declared.kind === 'bound'
-        ? {
-            status: 'resolved',
-            ruleId: declared.premise.policyRuleId,
-            requiredRole: declared.premise.requiredRole,
-            pathPattern: declared.premise.pathPattern,
-          }
-        : declared.reason === 'no_policy'
-          ? { status: 'unavailable', reason: declared.reason }
-          : { status: 'unresolved', reason: declared.reason },
     binds,
   }
 }

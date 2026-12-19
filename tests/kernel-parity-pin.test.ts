@@ -2224,18 +2224,19 @@ function c68CalibratedPremise(calibratedOn: string, probeCallee: string, resourc
     memberDeniedId: 'member_raw_denied', memberAliveId: 'member_alive', resourceId, deniedWitnessId: 'member_raw_denied',
   }
 }
-const peelDeclaredPolicy = (operationKey: string, requiredRole: string, pathPattern: string, effect: 'read' | 'write') => ({
-  kind: 'declared_policy' as const, hostVerified: hostVerifiedPremiseForTest(), operationKey, requiredRole, policyRuleId: 'tenant.rule',
-  policyDigest: 'a'.repeat(64), pathPattern, effect,
+// WRU-K4: the retired declared-policy premise is re-pinned as the host-verified route guard it stood in for.
+const peelRouteGuard = (operationKey: string, requiredRole: string, symbol: string): IntraTenantRolePremise => ({
+  kind: 'whitebox_guard', hostVerified: hostVerifiedPremiseForTest(), operationKey, file: 'src/routes/peel.ts', line: 12,
+  symbol, guardPattern: `requireRole("${requiredRole}")`, requiredRole, scope: 'target',
 })
 const PEEL_READ_BFLA_PIN: IntraRbacPin = {
   targetTenant: 'tenant-a', privilegedControl: 'priv', anon: ['anon'], controls: ['priv'],
-  premise: peelDeclaredPolicy('GET /api/content/t-a/articles', 'admin', '/api/content/:app/:schema', 'read'),
+  premise: peelRouteGuard('GET /api/content/t-a/articles', 'admin', 'listArticles'),
 }
 const PEEL_MARKER_BIND_PIN: IntraRbacPin = {
   targetTenant: 'tenant-a', privilegedControl: 'priv', before: 'before', after: 'after', anon: ['anon'], controls: ['priv'],
   readbackMarker: 'kovo_tc_1418c58026c1c2a59c087ae37c062f8c',
-  premise: peelDeclaredPolicy('PUT /api/apps/t-a/clients/mgr', 'owner', '/api/apps/:app/clients/:id', 'write'),
+  premise: peelRouteGuard('PUT /api/apps/t-a/clients/mgr', 'owner', 'updateClient'),
 }
 const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
   // R3-05 review of FIX-C10V16-P0-2A: a paired member 400 whose shared request carries owner-only minted material is no role denial.
