@@ -62,7 +62,13 @@ import {
 import { runKernelCheck } from './kernel-check-offload.mts'
 import { preR305StaticGate } from './kovo-dispatch-pre-r305-static-gate.mts'
 import { wallClock } from './post-job-placement.mts'
-import { childVerdict, closeExit, foldInfraVerdict } from './merge-infra-verdict.mts'
+import {
+  childVerdict,
+  closeExit,
+  exitStatus,
+  foldInfraVerdict,
+  spawnSyncExit,
+} from './merge-infra-verdict.mts'
 import { KERNEL_REVIEW_CHILD_TIMEOUT_MS } from './merge-train-kernel-review.mts'
 import { dataFileRoute } from './test-impact.ts'
 import {
@@ -158,7 +164,9 @@ export function defaultGit(cwd: string, args: string[], timeout?: number): GitRe
       killSignal: 'SIGKILL',
     })
     const stderr = (r.stderr ?? '').trim() || (r.error ? `git: ${r.error.message}` : '')
-    return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim(), stderr }
+    // No exit status (spawn error, ENOBUFS, timeout, kill) is its shell status (127 / 124 / 128+n), never git's
+    // exit 1 (merge-tree: conflict; show-ref: missing): callers read only a real git exit as a verdict.
+    return { code: exitStatus(spawnSyncExit(r)), stdout: (r.stdout ?? '').trim(), stderr }
   })
 }
 

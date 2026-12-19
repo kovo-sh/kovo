@@ -217,16 +217,17 @@ export function recoverJobDoneHookFailure(
   const onMain = () =>
     git(repoRoot, ['merge-base', '--is-ancestor', sha, 'refs/heads/main']).code === 0
   // The same own-content check job-done runs: a tip that only merged main in moved past `startTip` yet is empty.
-  const empty = () => isEmptyImplementBranch({ ...job, branch }, repoRoot, git)
+  // An inconclusive content check (git named no verdict) is neither empty nor enqueued: skipped as `git-fault`.
+  const content = () => isEmptyImplementBranch({ ...job, branch }, repoRoot, git).kind
+  const contentSkip = (kind: ReturnType<typeof content>) =>
+    kind === 'empty' ? 'no-commits' : kind === 'inconclusive' ? 'git-fault' : null
   const skip = !sha
     ? 'unresolved'
     : sha === job.startTip
       ? 'no-commits'
       : onMain()
         ? 'on-main'
-        : empty()
-          ? 'no-commits'
-          : null
+        : contentSkip(content())
   const what = `job=${job.stream} branch=${job.branch} sha=${sha.slice(0, 12) || '-'} node=${job.node ?? '-'}`
   if (skip) deps.say(`[kovo-dispatch] JOB_DONE_HOOK_RECOVERY_SKIPPED ${what} reason=${skip}`)
   else

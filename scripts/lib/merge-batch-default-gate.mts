@@ -18,7 +18,12 @@ import { leaseLocalGate } from './merge-gate-local-lease.mts'
 import { gateOutcome, logTailSince, runLogged, type GateOutcome } from './merge-batch-gate-exit.mts'
 import { shardFilesGateCmd, stageShardFilesList } from './merge-batch-shard-files.mts'
 import { markScopedGatePass } from './post-merge-full-sweep-mark.mts'
-import { INFRA_FAULT_EXIT, gateVerdict } from './merge-infra-verdict.mts'
+import {
+  type ChildExit,
+  INFRA_FAULT_EXIT,
+  gateVerdict,
+  spawnSyncExit,
+} from './merge-infra-verdict.mts'
 import { promoteCheckoutSeeds } from './tsc-seed.mts'
 import { buildReusable, type BuildCache } from './merge-batch-build-cache.mts'
 import { WORKTREE_DEP_LINKS, linkWorktreeDeps } from './link-worktree-deps.mts'
@@ -60,6 +65,8 @@ const say = (m: string) => void process.stderr.write(`${m}\n`)
 export interface GitResult {
   readonly ok: boolean
   readonly status: number | null
+  /** How git ended: only an `exited` run carries a git verdict code; a kill / spawn / ENOBUFS fault named none. */
+  readonly exit: ChildExit
   readonly out: string
   readonly err: string
 }
@@ -77,6 +84,7 @@ export function git(
   return {
     ok: r.status === 0,
     status: r.status,
+    exit: spawnSyncExit(r),
     out: (r.stdout || '').trim(),
     err: (r.stderr || '').trim(),
   }

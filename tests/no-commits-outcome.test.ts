@@ -108,7 +108,7 @@ describe('no-commits outcome', () => {
       f.base,
       brief(f.root, { must_exist: [{ kind: 'file', path: 'src/b.ts' }], must_not_exist: [] }),
     )
-    assert.equal(isEmptyImplementBranch(j, f.repo, git), true)
+    assert.equal(isEmptyImplementBranch(j, f.repo, git).kind, 'empty')
     const out = await classifyNoCommits(j, null, deps(f))
     assert.equal(out.kind, 'already_on_main')
     assert.equal(out.kind === 'already_on_main' && out.verifiedBy, 'merge_resolved_to_main')

@@ -100,8 +100,8 @@ import { DEFAULT_SHARD_REQUEST } from './lib/merge-batch-shard-request.mts'
 import { createCycleLanding, MERGE_HOOK_ENV_KEYS, withCycleLanding } from './lib/merge-batch-ticket-landing.mts'
 import { adaptiveCeiling, ceilingSoloSlots, firstTryPassRate } from './lib/merge-train-batch-size.mts'
 import { probeConfiguredGatePoolCapacity as probeGatePool } from './lib/merge-gate-placement.mjs' // configured gate slots
-import { isGeneratedJsonOnlyConflict, mergeTreeConflictPaths, regenStaleMergeDetached, resolveManifestConflict,
-  resolveManifestConflictDetached } from './lib/merge-train-manifest-conflict.mts'
+import { regenStaleMergeDetached, resolveManifestConflict } from './lib/merge-train-manifest-conflict.mts'
+import { composeMergeStep, preflightMergeStep } from './lib/merge-batch-git-verdict.mts'
 import { USAGE, formatTable, parseArgs } from './lib/merge-batch-cli.mts'
 import { findStaleReverts, formatStaleRevert } from './lib/stale-revert-guard.mts'
 import { normalizeGeneratedTip } from './lib/merge-train-generated-reset.mts'
@@ -139,31 +139,28 @@ export function buildTip(repo, baseSha, branches, baseIdEnv = identityEnv(repo, 
   // Pinned commit dates (merge-batch-landing.mts tipDateEnv): identical base + branch SHAs build the identical tip SHA.
   const idEnv = { ...baseIdEnv, ...tipDateEnv(repo, [baseSha, ...branches.map((b) => b.sha)]) }
   let head = baseSha, tipOwner = 'branch' // 'train' once head is a merge commit composed here (re-issuable)
-  const included = [], conflicts = [], env = { ...process.env, ...idEnv }
+  const included = [], conflicts = [], faults = [], env = { ...process.env, ...idEnv }
   for (const b of branches) {
     if (isAncestor(repo, b.sha, head)) { included.push(b); continue }
     if (isAncestor(repo, head, b.sha)) { head = b.sha; tipOwner = 'branch'; included.push(b); continue }
-    const mt = git(repo, ['merge-tree', '--write-tree', '--no-messages', head, b.sha], { allowFail: true })
-    if (!mt.ok) { // generated-JSON-only conflicts resolve (lib/merge-train-manifest-conflict.mts); all else fails closed
-      const rr = isGeneratedJsonOnlyConflict(mergeTreeConflictPaths(repo, head, b.sha) ?? []) && resolveManifestConflictDetached({
-        repo, head, branch: b, message: `Merge ${b.name} (merge batch)`, env })
-      if (rr && rr.ok) { head = rr.sha; tipOwner = 'train'; included.push(b) }
-      else conflicts.push({ ...b, reason: rr ? rr.reason : 'non-manifest conflict' })
-      continue
-    }
+    // generated-JSON-only conflicts resolve, all else fails closed; a git that named no verdict is a fault, never a conflict
+    const message = `Merge ${b.name} (merge batch)`
+    const step = composeMergeStep({ repo, head, branch: b, message, env })
+    if (step.kind === 'fault') { faults.push({ ...b, fault: step.fault, detail: step.detail }); continue }
+    if (step.kind === 'conflict') { conflicts.push({ ...b, reason: step.reason }); continue }
+    if (step.kind === 'resolved') { head = step.sha; tipOwner = 'train'; included.push(b); continue }
     // A clean merge can still leave a regen row stale (both sides changed its sources): the registry re-checks the
     // merged tree and regenerates into the merge commit; `unrepaired` keeps the plain merge so the gate reports it.
-    const message = `Merge ${b.name} (merge batch)`
     const rg = regenStaleMergeDetached({ repo, head, branch: b, message, env })
     head = rg.kind === 'regenerated' ? rg.sha
-      : git(repo, ['commit-tree', mt.out.split('\n')[0], '-p', head, '-p', b.sha, '-m', message], { env: idEnv }).out
+      : git(repo, ['commit-tree', step.tree, '-p', head, '-p', b.sha, '-m', message], { env: idEnv }).out
     tipOwner = 'train'
     included.push(b)
   }
   // `generatedReset` infra_fault: tip left unnormalized; test() settles the group as a retriable infra fault. A
   // seed-only normalization of a `train` tip is folded into its merge commit (lib/merge-train-inline-timings.mts).
   const generatedReset = normalizeGeneratedTip({ repo, base: baseSha, tip: head, branches: included, env, tipOwner })
-  return { tip: generatedReset.tip, generatedReset, included, conflicts }
+  return { tip: generatedReset.tip, generatedReset, included, conflicts, faults }
 }
 
 /**
@@ -398,13 +395,11 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       git(repo, ['worktree', 'add', '--quiet', '--detach', wt, startBase])
       for (const b of pending) {
         const pre = git(wt, ['rev-parse', 'HEAD']).out
-        const merged = git(wt, ['merge', '--no-edit', '-q', '-m', `Merge ${b.name} (merge batch preflight)`, b.sha],
-          { env: idEnv, allowFail: true }).ok
-        const rr = merged ? null : resolveManifestConflict({ worktree: wt, base: pre, branch: b.name, depsSource: repo,
-          env: { ...process.env, ...idEnv } })
-        if (rr && !rr.ok) {
-          git(wt, ['merge', '--abort'], { allowFail: true }); git(wt, ['reset', '--hard', '-q', pre], { allowFail: true })
-          set(b.name, 'CONFLICT_DEFERRED', b.sha, `conflicts with an earlier batch branch (${rr.reason}); re-queue after this batch`)
+        const pm = preflightMergeStep({ worktree: wt, base: pre, branch: b, depsSource: repo, env: idEnv,
+          resolve: resolveManifestConflict })
+        if (pm.kind === 'fault') { fault([b], 'preflight_merge', pm.fault, `preflight merge faulted: ${pm.detail}`); continue }
+        if (pm.kind === 'conflict') {
+          set(b.name, 'CONFLICT_DEFERRED', b.sha, `conflicts with an earlier batch branch (${pm.reason}); re-queue after this batch`)
           continue
         }
         const review = reviewOutcome(await timing.timeAsync(timing.shared, 'preflight_review',
@@ -450,6 +445,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
     const built = timing.time(rec, 'compose', () => buildTip(repo, baseSha, group, idEnv))
     for (const c of built.conflicts)
       set(c.name, 'CONFLICT_DEFERRED', c.sha, `conflicts on ${short(baseSha)}: ${c.reason}`)
+    for (const c of built.faults) fault([c], 'compose', c.fault, `compose on ${short(baseSha)} faulted: ${c.detail}`)
     if (!built.included.length) return { group: [], pass: false }
     if (built.generatedReset.kind === 'infra_fault') { // the train's own regen never ran clean: never blame the branch
       fault(built.included, 'gate', 'setup', built.generatedReset.line)
