@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import type { QueueEntry } from '../scripts/lib/merge-train-orphan-sweep.mts'
-import { orphanDispatchManifest } from '../scripts/lib/merge-train-orphan-sweep.mts'
+import { orphanDispatchManifest } from '../scripts/lib/merge-train-orphan-dispatch.mts'
 import {
   recordDerivedLease,
   scopeOrphanTicket,

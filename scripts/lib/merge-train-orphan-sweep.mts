@@ -54,13 +54,17 @@
  * target-branch repair, a dispatcher's own repair round, a worker push) is enqueued by the same hand-off once quiet
  * and unowned (`REQUEUE_MOVED_HEAD`, merge-train-requeue-moved-head.mts), before any repair at the old sha.
  *
+ * Rebuilds: a ticket whose stream has a live newer `-rN` / `-nrN` rebuild (a declaring dispatcher, or a queued,
+ * in-flight or landed ticket) is skipped, `ORPHAN_REPAIR_SKIPPED reason=rebuild_live` once per ticket
+ * (merge-train-orphan-rebuild.mts). A cutover-shaped stream's brief carries a `## Deliverable Check`
+ * (merge-train-orphan-deliverable.mts) so the dispatch brief lint admits it.
+ *
  * Supersession: a failed CONFLICT_DEFERRED ticket whose stream family (merge-train-operator `streamFamilyOf`) has a
  * landed ticket on another branch that it does not contain, with the same changed-file set (the deferred head vs its
  * main fork point; the landed head vs main just before its landing merge), settles `superseded` / DROPPED through
  * the operator drop path (`CONFLICT_SUPERSEDED`), naming the landed sha. Otherwise it is repaired as before.
  */
-import { spawn } from 'node:child_process'
-import { closeSync, fstatSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
@@ -70,7 +74,15 @@ import {
   recordDerivedLease,
   scopeOrphanTicket,
 } from './merge-train-orphan-derived-lease.mts'
-import { leaseOriginOf, type LeaseSource } from './merge-train-lease-source.mts'
+import {
+  type DispatchLaunch,
+  type DispatchObservation,
+  orphanDispatchArgs,
+  orphanDispatchManifest,
+  spawnDetachedDispatch,
+} from './merge-train-orphan-dispatch.mts'
+import { orphanDeliverableCheck } from './merge-train-orphan-deliverable.mts'
+import { liveRebuildOf, type RebuildSkip, settleRebuildSkip } from './merge-train-orphan-rebuild.mts'
 import {
   branchHead,
   handOffMovedHead,
@@ -84,14 +96,12 @@ import {
 import { acquireRepairClaim, type RepairClaim } from './kovo-dispatch-repair-claim.mts'
 import { kernelRepairBlock } from './kovo-dispatch-repair-brief.mts'
 import {
-  BOUNDED_REPAIR_MODEL,
   type EscalateDecision,
   type EscalationReason,
   unclassifiedBounceRepair,
 } from './kovo-dispatch-gate-repair.mts'
 import { addItem, defaultBacklogPath, mutateBacklog, validateInput } from './coord-backlog.mts'
 import {
-  DISPATCH_SCRIPT_NAME,
   liveDispatchDeclares,
   liveDispatchOwners,
   liveDispatchOwns,
@@ -114,7 +124,6 @@ import {
 } from './merge-train-orphan-budget.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
 import { fileRepeatFailureClasses } from './merge-train-failure-classes.mts'
-import type { TicketPriority } from './merge-train-priority.mts'
 import { MERGE_STATUS } from './merge-status.mts'
 import { assertNever, RETRY_BUDGET, settleRow } from './merge-infra-verdict.mts'
 import { applySupersede, landedFamilySiblings, sameFileSet } from './merge-train-operator.mts'
@@ -170,6 +179,8 @@ export interface QueueEntry {
   movedHeadUnqueuedSha?: string
   /** The last `enqueueBranch` refusal reported for a moved head: retried every sweep, re-reported only on change. */
   movedHeadRefusal?: { readonly sha: string; readonly why: string }
+  /** A live `-rN` / `-nrN` rebuild skip already reported for this sha (merge-train-orphan-rebuild.mts). */
+  orphanRepairRebuildSkip?: RebuildSkip
 }
 /** merge-train-queue `ticketLease`: a leased DAG node's globs + effective ledger exemption. */
 export interface TicketLease {
@@ -179,10 +190,6 @@ export interface TicketLease {
 /** A repair lease the orphan sweep derived from the ticket's branch diff at `sha` (re-derived per sha). */
 export interface DerivedLease extends TicketLease {
   readonly sha: string
-}
-interface DispatchObservation {
-  readonly pid: number
-  readonly logOffset: number
 }
 type OrphanQueueEntry = QueueEntry & { orphanRepairDispatch?: DispatchObservation }
 interface Queue {
@@ -231,85 +238,6 @@ export function kernelDiff(repo: string, branch: string): string[] | null {
   const changed = kernelReview.branchChangedFiles(repo, branch)
   if (!changed) return null
   return kernelReview.kernelLaneFilesTouched(changed, kernelReview.loadKernelManifest(repo))
-}
-
-/**
- * The repair's one-node `--dag` job list: the brief, the kernel-lane route, the ticket's landing lease and its
- * merge-train lane (`mergePriority`), so the repaired head re-enters the queue in the original ticket's lane.
- */
-export function orphanDispatchManifest(o: {
-  stream: string
-  promptFile: string
-  kernel: boolean
-  /** A bounded gate-repair round (module doc: Route): Opus, whatever the kernel lane. */
-  bounded: boolean
-  /** Typed owner / derived source: a derived scope rides as `leaseOrigin` so it never lands as the owner's lease. */
-  lease: LeaseSource | null
-  mergePriority: TicketPriority
-}) {
-  const model = o.bounded ? BOUNDED_REPAIR_MODEL : o.kernel ? 'opus' : 'sol'
-  const route = o.kernel ? { model, allowKernel: true } : { model }
-  const lease = o.lease
-    ? {
-        lease: [...o.lease.globs],
-        allowLedgers: o.lease.allowLedgers,
-        leaseOrigin: leaseOriginOf(o.lease),
-      }
-    : {}
-  const { mergePriority } = o
-  return {
-    jobs: [{ stream: o.stream, promptFile: o.promptFile, ...route, ...lease, mergePriority }],
-  }
-}
-
-/**
- * kovo-dispatch argv (after the script path) for one orphan repair's `manifestFile`. A non-kernel repair is placed
- * by the pool (`--pool auto`): a merge host whose `local` node is disabled never runs it itself.
- */
-export function orphanDispatchArgs(o: {
-  manifestFile: string
-  kernel: boolean
-  bounded: boolean
-}): string[] {
-  const route = o.kernel ? ['--kernel-review'] : ['--pool', 'auto']
-  // A bounded round is the branch's whole repair budget: the dispatch's own auto-repair loop must not add rounds.
-  return ['--dag', o.manifestFile, '--auto-merge', '--auto-repair', o.bounded ? '0' : '1', ...route]
-}
-
-export interface DispatchLaunch {
-  readonly repo: string
-  readonly args: readonly string[]
-  /** The dispatch env, bound to the ticket generation it repairs (merge-train-repair-binding.mts). */
-  readonly env: Env
-  readonly logFile: string
-  readonly say: Say
-}
-
-/** Detached dispatch with the starting byte of its output in the shared stream log. */
-function spawnDetachedDispatch({
-  repo,
-  args,
-  env,
-  logFile,
-  say,
-}: DispatchLaunch): DispatchObservation | undefined {
-  const fd = openSync(logFile, 'a')
-  try {
-    const logOffset = fstatSync(fd).size
-    const script = join(repo, 'scripts', DISPATCH_SCRIPT_NAME)
-    const child = spawn(process.execPath, [script, ...args], {
-      cwd: repo,
-      env,
-      detached: true,
-      stdio: ['ignore', fd, fd],
-    })
-    // A failed exec surfaces asynchronously as 'error' (pid undefined, already recorded as a failed attempt).
-    child.once('error', err => say(`merge-train: ORPHAN_REPAIR_SPAWN_ERROR ${errText(err)}`))
-    child.unref()
-    return child.pid === undefined ? undefined : { pid: child.pid, logOffset }
-  } finally {
-    closeSync(fd)
-  }
 }
 
 /**
@@ -538,6 +466,12 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
   for (const stored of candidates) {
     const entry = { ...stored, stream: streamKeyOf(stored.stream || stored.branch) } // legacy `agents/<x>` keys
     if (liveDispatchOwns(live, entry)) continue
+    const rebuild = liveRebuildOf(entry, { live, entries: queue.entries })
+    if (rebuild) {
+      if (settleRebuildSkip(file, entry, rebuild, withQueue))
+        say(`merge-train: ORPHAN_REPAIR_SKIPPED reason=rebuild_live stream=${entry.stream} rebuild=${rebuild}`)
+      continue
+    }
     // A declaring dispatcher may still repair it itself: only an idle ticket is taken from it.
     if (!idleFor(entry, nowMs, intervalMs) && liveDispatchDeclares(live, entry)) continue
     if (entry.lease === undefined) {
@@ -570,7 +504,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
           spendUnpreparable(entry, ticket.reason) // fails the same on every sweep: one spent round, surfaced once
           continue
         }
-        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), { env, repo, say })
+        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), { env, repo, say, processes })
         if (prepared.kind === 'escalate') {
           escalateOrphan(entry, prepared) // under the claim: concurrent sweepers escalate once
           continue
@@ -786,7 +720,12 @@ function prepareJob(
   ticket: Extract<OrphanTicket, { kind: 'dispatchable' }>,
   dir: string,
   kernelFiles: string[] | null,
-  io: { readonly env: Env; readonly repo: string; readonly say: (line: string) => void },
+  io: {
+    readonly env: Env
+    readonly repo: string
+    readonly say: (line: string) => void
+    readonly processes: () => readonly ProcessRow[]
+  },
 ): { readonly kind: 'job'; readonly job: Omit<OrphanRepairJob, 'pid'> } | EscalateDecision {
   const { lease, mergePriority } = ticket
   let kernel = kernelFiles === null || kernelFiles.length > 0
@@ -812,6 +751,8 @@ function prepareJob(
     const tail = orphanRepairLogTail(entry.logPath)
     brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] })
   }
+  const { repo, say, processes } = io // a cutover-shaped stream's brief must carry a Deliverable Check (brief lint)
+  brief += orphanDeliverableCheck({ repo, stream: ticket.stream, sha: entry.sha, processes, say })
   mkdirSync(dir, { recursive: true })
   const fileStem = `${ticket.stream}-${entry.sha.slice(0, 12)}`
   const promptFile = resolve(dir, `${fileStem}.md`)

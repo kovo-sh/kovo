@@ -15,7 +15,7 @@
  * double-dispatches a stream whose owner is between passes.
  */
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 // The queue's state dir (merge-train-queue.mjs `queueStateDir`), imported from its leaf: the queue imports this module.
 import { resolveMergeTrainQueueDir as queueStateDir } from './kovo-state-dir.mts'
 
@@ -56,7 +56,7 @@ const { readDispatchManifest } = (await import(sibling('./dispatch-title-why.mjs
   readDispatchManifest(
     file: string,
     o: { cwd: string; readFile: (p: string) => string; UsageError: ErrorConstructor },
-  ): { list: unknown }
+  ): { path: string; list: unknown }
 }
 
 export const DISPATCH_SCRIPT_NAME = 'kovo-dispatch.mjs'
@@ -150,17 +150,47 @@ function flagValues(argv: readonly string[], names: readonly string[]): string[]
   return vals
 }
 
-function manifestStreams(file: string, cwd: string): string[] {
-  const { list } = readDispatchManifest(file, {
+function manifestJobs(file: string, cwd: string): { path: string; jobs: Record<string, unknown>[] } {
+  const { path, list } = readDispatchManifest(file, {
     cwd,
     readFile: f => readFileSync(f, 'utf8'),
     UsageError: Error,
   })
   if (!Array.isArray(list)) throw new Error('job list is not an array')
-  return list.flatMap(j => {
-    const s: unknown = j && typeof j === 'object' ? (j as { stream?: unknown }).stream : undefined
-    return typeof s === 'string' ? [s] : []
-  })
+  return { path, jobs: list.filter((j): j is Record<string, unknown> => !!j && typeof j === 'object') }
+}
+
+function manifestStreams(file: string, cwd: string): string[] {
+  return manifestJobs(file, cwd).jobs.flatMap(j => (typeof j.stream === 'string' ? [j.stream] : []))
+}
+
+/** One live dispatcher's job-list brief for a stream, or a job list that could not be read. */
+export type LiveJobBrief =
+  | { readonly kind: 'prompt'; readonly pid: number; readonly promptFile: string }
+  | { readonly kind: 'unreadable'; readonly pid: number; readonly error: string }
+
+/**
+ * The `promptFile` of `stream`'s job in every live `kovo-dispatch` `--dag` / `--batch` job list (resolved beside its
+ * manifest, as kovo-dispatch resolves it), plus every job list that could not be read (callers surface those).
+ */
+export function liveDispatchBriefs(table: readonly ProcessRow[], stream: string): LiveJobBrief[] {
+  const out: LiveJobBrief[] = []
+  for (const p of table) {
+    const at = p.argv.findIndex(a => a.endsWith(DISPATCH_SCRIPT_NAME))
+    if (at < 0) continue
+    for (const file of flagValues(p.argv.slice(at + 1), ['--dag', '--batch'])) {
+      try {
+        const { path, jobs } = manifestJobs(file, p.cwd)
+        for (const j of jobs) {
+          if (j.stream !== stream || typeof j.promptFile !== 'string') continue
+          out.push({ kind: 'prompt', pid: p.pid, promptFile: resolve(dirname(path), j.promptFile) })
+        }
+      } catch (err) {
+        out.push({ kind: 'unreadable', pid: p.pid, error: errText(err) })
+      }
+    }
+  }
+  return out
 }
 
 /** Shell words of an argv: a `bash -c` / `remote-exec --cmd` job script carries its `--stream '<s>'` inside one arg. */
