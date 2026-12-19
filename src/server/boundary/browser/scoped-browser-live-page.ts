@@ -1,6 +1,6 @@
 /**
- * Long-lived persona browser page ({@link ScopedBrowser.openLivePage}): ONE dedicated Chromium + hardened context behind
- * the same per-lease loopback proxy, egress guards and context-level WireTap an isolated visit uses, kept open so a
+ * Long-lived persona browser page ({@link ScopedBrowser.openLivePage}): ONE dedicated hardened context (on the run's
+ * warm pooled Chromium, never shared with another lease) behind the same per-lease loopback proxy, egress guards and context-level WireTap an isolated visit uses, kept open so a
  * script drives real Playwright `Page` / `Locator` calls instead of a replayed step list. Every page / popup request is
  * classified and brokered by the WireTap under the lease's persona (exchanges reach the run recorder); a script route
  * can only fall through to it or abort. Torn down on `close()` or when the owning lease / browser signal aborts.
@@ -18,7 +18,6 @@ import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import {
-  newHardenedBrowserContext,
   type PlaywrightBrowserContext as BrowserContext,
   type PlaywrightLivePage as Page,
 } from './launch.ts'
@@ -29,7 +28,6 @@ import {
 import { screenedInputFilePayloads } from './scoped-browser-file-inputs.ts'
 import {
   installIsolatedContextGuards,
-  launchIsolatedBrowser,
   recordDialogNonceSeen,
   scopedContextOptions,
   type IsolatedBrowserHost,
@@ -205,7 +203,6 @@ export async function openIsolatedLivePage(
     wireVault,
     getBlockedOrigins: () => blockedOrigins,
   })
-  const browser = await launchIsolatedBrowser(host, proxy, wireVault)
   const lifetime = new AbortController()
   let context: BrowserContext | null = null
   let teardown: Promise<void> | null = null
@@ -223,7 +220,6 @@ export async function openIsolatedLivePage(
         wsTap.flush()
       } finally {
         await context?.close().catch(() => undefined)
-        await browser.close().catch(() => undefined)
         await proxy.close().catch(() => undefined)
         // After the context is gone, so no in-flight hop can re-mint the arm's jar.
         host.broker.releaseRoundSessionJar(jarRunId, jarSession)
@@ -234,8 +230,8 @@ export async function openIsolatedLivePage(
   signal.addEventListener('abort', onAbort, { once: true })
 
   try {
-    const hardened = await newHardenedBrowserContext(
-      browser,
+    // A launch / context failure lands in this `try`: `close()` releases the proxy, vault and arm jar.
+    const hardened = await host.newContext(
       scopedContextOptions(proxy.proxyConfig, 'Kovo/3 scoped live page'),
     )
     context = asLivePlaywrightContext(hardened)
