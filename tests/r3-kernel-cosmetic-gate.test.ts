@@ -211,7 +211,11 @@ test('Kernel-cosmetic precedence: a stray claim on a branch covered by a valid R
   assert.equal(cli.status, 0, cli.stderr)
 })
 
-function assertCosmeticFailClosed(lane: string, kr: ReturnType<typeof checkKernelReviewRepo>, cli: { status: number | null; stderr: string }) {
+function assertCosmeticFailClosed(
+  lane: string,
+  kr: ReturnType<typeof checkKernelReviewRepo>,
+  cli: { status: number | null; stderr: string },
+) {
   assert.equal(kr.ok, false, `lane "${lane}" MUST FAIL CLOSED`)
   assert.equal(kr.acceptedReview, null)
   assert.match(kr.violations.join('\n'), /Kernel-cosmetic claim rejected for src\/server\/oracle-invariants\.ts/)
