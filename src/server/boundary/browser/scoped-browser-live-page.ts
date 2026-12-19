@@ -343,6 +343,8 @@ export async function openIsolatedLivePage(
   })
   const lifetime = new AbortController()
   let context: BrowserContext | null = null
+  // Set once the teardown passed its context step: a context that opens after it is closed by its own opener.
+  let contextStepDone = false
   let teardown: Promise<void> | null = null
   let markClosed!: () => void
   const closed = new Promise<void>(resolve => {
@@ -360,7 +362,10 @@ export async function openIsolatedLivePage(
           wireVault.clear()
           wsTap.flush()
         },
-        closeContext: async () => context?.close(),
+        closeContext: async () => {
+          contextStepDone = true
+          await context?.close()
+        },
         closeProxy: () => proxy.close(),
         // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
         releaseJar: () => {
@@ -373,17 +378,24 @@ export async function openIsolatedLivePage(
   signal.addEventListener('abort', onAbort, { once: true })
 
   try {
+    // An abort during the proxy setup `await` fired before `onAbort` was attached: re-check it (the `catch` closes). Every
+    // later setup `await` re-checks too, so an aborted lease never opens a page, subscribes, or returns a session.
+    signal.throwIfAborted()
     // A launch / context failure lands in this `try`: `close()` releases the proxy, vault and arm jar.
     const hardened = await host.newContext(
       scopedContextOptions(proxy.proxyConfig, 'Kovo/3 scoped live page'),
     )
     context = asLivePlaywrightContext(hardened)
+    // An abort mid-`newContext` ran the teardown's context step on `null`: this late context is never leaked.
+    if (contextStepDone) await context.close()
+    signal.throwIfAborted()
     await installIsolatedContextGuards(hardened, {
       grant,
       allowLocalLab,
       assetScope: () => assetScope,
       wsTap,
     })
+    signal.throwIfAborted()
     let navigation: LiveNavigation | null = null
     const site = (nav: LiveNavigation): WireTapSite => ({
       broker: host.broker,
@@ -466,6 +478,7 @@ export async function openIsolatedLivePage(
       navLedger.recordIntervention('no_site')
       return null
     })
+    signal.throwIfAborted()
 
     const latch = new LiveFailureLatch()
     const scopeOrigin = (): string => navigation?.origin ?? 'about:blank'
@@ -602,11 +615,13 @@ export async function openIsolatedLivePage(
       return Object.freeze(scoped)
     }
     const rootPage = asLivePlaywrightPage(await context.newPage())
+    signal.throwIfAborted()
     rootOpened = rootPage
     // Only the root page's main frame is the top-level document (never a popup's or an iframe's).
     bindRootDocumentPage(rootPage)
     // C-8: the host binding is installed before the first `goto` (never by a script option).
     await witness.attach(rootPage)
+    signal.throwIfAborted()
     // Before any `goto`: an unattached listener leaves every root attempt `unattested` (fail closed, reported).
     const cdp: CdpNavAttach = await navRequests
       .attach(context, rootPage)
@@ -614,6 +629,7 @@ export async function openIsolatedLivePage(
         kind: 'unavailable',
         reason: err instanceof Error ? err.message : String(err),
       }))
+    signal.throwIfAborted()
     if (cdp.kind === 'unavailable')
       storage?.event(
         req.runId,
@@ -630,6 +646,7 @@ export async function openIsolatedLivePage(
           reason: err instanceof Error ? err.message : String(err),
         }) as const,
     )
+    signal.throwIfAborted()
     if (cache.kind === 'unavailable')
       storage?.event(
         req.runId,
@@ -678,6 +695,7 @@ export async function openIsolatedLivePage(
     return { page: wrap(rootPage, true), navCustody: entry.custody, closed }
   } catch (error) {
     await close()
-    throw error
+    // An aborted setup surfaces the caller's abort reason, never a racing teardown's "context closed" error.
+    throw signal.aborted ? signal.reason : error
   }
 }
