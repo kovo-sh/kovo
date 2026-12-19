@@ -285,6 +285,7 @@
     "src/server/kernel/support/kernel-citations.ts",
     "src/server/kernel/support/lattice-role-order.ts",
     "src/server/kernel/support/missing-authentication-anon-carriers.ts",
+    "src/server/kernel/support/missing-authentication-binary-upload.ts",
     "src/server/kernel/support/missing-authentication-helpers.ts",
     "src/server/kernel/support/missing-authentication-lifecycle.ts",
     "src/server/kernel/support/missing-authentication-prg.ts",
@@ -4604,6 +4605,16 @@
     },
     {
       "file": "src/server/kernel/support/missing-authentication-anon-carriers.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/proof-receipt.ts::verifyReceipt"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/missing-authentication-binary-upload.ts",
       "reasons": [
         "call_graph_reachable"
       ],
