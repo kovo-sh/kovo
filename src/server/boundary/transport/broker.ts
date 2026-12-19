@@ -60,7 +60,6 @@ import {
 import { BrokerH1ExchangeBase } from './broker-exchange-h1.ts'
 import {
   REDEEMED_TOKEN_ADMITTED_EVENT,
-  REDEEMED_TOKENS_TRUNCATED_EVENT,
   type RedeemedTokenRegistration,
   type RedeemedTokenScope,
 } from './broker-redeemed-tokens.ts'
@@ -612,21 +611,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
     grant: Pick<Grant, 'personas' | 'secrets' | 'storage'>,
   ): RedeemedTokenRegistration {
     const runKey = normalizeRunKey(scope.runId)
-    const vault = new Set<string>()
-    const secrets = [
+    const vault = [
       ...(grant.personas ? personaSecrets(grant.personas) : []),
       ...(grant.secrets ?? []),
       ...this.getRegisteredSecrets(runKey),
     ]
-    for (const s of secrets) addVaultSecretDigests(vault, s.value)
-    const outcome = this.redeemedTokens.register(runKey, scope, digests, vault)
-    if (outcome.kind === 'registered' && outcome.clipped > 0) {
-      const store = this.options.storage ?? grant.storage
-      store?.event(runKey === 'default' ? null : runKey, REDEEMED_TOKENS_TRUNCATED_EVENT,
-        'Redeemed-token digests refused at the EPHEMERAL_TOKEN_SCAN_BUDGETS per-run ceiling.',
-        { runId: runKey, clipped: outcome.clipped })
-    }
-    return outcome
+    return this.redeemedTokens.register(runKey, scope, digests, vault, this.options.storage ?? grant.storage)
   }
 
   /**

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
+import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type {
   BrokerHttpRequest,
@@ -159,6 +160,19 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     register()
     broker.disposeRun(RUN)
     await assert.rejects(send(CAPTURED), forbidden)
+  })
+
+  test('digests past the registered per-run ceiling are refused and reported, never admitted', () => {
+    const { broker, grant, events } = harness()
+    const max = EPHEMERAL_TOKEN_SCAN_BUDGETS.maxTokensPerRun
+    const digests = Array.from({ length: max + 1 }, (_, i) => sha256(`artifact-${i}`))
+    const reg = broker.registerRedeemedTokenDigests(
+      { runId: RUN, round: ROUND, origin: ORIGIN },
+      digests,
+      grant,
+    )
+    assert.deepEqual(reg, { kind: 'registered', registered: max, refused: 1, clipped: 1 })
+    assert.equal(events.filter(e => e.kind === 'broker.redeemed_tokens.truncated').length, 1)
   })
 
   test('a malformed scope registers nothing', () => {

@@ -11,9 +11,12 @@
  * Rounds are released with their session jar (`releaseRoundSessionJar`), runs with `disposeRun`.
  */
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
+import type { NamedSecret } from '../../redact.ts'
+import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
+import type { SecondOrderStore } from './canary-broker-types.ts'
 
 export const REDEEMED_TOKEN_ADMITTED_EVENT = 'broker.admission.redeemed_token_admitted'
-export const REDEEMED_TOKENS_TRUNCATED_EVENT = 'broker.redeemed_tokens.truncated'
+const REDEEMED_TOKENS_TRUNCATED_EVENT = 'broker.redeemed_tokens.truncated'
 
 /** One round's captured-artifact scope: the run, the round's broker session label (`req.session`), the origin. */
 export interface RedeemedTokenScope {
@@ -35,7 +38,7 @@ export type RedeemedTokenRegistration =
 const SHA256_HEX = /^[0-9a-f]{64}$/
 
 /** Lower-cased `scheme://host[:port]` of an http(s) origin, else `null`. */
-export function redeemedTokenOrigin(raw: string): string | null {
+function redeemedTokenOrigin(raw: string): string | null {
   if (!URL.canParse(raw.trim())) return null
   const url = new URL(raw.trim())
   return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin.toLowerCase() : null
@@ -51,8 +54,11 @@ export class RedeemedTokenAllowlist {
     runKey: string,
     scope: Omit<RedeemedTokenScope, 'runId'>,
     digests: readonly string[],
-    vaultDigests: ReadonlySet<string>,
+    vaultSecrets: readonly NamedSecret[],
+    store: SecondOrderStore | undefined,
   ): RedeemedTokenRegistration {
+    const vaultDigests = new Set<string>()
+    for (const s of vaultSecrets) addVaultSecretDigests(vaultDigests, s.value)
     const origin = redeemedTokenOrigin(scope.origin)
     if (origin === null) return { kind: 'invalid_scope', reason: 'origin is not an http(s) origin' }
     if (scope.round.trim().length === 0) return { kind: 'invalid_scope', reason: 'round is blank' }
@@ -87,6 +93,13 @@ export class RedeemedTokenAllowlist {
       held += 1
       registered += 1
     }
+    if (clipped > 0)
+      store?.event(
+        runKey === 'default' ? null : runKey,
+        REDEEMED_TOKENS_TRUNCATED_EVENT,
+        'Redeemed-token digests refused at the EPHEMERAL_TOKEN_SCAN_BUDGETS per-run ceiling.',
+        { runId: runKey, clipped },
+      )
     return { kind: 'registered', registered, refused: refused + clipped, clipped }
   }
 
