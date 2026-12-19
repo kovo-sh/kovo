@@ -83,7 +83,7 @@ import { ensureCachedGitBundle } from './lib/git-bundle-cache.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
-import { formatGateRank, rankGateRemotes } from './lib/pool-gate-rank.mts'
+import { formatGateRank, idlePreferredGateNodes, rankGateRemotes } from './lib/pool-gate-rank.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
@@ -558,8 +558,10 @@ export function selectNode(poolState, jobKind = DEFAULT_JOB_KIND, inflightByNode
     const rankOpts = { floorRatio: HEADLESS_GATE_FLOOR.ratio, lastPlacedAt: rest.lastPlacedAt }
     return jobKind === 'merge-gate' ? rankGateRemotes(cands, scored, inflightByNode, pick, rankOpts) : scored
   }
-  // Merge checks try the merge_checks_first nodes first; the full capable set decides when none admits (spill).
-  const roleFirst = roles.preferred.length > 0 && roles.preferred.length < capable.length ? decide(roles.preferred) : null
+  // Merge checks try the idle (no live gate lease) merge_checks_first nodes first; the full capable set decides when
+  // none admits (spill) or each already runs a gate (a concurrent sharded gate spreads, lib/pool-gate-rank.mts).
+  const first = idlePreferredGateNodes(roles.preferred, inflightByNode)
+  const roleFirst = first.length > 0 && first.length < capable.length ? decide(first) : null
   const d = roleFirst?.action === 'place' ? roleFirst : decide(capable)
   return rejected.length ? { ...d, rejected: [...rejected, ...(d.rejected ?? [])] } : d
 }
