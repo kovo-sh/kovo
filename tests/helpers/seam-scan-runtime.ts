@@ -122,6 +122,9 @@ export async function createSeamScanRuntime(
     rmSync(dataDir, { recursive: true, force: true })
   }
   let cell: InProcessExecutionSeam
+  // Caller-composed (not cell-owned): the warm pooled Chromium lives until this runtime closes it.
+  let browser: ScopedBrowser | null = null
+  const closeBrowser = async (): Promise<void> => await browser?.close()
   try {
     await saveModelProfile(INERT_PROFILE, storage, { skipConnectionCheck: true })
     const broker = new RequestBroker({
@@ -136,7 +139,7 @@ export async function createSeamScanRuntime(
         broker,
         personaAuth: new PersonaAuthManager(),
         canaryBroker,
-        ...(opts.browser ? { browser: new ScopedBrowser(broker, { storage }) } : {}),
+        ...(opts.browser ? { browser: (browser = new ScopedBrowser(broker, { storage })) } : {}),
       },
       target: opts.target,
       environment: 'local-lab',
@@ -151,14 +154,14 @@ export async function createSeamScanRuntime(
       ...(opts.seedTemplates ? { seedTemplates: opts.seedTemplates } : {}),
     })
   } catch (err) {
-    removeStore()
+    await closeBrowser().finally(removeStore)
     throw err
   }
   let bridge: ReturnType<typeof buildCodingSwarmRuntimeFromSeam>
   try {
     bridge = buildCodingSwarmRuntimeFromSeam(cell.seam, { id: cell.run.id })
   } catch (err) {
-    await cell.dispose().finally(removeStore)
+    await cell.dispose().finally(closeBrowser).finally(removeStore)
     throw err
   }
   let disposed: Promise<void> | null = null
@@ -170,7 +173,7 @@ export async function createSeamScanRuntime(
         try {
           await cell.dispose()
         } finally {
-          removeStore()
+          await closeBrowser().finally(removeStore)
         }
       }
     })())

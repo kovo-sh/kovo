@@ -3,9 +3,10 @@
  * dispatch-worker / dispatch-codex run right after the worker's commit and before teardown / pull-back.
  *
  *   1. Ticket-prefixed test names: a test file ADDED in `base..HEAD` whose basename carries a sprint-ticket prefix
- *      (`check-test-shape.ts` `ticketPrefixOf`, the same grammar the test-shape ratchet enforces; `kernel-<ticket>-`
- *      too) is `git mv`-renamed to the prefix-free name and folded into HEAD when that is safe (target free, no other
- *      tracked file references the old name, HEAD amendable); otherwise the exact rename is reported.
+ *      (`ticketPrefixOf`: `<1-4 letters><digits>[letter]-`, e.g. `v8-`; `kernel-<ticket>-` too; the in-flight
+ *      `ACTIVE_WAVE_TICKET_PREFIXES` waves are kept) is `git mv`-renamed to the prefix-free name and folded into HEAD
+ *      when that is safe (target free, no other tracked file references the old name, HEAD amendable); otherwise the
+ *      exact rename is reported.
  *   2. Summaries of the worktree's own `check-unwired.ts --json` and `check-contract-change.ts --json` (exact unwired
  *      export keys / missing `Contract-change:` IDs) plus a focused micro-repair brief for the caller.
  *
@@ -15,7 +16,6 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
-import { ACTIVE_WAVE_TICKET_PREFIXES, ticketPrefixOf } from '../check-test-shape.ts'
 import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.mts'
 
 export const PRE_EXIT_MECH_FIX_TAG = 'PRE_EXIT_MECH_FIX'
@@ -51,6 +51,17 @@ const SPAWN_MAX_BUFFER_BYTES = 64 << 20
 const DETAIL_TAIL_LINES = 12
 const TEST_FILE_RE = /^tests\/[^/]+\.test\.m?ts$/
 const KERNEL_TEST_PREFIX = 'kernel-'
+const TICKET_PREFIX_RE = /^([a-z]{1,4}\d+[a-z]?)-/
+/** `<letters><digits>` stems that are vocabulary, not tickets. */
+const NON_TICKET_PREFIXES: ReadonlySet<string> = new Set(['e2e'])
+/** In-flight wave prefixes whose suites still land under the prefix until their consolidation wave renames them. */
+const ACTIVE_WAVE_TICKET_PREFIXES: readonly string[] = ['t2', 'v10', 'v11']
+
+/** Sprint-ticket prefix of a test file basename (`tests/v8-foo.test.ts` -> `v8`), or null. */
+function ticketPrefixOf(file: string): string | null {
+  const m = TICKET_PREFIX_RE.exec(basename(file))
+  return m && !NON_TICKET_PREFIXES.has(m[1]!) ? m[1]! : null
+}
 
 type Run = {
   code: number | null

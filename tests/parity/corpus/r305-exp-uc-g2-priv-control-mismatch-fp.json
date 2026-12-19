@@ -165,7 +165,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -193,7 +194,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -212,7 +214,8 @@
             "settings": {
               "banner": "prior_canary"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -231,7 +234,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -279,7 +283,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -309,7 +314,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -328,7 +334,8 @@
             "settings": {
               "banner": "prior_canary"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -347,7 +354,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -395,7 +403,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -423,7 +432,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -442,7 +452,8 @@
             "settings": {
               "banner": "prior_canary"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -461,7 +472,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -509,7 +521,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -537,7 +550,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -556,7 +570,8 @@
             "settings": {
               "banner": "prior_canary"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -575,7 +590,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -623,7 +639,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -651,7 +668,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -670,7 +688,8 @@
             "settings": {
               "banner": ""
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -689,7 +708,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -737,7 +757,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -765,7 +786,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -785,7 +807,8 @@
             "lastRejected": {
               "banner": "Draft"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -805,7 +828,8 @@
             "lastRejected": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -852,7 +876,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -880,7 +905,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -899,7 +925,8 @@
             "settings": {
               "banner": "prior_canary"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -918,7 +945,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -968,7 +996,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -998,7 +1027,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -1017,7 +1047,8 @@
             "settings": {
               "banner": "prior_canary"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -1036,7 +1067,8 @@
             "settings": {
               "banner": "kovo_rb_g2c0ffee0123456789abcdef01234567"
             }
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {

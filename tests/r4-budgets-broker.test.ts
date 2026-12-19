@@ -2,7 +2,7 @@
 process.env.KOVO_ALLOW_LOCAL_LAB ??= '1'
 /**
  * WS-9 (`R4-H-19` + shared `RunSafetyBudgets` keys for WS-10, WS-11, WS-14) class-level guards:
- *  1. 10,000 rotating-cookie + rotating-CSRF responses through one jar in `RequestBroker`
+ *  1. 2,500 rotating-cookie + rotating-CSRF responses through one jar in `RequestBroker`
  *     keep succeeding with ZERO `RedactionCapacityError`, flat active registry size, and
  *     active secret redaction intact (including rotating across distinct paths and deletions).
  *  2. Shared/cloned jar reference counting & pinned secrets: rotating a secret in a `probe`
@@ -75,9 +75,12 @@ function makeRecordingEventStore() {
   return { store, events }
 }
 
-test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one jar succeed with flat registry size and active redaction', async () => {
+test('R4-H-19.1: 2,500 rotating-cookie + rotating-CSRF responses through one jar succeed with flat registry size and active redaction', async () => {
   const { store, events } = makeRecordingEventStore()
-  const TOTAL_ROTATIONS = 10_000
+  // 2,500 rotations = 156x the 16-slot cap: the same slot-reuse invariant as any larger total, at 1/4 the wall time.
+  const TOTAL_ROTATIONS = 2_500
+  const MID_ROTATION = TOTAL_ROTATIONS / 2
+  const tag = (n: number): string => String(n).padStart(6, '0')
   let seq = 0
   let prevSid = ''
   let prevCsrf = ''
@@ -102,8 +105,8 @@ test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one ja
     }
   }
 
-  // Deliberately tight cap (16) far below 10,000 to prove lifecycle-aware slot reuse rather than large-cap masking.
-  // Use RequestBroker's injectable clock (`now`) so all 10,000 exchanges execute through the real rate-limited
+  // Deliberately tight cap (16) far below TOTAL_ROTATIONS to prove lifecycle-aware slot reuse rather than large-cap masking.
+  // Use RequestBroker's injectable clock (`now`) so all TOTAL_ROTATIONS exchanges execute through the real rate-limited
   // `executeHttp` pipeline without real wall-clock sleep.
   let fakeNow = Date.now()
   const broker = new RequestBroker({
@@ -137,7 +140,7 @@ test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one ja
       signal,
     )
     lastBody = res.body
-    if (i === 1 || i === 5000 || i === TOTAL_ROTATIONS) {
+    if (i === 1 || i === MID_ROTATION || i === TOTAL_ROTATIONS) {
       const activeCount = brokerRunStateCounts(broker, 'run-rot-10k').redactedSecrets
       if (activeCount > maxObservedActive) maxObservedActive = activeCount
       assert.ok(!res.body.includes(`rot_sid_${String(i).padStart(6, '0')}_secret`), `iteration ${i} must redact active session cookie`)
@@ -157,12 +160,12 @@ test('R4-H-19.1: 10,000 rotating-cookie + rotating-CSRF responses through one ja
   assert.ok(maxObservedActive <= 2, `active secret registry stayed flat (max=${maxObservedActive})`)
 
   const registeredValues = new Set(broker.getRegisteredSecrets('run-rot-10k').map(s => s.value))
-  assert.ok(registeredValues.has('rot_sid_010000_secret'), 'latest session cookie must stay registered')
-  assert.ok(registeredValues.has('rot_csrf_010000_token'), 'latest CSRF token must stay registered')
+  assert.ok(registeredValues.has(`rot_sid_${tag(TOTAL_ROTATIONS)}_secret`), 'latest session cookie must stay registered')
+  assert.ok(registeredValues.has(`rot_csrf_${tag(TOTAL_ROTATIONS)}_token`), 'latest CSRF token must stay registered')
   assert.ok(!registeredValues.has('rot_sid_000001_secret'), 'superseded session cookie must be unregistered')
   assert.ok(!registeredValues.has('rot_csrf_000001_token'), 'superseded CSRF token must be unregistered')
-  assert.ok(!lastBody.includes('rot_sid_010000_secret'))
-  assert.ok(!lastBody.includes('rot_csrf_010000_token'))
+  assert.ok(!lastBody.includes(`rot_sid_${tag(TOTAL_ROTATIONS)}_secret`))
+  assert.ok(!lastBody.includes(`rot_csrf_${tag(TOTAL_ROTATIONS)}_token`))
 
   // Explicit cookie deletion (Max-Age=0) also releases the secret slot cleanly.
   const delBroker = new RequestBroker({

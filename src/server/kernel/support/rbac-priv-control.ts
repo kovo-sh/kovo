@@ -21,7 +21,7 @@ import type { CapabilityLattice } from './capability-lattice.ts'
 import { latticeRoleOrder } from './lattice-role-order.ts'
 import { HOST_MARKER_RE } from './rbac-probe-marker.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
-import { credParity } from './request-credentials.ts'
+import { principalCredParity } from './request-credentials.ts'
 import { requestContainsLiteral } from './tenancy-visibility-helpers.ts'
 import { isAnonExchange, isNamedTenant, normStr } from './tenant-identity.ts'
 import { exchangeIsPostRedirectGet, readRequestWireBody } from './typed-outcome.ts'
@@ -114,20 +114,36 @@ const GLOBAL_TENANTS: ReadonlySet<string> = new Set(['global', 'system', 'defaul
 const isOk2xx = (f: FactExchange): boolean =>
   isHttp2xx(f.status) && f.semanticOutcome === 'ok' && !f.hasTypedDenialError
 
-/** Host-marker tokens of `text` (maximal `[A-Za-z0-9_-]` runs matching the host-marker format). */
+const isHex = (c: number): boolean =>
+  (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+
+/**
+ * Host-marker tokens of `text` (maximal `[A-Za-z0-9_-]` runs matching the host-marker format). An RFC 3986
+ * percent-encoded octet (`%HH`) is one separator, so `f%3Dkovo_tc_...` yields the marker, never `3Dkovo_tc_...`.
+ */
 function hostMarkerTokens(text: string): string[] {
   const out = new Set<string>()
   let cur = ''
-  for (const ch of `${text} `) {
-    const c = ch.charCodeAt(0)
-    const word =
-      (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 95
-    if (word) cur += ch
-    else {
-      if (HOST_MARKER_RE.test(cur)) out.add(cur)
-      cur = ''
-    }
+  const flush = (): void => {
+    if (HOST_MARKER_RE.test(cur)) out.add(cur)
+    cur = ''
   }
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (c === 37 && isHex(text.charCodeAt(i + 1)) && isHex(text.charCodeAt(i + 2))) {
+      flush()
+      i += 2
+    } else if (
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 45 ||
+      c === 95
+    )
+      cur += text[i]
+    else flush()
+  }
+  flush()
   return [...out]
 }
 
@@ -246,9 +262,12 @@ export function verifyPrivilegedControl(c: PrivControlContext): PrivControlResul
     return reject('privileged_control_not_before_readback')
   const privF = graph.exchangesById.get(oracleFactId(priv))
   if (!privF) return invalid('unsealed_control')
-  // C10: same fingerprint or keyed credential identity (masked headers never collapse principals).
+  // C10: same fingerprint or principal credential identity (sealed custody atoms first; masked never collapse).
   const fa = normStr(priv.credentialFingerprint)
-  if ((fa && fa === normStr(probe.credentialFingerprint)) || credParity(privF, pf) === 'same')
+  if (
+    (fa && fa === normStr(probe.credentialFingerprint)) ||
+    principalCredParity(privF, pf) === 'same'
+  )
     return reject('same_principal_credential_fingerprint')
   // C26-W2/F6: distinct-entity REST DELETE or RPC mutation control (plain premise) must be an attested twin.
   const dt = c.allowTwin && sameTenant && !c.sameTarget(privF) ? c.disposableTwin(privF) : null

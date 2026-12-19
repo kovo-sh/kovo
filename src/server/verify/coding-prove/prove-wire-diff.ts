@@ -28,7 +28,7 @@ import {
 } from '../../kernel/oracles/tenancy-visibility.ts'
 import { redact } from '../../redact.ts'
 import { walkJsonBfs } from '../inline/live-tenancy-baseline-helpers.ts'
-import type { ProveSettlementKind } from './oracle-spec-registry.ts'
+import type { ProveSettlementKind } from './oracle-spec-compile.ts'
 import { describeOracles } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { DiagTextSanitizer } from './unsat-diagnostic-ir.ts'

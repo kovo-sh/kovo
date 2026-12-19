@@ -83,3 +83,46 @@ test('local callback static text and JSON responses carry explicit byte lengths'
   assert.equal(posted.headers['transfer-encoding'], undefined)
   assert.equal(posted.body, 'kovo-canary-ok')
 })
+
+test('a declared readback reply is served byte-exact with its own length; the broker refuses unservable swaps', async t => {
+  const broker = new CanaryBroker()
+  t.after(async () => {
+    await broker.stopListener()
+    broker.closeOob()
+  })
+  await broker.startListener({ host: '127.0.0.1', port: 0 })
+  const run = 'run-declared-reply'
+  const canary = broker.issueReadbackToken(run, 'xxe-dtd', 'https://target.example')
+  // Multi-byte UTF-8: Content-Length counts bytes, not UTF-16 code units.
+  const bodyBytes = new TextEncoder().encode('<!ENTITY % é SYSTEM "http://x/">%é;')
+  const reply = { kind: 'declared', bodyBytes, contentType: 'application/xml-dtd' } as const
+  assert.equal(broker.declareReadbackReply(canary.token, 'other-run', reply), false)
+  const tooBig = { ...reply, bodyBytes: new Uint8Array(4097) }
+  assert.equal(broker.declareReadbackReply(canary.token, run, tooBig), false)
+  const crlf = { ...reply, contentType: 'text/xml\r\nx-injected: 1' }
+  assert.equal(broker.declareReadbackReply(canary.token, run, crlf), false)
+  assert.equal(broker.declareReadbackReply(canary.token, run, reply), true)
+  // Once per token: a sealed reply is never swapped again.
+  assert.equal(
+    broker.declareReadbackReply(canary.token, run, { ...reply, contentType: 'text/plain' }),
+    false,
+  )
+  for (const url of [canary.httpUrl, `${canary.httpUrl}.json`]) {
+    for (const method of ['GET', 'HEAD'] as const) {
+      const res = await response(url, method)
+      assert.equal(res.status, 200, `${method} ${url}`)
+      assert.equal(res.headers['content-type'], 'application/xml-dtd')
+      assert.equal(res.headers['content-length'], String(bodyBytes.byteLength))
+      assert.equal(res.headers['transfer-encoding'], undefined)
+      assert.equal(res.body, method === 'HEAD' ? '' : new TextDecoder().decode(bodyBytes))
+      assert.doesNotMatch(res.body, new RegExp(canary.responseSecret))
+    }
+  }
+  const hits = broker.checkCanary(canary.token, { runId: run }).hits
+  assert.ok(hits.length >= 4)
+  for (const h of hits) {
+    assert.equal(h.receiptKind, 'readback_served')
+    assert.equal(h.responseBodyMode, 'declared_reply')
+    assert.equal(h.responseSecretSha256, undefined)
+  }
+})

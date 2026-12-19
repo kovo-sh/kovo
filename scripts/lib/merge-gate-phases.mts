@@ -2,8 +2,9 @@
  * Authoritative worker-gate phase parsing + classification for kovo-dispatch merge-failure auto-repair.
  *
  * `parseFailedPhases` is the ONE `worker-gate: FAILED_PHASES=` parser (greening's `parseGateFailures`
- * builds on it): the last FAILED_PHASES line names the failing phases; `-- <STATUS> <label> (last N log
- * lines)` headers carry their tails; `== phase summary` rows / tail headers carry FAIL / ABORTED / KILLED.
+ * builds on it): the last FAILED_PHASES line names the FAIL phases, and the first `ABORTED_PHASES=` /
+ * `INFRA_PHASES=` lines after it the collateral ones; `-- <STATUS> <label> (last N log lines)` headers carry their
+ * tails; `== phase summary` rows / tail headers carry FAIL / ABORTED / KILLED.
  * `classifyGatePhases` decides the bounce reason from those phases only, so a PASSING check that merely
  * prints a tool name (`oxfmt-changed: ...: OK`) never classifies the failure. Phases the gate's fail-fast
  * only ABORTED / KILLED (and INFRA lane faults) are collateral: never the reason while a real FAIL phase exists.
@@ -42,6 +43,8 @@ export interface KernelScope {
 }
 
 const FAILED_PHASES_RE = /^worker-gate: FAILED_PHASES=(.*)$/gm
+/** worker-gate.sh `phase_summary`: the collateral phase lines printed right after FAILED_PHASES=. */
+const COLLATERAL_PHASES_RE = /^worker-gate: (ABORTED|INFRA)_PHASES=(.*)$/gm
 const TAIL_HEAD_RE = /^-- (FAIL|ABORTED|KILLED|INFRA) (.+) \(last \d+ log lines\)\s*$/
 /** `== phase summary` row (`  <STATUS> <secs>s  <label>`): the status of a phase that printed no tail. */
 const STATUS_ROW_RE = /^ {2}(FAIL|ABORTED|KILLED|INFRA) +(?:[\d.]+|-)s {2}(.+)$/
@@ -66,11 +69,26 @@ export function withoutInventoryLines(text: string): string {
     .join('\n')
 }
 
-/** worker-gate output -> failing phases (the last FAILED_PHASES line wins; status FAIL when unknown). */
+const splitLabels = (list: string) =>
+  list
+    .split(';')
+    .map(l => l.trim())
+    .filter(Boolean)
+
+/**
+ * worker-gate output -> failing phases: the last FAILED_PHASES line (status FAIL when unknown) plus the first
+ * ABORTED_PHASES / INFRA_PHASES line after it (status ABORTED / INFRA when unknown).
+ */
 export function parseFailedPhases(text: unknown): GatePhase[] {
   const s = String(text ?? '')
   const last = [...s.matchAll(FAILED_PHASES_RE)].at(-1)
   if (!last) return []
+  const defaults = new Map<string, GatePhaseStatus>(splitLabels(last[1]).map(l => [l, 'FAIL']))
+  const after = s.slice((last.index ?? 0) + last[0].length)
+  for (const kind of ['ABORTED', 'INFRA'] as const) {
+    const line = [...after.matchAll(COLLATERAL_PHASES_RE)].find(m => m[1] === kind)
+    for (const l of splitLabels(line?.[2] ?? '')) if (!defaults.has(l)) defaults.set(l, kind)
+  }
   const tails = new Map<string, string[]>()
   const statuses = new Map<string, GatePhaseStatus>()
   let current: string | null = null
@@ -83,11 +101,9 @@ export function parseFailedPhases(text: unknown): GatePhase[] {
     else if (current && body) tails.set(current, [...(tails.get(current) ?? []), body[1]])
     else current = null
   }
-  const labels = new Set(last[1].split(';').map(l => l.trim()))
-  labels.delete('')
-  return [...labels].map(label => ({
+  return [...defaults].map(([label, fallback]) => ({
     label,
-    status: statuses.get(label) ?? 'FAIL',
+    status: statuses.get(label) ?? fallback,
     tail: tails.get(label) ?? [],
   }))
 }
@@ -104,7 +120,6 @@ const PHASE_REASONS: ReadonlyArray<readonly [string, RegExp]> = [
   ['tsc', /^typecheck$/],
   ['unwired', /^unwired-export ratchet$/],
   ['architecture-ratchets', /^static: architecture anti-entropy ratchets\b/],
-  ['function-growth', /^static: function growth\b/],
   ['fast-test', /^fast behavioral suites\b/],
 ]
 /** Most actionable first; formatting last, so a mixed bounce never takes the format-only path. */
@@ -114,7 +129,6 @@ const REASON_ORDER = [
   'unwired',
   'fast-test',
   'architecture-ratchets',
-  'function-growth',
   STATIC_OTHER,
   FORMAT_REASON,
 ]

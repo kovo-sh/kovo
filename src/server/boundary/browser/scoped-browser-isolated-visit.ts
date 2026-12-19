@@ -1,6 +1,6 @@
 /**
- * One-shot isolated {@link ScopedBrowser.visitPage} (split from `scoped-browser.ts`): a dedicated Chromium + context
- * behind a per-visit loopback proxy, 100% WireTap/RequestBroker-routed, torn down on completion or abort. The
+ * One-shot isolated {@link ScopedBrowser.visitPage} (split from `scoped-browser.ts`): a brand-new hardened context on
+ * the run's warm pooled Chromium behind a per-visit loopback proxy, 100% WireTap/RequestBroker-routed, torn down on completion or abort. The
  * facade-owned pinned helpers (destructive-payload screen, secret collection, C-8 attestation) and the
  * loopback-proxy factory reach this module through {@link IsolatedBrowserHost}.
  */
@@ -27,10 +27,8 @@ import type { WireTapContext, WireTapRoute } from './wire-tap.ts'
 import {
   buildDomSinkHookScript,
   installScopedBrowserEgressGuards,
-  launchChromium,
   postMessageInstrumentationScript,
 } from './scoped-browser-launch-guards.ts'
-import { newHardenedBrowserContext } from './launch.ts'
 import { BrowserWsVisitLedger } from './scoped-browser-ws-tap.ts'
 import type { HardenedBrowserContextOptions } from './launch.ts'
 import { BrowserWirePlaceholderVault } from './scoped-browser-wire-vault.ts'
@@ -69,7 +67,6 @@ import type {
   BrowserXhrRecord,
   HostExecutionAttestor,
   PlaywrightContext,
-  PlaywrightBrowserLike,
   PlaywrightPage,
   ScopedBrowserOptions,
 } from './scoped-browser-types.ts'
@@ -140,6 +137,8 @@ export interface IsolatedBrowserHost {
   readonly helpers: ScopedBrowserVisitHelpers
   assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined
   createVisitLoopbackProxy(params: VisitLoopbackProxyParams): Promise<EgressLoopbackProxy>
+  /** A brand-new hardened, isolated context on the run's warm pooled Chromium (`PooledChromium`); caller closes it. */
+  newContext(options: HardenedBrowserContextOptions): Promise<PlaywrightContext>
 }
 
 /** Hardened BrowserContext options shared by every scoped context (pooled and isolated). */
@@ -223,25 +222,6 @@ export function captureConsoleMessages(
       })
     }
   })
-}
-
-/**
- * Launch Chromium for an isolated visit / session whose loopback proxy is already listening. A launch rejection
- * (missing binary, timeout, resource limit) happens before the caller's `try/finally`, so the proxy listener and
- * wire-vault placeholders are released here before the launch error propagates unchanged.
- */
-export async function launchIsolatedBrowser(
-  host: Pick<IsolatedBrowserHost, 'options'>,
-  loopbackProxy: Pick<EgressLoopbackProxy, 'close'>,
-  wireVault: Pick<BrowserWirePlaceholderVault, 'clear'>,
-): Promise<PlaywrightBrowserLike> {
-  try {
-    return await (host.options.launchBrowser ? host.options.launchBrowser() : launchChromium())
-  } catch (launchError) {
-    wireVault.clear()
-    await loopbackProxy.close().catch(() => undefined)
-    throw launchError
-  }
 }
 
 /** Read-through pin of one document-referenced subresource: the first fetched 2xx bytes every later visit sees. */
@@ -415,7 +395,7 @@ class PassiveSubresourceGate {
   }
 }
 
-/** Validate a one-shot visit before any Chromium launch; returns the normalized target. */
+/** Validate a one-shot visit before any browser context opens; returns the normalized target. */
 function validateIsolatedVisit(host: IsolatedBrowserHost, req: BrowserVisitRequest, grant: Grant) {
   const { hasDestructiveInput } = host.helpers
   const tier = assertBrowserTierEnabled(grant)
@@ -524,7 +504,6 @@ export async function runIsolatedVisit(
     wireVault,
     getBlockedOrigins: () => blockedOrigins,
   })
-  const browser = await launchIsolatedBrowser(host, loopbackProxy, wireVault)
   let context: PlaywrightContext | undefined
   let page: PlaywrightPage | undefined
   let closed = false
@@ -535,7 +514,6 @@ export async function runIsolatedVisit(
     wireVault.clear()
     await page?.close().catch(() => undefined)
     await context?.close().catch(() => undefined)
-    await browser.close().catch(() => undefined)
     await loopbackProxy.close().catch(() => undefined)
   }
 
@@ -546,8 +524,8 @@ export async function runIsolatedVisit(
 
   try {
     deadline.throwIfAborted()
-    context = await newHardenedBrowserContext(
-      browser,
+    // A launch / context failure lands in this `try`: `forceClose` releases the proxy + wire-vault placeholders.
+    context = await host.newContext(
       scopedContextOptions(loopbackProxy.proxyConfig, 'Kovo/3 scoped headless inspector'),
     )
     await installIsolatedContextGuards(context, {

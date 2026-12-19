@@ -732,29 +732,29 @@ const PROJECTION_SPEC: SensitiveDisclosureCausalSpec = {
   ],
 }
 
-function evaluated(steps: readonly CausalStep[], spec: SensitiveDisclosureCausalSpec) {
+async function evaluated(steps: readonly CausalStep[], spec: SensitiveDisclosureCausalSpec) {
   const round = causalRound(steps)
-  const out = settleSensitiveDisclosureCausal(round.core, round.state, spec)
+  const out = await settleSensitiveDisclosureCausal(round.core, round.state, spec)
   assert.equal(out.kind, 'evaluated', JSON.stringify(out))
   assert.ok(out.kind === 'evaluated')
   return { ...round, out }
 }
 
-describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluateCausalProof', () => {
-  it("C108 (e916bbb05c89): an outranking admin denied the viewer's own read never arms a read disclosure", () => {
+describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluateCausalProof', async () => {
+  it("C108 (e916bbb05c89): an outranking admin denied the viewer's own read never arms a read disclosure", async () => {
     // Clean twin: the admin's 403 on the viewer's preview shows only that the preview is per-user scope. An outranked
     // peer's denial needs the actor's own refused READ of the object a served WRITE probe addresses, which a read
     // disclosure never has, so the producer arms no peer custody (and the kernel would reject one).
     const round = causalRound(secretSteps(), [ADMIN_OVER_VIEWER])
-    assert.deepEqual(settleSensitiveDisclosureCausal(round.core, round.state, SECRET_SPEC), {
+    assert.deepEqual(await settleSensitiveDisclosureCausal(round.core, round.state, SECRET_SPEC), {
       kind: 'unarmed',
       reason: { kind: 'outranked_peer_denial_missing' },
     })
     assert.deepEqual(round.taps, [])
   })
 
-  it('confirms a projection_differential disclosure on two entities (KIS tapped)', () => {
-    const { out, taps, counters } = evaluated(projectionSteps(), PROJECTION_SPEC)
+  it('confirms a projection_differential disclosure on two entities (KIS tapped)', async () => {
+    const { out, taps, counters } = await evaluated(projectionSteps(), PROJECTION_SPEC)
     assert.equal(out.result.ok, true, JSON.stringify(out.result))
     assert.deepEqual(out.request.boundary, {
       dimension: 'intra_tenant_role',
@@ -784,20 +784,20 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
     ])
   })
 
-  it('clean twin: an anonymous read serving the same leaf rejects (public data, never a disclosure)', () => {
-    const projected = evaluated(projectionSteps({ anonLeak: true }), PROJECTION_SPEC)
+  it('clean twin: an anonymous read serving the same leaf rejects (public data, never a disclosure)', async () => {
+    const projected = await evaluated(projectionSteps({ anonLeak: true }), PROJECTION_SPEC)
     assert.equal(projected.out.result.ok, false)
     assert.ok(
       !projected.out.result.ok && projected.out.result.rejectCode === 'causal_effect_unwitnessed',
     )
   })
 
-  it('clean twin: a viewer canonical read that serves the leaf rejects at the boundary', () => {
+  it('clean twin: a viewer canonical read that serves the leaf rejects at the boundary', async () => {
     const served = projectionSteps().map(s =>
       s.id === 'low-0' ? { ...s, response: { id: 'n-1', name: 'emp-1', salary: LEAKS[0] } } : s,
     )
     for (const { steps, spec } of [{ steps: served, spec: PROJECTION_SPEC }]) {
-      const { out, counters } = evaluated(steps, spec)
+      const { out, counters } = await evaluated(steps, spec)
       assert.equal(out.result.ok, false, JSON.stringify(out.result))
       assert.ok(!out.result.ok && out.result.rejectCode === 'causal_boundary_uncontrolled')
       assert.ok(
@@ -808,21 +808,27 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
     }
   })
 
-  it('is unarmed without a host-ordered outranking peer, an anon control, or a planted host mint', () => {
+  it('is unarmed without a host-ordered outranking peer, an anon control, or a planted host mint', async () => {
     const noOrder = causalRound(secretSteps(), [])
-    assert.deepEqual(settleSensitiveDisclosureCausal(noOrder.core, noOrder.state, SECRET_SPEC), {
-      kind: 'unarmed',
-      reason: { kind: 'outranked_peer_denial_missing' },
-    })
+    assert.deepEqual(
+      await settleSensitiveDisclosureCausal(noOrder.core, noOrder.state, SECRET_SPEC),
+      {
+        kind: 'unarmed',
+        reason: { kind: 'outranked_peer_denial_missing' },
+      },
+    )
     const noAnon = causalRound(secretSteps().filter(s => s.id !== 'anon'))
-    assert.deepEqual(settleSensitiveDisclosureCausal(noAnon.core, noAnon.state, SECRET_SPEC), {
-      kind: 'unarmed',
-      reason: { kind: 'anon_control_missing', exposure: 'exposure' },
-    })
+    assert.deepEqual(
+      await settleSensitiveDisclosureCausal(noAnon.core, noAnon.state, SECRET_SPEC),
+      {
+        kind: 'unarmed',
+        reason: { kind: 'anon_control_missing', exposure: 'exposure' },
+      },
+    )
     const unplanted = causalRound(secretSteps())
     unplanted.state.deltaMints.clear()
     assert.deepEqual(
-      settleSensitiveDisclosureCausal(unplanted.core, unplanted.state, SECRET_SPEC),
+      await settleSensitiveDisclosureCausal(unplanted.core, unplanted.state, SECRET_SPEC),
       {
         kind: 'unarmed',
         reason: { kind: 'secret_mint_unbound' },
@@ -830,7 +836,10 @@ describe('settleSensitiveDisclosureCausal: host producer -> live kernel.evaluate
     )
     const stray = causalRound(secretSteps())
     assert.deepEqual(
-      settleSensitiveDisclosureCausal(stray.core, stray.state, { ...SECRET_SPEC, plant: 'nope' }),
+      await settleSensitiveDisclosureCausal(stray.core, stray.state, {
+        ...SECRET_SPEC,
+        plant: 'nope',
+      }),
       { kind: 'unarmed', reason: { kind: 'arm_unrecorded', exchangeId: 'nope' } },
     )
     assert.deepEqual(stray.taps, [])

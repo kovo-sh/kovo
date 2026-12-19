@@ -32,7 +32,6 @@
     "scripts/sim-gate.sh": 3,
     "scripts/static-invariants/retire-arena-no-fake-host.mts": 1,
     "scripts/test-hatchet.mts": 1,
-    "scripts/test-shape-baselines.ts": 109,
     "scripts/test-tiers.ts": 18,
     "scripts/verify-flip-gates.sh": 3,
     "scripts/wire-policy-falsifiers.mts": 1,

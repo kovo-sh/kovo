@@ -46,10 +46,6 @@ export const EXPECTED: Readonly<
       'tests/layering-and-static-analysis-architecture.test.ts',
     ],
   },
-  'scripts/size-baseline.json': {
-    mode: 'referrers',
-    tests: ['tests/suite-governance-ratchets.test.ts'],
-  },
 }
 /** One import-graph + repo-guard session per test process: no suite importing this edits the tree between calls. */
 export const graphs = importGraphSession()

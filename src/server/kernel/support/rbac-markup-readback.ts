@@ -13,17 +13,36 @@
  */
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hasFieldWithMarker } from './rbac-probe-marker.ts'
-import { credParity } from './request-credentials.ts'
+import { principalCredParity } from './request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from './tenant-identity.ts'
 
 /** A sealed exchange's actor: persona, tenant, role and the host-recorded credential fingerprint. */
 type ReaderActor = TenantActor & { readonly credentialFingerprint?: string | null }
 
 /**
+ * `x` (sealed as `f`) and `y` (sealed as `g`) are provably distinct principals: any proven sameness (an equal host
+ * credential fingerprint, or a `same` principal credential, sealed broker custody first) vetoes; otherwise both host
+ * fingerprints are recorded and differ, or the principal credentials are provably `distinct`. A scrubbed header plane
+ * (`none`), masked or one-sided credential and a missing fingerprint prove nothing, so they never isolate.
+ */
+export function principalsProvablyDistinct(
+  x: ReaderActor,
+  f: FactExchange,
+  y: ReaderActor,
+  g: FactExchange,
+): boolean {
+  const xfp = normStr(x.credentialFingerprint),
+    yfp = normStr(y.credentialFingerprint),
+    parity = principalCredParity(f, g)
+  if ((xfp && xfp === yfp) || parity === 'same') return false
+  return (xfp !== '' && yfp !== '') || parity === 'distinct'
+}
+
+/**
  * R3-05: `x` (sealed as `f`) is read by a named non-anonymous principal other than the prober `probe` (sealed as `pf`):
- * a distinct persona, never provably the probe's credential (fingerprint or keyed credential parity). A readback by
- * such a reader sees only committed shared state, never a session-scoped echo of the probe's own submission (flash,
- * sticky form, draft / old-input stash, per-session cache).
+ * a distinct persona that is a provably distinct principal (`principalsProvablyDistinct`). A readback by such a reader
+ * sees only committed shared state, never a session-scoped echo of the probe's own submission (flash, sticky form,
+ * draft / old-input stash, per-session cache).
  */
 export function readerIsolatedFromProber(
   x: ReaderActor,
@@ -31,15 +50,12 @@ export function readerIsolatedFromProber(
   probe: ReaderActor,
   pf: FactExchange,
 ): boolean {
-  const pfp = normStr(probe.credentialFingerprint),
-    xfp = normStr(x.credentialFingerprint),
-    xp = normStr(x.actorPersona)
+  const xp = normStr(x.actorPersona)
   return (
     !isAnonExchange(x) &&
     !!xp &&
     xp !== normStr(probe.actorPersona) &&
-    !(pfp && xfp === pfp) &&
-    credParity(f, pf) !== 'same'
+    principalsProvablyDistinct(x, f, probe, pf)
   )
 }
 

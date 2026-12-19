@@ -11,6 +11,7 @@ import { normalizeExchangeOrigin } from '../../v8-oracle-families.ts'
 import { citedOriginGap } from '../support/proof-receipt-origin-binding.ts'
 import type { OracleFailureCode } from '../../retry-governor.ts'
 import type { OobReceiptCustodyBoundary } from '../oracles/oob-custody.ts'
+import type { BinaryUploadCanariesCarried } from '../support/missing-authentication-binary-upload.ts'
 import { resolveReceiptRule } from '../../oracle-spec.ts'
 import { isMissingAuthenticationLabel } from '../support/missing-authentication.ts'
 import { hostInstantOf, hostSpanOf, strictlyBeforeByHostOrder } from '../support/host-order.ts'
@@ -140,6 +141,8 @@ export interface ReceiptTranscriptEntry {
   hostRedirectCanary?: HostMintedRedirectCanary
   /** R3-16: Provenance of `step.arm` ('host_assigned' vs 'worker_selected'). */
   armProvenance?: ArmProvenance
+  /** Host attestation of the binary / ZIP upload bytes this exchange sent (absent: no binary payload was sent). */
+  binaryUploadCanariesCarried?: BinaryUploadCanariesCarried
 }
 
 /** One durable OOB delivery promoted by the relay (host-observed, not model-supplied). */

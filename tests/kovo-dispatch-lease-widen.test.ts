@@ -10,9 +10,11 @@ import { join } from 'node:path'
 import { injectLeaseSectionIntoPrompt } from '../scripts/lib/dispatch-lease-prompt-inject.mts'
 import {
   type LeaseWidenRerun,
+  decideLeaseWiden,
   isHardFencedPath,
   retryLeaseWiden,
 } from '../scripts/lib/kovo-dispatch-lease-widen.mts'
+import { noCommitsResult } from '../scripts/lib/no-commits-outcome.mts'
 import { parseLeaseWidenRequest } from '../scripts/lib/post-merge-review-p0.mts'
 
 describe('soft-lease brief section', () => {
@@ -101,6 +103,13 @@ type Opts = { jobs: Job[]; dag?: Node[] | null; noLeaseWidenRetry?: boolean }
 type Row = { stream: string; mode: string; exit: number; detail: string | null; log: string | null }
 
 function fixture(t: TestContext, resultText: string, stream = 'feat-a') {
+  // The row detail comes from the real producer (job-done -> classifyNoCommits -> noCommitsResult), never a literal.
+  const request = parseLeaseWidenRequest(resultText)
+  const produced = noCommitsResult(
+    request.kind === 'requested'
+      ? { kind: 'blocked_lease', requestedPaths: request.paths }
+      : { kind: 'empty_unexpected', reason: 'no stop marker in the final result' },
+  )
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'kd-lease-widen-')))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const repo = join(root, 'repo')
@@ -114,8 +123,8 @@ function fixture(t: TestContext, resultText: string, stream = 'feat-a') {
   const row: Row = {
     stream,
     mode: 'implement',
-    exit: 1,
-    detail: 'no-commits',
+    exit: produced.exit,
+    detail: produced.detail,
     log: '/logs/feat.log',
   }
   const lines: string[] = []
@@ -138,6 +147,38 @@ function fixture(t: TestContext, resultText: string, stream = 'feat-a') {
   }
   return { opts, row, deps, lines, reruns, node }
 }
+
+describe('decideLeaseWiden keys on the typed blocked_lease outcome', () => {
+  const deps = {
+    repo: '/nonexistent',
+    readResult: () => ({ kind: 'result' as const, text: 'LEASE_WIDEN: src/server/kernel/k.ts\n' }),
+    inLease: () => false,
+  }
+  const row = (detail: string | null) => ({
+    stream: 'feat-a',
+    mode: 'implement',
+    detail,
+    log: '/l',
+  })
+  it('fires on the producer detail and ignores every other no-commits outcome', () => {
+    const blocked = noCommitsResult({
+      kind: 'blocked_lease',
+      requestedPaths: ['src/server/kernel/k.ts'],
+    })
+    assert.equal(decideLeaseWiden(row(blocked.detail), [], deps).kind, 'hard-fence')
+    for (const other of [
+      noCommitsResult({
+        kind: 'already_on_main',
+        verifiedBy: 'merge_resolved_to_main',
+        tip: 'abc',
+      }),
+      noCommitsResult({ kind: 'blocked_missing_prereq', missing: ['x.ts'] }),
+      noCommitsResult({ kind: 'empty_unexpected', reason: 'none' }),
+    ])
+      assert.equal(decideLeaseWiden(row(other.detail), [], deps).kind, 'not-applicable')
+    assert.equal(decideLeaseWiden(row(null), [], deps).kind, 'not-applicable')
+  })
+})
 
 describe('retryLeaseWiden', () => {
   it('re-dispatches a non-P0 stream once with the widened lease and the host retry section', async t => {
@@ -179,7 +220,7 @@ describe('retryLeaseWiden', () => {
     assert.equal(r.changed, true)
     assert.equal(
       r.rows[0]!.detail,
-      'no-commits lease-widen-needed=scripts/lib/b.mts,src/server/kernel/k.ts,AGENTS.md',
+      'blocked-lease: lease-widen-needed=scripts/lib/b.mts,src/server/kernel/k.ts,AGENTS.md',
     )
     assert.deepEqual(f.lines, [
       '[kovo-dispatch] LEASE_WIDEN_HARD_FENCE job=feat-a outcome=lease-widen-needed ' +

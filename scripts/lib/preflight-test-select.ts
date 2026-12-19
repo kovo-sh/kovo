@@ -37,9 +37,9 @@
  */
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { liveTimingsLocation, readLiveTimings } from './fast-test-timings-live.mts'
 import {
   buildImportGraph,
   buildReverseEdges,
@@ -161,8 +161,9 @@ export interface PreflightTestSelection {
 
 /**
  * Expected per-suite durations, using the same model as the runner's LPT scheduler (`scripts/run-fast-tests.sh`).
- * It takes the checked-in seed, then overlays the host timing history (`KOVO_FAST_TEST_TIMINGS`, default
- * `$XDG_CACHE_HOME/kovo/fast-test-timings.json`; `0`/`off` disables it). Unknown suites get the p90 estimate.
+ * It takes the checked-in seed, then overlays the host's live EMA overlay (`fast-test-timings-live.mts`:
+ * `KOVO_FAST_TEST_TIMINGS`, default `$XDG_CACHE_HOME/kovo/fast-test-timings-live.json`; `0`/`off` disables it).
+ * Unknown suites get the p90 estimate.
  */
 export function readExpectedTimings(
   root: string,
@@ -177,10 +178,9 @@ export function readExpectedTimings(
       if (typeof ms === 'number' && Number.isFinite(ms) && ms >= 0) known.set(file, ms)
   }
   load(resolve(root, TIMINGS_SEED_REL))
-  const host =
-    env.KOVO_FAST_TEST_TIMINGS?.trim() ||
-    join(env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'kovo', 'fast-test-timings.json')
-  if (host !== '0' && host !== 'off') load(host)
+  const live = liveTimingsLocation(env)
+  if (live.kind === 'enabled')
+    for (const [file, ms] of readLiveTimings(live.path).files) known.set(file, ms)
   const sorted = [...known.values()].sort((a, b) => a - b)
   const unknownMs = sorted.length > 0 ? sorted[Math.floor(sorted.length * 0.9)]! : 1000
   return file => known.get(file) ?? unknownMs

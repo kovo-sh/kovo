@@ -530,7 +530,12 @@ describe('CodingProveHost non-AuthZ matrix: vulnerable confirms, clean twin reje
       })
     } else {
       it(`${cell.id}: variant_vulnerable -> confirmed`, async () => {
-        assertConfirmed(await run(cell, 'vuln'))
+        try {
+          assertConfirmed(await run(cell, 'vuln'))
+        } finally {
+          // The vuln twin was the cell's last collector-touching step: overlap the clean twin's drain with later cells.
+          if (cell.overlapCleanDrain) void overlappedCleanTwin(cell)
+        }
       })
     }
 

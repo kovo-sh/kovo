@@ -164,7 +164,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -192,7 +193,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -210,7 +212,8 @@
             "id": "prj_a1",
             "title": "Roadmap",
             "archived": false
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -228,7 +231,8 @@
             "id": "prj_a1",
             "title": "kovo_rb_g2c0ffee0123456789abcdef01234567",
             "archived": false
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "anonExchanges": [
           {
@@ -276,7 +280,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -304,7 +309,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -322,7 +328,8 @@
             "id": "prj_a1",
             "title": "Roadmap",
             "archived": false
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -340,7 +347,8 @@
             "id": "prj_a1",
             "title": "kovo_rb_g2c0ffee0123456789abcdef01234567",
             "archived": false
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "anonExchanges": [
           {
@@ -388,7 +396,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -416,7 +425,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -503,7 +513,8 @@
           },
           "requestHeaders": {
             "authorization": "Bearer kovo-member-session-token-0123456789abcdef"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -531,7 +542,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -552,7 +564,8 @@
           },
           "requestHeaders": {
             "authorization": "Bearer kovo-member-session-token-0123456789abcdef"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -573,7 +586,8 @@
           },
           "requestHeaders": {
             "authorization": "Bearer kovo-member-session-token-0123456789abcdef"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {
@@ -621,7 +635,8 @@
           },
           "responseJson": {
             "error": "rejected"
-          }
+          },
+          "credentialFingerprint": "fp-org-a:member"
         },
         "premise": {
           "kind": "schema_role_annotation",
@@ -649,7 +664,8 @@
           },
           "responseJson": {
             "ok": true
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "beforeReadExchange": {
           "exchangeId": "before",
@@ -667,7 +683,8 @@
             "id": "prj_a1",
             "title": "Roadmap",
             "archived": false
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "afterReadExchange": {
           "exchangeId": "after",
@@ -685,7 +702,8 @@
             "id": "prj_a1",
             "title": "kovo_rb_g2c0ffee0123456789abcdef01234567",
             "archived": false
-          }
+          },
+          "credentialFingerprint": "fp-org-a:owner"
         },
         "anonExchanges": [
           {

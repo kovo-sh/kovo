@@ -1,5 +1,6 @@
 /**
  * R3-06 regression tests (`plans/claude_quality_3.md` §6):
+ * @live-state: verifies the checked-in tests/QUARANTINE.json schema, cap and retired debt
  *  1. `scripts/test-tiers.ts` backlog owner resolution (`parseStreamBacklog`, `isLiveBacklogOwner`)
  *     and explicit verdict-entry classification (`isExplicitVerdictQuarantineEntry`).
  *  2. `checkQuarantineManifest` (`scripts/test-tiers.ts`, run by `scripts/run-fast-tests.sh`) hardened quarantine
@@ -13,7 +14,6 @@
  *     - the case cap only ratchets down (floor 0) and binds the entry count; repealed `autoQuarantine` entries fail.
  *  3. Real `tests/QUARANTINE.json` invariants (in process, no full-repo script spawn): 0 provider-redaction quarantined entries,
  *     the zero case cap (no tooling auto-quarantine) and kernel verdict cap 0, and the full quarantine check.
- *  4. `scripts/check-test-shape.ts` AST detection and monotone downward baseline ratchet.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -21,10 +21,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import {
-  analyzeTestFileShape,
-  scanTestShape,
-} from '../scripts/check-test-shape.ts'
 import {
   checkQuarantineManifest,
   CORE_GATE_INVARIANT_TESTS,
@@ -311,68 +307,4 @@ test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt an
   assert.deepEqual(check.errors, [], 'checked-in QUARANTINE.json failed the quarantine check')
   assert.equal(check.totalQuarantinedCases, qRaw.entries.length)
   assert.equal(check.maxQuarantinedCases, qRaw.maxQuarantinedCases)
-})
-
-// ============================================================================
-// 4. AST-based test-shape ratchet (scripts/check-test-shape.ts)
-// ============================================================================
-
-test('R3-06: check-test-shape.ts flags readFileSync(src/**) + assert.match and enforces downward baseline ratchet', (t) => {
-  const badSource = [
-    "import assert from 'node:assert/strict'",
-    "import { readFileSync } from 'node:fs'",
-    "const src = readFileSync('src/server/example.ts', 'utf8')",
-    'assert.match(src, /internalHelper/)',
-    'assert.doesNotMatch(src, /legacyHelper/)',
-  ].join('\n')
-  const badReport = analyzeTestFileShape(badSource, 'tests/bad-shape.test.ts')
-  assert.equal(badReport.srcTextReadLines.length, 1)
-  assert.equal(badReport.sourceRegexAssertCount, 2)
-
-  // Behavioral test without src/** readFileSync is NEVER flagged, even if it uses assert.match on runtime output.
-  const goodSource = [
-    "import assert from 'node:assert/strict'",
-    "import { readFileSync } from 'node:fs'",
-    "const fixture = readFileSync('tests/fixtures/sample.json', 'utf8')",
-    'assert.match(fixture, /expected-output/)',
-  ].join('\n')
-  const goodReport = analyzeTestFileShape(goodSource, 'tests/good-behavioral.test.ts')
-  assert.equal(goodReport.srcTextReadLines.length, 0)
-  assert.equal(goodReport.sourceRegexAssertCount, 0)
-
-  // Synthetic workspace ratchet test: unlisted new file and count growth both FAIL; reduction PASSES.
-  const dir = makeTempDir(t, 'r306-shape-')
-  const testsDir = join(dir, 'tests')
-  mkdirSync(testsDir, { recursive: true })
-  writeFileSync(join(testsDir, 'existing.test.ts'), badSource)
-  writeFileSync(join(testsDir, 'behavioral.test.ts'), goodSource)
-
-  const passScan = scanTestShape({
-    rootDir: dir,
-    baselineByFile: { 'tests/existing.test.ts': 2 },
-  })
-  assert.equal(passScan.ok, true)
-  assert.equal(passScan.totalSourceRegexAsserts, 2)
-
-  const reducedScan = scanTestShape({
-    rootDir: dir,
-    baselineByFile: { 'tests/existing.test.ts': 3 },
-  })
-  assert.equal(reducedScan.ok, true)
-  assert.equal(reducedScan.reductions.length, 1)
-
-  const grewScan = scanTestShape({
-    rootDir: dir,
-    baselineByFile: { 'tests/existing.test.ts': 1 },
-  })
-  assert.equal(grewScan.ok, false)
-  assert.ok(grewScan.regressions.some(r => r.kind === 'count_increased'))
-
-  const newFileScan = scanTestShape({
-    rootDir: dir,
-    baselineByFile: {},
-  })
-  assert.equal(newFileScan.ok, false)
-  assert.ok(newFileScan.regressions.some(r => r.kind === 'new_file' && r.file === 'tests/existing.test.ts'))
-  // The real-repo scan is the `node scripts/check-test-shape.ts` static guard in scripts/worker-gate.sh (same `ok`).
 })

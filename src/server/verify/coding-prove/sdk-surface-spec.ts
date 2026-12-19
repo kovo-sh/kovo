@@ -297,6 +297,7 @@ export const AUTH_HANDSHAKE_FAILURE_REASONS = [
   'redirect_loop',
   'secret_in_url',
   'secret_foreign_origin',
+  'secret_retired',
   'capture_missing',
   'id_token_unattested',
   'principal_alias_rejected',
@@ -337,6 +338,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
+    "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })`.',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -388,11 +391,13 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
   ),
   diff: member(
-    '<S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>',
-    'Arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
+    '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
+      '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
+    'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
     'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws).',
     "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
-    'jars, two writes or a request after the write fail closed (re-read in `observe`).',
+    'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
+    '(no preparation: it goes in `setup`), after host controls.',
     "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
@@ -517,6 +522,13 @@ interface KovoUsers {
   readonly admin: KovoUser | undefined
   /** Always present: the unauthenticated \`anonymous\` entry every run carries. */
   readonly anon: KovoUser; readonly all: readonly KovoUser[]
+  /**
+   * This round's disposable account: host-minted \`ephemeralEmail\` / \`ephemeralPassword\` placeholders, substituted
+   * only in header / body carriers of \`loginAs\` flow steps and \`newPage\` fills (never a url), masked on every
+   * response. Round-owned: round 2 gets a new account, round end retires it; a \`429\` on a step carrying it retires it
+   * (\`secret_retired\`) and the next call returns a fresh one.
+   */
+  disposable(): { readonly email: string; readonly password: string }
 }
 
 /** A persona handle (\`kovo.personas[i].id\`) or \`'anonymous'\`; it is ALWAYS the 1st argument, before the url. */
@@ -670,12 +682,17 @@ interface KovoSeedResult<C> {
 interface KovoDiffOptions<S> {
   setup?: () => S | Promise<S>
   observe?: (setup: Awaited<S>) => unknown
-  control: (setup: Awaited<S>) => unknown
-  probe: (setup: Awaited<S>) => unknown
+  control?: KovoDiffArm<S>
+  probe: KovoDiffArm<S>
 }
+type KovoDiffArm<S> = (setup: Awaited<S>) => unknown
 /** \`setup\`: what \`setup\` returned (\`undefined\` without one); each arm's attributed response. */
 interface KovoDiffResult<S> {
   readonly setup: Awaited<S>; readonly control: KovoResponse; readonly probe: KovoResponse
+}
+/** Without a \`control\` arm: the host-synthesized negative controls alone, so \`control\` is \`null\`. */
+interface KovoDiffHostControlResult<S> {
+  readonly setup: Awaited<S>; readonly control: null; readonly probe: KovoResponse
 }
 
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */

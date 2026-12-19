@@ -37,6 +37,7 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { Attested, AttestedExchangeRef, EvidenceViewSeal } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
@@ -112,24 +113,29 @@ type ResponseSighting =
 type Seen = Extract<ResponseSighting, { kind: 'seen' }>
 const seenOther = (uri: boolean): Seen => ({ kind: 'seen', exactLeaves: 0, otherSlots: 1, uri })
 
+/**
+ * `view` carries `needle` at least `times` times: a decimal-integer needle only as a whole token (`3` in `/items/3`,
+ * never in `h3`, `#333` or `2023`), any other needle as a raw substring.
+ */
+function occursIn(view: string, needle: string, times: 1 | 2): boolean {
+  if (isDecimalIntKey(needle)) return carriesToken(view, needle, times)
+  const first = view.indexOf(needle)
+  return first >= 0 && (times === 1 || view.indexOf(needle, first + needle.length) >= 0)
+}
+
 function presenceIn(planes: readonly string[], needle: string): Presence {
   let unreadable = false
   for (const plane of planes) {
-    const s = searchDecodedPlane(plane, view => view.toLowerCase().includes(needle))
+    const s = searchDecodedPlane(plane, view => occursIn(view.toLowerCase(), needle, 1))
     if (s.kind === 'found') return 'found'
     if (s.kind === 'inconclusive') unreadable = true
   }
   return unreadable ? 'unreadable' : 'absent'
 }
 
-function hasAtLeastTwo(haystack: string, needle: string): boolean {
-  const first = haystack.indexOf(needle)
-  return first >= 0 && haystack.indexOf(needle, first + needle.length) >= 0
-}
-
 /** The value is in `text` exactly once on every decoded view (`unreadable` on an inconclusive decode). */
 function soleOccurrence(text: string, needle: string): boolean | 'unreadable' {
-  const twice = searchDecodedPlane(text, view => hasAtLeastTwo(view.toLowerCase(), needle))
+  const twice = searchDecodedPlane(text, view => occursIn(view.toLowerCase(), needle, 2))
   return twice.kind === 'inconclusive' ? 'unreadable' : twice.kind !== 'found'
 }
 
