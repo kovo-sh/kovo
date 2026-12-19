@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { describe, it } from 'node:test'
 import {
@@ -373,5 +374,13 @@ describe('qa-ui-crawler geometry & anomaly classifiers', () => {
       ],
     })
     assert.deepEqual(classifyGeometrySnapshot(snap, baseCtx), [])
+  })
+})
+
+describe('qa-ui-crawler CLI entry point (real process)', () => {
+  it('loads the split module graph and prints usage on --help', () => {
+    const r = spawnSync(process.execPath, ['scripts/qa-ui-crawler.ts', '--help'], { encoding: 'utf8', timeout: 30_000 })
+    assert.equal(r.status, 0, `${r.stdout}${r.stderr}`)
+    assert.match(r.stdout, /Usage: node scripts\/qa-ui-crawler\.ts/)
   })
 })
