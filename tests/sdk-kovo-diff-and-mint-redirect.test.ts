@@ -95,9 +95,9 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, teardown and
     ])
     assert.deepEqual(out, { control: { view: 'ex3' }, probe: { view: 'ex5' } })
     assert.ok(Object.isFrozen(out))
-    // The teardown cleanup receives what setup returned.
+    // The teardown cleanup receives what setup returned and the arms' result.
     const [cleanup] = r.cleanups
-    assert.deepEqual(cleanup?.args(), [{ id: 7 }])
+    assert.deepEqual(cleanup?.args(), [{ id: 7 }, out])
   })
 
   it('registers teardown before setup, so it still runs when an arm throws; nothing is bound', async () => {
@@ -115,7 +115,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, teardown and
     )
     assert.equal(r.log[0], 'afterEach registered')
     assert.equal(r.cleanups.length, 1)
-    assert.deepEqual(r.cleanups[0]!.args(), ['seed'])
+    assert.deepEqual(r.cleanups[0]!.args(), ['seed', null])
     assert.deepEqual(r.bound, [])
   })
 

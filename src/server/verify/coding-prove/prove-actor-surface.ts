@@ -14,7 +14,8 @@
  *   - `anon`     — the unauthenticated `kovo.personas` entry: ALWAYS present (`sandboxPersonaViews` appends it to
  *                  every run), so it is typed non-optional; a persona list without one fails closed.
  * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
- * lists every user in `kovo.personas` order. Every user also drives live Playwright pages bound to its host-custodied jar
+ * lists every user in `kovo.personas` order. `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for
+ * a topology the slots do not name); an unknown id fails fast with the known ids. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.
  *
  * `user.loginAs(target | externalFlow)` — a fresh host sign-in, resolved as a NEW user bound to the persona the host
@@ -48,9 +49,13 @@ const KOVO_SYNC_USAGE =
   'await kovo.sync([() => userA.fetch(urlA, initA), () => userB.fetch(urlB, initB), ...]) -> responses in index ' +
   `order; each thunk issues exactly one request; 2..${BURST_ARM_CEILING} arms`
 
-/** One `kovo.users` entry: the persona view plus its brokered request and secret capabilities. */
-export interface SandboxUser extends SandboxPersonaView {
+/** One host-custodied jar: Web-`fetch`-shaped brokered sends as its persona (the causal slot resolver's lineage). */
+export interface SandboxJar {
   readonly fetch: (url: unknown, init?: unknown) => Promise<unknown>
+}
+
+/** One `kovo.users` entry: the persona view plus its brokered request and secret capabilities. */
+export interface SandboxUser extends SandboxPersonaView, SandboxJar {
   readonly secret: (slot: unknown) => unknown
   /** A live Playwright page as this persona; tracked and closed on round exit. */
   readonly newPage: (options?: unknown) => Promise<KovoPage>
@@ -189,6 +194,22 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   const users = deps.personas.map(userOf)
   const slots = userSlotsOf(users)
   return Object.freeze({ ...slots, all: Object.freeze(users) })
+}
+
+const USER_USAGE = "const user = kovo.user(kovo.personas[i].id) (a kovo.personas id, 'anonymous' included)"
+
+/** `kovo.user(id)`: the `kovo.users` entry of a `kovo.personas` id; an unknown id fails fast with the known ids. */
+export function kovoUserApi(users: KovoUsers): (id: unknown) => SandboxUser {
+  const byId = new Map(users.all.map(u => [u.id, u]))
+  return id => {
+    const user = typeof id === 'string' ? byId.get(id) : undefined
+    if (user !== undefined) return user
+    throw new ProveSandboxApiMisuseError(
+      `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
+        [...byId.keys()].join(', '),
+      USER_USAGE,
+    )
+  }
 }
 
 const syncMisuse = (problem: string, code = 'sandbox_api_misuse'): ProveSandboxApiMisuseError =>

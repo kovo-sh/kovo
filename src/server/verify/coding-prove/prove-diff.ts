@@ -1,7 +1,7 @@
 /**
  * `kovo.diff({ setup?, observe?, control, probe, teardown? })` (`layer: verify`): the SDK v2 differential primitive.
  *
- *   setup() > control(s) > observe(s) > probe(s) > observe(s) ; teardown(s) registered as an `afterEach` cleanup
+ *   setup() > control(s) > observe(s) > probe(s) > observe(s) ; teardown(s, result) registered as an `afterEach`
  *
  * where `s` is what `setup` returned (`undefined` without one). Each phase runs in its own async context: an
  * {@link ExchangeScope} (`prove-bracket.ts`) records every `kovo.http` / `user.fetch` exchange it sends, and the arm
@@ -9,9 +9,10 @@
  * an arm is that arm's own blank browser context and is closed when the arm ends (no cookie / storage bleed between
  * `control` and `probe`).
  *
- * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange, its single state-changing request,
- * else its single request; anything else (no request, two writes, two reads) fails closed as `sandbox_api_misuse`
- * before settlement. The attributed exchanges are bound through the round's `kovo.bind` path (`control`, `probe`,
+ * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange by the tag-free causal slot resolver
+ * (`prove-causal-slot-resolver.ts`): its single state-changing request (as its last request), else its single request,
+ * all sent by one jar; anything else (no request, two jars, two writes, a request after the write, two reads) fails
+ * closed as `sandbox_api_misuse` before settlement. The attributed exchanges are bound through the round's `kovo.bind` path (`control`, `probe`,
  * `beforeRead`, `afterRead`), the one authoritative slot assignment settlement reads; a preparation request inside an
  * arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched kernel still judges.
  *
@@ -20,11 +21,10 @@
  * write a tenancy settlement anchors on); any other setup stays unbound preparation. Every completed call is recorded
  * (`DiffCallRecord`) for the host's post-round auto-settlement reading (`prove-auto-settle.ts`).
  *
- * `teardown` is registered BEFORE `setup` runs, so it runs after settlement on every round, also when a phase throws.
- * Returns `{ control, probe }`: the response view of each arm's attributed exchange.
+ * `teardown` is registered BEFORE `setup` runs, so it runs after settlement on every round, also when a phase throws;
+ * its 2nd argument is the call's `{ control, probe }` result, `null` when the arms did not complete. Returns `{ control, probe }`: the response view of each arm's attributed exchange.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   countPrimitiveCall,
   primitiveOptions,
@@ -32,6 +32,7 @@ import {
   type ChoreographyDeps,
   type ScriptCallback,
 } from './prove-bracket.ts'
+import { causalSlotRefusalMessage, resolveCausalSlot } from './prove-causal-slot-resolver.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -40,7 +41,7 @@ import { unboxRealmValue } from './vm-rejection-scope.ts'
 const DIFF_USAGE =
   'const { control, probe } = await kovo.diff({ setup?: () => s, observe?: s => owner.fetch(readUrl), ' +
   'control: s => owner.fetch(url, init), probe: s => outsider.fetch(url, init), ' +
-  "teardown?: s => owner.fetch(url, { method: 'DELETE' }) })"
+  "teardown?: (s, result) => owner.fetch(url, { method: 'DELETE' }) })"
 
 const DIFF_KEYS = ['setup', 'observe', 'control', 'probe', 'teardown'] as const
 
@@ -85,20 +86,14 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.diff: ${problem}`, DIFF_USAGE)
 
-/** The one exchange a phase is attributed to: its single state-changing request, else its single request. */
+/** The one exchange a phase is attributed to (`resolveCausalSlot`); a refusal fails closed before any bind. */
 function attributedExchange(
   label: DiffArmLabel,
   recorded: readonly RecordedProveExchange[],
 ): RecordedProveExchange {
-  const writes = recorded.filter(e => !isReplaySafeReadMethod(e.method))
-  if (writes.length === 1) return writes[0]!
-  if (writes.length === 0 && recorded.length === 1) return recorded[0]!
-  throw misuse(
-    recorded.length === 0
-      ? `${label} must await at least one request`
-      : `${label} sent ${recorded.length} requests (${writes.length} state-changing); a phase is attributed to ` +
-          'its one state-changing request, else its one request: move preparation into setup',
-  )
+  const resolved = resolveCausalSlot(recorded)
+  if (resolved.kind === 'resolved') return resolved.exchange
+  throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
 }
 
 /** Run one phase in its own arm context and an unforced recording scope; its pages close when it ends. */
@@ -144,8 +139,9 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     ]
     countPrimitiveCall(deps, 'diff')
     let setupValue: unknown = undefined
-    // Registered before any phase runs: the cleanup runs after settlement even when a phase throws.
-    if (teardown !== null) deps.afterEach(teardown, () => [setupValue])
+    let result: DiffResult | null = null
+    // Registered before any phase runs: the cleanup runs after settlement even when a phase throws (result `null`).
+    if (teardown !== null) deps.afterEach(teardown, () => [setupValue, result])
     const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
@@ -176,7 +172,8 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         probe: probeEx.exchangeId,
         afterRead: afterEx?.exchangeId ?? null,
       })
-      return Object.freeze({ control: deps.view(controlEx), probe: deps.view(probeEx) })
+      result = Object.freeze({ control: deps.view(controlEx), probe: deps.view(probeEx) })
+      return result
     })
   }
 }
