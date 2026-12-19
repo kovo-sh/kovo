@@ -132,7 +132,11 @@ import {
   priorRunGrantsOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
+import {
+  inferPathTemplate,
+  type RoundExecutionResult,
+  type RoundState,
+} from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import { settleCanarylessCausalWrite } from './prove-canaryless-write-settlement.ts'

@@ -235,7 +235,9 @@ export function tenancySettledResult(
   const result = tenancyVerdictResult(verdict, probe.path, exchanges)
   const gap = tenancyUnobservedGapOf(verdict, probe)
   if (gap === null) return result
-  const kernelCode = verdict.subReason ? `${verdict.rejectedBy}/${verdict.subReason}` : verdict.rejectedBy
+  const kernelCode = verdict.subReason
+    ? `${verdict.rejectedBy}/${verdict.subReason}`
+    : verdict.rejectedBy
   return {
     ...result,
     reasonCode: gap,

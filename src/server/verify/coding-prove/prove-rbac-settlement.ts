@@ -178,7 +178,11 @@ function probeServedFactOf(probe: RecordedProveExchange): ProbeServedFact {
   const fact = buildOracleFactGraph([view]).exchangesById.get(oracleFactId(view))
   if (!fact) return { served: false, semanticOutcome: 'unobserved', typedDenial: false }
   const typedDenial = fact.hasTypedDenialError
-  return { served: fact.semanticOutcome === 'ok' && !typedDenial, semanticOutcome: fact.semanticOutcome, typedDenial }
+  return {
+    served: fact.semanticOutcome === 'ok' && !typedDenial,
+    semanticOutcome: fact.semanticOutcome,
+    typedDenial,
+  }
 }
 
 /** Raw facts of a probe the target did not serve, beside the kernel's own reject (advisory text only). */
@@ -574,31 +578,29 @@ export async function settleProveIntraTenantRbac(
     if (!served.served) deps.onCounter('coding_prove.rbac.probe_not_served')
     const rtd = allowGap ? refusedBesideProbe(deps, exchanges, probe, mutationMarker) : null
     if (rtd?.kind === 'confirmed') return refusedThenDoneConfirmed(rtd)
-    const pivot =
-      allowGap
-        ? peerWritePivotOf(
-            probeOp,
-            probeOp.isReadOperation
-              ? [...pairedPersonas, ...deps.personas.map(p => p.id)]
-              : pairedPersonas,
-            tenant,
-            deps.personaInfoOf,
-          )
-        : null
+    const pivot = allowGap
+      ? peerWritePivotOf(
+          probeOp,
+          probeOp.isReadOperation
+            ? [...pairedPersonas, ...deps.personas.map(p => p.id)]
+            : pairedPersonas,
+          tenant,
+          deps.personaInfoOf,
+        )
+      : null
     if (pivot) deps.onCounter('coding_prove.rbac.peer_write_pivot')
     // The premise gap's typed facts: the hint renders exactly these, the rejection facts carry them (never the prose).
-    const gap: RolePremiseGapFacts | null =
-      allowGap
-        ? {
-            kind: 'role_premise_gap',
-            probeMethod: probe.method,
-            denialWitnessCount,
-            unresolved,
-            ...writeDenial,
-            autoGuardUnresolved: auto?.kind === 'unbound' && auto.reason ? auto.reason : null,
-            peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
-          }
-        : null
+    const gap: RolePremiseGapFacts | null = allowGap
+      ? {
+          kind: 'role_premise_gap',
+          probeMethod: probe.method,
+          denialWitnessCount,
+          unresolved,
+          ...writeDenial,
+          autoGuardUnresolved: auto?.kind === 'unbound' && auto.reason ? auto.reason : null,
+          peerPivot: pivot ? { route: pivot.route, mode: pivot.mode, peers: pivot.peers } : null,
+        }
+      : null
     const topology =
       code === CROSS_TENANT_DENIAL_CODE
         ? tenancyTopologyGapOf(exchanges, probe, crossTenantPivotOf(probeOp))

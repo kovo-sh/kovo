@@ -127,7 +127,11 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
   const anonLike: readonly (readonly [string, RecordedProveExchange[]])[] = [
     [
       'same 302 + same resolved Location as anon',
-      [owner, bounce('p', 'reader', 2, '/login', 'probe'), bounce('a', 'anonymous', 3, `${ORIGIN}/login`)],
+      [
+        owner,
+        bounce('p', 'reader', 2, '/login', 'probe'),
+        bounce('a', 'anonymous', 3, `${ORIGIN}/login`),
+      ],
     ],
     [
       'same 404 as the anon control',
@@ -147,8 +151,14 @@ describe('a) intra_tenant_rbac: a probe answered like the anonymous control sett
       assert.equal(calls.kernel, 1)
       assert.equal(out.facts, undefined, JSON.stringify(out.facts))
       assert.equal(out.intentReview, undefined)
-      assert.match(out.hint ?? '', / probe_outcome=\w+ probe=POST \/settings\/:id status=(302|404) /)
-      assert.ok(calls.counters.includes('coding_prove.rbac.probe_not_served'), calls.counters.join('\n'))
+      assert.match(
+        out.hint ?? '',
+        / probe_outcome=\w+ probe=POST \/settings\/:id status=(302|404) /,
+      )
+      assert.ok(
+        calls.counters.includes('coding_prove.rbac.probe_not_served'),
+        calls.counters.join('\n'),
+      )
       assert.ok(!calls.counters.includes('coding_prove.rbac.probe_matches_anon_denial'))
     })
   }
