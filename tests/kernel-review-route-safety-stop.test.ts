@@ -1,7 +1,7 @@
 /**
- * R305-GEMINI-SPILLOVER safety-stop ladder of the async post-merge kernel review (scripts/lib/kernel-review-route.mts):
- *   - a standard-route exit 42 moves the SAME review to Opus Cyber, then (Cyber out) to Neon at 160% summed remote
- *     Gemini, else `wait` at 140%; other reviews stay on Opus;
+ * R305-OPUS-ONLY safety-stop ladder of the async post-merge kernel review (scripts/lib/kernel-review-route.mts):
+ *   - a standard-route exit 42 moves the SAME review to Opus Cyber, then (Cyber out or stopped) to `wait`; other
+ *     reviews stay on Opus;
  *   - a safety-stopped session is never a verdict: the real loop, pool-placed, whose reviewer printed and wrote
  *     `VERDICT: APPROVED` before exit 42 classifies as `safety_stop` and records no verdict;
  *   - the hourly Opus probe that safety-stops re-stamps the outage and never clears it;
@@ -13,7 +13,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { type TestContext, test } from 'node:test'
-import type { AgyNodeRecord } from '../scripts/lib/agy-node-registry.mts'
 import { runPooledRedblue } from '../scripts/lib/kernel-post-review-pool-session.mts'
 import {
   KERNEL_REVIEW_ROUTE_FILE,
@@ -32,18 +31,6 @@ const ROOT = resolve(import.meta.dirname, '..')
 const LOOP = join(ROOT, 'scripts', 'kernel-redblue-loop.mjs')
 const FAKE_POOL = join(ROOT, 'tests', 'helpers', 'fake-pool-scheduler.mts')
 const T0 = Date.parse('2026-12-19T18:00:00.000Z')
-const node = (name: string, pct: number): AgyNodeRecord => ({
-  node: name,
-  online: true,
-  agyVersion: '1.0.0',
-  signedIn: true,
-  account: `acct-${name}`,
-  accountMasked: null,
-  geminiRemainingPct: pct,
-  updatedAt: new Date(T0 - 60_000).toISOString(),
-})
-const at160 = () => [node('node-b', 90), node('node-c', 70)]
-const at140 = () => [node('node-b', 70), node('node-c', 70)]
 const stateDir = (t: TestContext) => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-kr-stop-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -57,53 +44,47 @@ const end = (
   e: ReviewerSessionEnd,
   now: number,
 ) => recordReviewerSessionEnd({ stateDir: dir, reviewId, route, end: e, now })
-const decide = (dir: string, reviewId: string, nodes: () => AgyNodeRecord[], now: number) =>
-  nextKernelReviewRoute({ stateDir: dir, reviewId, nodes, now })
+const decide = (dir: string, reviewId: string, now: number) =>
+  nextKernelReviewRoute({ stateDir: dir, reviewId, now })
 const doc = (dir: string) => JSON.parse(readFileSync(join(dir, KERNEL_REVIEW_ROUTE_FILE), 'utf8'))
 
-test('a standard-route exit 42 routes the same review to cyber, then neon at 160%, then wait at 140%', t => {
+test('a standard-route exit 42 routes the same review to cyber, then (Cyber out) to wait', t => {
   const dir = stateDir(t)
   const note = end(dir, 'k1', { kind: 'opus' }, STOP, T0)
   assert.equal(note, 'tier=opus safety_stop escalate=cyber')
-  assert.deepEqual(decide(dir, 'k1', at160, T0 + 1), { route: { kind: 'cyber' }, probe: false })
+  assert.deepEqual(decide(dir, 'k1', T0 + 1), { route: { kind: 'cyber' }, probe: false })
   // Only that review left Opus: no outage was opened.
-  assert.deepEqual(decide(dir, 'k2', at160, T0 + 2), { route: { kind: 'opus' }, probe: false })
+  assert.deepEqual(decide(dir, 'k2', T0 + 2), { route: { kind: 'opus' }, probe: false })
   assert.equal(doc(dir).opusOutage, null)
-  // Cyber is out (a typed quota error): Neon at 160%, wait at 140%.
+  // Cyber is out (a typed quota error): that review waits.
   const quota = { kind: 'quota_outage', detail: 'http=429 type=rate_limit_error' } as const
   end(dir, 'k1', { kind: 'cyber' }, quota, T0 + 3)
-  assert.deepEqual(decide(dir, 'k1', at160, T0 + 4).route, { kind: 'neon', node: 'node-b' })
-  const w = decide(dir, 'k1', at140, T0 + 5).route
-  assert.deepEqual(w, {
-    kind: 'wait',
-    reason: 'opus_safety_stop_cyber_outage_gemini_below_150pct:sum=140',
-  })
+  const w = decide(dir, 'k1', T0 + 5).route
+  assert.deepEqual(w, { kind: 'wait', reason: 'opus_safety_stop_cyber_outage' })
   assert.equal(existsSync(ledgerPath(dir)), false, 'a wait writes no ledger row')
   const lines = kernelReviewRouteStatusLines(dir)
   assert.match(lines[0]!, /kernel_review_route: opus cyber_outage since=.*last=reviewer=wait/)
   assert.match(lines.at(-1)!, /^ {4}k1: safety_stop tiers=opus escalate=cyber at=/)
 })
 
-test('a Cyber safety stop on top escalates to neon, a Neon stop waits, and a verdict drops the record', t => {
+test('a Cyber safety stop on top waits, and a verdict drops the record', t => {
   const dir = stateDir(t)
   end(dir, 'k1', { kind: 'opus' }, STOP, T0)
   const cyberStop = { kind: 'safety_stop', detail: 'reviewer=cyber exit=42' } as const
   assert.equal(
     end(dir, 'k1', { kind: 'cyber' }, cyberStop, T0 + 1),
-    'tier=opus-cyber safety_stop escalate=neon',
+    'tier=opus-cyber safety_stop escalate=wait',
   )
-  assert.deepEqual(decide(dir, 'k1', at160, T0 + 2).route, { kind: 'neon', node: 'node-b' })
-  assert.deepEqual(decide(dir, 'k1', at140, T0 + 3).route, {
+  assert.deepEqual(decide(dir, 'k1', T0 + 2).route, {
     kind: 'wait',
-    reason: 'opus_cyber_safety_stop_gemini_below_150pct:sum=140',
+    reason: 'opus_safety_stop_cyber_safety_stop',
   })
-  end(dir, 'k1', { kind: 'neon', node: 'node-b' }, STOP, T0 + 4)
-  assert.deepEqual(decide(dir, 'k1', at160, T0 + 5).route, {
-    kind: 'wait',
-    reason: 'safety_stop_on_every_tier',
-  })
-  const verdict = { kind: 'verdict', status: 'approved' } as const
-  end(dir, 'k1', { kind: 'neon', node: 'node-b' }, verdict, T0 + 6)
+  assert.match(
+    kernelReviewRouteStatusLines(dir).at(-1)!,
+    /k1: safety_stop tiers=opus,cyber escalate=wait/,
+  )
+  const verdict = { kind: 'verdict', status: 'approved', startedAt: T0 + 5 } as const
+  end(dir, 'k1', { kind: 'cyber' }, verdict, T0 + 6)
   assert.deepEqual(doc(dir).safetyStops, {})
 })
 
@@ -169,11 +150,11 @@ process.exitCode = 42
   assert.equal(res.status, 'handoff')
   assert.equal(res.exit, 42)
   assert.match(res.safetyStop ?? '', /^reviewer=opus node=fake-node-1 exit=42/)
-  const e = classifyReviewerSessionEnd(res)
+  const e = classifyReviewerSessionEnd({ ...res, startedAt: T0 })
   assert.equal(e.kind, 'safety_stop')
   // Even a loop that reported a verdict status alongside the stop stays a safety stop.
   assert.equal(
-    classifyReviewerSessionEnd({ ...res, status: 'approved', exit: 0 }).kind,
+    classifyReviewerSessionEnd({ ...res, status: 'approved', exit: 0, startedAt: T0 }).kind,
     'safety_stop',
   )
   const state = stateDir(t)
@@ -192,7 +173,7 @@ process.exitCode = 42
   )
   assert.equal(plan.status, 0, plan.stderr)
   const p = JSON.parse(plan.stdout)
-  assert.deepEqual(p.dispatchRoute, { kind: 'cyber', placement: { kind: 'pool' } })
+  assert.deepEqual(p.dispatchRoute, { kind: 'cyber', refusal: null })
   assert.deepEqual(p.reviewer.args.slice(1, 7), [
     '--tier',
     'standard',
@@ -208,18 +189,15 @@ test('the hourly probe that safety-stops re-stamps the Opus outage and never cle
   const dir = stateDir(t)
   end(dir, 'k0', { kind: 'opus' }, { kind: 'quota_outage', detail: 'http=503 type=x' }, T0)
   const probeAt = T0 + R305_GEMINI_SPILLOVER_OPUS_RETRY_MS
-  assert.deepEqual(decide(dir, 'k2', at160, probeAt), { route: { kind: 'opus' }, probe: true })
+  assert.deepEqual(decide(dir, 'k2', probeAt), { route: { kind: 'opus' }, probe: true })
   end(dir, 'k2', { kind: 'opus' }, STOP, probeAt + 5000)
   const o = doc(dir).opusOutage
   assert.equal(o.since, new Date(T0).toISOString())
   assert.equal(o.checkedAt, new Date(probeAt + 5000).toISOString())
   assert.equal(o.detail, 'http=503 type=x')
-  // Held another hour: no review goes to Opus; the stopped probe review climbs to Cyber.
-  assert.deepEqual(decide(dir, 'k3', at160, probeAt + 60_000).route, {
-    kind: 'neon',
-    node: 'node-b',
-  })
-  assert.deepEqual(decide(dir, 'k2', at160, probeAt + 61_000).route, { kind: 'cyber' })
+  // Held another hour: no review goes to Opus; every review (the stopped probe review too) climbs to Cyber.
+  assert.deepEqual(decide(dir, 'k3', probeAt + 60_000).route, { kind: 'cyber' })
+  assert.deepEqual(decide(dir, 'k2', probeAt + 61_000).route, { kind: 'cyber' })
 })
 
 test('the hand-recorded opusOutage stopgap parses as a normal outage', t => {
@@ -241,10 +219,9 @@ test('the hand-recorded opusOutage stopgap parses as a normal outage', t => {
       kernelReviewRouteStatusLines(dir)[0]!,
       /kernel_review_route: opus_outage since=2026-12-19T17:58:00Z .*next_opus_probe=2026-12-19T18:58:00.000Z/,
     )
-    assert.deepEqual(decide(dir, 'k1', at160, T0).route, { kind: 'neon', node: 'node-b' })
-    assert.equal(decide(dir, 'k2', at140, T0 + 1).route.kind, 'wait')
+    assert.deepEqual(decide(dir, 'k1', T0).route, { kind: 'cyber' })
     // An hour on, the probe stamps the outage it read (kept, never dropped by the rewrite).
-    const probe = decide(dir, 'k3', at160, Date.parse('2026-12-19T18:58:00Z'))
+    const probe = decide(dir, 'k3', Date.parse('2026-12-19T18:58:00Z'))
     assert.deepEqual(probe, { route: { kind: 'opus' }, probe: true })
     assert.equal(doc(dir).opusOutage.since, '2026-12-19T17:58:00Z')
     assert.equal(doc(dir).opusOutage.checkedAt, '2026-12-19T18:58:00.000Z')

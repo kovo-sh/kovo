@@ -24,7 +24,7 @@
  *          dispatch, then Round N+1. P1-only (ADVISORY) never dispatches the author. An APPROVED that fails ONLY the
  *          format gates (corpus / pin / trailers) gets FORMAT_RETRY_BUDGET in-round reviewer retries.
  *   2. `dispatch-worker.mjs` exit 42 (`safety_stops` / model-downgrade handoff) stops the loop cleanly with exit 42 and
- *      a concise handoff summary so the coordinator escalates to Gemini Neon on the preserved worktree.
+ *      a concise handoff summary so the post-merge route escalates to Opus Cyber (else waits) on the preserved worktree.
  *
  * Hard timeouts (bls-05 K-18b): every child is bounded so a hung dispatch / fuzz / gate / git step can never silently
  * stall the 24h review SLA. Dispatch sessions get `--dispatch-timeout-ms` (default 3h), every other step
@@ -52,7 +52,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { INFRA_FAULT_EXIT, childVerdict, gateVerdict } from './lib/merge-infra-verdict.mts'
 import { reapWorktreeOrphans, runProcess } from './lib/redblue-dispatch-process.mts'
 import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
-import { AUTHOR_LAUNCH, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-redblue-reviewer-launch.mts'
+import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-redblue-reviewer-launch.mts'
 import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/redblue-pool-preflight.mts'
 import { recutCloserPreflightTip } from './lib/redblue-closer-preflight.mts'
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
@@ -106,8 +106,7 @@ Options:
   --max-fuzz-fixes <n>    Author fix attempts for a red fuzz gate before giving up (default ${DEFAULT_MAX_FUZZ_FIXES}).
   --fuzz-attested <sha>   The caller already ran the fuzz suite green at <sha> on a pool node: the gate is green only
                           while the worktree is exactly <sha> and clean (needs --max-rounds 1 --max-fuzz-fixes 0).
-  --reviewer-model <id>   Concrete reviewer model id for the Reviewed-by trailer (default ${DEFAULT_REVIEWER_MODEL}).
-                          gemini-4-neon-high runs the AgY review CLI on --reviewer-node <node> (pool placement only).
+  --reviewer-model <id>   Reviewer model id for the Reviewed-by trailer: the Opus reviewer ${DEFAULT_REVIEWER_MODEL} (the default).
   --reviewer-route cyber  Run the Opus reviewer on Opus Cyber (dispatch-worker --model opus-cyber; post-merge safety-stop ladder).
   --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
                           Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
@@ -126,7 +125,7 @@ Options:
 
 Env: KOVO_REDBLUE_DISPATCH_BIN (dispatch-worker replacement / test mock), KOVO_REDBLUE_LOG_DIR,
 KOVO_STATE_DIR (default ~/.config/kovo).
-Exit codes: 0 approved, 1 not approved, ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} dispatch-worker handoff (escalate to Gemini Neon).
+Exit codes: 0 approved, 1 not approved, ${USAGE_EXIT_CODE} usage error, ${HANDOFF_EXIT_CODE} dispatch-worker handoff (escalate to Opus Cyber).
 `
 
 export class RedBlueUsageError extends Error {
@@ -139,7 +138,7 @@ export class RedBlueUsageError extends Error {
 const VALUE_FLAGS = new Map([
   ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'], ['--recut-from', 'recutFrom'],
   ['--fuzz-test', 'fuzzTest'], ['--max-fuzz-fixes', 'maxFuzzFixes'], ['--reviewer-model', 'reviewerModel'], ['--log-dir', 'logDir'],
-  ['--reviewer-node', 'reviewerNode'], ['--reviewer-route', 'reviewerRoute'],
+  ['--reviewer-route', 'reviewerRoute'],
   ['--review-id', 'reviewId'], ['--dispatch-timeout-ms', 'dispatchTimeoutMs'], ['--step-timeout-ms', 'stepTimeoutMs'],
   ['--fuzz-attested', 'fuzzAttested'], ['--verdict-grace-ms', 'verdictGraceMs'], ['--prior-gate-failures', 'priorGateFailures'],
 ])
@@ -157,7 +156,7 @@ export function parseArgs(argv) {
     worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
     maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
     dispatchTimeoutMs: DEFAULT_DISPATCH_TIMEOUT_MS, stepTimeoutMs: DEFAULT_STEP_TIMEOUT_MS, fuzzAttested: undefined,
-    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined, reviewerNode: undefined,
+    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined,
     reviewerRoute: undefined,
     dryRun: false, help: false,
   }
@@ -399,14 +398,14 @@ export function buildPlan(opts, { worktree, env = process.env, logDir }) {
   const session = (role) => {
     const l = launches[role]
     const { command, prefix } = resolveDispatchCommand(env, l)
-    return { command, placement: l.placement, args: [...prefix, ...l.flags, '--worktree', worktree,
+    return { command, args: [...prefix, ...l.flags, '--worktree', worktree,
       '--prompt-file', `<logDir>/${role}-r<N>.prompt.md`, '--log', `<logDir>/${role}-r<N>.dispatch.log`, ...l.tail] }
   }
   return {
     tool: 'kernel-redblue-loop', worktree, base: opts.base, bypassId: opts.bypassId, maxRounds: opts.maxRounds,
     maxFuzzFixes: opts.maxFuzzFixes, reviewerModel: opts.reviewerModel, reviewId: opts.reviewId ?? null, logDir,
     timeoutsMs: { dispatch: opts.dispatchTimeoutMs, step: opts.stepTimeoutMs, git: GIT_STEP_TIMEOUT_MS },
-    dispatchRoute: { kind: launches.review.route, placement: launches.review.placement },
+    dispatchRoute: { kind: launches.review.route, refusal: proxyModelRefusal(launches.review, opts.reviewerModel, env) },
     corpusCase: `${CORPUS_DIR}/${opts.bypassId}.json`,
     fuzzGate: opts.fuzzAttested
       ? { attested: opts.fuzzAttested } : { command: process.execPath, args: ['--test', opts.fuzzTest], cwd: worktree },
@@ -451,10 +450,8 @@ export async function runRedBlueLoop(options, deps = {}) {
   const now = deps.now ?? Date.now
   const poolPreflight = deps.preflight ?? runPoolPreflight
   /** Where a dispatch-worker session runs: here (`run`), or the caller's placement (lib/kernel-post-review-pool-session). */
-  const dispatchRun = deps.dispatch ?? ((s) => s.placement.kind === 'agy_node'
-    ? Promise.reject(new RedBlueStepError(`${s.route} session pinned to AgY node ${s.placement.node} needs pool placement`, 'error'))
-    : run(s.command, [...s.prefix, ...s.flags, '--worktree', s.worktree, '--prompt-file', s.promptFile, '--log', s.dispatchLog,
-      ...s.tail], {
+  const dispatchRun = deps.dispatch ?? ((s) => run(s.command, [...s.prefix, ...s.flags, '--worktree', s.worktree,
+    '--prompt-file', s.promptFile, '--log', s.dispatchLog, ...s.tail], {
     cwd: s.worktree, logPath: s.stdoutLog, timeoutMs: s.timeoutMs, processGroup: true, doneFile: s.doneFile,
     env: { ...s.env, ...s.extraEnv },
   }))
@@ -531,13 +528,14 @@ export async function runRedBlueLoop(options, deps = {}) {
     const promptFile = join(logDir, `${tag}.prompt.md`)
     writeFileSync(promptFile, prompt)
     const launch = role === 'review' ? reviewerLaunch(opts) : AUTHOR_LAUNCH
-    const placed = launch.placement.kind === 'agy_node' ? ` node=${launch.placement.node}` : ''
-    event('dispatch_route', { role, round, route: launch.route, node: launch.placement.node ?? null })
+    const refusal = proxyModelRefusal(launch, opts.reviewerModel, env)
+    event('dispatch_route', { role, round, route: launch.route, refusal })
+    if (refusal !== null) throw new RedBlueStepError(`${role} dispatch refused: ${refusal}`, 'error')
     const spec = { ...resolveDispatchCommand(env, launch), flags: launch.flags, tail: launch.tail, program: launch.program,
-      route: launch.route, placement: launch.placement, worktree, promptFile, dispatchLog: join(logDir, `${tag}.dispatch.log`),
+      route: launch.route, worktree, promptFile, dispatchLog: join(logDir, `${tag}.dispatch.log`),
       stdoutLog: join(logDir, `${tag}.stdout.log`), timeoutMs: opts.dispatchTimeoutMs, doneFile, env,
       extraEnv: { KOVO_REDBLUE_ROLE: role === 'review' ? 'reviewer' : 'author', KOVO_REDBLUE_ROUND: String(round), ...extraEnv } }
-    note(`round ${round}: dispatch ${role === 'review' ? 'independent Reviewer' : 'Author'} ${launch.route}${placed}`)
+    note(`round ${round}: dispatch ${role === 'review' ? 'independent Reviewer' : 'Author'} ${launch.route}`)
     const res = await dispatchRun(spec)
     const summary = parseDispatchSummary(res.output)
     const timedOut = res.timedOut === true
@@ -553,7 +551,7 @@ export async function runRedBlueLoop(options, deps = {}) {
     if (code === HANDOFF_EXIT_CODE) {
       return finish('handoff', HANDOFF_EXIT_CODE, [
         `${role} dispatch exited ${HANDOFF_EXIT_CODE} (safety stop / model handoff) in round ${round}; worktree preserved untouched.`,
-        `next: the reviewer route escalates (Opus Cyber, then Gemini Neon gemini-4-neon-high) on ${worktree} and re-runs this loop.`,
+        `next: the reviewer route escalates (Opus Cyber, else wait for an Opus tier) on ${worktree} and re-runs this loop.`,
         ...(res.summary.handoff ? [res.summary.handoff] : []),
       ])
     }
