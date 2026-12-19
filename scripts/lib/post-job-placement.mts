@@ -157,7 +157,7 @@ const POOL_SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.met
  * checkout the dispatcher runs from. A constant, not the dispatcher checkout's own root, so a fixture that copied
  * scripts/ into a fresh repo still never matches.
  */
-export const POOL_REPO_GENESIS = 'b727e28ec17c509acbe87a6fa3d2717366137d44'
+export const POOL_REPO_GENESIS = '168ec17ba99e41d9ec7b8dc66f20261ad4c58ef1'
 const MAX_BUFFER = 64 << 20
 
 type Env = Record<string, string | undefined>
