@@ -1,7 +1,7 @@
 /**
  * Pre-enqueue Proof-GT recall guard (pre-enqueue-proof-gt-replay.mts): a kernel-lane diff replays the local cassette
- * bundle through the merged tree's own `scripts/proof-gt-replay.mts --fail-on-fp` (a real child process: a stub
- * replay script in a temp tree), passes on exit 0, fails closed `proof-gt-replay` on an exit the replay names, is
+ * bundle through the BASE commit's `scripts/proof-gt-replay.mts --fail-on-fp` (base-pinned-grader.mts; a real child
+ * process: a stub replay script committed in a temp git tree), passes on exit 0, fails closed `proof-gt-replay` on an exit the replay names, is
  * `inconclusive` (never a blame) on a kill signal, spawn error, timeout or infra exit (75 / 76 / 126 / 127), and only
  * logs `skipped_no_cassettes` when the bundle is absent. A non-kernel diff runs nothing.
  */
@@ -25,8 +25,22 @@ const root = mkdtempSync(join(tmpdir(), 'kovo-pgt-replay-'))
 after(() => rmSync(root, { recursive: true, force: true }))
 
 const KERNEL_FILE = 'src/server/verify/confirm-member.ts'
-/** A merged tree whose stub replay records its argv and exits `$STUB_EXIT`. */
-function tree(name: string): { wt: string; argvFile: string } {
+const gitEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+}
+function git(cwd: string, ...args: string[]): string {
+  const r = spawnSync('git', ['-C', cwd, ...args], { env: gitEnv, encoding: 'utf8' })
+  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+  return r.stdout.trim()
+}
+/** A merged tree (its base commit) whose stub replay records its argv and exits `$STUB_EXIT`. */
+function tree(name: string): { wt: string; argvFile: string; base: string } {
   const wt = join(root, name)
   mkdirSync(join(wt, 'scripts'), { recursive: true })
   writeFileSync(join(wt, 'scripts/kernel-manifest.json'), JSON.stringify({ files: [KERNEL_FILE] }))
@@ -42,7 +56,10 @@ function tree(name: string): { wt: string; argvFile: string } {
       'else process.exit(Number(process.env.STUB_EXIT))',
     ].join('\n'),
   )
-  return { wt, argvFile }
+  git(wt, 'init', '-q', '-b', 'main')
+  git(wt, 'add', 'scripts')
+  git(wt, 'commit', '-q', '-m', 'base')
+  return { wt, argvFile, base: git(wt, 'rev-parse', 'HEAD') }
 }
 function cassettes(name: string, present: boolean): string {
   const dir = join(root, `${name}-cassettes`)
@@ -57,7 +74,7 @@ function run(
   changed: string[],
   opts: { bundle: boolean; exit: number; extraEnv?: Record<string, string>; spawn?: Spawn },
 ) {
-  const { wt, argvFile } = tree(name)
+  const { wt, argvFile, base } = tree(name)
   const dir = cassettes(name, opts.bundle)
   const env = {
     ...process.env,
@@ -66,16 +83,20 @@ function run(
     ...opts.extraEnv,
   }
   const lines: string[] = []
-  const verdict = proofGtReplayFailure(wt, changed, {
-    env,
-    log: l => lines.push(l),
-    ...(opts.spawn ? { spawn: opts.spawn } : {}),
-  })
+  const verdict = proofGtReplayFailure(
+    wt,
+    { main: base, changedFiles: changed },
+    {
+      env,
+      log: l => lines.push(l),
+      ...(opts.spawn ? { spawn: opts.spawn } : {}),
+    },
+  )
   const fail = verdict.kind === 'conclusive' ? verdict.value : undefined
   const argv = existsSync(argvFile)
     ? (JSON.parse(readFileSync(argvFile, 'utf8')) as string[])
     : null
-  return { verdict, fail, lines, argv, bundle: join(dir, 'latest.jsonl.gz'), wt, env }
+  return { verdict, fail, lines, argv, bundle: join(dir, 'latest.jsonl.gz'), wt, env, base }
 }
 
 test('a non-kernel diff skips the replay cleanly (no spawn, no line)', () => {
@@ -111,7 +132,13 @@ test('a kernel diff fails closed with reason proof-gt-replay on a non-zero exit'
     assert.match(r.fail.detail, /decoy app-a\/case-1 CONFIRMED/)
     assert.match(r.lines[0]!, new RegExp(`status=fail exit_${exit}$`))
     // The typed failure survives the remote tree receipt and prints as a PRE_ENQUEUE_FAIL line.
-    const verdict = proofGtReplay(r.wt, { changedFiles: [KERNEL_FILE] }, r.env, spawn, stats)
+    const verdict = proofGtReplay(
+      r.wt,
+      { main: r.base, changedFiles: [KERNEL_FILE] },
+      r.env,
+      spawn,
+      stats,
+    )
     assert.ok(verdict?.kind === 'conclusive' && !verdict.value.ok)
     const result: PreEnqueueResult = verdict.value
     assert.deepEqual(parseTreeResult(JSON.stringify(result)), result)
@@ -166,7 +193,7 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
     // The tree check surfaces it as inconclusive (re-gate), never as a PRE_ENQUEUE_FAIL verdict.
     const tree = proofGtReplay(
       r.wt,
-      { changedFiles: [KERNEL_FILE] },
+      { main: r.base, changedFiles: [KERNEL_FILE] },
       r.env,
       c.opts.spawn ?? spawn,
       stats,

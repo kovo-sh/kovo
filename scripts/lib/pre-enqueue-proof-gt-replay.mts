@@ -1,20 +1,22 @@
 /**
  * Pre-enqueue Proof-GT recall guard: a branch touching any kernel-lane path (`kernelLaneOf`: kernel-manifest members ∪
- * `src/server/kernel/**` ∪ the manifest itself) replays the local Proof-GT cassette bundle through the MERGED tree's
- * own `scripts/proof-gt-replay.mts --fail-on-fp` (~3s, $0, offline), so a clean-twin decoy false positive or broken
- * accounting is refused before enqueue instead of in the post-merge sweep.
+ * `src/server/kernel/**` ∪ the manifest itself) replays the local Proof-GT cassette bundle through the BASE (main)
+ * commit's `scripts/proof-gt-replay.mts --fail-on-fp` against the MERGED tree's `src` (~3s, $0, offline;
+ * base-pinned-grader.mts), so a clean-twin decoy false positive or broken accounting is refused before enqueue instead
+ * of in the post-merge sweep, and a branch that rewrites the replay script to exit 0 is still graded by main's copy.
  *
  * - non-kernel diff: nothing runs, no line.
  * - bundle present: exit 0 passes; any other exit the replay itself names (1, 2, ...) fails closed `proof-gt-replay`.
- *   A run that named no verdict (spawn error, ENOBUFS, kill signal, timeout, exit 75 / 76 / 126 / 127) says nothing
- *   about the tree: it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts), never a blame.
+ *   A run that named no verdict (spawn error, ENOBUFS, kill signal, timeout, exit 75 / 76 / 126 / 127, a base grader
+ *   that cannot be materialized) says nothing about the tree: it is `inconclusive` via the shared syncGateVerdict (merge-infra-verdict.mts), never a blame.
  * - bundle absent (fresh devbox / node without private cassettes): `status=skipped_no_cassettes`, non-fatal.
  * Every kernel-lane run emits one `PRE_ENQUEUE_PROOF_GT_REPLAY elapsed_ms=<ms> status=<status>` telemetry line.
  */
-import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
+import type { SpawnSyncReturns } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { runBasePinnedGrader } from './base-pinned-grader.mts'
 import { PROOF_GT_CASSETTES_ENV, PROOF_GT_CASSETTES_REL } from './kovo-paths.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
@@ -29,7 +31,9 @@ type SpawnText = (
 ) => SpawnSyncReturns<string>
 
 export const PROOF_GT_REPLAY_TAG = 'PRE_ENQUEUE_PROOF_GT_REPLAY'
-const REPLAY_SCRIPT = join('scripts', 'proof-gt-replay.mts')
+/** The replay grader, always read from the base commit (base-pinned-grader.mts), never the merged tree's copy. */
+const REPLAY_SCRIPT = 'scripts/proof-gt-replay.mts'
+const REPLAY_MAX_BUFFER_BYTES = 64 << 20
 const BUNDLE_NAME = 'latest.jsonl.gz'
 const TAIL_LINES = 20
 /**
@@ -57,27 +61,30 @@ const outputTail = (text: string): string =>
     .join('\n')
 
 /**
- * The merged tree `wt`'s Proof-GT replay verdict for `changedFiles`: conclusive null = passed / skipped / not a
+ * The merged tree `wt`'s Proof-GT replay verdict for `changedFiles`, graded by `base`'s replay: conclusive null = passed / skipped / not a
  * kernel-lane diff, conclusive failure = the typed `proof-gt-replay` failure, inconclusive = the run named no verdict.
  */
 export function proofGtReplayFailure(
   wt: string,
-  changedFiles: readonly string[],
-  deps: { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number },
+  prep: { readonly main: string; readonly changedFiles: readonly string[] },
+  deps: ReplayDeps,
 ): ProofGtReplayVerdict {
-  return kernelLaneOf(wt, changedFiles).length === 0
+  return kernelLaneOf(wt, prep.changedFiles).length === 0
     ? conclusive(null)
-    : proofGtTreeReplayFailure(wt, deps)
+    : proofGtTreeReplayFailure(wt, prep.main, deps)
 }
 
+type ReplayDeps = { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number }
+
 /**
- * The replay of tree `wt` regardless of any diff: the kernel-lane gate of `proofGtReplayFailure`, and main ALONE in
+ * The replay of tree `wt` (a git checkout holding `base`) by `base`'s grader, regardless of any diff: the kernel-lane gate of `proofGtReplayFailure`, and main ALONE in
  * the main-alone probe (kovo-dispatch-main-alone-probe.mts), which must run every `whole-tree` reason it decides
  * (kovo-dispatch-red-main.mts LOCK_SCOPE): main alone can fail the replay (a main regression, a refreshed bundle).
  */
 export function proofGtTreeReplayFailure(
   wt: string,
-  deps: { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number },
+  base: string,
+  deps: ReplayDeps,
 ): ProofGtReplayVerdict {
   const now = deps.now ?? Date.now
   const log = deps.log ?? ((line: string) => void process.stderr.write(`${line}\n`))
@@ -89,14 +96,14 @@ export function proofGtTreeReplayFailure(
     emit('skipped_no_cassettes', ` cassettes=${bundle}`)
     return conclusive(null)
   }
-  const spawn = deps.spawn ?? (nodeSpawnSync as SpawnText)
-  const args = [REPLAY_SCRIPT, '--cassettes', bundle, '--fail-on-fp']
-  const r = spawn(process.execPath, args, {
+  const args = ['--cassettes', bundle, '--fail-on-fp']
+  const grader = { base, entry: REPLAY_SCRIPT, args, subject: ['src'] }
+  const r = runBasePinnedGrader(grader, {
     cwd: wt,
     env: deps.env,
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-    timeout: PROOF_GT_REPLAY_TIMEOUT_MS,
+    timeoutMs: PROOF_GT_REPLAY_TIMEOUT_MS,
+    maxBufferBytes: REPLAY_MAX_BUFFER_BYTES,
+    ...(deps.spawn ? { spawn: deps.spawn } : {}),
   })
   const verdict = syncGateVerdict(r, 'proof-gt-replay', code => code)
   if (verdict.kind === 'inconclusive') {
@@ -110,7 +117,7 @@ export function proofGtTreeReplayFailure(
   const how = `exit ${verdict.value}`
   emit('fail', ` ${how.replace(/\s+/g, '_')}`)
   const tail = outputTail(`${r.stdout ?? ''}\n${r.stderr ?? ''}`)
-  const first = `${PROOF_GT_REPLAY_TAG} FAIL: node ${args.join(' ')} -> ${how}`
+  const first = `${PROOF_GT_REPLAY_TAG} FAIL: node ${REPLAY_SCRIPT}@${base.slice(0, 12)} ${args.join(' ')} -> ${how}`
   return conclusive({
     reason: 'proof-gt-replay',
     detail: [first, tail].filter(Boolean).join('\n'),

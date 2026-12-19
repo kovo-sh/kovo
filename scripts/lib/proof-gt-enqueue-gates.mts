@@ -10,6 +10,7 @@
  * `"allowPlanDoc": true` / `--allow-plan-doc`, carried through the job plan into the job-done ctx.
  */
 import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { basePinnedGraderCmd } from './base-pinned-grader.mts'
 import {
   checkCutoverDeferral,
   formatCutoverDeferral,
@@ -17,15 +18,12 @@ import {
   PROOF_GT_DRUM,
 } from './cutover-deferral-guard.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
-import { KERNEL_DIRS } from './gate-unit-cache-tree.mts'
-import { shellQuote } from './heavy-script-offload.mts'
 import {
   POST_JOB_KIND,
   postJobGateSpec,
   type PostJobDeps,
   withPostJobPlacement,
 } from './post-job-placement.mts'
-import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { formatPreEnqueueLine, type PreEnqueueResult } from './pre-enqueue-check.mts'
 import { preEnqueueMergedCommit } from './pre-enqueue-merged-commit.mts'
 import {
@@ -49,9 +47,6 @@ type UsageErrorCtor = new (message: string) => Error
 
 /** The grader entry, read from the BASE tree (never the stream's copy: see `proveFlipPinnedGateCmd`). */
 const GATE_SCRIPT = 'scripts/lib/prove-flip-gate.mts'
-/** Base-tree paths the pinned grader needs: the grader, replay and accounting code plus `src` and the module type. */
-const GRADER_TREE_PATHS = Object.freeze(['scripts', 'src', 'package.json'])
-const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 const MAIN_REF = 'refs/heads/main'
 const GIT_TIMEOUT_MS = 60_000
 
@@ -258,7 +253,7 @@ function remoteProveFlip(
         kind: 'no-report',
         why: `placed on the dispatcher host (forbid-local-heavy): ${p.why}`,
       }
-    const gateCmd = proveFlipPinnedGateCmd({ base: range.base, head: range.head, cases })
+    const gateCmd = proveFlipPinnedGateCmd({ base: range.base, cases })
     const timeoutMs = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
     const spec = postJobGateSpec(p, { ...range, baseRef: 'main', gateCmd, timeoutMs }, post)
     const r = step(timeoutMs, () => spawn(spec.cmd, spec.args, { ...spec.opts }))
@@ -272,42 +267,15 @@ function remoteProveFlip(
 }
 
 /**
- * The remote-gate command (bash, run in the node's checkout of `head`) that grades `head` with the BASE's grader: the
- * stream must never grade itself, or a stream that rewrites the grader (or the replay / pair accounting it loads) to
- * print "met" passes. `scripts` / `src` / `package.json` are materialized from `base` (`git archive`) into a fresh
- * temp dir outside the checkout, then only the kernel dirs (KERNEL_DIRS) are replaced by `head`'s copy, so the base
- * grader replays the stream's kernel. `node_modules` is the checkout's install (linked, never copied).
- * Any materialization fault exits INFRA_FAULT_EXIT with no `PROVE_FLIP_RESULT` line: no verdict, never a pass.
+ * The remote-gate command (bash, run in the node's checkout of the merged head) that grades it with the BASE's grader
+ * (base-pinned-grader.mts): the stream must never grade itself, or a stream that rewrites the grader (or the replay /
+ * pair accounting it loads) to print "met" passes. The stream's `src` (its kernel: the system under test) is copied
+ * over the base tree. A materialization fault exits INFRA_FAULT_EXIT with no `PROVE_FLIP_RESULT` line: no verdict.
  */
 export function proveFlipPinnedGateCmd(at: {
   readonly base: string
-  readonly head: string
   readonly cases: readonly string[]
 }): string {
-  for (const sha of [at.base, at.head])
-    if (!SHA_RE.test(sha))
-      throw new TypeError(`prove-flip: not a full commit sha ${JSON.stringify(sha)}`)
-  const kernel = KERNEL_DIRS.map(d => d.replace(/\/+$/, ''))
-  const q = (xs: readonly string[]): string => xs.map(shellQuote).join(' ')
-  return [
-    'set -u',
-    `fault() { echo "PROVE_FLIP_GRADER_PIN_FAULT $1" >&2; exit ${INFRA_FAULT_EXIT}; }`,
-    `BASE=${at.base}; HEAD_SHA=${at.head}`,
-    'G=$(mktemp -d "${KOVO_TMPDIR:-${TMPDIR:-/tmp}}/kovo-prove-flip-grader.XXXXXX") || fault mktemp',
-    'trap \'rm -rf "$G"\' EXIT',
-    "trap 'exit 143' TERM; trap 'exit 130' INT; trap 'exit 129' HUP",
-    'git cat-file -e "$BASE^{commit}" || fault "base $BASE is not in this checkout"',
-    'git cat-file -e "$HEAD_SHA^{commit}" || fault "head $HEAD_SHA is not in this checkout"',
-    'mkdir "$G/tree" || fault mkdir',
-    `git archive --format=tar -o "$G/base.tar" "$BASE" -- ${q(GRADER_TREE_PATHS)} || fault "git archive base $BASE"`,
-    'tar -xf "$G/base.tar" -C "$G/tree" || fault "extract base"',
-    `rm -rf ${kernel.map(d => `"$G/tree/"${shellQuote(d)}`).join(' ')} || fault "drop base kernel"`,
-    `git archive --format=tar -o "$G/kernel.tar" "$HEAD_SHA" -- ${q(kernel)} || fault "git archive head kernel"`,
-    'tar -xf "$G/kernel.tar" -C "$G/tree" || fault "extract head kernel"',
-    'rm -f "$G/base.tar" "$G/kernel.tar"',
-    `[ -f "$G/tree/${GATE_SCRIPT}" ] || fault "base $BASE has no ${GATE_SCRIPT}"`,
-    'if [ -e node_modules ]; then ln -s "$PWD/node_modules" "$G/tree/node_modules" || fault "link node_modules"; fi',
-    `node "$G/tree/${GATE_SCRIPT}" replay --cases ${shellQuote(at.cases.join(','))}`,
-    'exit $?',
-  ].join('\n')
+  const args = ['replay', '--cases', at.cases.join(',')]
+  return basePinnedGraderCmd({ base: at.base, entry: GATE_SCRIPT, args, subject: ['src'] })
 }

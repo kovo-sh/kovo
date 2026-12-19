@@ -75,7 +75,7 @@ export function probeMainPreEnqueueRed({
       const tree = checkMergedTree(wt, { main, changedFiles: [] }, stats, { ...deps, env: runEnv })
       if (tree.kind !== 'conclusive' || !tree.value.ok) return tree
       // No diff gates the replay here: main alone can fail it, and `whole-tree` means this probe decides.
-      const replay = proofGtTreeReplayFailure(wt, { env: runEnv })
+      const replay = proofGtTreeReplayFailure(wt, main, { env: runEnv })
       if (replay.kind === 'inconclusive') return replay
       const fail = replay.value
       return fail ? conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') }) : tree

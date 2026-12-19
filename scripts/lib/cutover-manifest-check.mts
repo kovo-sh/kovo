@@ -22,6 +22,7 @@ import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { basename, isAbsolute, join, normalize, sep } from 'node:path'
 import type ts from 'typescript-v6'
 import { findProductionCallers } from './deliverable-production-caller.mts'
+import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 
 export const DELIVERABLE_CHECK_HEADING = '## Deliverable Check'
@@ -500,6 +501,19 @@ function stdoutProblem(a: StdoutAssertion, stdout: string): string | null {
 /** Physical stdout/stderr capture ceiling of one exit command (spawnSync `maxBuffer`; overflow fails closed). */
 const EXIT_CMD_MAX_BUFFER_BYTES = 64 << 20
 
+/** Test-only override of DELIVERABLE_TIMEOUT_MS (a positive integer ms); production never sets it. */
+export const DELIVERABLE_TIMEOUT_ENV = 'KOVO_DELIVERABLE_TIMEOUT_MS'
+
+/**
+ * Liveness bound of one deliverable child (an exit command, and the host gate's checker run around it): the registered
+ * pre-enqueue remote budget the offloaded checker already runs under, so a never-exiting exit command is a failed
+ * check instead of a job-done that never returns (and a frozen dispatcher event loop). No new cap.
+ */
+export function deliverableTimeoutMs(env: Readonly<Record<string, string | undefined>>): number {
+  const v = Number(env[DELIVERABLE_TIMEOUT_ENV])
+  return Number.isSafeInteger(v) && v > 0 ? v : PRE_ENQUEUE_REMOTE_TIMEOUT_MS
+}
+
 /** Runs one exit command in `repo` and returns its failure (null = the rule holds). */
 export type ExitCommandRunner = (rule: ExitCommandRule, repo: string) => DeliverableFailure | null
 
@@ -507,7 +521,10 @@ function describeExitCommand(rule: ExitCommandRule): string {
   return `exit_command ${rule.id} (${rule.cmd.join(' ')})`
 }
 
-/** The default runner: `spawnSync` without a shell in `<repo>/<cwd>`; fails closed on any doubt. */
+/**
+ * The default runner: `spawnSync` without a shell in `<repo>/<cwd>`, bounded by `deliverableTimeoutMs` (a timeout is
+ * SIGKILL + a failed rule naming it); fails closed on any doubt.
+ */
 export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
   const fail = (code: DeliverableFailureCode, detail: string): DeliverableFailure => ({
     code,
@@ -517,14 +534,19 @@ export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
   const cwd = join(repo, rule.cwd)
   if (!existsSync(cwd) || !statSync(cwd).isDirectory())
     return fail('DELIVERABLE_ANCHOR_MISSING', `cwd ${rule.cwd} is not a directory`)
+  const timeoutMs = deliverableTimeoutMs(process.env)
   const r = spawnSync(rule.cmd[0], rule.cmd.slice(1), {
     cwd,
     shell: false,
     encoding: 'utf8',
     env: process.env,
     maxBuffer: EXIT_CMD_MAX_BUFFER_BYTES,
+    timeout: timeoutMs,
+    killSignal: 'SIGKILL',
   })
   const tail = (s: string | null) => (s ?? '').trim().split('\n').slice(-3).join(' | ')
+  if ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+    return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `timed out after ${timeoutMs}ms (killed)`)
   if (r.error) return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `spawn failed: ${r.error.message}`)
   if (r.signal) return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `killed by ${r.signal}`)
   if (r.status !== rule.expectExit)

@@ -395,8 +395,8 @@ export function runPreEnqueueSuites(
   return native
 }
 
-// The existing post-job lease covers this whole fanout.
-export const PRE_ENQUEUE_REMOTE_TIMEOUT_MS = 20 * 60_000
+// The existing post-job lease covers this whole fanout (the leaf module owns the one registered value).
+export { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './pre-enqueue-remote-budget.mts'
 /**
  * A pre-enqueue selection of at least this many test files shards (`canShardPreEnqueue`; the perf digest reads it): a
  * 1-file edit carrying ~50 matched-guard suites already pays a multi-minute single-node run.
