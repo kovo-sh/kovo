@@ -219,7 +219,7 @@ describe('KIS binary custody sanitization (kis-binary-custody.ts)', () => {
   })
 })
 
-/** A minimal capsule whose one fact carries `bytes` as host binary custody AND as a raw byte value. */
+/** A minimal capsule whose one fact carries `bytes` as host binary custody AND as a raw byte value (`responseJson`). */
 function binaryCapsule(bytes: Buffer): KernelInputSnapshotV1 {
   return {
     schemaVersion: 1,
@@ -237,7 +237,7 @@ function binaryCapsule(bytes: Buffer): KernelInputSnapshotV1 {
         path: '/files/export',
         status: 200,
         responseBinary: { bodyBase64: bytes.toString('base64'), truncated: false },
-        rawBytes: Uint8Array.from(bytes),
+        responseJson: { rawBytes: Uint8Array.from(bytes) },
       },
     ],
     personas: [],
@@ -259,7 +259,7 @@ function saveToMemory(s: KernelInputSnapshotV1) {
   return { saved: saveKernelInputSnapshot(store, s, { runId: 'run-sidecar' }), inserts }
 }
 
-type BinaryFact = { responseBinary: { bodyBase64: string }; rawBytes: Uint8Array }
+type BinaryFact = { responseBinary: { bodyBase64: string }; responseJson: { rawBytes: Uint8Array } }
 /** Deterministic non-UTF-8 bytes cycling every octet value (no secret-shaped run). */
 const binaryOf = (n: number): Buffer => Buffer.from(Array.from({ length: n }, (_, i) => (i * 131 + (i >> 8)) & 0xff))
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
@@ -283,8 +283,8 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
       assert.ok(read.ok, read.ok ? '' : read.reason)
       assert.equal(read.storage, 'v3_content_addressed')
       const fact = read.snapshot.facts[0] as unknown as BinaryFact
-      assert.ok(fact.rawBytes instanceof Uint8Array)
-      assert.ok(Buffer.from(fact.rawBytes).equals(bytes))
+      assert.ok(fact.responseJson.rawBytes instanceof Uint8Array)
+      assert.ok(Buffer.from(fact.responseJson.rawBytes).equals(bytes))
       assert.equal(fact.responseBinary.bodyBase64, b64)
     })
   }
@@ -296,15 +296,19 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
     assert.ok(blob)
     const tampered = (sha: string) => (sha === blob.sha256 ? `${blob.body.slice(0, -4)}AAAA` : null)
     const resolve = kisInsertExchangeResolver(insert!.exchanges)
-    assert.deepEqual(
-      readKernelInputSnapshot(insert!.snapshotJson, sha => tampered(sha) ?? resolve(sha)),
-      { ok: false, reason: 'digest_mismatch' },
+    // Compare the reason alone: a whole-snapshot deepEqual diff of a large byte value never terminates cheaply.
+    const reasonOf = (r: ReturnType<typeof readKernelInputSnapshot>) => (r.ok ? 'ok' : r.reason)
+    assert.equal(
+      reasonOf(readKernelInputSnapshot(insert!.snapshotJson, sha => tampered(sha) ?? resolve(sha))),
+      'digest_mismatch',
     )
-    // Digest-valid but non-canonical base64 (`abc` re-encodes as `abc=`): malformed, never guessed.
-    const json = insert!.snapshotJson.replace(blob.sha256, sha256('abc'))
-    assert.deepEqual(
-      readKernelInputSnapshot(json, sha => (sha === sha256('abc') ? 'abc' : resolve(sha))),
-      { ok: false, reason: 'malformed_record' },
+    // Digest-valid but non-canonical base64 (`abc` re-encodes as `abc=`) cited by the `blob` record: malformed.
+    const cite = (sha: string) => `"$kis":"blob","sha256":"${sha}"`
+    const json = insert!.snapshotJson.replace(cite(blob.sha256), cite(sha256('abc')))
+    assert.notEqual(json, insert!.snapshotJson)
+    assert.equal(
+      reasonOf(readKernelInputSnapshot(json, sha => (sha === sha256('abc') ? 'abc' : resolve(sha)))),
+      'malformed_record',
     )
   })
 
@@ -314,11 +318,11 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
       binaryCapsule(Buffer.concat([RAW, SECRET_ROW])),
     ).facts[0] as unknown as BinaryFact
     assert.deepEqual(clean.responseBinary, { bodyBase64: '', truncated: true })
-    assert.equal(clean.rawBytes.length, 0)
+    assert.equal(clean.responseJson.rawBytes.length, 0)
     const member = sanitizeKernelInputSnapshot(binaryCapsule(zip)).facts[0] as unknown as BinaryFact
     assert.deepEqual(member.responseBinary, { bodyBase64: '', truncated: true })
     const kept = sanitizeKernelInputSnapshot(binaryCapsule(RAW)).facts[0] as unknown as BinaryFact
     assert.equal(kept.responseBinary.bodyBase64, RAW.toString('base64'))
-    assert.ok(Buffer.from(kept.rawBytes).equals(RAW))
+    assert.ok(Buffer.from(kept.responseJson.rawBytes).equals(RAW))
   })
 })
