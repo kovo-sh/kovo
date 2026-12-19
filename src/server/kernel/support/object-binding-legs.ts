@@ -319,7 +319,8 @@ export function selectBoundObjectLeg(c: ObjectBindingLegsCase): BoundObjectLeg {
   const named = namedContainers(c)
   const addressed = [...named].flatMap(v => {
     const key = v === c.node ? null : objectBindingKey(victimPrivateObjectHandle(v))
-    const at = key === null || key === c.node ? null : resolveScopedAddress(c.probe.request, key, [])
+    const at =
+      key === null || key === c.node ? null : resolveScopedAddress(c.probe.request, key, [])
     return key !== null && at?.kind === 'scoped' ? [{ v, key, at }] : []
   })
   const candidates =
@@ -394,7 +395,11 @@ function probeListsCanary(c: ObjectBindingLegsCase): boolean {
  */
 function containerCandidate(
   c: ObjectBindingLegsCase,
-  { v, key, at }: { readonly v: string; readonly key: AttestedObjectId; readonly at: ScopedAddress },
+  {
+    v,
+    key,
+    at,
+  }: { readonly v: string; readonly key: AttestedObjectId; readonly at: ScopedAddress },
   named: ReadonlySet<string>,
 ): ContainerCandidate | null {
   const shown = { key, leg: 'shown_record', mint: c.nodeMint, address: at.target } as const
