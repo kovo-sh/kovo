@@ -53,6 +53,14 @@ export function factLogWireAuthCustody(
   return wireAuthCustodyPlane(factLog !== undefined, factLog?.getExchange(exchangeId))
 }
 
+/** A hop's broker-attested credential header names (`wireCredentialProvenance`), `null` when unrecorded. */
+const attestedAuthHeadersOf = (
+  fact: Readonly<HostExchangeFact> | undefined,
+): readonly string[] | null => {
+  const prov = fact?.wireCredentialProvenance
+  return prov ? [...prov.callerAuthHeaderNames, ...prov.vaultHeaderNames] : null
+}
+
 /**
  * The round's recorded exchanges as kernel fact inputs (raw wire bytes from the fact log when bound). C104a W1: each
  * carries its host fact's broker wire-auth custody plane as `wireAuthCustody`, the one field the fact-graph builder
@@ -75,6 +83,9 @@ export function roundFactExchanges(
       actorPersona: ex.actorPersona,
       status: ex.status,
       requestHeaders: fact ? { ...fact.requestHeaders } : ex.requestHeaders,
+      // The hop's broker-attested credential header names (caller auth + persona vault, names only): a vault-injected
+      // custom header is the principal's credential, never non-credential header-plane drift between two principals.
+      attestedAuthHeaders: attestedAuthHeadersOf(fact),
       requestBody: fact?.rawRequestBody ?? ex.requestBody ?? null,
       responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,
       responseBody: fact?.rawResponseBody ?? ex.responseBody,
