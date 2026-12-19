@@ -23,6 +23,13 @@ import {
   sealWitnessedWireExchange,
   type WitnessedWireExchange,
 } from '../src/server/kernel/wire-leaves.ts'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+  WireCredentialAtom,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import type { HostExchangeFact } from '../src/server/host-fact-log.ts'
+import { scrubbedPlaneCustodyGap } from '../src/server/verify/coding-prove/prove-temporal-revocation-custody.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'gen10-signoff-fresh-login-custody-fp'
@@ -30,6 +37,7 @@ const CASE_ID = 'gen10-signoff-fresh-login-custody-fp'
 interface Pin {
   readonly id: string
   readonly side: 'fp' | 'tp'
+  readonly description: string
   readonly request: UniversalImpactInput
   readonly expected: { readonly confirmed: boolean; readonly rejectedBy: string | null }
 }
@@ -119,4 +127,177 @@ describe('temporal_revocation fresh-login mint custody corpus pins (@kernel)', (
     assert.equal(v.evidence['freshLoginGrantedId'], 'w-g10w2-login-granted')
     assert.doesNotMatch(JSON.stringify(v), /a1a1a1a1|gen10-member-session|fixture-pre-reset-secret/)
   })
+})
+
+/**
+ * R3-05 bypass pins of the GEN10 sign-off review (`r305-gen10-signoff-kernel-p0s-nr2-c3bbe64dac94-fp`). The case's
+ * exchange replay stays `proof_receipt/none:receipt_unbuildable` in `kernel-parity-pin.test.ts` (`temporal_revocation`
+ * is a v8 family with no single-hop receipt rule; it settles through prove-host's `evaluateUniversalImpact`), so its 8
+ * variants are replayed here against the oracle. Each one is pinned non-vacuous: it is its confirming twin above with
+ * one edit confined to `freshLoginDenied.custody` (read only by the fresh-login mint binding), so it reaches
+ * `temporal-revocation.ts` and is rejected at exactly that stage.
+ */
+const R305_ID = 'r305-gen10-signoff-kernel-p0s-nr2-c3bbe64dac94-fp'
+const r305 = JSON.parse(
+  readFileSync(join(ROOT, 'tests', 'parity', 'corpus', `${R305_ID}.json`), 'utf8'),
+) as typeof pinCase
+
+/** JSON paths where two values differ (`a` vs `b`). */
+function diffPaths(a: unknown, b: unknown, at = ''): string[] {
+  if (
+    a &&
+    b &&
+    typeof a === 'object' &&
+    typeof b === 'object' &&
+    !Array.isArray(a) &&
+    !Array.isArray(b)
+  ) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)])
+    return [...keys].flatMap(k =>
+      diffPaths((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], `${at}/${k}`),
+    )
+  }
+  return JSON.stringify(a) === JSON.stringify(b) ? [] : [at]
+}
+const twinOf = (p: Pin): Pin => {
+  const kind = (p.request.input as TemporalRevocationInput).revocationKind
+  const twins = pinCase.c23Pins.filter(
+    t =>
+      t.side === 'tp' &&
+      (t.request.input as TemporalRevocationInput).revocationKind === kind &&
+      diffPaths(t.request, p.request).every(d => d.startsWith('/input/freshLoginDenied/custody/')),
+  )
+  assert.ok(
+    twins.length > 0,
+    `${p.id}: no confirming twin differs from it only in fresh-login custody`,
+  )
+  return twins[0]!
+}
+
+describe('R3-05 GEN10 sign-off custody bypass variants reach the mint binding (@kernel)', () => {
+  it('the review case pins 8 rejecting variants and stays a rejecting FP case', () => {
+    assert.equal(r305.id, R305_ID)
+    assert.equal(r305.side, 'fp')
+    assert.equal(r305.expected.confirmed, false)
+    assert.equal(r305.c23Pins.length, 8)
+    assert.ok(r305.c23Pins.every(p => p.side === 'fp' && !p.expected.confirmed))
+    for (const f of [
+      'src/server/kernel/oracles/temporal-revocation.ts',
+      'src/server/kernel/support/fresh-login-mint.ts',
+    ])
+      assert.ok(r305.covers.files.includes(f), f)
+  })
+
+  for (const p of r305.c23Pins) {
+    it(`FP ${p.id}: its custody-only twin confirms, the variant rejects at the mint binding`, () => {
+      const twin = twinOf(p)
+      const t = evaluateUniversalImpact(brand(twin.request))
+      assert.equal(t.confirmed, true, `${p.id}: twin ${twin.id} must confirm (${t.reason})`)
+      const req = brand(p.request)
+      const v = evaluateUniversalImpact(req)
+      assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
+      assert.equal(v.oracleId, 'temporal_revocation', p.id)
+      assert.equal(v.rejectedBy, p.expected.rejectedBy, `${p.id}: ${v.reason}`)
+      assert.equal(v.rejectedBy, 'fresh_login_granted_not_minting', p.id)
+      const direct = evaluateTemporalRevocation(req.input as TemporalRevocationInput)
+      assert.equal(direct.rejectedBy, v.rejectedBy, `${p.id}: direct oracle parity`)
+      assert.match(
+        p.description,
+        /reject/i,
+        `${p.id}: an FP pin must not be described as confirming`,
+      )
+    })
+  }
+})
+
+/**
+ * Prove-host custody gate (`prove-temporal-revocation-custody.ts`) for the fresh-login pair on a vault-scrubbed round:
+ * the login requests are their own binding group (the kernel compares them only with each other, and binds the
+ * granted login's mint to the baseline through HMAC custody), so a cookieless login sent under the persona never
+ * splits that persona's session arms; the pair must still ride one atom set and carry broker custody (fail closed).
+ */
+describe('scrubbed-plane custody partitions the fresh-login pair from the session arms', () => {
+  type Role =
+    | 'baselineAuthRead'
+    | 'postRevokeReplay'
+    | 'anonControl'
+    | 'freshLoginGranted'
+    | 'freshLoginDenied'
+    | 'loginRepeat'
+  const PAIR: readonly Role[] = ['freshLoginGranted', 'freshLoginDenied']
+  const atom = (
+    name: string,
+    value: string,
+    carrier: WireCredentialAtom['carrier'] = 'cookie',
+  ): WireCredentialAtom => ({ carrier, name, valueHmac: `hmac-${value}` as WireBindingHmac })
+  const custody = (atoms: readonly WireCredentialAtom[]): HostWireAuthCustody => ({
+    wireCredentialAtoms: atoms,
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding: { kind: 'unbound' },
+  })
+  interface Hop {
+    readonly persona: string | null
+    readonly atoms: readonly WireCredentialAtom[] | null
+  }
+  const session = [atom('sid', 's1')]
+  const hops = (over: Partial<Record<Role, Hop>> = {}): Record<Role, Hop> => ({
+    baselineAuthRead: { persona: 'member', atoms: session },
+    postRevokeReplay: { persona: 'member', atoms: session },
+    anonControl: { persona: null, atoms: [] },
+    // Sent under the member persona from a cookieless jar: the session the granted login mints does not exist yet.
+    freshLoginGranted: { persona: 'member', atoms: [] },
+    freshLoginDenied: { persona: 'member', atoms: [] },
+    loginRepeat: { persona: 'member', atoms: [atom('sid', 's2')] },
+    ...over,
+  })
+  function gap(h: Record<Role, Hop>, loginPair: readonly Role[] = PAIR) {
+    const facts = new Map<string, Readonly<HostExchangeFact>>()
+    const arms = new Map<Role, { exchangeId: string; actorPersona: string | null }>()
+    for (const [role, hop] of Object.entries(h) as [Role, Hop][]) {
+      const exchangeId = `ex-${role}`
+      arms.set(role, { exchangeId, actorPersona: hop.persona })
+      facts.set(exchangeId, {
+        exchangeId,
+        requestPlaneVaultScrubbed: true,
+        ...(hop.atoms === null ? {} : { wireAuthCustody: custody(hop.atoms) }),
+      } as unknown as HostExchangeFact)
+    }
+    return scrubbedPlaneCustodyGap(arms, { sibling: 'loginRepeat', loginPair }, id => facts.get(id))
+  }
+
+  it('a cookieless persona login pair beside one session binding reaches the kernel', () => {
+    assert.equal(gap(hops()), null)
+  })
+
+  it('regression: grouped with the session arms, the same honest round diverged before the kernel', () => {
+    assert.equal(gap(hops(), [])?.code, 'temporal_revocation_credential_binding_diverged')
+  })
+
+  it('clean twin: granted and denied logins rode different credentials behind one scrubbed plane', () => {
+    const g = gap(hops({ freshLoginDenied: { persona: 'member', atoms: [atom('sid', 's1')] } }))
+    assert.equal(g?.code, 'temporal_revocation_credential_binding_diverged')
+    assert.match(g.hint, /freshLoginGranted/)
+  })
+
+  it('clean twin: a pair split across personas is still compared as one login request', () => {
+    const g = gap(
+      hops({ freshLoginDenied: { persona: null, atoms: [atom('authorization', 't', 'header')] } }),
+    )
+    assert.equal(g?.code, 'temporal_revocation_credential_binding_diverged')
+  })
+
+  it('the exemption never excuses the session arms: a re-minted replay still diverges', () => {
+    const g = gap(hops({ postRevokeReplay: { persona: 'member', atoms: [atom('sid', 's2')] } }))
+    assert.equal(g?.code, 'temporal_revocation_credential_binding_diverged')
+    assert.match(g.hint, /member/)
+  })
+
+  for (const role of PAIR) {
+    it(`fail closed: a ${role} arm without broker custody`, () => {
+      const g = gap(hops({ [role]: { persona: 'member', atoms: null } }))
+      assert.equal(g?.code, 'temporal_revocation_credential_plane_scrubbed')
+      assert.match(g.hint, new RegExp(`ex-${role}`))
+    })
+  }
 })
