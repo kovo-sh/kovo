@@ -9,7 +9,12 @@
  *  - hygiene: a replica hit refreshes atime (mtime kept), `maintain` removes only dead writers' orphan tmp files and
  *    skips while a live holder owns the lockfile;
  *  - backstop: the sweep env / command force `KOVO_GATE_UNIT_CACHE=off`; FULL_SWEEP_OVERDUE latches the consult off
- *    (no seeds shipped, the latch exported, a latched session never consults).
+ *    (no seeds shipped, the latch exported, a latched session never consults);
+ *  - harness key per lane (`gate-unit-cache-tree.mts` `HARNESS_ROOTS`, design §3.2: the runner + preloads that RUN a
+ *    unit, never selection code): the test lane ignores `run-static-checks.ts`, `test-tiers.ts`, the leak baseline (a
+ *    traced read of the leak preload), unrelated scripts and modules reached only through `import type`, and changes
+ *    on the runner, a preload or a preload's runtime import; the static lane changes on `run-static-checks.ts`; any
+ *    other lane takes every lane's runner; verify re-derives an entry under its own unit's lane.
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -24,8 +29,9 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
 import {
@@ -41,7 +47,13 @@ import {
   sweepCacheOffCmd,
   sweepCacheOffEnv,
 } from '../scripts/lib/gate-unit-cache-latch.mts'
-import { harnessKey, worktreeReader } from '../scripts/lib/gate-unit-cache-tree.mts'
+import {
+  harnessKey,
+  verifyAgainstTree,
+  worktreeReader,
+  type BlobReader,
+  type GitTree,
+} from '../scripts/lib/gate-unit-cache-tree.mts'
 import { syncConsultLatch } from '../scripts/lib/merge-queue-full-sweep-overdue.mts'
 import { openRemoteGateUnit } from '../scripts/lib/remote-gate-memo.mts'
 import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
@@ -257,4 +269,128 @@ test('backstop: the sweep forces KOVO_GATE_UNIT_CACHE=off; FULL_SWEEP_OVERDUE la
   assert.match(unit.summary(), / shipped=0 pulled=0$/)
   assert.ok(unit.seedLines.includes('export KOVO_GATE_UNIT_CONSULT=latched'))
   assert.match(say[0]!, /^GATE_UNIT_CACHE_UNSOUND consult=latched reason=full_sweep_overdue /)
+})
+
+// --- Harness key per lane ---
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const realTree = worktreeReader(REPO)
+
+/** The real checkout with `edits` applied (a path mapped to null reads as absent). */
+const edited =
+  (edits: Readonly<Record<string, string | null>>): BlobReader =>
+  paths => {
+    const base = realTree(paths)
+    return new Map(
+      paths.map(p => {
+        if (!(p in edits)) return [p, base.get(p) ?? null] as const
+        const text = edits[p]
+        return [p, text === null || text === undefined ? null : Buffer.from(text)] as const
+      }),
+    )
+  }
+
+/** `path`'s real text plus a trailing comment line (an edit that keeps every import edge). */
+const appended = (path: string): Record<string, string> => {
+  const text = realTree([path]).get(path)
+  assert.ok(text, `${path} exists in this checkout`)
+  return { [path]: `${text.toString('utf8')}\n// edited\n` }
+}
+
+const digest = (lane: string, read: BlobReader = realTree) => harnessKey(read, lane, {}).digest
+
+test('test lane: selection code, the static runner and unrelated scripts are no input; the runner and preloads are', () => {
+  const base = digest('test')
+  for (const path of [
+    'scripts/run-static-checks.ts',
+    'scripts/test-tiers.ts',
+    'scripts/handle-leak-baseline.json',
+    'scripts/check-unwired.ts',
+    // Reached from the tracer only through `import type { Taint }`: erased before the tracer runs.
+    'scripts/lib/gate-unit-cache.mts',
+  ])
+    assert.equal(digest('test', edited(appended(path))), base, `${path} must not key the test lane`)
+  for (const path of [
+    'scripts/run-fast-tests.sh',
+    'scripts/lib/fast-test-runner-driver.mts',
+    'scripts/runtime-profile.ts',
+    'scripts/lib/leak-detector-preload.ts',
+    'scripts/lib/fast-test-cpu-preload.mts',
+    'scripts/lib/fast-test-shared-program-hook.mts',
+    // Runtime imports of the preloads (loaded before the unit tracer installs, so never traced reads).
+    'scripts/lib/gate-unit-metrology.mts',
+    'scripts/lib/test-import-trace.mts',
+    'scripts/lib/gate-unit-cache-tracer-hooks.mts',
+    'scripts/lib/static-program-cache.mts',
+  ])
+    assert.notEqual(digest('test', edited(appended(path))), base, `${path} must key the test lane`)
+  assert.notEqual(digest('test', edited({ 'scripts/run-fast-tests.sh': null })), base, 'absent')
+})
+
+test('static lane: the static-check runner keys it; the fast-test runner does not; any other lane takes both', () => {
+  const base = digest('static')
+  assert.notEqual(digest('static', edited(appended('scripts/run-static-checks.ts'))), base)
+  assert.notEqual(digest('static', edited(appended('scripts/lib/static-program-cache.mts'))), base)
+  assert.equal(digest('static', edited(appended('scripts/run-fast-tests.sh'))), base)
+  assert.equal(digest('static', edited(appended('scripts/lib/leak-detector-preload.ts'))), base)
+  const other = digest('fixture-lane')
+  assert.notEqual(digest('fixture-lane', edited(appended('scripts/run-static-checks.ts'))), other)
+  assert.notEqual(digest('fixture-lane', edited(appended('scripts/run-fast-tests.sh'))), other)
+  assert.notEqual(other, base)
+  assert.notEqual(other, digest('test'))
+})
+
+test('only runtime import edges are followed', () => {
+  const root = 'scripts/lib/fast-test-cpu-preload.mts'
+  const files: Record<string, string> = {
+    [root]: [
+      "import type { A } from './type-only.mts'",
+      "export type { B } from './type-reexport.mts'",
+      "import { type C } from './inline-type.mts'",
+      "import { d } from './value.mts'",
+      "export { e } from './reexport.mts'",
+      "const f = await import('./dynamic.mts')",
+      "const g = require('./required.cjs')",
+      "import h = require('./import-equals.cjs')",
+      "import pkg from 'bare-package'",
+    ].join('\n'),
+    'scripts/lib/value.mts':
+      "import type { X } from './value-type-only.mts'\nimport './value-side.mts'\n",
+  }
+  const asked = new Set<string>()
+  const read: BlobReader = paths => {
+    paths.forEach(p => asked.add(p))
+    return new Map(paths.map(p => [p, p in files ? Buffer.from(files[p]!) : null] as const))
+  }
+  harnessKey(read, 'test', {})
+  for (const p of [
+    'inline-type.mts',
+    'value.mts',
+    'reexport.mts',
+    'dynamic.mts',
+    'required.cjs',
+    'import-equals.cjs',
+    'value-side.mts',
+  ])
+    assert.ok(asked.has(`scripts/lib/${p}`), `${p} is a runtime edge`)
+  for (const p of ['type-only.mts', 'type-reexport.mts', 'value-type-only.mts'])
+    assert.ok(!asked.has(`scripts/lib/${p}`), `${p} is erased before it runs`)
+  assert.ok(
+    ![...asked].some(p => p.includes('bare-package')),
+    'bare packages are the toolchain deps',
+  )
+})
+
+test('verify: an entry is re-derived under the harness of its own unit lane', () => {
+  const tree: GitTree = { tree: 'none', entry: () => null, read: realTree }
+  const entry = (unit: string, lane: string) => ({
+    unit,
+    producer: { tree: 'none' },
+    harness: harnessKey(realTree, lane, {}),
+    reads: [],
+  })
+  assert.equal(verifyAgainstTree(tree, entry('static:--shard 1/4', 'static')), null)
+  assert.equal(verifyAgainstTree(tree, entry('test:tests/a.test.ts', 'test')), null)
+  assert.equal(verifyAgainstTree(tree, entry('static:--shard 1/4', 'test'))?.reason, 'harness')
+  assert.equal(verifyAgainstTree(tree, entry('test:tests/a.test.ts', 'static'))?.reason, 'harness')
 })
