@@ -91,6 +91,8 @@ import {
 } from './unsat-callsite-table.ts'
 import { roundMintApi } from './prove-host-mints.ts'
 import { kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
+import { kovoCrossSiteApi } from './prove-cross-site.ts'
+import { recordCrossSiteRound } from './prove-cross-site-settlement.ts'
 import {
   beginScopedSeries,
   recordScopedExchange,
@@ -515,6 +517,14 @@ export function openRoundSandbox(
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
+    }),
+    crossSite: kovoCrossSiteApi({
+      ...choreography,
+      port: core.browser.kind === 'bound' ? core.browser.crossSite : core.browser,
+      resolveHandles: t => replaceHandlesRaw(t, state.mints),
+      targetOrigin: core.targetOrigin,
+      signal: state.signal,
+      record: entry => recordCrossSiteRound(state, entry),
     }),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),

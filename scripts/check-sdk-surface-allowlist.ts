@@ -44,6 +44,7 @@ export const SDK_V2_ALLOWED_KOVO_MEMBERS: readonly string[] = [
   'mint',
   'sync',
   'diff',
+  'crossSite',
 ]
 
 /** Legacy v1 `kovo.*` keys still exposed on `main` (shrink-only: delete each key in the change that retires it). */

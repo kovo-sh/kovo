@@ -50,6 +50,9 @@ export interface CrossSiteCsrfRequest {
   readonly signal: AbortSignal
 }
 
+/** What a persona-scoped port asks for: the forgery minus the run's upstreams (the run binds those). */
+export type PersonaCrossSiteForgery = Omit<CrossSiteCsrfRequest, 'upstreams'>
+
 /** The caller's lossless readback of the victim's protected state (`lossless: false` = the body was cut). */
 export type CrossSiteReadback = () => Promise<{ readonly lossless: boolean; readonly body: string }>
 

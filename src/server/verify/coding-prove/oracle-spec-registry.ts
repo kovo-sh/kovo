@@ -17,6 +17,7 @@ import {
   CREDENTIAL_REDEMPTION_ROW,
   FORCED_SESSION_INVALIDATION_ROW,
 } from './oracle-spec-session-lifecycle-rows.ts'
+import { BROWSER_CSRF_ROW } from './oracle-spec-cross-site-rows.ts'
 import { STORED_COMPUTE_EXPR_MODE } from './oracle-spec-recipe-copy.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import {
@@ -669,6 +670,7 @@ await hit('203.0.113.7', 'postSpoofControl')`,
       },
     ],
   },
+  BROWSER_CSRF_ROW,
   {
     personas: 'distinct_principals',
     route: ['xss_stored', 'browser_exec', 'browser_exec'],

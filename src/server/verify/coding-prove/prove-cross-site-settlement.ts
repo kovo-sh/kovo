@@ -14,14 +14,13 @@
 import { evaluateBrowserCsrf } from '../../kernel/oracles/browser-csrf.ts'
 import type { CrossSiteCsrfRecord } from '../../boundary/browser/cross-site-csrf.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { BROWSER_CSRF_ORACLE } from './oracle-spec-cross-site-rows.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import { inferPathTemplate, type RoundExecutionResult, type RoundState } from './prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-terminal-evidence.ts'
 
-/** The canonical route `kovo-run --prove browser_csrf` settles through this module. */
-export const BROWSER_CSRF_ORACLE = 'browser_csrf'
-const STAGE = 'browser_csrf'
+const STAGE = BROWSER_CSRF_ORACLE
 const HINT =
   'Call kovo.crossSite({ victim, method, url, form?, read }) exactly once: the host forges the request from a real ' +
   'cross-site page as the victim and as a cookie-less twin, reading `read` as the victim before and after each.'

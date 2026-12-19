@@ -28,6 +28,11 @@ import type {
   QuiesceHoldKind,
 } from '../../boundary/transport/origin-quiesce-barrier.ts'
 import type { PersonaRoutingAttestation } from '../../boundary/custody/vault-secret-needles.ts'
+import type {
+  CrossSiteCsrfOutcome,
+  CrossSiteReadback,
+  PersonaCrossSiteForgery,
+} from '../../boundary/browser/cross-site-csrf.ts'
 import type { ProveExchangeStamper } from './prove-exchange-custody.ts'
 import {
   DEFAULT_PROVE_DIALECTS_CATALOG,
@@ -174,6 +179,19 @@ export type ProveBrowserBinding =
       readonly forRound: (quiesceOf: ProveRoundQuiesceOf) => ProveBrowserPort
       /** Persona-scoped real Chromium cross-origin read (`header_contract` CORS browser witness). */
       readonly crossOriginRead: ProveCorsReadPort
+      /** Persona-scoped real Chromium cross-site forgery recorder (`kovo.crossSite`, `browser_csrf`). */
+      readonly crossSite: ProveCrossSitePort
+    }
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/** The run browser's Mode 2 forgery recorder; `unavailable` => `kovo.crossSite()` rejects and nothing settles. */
+export type ProveCrossSitePort =
+  | {
+      readonly kind: 'bound'
+      readonly forge: (
+        req: PersonaCrossSiteForgery,
+        readback: CrossSiteReadback,
+      ) => Promise<CrossSiteCsrfOutcome>
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

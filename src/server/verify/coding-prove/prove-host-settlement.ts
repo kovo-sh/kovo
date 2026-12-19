@@ -24,6 +24,7 @@ import {
   type HandleSquatSettlementDeps,
 } from './prove-handle-squat-settlement.ts'
 import { settleHostBrowserExecRound } from './prove-browser-exec-settlement.ts'
+import { settleCrossSiteRound, settlesCrossSite } from './prove-cross-site-settlement.ts'
 import { settleFieldScopeRls } from './prove-field-scope-settlement.ts'
 import {
   runWideGrantPrincipalOf,
@@ -167,10 +168,13 @@ export async function settleRound(
   // Settle strictly through the untouched confirmation kernel (script return value is ignored), one arm per resolved
   // canonical route (the generated auto-armer registry; no canonical-name branch here).
   const terminal = (): Settled =>
-    // The same-surface revocation mode settles through kernel `evaluateUniversalImpact`; every other v8 mode is terminal.
+    // The same-surface revocation mode settles through kernel `evaluateUniversalImpact`; `browser_csrf` through its
+    // per-oracle handler (`evaluateBrowserCsrf` over the round's `kovo.crossSite` recording); every other is terminal.
     settlesTemporalSameSurface(input)
       ? settleTemporalSameSurface(core, state, input)
-      : settleTerminalFallback(core, state, input)
+      : settlesCrossSite(input)
+        ? settleCrossSiteRound(core, state, input)
+        : settleTerminalFallback(core, state, input)
   const withTenantHint = (r: RoundExecutionResult) =>
     withTenantPersonaHint(r, state.exchanges, core.personaMap.values())
   const settlementArms: ArmedSettlementTable<Settled> = {

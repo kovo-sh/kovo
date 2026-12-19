@@ -217,6 +217,7 @@ function host(fake: Fake | null, counters: string[] = []) {
             kind: 'bound' as const,
             forRound: () => fakeRuntime(fake),
             crossOriginRead: { kind: 'unavailable' as const, reason: 'test_no_cors_reader' },
+            crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
           },
         }
       : {}),
