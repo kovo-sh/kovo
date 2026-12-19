@@ -3,9 +3,11 @@
  * synthesis class (after b13104363): a coding-prove settlement must never stand in a default privileged role or a
  * fabricated host attestation for host evidence it does not hold, because the untouched kernel then refutes the lead
  * (a registered `refuted` code poisons the lead escrow) instead of settling a registered `inconclusive` custody gap.
- *   - static (TypeScript AST over every `src/server/verify/coding-prove/prove-*-settlement.ts`): no privileged tier /
- *     role string literal in a value position (fallback, ternary branch, property, return), and no `??` / `||`
- *     fallback onto `true` or onto an object literal carrying host-evidence keys (attestation, exchange, readback);
+ *   - static (TypeScript AST over every `src/server/verify/coding-prove/prove-*-settlement.ts` and every per-oracle
+ *     module source under `oracles/`: `<name>.settle.ts`, `<id>/settle.ts`, `*.obligation.ts`, `*.variant.ts`): no
+ *     privileged tier / role string literal in a value position (fallback, ternary branch, property, return), and no
+ *     `??` / `||` fallback onto `true` or onto an object literal carrying host-evidence keys (attestation, exchange,
+ *     readback);
  *     positive controls prove the scanner is not vacuous;
  *   - behavioral (real `createSeamScanRuntime` -> prove host -> `shapeMassAssign` -> untouched kernel, one 127.0.0.1
  *     app whose `plan` field is writable by design behind a closed-DTO OpenAPI document = a role-dependent premise): a
@@ -17,7 +19,7 @@ import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { join, posix, sep } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 import ts from 'typescript-v6'
 import { isPrivilegedRole } from '../src/server/core/auth/persona-rank.ts'
@@ -31,7 +33,12 @@ import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 // ===== Static guard: no synthesized privileged role / host evidence in any settlement =====
 
 const SETTLEMENT_DIR = join(import.meta.dirname, '..', 'src', 'server', 'verify', 'coding-prove')
-const SETTLEMENT_FILE_RE = /^prove-.+-settlement\.ts$/
+/**
+ * A settlement source (path relative to `SETTLEMENT_DIR`): a `prove-*-settlement.ts` hub sibling, or a per-oracle module
+ * settlement / obligation / variant anywhere under `oracles/` (flat `<name>.settle.ts`, `<id>/settle.ts`, helpers).
+ */
+const SETTLEMENT_FILE_RE =
+  /^(?:prove-[^/]+-settlement\.ts|oracles\/(?:[^/]+\/)*(?:settle|[^/]+\.(?:settle|obligation|variant))\.ts)$/
 
 /** Kernel writer tiers above low plus every role the core ladder ranks above the member tier. */
 const isPrivilegedTier = (s: string): boolean =>
@@ -109,14 +116,54 @@ function synthesizedEvidenceSites(file: string, text: string): string[] {
   return hits
 }
 
-const settlementFiles = readdirSync(SETTLEMENT_DIR)
+const settlementFiles = readdirSync(SETTLEMENT_DIR, { recursive: true })
+  .map(f => String(f).split(sep).join('/'))
   .filter(f => SETTLEMENT_FILE_RE.test(f))
   .sort()
+
+/** The value imports of one coding-prove source (paths relative to `SETTLEMENT_DIR`; type-only imports skipped). */
+function valueImportsOf(rel: string): string[] {
+  const text = readFileSync(join(SETTLEMENT_DIR, rel), 'utf8')
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  return sf.statements.flatMap(stmt =>
+    ts.isImportDeclaration(stmt) &&
+    !stmt.importClause?.isTypeOnly &&
+    ts.isStringLiteral(stmt.moduleSpecifier) &&
+    stmt.moduleSpecifier.text.startsWith('.')
+      ? [posix.join(posix.dirname(rel), stmt.moduleSpecifier.text)]
+      : [],
+  )
+}
 
 describe('settlement static guard: no synthesized privileged role or fabricated host evidence', () => {
   it('scans every coding-prove settlement (the glob is not vacuous)', () => {
     assert.ok(settlementFiles.length >= 10, `settlements: ${settlementFiles.join(', ')}`)
-    assert.ok(settlementFiles.includes('prove-protocol-state-settlement.ts'))
+    // Every settlement the prove-host arm table imports, and every generated per-oracle / route settlement module,
+    // is scanned (structural: an arm moving from a hub sibling to `oracles/<name>.settle.ts` stays covered).
+    const wired = [
+      ...valueImportsOf('prove-host-settlement.ts').filter(f => SETTLEMENT_FILE_RE.test(f)),
+      ...valueImportsOf('oracles/generated-oracle-settlements.ts'),
+    ]
+    assert.ok(wired.length > 0)
+    assert.deepEqual(
+      wired.filter(f => !settlementFiles.includes(f)),
+      [],
+      'unscanned settlements',
+    )
+  })
+
+  it('the settlement glob reaches per-oracle module settlements, obligations and variants', () => {
+    for (const f of [
+      'prove-tenancy-settlement.ts',
+      'oracles/header-contract.settle.ts',
+      'oracles/header_contract.variant.ts',
+      'oracles/header-contract/claims.obligation.ts',
+      'oracles/header-contract/strict.variant.ts',
+      'oracles/fixture_alpha/settle.ts',
+    ])
+      assert.ok(SETTLEMENT_FILE_RE.test(f), f)
+    for (const f of ['auto-armer/engine.ts', 'oracles/generated-oracle-settlements.ts'])
+      assert.ok(!SETTLEMENT_FILE_RE.test(f), f)
   })
 
   it('no settlement synthesizes a privileged role / tier or a host attestation fallback', () => {
