@@ -26,7 +26,8 @@ export interface HostFacts {
 
 function binaryDigest(h: HostFacts, exec: string): string {
   let d = h.binaries.get(exec)
-  if (d === undefined) h.binaries.set(exec, (d = createHash('sha256').update(readFileSync(exec)).digest('hex')))
+  if (d === undefined)
+    h.binaries.set(exec, (d = createHash('sha256').update(readFileSync(exec)).digest('hex')))
   return d
 }
 
@@ -191,7 +192,8 @@ export function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace 
     else reads.set(JSON.stringify(read), read)
   }
   const taints = new Map([...reported, ...structural].map(t => [JSON.stringify(t), t]))
-  if (taints.size > 0 || !root?.runtime) return { kind: 'tainted', taints: [...taints.values()], cpuMs }
+  if (taints.size > 0 || !root?.runtime)
+    return { kind: 'tainted', taints: [...taints.values()], cpuMs }
   let runtime: Runtime
   try {
     runtime = { node: root.runtime.node, binary: binaryDigest(h, root.runtime.exec) }

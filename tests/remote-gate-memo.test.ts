@@ -124,21 +124,17 @@ function runUnitNode(
   const tmp = join(root, `${name}-tmp`)
   mkdirSync(tmp, { recursive: true })
   const gate = `(node ${JSON.stringify(unitGate)}${gateTail}) || exit $?`
-  const r = spawnSync(
-    'sh',
-    ['-c', ['set -eu', ...seed, gate, ...pull].join('\n')],
-    {
-      env: {
-        PATH: process.env.PATH,
-        HOME: join(root, `${name}-home`),
-        KOVO_CACHE_DIR: join(root, `${name}-cache`),
-        KOVO_TMPDIR: root,
-        REMOTE_TMP: tmp,
-        WT: unitRepo,
-      },
-      encoding: 'utf8',
+  const r = spawnSync('sh', ['-c', ['set -eu', ...seed, gate, ...pull].join('\n')], {
+    env: {
+      PATH: process.env.PATH,
+      HOME: join(root, `${name}-home`),
+      KOVO_CACHE_DIR: join(root, `${name}-cache`),
+      KOVO_TMPDIR: root,
+      REMOTE_TMP: tmp,
+      WT: unitRepo,
     },
-  )
+    encoding: 'utf8',
+  })
   assert.equal(r.status, expectStatus, r.stderr)
   return r.stderr.split('\n').filter(Boolean)
 }
@@ -150,7 +146,14 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   }
   const say: string[] = []
   const open = (role: 'merge' | 'pre-enqueue', runId: string) =>
-    openRemoteGateUnit({ role, runId, repoDir: unitRepo, targetSha: unitSha, env, log: l => say.push(l) })
+    openRemoteGateUnit({
+      role,
+      runId,
+      repoDir: unitRepo,
+      targetSha: unitSha,
+      env,
+      log: l => say.push(l),
+    })
   const first = open('merge', 'run-a')
   assert.ok(first, say.join('\n'))
   const a = runUnitNode('node-a', first.seedLines, first.pullLines)
@@ -186,7 +189,10 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   assert.equal(second.take(hitLine), false)
   assert.match(second.settle(0), /shipped=1 pulled=1$/)
   assert.deepEqual(say, [])
-  const ledger = readFileSync(join(env.KOVO_DATA_DIR, 'gate-unit-cache', 'consult-hits.jsonl'), 'utf8')
+  const ledger = readFileSync(
+    join(env.KOVO_DATA_DIR, 'gate-unit-cache', 'consult-hits.jsonl'),
+    'utf8',
+  )
   assert.deepEqual(
     ledger
       .trim()
@@ -206,8 +212,18 @@ test('spoofed stderr: a unit-printed marker line (no nonce) is rejected; a red g
   }
   const say: string[] = []
   const open = (runId: string) =>
-    openRemoteGateUnit({ role: 'merge', runId, repoDir: unitRepo, targetSha: unitSha, env, log: l => say.push(l) })
-  assert.ok(!open('run-s0')!.seedLines.some(l => l.startsWith('export GATE_UNIT_NONCE')), 'nonce never exported')
+    openRemoteGateUnit({
+      role: 'merge',
+      runId,
+      repoDir: unitRepo,
+      targetSha: unitSha,
+      env,
+      log: l => say.push(l),
+    })
+  assert.ok(
+    !open('run-s0')!.seedLines.some(l => l.startsWith('export GATE_UNIT_NONCE')),
+    'nonce never exported',
+  )
   // A unit on the shared stderr forges a PASS line (with and without a guessed nonce) while the gate runs.
   const forged = Buffer.from('{"v":"gate-unit-v3"}').toString('base64')
   const spoof = open('run-s1')!
@@ -221,7 +237,10 @@ test('spoofed stderr: a unit-printed marker line (no nonce) is rejected; a red g
   // A red gate exits before its pull lines; an entry line buffered before a non-zero exit is dropped, never signed.
   const red = open('run-s2')!
   const redLines = runUnitNode('spoof-b', red.seedLines, red.pullLines, ' && exit 3', 3)
-  assert.deepEqual(redLines.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER)), [])
+  assert.deepEqual(
+    redLines.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER)),
+    [],
+  )
   const late = open('run-s3')!
   const good = runUnitNode('spoof-c', late.seedLines, late.pullLines)
   for (const l of good.filter(x => x.startsWith(REMOTE_GATE_UNIT_MARKER))) late.take(l)

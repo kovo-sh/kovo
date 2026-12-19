@@ -196,10 +196,13 @@ test('(d) the backstop sweep never consumes the gate unit cache: an ambient enfo
   fx.git('update-ref', 'refs/heads/main', tip)
   fx.writeLedger([{ sha: tip, event: 'scheduled', base: 'main' }])
   const seen = join(fx.dir, 'seen-mode')
-  const run = fx.spawn([RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir], {
-    KOVO_GATE_UNIT_CACHE: 'enforce',
-    KOVO_POST_MERGE_SWEEP_CMD: `printf '%s' "$KOVO_GATE_UNIT_CACHE" > ${JSON.stringify(seen)}`,
-  })
+  const run = fx.spawn(
+    [RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir],
+    {
+      KOVO_GATE_UNIT_CACHE: 'enforce',
+      KOVO_POST_MERGE_SWEEP_CMD: `printf '%s' "$KOVO_GATE_UNIT_CACHE" > ${JSON.stringify(seen)}`,
+    },
+  )
   assert.equal(run.status, 0, run.stderr)
   assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
   assert.equal(readFileSync(seen, 'utf8'), 'off')

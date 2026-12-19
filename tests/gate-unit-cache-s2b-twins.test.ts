@@ -192,7 +192,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
 /** A node PASS body as a dispatched gate on `repo` @ `sha` records it. */
 const body = (producer: Record<string, unknown>, over: Record<string, unknown> = {}) =>
   pulledBody(repo, sha, producer, over)
-const harness = (JSON.parse(body({ kind: 'local' })) as { harness: { digest: string } }).harness.digest
+const harness = (JSON.parse(body({ kind: 'local' })) as { harness: { digest: string } }).harness
+  .digest
 const nonceOf = (seedLines: readonly string[]) =>
   seedLines.find(l => l.startsWith('GATE_UNIT_NONCE='))!.slice("GATE_UNIT_NONCE='".length, -1)
 const framed = (nonce: string, json: string) =>
@@ -367,7 +368,14 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   const c = coordinator()
   const say: string[] = []
   const open = (role: 'merge' | 'pre-enqueue', runId: string) =>
-    openRemoteGateUnit({ role, runId, repoDir: repo, targetSha: sha, env: c.env, log: l => say.push(l) })
+    openRemoteGateUnit({
+      role,
+      runId,
+      repoDir: repo,
+      targetSha: sha,
+      env: c.env,
+      log: l => say.push(l),
+    })
   const first = open('merge', 'run-a')
   assert.ok(first, say.join('\n'))
   assert.ok(first.seedLines.includes('export KOVO_GATE_UNIT_CACHE=shadow'))
@@ -380,7 +388,10 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   assert.equal(pass.index, unitIndexDigest('rt:unit', 'unit.mjs', sha256('')))
   assert.deepEqual(pass.toolchain, toolchain)
   assert.equal(pass.runtime.node, process.version, 'the traced root reported its own runtime')
-  assert.ok(pass.reads.some((r: { kind: string }) => r.kind === 'blob'), 'tracked reads verify as blobs')
+  assert.ok(
+    pass.reads.some((r: { kind: string }) => r.kind === 'blob'),
+    'tracked reads verify as blobs',
+  )
   assert.equal(first.take(framed(nonceOf(first.seedLines), a.pulled[0]!)), true)
   assert.equal(first.take('unrelated'), false)
   assert.equal(first.settle(0), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')

@@ -50,7 +50,11 @@ const TREE_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
 
 const sha256 = (b: string | Buffer): string => createHash('sha256').update(b).digest('hex')
 
-type PreProcess = (text: string, readImports: boolean, detectJs: boolean) => {
+type PreProcess = (
+  text: string,
+  readImports: boolean,
+  detectJs: boolean,
+) => {
   readonly importedFiles: readonly { readonly fileName: string }[]
 }
 let preProcess: PreProcess | null = null
@@ -124,7 +128,8 @@ export function treeOf(dir: string, rev: string): string {
   return TREE_RE.test(tree) ? tree : 'none'
 }
 
-export const isTreeId = (v: unknown): v is string => typeof v === 'string' && (v === 'none' || TREE_RE.test(v))
+export const isTreeId = (v: unknown): v is string =>
+  typeof v === 'string' && (v === 'none' || TREE_RE.test(v))
 
 interface TreeEntry {
   readonly mode: string
@@ -144,7 +149,8 @@ export function gitTreeReader(repoDir: string, sha: string): GitTree {
   const ls = spawnSync('git', ['-C', repoDir, 'ls-tree', '-r', '-z', '--full-tree', tree], {
     maxBuffer: 1 << 30,
   })
-  if (ls.status !== 0) throw new Error(`gate-unit-cache-tree: git ls-tree ${tree} exited ${ls.status}`)
+  if (ls.status !== 0)
+    throw new Error(`gate-unit-cache-tree: git ls-tree ${tree} exited ${ls.status}`)
   const entries = new Map<string, TreeEntry>()
   for (const rec of ls.stdout.toString('utf8').split('\0')) {
     const tab = rec.indexOf('\t')
@@ -157,13 +163,18 @@ export function gitTreeReader(repoDir: string, sha: string): GitTree {
     tree,
     entry: p => entries.get(p) ?? null,
     read(paths) {
-      const want = paths.map(p => entries.get(p)).filter(e => e !== undefined && e.mode !== '120000')
+      const want = paths
+        .map(p => entries.get(p))
+        .filter(e => e !== undefined && e.mode !== '120000')
       const missing = [...new Set(want.map(e => e!.oid))].filter(o => !blobs.has(o))
       for (const [oid, buf] of catBlobs(repoDir, missing)) blobs.set(oid, buf)
       return new Map(
         paths.map(p => {
           const e = entries.get(p)
-          return [p, e === undefined || e.mode === '120000' ? null : (blobs.get(e.oid) ?? null)] as const
+          return [
+            p,
+            e === undefined || e.mode === '120000' ? null : (blobs.get(e.oid) ?? null),
+          ] as const
         }),
       )
     },
@@ -185,7 +196,9 @@ function catBlobs(repoDir: string, oids: readonly string[]): Map<string, Buffer>
     const nl = buf.indexOf(0x0a, at)
     const header = buf.subarray(at, nl).toString('utf8').split(' ')
     if (nl < 0 || header[0] !== oid || header[1] !== 'blob')
-      throw new Error(`gate-unit-cache-tree: cat-file answered ${JSON.stringify(header.join(' '))} for ${oid}`)
+      throw new Error(
+        `gate-unit-cache-tree: cat-file answered ${JSON.stringify(header.join(' '))} for ${oid}`,
+      )
     const size = Number(header[2])
     out.set(oid, buf.subarray(nl + 1, nl + 1 + size))
     at = nl + 1 + size + 1
@@ -194,12 +207,16 @@ function catBlobs(repoDir: string, oids: readonly string[]): Map<string, Buffer>
 }
 
 /** The first read of a kernel-manifest member, a kernel dir, or the manifest itself (Bedrock: never a hit). */
-export function kernelBedrockRead(kernel: ReadonlySet<string>, reads: readonly Read[]): string | null {
+export function kernelBedrockRead(
+  kernel: ReadonlySet<string>,
+  reads: readonly Read[],
+): string | null {
   for (const r of reads) {
     if (r.kind === 'env' || r.kind === 'spawn') continue
     const p = r.path
     if (p === KERNEL_MANIFEST || kernel.has(p) || KERNEL_DIRS.some(d => p.startsWith(d))) return p
-    if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === '')) return p
+    if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === ''))
+      return p
   }
   return null
 }

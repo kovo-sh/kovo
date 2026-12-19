@@ -69,7 +69,9 @@ function memoName(entry: string): string | null {
   } catch {
     return null
   }
-  return key === undefined ? null : `${createHash('sha256').update(JSON.stringify(key)).digest('hex')}.json`
+  return key === undefined
+    ? null
+    : `${createHash('sha256').update(JSON.stringify(key)).digest('hex')}.json`
 }
 
 /** The coordinator's fresh memo entry lines for `sha`'s tree in `repoDir` (none when the tree is unresolvable). */
@@ -136,7 +138,8 @@ export function remoteGateUnitSeedLines(
   records: readonly SeedRecord[],
   latched: boolean,
 ): string[] {
-  if (!NONCE_RE.test(nonce)) throw new Error('remote-gate-memo: the pull nonce must be 32 hex chars')
+  if (!NONCE_RE.test(nonce))
+    throw new Error('remote-gate-memo: the pull nonce must be 32 hex chars')
   const lines = [
     'export KOVO_GATE_UNIT_CACHE=shadow',
     `export ${GATE_UNIT_PRODUCER_ENV}=${quote(producerEnvValue(runId, role))}`,
@@ -149,7 +152,9 @@ export function remoteGateUnitSeedLines(
   for (const r of shippable(records)) {
     const dir = `"$GATE_UNIT_DIR/${r.index}"`
     const tmp = `"$GATE_UNIT_DIR/${r.index}/.${r.digest}.$$"`
-    lines.push(`mkdir -p ${dir} && ${writeLine(r.text, tmp, `"$GATE_UNIT_DIR/${r.index}/${r.digest}.json"`)}`)
+    lines.push(
+      `mkdir -p ${dir} && ${writeLine(r.text, tmp, `"$GATE_UNIT_DIR/${r.index}/${r.digest}.json"`)}`,
+    )
   }
   lines.push(`: > ${UNIT_SINCE}`)
   return lines
@@ -188,7 +193,8 @@ export function takeRemoteGateUnitLine(line: string, nonce: string): UnitLine {
   if (!line.startsWith(REMOTE_GATE_UNIT_MARKER)) return { kind: 'other' }
   const rest = line.slice(REMOTE_GATE_UNIT_MARKER.length)
   const colon = rest.indexOf(':')
-  if (colon < 0 || !NONCE_RE.test(nonce) || rest.slice(0, colon) !== nonce) return { kind: 'spoofed' }
+  if (colon < 0 || !NONCE_RE.test(nonce) || rest.slice(0, colon) !== nonce)
+    return { kind: 'spoofed' }
   return { kind: 'entry', json: Buffer.from(rest.slice(colon + 1), 'base64').toString('utf8') }
 }
 
@@ -236,7 +242,9 @@ export function openRemoteGateUnit(o: {
     return null
   }
   if (latch.kind === 'latched')
-    o.log(`GATE_UNIT_CACHE_UNSOUND consult=latched reason=${latch.reason} latch=${latch.where} shipped=0`)
+    o.log(
+      `GATE_UNIT_CACHE_UNSOUND consult=latched reason=${latch.reason} latch=${latch.where} shipped=0`,
+    )
   const nonce = randomBytes(16).toString('hex')
   const buffered: string[] = []
   const hits: ConsultHit[] = []
@@ -259,8 +267,7 @@ export function openRemoteGateUnit(o: {
       switch (r.kind) {
         case 'other': {
           const hit = parseShadowHit(line)
-          if (hit !== null)
-            hits.push({ tip: o.targetSha, ...hit, run: o.runId, role: o.role })
+          if (hit !== null) hits.push({ tip: o.targetSha, ...hit, run: o.runId, role: o.role })
           return false
         }
         case 'spoofed':
@@ -282,7 +289,9 @@ export function openRemoteGateUnit(o: {
         if (code !== 0) {
           pulled.dropped = buffered.length
           if (buffered.length > 0)
-            o.log(`GATE_UNIT_PULL_DROPPED run=${o.runId} gate_exit=${code ?? 'none'} lines=${buffered.length}`)
+            o.log(
+              `GATE_UNIT_PULL_DROPPED run=${o.runId} gate_exit=${code ?? 'none'} lines=${buffered.length}`,
+            )
         } else
           for (const json of buffered) {
             const r = store.admit(json, o.targetSha)

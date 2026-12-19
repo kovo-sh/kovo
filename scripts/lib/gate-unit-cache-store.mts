@@ -44,7 +44,13 @@ import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
 import type { GateToolchain } from './gate-tree-cache.mts'
 import type { UnitEntry } from './gate-unit-cache.mts'
-import { gitTreeReader, isHarnessKey, isTreeId, verifyAgainstTree, type GitTree } from './gate-unit-cache-tree.mts'
+import {
+  gitTreeReader,
+  isHarnessKey,
+  isTreeId,
+  verifyAgainstTree,
+  type GitTree,
+} from './gate-unit-cache-tree.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 export const ENTRY_VERSION = 'gate-unit-v3'
@@ -178,7 +184,12 @@ export function isUnitBody(x: unknown): x is UnitEntry {
 
 function isRuntime(x: unknown): boolean {
   const r = x as Record<string, unknown> | null
-  return typeof r === 'object' && r !== null && typeof r.node === 'string' && typeof r.binary === 'string'
+  return (
+    typeof r === 'object' &&
+    r !== null &&
+    typeof r.node === 'string' &&
+    typeof r.binary === 'string'
+  )
 }
 
 export type RejectReason =
@@ -398,7 +409,10 @@ function maintainStore(root: string, log: (line: string) => void): void {
     return !(Number.isInteger(pid) && pid > 0 && pidSignalable(pid))
   }
   if (!createLockFile(lock, String(process.pid))) {
-    if (removeLockIf(lock, cur => holderDead(cur.text)) === null || !createLockFile(lock, String(process.pid))) {
+    if (
+      removeLockIf(lock, cur => holderDead(cur.text)) === null ||
+      !createLockFile(lock, String(process.pid))
+    ) {
       log('GATE_UNIT_MAINTAIN skipped=lock_held')
       return
     }
@@ -478,7 +492,13 @@ export function openCoordinatorStore(o: {
     }
     // The node version the traced root itself reported must be the toolchain's (`runTracedUnit`: process.execPath).
     if (body.runtime.node !== body.toolchain.node) {
-      o.log(rejectLine('runtime', 'pull', `handshake=${body.runtime.node} toolchain=${body.toolchain.node}`))
+      o.log(
+        rejectLine(
+          'runtime',
+          'pull',
+          `handshake=${body.runtime.node} toolchain=${body.toolchain.node}`,
+        ),
+      )
       return 'runtime'
     }
     const bad = verifyAgainstTree(treeAt(targetSha), body)

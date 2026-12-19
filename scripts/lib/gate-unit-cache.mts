@@ -340,20 +340,28 @@ export function openGateUnitSession(o: {
   const root = resolve(o.root)
   const store = gateUnitStoreRoot(env)
   const producerRun = producerOf(env)
-  mkdirSync(store, { recursive: true })
   const manifestPath = join(root, KERNEL_MANIFEST)
-  const kernel = kernelMembers(existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : null)
-  const h: HostFacts = { root, kernel, trackedClean: null, versions: new Map(), binaries: new Map() }
-  // The UTC day bucket stays in the toolchain for test units (quarantine expiry) through Slice 3.
-  const toolchain = gateToolchain(root)
+  let kernel: ReadonlySet<string>
   let harness: HarnessKey
   try {
+    mkdirSync(store, { recursive: true })
+    kernel = kernelMembers(existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : null)
     harness = harnessKey(worktreeReader(root), env)
   } catch (err) {
-    // Shadow telemetry never fails a gate: an unkeyable harness runs the lane without the session.
-    log(shadowFaultLine('harness', err))
+    // Shadow telemetry never fails a gate: an unwritable store, a torn kernel manifest or an unkeyable harness runs
+    // the lane without the session (nothing is consulted or recorded).
+    log(shadowFaultLine('session_open', err))
     return null
   }
+  const h: HostFacts = {
+    root,
+    kernel,
+    trackedClean: null,
+    versions: new Map(),
+    binaries: new Map(),
+  }
+  // The UTC day bucket stays in the toolchain for test units (quarantine expiry) through Slice 3.
+  const toolchain = gateToolchain(root)
   const producer: Producer = { ...producerRun, tree: treeOf(root, 'HEAD') }
   const latch = readConsultLatch(env)
   const role = producer.kind === 'dispatched' ? producer.role : 'local'
@@ -375,11 +383,17 @@ export function openGateUnitSession(o: {
     samples.push({ would: l.would, wallMs })
     log(shadowLine(id, l, cpuMs, extra))
   }
+  /** tmp + rename; a write fault (ENOSPC, EACCES) is one shadow fault line, never a red unit. */
   const writeEntry = (dir: string, entry: UnitEntry) => {
-    mkdirSync(dir, { recursive: true })
     const tmp = join(dir, `.${entry.key}.${process.pid}.tmp`)
-    writeFileSync(tmp, JSON.stringify(entry))
-    renameSync(tmp, join(dir, `${entry.key}.json`))
+    try {
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(tmp, JSON.stringify(entry))
+      renameSync(tmp, join(dir, `${entry.key}.json`))
+    } catch (err) {
+      rmSync(tmp, { force: true })
+      log(shadowFaultLine('record', err))
+    }
   }
   return {
     begin(spec) {
@@ -573,7 +587,9 @@ export function shadowLine(id: string, l: Lookup, cpuMs: number, extra = ''): st
 }
 
 /** The unit and entry-key prefix of a `would=hit` shadow line, else null. */
-export function parseShadowHit(line: string): { readonly unit: string; readonly entry: string } | null {
+export function parseShadowHit(
+  line: string,
+): { readonly unit: string; readonly entry: string } | null {
   if (!line.startsWith(SHADOW_PREFIX)) return null
   const at = line.lastIndexOf(HIT_MARK)
   if (at < 0) return null

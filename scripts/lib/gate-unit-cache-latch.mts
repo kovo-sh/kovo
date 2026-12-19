@@ -14,7 +14,14 @@
  * Shadow telemetry: every write is fail-safe (one `GATE_UNIT_SHADOW_FAULT` line, never a throw); an unreadable latch
  * file reads as latched (fail closed: the consult stays off).
  */
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { gateUnitCustodyDir, shadowFaultLine } from './gate-unit-cache-store.mts'
 
@@ -32,7 +39,8 @@ export type ConsultLatch =
 /** The consult latch of this process: the dispatching coordinator's (env), else this host's custody file. */
 export function readConsultLatch(env: NodeJS.ProcessEnv): ConsultLatch {
   const shipped = env[GATE_UNIT_CONSULT_ENV]
-  if (shipped === 'latched') return { kind: 'latched', reason: 'coordinator', where: GATE_UNIT_CONSULT_ENV }
+  if (shipped === 'latched')
+    return { kind: 'latched', reason: 'coordinator', where: GATE_UNIT_CONSULT_ENV }
   const path = join(gateUnitCustodyDir(env), LATCH_FILE)
   let text: string
   try {
@@ -47,7 +55,11 @@ export function readConsultLatch(env: NodeJS.ProcessEnv): ConsultLatch {
   } catch {
     reason = 'unreadable'
   }
-  return { kind: 'latched', reason: typeof reason === 'string' ? reason : 'unreadable', where: path }
+  return {
+    kind: 'latched',
+    reason: typeof reason === 'string' ? reason : 'unreadable',
+    where: path,
+  }
 }
 
 /** Latch every consult off (the first latch's reason sticks); logs `GATE_UNIT_CACHE_UNSOUND`. Never throws. */
@@ -65,7 +77,9 @@ export function latchConsult(
       writeFileSync(tmp, JSON.stringify({ ...o, at: new Date().toISOString() }), { mode: 0o600 })
       renameSync(tmp, path)
     }
-    log(`GATE_UNIT_CACHE_UNSOUND latch=${path} reason=${o.reason} sha=${o.sha} (consult off until removed)`)
+    log(
+      `GATE_UNIT_CACHE_UNSOUND latch=${path} reason=${o.reason} sha=${o.sha} (consult off until removed)`,
+    )
   } catch (err) {
     log(shadowFaultLine('latch', err))
   }
@@ -91,7 +105,10 @@ export function recordConsultHits(
     const dir = gateUnitCustodyDir(env)
     mkdirSync(dir, { recursive: true, mode: 0o700 })
     const at = new Date().toISOString()
-    appendFileSync(join(dir, HITS_FILE), hits.map(h => `${JSON.stringify({ ...h, at })}\n`).join(''))
+    appendFileSync(
+      join(dir, HITS_FILE),
+      hits.map(h => `${JSON.stringify({ ...h, at })}\n`).join(''),
+    )
   } catch (err) {
     log(shadowFaultLine('hit_ledger', err))
   }

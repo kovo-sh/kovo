@@ -139,3 +139,19 @@ test('summary: only the registered tail of the history is read, with truncation 
     'the partial first line of the tail is dropped, never counted as torn',
   )
 })
+
+test('session open: an unwritable store is one GATE_UNIT_SHADOW_FAULT line and no session, never a throw', () => {
+  const env = envFor()
+  mkdirSync(env.KOVO_CACHE_DIR, { recursive: true })
+  writeFileSync(gateUnitStoreRoot(env), 'not a dir') // mkdir of the store root fails (EEXIST / ENOTDIR)
+  const lines: string[] = []
+  const s = openGateUnitSession({
+    lane: 'lane-a',
+    root: repo,
+    jobs: 1,
+    env: { ...env, KOVO_GATE_UNIT_CACHE: 'shadow' },
+    log: l => lines.push(l),
+  })
+  assert.equal(s, null)
+  assert.match(lines.at(-1)!, /^GATE_UNIT_SHADOW_FAULT kind=session_open detail="[^"]+"$/)
+})
