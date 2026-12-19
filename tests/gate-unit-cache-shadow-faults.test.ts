@@ -33,7 +33,7 @@ const INDEX = 'b'.repeat(64)
 let n = 0
 const envFor = () => {
   const dir = join(scratch, `c-${n++}`)
-  return { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
+  return { KOVO_GATE_UNIT_CACHE: 'enforce', KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
 }
 const body = (runId: string) => pulledBody(repo, sha, { kind: 'dispatched', runId, role: 'merge' })
 const nonceOf = (seedLines: readonly string[]) =>

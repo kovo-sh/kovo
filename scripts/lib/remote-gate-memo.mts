@@ -120,14 +120,12 @@ const NONCE_RE = /^[0-9a-f]{32}$/
 type DispatchedGateUnitMode = 'shadow' | 'enforce'
 
 /**
- * The mode a coordinator ships into every role-dispatched gate: the default `enforce` (`HIGH-LEVERAGE-REST: d`),
- * including when the coordinator's own `KOVO_GATE_UNIT_CACHE` is unset; an explicit `shadow` or `off` keeps every
- * dispatched gate measure-only `shadow` (an opt-out never enforces). A malformed value throws.
+ * The mode a coordinator ships into every role-dispatched gate: its own `KOVO_GATE_UNIT_CACHE`. The default (unset /
+ * empty / `off`) is no transport at all (`GATE-UNIT-CACHE-NEXT: c`: the tracer costs more than the hits save), so the
+ * dispatched gate runs the unit cache `off`. A malformed value throws.
  */
-function dispatchedGateUnitMode(env: Env): DispatchedGateUnitMode {
-  const raw = env[GATE_UNIT_CACHE_ENV]
-  if (raw === undefined || raw === '') return 'enforce'
-  return gateUnitCacheMode(env) === 'enforce' ? 'enforce' : 'shadow'
+function dispatchedGateUnitMode(env: Env): DispatchedGateUnitMode | 'off' {
+  return gateUnitCacheMode(env)
 }
 
 /**
@@ -221,7 +219,8 @@ export interface RemoteGateUnit {
 
 /**
  * Enter `runId` in the coordinator's dispatch ledger as `role` and build its seed / pull transport for the gate on
- * `targetSha`; null (after one `GATE_UNIT_STORE_UNAVAILABLE` line) when the coordinator store faults: the gate then
+ * `targetSha`; null when the coordinator runs the unit cache `off` (the default), or (after one
+ * `GATE_UNIT_STORE_UNAVAILABLE` line) when the coordinator store faults: the gate then
  * runs without the unit cache.
  */
 export function openRemoteGateUnit(o: {
@@ -237,7 +236,9 @@ export function openRemoteGateUnit(o: {
   let mode: DispatchedGateUnitMode
   const latch = readConsultLatch(o.env)
   try {
-    mode = dispatchedGateUnitMode(o.env)
+    const m = dispatchedGateUnitMode(o.env)
+    if (m === 'off') return null
+    mode = m
     store = openCoordinatorStore({ env: o.env, repoDir: o.repoDir, log: o.log })
     store.recordDispatch(o.runId, o.role)
     records = latch.kind === 'latched' ? [] : shippable(store.seedRecords())

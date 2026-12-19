@@ -73,7 +73,7 @@ const { sha } = commitCheckout(repo, {
 let n = 0
 function coordinator() {
   const dir = join(scratch, `coord-${n++}`)
-  const env = { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
+  const env = { KOVO_GATE_UNIT_CACHE: 'enforce', KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
   const lines: string[] = []
   const store = openCoordinatorStore({ env, repoDir: repo, log: l => lines.push(l) })
   store.recordDispatch('run-1', 'merge')
