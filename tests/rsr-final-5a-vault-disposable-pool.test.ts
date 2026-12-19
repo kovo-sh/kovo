@@ -430,7 +430,10 @@ describe('RSR polish: kovo.users.disposableUser allocates lazily on first read',
     )
 
     const proof = new Set<string>()
-    assert.equal((await h.round(1, proof, ROUND_PROBE('pool-2'), 'tenancy_canary'))['held'], 'pool-1')
+    assert.equal(
+      (await h.round(1, proof, ROUND_PROBE('pool-2'), 'tenancy_canary'))['held'],
+      'pool-1',
+    )
     assert.deepEqual(kinds(), [
       ['pool-1', 'retired'],
       ['pool-2', 'unused'],
@@ -447,7 +450,8 @@ describe('RSR polish: kovo.users.disposableUser allocates lazily on first read',
       ],
     )
     assert.equal(
-      [...h.counters, ...retest.counters].filter(c => c === DISPOSABLE_VAULT_RETIRED_COUNTER).length,
+      [...h.counters, ...retest.counters].filter(c => c === DISPOSABLE_VAULT_RETIRED_COUNTER)
+        .length,
       2,
     )
     runAllRunDisposers(runId)

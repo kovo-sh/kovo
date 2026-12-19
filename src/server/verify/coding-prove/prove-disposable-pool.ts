@@ -284,7 +284,9 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
   let current: { readonly lease: DisposableLease; readonly account: DisposableAccount } | null =
     null
   // Held from its first read to round end: a `429` never rotates it mid-round (a stable `KovoUser` handle).
-  let vault: { readonly kind: 'unread' } | { readonly kind: 'read'; readonly id: string | undefined } = {
+  let vault:
+    | { readonly kind: 'unread' }
+    | { readonly kind: 'read'; readonly id: string | undefined } = {
     kind: 'unread',
   }
   let ended = false
