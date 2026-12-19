@@ -68,7 +68,10 @@ import {
 import { settleSingleHopProve } from '../../verify/coding-prove/prove-single-hop.ts'
 import { seamCredentialVaultPort } from './seam-credential-vault.ts'
 import { personaPrivilegeLookup } from '../../verify/coding-prove/prove-persona-privilege.ts'
-import { bindRecordedEvidence, createProveHostKernel } from '../../verify/coding-prove/prove-host-ports.ts'
+import {
+  bindRecordedEvidence,
+  createProveHostKernel,
+} from '../../verify/coding-prove/prove-host-ports.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
