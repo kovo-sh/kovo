@@ -6,7 +6,8 @@
  * fresh (first named by the create), owner-exclusive in the transcript, and exactly the object the read probe addresses.
  * Callers pass the host-ordered owner lineage and the foreign-sighting veto (this module never compares `seq`). It also holds
  * the host order, owner credential lineage, sealed response planes, foreign-sighting veto and PRG object helpers
- * (1a collection `Location`, C10V4 chained fill) that `tenancy-created-id.ts` builds its PRG / HTML bindings from.
+ * (1a collection `Location`, C10V4 chained fill, the wizard commit) of the `delete` PRG binding and the HTML bindings;
+ * OB-B2: every server-rendered PRG `read` / `write` binds through the k2 PRG leg alone (`object-binding-prg-arms.ts`).
  */
 import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { isHttp2xx, isSubstantiveSuccess } from '../fact-graph/predicates.ts'
@@ -148,92 +149,11 @@ export function foreignSighting(
 
 export const isStaticTail = (segs: readonly string[]): boolean =>
   segs.every(s => PRG_STATIC_SEGMENT_RE.test(s))
-/**
- * PRG-CREATE-SUBPATH: a create `POST` path attesting collection `coll`: exactly `coll`, or `coll` plus ONE digit-free static
- * segment (`POST /projects/new` -> `302 /projects/42`); positional geometry only, the segment's spelling never decides.
- */
-export const createsInto = (post: readonly string[], coll: readonly string[]): boolean =>
-  sameSegments(post.slice(0, coll.length), coll) &&
-  post.length - coll.length <= 1 &&
-  isStaticTail(post.slice(coll.length))
 /** A digit-bearing, dot- and escape-free id path segment (the `extractPrgRedirectId` id shape). */
 export const isIdSegment = (s: string): boolean =>
   /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(s) && /\d/.test(s)
-/** Decoded query parameters of a recorded request target; null on a repeated key (ambiguous, fail closed). */
-export function queryParams(f: FactExchange): Map<string, string> | null {
-  const out = new Map<string, string>(),
-    q = f.pathAndQuery.split('#')[0]!.split('?').slice(1).join('?')
-  for (const [k, v] of new URLSearchParams(q)) {
-    if (out.has(k)) return null
-    out.set(k, v)
-  }
-  return out
-}
 /** `s` holds none of `chars` (a fragment / query / escape / matrix spelling makes a target ambiguous). */
 const free = (s: string, chars: string): boolean => [...chars].every(ch => !s.includes(ch))
-const queryTokens = (value: string): string[] => value.split(/[\s,;:|]+/).filter(Boolean)
-/**
- * A whole query token naming `id`: exactly `id`, or (PGT-A whole-suffix) a letter-only prefix glued to a digit-led `id`
- * (`id42` names `42`; `142`, `420`, `id420` and `4id42` never do; a letter-led id never takes a prefix: `xab4` is not `ab4`).
- */
-const isIdToken = (t: string, id: string): boolean =>
-  t === id ||
-  (id.charAt(0) >= '0' &&
-    id.charAt(0) <= '9' &&
-    t.length > id.length &&
-    t.endsWith(id) &&
-    [...t.slice(0, -id.length)].every(c => c <= 'z' && c.toLowerCase() !== c.toUpperCase()))
-/**
- * The probe's one differing query value carries `id` as exactly one whole token ({@link isIdToken}) beside only digit-free
- * static words (`42`, `id 42`, `id:42`, `id42`), and the baseline value never names it (whole token or bounded substring).
- */
-export function carriesFreshIdToken(
-  d: { readonly value: string; readonly base: string | undefined },
-  id: string,
-): boolean {
-  const toks = queryTokens(d.value),
-    base = d.base ?? ''
-  return (
-    toks.filter(t => isIdToken(t, id)).length === 1 &&
-    toks.every(t => isIdToken(t, id) || PRG_STATIC_SEGMENT_RE.test(t)) &&
-    !boundedContains(base, id) &&
-    !queryTokens(base).some(t => isIdToken(t, id))
-  )
-}
-/**
- * PGT-A attested parent-scope swap: the owner prefix `own` and the probe prefix `prb` (equal length) differ in exactly ONE
- * segment `j`, and each side's segment is a fresh server-minted PRG id ({@link extractPrgRedirectId}, at index `j` below the
- * same leading segments) of exactly one create by that side's principal (`/projects/77/items/4` -> `/projects/55/items/4`):
- * the owner's scope by the create `mf`'s principal, the probe's scope by the prober's principal, host-ordered before the
- * probe. Distinct principals only; neither scope is named by any other named principal not provably after the probe
- * ({@link foreignSighting}: a shared or joined scope never swaps). An unattested segment (a slug, a third principal's
- * scope, a client-chosen id) never swaps.
- */
-export function attestedScopeSwap(
-  g: EvidenceFactGraph,
-  own: readonly string[],
-  prb: readonly string[],
-  mf: FactExchange,
-  pf: FactExchange,
-): boolean {
-  const diff = own.flatMap((s, i) => (s === prb[i] ? [] : [i]))
-  if (own.length !== prb.length || diff.length !== 1 || sameOwner(mf, pf)) return false
-  const j = diff[0]!,
-    before = hostOrder(g)
-  const mint = (who: FactExchange, scope: readonly string[]) => {
-    const made = g.exchanges.filter(cf => {
-      const prg =
-        sameOwner(cf, who) && before(cf, pf) ? extractPrgRedirectId(cf, g.exchanges) : null
-      return (
-        prg?.index === j &&
-        prg.id === scope[j] &&
-        sameSegments(prg.segments.slice(0, j), own.slice(0, j))
-      )
-    })
-    return made.length === 1 && !foreignSighting(g, made[0]!, pf, scope[j]!)
-  }
-  return mint(mf, own) && mint(pf, prb)
-}
 
 const CREATE_METHODS: ReadonlySet<string> = new Set(['POST', 'PUT', 'PATCH'])
 const isPage = (f: FactExchange): boolean => (responseLeaf(f) ?? null) === null

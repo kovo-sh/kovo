@@ -240,6 +240,13 @@ export interface BindingExchange {
   /** Request origin as host custody sent it (scheme + host + port). */
   readonly origin: string
   readonly request: AddressRequest
+  /**
+   * Host broker generation custody (OB-B1): any `evidenceInvalid` tag, or no pool match, is `superseded`: such an
+   * exchange keeps veto weight (it still sights a value first) but never credits a mint or an issued id.
+   */
+  readonly generation: 'current' | 'superseded'
+  /** Every sealed response header value in recorded order (`null`: unobservable, read as holding anything). */
+  readonly responseHeaderValues: readonly string[] | null
 }
 
 type Unobserved = { readonly kind: 'unobserved'; readonly suffix: string }
@@ -258,6 +265,21 @@ export interface BindingView extends EvidenceViewSeal {
     plane: 'response',
     name: string,
   ): readonly Attested<string>[] | Unobserved
+}
+
+/** Every sealed response header value of `ref` under the recorded header `names` (`null`: one is unobservable). */
+export function sealedResponseHeaderValues(
+  view: BindingView,
+  ref: AttestedExchangeRef,
+  names: readonly string[],
+): readonly string[] | null {
+  const out: string[] = []
+  for (const name of names) {
+    const lines = view.wireHeaders(ref, 'response', name)
+    if ('kind' in lines) return null
+    out.push(...lines.map(l => view.read(l)))
+  }
+  return out
 }
 
 /** `a` surely completed before `b` was sent (host order; ties, straddles and unstamped pairs are never `before`). */

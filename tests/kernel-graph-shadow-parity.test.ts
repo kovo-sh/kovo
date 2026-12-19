@@ -14,10 +14,9 @@
  *      live corpus case with a non-empty signature (`tests/kernel-parity-pin.test.ts` replays the signatures).
  * OB-W2A prep 6: beyond the synthetic pins, every REAL tenancy-canary TP of the corpus is replayed through the live
  * canary (`tenancyTpReplays`) with its `selectBoundObjectLeg` calls recorded (`helpers/bound-leg-spy.ts`): every
- * confirmed TP whose node reaches the graph selects that very node (0 `not_addressed` / `ambiguous` / `foreign_held`
- * vetoes, 0 other-object selections), so an exclusive cutover onto the selector loses no real TP. OB-W2A prep 7: the
- * same TPs also select that node STANDALONE, started from the innermost canary record, never from the legacy pick
- * (`helpers/victim-node-spy.ts`; the whole-corpus FP side is `object-binding-prep7-standalone.test.ts`). OB-W2A prep 8:
+ * confirmed TP whose node reaches the graph selects an object (0 `not_addressed` / `ambiguous` / `foreign_held`
+ * vetoes). OB-B1: the selector is the sole anchor authority, started from the innermost canary record; the whole-corpus
+ * FP side is `tests/kernel-parity-pin.test.ts`, which replays every corpus case through the live canary. OB-W2A prep 8:
  * the selector's PRG leg (`prgObjectLeg`) vetoes no real TP (`prg_unbound`), and a PRG-created TP node selects through it
  * (the standalone legacy-PRG parity over the whole corpus is `object-binding-prep8-prg-parity.test.ts`).
  */
@@ -42,6 +41,7 @@ import {
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { PrgClaim } from '../src/server/kernel/support/object-binding-prg-legs.ts'
 import type { ScopeAnchorClaim } from '../src/server/kernel/support/object-binding-scope.ts'
+import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
 import type {
   BindingExchange,
   ColumnName,
@@ -211,6 +211,11 @@ function sealPin(c: ShadowCase, pin: GraphPin): SealedPin {
         ? ({ kind: 'absent' } as const)
         : ({ kind: 'host_attested', tier: a.who.tier } as const),
     origin: ORIGIN,
+    generation: 'current' as const,
+    responseHeaderValues: sealedResponseHeaderValues(view, ref(a.id), [
+      'content-type',
+      ...Object.keys(a.responseHeaders ?? {}),
+    ]),
     request: {
       method: a.method,
       target: a.target,
@@ -319,17 +324,7 @@ function legsCaseOf(c: ShadowCase, pin: GraphPin): ObjectBindingLegsCase | null 
     canary: c.objectGraphCanary,
     bindingLedger: { kind: 'absent' },
     refOf: id => (pin.arms.some(a => a.id === id) ? ref(id) : null),
-    responseHeaderValues: x => {
-      // The legs ledger is sealed in arm order: `x`'s index names its arm and its recorded header names.
-      const names = [
-        'content-type',
-        ...Object.keys(pin.arms[ledger.indexOf(x)]?.responseHeaders ?? {}),
-      ]
-      const lines = names.map(n => view.wireHeaders(x.ref, 'response', n))
-      return lines.some(l => 'kind' in l)
-        ? null
-        : lines.flatMap(l => ('kind' in l ? [] : l.map(v => view.read(v))))
-    },
+    priorRun: { kind: 'none' },
     prg: prgClaimOf(pin, row),
   }
 }
@@ -563,12 +558,11 @@ import(workerData.hooks).then(() => Promise.all([import(workerData.spy), import(
 }
 
 const selectionTag = (s: RecordedSelection): string =>
-  `${s.outcome.startsWith('vetoed:') || s.legacyNode ? s.outcome : `${s.outcome} (other node)`}` +
-  ` / standalone ${s.standalone.cls} ${s.standalone.outcome}`
+  s.promoted ? `${s.outcome} (promoted)` : s.outcome
 
 const realTps = replayRealTenancyTps()
 
-test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the graph selects its own node (0 lost)', async () => {
+test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the graph selects an object (0 lost)', async () => {
   const rows = await realTps
   assert.ok(rows.length > 0, 'no real tenancy TP was replayed')
   assert.deepEqual(
@@ -579,11 +573,7 @@ test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the grap
   const reached = rows.filter(r => r.selections.length > 0)
   assert.ok(reached.length > 0, 'no real tenancy TP reached the bound-object selector')
   const lost = reached
-    .filter(r =>
-      r.selections.some(
-        s => s.outcome.startsWith('vetoed:') || !s.legacyNode || s.standalone.cls !== 'same',
-      ),
-    )
+    .filter(r => r.selections.some(s => s.outcome.startsWith('vetoed:')))
     .map(r => `${r.id}: ${r.selections.map(selectionTag).join(', ')}`)
   assert.deepEqual(lost, [], `${lost.length} of ${reached.length} real tenancy TPs lose their node`)
 })

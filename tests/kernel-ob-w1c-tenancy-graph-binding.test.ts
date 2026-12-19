@@ -14,10 +14,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import {
-  withOwnIdAlias,
-  type AnchorBinding,
-} from '../src/server/kernel/oracles/tenancy-created-id.ts'
+import { withOwnIdAlias } from '../src/server/kernel/oracles/tenancy-created-id.ts'
 import * as locationId from '../src/server/kernel/oracles/tenancy-location-id.ts'
 import {
   victimNodeBinding,
@@ -113,18 +110,23 @@ function round(r: Round) {
     },
   ])
   const node = { anchor: setup, mintedFactKey: oracleFactId(setup), fallbackId: null }
-  return { input, graph, node: { ...node, pending: pool } }
+  return { input, graph, node: { ...node, pending: pool, priorRun: buildOracleFactGraph([]) } }
 }
 
 /** The legacy anchor port binding `REC` exactly (the graph replays whatever the legacy chain bound). */
-const boundRec = (): AnchorBinding => ({
-  id: REC,
-  vetoIds: [REC],
-  extraIds: [],
-  audience: 'exact',
-})
-/** The canary's own port (`tenancy-canary.ts` `VICTIM_NODE_PORT`) with the R3-05 anchor binding pinned to `REC`. */
-const PORT = { anchorBinding: boundRec, withOwnIdAlias, seal: locationId }
+/**
+ * The canary's own port (`tenancy-canary.ts` `VICTIM_NODE_PORT`) with the anchor's innermost canary record pinned to
+ * `REC` (the selector starts from it), no listed-canary retarget, and no B10a listing witness.
+ */
+const PORT = {
+  anchor: {
+    innermostRecord: () => REC,
+    listedTarget: (_g: unknown, _i: unknown, id: string | null) => id,
+    listingAudience: () => false,
+  },
+  withOwnIdAlias,
+  seal: locationId,
+}
 
 /** The prober's own earlier create whose response first shows the victim id (the prober's own mint). */
 const proberMint = ex('mine', 1, MEMBER, 'POST', '/api/drafts', 201, { record_code: REC }, {})
@@ -136,7 +138,7 @@ const REFUTING: Readonly<Record<string, Round>> = {
 }
 
 for (const [name, shape] of Object.entries(REFUTING))
-  test(`refutation: ${name} is refuted by the graph even when the legacy chain bound the node`, () => {
+  test(`refutation: ${name} is refuted by the graph even when the selector bound the node`, () => {
     const r = round(shape)
     const v = victimNodeBinding(r.graph, r.input, r.node, CROSS_TENANT, PORT)
     assert.equal(v.kind, 'refuted', JSON.stringify(v))
@@ -149,7 +151,7 @@ test('collision: a prober-side sighting the owner create repeats is never a refu
   assert.equal(v.kind, 'bound', JSON.stringify(v))
 })
 
-test('clean twin: with no prober-side sighting the legacy node stays bound', () => {
+test('clean twin: with no prober-side sighting the selected node stays bound', () => {
   const r = round(CLEAN)
   const v = victimNodeBinding(r.graph, r.input, r.node, CROSS_TENANT, PORT)
   assert.equal(v.kind, 'bound', JSON.stringify(v))

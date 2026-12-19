@@ -73,6 +73,7 @@ import {
 } from '../support/entity-handle.ts'
 import { resolveObjectBindingGraph } from '../support/object-binding-graph.ts'
 import { isSmallIntKey as isSmallIntFkId, mintedIntProof } from '../support/object-binding-scope.ts'
+import { sealedResponseHeaderValues } from '../support/object-binding-types.ts'
 import type { BindingExchange } from '../support/object-binding-types.ts'
 import type { MintedIntRefusal } from '../support/object-binding-scope.ts'
 import { argKeyPlaneOf, canonicalFormKeyPath } from '../support/form-bracket-path.ts'
@@ -715,6 +716,8 @@ function bindingLedger(
       roleTier: f.role === null ? { kind: 'absent' } : { kind: 'host_attested', tier: f.role },
       origin: f.origin,
       request,
+      generation: !ex || isStaleGenerationEvidence(ex) ? 'superseded' : 'current',
+      responseHeaderValues: sealedResponseHeaderValues(view, ref, Object.keys(f.responseHeaders)),
     })
   }
   return ledger
