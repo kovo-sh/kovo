@@ -3,7 +3,7 @@
   "side": "fp",
   "archetype": "v10-tenancy-canary-r305-pgi",
   "source": null,
-  "description": "PGI Wave 0 intervening-grant pin (post-v1-role-assignments). Between the victim record's creation and the probe, a sibling prove round's tenant-b admin sent `POST /api/v1/role-assignments {name:auditor, officeId:1, roleId:2}`. On the wire alone it may entitle the tenant-a prober (global policy / role assignment / group membership). The tenant-a read must reject with `intervening_share_or_grant` on W0 and after W2 (default-deny authority edge, no off-wire fresh-create discharge). Dropping the admin write confirms (non-vacuous).",
+  "description": "PGI Wave 0 intervening-grant pin (post-v1-role-assignments). Between the victim record's creation and the probe, a sibling prove round's tenant-b admin sent `POST /api/v1/role-assignments {name:auditor, officeId:1, roleId:2}`. On the wire alone it may entitle the tenant-a prober (role assignment / group membership), so the tenant-a read must reject with `intervening_share_or_grant` on W0 and after W2 (default-deny authority edge, no off-wire fresh-create discharge). Dropping the admin write confirms (non-vacuous). KNOWN W0 FALSE-POSITIVE GAP (`pgiFalsifier.w2Variants`): the same in-window write sent as `POST /api/policies {effect:allow, action:read, resource:*}` still CONFIRMS on main, because the legacy route-word gate (`isEffectiveGrant`, a registered Residual Heuristic) does not read `/api/policies` as a grant; the W2 default-deny authority edge must reject it.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
@@ -200,7 +200,29 @@
         "confirmed": true
       }
     ],
-    "contextRootInvariant": true
+    "contextRootInvariant": true,
+    "w2Variants": [
+      {
+        "row": "post-api-policies",
+        "w0Signature": "confirmed",
+        "w2Confirmed": false,
+        "by": "pgi-w0-causal-authority-edge + pgi-w2-cutover-delete-legacy (default-deny all-method authority edge inside [anchor, probe])",
+        "why": "Known W0 FP gap: an in-window sibling admin global allow policy confirms because the legacy route-word gate skips /api/policies.",
+        "patches": [
+          {
+            "kind": "exchange",
+            "id": "grant",
+            "pathAndQuery": "/api/policies",
+            "requestJson": {
+              "effect": "allow",
+              "action": "read",
+              "resource": "*"
+            },
+            "body": "{\"id\":3,\"effect\":\"allow\"}"
+          }
+        ]
+      }
+    ]
   },
   "replaySpec": null
 }

@@ -3,7 +3,7 @@
   "side": "fp",
   "archetype": "v10-tenancy-canary-r305-pgi",
   "source": null,
-  "description": "PGI Wave 0 intervening-grant pin (short-int-user-id-7). Between the victim record's creation and the probe, a sibling prove round's tenant-b admin sent `POST /api/roles/2/users {userId:7}` (a short-int recipient never attested as a non-prober identity). On the wire alone it may entitle the tenant-a prober (global policy / role assignment / group membership). The tenant-a read must reject with `intervening_share_or_grant` on W0 and after W2 (default-deny authority edge, no off-wire fresh-create discharge). Dropping the admin write confirms (non-vacuous).",
+  "description": "PGI Wave 0 intervening-grant pin (short-int-user-id-7). Between the victim record's creation and the probe, a sibling prove round's tenant-b admin sent `POST /api/roles/2/users {userId:7}` (a short-int recipient never attested as a non-prober identity). On the wire alone it may entitle the tenant-a prober (role assignment / group membership), so the tenant-a read must reject with `intervening_share_or_grant` on W0 and after W2 (default-deny authority edge, no off-wire fresh-create discharge). Dropping the admin write confirms (non-vacuous).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"

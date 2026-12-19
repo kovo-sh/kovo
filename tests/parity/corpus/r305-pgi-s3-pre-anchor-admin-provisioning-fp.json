@@ -3,7 +3,7 @@
   "side": "fp",
   "archetype": "v10-tenancy-canary-r305-pgi",
   "source": null,
-  "description": "PGI Wave 0 Scenario 3a (`PGI-ADMIN-PROVISIONING: a`). Before the victim savings account exists, a sibling prove round's tenant-b admin creates a user (`POST /long-context-root/api/v1/users {officeId:1, roles:[2]}`) and a role (`POST .../roles`). On the wire alone these are indistinguishable from a global policy or group-membership grant that could entitle the prober, so the tenant-a read of savings account 5 must reject with `intervening_share_or_grant` on W0 AND after the W2 cutover (strict wire-only kernel, no off-wire fresh-create discharge). Dropping both admin writes confirms (non-vacuous).",
+  "description": "PGI Wave 0 Scenario 3a (`PGI-ADMIN-PROVISIONING: a`; Scenario 3b, the same writes sent after the probe finished, is its W2-flip variant). Before the victim savings account exists, a sibling prove round's tenant-b admin creates a user (`POST /long-context-root/api/v1/users {officeId:1, roles:[2]}`) and a role (`POST .../roles`). On the wire alone these are indistinguishable from a global policy or group-membership grant that could entitle the prober, so the tenant-a read of savings account 5 must reject with `intervening_share_or_grant` on W0 AND after the W2 cutover (strict wire-only kernel, no off-wire fresh-create discharge). Dropping both admin writes confirms (non-vacuous).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
@@ -226,7 +226,47 @@
         "confirmed": true
       }
     ],
-    "contextRootInvariant": true
+    "contextRootInvariant": true,
+    "w2Variants": [
+      {
+        "row": "scenario-3b",
+        "w0Signature": "tenancy_canary/intervening_share_or_grant",
+        "w2Confirmed": true,
+        "by": "pgi-w1-unified-isolation-compose + pgi-w2-cutover-delete-legacy (sent_after_probe on the sealed run axis)",
+        "why": "The same admin writes host-stamped strictly after the probe completed (probe.doneOrder < W.sentOrder) cannot have entitled it.",
+        "patches": [
+          {
+            "kind": "hostOrder",
+            "hostOrder": {
+              "setup": [
+                1,
+                5
+              ],
+              "prb": [
+                11,
+                15
+              ],
+              "admin_user": [
+                21,
+                25
+              ],
+              "admin_role": [
+                31,
+                35
+              ],
+              "anon": [
+                41,
+                45
+              ],
+              "third": [
+                51,
+                55
+              ]
+            }
+          }
+        ]
+      }
+    ]
   },
   "replaySpec": null
 }

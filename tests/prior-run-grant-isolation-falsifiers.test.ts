@@ -10,8 +10,11 @@
  *   3. coverage: every blueprint row (Scenarios 1-4, the six clean-twin checklist rows, body-only GET invite, HTML
  *      text-node and `<script>` invites, mixed multi-cookie cut page, short PIN `4821`, `POST /api/policies`,
  *      `POST /api/v1/role-assignments`, short-int `userId: 7`, `G < C < P` async replica) has a pin;
- *   4. W2 flip documentation: `side: "retest"` pins are real TPs the legacy kernel still rejects; each declares the
- *      verdict it must reach once the W2 cutover lands (`pgiFalsifier.w2Flip`), so the cutover flips them in its diff.
+ *   4. W2 flip documentation: the corpus holds only cases whose W0 verdict is already correct (`side` matches
+ *      `expected.confirmed`). A real TP the legacy kernel still rejects (Scenarios 1, 3b) and a known W0 false-positive
+ *      gap (4-digit PIN `4821`, in-window `POST /api/policies`) are typed `pgiFalsifier.w2Variants` patches of a rejecting
+ *      FP pin, replayed here as node:test `todo` tests asserting the verdict the W2 cutover must reach: they report as
+ *      todo on W0 and the cutover promotes each to a corpus pin once it passes.
  * The adapter below mirrors `tenancyVerdict` in `tests/kernel-parity-pin.test.ts` for the pin keys these fixtures use and
  * throws on any other key, so it can never silently diverge from the parity pin.
  */
@@ -73,17 +76,37 @@ type Ablation =
   | { drop: string[]; confirmed: true }
   | { probePersona: string; confirmed: true }
   | { dropProbeRequestHeaders: string[]; confirmed: true }
+type VariantPatch =
+  | { kind: 'personaHeader'; handle: string; headerValue: string }
+  | { kind: 'hostOrder'; hostOrder: Record<string, [number, number]> }
+  | {
+      kind: 'exchange'
+      id: string
+      pathAndQuery?: string
+      body?: string
+      requestJson?: unknown
+      requestHeaders?: Record<string, string>
+      responseHeaders?: Record<string, string>
+    }
+/** A patch of the host FP pin whose verdict must flip at the W2 cutover (`w0Signature` is today's verdict). */
+interface W2Variant {
+  row: string
+  w0Signature: string
+  w2Confirmed: boolean
+  by: string
+  why: string
+  patches: VariantPatch[]
+}
 interface Falsifier {
   row: string
   rejectedBy?: string
   ablations: Ablation[]
-  /** The verdict the W2 cutover must reach; `guardTwin` names an FP pin isolating the gap dimension today. */
-  w2Flip?: { confirmed: boolean; by: string; guardTwin?: string }
+  w2Variants?: W2Variant[]
   contextRootInvariant?: boolean
 }
 interface Fixture {
   id: string
-  side: 'tp' | 'fp' | 'retest'
+  side: 'tp' | 'fp'
   expected: { confirmed: boolean }
   personas: Persona[]
   exchanges: Exchange[]
@@ -304,6 +327,27 @@ function ablate(c: Fixture, a: Ablation): Fixture {
   }
 }
 
+function applyPatch(c: Fixture, p: VariantPatch): Fixture {
+  switch (p.kind) {
+    case 'personaHeader':
+      assert.ok(c.personas.some(x => x.handle === p.handle), `${c.id}: variant names unknown persona ${p.handle}`)
+      return { ...c, personas: c.personas.map(x => (x.handle === p.handle ? { ...x, headerValue: p.headerValue } : x)) }
+    case 'hostOrder':
+      assert.deepEqual(Object.keys(p.hostOrder).sort(), Object.keys(c.tenancyPin.hostOrder).sort(), `${c.id}: re-stamp every span`)
+      return { ...c, tenancyPin: { ...c.tenancyPin, hostOrder: p.hostOrder } }
+    case 'exchange': {
+      const { kind: _kind, id, ...patch } = p
+      assert.ok(c.exchanges.some(e => e.id === id), `${c.id}: variant patches unknown exchange ${id}`)
+      return { ...c, exchanges: c.exchanges.map(e => (e.id === id ? { ...e, ...patch } : e)) }
+    }
+    default: {
+      const never: never = p
+      throw new Error(`unhandled variant patch ${JSON.stringify(never)}`)
+    }
+  }
+}
+const applyVariant = (c: Fixture, v: W2Variant): Fixture => v.patches.reduce(applyPatch, c)
+
 /** Mount every recorded request path under a deployment context root (`/` + root + original path). */
 const reroot = (c: Fixture, root: string): Fixture => ({
   ...c,
@@ -335,7 +379,9 @@ const REQUIRED_ROWS = [
 
 describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
   test('the r305-pgi corpus is non-empty and covers every blueprint row (incl. HTML text-node + <script> invites)', () => {
-    const rows = new Set(fixtures.map(f => f.pgiFalsifier.row))
+    const rows = new Set(
+      fixtures.flatMap(f => [f.pgiFalsifier.row, ...(f.pgiFalsifier.w2Variants ?? []).map(v => v.row)]),
+    )
     assert.deepEqual(
       REQUIRED_ROWS.filter(r => !rows.has(r)),
       [],
@@ -362,7 +408,6 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
         `${c.id}: expected confirmed=${c.expected.confirmed}, got ${v.signature} (${v.reason})`,
       )
       if (c.side === 'fp') {
-        assert.equal(c.expected.confirmed, false, `${c.id}: an FP pin must expect a rejection`)
         const sig = JSON.parse(readFileSync(join(SIGNATURE_DIR, `${c.id}.json`), 'utf8')) as {
           signature: string
         }
@@ -372,22 +417,7 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
           `${c.id}: signature drifted from tests/parity/pin-signatures`,
         )
       }
-      const flip = c.pgiFalsifier.w2Flip
-      if (c.side === 'retest') {
-        // W0 verdict pinned as-is; the W2 cutover owns the flip (a real TP the legacy kernel rejects, or a known W0 FP gap).
-        assert.ok(
-          flip && flip.confirmed !== c.expected.confirmed && flip.by.length > 0,
-          `${c.id}: retest pin must declare its W2 flip`,
-        )
-      } else assert.equal(flip, undefined, `${c.id}: only retest pins declare a W2 flip`)
-      if (flip?.confirmed === false) {
-        // Known W0 FP gap: a guard twin differing only in the gap dimension must reject today with a pinned signature.
-        const twin = fixtures.find(f => f.id === flip.guardTwin)
-        assert.ok(
-          twin && twin.side === 'fp' && !verdict(twin).confirmed,
-          `${c.id}: known W0 gap needs a rejecting guardTwin`,
-        )
-      }
+      assert.equal(c.expected.confirmed, c.side === 'tp', `${c.id}: side ${c.side} contradicts expected.confirmed`)
       if (c.pgiFalsifier.rejectedBy !== undefined)
         assert.equal(
           v.rejectedBy,
@@ -408,6 +438,27 @@ describe('PGI W0 adversarial prior-run grant isolation falsifiers', () => {
         )
       }
     })
+  }
+
+  for (const c of fixtures) {
+    for (const [i, v] of (c.pgiFalsifier.w2Variants ?? []).entries()) {
+      const label = `${c.id} ~ ${v.row}#${i + 1}`
+      test(`${label}: W2 variant is a real patch of a rejecting FP pin`, () => {
+        assert.equal(c.side, 'fp', `${label}: W2 variants patch a rejecting FP pin`)
+        assert.ok(v.patches.length > 0 && v.by.length > 0 && v.why.length > 0, `${label}: undocumented W2 variant`)
+        assert.notDeepEqual(applyVariant(c, v), c, `${label}: patches change nothing`)
+        // Known W0 FP gaps (W2 must reject) are documented by today's confirming verdict, never pinned as corpus cases.
+        assert.equal(v.w0Signature === 'confirmed', !v.w2Confirmed, `${label}: w0Signature must be the opposite of the W2 verdict`)
+      })
+      test(
+        `${label}: W2 cutover verdict confirmed=${v.w2Confirmed}`,
+        { todo: `W2 flip (${v.by}); W0 verdict ${v.w0Signature}. ${v.why}` },
+        () => {
+          const got = verdict(applyVariant(c, v))
+          assert.equal(got.confirmed, v.w2Confirmed, `${label}: ${got.signature} (${got.reason})`)
+        },
+      )
+    }
   }
 
   for (const c of fixtures.filter(f => f.pgiFalsifier.contextRootInvariant)) {
