@@ -79,6 +79,17 @@ export type PreEnqueueFact =
   | { readonly kind: 'unverified'; readonly diagnostic: string }
   /** No check recorded for this head (`--skip-check`, a disabled check, discovery, a ticket written before). */
   | { readonly kind: 'unchecked' }
+  /**
+   * An `unverified` ticket whose check re-runs in the background (merge-train-unverified-recheck.mts), owned by the
+   * live process `pid`: it never leads a claim, so verified tickets behind it batch. Its outcome replaces the fact;
+   * a dead owner reverts it to `unverified` (`diagnostic`: the fact it was re-checked from).
+   */
+  | {
+      readonly kind: 'recheck_pending'
+      readonly since: string
+      readonly pid: number
+      readonly diagnostic: string
+    }
 
 /** `enqueueBranch`'s admission of one branch head. */
 export type PreEnqueueStanding =
@@ -421,4 +432,53 @@ function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
 export function isUnverifiedTicket(entry: { readonly preEnqueue?: unknown }): boolean {
   const fact = entry.preEnqueue as { kind?: unknown } | null | undefined
   return fact?.kind === 'unverified'
+}
+
+/** The `recheck_pending` fact of this queue entry (a re-check of its head is under way), else null. */
+export function recheckPendingFact(entry: {
+  readonly preEnqueue?: unknown
+}): Extract<PreEnqueueFact, { kind: 'recheck_pending' }> | null {
+  const f = entry.preEnqueue as
+    | { kind?: unknown; since?: unknown; pid?: unknown; diagnostic?: unknown }
+    | null
+    | undefined
+  if (f?.kind !== 'recheck_pending') return null
+  // A malformed pending fact names no live owner: pid 0 reads as dead, so the ticket reverts to `unverified`.
+  const pid = typeof f.pid === 'number' && Number.isInteger(f.pid) ? f.pid : 0
+  return {
+    kind: 'recheck_pending',
+    since: String(f.since),
+    pid,
+    diagnostic: typeof f.diagnostic === 'string' ? f.diagnostic : 'recheck fact malformed',
+  }
+}
+
+/**
+ * The fact a finished re-check leaves on its ticket, from the head's admission after the re-check's verdict was
+ * ledgered: `verified` on a pass; any no-verdict outcome stays `unverified` (it gates solo, fail closed: an
+ * `unchecked` admission never promotes a ticket the check could not verify). A FAIL is `refused`.
+ */
+export function recheckOutcome(
+  standing: PreEnqueueStanding,
+  prior: { readonly diagnostic: string },
+):
+  | { readonly kind: 'verified'; readonly fact: PreEnqueueFact }
+  | { readonly kind: 'still_unverified'; readonly fact: PreEnqueueFact }
+  | { readonly kind: 'refused'; readonly line: string } {
+  if (standing.kind === 'refused') return { kind: 'refused', line: standing.line }
+  const fact = standing.fact
+  switch (fact.kind) {
+    case 'verified':
+      return { kind: 'verified', fact }
+    case 'unverified':
+      return { kind: 'still_unverified', fact }
+    case 'unchecked':
+    case 'recheck_pending':
+      return {
+        kind: 'still_unverified',
+        fact: { kind: 'unverified', diagnostic: prior.diagnostic },
+      }
+    default:
+      return assertNever(fact)
+  }
 }
