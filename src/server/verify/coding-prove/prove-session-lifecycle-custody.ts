@@ -1,6 +1,7 @@
 /**
- * Host-side session-lifecycle custody seal (`layer: verify`): a `credential_redemption` round's redeemed token leaf is
- * sealed to ONE `(run, round, origin)` before the kernel request is shaped.
+ * Host-side session-lifecycle custody (`layer: verify`): which transport session each persona of a proof round rides
+ * when the round ends a session as its evidence ({@link roundSessionLifecycleOf}), and the `credential_redemption`
+ * seal: a round's redeemed token leaf is sealed to ONE `(run, round, origin)` before the kernel request is shaped.
  *
  * The redeemed secret is served at `secretLeafPath` by the actor's `leakWrite`, presented by the credential-free
  * `redeem` / `wrongSecretControl` / `ownRedeem` twins, and the minted credentials are replayed by `probe` / `ownProbe`.
@@ -14,9 +15,134 @@
  *  - `origin`: on the origin the leaf was served from (the `leakWrite` arm's origin).
  * Anything else is a typed `unsealed` breach the settlement names as a custody gap (fail closed, never a kernel miss).
  */
+import { isRevocationKind, type RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
 import { assertNever } from '../../run-status.ts'
+import type { OracleModeSpec } from './oracle-spec-compile.ts'
 import type { ProveEvidenceBinding } from './prove-host-ports.ts'
+import { firstRoleArm } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+/**
+ * Registry role whose recorded arm proves a session END, by the oracle contract that declares it, and the role of the
+ * arm that CAUSES that end:
+ *  - `revocationEvent` (temporal revocation): the round's own revocation arm ends the subject's login or grant;
+ *  - `victimAfter` (`forced_session_invalidation`): the victim's replay after the actor's `probe` ended its session.
+ */
+type SessionEndingRole = 'revocationEvent' | 'victimAfter'
+
+const SESSION_ENDING_ROLES: readonly SessionEndingRole[] = ['revocationEvent', 'victimAfter']
+
+function causeRoleOf(endingRole: SessionEndingRole): 'revocationEvent' | 'probe' {
+  switch (endingRole) {
+    case 'revocationEvent':
+      return 'revocationEvent'
+    case 'victimAfter':
+      return 'probe'
+    default:
+      return assertNever(endingRole, 'SessionEndingRole')
+  }
+}
+
+/**
+ * Session-lifecycle custody of one proof round, from its oracle contracts:
+ *  - `session_preserving`: no contract role ends a session; every persona rides the round jar over its existing
+ *    session (no target login per round);
+ *  - `session_ending`: a contract role ({@link SessionEndingRole}) ends a session as its evidence, so each persona
+ *    the round may end rides its own upstream login, re-minted every round: the shared persona session survives it
+ *    and the next round finds a live victim again. `contracts` resolve the cause arm's registry synonyms.
+ */
+export type RoundSessionLifecycle =
+  | { readonly kind: 'session_preserving' }
+  | {
+      readonly kind: 'session_ending'
+      readonly endingRole: SessionEndingRole
+      readonly contracts: readonly OracleModeSpec[]
+    }
+
+/** The round's session-lifecycle custody: the first session-ending role any of its `contracts` records. */
+export function roundSessionLifecycleOf(
+  contracts: readonly OracleModeSpec[],
+): RoundSessionLifecycle {
+  for (const endingRole of SESSION_ENDING_ROLES)
+    if (contracts.some(m => [...m.requiredRoles, ...m.optionalRoles].includes(endingRole)))
+      return { kind: 'session_ending', endingRole, contracts }
+  return { kind: 'session_preserving' }
+}
+
+/**
+ * Auto re-auth of a session-ending round's next hop: `disabled` once the round recorded the arm that CAUSES the
+ * session end (`revocationEvent`, or the `forced_session_invalidation` actor's `probe`). Every later hop is a
+ * post-end verification arm (`effectAfter`, `postRevokeReplay`, `victimAfter`, ...) whose expired-session response
+ * IS the evidence, so the transport must return it as-is instead of transparently re-logging the persona in and
+ * retrying (a re-minted session would mask the end). Earlier arms keep normal broker re-auth, so a stale pre-round
+ * session still refreshes before the end. `counter` names the host telemetry of a disabled hop.
+ */
+export function sessionEndingAutoReauth(
+  lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
+  exchanges: readonly RecordedProveExchange[],
+): { readonly kind: 'broker' } | { readonly kind: 'disabled'; readonly counter: string } {
+  const cause = firstRoleArm(exchanges, lifecycle.contracts, causeRoleOf(lifecycle.endingRole))
+  if (cause === undefined) return { kind: 'broker' }
+  switch (lifecycle.endingRole) {
+    case 'revocationEvent':
+      return { kind: 'disabled', counter: 'coding_prove.temporal_revocation.auto_reauth_disabled' }
+    case 'victimAfter':
+      return {
+        kind: 'disabled',
+        counter: 'coding_prove.forced_session_invalidation.auto_reauth_disabled',
+      }
+    default:
+      return assertNever(lifecycle.endingRole, 'SessionEndingRole')
+  }
+}
+
+/**
+ * The transport session one persona of a `session_ending` round rides: its own `upstream_login`, or the plain
+ * `round_jar` over its existing session. Only a temporal-revocation round (`revocationEvent`) whose bound
+ * `revocationKind` (`--args` + `kovo.bind` so far) never ends the issuer's own login rides the jar (no target login: a
+ * 429-limited login endpoint is never burned on a revoker). An unbound / unknown kind, and every
+ * `forced_session_invalidation` persona whatever it binds (its probe ends ANOTHER principal's session, so any persona
+ * may be the victim), keeps the isolated login: fail safe, the shared session never carries a session end.
+ */
+export function sessionEndingPersonaSession(
+  lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>,
+  boundRevocationKind: unknown,
+): 'upstream_login' | 'round_jar' {
+  switch (lifecycle.endingRole) {
+    case 'victimAfter':
+      return 'upstream_login'
+    case 'revocationEvent': {
+      const kind =
+        typeof boundRevocationKind === 'string' ? boundRevocationKind.trim() : boundRevocationKind
+      return isRevocationKind(kind) && !revocationEndsOwnLogin(kind)
+        ? 'round_jar'
+        : 'upstream_login'
+    }
+    default:
+      return assertNever(lifecycle.endingRole, 'SessionEndingRole')
+  }
+}
+
+/**
+ * Whether a revocation of `kind` ends the subject's OWN upstream login: `logout` / `token_revoke` / `password_reset`
+ * are issued by the subject on its own session; `account_disable` / `grant_revoke` / `share_revoke` are issued by
+ * another principal (the revoker, whose session is untouched) against the subject's account or grant, never its
+ * login token.
+ */
+function revocationEndsOwnLogin(kind: RevocationKind): boolean {
+  switch (kind) {
+    case 'logout':
+    case 'token_revoke':
+    case 'password_reset':
+      return true
+    case 'account_disable':
+    case 'grant_revoke':
+    case 'share_revoke':
+      return false
+    default:
+      return assertNever(kind, 'RevocationKind')
+  }
+}
 
 /** The `(run, round, origin)` one redeemed token leaf is sealed to. */
 export interface SessionLifecycleSeal {

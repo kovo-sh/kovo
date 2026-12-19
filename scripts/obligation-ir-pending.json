@@ -18,7 +18,6 @@
     "src/server/kernel/oracles/tenancy-created-id-html-read.ts",
     "src/server/kernel/oracles/tenancy-handle-squat.ts",
     "src/server/kernel/oracles/tenancy-handle-veto.ts",
-    "src/server/kernel/oracles/tenancy-location-id.ts",
     "src/server/kernel/oracles/tenancy-peer-unauth.ts",
     "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
     "src/server/kernel/oracles/tenancy-probe-window.ts",

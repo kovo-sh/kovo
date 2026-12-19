@@ -1733,18 +1733,24 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
   let seen = []
+  const workloadClass = prof.workloadClass ?? 'worker'
+  // The nodes that can ever take this pick: a gate class drops gateDisabled nodes, unless they are all it can reach
+  // (then selectNode refuses it, permanent). One set feeds the P0 yield, selection and the critical waiter post, so a
+  // yielding gate pick waits (`priority_yield`) instead of being refused by the gateDisabled node left over.
+  const gateTakers = nodes.filter((n) => n.gateDisabled !== true)
+  const takers = workloadClass === 'worker' ? nodes : gateTakers
+  const candidates = takers.length > 0 ? takers : nodes
   // P0 yield (lib/pool-scheduler-priority.mts): a non-critical check gives up the nodes a critical waiter is posted on.
   const ownerPid = leasePid ?? process.ppid
   const board = leaseOpts.board ?? priorityBoard(env)
-  const contest = yieldToCritical(job, priority, nodes.map((n) => n.name), boardWaiters(board, job), ownerPid)
-  const open = contest.kind === 'yield' ? nodes.filter((n) => !contest.nodes.has(n.name)) : nodes
+  const contest = yieldToCritical(job, priority, candidates.map((n) => n.name), boardWaiters(board, job), ownerPid)
+  const open = contest.kind === 'yield' ? candidates.filter((n) => !contest.nodes.has(n.name)) : candidates
   const behind = contest.kind === 'yield' ? `${contest.by.job}:critical` : null
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
     : null
   // PREENQUEUE-GATE-RESERVE a: a pre-enqueue check (`yieldsGateNodes`) borrows live gate cores only while no merge gate
   // waits; every other class keeps the reservation (lib/pool-gate-reserve-demand.mts).
-  const workloadClass = prof.workloadClass ?? 'worker'
   const yieldsGateNodes = prof.yieldsGateNodes === true
   let reserveIdleLine = null
   const select = ({ lastPlacedAt, leases, gateDemand }) => {
@@ -1757,8 +1763,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.
-  const demandNodes = nodes.filter((n) => n.gateDisabled !== true)
-  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(demandNodes, requiredCap).capable).length > 0
+  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(gateTakers, requiredCap).capable).length > 0
   const lease = dryRun || noLease
     ? null
     : () => ({
@@ -1781,9 +1786,8 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (gateCores) scoreLines.push(gateCores)
     if (reserveIdleLine) scoreLines.push(reserveIdleLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
-    // A gate-class waiter is posted only on nodes that can ever take it: a gateDisabled node refuses it permanently.
-    const waitNodes = workloadClass === 'worker' ? nodes : nodes.filter((n) => n.gateDisabled !== true)
-    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: waitNodes, now })
+    // A waiter is posted only on nodes that can ever take it: a gateDisabled node refuses a gate class permanently.
+    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: takers, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {

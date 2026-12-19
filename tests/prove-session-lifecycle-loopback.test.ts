@@ -104,9 +104,10 @@ test('forced_session_invalidation over 127.0.0.1 confirms round 1 on the vulnera
     mode: 'isolated_generation_target',
     script: FSI_SCRIPT,
   })
-  // The prove host runs round 2 only after round 1 confirmed. Round 1 really ended the static vault victim's session,
-  // so the broker refuses its round-2 replay (`persona_degraded`). Live rounds avoid this by targeting a round-owned
-  // isolated login generation (C104a E4), which is re-minted every round.
+  // The prove host runs round 2 only after round 1 confirmed. Round 1 really ended the static vault victim's session
+  // (a static persona has no login to re-mint), so the broker refuses its round-2 replay (`persona_degraded`). A
+  // re-mintable persona rides a fresh upstream login every FSI round and confirms both rounds
+  // (`tests/broker-round-jar-vs-session-mint.test.ts`).
   assert.equal(out.round, 2, JSON.stringify(out))
   assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
   assert.ok(out.hint?.includes('persona_degraded'), JSON.stringify(out))

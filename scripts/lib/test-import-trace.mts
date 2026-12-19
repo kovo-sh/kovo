@@ -29,7 +29,15 @@ import fs, { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } fro
 import { registerHooks, syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
-import { basename, isAbsolute, join, relative, resolve as resolvePath, sep } from 'node:path'
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve as resolvePath,
+  sep,
+} from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import workerThreads, { isMainThread, threadId } from 'node:worker_threads'
@@ -435,12 +443,29 @@ function patchFs(st: UnitState, raw: RawFs): void {
   })
 }
 
+/**
+ * A git arg or `GIT_*` env value confined to the unit's own dirs: no `..`, no absolute path outside them (`=`, `:` and
+ * whitespace separate paths in `--opt=path`, path lists and commands), and no URL-form remote; a `file:` URL counts
+ * as its path.
+ */
+function gitTokenOwned(token: string, own: readonly string[]): boolean {
+  if (token.includes('..')) return false
+  return token.split(/[=\s]/).every(part => {
+    if (/^[A-Za-z][\w+.-]*:(\/\/|:)/.test(part) || part.startsWith('file:')) {
+      const url = URL.parse(part)
+      return url?.protocol === 'file:' && url.host === '' && under(url.pathname, own)
+    }
+    return part.split(':').every(p => !isAbsolute(p) || under(p, own))
+  })
+}
+
 /** A child the unit spawns: node children get the tracer + a fresh token, sandboxed git passes, all else taints. */
 function admitChild(
   st: UnitState,
   file: string,
   args: string[],
   cwd: string,
+  env: Readonly<Record<string, string | undefined>>,
   shell: unknown,
 ): string[] {
   if (shell) {
@@ -462,32 +487,33 @@ function admitChild(
   }
   const bin = basename(file)
   const own = [...st.ownDirs, ...st.tempRoots]
+  // `GIT_DIR` / `GIT_WORK_TREE` (any `GIT_*` value) relocate the repository exactly like a path arg.
   const sandboxed =
     bin === 'git' &&
     under(resolvePath(cwd), own) &&
-    args
-      .slice(1)
-      .every(
-        a => !a.includes('..') && !a.split('=').some(part => isAbsolute(part) && !under(part, own)),
-      )
+    args.slice(1).every(a => gitTokenOwned(a, own)) &&
+    Object.entries(env).every(([k, v]) => !k.startsWith('GIT_') || gitTokenOwned(v ?? '', own))
   if (sandboxed) st.reads.set('spawn:git', { kind: 'spawn', bin: 'git' })
   else taint(st, { kind: 'untraced_child', bin })
   return args
 }
 
-type SpawnOpts = { cwd?: string | URL; shell?: unknown } | undefined
+type SpawnOpts = { cwd?: string | URL; env?: NodeJS.ProcessEnv; shell?: unknown } | undefined
 function patchChildren(st: UnitState): void {
   const proto = childProcess.ChildProcess.prototype
   wrap(proto, 'spawn', args => {
-    const o = args[0] as { file: string; args: string[]; cwd?: string }
-    o.args = admitChild(st, o.file, o.args, o.cwd ?? process.cwd(), false)
+    const o = args[0] as { file: string; args: string[]; cwd?: string; envPairs?: string[] }
+    const env = Object.fromEntries(
+      (o.envPairs ?? []).map(p => [p.split('=', 1)[0], p.slice(p.indexOf('=') + 1)]),
+    )
+    o.args = admitChild(st, o.file, o.args, o.cwd ?? process.cwd(), env, false)
   })
   const sync = (args: unknown[]) => {
     const [file, maybeArgs, maybeOpts] = args as [string, unknown, unknown]
     const argv = Array.isArray(maybeArgs) ? (maybeArgs as string[]) : []
     const opts = (Array.isArray(maybeArgs) ? maybeOpts : maybeArgs) as SpawnOpts
     const cwd = opts?.cwd === undefined ? process.cwd() : String(toAbs(opts.cwd))
-    const next = admitChild(st, file, [file, ...argv], cwd, opts?.shell)
+    const next = admitChild(st, file, [file, ...argv], cwd, opts?.env ?? process.env, opts?.shell)
     return [file, next.slice(1), opts ?? {}]
   }
   wrap(childProcess, 'spawnSync', sync)
@@ -670,7 +696,25 @@ export function installUnitTrace(outDir: string): void {
   syncBuiltinESMExports()
   registerHooks({
     resolve(specifier, context, nextResolve) {
-      const out = nextResolve(specifier, context)
+      let out: ReturnType<typeof nextResolve>
+      try {
+        out = nextResolve(specifier, context)
+      } catch (err) {
+        // A failed resolve probed the literal path (and its extension / index variants in its dir): planting any of
+        // them changes the outcome, so both are inputs (an `absent` read and the dir listing).
+        const isPath =
+          specifier.startsWith('.') || specifier.startsWith('/') || specifier.startsWith('file:')
+        const url = isPath
+          ? URL.parse(specifier, context.parentURL ?? pathToFileURL(`${root}/`))
+          : null
+        const literal =
+          url?.protocol === 'file:' && url.host === '' && !/%2f/i.test(url.pathname)
+            ? fileURLToPath(url)
+            : null
+        if (literal !== null)
+          for (const p of [literal, dirname(literal)]) noteRead(st, raw, p, false)
+        throw err
+      }
       if (out.url.startsWith('file:')) {
         const file = fileURLToPath(out.url.replace(/[?#].*$/, ''))
         noteRead(st, raw, file, false)

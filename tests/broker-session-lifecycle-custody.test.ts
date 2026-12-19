@@ -28,8 +28,11 @@ import {
 } from '../src/server/verify/coding-prove/prove-protocol-session-lifecycle.ts'
 import { contractOf } from '../src/server/verify/coding-prove/prove-protocol-state-contracts.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { oracleModeContractsOf } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import {
+  roundSessionLifecycleOf,
   sealRedeemedTokenLeafPath,
+  sessionEndingPersonaSession,
   type SessionLifecycleRunCustody,
 } from '../src/server/verify/coding-prove/prove-session-lifecycle-custody.ts'
 import { transportReasonCodeOf } from '../src/server/verify/coding-prove/prove-transport-error.ts'
@@ -214,5 +217,35 @@ describe('credential_redemption: redeemed token leaf sealed to (run, round, orig
       assert.equal(outcome.kind, 'unsealed')
       assert.equal(outcome.kind === 'unsealed' && outcome.breach, 'cross_run')
     }
+  })
+})
+
+describe('roundSessionLifecycleOf: which rounds ride per-round upstream logins', () => {
+  const lifecycleOf = (oracle: string, mode: string | undefined) =>
+    roundSessionLifecycleOf(oracleModeContractsOf(oracle, mode))
+
+  test('session-ending contracts: temporal revocation and forced_session_invalidation', () => {
+    const fsi = lifecycleOf('forced_session_invalidation', 'isolated_generation_target')
+    assert.equal(fsi.kind, 'session_ending')
+    if (fsi.kind !== 'session_ending') return
+    assert.equal(fsi.endingRole, 'victimAfter')
+    // An FSI persona may be the victim: no bound `revocationKind` moves it onto the plain round jar.
+    for (const kind of ['grant_revoke', 'share_revoke', 'logout', undefined])
+      assert.equal(sessionEndingPersonaSession(fsi, kind), 'upstream_login')
+    const revocation = lifecycleOf('temporal_revocation', 'same_surface_reuse')
+    assert.equal(revocation.kind, 'session_ending')
+    if (revocation.kind !== 'session_ending') return
+    assert.equal(sessionEndingPersonaSession(revocation, ' grant_revoke '), 'round_jar')
+    assert.equal(sessionEndingPersonaSession(revocation, 'logout'), 'upstream_login')
+    assert.equal(sessionEndingPersonaSession(revocation, 'not-a-kind'), 'upstream_login')
+  })
+
+  test('clean twins: credential_redemption and step_up_bypass preserve the existing session', () => {
+    assert.deepEqual(lifecycleOf('credential_redemption', 'leaked_secret'), {
+      kind: 'session_preserving',
+    })
+    assert.deepEqual(lifecycleOf('protocol_state', 'step_up_bypass'), {
+      kind: 'session_preserving',
+    })
   })
 })
