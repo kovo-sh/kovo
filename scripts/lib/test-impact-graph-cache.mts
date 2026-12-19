@@ -312,7 +312,9 @@ const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
 function codeClosureId(
   root: string,
   entry: string,
-): { readonly kind: 'id'; readonly id: string } | { readonly kind: 'bypass'; readonly reason: string } {
+):
+  | { readonly kind: 'id'; readonly id: string }
+  | { readonly kind: 'bypass'; readonly reason: string } {
   const seen = new Set([entry])
   const parts: Array<[string, string]> = []
   for (const rel of seen) {

@@ -274,14 +274,25 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
       git(root, 'commit', '-qam', rel)
     }
     const cold = guards()
-    assert.match(cold.stderr, /slot=guards outcome=miss key=\w+ ms=\d+ inputs=analyzer:\w{12},args:\w{12}\n/)
+    assert.match(
+      cold.stderr,
+      /slot=guards outcome=miss key=\w+ ms=\d+ inputs=analyzer:\w{12},args:\w{12}\n/,
+    )
     assert.ok(Object.keys(cold.value.inputs.deps).includes('src:tests/b.test.ts'), cold.stderr)
-    assert.equal(cold.value.inputs.deps['src:src/b.ts'], undefined, 'the scan never reads src/b.ts bytes')
+    assert.equal(
+      cold.value.inputs.deps['src:src/b.ts'],
+      undefined,
+      'the scan never reads src/b.ts bytes',
+    )
     const key = /key=(\w+)/.exec(cold.stderr)![1]
 
     commit('src/b.ts', "import { a } from './a.ts'\nexport const b = a + 1\n")
     const unrelated = guards()
-    assert.match(unrelated.stderr, new RegExp(`slot=guards outcome=hit key=${key} `), 'a new HEAD, same guards')
+    assert.match(
+      unrelated.stderr,
+      new RegExp(`slot=guards outcome=hit key=${key} `),
+      'a new HEAD, same guards',
+    )
     assert.equal(scans, 1)
     assert.deepEqual(unrelated.value.tests, cold.value.tests)
 
