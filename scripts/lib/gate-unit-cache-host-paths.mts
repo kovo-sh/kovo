@@ -109,18 +109,29 @@ const gitPathOwned = (p: string, own: readonly string[]): boolean =>
   !isAbsolute(p) || p === '/dev/null' || under(p, own)
 
 /**
- * A git arg or `GIT_*` env value confined to the unit's own dirs: no `..` path segment (a revision range `a..b` is
- * one segment), no absolute path outside them (`=`, `:` and whitespace separate paths in `--opt=path`, path lists
- * and commands), and no URL-form remote; a `file:` URL counts as its path.
+ * A git arg or `GIT_*` env value confined to the unit's own dirs (fail closed: anything git might read elsewhere
+ * rejects, so the unit re-runs instead of hitting a key that misses an input):
+ *   - no `..` path step: no `=` / `:` / `/` / whitespace separated piece ends in `..`, which also catches a value glued
+ *     to its option (`-O../f`); a revision range `a..b` is one piece and stays admitted;
+ *   - no URL-form remote (`scheme://`, `scheme::`); a `file:` URL counts as its path;
+ *   - no scp-form remote: git reads `host:path` (a colon before any slash) as an ssh remote, so such a part rejects;
+ *   - no absolute path outside them and no `~` path git would expand, also after a glued option (`-O/abs`, `-O~/x`);
+ *     `=`, `:` and whitespace separate paths in `--opt=path`, path lists and commands.
  */
 export function gitTokenOwned(token: string, own: readonly string[]): boolean {
-  if (token.split(/[=\s:/]/).includes('..')) return false
+  if (token.split(/[=\s:/]/).some(piece => piece.endsWith('..'))) return false
   return token.split(/[=\s]/).every(part => {
     if (/^[A-Za-z][\w+.-]*:(\/\/|:)/.test(part) || part.startsWith('file:')) {
       const url = URL.parse(part)
       return url?.protocol === 'file:' && url.host === '' && under(url.pathname, own)
     }
-    return part.split(':').every(p => gitPathOwned(p, own))
+    const colon = part.indexOf(':')
+    const slash = part.indexOf('/')
+    if (colon >= 0 && (slash < 0 || colon < slash)) return false
+    const glued = part.startsWith('-') ? part.replace(/^-[^/~]*/, '') : part
+    return [part, glued].every(v =>
+      v.split(':').every(p => !p.startsWith('~') && gitPathOwned(p, own)),
+    )
   })
 }
 
