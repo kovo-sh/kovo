@@ -42,7 +42,7 @@ All 5 seats across 4 model families (`Opus + Fable + Astra + Carbon + Neon`) rec
 
 ## Step 3 — Triangulate & ONE data-driven human-gated card
 
-Write `<artifactDir>/trajectory-audit-<slug>.md` (5-seat provenance across `Opus | Fable | Astra | Carbon | Neon`, strategic triangulation matrix verified against `HEAD`, convergence/split summary), mark `TA<N>` `"status":"deliberating"` in `next-council-gate.mjs`, and emit **ONE data-driven [human-only](../room-manager/rules/human-only-decisions.md) `<pino-action>` card (`TRAJECTORY-AUDIT-<N>`, NO `recommended` option)** whose options reflect what the 5 seats actually converged or split on plus `Stay the course / snooze 24h` ([`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card)).
+Write `<artifactDir>/trajectory-audit-<slug>.md`, record `TA<N>` as `deliberating`, and emit ONE [human-only](../room-manager/rules/human-only-decisions.md) `TRAJECTORY-AUDIT-<N>` card (no `recommended`) built from what the seats actually converged or split on, plus `Stay the course / snooze 24h`, per [`reference.md` §4](reference.md#4-step-3--triangulation-artifact-ledger-commands--data-driven-card).
 
 ## Friction-Fix Contract
 

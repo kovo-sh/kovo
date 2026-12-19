@@ -16,7 +16,7 @@ Load alongside [`coordinator/SKILL.md`](../coordinator/SKILL.md) / [`room-manage
 
 ## 1. General multi-node remote compute pool (`scripts/pool-scheduler.mjs`)
 
-- Treat `local` + headless `kovo-worker-1..3` as one **general compute pool**; never pick hosts by hand or invent a static `--max-parallel N`.
+- Treat `local` + headless `kovo-worker-1..3` as one **compute pool** (`kovo-worker-3` admits only merge-gate work: `NODE_ROLE_ASSIGNMENTS` in `scripts/lib/pool-profiles.mjs`); never pick hosts by hand or invent a static `--max-parallel N`.
 - **Mandatory pre-flight:** run `node scripts/pool-scheduler.mjs status` (`--json`) before heavy batches/scans/gates and place with `--pool auto` / `--remote-gate auto` (live + predicted headroom, `POOL_WAIT` backpressure, `POOL_FLOOR` anti-thrash; [`reference.md` §1](reference.md#1-multi-node-compute-pool-topology--workload-routing)).
 - **Transport invariant:** committed `HEAD` in via SSH-stdin `git bundle` only; ephemeral `0600` credentials via SSH stdin wiped on `EXIT`; secret-free bundles/JSON/SQLite out; merges & `main` ref updates stay local only.
 
@@ -47,4 +47,4 @@ Owner specs: [`council-plan/SKILL.md`](../council-plan/SKILL.md) and [`landing-a
 
 ## 7. 4-Track Cluster Saturation
 
-Keep all 4 `$0`-gated lanes full ([`reference.md` §5](reference.md#5-4-track-cluster-saturation)): **1. Orthogonal coding** (up to 3 disjoint councils) · **2. Always-warm deliberation** (up to 2 read-only `--pool remote` councils, headless `>=25%`) · **3. Idle-Docker shadow verification** (`$0` `--no-llm` + 6 clean-twin sweep when idle) · **4. Continuous QA**. Approval boundary: [`reference.md` §5](reference.md#5-4-track-cluster-saturation).
+Keep all 4 `$0`-gated lanes full (gates and approval boundary: [`reference.md` §5](reference.md#5-4-track-cluster-saturation)): **1. Orthogonal coding** (up to 3 disjoint councils) · **2. Always-warm deliberation** (up to 2 read-only `--pool remote` councils, headless `>=25%`) · **3. Idle-Docker shadow verification** (`$0` `--no-llm` + 6 clean-twin sweep when idle) · **4. Continuous QA**.

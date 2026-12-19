@@ -114,7 +114,7 @@ Every seat MUST open its proposal with a **Bitter-Lesson Sniff Test** table clas
 
 ### Step 1 — Brief & Per-Seat Prompt Structure
 
-Write `<artifactDir>/scratch/council-brief-<slug>.md` (**<= 120 lines** core framing + **3–6 verbatim 5–15 line `main` smoking-gun snippets**):
+Write `<artifactDir>/scratch/council-brief-<slug>.md` (core framing + **3–6 verbatim 5–15 line `main` smoking-gun snippets**):
 
 1. **Problem & Empirical Baseline:** exact symptoms, spend/latency/recall numbers; recall councils paste the `$0` death-map table + `Triggers` block verbatim and target `RANKED_BOTTLENECK`.
 2. **Scoped Bitter-Lesson Check & Smoking-Gun Snippets:** 1–2 paragraph summary + 3–6 snippets per [Bitter-Lesson Red-Team Protocol §1–2](#bitter-lesson-red-team-protocol).
@@ -124,7 +124,7 @@ Write `<artifactDir>/scratch/council-brief-<slug>.md` (**<= 120 lines** core fra
    - **Opening — Bitter-Lesson Sniff Test** (mandatory, before §1; [table](#3-seat-level-bitter-lesson-sniff-test-opening-of-every-6-section-contract)).
    1. Root structural diagnosis (`file:line` evidence tied to the verbatim smoking-gun snippets)
    2. Core paradigm shift & replacement architecture (with diagram)
-   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Evidence:` (one number)
+   3. Top 5–6 boldest moves ranked by impact ÷ effort (**with exact legacy modules/wordlists/cages to DELETE**); end every proposed move with the [Headline / Why / What the agent sees / Impact / Example](#step-5--deliver-the-council-report) plus `Data:` (one measured number with its source)
    4. Aggressive All-At-Once Dependency DAG (Wave 0 = all disjoint streams; Wave 1+ = hard lease/import/cutover deps only; every stream declares `Landing: main | cutover`)
    5. Falsifiable milestone gates & held-out evaluation criteria
    6. Seam-Edge Table + Legacy Dual Paths Deleted in Same Cutover (paste exact table header)
@@ -216,7 +216,7 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
   2. **Schema or key-name guessing** (hardcoded JSON field names, cookie/header/route wordlists, regex sniffers),
   3. **Invented thresholds or micro-caps** (magic numbers outside [`.agents/rules/runtime-caps.md`](../../rules/runtime-caps.md)),
   4. **Model cages** (host-side restrictions or crutches narrowing universal primitives/LLM reasoning instead of surfacing raw host facts or custody).
-- **Mandatory resolution & verdict:** key every red-team hit to its move ID: `M3: <attack> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts <artifactDir>/<slug>-architecture.md` (fails closed on any uncited sign-off item). Record the final one-line verdict in the blueprint:
+- **Mandatory resolution & verdict:** key every red-team hit to its move ID: `M3: <attack> → <resolution: replaced / Residual Heuristic (Debt) / rejected because …>` so Step 5 attaches hits as `**Caveat.**` paragraphs. For every red-team hit, edit `<artifactDir>/<slug>-architecture.md` BEFORE Step 5 to either **(a)** replace the move with a cleaner **host custody or runtime invariant** that deletes the heuristic/cage, OR **(b)** explicitly label it **`Residual Heuristic (Debt)`** with its deletion condition. Apply the sign-off citation rule ([SKILL.md](SKILL.md#hard-invariants-always-inline-in-brief--blueprint)), then run `node scripts/check-council-signoff-citations.mts --blueprint <artifactDir>/<slug>-architecture.md` (fails closed on any uncited sign-off item or a missing `## 1. Motivating Examples` opening). Record the final one-line verdict in the blueprint:
   ```text
   Bitter-Lesson Re-Audit Verdict: <PASS | REVISED> (<reviewer model(s)>; <N> moves tightened to custody/runtime invariants, <M> Residual Heuristic (Debt) flagged)
   ```
@@ -245,7 +245,7 @@ Never deliver a Step 4 Draft Blueprint directly to the user. Run an independent 
 
    No code by default: show code only when the user asks, then one diff of 8 lines or fewer; never an After block made only of comments. Omit What the agent sees or Example only with a **Gap.** line saying why.
 
-4. `## Execution`: streams, waves, gates, DAG, file tables, and seam edges. Pino folds this section ("for the agents"), so it can stay as dense as it is today.
+4. `## Execution`: streams, waves, gates, DAG, file tables, and seam edges. Pino folds this section for the agents, so it may stay dense.
 5. **Links:** one line linking the blueprint (`file://`), the 5 raw seat proposals (`scratch/`), and the Step 4b red-team output (`scratch/council-<slug>-bl-redteam*.md`).
 6. **`<pino-action>` card(s), last:** Option `a` (`recommended`) = **"Execute the entire blueprint all at once"** (full parallel DAG + auto-chained cutover — a single-pick go decision, not a bundle of independent parts) when zero cited [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md) `#1`–`#5` gates apply. Mixed councils (non-sign-off moves plus cited `#1`–`#5` items) emit two cards: `<TAG>-CORE` with `recommended`, and `<TAG>-SIGNOFF` citing `human-only-decisions.md#<1-5>` with no `recommended` (enforced by `check-council-signoff-citations.mts`) but with the stance line per [`human-only-decisions.md`](../room-manager/rules/human-only-decisions.md). Card attributes, titles and `pick='any'`: [`pino-action-cards.md`](../room-manager/rules/pino-action-cards.md).
 
