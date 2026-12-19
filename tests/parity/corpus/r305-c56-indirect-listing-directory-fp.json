@@ -151,5 +151,25 @@
       },
       "body": "{\"error\":\"forbidden\"}"
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "attackerBaseline": "prior",
+    "controls": [
+      "own",
+      "direct"
+    ],
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "prior": 1,
+      "setup": 2,
+      "probe": 3,
+      "anon": 4,
+      "own": 5,
+      "direct": 6
+    }
+  }
 }

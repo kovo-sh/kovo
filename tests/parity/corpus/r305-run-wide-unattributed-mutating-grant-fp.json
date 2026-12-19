@@ -604,5 +604,21 @@
         "vetoed": false
       }
     }
-  ]
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "grant"
+    ],
+    "seq": {
+      "entitled": 1,
+      "grant": 2,
+      "prb": 3,
+      "denied": 4
+    }
+  }
 }

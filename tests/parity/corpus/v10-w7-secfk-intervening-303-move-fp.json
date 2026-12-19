@@ -170,5 +170,27 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.move_team_303.status >= 400), observed: .steps.move_team_303.status, expected: \"no intervening 303 team move mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_9f3c2a1b",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_teams": 1,
+      "attacker_teams": 2,
+      "move_team_303": 3,
+      "before_tasks": 4,
+      "prb": 5,
+      "after_tasks": 6,
+      "anon": 7
+    }
   }
 }

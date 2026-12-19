@@ -138,5 +138,13 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.after.json.title != .steps.before.json.title), expected: \"rejected: attacker_already_entitled\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

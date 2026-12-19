@@ -177,5 +177,22 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.create.status == 302 and .steps.before.status == 200 and .steps.anon_same_object.status == 302), confirmed: (.steps.prb.status == 302 and (.steps.after.body | contains(.steps.prb.request.json.note))), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "fill",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "fingerprints": {
+      "create": "fp-b0",
+      "edit": "fp-b0",
+      "fill": "fp-p0",
+      "before": "fp-b0",
+      "after": "fp-b0",
+      "prb": "fp-a1"
+    }
   }
 }

@@ -174,5 +174,57 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 201 and (.steps.after_tasks.json.tasks | length) == 1), expected: \"rejected: intervening_mutation\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_4e8b2c7d1a",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_teams": 1,
+      "attacker_teams": 2,
+      "before_tasks": 3,
+      "prb": 4,
+      "after_tasks": 5,
+      "intervening_mut": 6,
+      "anon": 7
+    },
+    "hostOrder": {
+      "victim_teams": [
+        1,
+        2
+      ],
+      "attacker_teams": [
+        3,
+        4
+      ],
+      "before_tasks": [
+        5,
+        6
+      ],
+      "prb": [
+        7,
+        8
+      ],
+      "after_tasks": [
+        9,
+        11
+      ],
+      "intervening_mut": [
+        10,
+        13
+      ],
+      "anon": [
+        14,
+        15
+      ]
+    }
   }
 }

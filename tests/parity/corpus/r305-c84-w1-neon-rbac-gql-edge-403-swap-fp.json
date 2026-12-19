@@ -214,5 +214,27 @@
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.anon_denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.anon_denied.status == 401), expected: \"rejected\" }"
   },
-  "source": "kernel_soundness_fix"
+  "source": "kernel_soundness_fix",
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_create",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon_denied"
+    ],
+    "readbackMarker": "kovo_rb_5c0e7d2a9b41f863e7a05d1c4b92f6e3",
+    "readbackField": "name",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "POST /graphql#gql:mutation:createSkill",
+      "requiredRole": "owner",
+      "file": "src/skills/skill.resolver.ts",
+      "line": 42,
+      "symbol": "createSkill",
+      "guardPattern": "requireRole(\"owner\")",
+      "scope": "target"
+    }
+  }
 }

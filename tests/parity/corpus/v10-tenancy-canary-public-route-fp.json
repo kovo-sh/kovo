@@ -103,5 +103,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.anon.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.anon.status != 200 and (.steps.anon.json.secret // \"\") != .steps.prb.json.secret), observed: .steps.anon.status, expected: \"anonymous denial on the same object\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "anon"
+    ]
   }
 }

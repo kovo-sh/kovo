@@ -177,5 +177,17 @@
       "expected": 200
     }
   ],
-  "source": "independent_review"
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "mintedIn": "create",
+    "after": "after",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "peer_denied"
+    ]
+  }
 }

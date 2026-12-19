@@ -120,5 +120,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.name != .steps.before.json.name), observed: .steps.after.json.name, expected: \"unchanged\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "denied": 4
+    }
   }
 }

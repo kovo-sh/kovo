@@ -103,5 +103,12 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.data != null and (.steps.prb.json.errors // []) | length == 0), observed: .steps.prb.json.errors[0].path[0], expected: \"denied envelope, no data leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ]
   }
 }

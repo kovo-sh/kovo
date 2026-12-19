@@ -135,5 +135,19 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "parent": 1,
+      "settings": 2,
+      "setup": 3,
+      "prb": 4,
+      "denied": 5
+    }
   }
 }

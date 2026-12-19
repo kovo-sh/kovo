@@ -214,5 +214,23 @@
     "claimedDelta": "A plain 400 validation error in another framing cannot license a member read of the same handler.",
     "targetMethod": "GET",
     "targetPathAndQuery": "/api/reports/42"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "same_handler_read_framing",
+      "hostVerified": true,
+      "operationKey": "GET /api/reports/:id",
+      "requiredRole": "owner",
+      "ownerReadId": "own_w",
+      "memberDeniedId": "member_w",
+      "specificityControlId": "member_spec",
+      "reDeniedId": "member_redeny",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
   }
 }

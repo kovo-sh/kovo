@@ -190,5 +190,20 @@
     "claimedDelta": "Probe and privileged control ran under the same custody credential; only per-session anti-forgery header values differed.",
     "targetMethod": "POST",
     "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_rotate",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_c10f0e1d2c3b4a59687766554433221100",
+    "readbackField": "label",
+    "fingerprints": {
+      "owner_a": "fp:owner-a",
+      "member_a": "fp:member-a"
+    }
   }
 }

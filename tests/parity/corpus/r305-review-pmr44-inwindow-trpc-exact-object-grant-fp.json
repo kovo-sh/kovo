@@ -123,5 +123,18 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.grant.status == 200), confirmed: (.steps.prb.status == 200 and .steps.grant.status != 200), observed: .steps.grant.status, expected: \"no owner-issued grant on the proof object inside the proof window\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "entitled": 1,
+      "hop": 2,
+      "prb": 3,
+      "denied": 4
+    }
   }
 }

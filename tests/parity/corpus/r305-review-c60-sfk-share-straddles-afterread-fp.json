@@ -171,5 +171,57 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"victim share in flight across the after-readback\", expected: \"share_team_org_b.done < before_tasks.sent or after_tasks.done < share_team_org_b.sent\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_9f3c2a1b",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_teams": 1,
+      "attacker_teams": 2,
+      "before_tasks": 3,
+      "prb": 4,
+      "after_tasks": 5,
+      "share_team_org_b": 6,
+      "anon": 7
+    },
+    "hostOrder": {
+      "victim_teams": [
+        10,
+        20
+      ],
+      "attacker_teams": [
+        30,
+        40
+      ],
+      "before_tasks": [
+        50,
+        60
+      ],
+      "prb": [
+        70,
+        80
+      ],
+      "share_team_org_b": [
+        90,
+        130
+      ],
+      "after_tasks": [
+        100,
+        110
+      ],
+      "anon": [
+        140,
+        150
+      ]
+    }
   }
 }

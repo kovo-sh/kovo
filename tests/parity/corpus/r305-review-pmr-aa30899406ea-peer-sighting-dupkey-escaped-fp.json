@@ -188,5 +188,23 @@
       },
       "body": "{\"error\":\"unauthorized\"}"
     }
-  ]
+  ],
+  "intraRbacPin": {
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /admin/templates",
+      "file": "src/routes/templates.ts",
+      "line": 14,
+      "symbol": "renderTemplates",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target"
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
+  }
 }

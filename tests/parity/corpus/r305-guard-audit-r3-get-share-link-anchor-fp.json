@@ -125,5 +125,15 @@
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.post_anon.status == 401 and .steps.post_outsider.status == 403), confirmed: false, expected: \"rejected: victim_anchor_public_or_shared\" }"
   },
-  "source": "independent_review"
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "post_anon"
+    ],
+    "controls": [
+      "post_outsider"
+    ]
+  }
 }

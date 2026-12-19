@@ -210,5 +210,23 @@
     "claimedDelta": "A same-framing control served before the denial never proves the denial is object-specific.",
     "targetMethod": "GET",
     "targetPathAndQuery": "/api/reports/42?expand=detail"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "same_handler_read_framing",
+      "hostVerified": true,
+      "operationKey": "GET /api/reports/:id",
+      "requiredRole": "owner",
+      "ownerReadId": "own_w",
+      "memberDeniedId": "member_w",
+      "specificityControlId": "member_spec",
+      "reDeniedId": "member_redeny",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
   }
 }

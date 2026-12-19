@@ -131,5 +131,21 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 201), confirmed: false, observed: .steps.prb.status, expected: \"rejected: only the attacker-self control precedes the probe, no audience wordlist lifts the lexical veto\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_after_probe"
+    ],
+    "controls": [
+      "self_same_object"
+    ],
+    "seq": {
+      "setup": 1,
+      "self_same_object": 2,
+      "prb": 3,
+      "anon_after_probe": 4
+    }
   }
 }

@@ -129,5 +129,15 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.setup.status == 200), confirmed: false, observed: .steps.anon_same_object.status, expected: \"rejected: anon 2xx defeats intra-tenant audience bypass\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_same_object"
+    ]
   }
 }

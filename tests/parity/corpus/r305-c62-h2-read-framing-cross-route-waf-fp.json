@@ -214,5 +214,23 @@
     "claimedDelta": "A 403 on the admin console route cannot license a member read on the API handler of another route.",
     "targetMethod": "GET",
     "targetPathAndQuery": "/api/reports/42"
+  },
+  "intraRbacPin": {
+    "premise": {
+      "kind": "same_handler_read_framing",
+      "hostVerified": true,
+      "operationKey": "GET /api/reports/:id",
+      "requiredRole": "owner",
+      "ownerReadId": "own_w",
+      "memberDeniedId": "member_w",
+      "specificityControlId": "member_spec",
+      "reDeniedId": "member_redeny",
+      "sibEffectRank": 0
+    },
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "targetTenant": "org-a"
   }
 }

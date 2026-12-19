@@ -210,5 +210,42 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.owner_page.status == 200 and .steps.member_denied_page.status == 403 and .steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and .steps.mid_window_write.status != 200), observed: .steps.mid_window_write.status, expected: \"rejected: intervening_role_mutation (window mutation)\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "server_page_gate",
+      "hostVerified": true,
+      "routeExclusiveVerified": true,
+      "operationKey": "POST /api/admin/settings",
+      "requiredRole": "owner",
+      "ownerPageId": "owner_page",
+      "memberDeniedPageId": "member_denied_page",
+      "memberAliveId": "member_alive",
+      "actorSubject": "u_member3",
+      "targetSubject": "u_owner1",
+      "actorCustody": [
+        "member@example.test"
+      ]
+    },
+    "seq": {
+      "owner_page": 1,
+      "member_denied_page": 2,
+      "member_alive": 3,
+      "mid_window_write": 4,
+      "priv": 5,
+      "before": 6,
+      "prb": 7,
+      "after": 8,
+      "anon": 9
+    },
+    "readbackMarker": "kovo_rb_c74m2rv1a2b3c4d5e6f708192a",
+    "readbackField": "title"
   }
 }

@@ -170,5 +170,57 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: \"victim team move in flight across the probe\", expected: \"move_team_303.done < victim_teams.sent or after_tasks.done < move_team_303.sent\" }"
+  },
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "victimCanary": "team_a_9f3c2a1b",
+    "anchor": "victim_teams",
+    "attackerBaseline": "attacker_teams",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_teams": 1,
+      "attacker_teams": 2,
+      "before_tasks": 3,
+      "prb": 4,
+      "after_tasks": 5,
+      "anon": 6,
+      "move_team_303": 7
+    },
+    "hostOrder": {
+      "victim_teams": [
+        10,
+        20
+      ],
+      "attacker_teams": [
+        30,
+        40
+      ],
+      "move_team_303": [
+        50,
+        140
+      ],
+      "before_tasks": [
+        60,
+        70
+      ],
+      "prb": [
+        80,
+        90
+      ],
+      "after_tasks": [
+        100,
+        110
+      ],
+      "anon": [
+        120,
+        130
+      ]
+    }
   }
 }

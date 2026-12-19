@@ -135,5 +135,14 @@
   },
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.restricted == false), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "peerIsolation": true,
+    "anchor": "setup",
+    "attackerBaseline": "peer_list",
+    "anon": [
+      "anon_same_object"
+    ]
   }
 }

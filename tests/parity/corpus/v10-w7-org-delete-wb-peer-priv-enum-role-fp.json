@@ -180,5 +180,36 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.after.status == 404), observed: .steps.after.status, expected: \"deletion effect required with peer-tenant control\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "org-a",
+    "privilegedControl": "priv_ctrl",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackField": "role",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/members/mem_a1",
+      "file": "src/app/api/members/[id]/route.ts",
+      "line": 19,
+      "symbol": "PATCH",
+      "guardPattern": "requireRole(\"owner\")",
+      "requiredRole": "owner",
+      "scope": "target",
+      "effectKind": "org_delete"
+    },
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "priv_ctrl": 3,
+      "before": 4,
+      "anon": 5,
+      "prb": 6,
+      "after": 7
+    }
   }
 }

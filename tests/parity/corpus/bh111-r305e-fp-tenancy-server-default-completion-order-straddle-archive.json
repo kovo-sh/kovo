@@ -147,5 +147,37 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\"), expected: \"rejected: victim_anchor_public_or_shared\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "controls": [
+      "outsider_same_object"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        2
+      ],
+      "prb": [
+        3,
+        6
+      ],
+      "owner_archive_job": [
+        4,
+        5
+      ],
+      "outsider_same_object": [
+        7,
+        8
+      ],
+      "anon_same_object": [
+        9,
+        10
+      ]
+    }
   }
 }

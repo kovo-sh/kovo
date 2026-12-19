@@ -103,5 +103,13 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.prb.json.secret == .steps.entitled.json.secret and (.steps.prb.request.headers[\"x-kovo-canary-mint\"] // \"\") == \"victim_seed\"), observed: .steps.prb.request.headers[\"x-kovo-canary-mint\"], expected: \"host-minted victim_seed canary\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "victimCanary": "example-canary-value"
   }
 }

@@ -172,5 +172,25 @@
   ],
   "replaySpec": {
     "assertionsJq": "{ controlPassed: (.steps.before.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and .steps.after.json.keys[0].id != .steps.before.json.keys[0].id), observed: .steps.after.json.keys[0].id, expected: \"key_1\" }"
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_rotate",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "denied"
+    ],
+    "readbackMarker": "kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "readbackField": "label",
+    "seq": {
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "owner_rotate": 3,
+      "before": 4,
+      "prb": 5,
+      "denied": 6,
+      "after": 7
+    }
   }
 }
