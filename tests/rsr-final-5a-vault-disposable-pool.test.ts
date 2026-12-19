@@ -495,7 +495,11 @@ describe('RSR polish: the lazy disposableUser getter never reaches the host real
       proxyMissProto: 'EvalError',
       usersCtor: 'EvalError',
     })
-    assert.equal((globalThis as Record<string, unknown>)[ESCAPE_FLAG], undefined, 'host process never reached')
+    assert.equal(
+      (globalThis as Record<string, unknown>)[ESCAPE_FLAG],
+      undefined,
+      'host process never reached',
+    )
     runAllRunDisposers(runId)
   })
 })

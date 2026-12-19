@@ -98,7 +98,14 @@ describe('lazy host accessor across the proof-script membrane', () => {
     } catch (err) {
       caught = err
     }
-    assert.ok(caught instanceof ProveSandboxApiMisuseError, 'host classification sees through the mirror')
-    assert.notEqual(Object.getPrototypeOf(caught), ProveSandboxApiMisuseError.prototype, 'a realm mirror')
+    assert.ok(
+      caught instanceof ProveSandboxApiMisuseError,
+      'host classification sees through the mirror',
+    )
+    assert.notEqual(
+      Object.getPrototypeOf(caught),
+      ProveSandboxApiMisuseError.prototype,
+      'a realm mirror',
+    )
   })
 })
