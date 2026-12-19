@@ -44,6 +44,7 @@ import {
   parseTapOutput,
   prepareHermeticTestDir,
   PRODUCTION_NODE_FLAGS,
+  tracerImports,
 } from '../runtime-profile.ts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { WARM_TEST_DRIVER_ARGV_MARKER } from './velocity-watchdog-hung.mts'
@@ -465,8 +466,13 @@ function startWorker(
   // `--test` after the script: the driver's /proc cmdline marks it a test runner for helpers it spawns (see the driver).
   // The marker tells the velocity watchdog this long-lived driver is not a hung `node --test` runner.
   const child = fork(DRIVER_URL, ['--test', WARM_TEST_DRIVER_ARGV_MARKER], {
-    // Production flags (+ the affinity's preloads) only: no inherited `--test`/`--import` (no lazy node:test root).
-    execArgv: [...PRODUCTION_NODE_FLAGS, ...imports.map(spec => `--import=${spec}`)],
+    // Production flags (+ the affinity's preloads + a traced runner's trace preload, so the driver answers its
+    // handshakes) only: no other inherited `--test`/`--import` (no lazy node:test root).
+    execArgv: [
+      ...PRODUCTION_NODE_FLAGS,
+      ...imports.map(spec => `--import=${spec}`),
+      ...tracerImports(process.execArgv),
+    ],
     env: {
       ...poolEnv(),
       KOVO_FAST_TEST_DRIVER_SCRATCH: scratchDir,

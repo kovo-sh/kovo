@@ -1527,7 +1527,7 @@ function runOneRaw(file) {
     '--test-force-exit',
     `--test-reporter-destination=${tapPath}`,
   ])
-  const unit = gateUnits?.begin({ name: file, argv: args, env, tempRoots: [sandboxDir, stateDir], inputs: [] }) ?? null
+  const unit = gateUnits?.begin({ name: file, argv: args, env, tempRoots: [sandboxDir, stateDir], inputs: [], runs: [] }) ?? null
   const cmd = wallClock(args, uiFile ? UI_FILE_TIMEOUT_MS : FILE_TIMEOUT_MS)
   return runTestChild(cmd, { ...env, ...unit?.env }, 8 * 1024 * 1024, null, testWeight(file)).then(({ err, stdout, stderr, ms, host }) => {
     const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
@@ -1546,10 +1546,11 @@ function runOneRaw(file) {
 }
 
 // An isolated file's result carries its child's host block: a flake row of it (overlap or contended retry) needs one.
-async function runOne(file) {
+// `attempt` (gate-unit-cache.mts UnitAttempt): only a 'first' attempt's PASS is ever recorded by the shadow cache.
+async function runOne(file, attempt) {
   const raw = await runOneRaw(file)
   const r = evaluateFileExecution(file, raw)
-  raw.unit?.finish({ pass: r.ok && r.missingQuarantined.length === 0, wallMs: raw.ms })
+  raw.unit?.finish({ pass: r.ok && r.missingQuarantined.length === 0, wallMs: raw.ms, attempt })
   return { ...r, host: raw.host }
 }
 
@@ -1611,7 +1612,8 @@ async function runWarmUnit(unit, slot) {
 }
 async function runPoolUnit(unit, slot) {
   if (unit.kind === 'warm') return runWarmUnit(unit, slot)
-  const r = await runOne(unit.files[0])
+  // A re-queued warm file (trap hit or warm failure) re-runs isolated: never a first attempt.
+  const r = await runOne(unit.files[0], unit.reason === 'warm-retry' ? 'warm_fallback_rerun' : 'first')
   r.mode = unit.warmFallbackOf ? 'warm-fallback' : 'isolated'
   r.overlapped = slot.overlapped
   if (unit.warmFallbackOf && r.ok) {
@@ -1635,7 +1637,7 @@ async function retryContendedTimeouts(failed) {
     isolated: new Set(failed.filter(r => r.isolatedRetry === 'failed')),
     load: { host: hostname(), loadavg1m: loadavg()[0], cores: availableParallelism(),
       slotWaitMs: testSlots ? testSlots.stats().maxWaitMs : 0, loadShare: contendedMod.contendedLoadShare(process.env) },
-    rerun: file => runOne(file),
+    rerun: file => runOne(file, 'contended_timeout_retry'),
     nowMs: () => Date.now(),
     nowIso: () => new Date().toISOString(),
     ledger: contendedMod.flakeLedgerSink(process.env),
@@ -1684,7 +1686,7 @@ try {
       ? async failed => {
           const retry = flakeMod
             ? await flakeMod.runIsolatedFlakeRetries(failed, {
-                concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: file => runOne(file),
+                concurrency: effectiveJobs, enabled: flakeRetryEnabled, rerun: file => runOne(file, 'overlap_flake_retry'),
               })
             : { concurrency: effectiveJobs, skipped: 'helper_missing', candidates: 0, flaky: [], failedAgain: [] }
           streamRetries.push({ failed, retry })
@@ -1703,7 +1705,6 @@ try {
 }
 const results = poolOutcome.results
 if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.telemetry)}`)
-if (gateUnits) console.error(gateUnits.summary())
 
 // Contention-flake isolated retry: the pool has drained, so each candidate re-runs with zero
 // concurrent neighbours. Pass -> FLAKY_PASS (+ flake-ledger row); fail again -> hard FAIL.
@@ -1714,7 +1715,7 @@ const finalRetry = flakeMod
   ? await flakeMod.runIsolatedFlakeRetries(results.filter(r => !streamRetried.has(r)), {
       concurrency: effectiveJobs,
       enabled: flakeRetryEnabled,
-      rerun: file => runOne(file),
+      rerun: file => runOne(file, 'overlap_flake_retry'),
     })
   : {
       concurrency: effectiveJobs,
@@ -1785,7 +1786,7 @@ if (filesWithNowPassing.length > 0) {
   async function verifyWorker() {
     while (sIdx < filesWithNowPassing.length) {
       const firstRun = filesWithNowPassing[sIdx++]
-      const secondRun = await runOne(firstRun.file)
+      const secondRun = await runOne(firstRun.file, 'quarantine_verify_rerun')
       for (const entry of firstRun.nowPassingQuarantined) {
         if (secondRun.passingSet.has(entry.testName)) {
           staleEntries.push({
@@ -1814,6 +1815,8 @@ if (filesWithNowPassing.length > 0) {
 }
 // Final per-file verdicts after flake / contended retries and the verification pass (only changed verdicts re-write).
 for (const r of results) fileManifest.settle(r.file, fileManifestMod.gateFileVerdictOf(r))
+// After every retry / re-run: the shadow summary counts them (logged, never recorded).
+if (gateUnits) console.error(gateUnits.summary())
 
 for (const r of results) {
   for (const entry of r.missingQuarantined) {

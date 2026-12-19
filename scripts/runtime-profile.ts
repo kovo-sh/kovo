@@ -88,7 +88,8 @@ export function buildHermeticTestEnv(
   env.XDG_DATA_HOME = join(resolvedTmp, 'xdg-d')
   env.XDG_CONFIG_HOME = join(resolvedTmp, 'xdg-c')
   env.XDG_STATE_HOME = join(resolvedTmp, 'xdg-s')
-  env.NODE_OPTIONS = options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS
+  // A traced parent's tracer preload rides along (its children must answer their handshakes); nothing else leaks in.
+  env.NODE_OPTIONS = [options.nodeOptions ?? DEFAULT_TEST_NODE_OPTIONS, ...tracerImports(baseEnv.NODE_OPTIONS)].join(' ')
   // Hermetic suites never pace on (or join) the host-wide PSI burst gate (scripts/psi-burst-gate.mts).
   env.KOVO_PSI_BURST_GATE = '0'
   // Operator-selected leak-detector mode reaches the child's `--import` preload.
@@ -105,6 +106,23 @@ export function buildHermeticTestEnv(
   }
 
   return env
+}
+
+/** The trace preload (`scripts/lib/test-import-trace.mts`, any query): the one `--import` hermetic children keep. */
+const TRACE_PRELOAD_PATH = join(dirname(fileURLToPath(import.meta.url)), 'lib', 'test-import-trace.mts')
+
+/** `--import` entries of `execArgv` / a `NODE_OPTIONS` string that load the trace preload, as `--import=<spec>`. */
+export function tracerImports(args: string | readonly string[] | undefined): string[] {
+  const words = typeof args === 'string' ? args.split(/\s+/).filter(Boolean) : [...(args ?? [])]
+  const specs = words.flatMap((w, i) =>
+    w === '--import' ? [words[i + 1] ?? ''] : w.startsWith('--import=') ? [w.slice(9)] : [],
+  )
+  return specs
+    .filter(spec => {
+      const bare = spec.replace(/[?#].*$/, '')
+      return (bare.startsWith('file:') ? fileURLToPath(bare) : resolve(bare)) === TRACE_PRELOAD_PATH
+    })
+    .map(spec => `--import=${spec}`)
 }
 
 /**

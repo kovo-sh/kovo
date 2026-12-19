@@ -156,6 +156,20 @@ function replaceEnv(next: NodeJS.ProcessEnv): void {
 }
 
 const PROC_SELF_STAT = '/proc/self/stat'
+/**
+ * Runner metrology (`/proc/self/stat`, `getconf CLK_TCK`) reads through the gate unit tracer's pre-patch handles when
+ * it is installed (`scripts/lib/gate-unit-cache-tracer-hooks.mts` `captureRaw`): the driver's own bookkeeping is never
+ * a unit input or taint.
+ */
+const metrology = (Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.raw')) as
+  | (Pick<typeof import('node:fs'), 'existsSync' | 'readFileSync'> & {
+      execFileSync: typeof execFileSync
+    })
+  | undefined) ?? { existsSync, readFileSync, execFileSync }
+/** The traced root's env API: re-key its env reads after the per-file in-place swap (absent when untraced). */
+const tracedEnv = Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.env')) as
+  | { rebase(): void }
+  | undefined
 const cpuWarned = new Set<string>()
 function cpuUnavailable(reason: string): null {
   if (!cpuWarned.has(reason)) {
@@ -167,8 +181,8 @@ function cpuUnavailable(reason: string): null {
 
 /** cutime + cstime (fields 16, 17) of `/proc/self/stat`: CPU of every descendant this process reaped. */
 function reapedChildCpuTicks(): number | null {
-  if (!existsSync(PROC_SELF_STAT)) return cpuUnavailable(`${PROC_SELF_STAT} missing`)
-  const stat = readFileSync(PROC_SELF_STAT, 'utf8')
+  if (!metrology.existsSync(PROC_SELF_STAT)) return cpuUnavailable(`${PROC_SELF_STAT} missing`)
+  const stat = metrology.readFileSync(PROC_SELF_STAT, 'utf8')
   const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
   const ticks = Number(fields[13]) + Number(fields[14])
   return Number.isFinite(ticks)
@@ -181,7 +195,7 @@ function clkTck(): number | null {
   if (clockTicksPerSec !== undefined) return clockTicksPerSec
   try {
     const n = Number(
-      execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 5_000 }).trim(),
+      metrology.execFileSync('getconf', ['CLK_TCK'], { encoding: 'utf8', timeout: 5_000 }).trim(),
     )
     clockTicksPerSec =
       Number.isFinite(n) && n > 0 ? n : cpuUnavailable(`getconf CLK_TCK returned ${n}`)
@@ -210,6 +224,7 @@ function armTrap(state: TrapState): void {
   state.violations = []
   frame.baseEnv = { ...process.env }
   replaceEnv(frame.fileEnv)
+  tracedEnv?.rebase()
   frame.argvBefore = process.argv.splice(1, process.argv.length - 1, frame.file)
   frame.exitCodeBefore = process.exitCode
   frame.resourcesBefore = process.getActiveResourcesInfo()

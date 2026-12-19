@@ -37,7 +37,7 @@ import {
   warmEligibility,
   warmVerdict,
 } from '../scripts/lib/fast-test-worker-pool.mts'
-import { parseTapOutput } from '../scripts/runtime-profile.ts'
+import { buildHermeticTestEnv, parseTapOutput, tracerImports } from '../scripts/runtime-profile.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -492,4 +492,19 @@ describe('fast-test warm admission', () => {
     assert.equal(S.parseIsolatedHeader(`${'// filler\n'.repeat(500)}// ${HDR}\n`), null)
     assert.equal(admit('tests/h.test.ts', `const s = '${HDR}'\n${PURE_SRC}`).kind, 'warm')
   })
+})
+
+test('hermetic env: a traced parent keeps only its trace preload in NODE_OPTIONS (warm / child handshakes)', () => {
+  const trace = resolve(fileURLToPath(import.meta.url), '../../scripts/lib/test-import-trace.mts')
+  const href = `${pathToFileURL(trace).href}?gate-unit-token=t1`
+  const baseEnv = { NODE_OPTIONS: `--import ./other.mjs --import=${href} --max-old-space-size=64` }
+  const env = buildHermeticTestEnv(join(tmpdir(), 'kf-hermetic-trace'), { baseEnv })
+  assert.equal(env.NODE_OPTIONS, `--max-old-space-size=2048 --import=${href}`)
+  assert.deepEqual(tracerImports(['--import', trace, '--import=./other.mjs']), [
+    `--import=${trace}`,
+  ])
+  assert.equal(
+    buildHermeticTestEnv(join(tmpdir(), 'kf-hermetic-trace'), { baseEnv: {} }).NODE_OPTIONS,
+    '--max-old-space-size=2048',
+  )
 })

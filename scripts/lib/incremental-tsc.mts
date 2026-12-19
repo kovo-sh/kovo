@@ -25,7 +25,6 @@ import {
   type TscCheckerRun,
 } from '../check-tsc-budget.ts'
 import { assertNever, INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
-import { shadowThisLane } from './gate-unit-cache.mts'
 import { hostTscSeedFiles, install, ORIGIN_SUFFIX, publish, readSeedPair } from './tsc-seed.mts'
 
 type Env = NodeJS.ProcessEnv
@@ -539,10 +538,7 @@ if (
   realpathSync(invokedAs) === fileURLToPath(import.meta.url)
 ) {
   const gate = process.argv[2] === '--gate'
-  // GATE-CACHE-S1 shadow: the gate typecheck re-runs as one traced gate unit (null: cache off / already traced).
-  const shadowed = gate && process.argv.length === 3 ? shadowThisLane('tsc', [], []) : null
-  if (shadowed !== null) process.exitCode = shadowed
-  else if (process.argv.length !== (gate ? 3 : 2)) {
+  if (process.argv.length !== (gate ? 3 : 2)) {
     process.stderr.write('usage: node scripts/lib/incremental-tsc.mts [--gate]\n')
     process.exitCode = 2
   } else {

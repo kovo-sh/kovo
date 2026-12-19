@@ -11,6 +11,11 @@
  */
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 
+/** The gate unit tracer's pre-patch handles when it is installed: this metrology is never a unit read / taint. */
+const raw = (Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.raw')) as
+  | Pick<typeof import('node:fs'), 'existsSync' | 'readFileSync'>
+  | undefined) ?? { existsSync, readFileSync }
+
 const CPU_FILE_ENV = 'KOVO_FAST_TEST_CPU_FILE'
 const PROC_STAT = '/proc/self/stat'
 
@@ -28,8 +33,8 @@ if (cpuFile) {
   delete process.env[CPU_FILE_ENV]
   process.on('exit', () => {
     const { userCPUTime, systemCPUTime } = process.resourceUsage()
-    const childCpuTicks = existsSync(PROC_STAT)
-      ? reapedChildCpuTicks(readFileSync(PROC_STAT, 'utf8'))
+    const childCpuTicks = raw.existsSync(PROC_STAT)
+      ? reapedChildCpuTicks(raw.readFileSync(PROC_STAT, 'utf8'))
       : null
     writeFileSync(
       cpuFile,

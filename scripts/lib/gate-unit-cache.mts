@@ -1,12 +1,16 @@
 /**
  * Gate unit cache, Slice 1 (`GATE-CACHE-REDESIGN: a`, `GATE-CACHE-S1: a`): measure-only shadow of a traced-input
- * PASS cache for gate units (one fast-test file, one static lane, the gate typecheck).
+ * PASS cache for gate units (one fast-test file, one static lane). The gate typecheck is out of scope (S2b-1): the
+ * native compiler it runs is untraceable, so it would only ever log `uncacheable` and skew the shadow lift.
  *
  * `KOVO_GATE_UNIT_CACHE=off|shadow|enforce` (default `off`). `shadow` runs EVERY unit exactly as before and, around
  * it: (1) looks the unit up in the local store (`$KOVO_CACHE_DIR/gate-unit-cache/`), (2) traces every input the
  * unit's processes read (`scripts/lib/test-import-trace.mts` unit tracer), (3) logs what an enforcing cache would
- * have done (`GATE_UNIT_SHADOW unit=… would=hit|miss|fresh|uncacheable reason=… cpu_ms=…`), and (4) records a PASS
- * whose trace is clean. A would-hit unit that then fails logs `GATE_UNIT_SHADOW_UNSOUND`. `enforce` (skipping
+ * have done (`GATE_UNIT_SHADOW unit=… would=hit|miss|fresh|uncacheable reason=… cpu_ms=…`), and (4) records a
+ * first-attempt PASS whose trace is clean (a retry / fallback re-run is logged, never recorded). A would-hit unit that
+ * then fails logs `GATE_UNIT_SHADOW_UNSOUND`; one whose fresh run reads anything its stored trace lacks logs
+ * `GATE_UNIT_SHADOW_TRACE_DIVERGENCE` (the trace-diff falsifier). A kernel-reading unit is also scored against a
+ * blob-equality counterfactual entry (`blob_eq=hit|miss`, never consulted for a verdict). `enforce` (skipping
  * would-hit units) is Slice 2: selecting it fails closed here.
  *
  * Bedrock (never a hit): a read of a kernel-manifest member / `src/server/kernel/**` / `src/server/proof-kernel/**` /
@@ -41,27 +45,37 @@ import {
   unitIndexDigest,
   type Producer,
 } from './gate-unit-cache-store.mts'
+import { binVersion, mergeTrace, readIdentity, type HostFacts } from './gate-unit-cache-merge.mts'
+import { envSetDigest, envValueDigest, pathState } from './gate-unit-cache-tracer-hooks.mts'
 import {
-  envSetDigest,
-  envValueDigest,
-  pathState,
-  UNIT_RECORD_PREFIX,
   UNIT_ENV_KEYS_ENV,
   UNIT_ROOT_ENV,
   UNIT_TEMP_ROOTS_ENV,
   UNIT_TOKEN_ENV,
   UNIT_TRACE_DIR_ENV,
-  UNIT_TRACE_VERSION,
   UNIT_TRACER_HREF,
-  type TracedRead,
-  type UnitTraceRecord,
 } from './test-import-trace.mts'
 
 export const GATE_UNIT_CACHE_ENV = 'KOVO_GATE_UNIT_CACHE'
 
 declare const unitIdBrand: unique symbol
-/** `<lane>:<name>`, e.g. `test:tests/foo.test.ts`, `static:--shard 1/4`, `tsc:--gate`. */
+/** `<lane>:<name>`, e.g. `test:tests/foo.test.ts`, `static:--shard 1/4 [isolated]`. */
 export type UnitId = string & { readonly [unitIdBrand]: true }
+
+/**
+ * A static check that could never be a hit, run as its own unit: a commit-range `--base` argument, a declared
+ * always-fresh check, or a script / argument naming the confirmation kernel or its manifest (a kernel read is fresh
+ * bedrock, so it would pin every check sharing its unit fresh).
+ */
+export function staticCheckBedrock(
+  script: string,
+  args: readonly string[],
+  source: string,
+): boolean {
+  if (args.some(isBaseFlag) || DECLARED_ALWAYS_FRESH.some(d => script.includes(d))) return true
+  const text = [source, ...args].join('\n')
+  return [KERNEL_MANIFEST, ...KERNEL_DIRS.map(d => d.slice(0, -1))].some(k => text.includes(k))
+}
 
 /** One recorded input of a PASS, re-derived on lookup. */
 export type Read =
@@ -74,7 +88,8 @@ export type Read =
 
 /** Why a unit's trace cannot key a cache entry (fail closed). */
 export type Taint =
-  | { readonly kind: 'worker_or_child_no_handshake' }
+  /** A node child / Worker never started the tracer (`start`), or some process never exited cleanly (`exit`). */
+  | { readonly kind: 'worker_or_child_no_handshake'; readonly phase: 'start' | 'exit' }
   | { readonly kind: 'untraced_child'; readonly bin: string }
   | { readonly kind: 'native_addon'; readonly name: string }
   | { readonly kind: 'network'; readonly addr: string }
@@ -144,13 +159,16 @@ const DECLARED_ALWAYS_FRESH = [
 const COMMIT_RANGE_ENV = ['KOVO_GATE_BASE_REF', 'KOVO_CONTRACT_BASE', 'KOVO_MERGE_STREAM_BASE']
 const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
 const KERNEL_DIRS = ['src/server/kernel/', 'src/server/proof-kernel/']
+const KERNEL_READ_REASON = 'bedrock:kernel_read:'
+/** Blob-equality counterfactual entries of kernel readers (`<store>/kernel-cf/<key>.json`; never a seed / pull). */
+const KERNEL_CF_DIR = 'kernel-cf'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
 export function taintReason(t: Taint): string {
   switch (t.kind) {
     case 'worker_or_child_no_handshake':
-      return t.kind
+      return `${t.kind}:${t.phase}`
     case 'untraced_child':
       return `${t.kind}:${t.bin}`
     case 'native_addon':
@@ -170,124 +188,6 @@ export function taintReason(t: Taint): string {
 
 function assertNever(x: never): never {
   throw new Error(`gate-unit-cache: unhandled ${JSON.stringify(x)}`)
-}
-
-const TRACED_READ_KINDS = new Set<TracedRead['kind']>(['file', 'absent', 'dir', 'env', 'spawn'])
-const TAINT_KINDS = new Set<Taint['kind']>([
-  'worker_or_child_no_handshake',
-  'untraced_child',
-  'native_addon',
-  'network',
-  'outside_tree',
-  'untraced_read',
-  'trace_write_failed',
-])
-
-function isRecord(x: unknown): x is UnitTraceRecord {
-  if (typeof x !== 'object' || x === null) return false
-  const r = x as Record<string, unknown>
-  const arr = (k: string) => Array.isArray(r[k])
-  if (r.v !== UNIT_TRACE_VERSION || typeof r.pid !== 'number' || typeof r.cpuMs !== 'number')
-    return false
-  if (!(r.token === null || typeof r.token === 'string')) return false
-  if (!['reads', 'taints', 'spawned', 'listens', 'connects'].every(arr)) return false
-  const kinds = (k: string, known: Set<string>) =>
-    (r[k] as unknown[]).every(
-      e => typeof e === 'object' && e !== null && known.has((e as { kind: string }).kind),
-    )
-  return kinds('reads', TRACED_READ_KINDS) && kinds('taints', TAINT_KINDS)
-}
-
-/** Per-session host facts: git-tracked paths, kernel members, `<bin> --version` identities. */
-interface HostFacts {
-  readonly root: string
-  readonly kernel: ReadonlySet<string>
-  tracked: ReadonlySet<string> | null
-  readonly versions: Map<string, string | null>
-}
-
-function binVersion(h: HostFacts, bin: string): string | null {
-  if (!h.versions.has(bin)) {
-    const r = spawnSync(bin, ['--version'], { encoding: 'utf8' })
-    h.versions.set(bin, r.status === 0 ? r.stdout.trim() : null)
-  }
-  return h.versions.get(bin) ?? null
-}
-
-function trackedPaths(h: HostFacts): ReadonlySet<string> {
-  if (h.tracked === null) {
-    const r = spawnSync('git', ['-C', h.root, 'ls-files', '-z'], {
-      encoding: 'utf8',
-      maxBuffer: 256 * 1024 * 1024,
-    })
-    // Not a git checkout: every file is `untracked` (the label only; both kinds re-hash on lookup).
-    h.tracked = new Set(r.status === 0 ? r.stdout.split('\0').filter(Boolean) : [])
-  }
-  return h.tracked
-}
-
-/** Merge every process record of one unit run (`rootToken`: the root process's handshake). */
-function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace {
-  const taints = new Map<string, Taint>()
-  const add = (t: Taint) => taints.set(JSON.stringify(t), t)
-  const records: UnitTraceRecord[] = []
-  for (const f of readdirSync(dir)) {
-    if (!f.startsWith(UNIT_RECORD_PREFIX) || !f.endsWith('.json')) {
-      add({ kind: 'trace_write_failed', detail: `torn:${f}` })
-      continue
-    }
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(readFileSync(join(dir, f), 'utf8'))
-    } catch (err) {
-      add({ kind: 'trace_write_failed', detail: `torn:${f}:${(err as Error).name}` })
-      continue
-    }
-    if (isRecord(parsed)) records.push(parsed)
-    else add({ kind: 'trace_write_failed', detail: `unknown_record:${f}` })
-  }
-  const answered = new Set(records.map(r => r.token))
-  if (!answered.has(rootToken)) add({ kind: 'trace_write_failed', detail: 'no_root_record' })
-  if (records.some(r => r.spawned.some(t => !answered.has(t))))
-    add({ kind: 'worker_or_child_no_handshake' })
-  const listens = new Set(records.flatMap(r => r.listens))
-  for (const port of new Set(records.flatMap(r => r.connects)))
-    if (!listens.has(port)) add({ kind: 'network', addr: `loopback-unbound:${port}` })
-  for (const r of records) r.taints.forEach(add)
-  const cpuMs = records.reduce((s, r) => s + r.cpuMs, 0)
-  const reads = new Map<string, Read>()
-  for (const tr of records.flatMap(r => r.reads)) {
-    const read = toRead(h, tr)
-    if (read === null)
-      add({
-        kind: 'trace_write_failed',
-        detail: `spawn_identity:${tr.kind === 'spawn' ? tr.bin : ''}`,
-      })
-    else reads.set(JSON.stringify(read), read)
-  }
-  if (taints.size > 0) return { kind: 'tainted', taints: [...taints.values()], cpuMs }
-  return { kind: 'clean', reads: [...reads.values()], cpuMs }
-}
-
-function toRead(h: HostFacts, r: TracedRead): Read | null {
-  switch (r.kind) {
-    case 'file':
-      return {
-        kind: trackedPaths(h).has(r.path) ? 'blob' : 'untracked',
-        path: r.path,
-        digest: r.digest,
-      }
-    case 'spawn': {
-      const version = binVersion(h, r.bin)
-      return version === null ? null : { kind: 'spawn', bin: r.bin, version }
-    }
-    case 'absent':
-    case 'dir':
-    case 'env':
-      return r
-    default:
-      return assertNever(r)
-  }
 }
 
 function kernelRead(h: HostFacts, reads: readonly Read[]): string | null {
@@ -322,10 +222,9 @@ function readChanged(h: HostFacts, r: Read, ctx: UnitCtx): string | null {
       return cur.kind === 'dir' && cur.digest === r.digest ? null : `read_changed:dir:${r.path}`
     }
     case 'env': {
-      const cur =
-        r.name === '*'
-          ? envSetDigest(ctx.env, ctx.tempRoots)
-          : envValueDigest(ctx.env[r.name], ctx.tempRoots)
+      const cur = r.name.endsWith('*')
+        ? envSetDigest(ctx.env, ctx.tempRoots, r.name.slice(0, -1))
+        : envValueDigest(ctx.env[r.name], ctx.tempRoots)
       return cur === r.digest ? null : `read_changed:env:${r.name}`
     }
     case 'spawn':
@@ -350,13 +249,34 @@ export interface GateUnitSpec {
   readonly tempRoots: readonly string[]
   /** Out-of-band key inputs (file contents the unit gets from outside the checkout). */
   readonly inputs: readonly string[]
+  /**
+   * What the unit itself runs beyond its argv (a static unit's own spec lines): scanned with name + argv for declared
+   * always-fresh checks and commit-range `--base` flags. Never the whole registry a shard was cut from.
+   */
+  readonly runs: readonly string[]
 }
+
+/**
+ * Which run of a unit this is: only a `first` attempt's PASS is ever recorded. A re-run after a failure (overlap-flake
+ * retry, contended-timeout retry), after a warm-pool run it could not settle, or a quarantine re-verification is logged
+ * `uncacheable retry_attempt:<attempt>`: its PASS is conditioned on the earlier failure, not on its inputs alone.
+ */
+export type UnitAttempt =
+  | 'first'
+  | 'overlap_flake_retry'
+  | 'contended_timeout_retry'
+  | 'warm_fallback_rerun'
+  | 'quarantine_verify_rerun'
 
 export interface ShadowUnit {
   /** Tracer plumbing to add to the unit root process's env. */
   readonly env: Readonly<Record<string, string>>
-  /** Classify the finished run (`pass`: its gate verdict), log it, and record a clean PASS. */
-  finish(o: { readonly pass: boolean; readonly wallMs: number }): Lookup
+  /** Classify the finished run (`pass`: its gate verdict), log it, and record a clean first-attempt PASS. */
+  finish(o: {
+    readonly pass: boolean
+    readonly wallMs: number
+    readonly attempt: UnitAttempt
+  }): Lookup
 }
 
 export interface GateUnitSession {
@@ -405,11 +325,16 @@ export function openGateUnitSession(o: {
   const kernel = existsSync(manifestPath)
     ? new Set((JSON.parse(readFileSync(manifestPath, 'utf8')) as { files: string[] }).files)
     : new Set<string>()
-  const h: HostFacts = { root, kernel, tracked: null, versions: new Map() }
+  const h: HostFacts = { root, kernel, trackedClean: null, versions: new Map() }
+  // The UTC day bucket stays in the toolchain for test units (quarantine expiry) through Slice 3.
   const toolchain = gateToolchain(root)
+  const role = producer.kind === 'dispatched' ? producer.role : 'local'
+  const kernelCf = join(store, KERNEL_CF_DIR)
   const samples: Sample[] = []
   let overheadMs = 0
   let unsound = 0
+  let divergent = 0
+  const kernelCounterfactual = { fresh: 0, blobEqHit: 0 }
   const timed = <T,>(f: () => T): T => {
     const t0 = performance.now()
     try {
@@ -418,10 +343,16 @@ export function openGateUnitSession(o: {
       overheadMs += performance.now() - t0
     }
   }
-  const emit = (id: string, l: Lookup, cpuMs: number, wallMs: number) => {
+  const emit = (id: string, l: Lookup, cpuMs: number, wallMs: number, extra = '') => {
     samples.push({ would: l.would, wallMs })
     const reason = l.would === 'hit' ? `entry:${l.entry.slice(0, 12)}` : l.reason
-    log(`GATE_UNIT_SHADOW unit=${id} would=${l.would} reason=${reason} cpu_ms=${cpuMs}`)
+    log(`GATE_UNIT_SHADOW unit=${id} would=${l.would} reason=${reason} cpu_ms=${cpuMs}${extra}`)
+  }
+  const writeEntry = (dir: string, entry: UnitEntry) => {
+    mkdirSync(dir, { recursive: true })
+    const tmp = join(dir, `.${entry.key}.${process.pid}.tmp`)
+    writeFileSync(tmp, JSON.stringify(entry))
+    renameSync(tmp, join(dir, `${entry.key}.json`))
   }
   return {
     begin(spec) {
@@ -437,7 +368,11 @@ export function openGateUnitSession(o: {
         const key: IndexKey = { unit: id, argv, toolchain, inputs, digest }
         const index = unitIndexDigest(id, argv, inputs)
         const ctx: UnitCtx = { env: spec.env, tempRoots: spec.tempRoots }
-        const pre = bedrockFresh(spec) ?? lookupEntry(h, store, key, index, ctx, log)
+        const bedrock = bedrockFresh(spec)
+        const looked = bedrock === null ? lookupEntry(h, store, key, index, ctx, log) : null
+        const pre = bedrock ?? looked!.lookup
+        // Blob-equality counterfactual for kernel readers: their own entry, scored but never a verdict.
+        const cf = bedrock === null ? scoreEntries(h, ownEntries(kernelCf, key.digest), ctx) : null
         const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
         const rootToken = randomUUID()
         let finished = false
@@ -451,18 +386,30 @@ export function openGateUnitSession(o: {
               Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
             ),
           },
-          finish({ pass, wallMs }) {
+          finish({ pass, wallMs, attempt }) {
             if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)
             finished = true
             const t0 = performance.now()
             const trace = mergeTrace(h, traceDir, rootToken)
             rmSync(traceDir, { recursive: true, force: true })
-            const l = classify(h, pre, trace)
-            if (l.would === 'hit' && !pass) {
+            const traced = classify(h, pre, trace)
+            if (traced.would === 'hit' && !pass) {
               unsound += 1
-              log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${l.entry}`)
+              log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${traced.entry}`)
             }
-            if (pass && trace.kind === 'clean' && l.would !== 'fresh') {
+            if (traced.would === 'hit' && looked?.matched)
+              for (const read of traceDivergence(looked.matched.reads, trace)) {
+                divergent += 1
+                log(
+                  `GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=${id} entry=${traced.entry} read=${read}`,
+                )
+              }
+            const l: Lookup =
+              attempt === 'first'
+                ? traced
+                : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
+            const kernelFresh = l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)
+            if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
               const entry: UnitEntry = {
                 v: ENTRY_VERSION,
                 verdict: 'PASS',
@@ -475,12 +422,18 @@ export function openGateUnitSession(o: {
                 cpuMs: trace.cpuMs,
                 recordedAt: new Date().toISOString(),
               }
-              const tmp = join(store, `.${key.digest}.${process.pid}.tmp`)
-              writeFileSync(tmp, JSON.stringify(entry))
-              renameSync(tmp, join(store, `${key.digest}.json`))
+              // A kernel reader is never cached: its entry only feeds the blob-equality counterfactual.
+              if (l.would !== 'fresh') writeEntry(store, entry)
+              else if (kernelFresh) writeEntry(kernelCf, entry)
             }
             overheadMs += performance.now() - t0
-            emit(id, l, trace.cpuMs, wallMs)
+            let extra = ''
+            if (kernelFresh && cf !== null) {
+              kernelCounterfactual.fresh += 1
+              if (cf.lookup.would === 'hit') kernelCounterfactual.blobEqHit += 1
+              extra = ` blob_eq=${cf.lookup.would}`
+            }
+            emit(id, l, trace.cpuMs, wallMs, extra)
             return l
           },
         }
@@ -501,8 +454,10 @@ export function openGateUnitSession(o: {
       const cut = truncatedBytes > 0 ? ` history_truncated_bytes=${truncatedBytes}` : ''
       const hitMs = samples.filter(s => s.would === 'hit').reduce((a, s) => a + s.wallMs, 0)
       return (
-        `GATE_UNIT_SHADOW_SUMMARY lane=${o.lane} units=${samples.length} hit=${count('hit')} miss=${count('miss')} ` +
-        `fresh=${count('fresh')} uncacheable=${count('uncacheable')} unsound=${unsound} hit_wall_ms=${Math.round(hitMs)} ` +
+        `GATE_UNIT_SHADOW_SUMMARY lane=${o.lane} role=${role} units=${samples.length} hit=${count('hit')} ` +
+        `miss=${count('miss')} fresh=${count('fresh')} uncacheable=${count('uncacheable')} unsound=${unsound} ` +
+        `divergent=${divergent} kernel_fresh=${kernelCounterfactual.fresh} ` +
+        `kernel_blob_eq_hit=${kernelCounterfactual.blobEqHit} hit_wall_ms=${Math.round(hitMs)} ` +
         `overhead_ms=${Math.round(overheadMs)} delta_s=${deltaS} p50_delta_s=${median(runs.map(r => r.deltaS))} ` +
         `runs=${runs.length}${cut}`
       )
@@ -570,15 +525,50 @@ function laneHistory(
   return { runs, truncatedBytes }
 }
 
+const isBaseFlag = (a: string): boolean => a === '--base' || a.startsWith('--base=')
+
 function bedrockFresh(spec: GateUnitSpec): Lookup | null {
-  const text = [spec.name, ...spec.argv, ...spec.inputs].join('\n')
+  const text = [spec.name, ...spec.argv, ...spec.runs].join('\n')
   const declared = DECLARED_ALWAYS_FRESH.find(d => text.includes(d))
   if (declared) return { would: 'fresh', reason: `bedrock:declared_always_fresh:${declared}` }
-  const flag = spec.argv.find(a => a === '--base' || a.startsWith('--base='))
-  if (flag) return { would: 'fresh', reason: 'bedrock:commit_range:--base' }
+  const words = [...spec.argv, ...spec.runs.flatMap(l => l.split(/\s/))]
+  if (words.some(isBaseFlag)) return { would: 'fresh', reason: 'bedrock:commit_range:--base' }
   const rangeEnv = COMMIT_RANGE_ENV.find(n => spec.env[n])
   if (rangeEnv) return { would: 'fresh', reason: `bedrock:commit_range:${rangeEnv}` }
   return null
+}
+
+/** `<dir>/<key>.json` when it is a recognized entry for `key` (`'unrecognized'`: present but not one). */
+function ownEntries(dir: string, key: string): UnitEntry[] | 'unrecognized' {
+  const own = join(dir, `${key}.json`)
+  if (!existsSync(own)) return []
+  const parsed: unknown = JSON.parse(readFileSync(own, 'utf8'))
+  return isEntry(parsed, key) ? [parsed] : 'unrecognized'
+}
+
+interface Scored {
+  readonly lookup: Lookup
+  /** The entry whose reads all re-derived (the trace-diff falsifier compares the fresh run against it). */
+  readonly matched: UnitEntry | null
+}
+
+/** A hit when any candidate's reads all re-derive; else the first candidate's changed read, or `none`. */
+function scoreEntries(
+  h: HostFacts,
+  candidates: readonly UnitEntry[] | 'unrecognized',
+  ctx: UnitCtx,
+  none = 'no_entry',
+): Scored {
+  if (candidates === 'unrecognized')
+    return { lookup: { would: 'miss', reason: 'entry_unrecognized' }, matched: null }
+  let changedReason: string | null = null
+  for (const c of candidates) {
+    let changed: string | null = null
+    for (const r of c.reads) if ((changed = readChanged(h, r, ctx)) !== null) break
+    if (changed === null) return { lookup: { would: 'hit', entry: c.key }, matched: c }
+    changedReason ??= changed
+  }
+  return { lookup: { would: 'miss', reason: changedReason ?? none }, matched: null }
 }
 
 /**
@@ -592,27 +582,22 @@ function lookupEntry(
   index: string,
   ctx: UnitCtx,
   log: (line: string) => void,
-): Lookup {
-  const candidates: UnitEntry[] = []
-  let reason = 'no_entry'
-  const own = join(store, `${key.digest}.json`)
-  if (existsSync(own)) {
-    const parsed: unknown = JSON.parse(readFileSync(own, 'utf8'))
-    if (isEntry(parsed, key.digest)) candidates.push(parsed)
-    else reason = 'entry_unrecognized'
-  }
+): Scored {
+  const own = ownEntries(store, key.digest)
+  const candidates = own === 'unrecognized' ? [] : [...own]
+  let reason = own === 'unrecognized' ? 'entry_unrecognized' : 'no_entry'
   const want = { unit: key.unit, key: key.digest, toolchain: key.toolchain }
   const replica = lookupReplica(join(store, index), want, log)
   if (replica.kind === 'entries') candidates.push(...replica.entries)
   else if (replica.kind === 'skew' && reason === 'no_entry') reason = replica.reason
-  let changedReason: string | null = null
-  for (const c of candidates) {
-    let changed: string | null = null
-    for (const r of c.reads) if ((changed = readChanged(h, r, ctx)) !== null) break
-    if (changed === null) return { would: 'hit', entry: key.digest }
-    changedReason ??= changed
-  }
-  return { would: 'miss', reason: changedReason ?? reason }
+  return scoreEntries(h, candidates, ctx, reason)
+}
+
+/** Trace-diff falsifier: every read (or taint) of the fresh run that the would-hit entry's stored trace lacks. */
+function traceDivergence(stored: readonly Read[], fresh: Trace): string[] {
+  if (fresh.kind === 'tainted') return fresh.taints.map(t => `taint:${taintReason(t)}`)
+  const known = new Set(stored.map(readIdentity))
+  return [...new Set(fresh.reads.map(readIdentity))].filter(r => !known.has(r))
 }
 
 /** Pre-run bedrock > would-hit > the run's own trace (taint / kernel read) > the lookup's miss. */
@@ -621,7 +606,7 @@ function classify(h: HostFacts, pre: Lookup, trace: Trace): Lookup {
   if (trace.kind === 'tainted')
     return { would: 'uncacheable', reason: taintReason(trace.taints[0]!) }
   const kernel = kernelRead(h, trace.reads)
-  if (kernel !== null) return { would: 'fresh', reason: `bedrock:kernel_read:${kernel}` }
+  if (kernel !== null) return { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel}` }
   return pre
 }
 
@@ -652,18 +637,20 @@ export function runTracedUnit(
   )
   if (r.error) process.stderr.write(`gate-unit-cache: unit spawn failed: ${r.error.message}\n`)
   const status = r.error ? 1 : r.signal ? 128 + constants.signals[r.signal] : (r.status ?? 1)
-  return { status, lookup: unit.finish({ pass: status === 0, wallMs: performance.now() - t0 }) }
+  const wallMs = performance.now() - t0
+  return { status, lookup: unit.finish({ pass: status === 0, wallMs, attempt: 'first' }) }
 }
 
 /**
- * In-process gate lanes (`run-static-checks.ts`, `incremental-tsc.mts --gate`): under `shadow`, re-run `script args`
- * (this very command) as one traced unit and return its exit status; `null` when the cache is off or `env` already
- * belongs to a traced unit (the caller then runs normally).
+ * In-process gate lanes (`run-static-checks.ts`): under `shadow`, re-run `script` once per unit (each `args` a full
+ * argv of this very command) as traced units of one session and return the combined exit status (a real failure
+ * outranks an infra / config status); `null` when the cache is off or `env` already belongs to a traced unit (the
+ * caller then runs normally).
  */
 export function runGateUnitShadowed(o: {
   readonly lane: string
   readonly script: string
-  readonly args: readonly string[]
+  readonly units: readonly { readonly args: readonly string[]; readonly runs: readonly string[] }[]
   readonly env: NodeJS.ProcessEnv
   readonly inputs: readonly string[]
   readonly tempRoots: readonly string[]
@@ -679,37 +666,24 @@ export function runGateUnitShadowed(o: {
   })
   if (session === null) return null
   const tempRoots = o.tempRoots.map(r => resolve(r))
-  const unit = session.begin({
-    name: o.args.join(' ') || '-',
-    argv: o.args,
-    env: o.env,
-    tempRoots,
-    inputs: o.inputs,
-  })
-  const { status } = runTracedUnit(unit, {
-    tracer: UNIT_TRACER_HREF,
-    execArgv: process.execArgv,
-    script: o.script,
-    args: o.args,
-    cwd: process.cwd(),
-    env: o.env,
+  const statuses = o.units.map(u => {
+    const unit = session.begin({
+      name: u.args.join(' ') || '-',
+      argv: u.args,
+      env: o.env,
+      tempRoots,
+      inputs: o.inputs,
+      runs: u.runs,
+    })
+    return runTracedUnit(unit, {
+      tracer: UNIT_TRACER_HREF,
+      execArgv: process.execArgv,
+      script: o.script,
+      args: u.args,
+      cwd: process.cwd(),
+      env: o.env,
+    }).status
   })
   o.log(session.summary())
-  return status
+  return statuses.includes(1) ? 1 : (statuses.find(s => s !== 0) ?? 0)
 }
-
-/** `runGateUnitShadowed` for this process's own CLI invocation (stderr log). */
-export const shadowThisLane = (
-  lane: string,
-  inputs: readonly string[],
-  tempRoots: readonly string[],
-): number | null =>
-  runGateUnitShadowed({
-    lane,
-    script: process.argv[1]!,
-    args: process.argv.slice(2),
-    env: process.env,
-    inputs,
-    tempRoots,
-    log: line => process.stderr.write(`${line}\n`),
-  })

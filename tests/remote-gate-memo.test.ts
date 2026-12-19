@@ -9,8 +9,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { GATE_TSC_MEMO, openGateMemo, type MemoCheck } from '../scripts/lib/gate-memo.mts'
@@ -24,6 +23,7 @@ import {
   remoteGateMemoSeedLines,
   takeRemoteGateMemoLine,
 } from '../scripts/lib/remote-gate-memo.mts'
+import { writeUnitTracer } from './helpers/gate-unit-tracer-fixture.ts'
 
 const root = mkdtempSync(join(resolveKovoTmpDir(), 'remote-gate-memo-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -91,12 +91,7 @@ test('a malformed pulled line is rejected; any other stderr line is not a memo l
 /** A checkout (`app-a`) with the unit tracer (type-stripped), a unit reading one fixture, and a node gate driver. */
 const LIB = join(process.cwd(), 'scripts', 'lib')
 const unitRepo = join(root, 'unit-repo')
-const tracer = join(unitRepo, 'scripts', 'lib', 'test-import-trace.mjs')
-mkdirSync(dirname(tracer), { recursive: true })
-writeFileSync(
-  tracer,
-  stripTypeScriptTypes(readFileSync(join(LIB, 'test-import-trace.mts'), 'utf8')),
-)
+const tracer = writeUnitTracer(join(unitRepo, 'scripts', 'lib'))
 writeFileSync(
   join(unitRepo, 'unit.mjs'),
   `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
@@ -108,7 +103,7 @@ writeFileSync(
   `import { openGateUnitSession, runTracedUnit } from ${JSON.stringify(join(LIB, 'gate-unit-cache.mts'))}\n` +
     `const s = openGateUnitSession({ lane: 'rt', root: process.env.WT, jobs: 1 })\n` +
     `const env = { PATH: process.env.PATH }\n` +
-    `const u = s.begin({ name: 'unit', argv: ['unit.mjs'], env, tempRoots: [], inputs: [] })\n` +
+    `const u = s.begin({ name: 'unit', argv: ['unit.mjs'], env, tempRoots: [], inputs: [], runs: [] })\n` +
     `const run = { tracer: ${JSON.stringify(tracer)}, execArgv: [], script: 'unit.mjs', args: [], env }\n` +
     `process.exit(runTracedUnit(u, { ...run, cwd: process.env.WT }).status)\n`,
 )
