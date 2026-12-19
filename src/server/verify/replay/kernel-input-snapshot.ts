@@ -12,7 +12,6 @@ import type { BrowserExecInput } from '../../kernel/oracles/browser-exec.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import type { BrowserCrossOriginReadWitness, BrowserNavCarrier, HeaderContractInput, HeaderContractVerdict } from '../../kernel/index.ts'
 import type { HostVerifiedExchangeWitness } from '../../kernel/support/host-exchange-witness.ts'
-import { createHostFreshTenantAttestation, isHostFreshTenantAttestation } from '../../kernel/support/tenancy-grant-provenance.ts'
 import type { WireHeadersLike, WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
 import type {
   FlowCanaryFact, FlowCanaryInput, FlowCanaryMint, HostCanaryMintRecord, IntraTenantRbacExchange,
@@ -139,8 +138,6 @@ export interface KisClaims extends Pick<TenancyCanaryInput, 'peerIsolation' | 'o
   readonly targetTenant?: string | null
   readonly readbackMarker?: string
   readonly readbackField?: string
-  /** C10V14-P0-2: the host-sealed fresh-tenant attestation (re-sealed on hydrate); absent = unattested, fail closed. */
-  readonly freshTenantsAttested?: true
 }
 export interface KisKernelResult {
   readonly confirmed: boolean
@@ -363,7 +360,6 @@ export function captureTenancyCanarySnapshot(
       ...(input.mutationCanary !== undefined ? { mutationCanary: input.mutationCanary } : {}),
       ...(input.secondaryFkField !== undefined ? { secondaryFkField: input.secondaryFkField } : {}),
       ...windowPremises(input),
-      ...(isHostFreshTenantAttestation(input.freshTenantAttestation) ? { freshTenantsAttested: true as const } : {}),
     },
   })
 }
@@ -615,7 +611,6 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
     probeExchange: probe,
     ...(ex(c.after) ? { afterReadExchange: ex(c.after)! } : {}),
     ...lists, ...windowPremises(c),
-    ...(c.freshTenantsAttested === true ? { freshTenantAttestation: createHostFreshTenantAttestation() } : {}),
   }
 }
 

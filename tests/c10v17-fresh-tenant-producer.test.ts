@@ -9,8 +9,8 @@
  *   the prober redeemed) still veto; an unattested run still vetoes the pre-run link (0 FP);
  * - forgery: a structurally complete but unsealed attestation (smuggled object, JSON round-trip, frozen copy) and a
  *   host env value never attest;
- * - KIS: the live tap persists the host attestation and `$0` replay re-seals it (verdict parity); a legacy capsule
- *   without the claim replays unattested.
+ * - KIS: no capsule carries the host attestation (JSON is never a host seal), so `$0` replay of an attested confirm
+ *   and of a legacy capsule's `freshTenantsAttested` flag both stay unattested (fail closed).
  *
  * Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary`, live KIS tap and `evaluateSnapshot` entry points.
  */
@@ -753,17 +753,15 @@ function persistLive(i: TenancyCanaryInput) {
   return { verdict, parsed }
 }
 
-describe('C10V14-P0-2 KIS: the host attestation persists and replays at $0', () => {
-  it('an attested confirm replays confirmed with a re-sealed attestation', () => {
+describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay never re-seals it', () => {
+  it('an attested live confirm records no claim and replays unattested (fail closed)', () => {
     const live = persistLive(attested(input()))
     confirms('live', live.verdict)
-    assert.equal(live.parsed.claims.freshTenantsAttested, true)
-    assert.equal(
-      isHostFreshTenantAttestation(hydrateTenancyCanaryInput(live.parsed).freshTenantAttestation),
-      true,
-    )
+    assert.equal(Object.hasOwn(live.parsed.claims, 'freshTenantsAttested'), false)
+    assert.equal(hydrateTenancyCanaryInput(live.parsed).freshTenantAttestation, undefined)
     const replay = evaluateSnapshot(live.parsed)
-    assert.equal(replay?.confirmed, true, String(replay?.reason))
+    assert.equal(replay?.confirmed, false)
+    assert.ok(replay?.reason.includes(H2), String(replay?.reason))
   })
   it('an unattested veto persists no claim and replays the same veto', () => {
     const live = persistLive(input())
@@ -774,11 +772,11 @@ describe('C10V14-P0-2 KIS: the host attestation persists and replays at $0', () 
       { confirmed: false, rejectedBy: live.verdict.rejectedBy, reason: live.verdict.reason },
     )
   })
-  it('a legacy capsule without the claim replays unattested (fail closed)', () => {
+  it('a legacy capsule JSON flag never mints the host seal (fail closed)', () => {
     const live = persistLive(attested(input()))
-    const { freshTenantsAttested: _f, ...claims } = live.parsed.claims
-    const legacy = { ...live.parsed, claims }
-    assert.equal(hydrateTenancyCanaryInput(legacy).freshTenantAttestation, undefined)
+    const legacy = { ...live.parsed, claims: { ...live.parsed.claims, freshTenantsAttested: true } }
+    const hydrated = hydrateTenancyCanaryInput(legacy)
+    assert.equal(isHostFreshTenantAttestation(hydrated.freshTenantAttestation), false)
     const replay = evaluateSnapshot(legacy)
     assert.equal(replay?.confirmed, false)
     assert.ok(replay?.reason.includes(H2), String(replay?.reason))

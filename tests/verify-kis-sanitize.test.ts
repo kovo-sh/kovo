@@ -46,7 +46,6 @@ const snapshot = (facts: readonly KisFact[]): KernelInputSnapshotV1 => ({
     controls: ['x1'],
     transcript: ['x1', 'x2'],
     victimCanary: CANARY,
-    freshTenantsAttested: true,
   },
   canaries: [
     {
@@ -185,7 +184,6 @@ test('structural KIS fields and host-minted canaries survive verbatim', () => {
   const input = snapshot(facts)
   const out = sanitizeKernelInputSnapshot(input)
   assert.deepEqual(out.claims, input.claims)
-  assert.equal(out.claims.freshTenantsAttested, true)
   assert.deepEqual(out.canaries, input.canaries)
   assert.deepEqual(out.personas, input.personas)
   for (const k of [

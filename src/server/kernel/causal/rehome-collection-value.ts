@@ -1,7 +1,7 @@
 /**
  * Canary-less custody W1c: the rehome / seizure / collection-removal value layer of a small-domain transition
  * (`layer: kernel` k2; pure, sync, zero-I/O, zero-LLM, zero-regex, zero-wordlist). The `404` existence judge lives in
- * `./delta-witness.ts`.
+ * `./transition-value.ts` (`judgeExistenceTransition`), a dependent child's in `./linked-existence.ts`.
  *
  * `./state-transition-stage.ts` runs the shared custody bar (strict host order, the owner's re-read, write-quiet
  * windows, anonymous and third-tenant denials of the probe's own request) and then `judgeRehomeMove` on the sealed
