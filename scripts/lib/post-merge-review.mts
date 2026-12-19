@@ -620,7 +620,13 @@ export function startPostMergeReview(
   const startedAt = nowIso()
   const attempt: AttemptRef = { reviewId, startedAt }
   appendLedger(ledger, [
-    { kind: 'review_started', ...ctx, ts: startedAt, backstopSec: REVIEW_BACKSTOP_SEC, reviewer: null },
+    {
+      kind: 'review_started',
+      ...ctx,
+      ts: startedAt,
+      backstopSec: REVIEW_BACKSTOP_SEC,
+      reviewer: null,
+    },
   ])
   // A spawn failure settles only this attempt (an async `error` may come after a newer attempt started).
   const recordError = (reason: string, errorClass: ReviewErrorRecord['errorClass']) =>

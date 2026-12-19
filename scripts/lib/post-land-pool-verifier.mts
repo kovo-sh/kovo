@@ -214,7 +214,11 @@ type Pick =
  * Pick until a remote node is placed: each `wait` re-picks (the scheduler's normal admission path) after a doubling
  * pause, logging `POOL_PICK_WAITING` once per minute waited, until `deadlineMs`; only then `defer`.
  */
-async function pickRemote(pool: VerifierPool, deadlineMs: number, pin: string | null): Promise<Pick> {
+async function pickRemote(
+  pool: VerifierPool,
+  deadlineMs: number,
+  pin: string | null,
+): Promise<Pick> {
   const pickArgs = ['pick', '--job', VERIFY_JOB_KIND, '--exclude-node', 'local']
   if (pin !== null) pickArgs.push('--node-name', pin)
   const start = pool.now()

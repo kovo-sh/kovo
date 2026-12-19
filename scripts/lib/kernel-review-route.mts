@@ -144,17 +144,28 @@ function readDoc(stateDir: string): { doc: RouteDoc; outage: OutageState } {
   } catch (err) {
     return { doc: empty, outage: { kind: 'unreadable', detail: (err as Error).message } }
   }
-  if (d?.schema !== SCHEMA) return { doc: empty, outage: { kind: 'unreadable', detail: 'off-schema' } }
+  if (d?.schema !== SCHEMA)
+    return { doc: empty, outage: { kind: 'unreadable', detail: 'off-schema' } }
   const o = d.opusOutage as Partial<OpusOutage> | null | undefined
   const last = (d.last ?? null) as RouteDoc['last']
   if (o == null) return { doc: { ...empty, last }, outage: { kind: 'none' } }
-  if (typeof o.since !== 'string' || typeof o.checkedAt !== 'string' || typeof o.detail !== 'string')
+  if (
+    typeof o.since !== 'string' ||
+    typeof o.checkedAt !== 'string' ||
+    typeof o.detail !== 'string'
+  )
     return { doc: empty, outage: { kind: 'unreadable', detail: 'malformed opusOutage' } }
   const outage = { since: o.since, checkedAt: o.checkedAt, detail: o.detail }
-  return { doc: { schema: SCHEMA, opusOutage: outage, last }, outage: { kind: 'outage', ...outage } }
+  return {
+    doc: { schema: SCHEMA, opusOutage: outage, last },
+    outage: { kind: 'outage', ...outage },
+  }
 }
 
-const mutate = <T,>(stateDir: string, fn: (s: ReturnType<typeof readDoc>) => { doc: RouteDoc; value: T }): T =>
+const mutate = <T,>(
+  stateDir: string,
+  fn: (s: ReturnType<typeof readDoc>) => { doc: RouteDoc; value: T },
+): T =>
   withFileLockSync(
     routePath(stateDir),
     () => {
@@ -206,7 +217,9 @@ export function nextKernelReviewRoute(o: {
     const decision = decideKernelReviewRoute({ outage, nodes: o.nodes, now: o.now })
     const at = new Date(o.now).toISOString()
     const opusOutage =
-      decision.probe && outage.kind === 'outage' ? { ...doc.opusOutage!, checkedAt: at } : doc.opusOutage
+      decision.probe && outage.kind === 'outage'
+        ? { ...doc.opusOutage!, checkedAt: at }
+        : doc.opusOutage
     const last = { at, reviewId: o.reviewId, route: formatKernelReviewRoute(decision.route) }
     return { doc: { ...doc, opusOutage, last }, value: decision }
   })
@@ -236,7 +249,9 @@ export function clearOpusOutage(stateDir: string): boolean {
  */
 export function kernelReviewRouteStatusLines(stateDir: string): string[] {
   const { doc, outage } = readDoc(stateDir)
-  const last = doc.last ? ` last=${doc.last.route} id=${doc.last.reviewId} at=${doc.last.at}` : ' last=-'
+  const last = doc.last
+    ? ` last=${doc.last.route} id=${doc.last.reviewId} at=${doc.last.at}`
+    : ' last=-'
   const head =
     outage.kind === 'unreadable'
       ? `state_unreadable (${outage.detail})`

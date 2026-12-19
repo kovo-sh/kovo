@@ -13,18 +13,24 @@
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { KERNEL_REVIEW_NEON_MODEL } from './kovo-dispatch-kernel-review.mjs'
+import { KERNEL_REVIEW_NEON_MODEL } from './kernel-review-spillover-fallback.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
 
 const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const DISPATCH_WORKER = 'scripts/dispatch-worker.mjs'
 const DISPATCH_AGY = 'scripts/lib/dispatch-agy.mts'
 /** Reviewer-only dispatch-worker args: a bare brief and the 1h prompt-cache TTL. */
-const REVIEW_ARGS: readonly string[] = ['--no-preamble', '--prompt-cache-ttl', R305_PROMPT_CACHE_TTL]
+const REVIEW_ARGS: readonly string[] = [
+  '--no-preamble',
+  '--prompt-cache-ttl',
+  R305_PROMPT_CACHE_TTL,
+]
 const OPUS_FLAGS: readonly string[] = ['--tier', 'standard', '--mode', 'implement']
 
 /** Where a session may run: wherever the caller places it, or exactly one AgY node. */
-export type SessionPlacement = { readonly kind: 'pool' } | { readonly kind: 'agy_node'; readonly node: string }
+export type SessionPlacement =
+  | { readonly kind: 'pool' }
+  | { readonly kind: 'agy_node'; readonly node: string }
 
 /** One redblue session: the repo-relative program, its flags before `--worktree`, its tail after `--log`. */
 export interface SessionLaunch {
@@ -35,7 +41,7 @@ export interface SessionLaunch {
   readonly placement: SessionPlacement
 }
 
-export const AUTHOR_LAUNCH: SessionLaunch = Object.freeze({
+export const AUTHOR_LAUNCH: SessionLaunch = Object.freeze<SessionLaunch>({
   route: 'opus',
   program: DISPATCH_WORKER,
   flags: OPUS_FLAGS,
@@ -63,7 +69,13 @@ export function reviewerLaunch(o: {
   }
   if (o.reviewerNode !== undefined)
     return `--reviewer-node is only for --reviewer-model ${KERNEL_REVIEW_NEON_MODEL}`
-  return { route: 'opus', program: DISPATCH_WORKER, flags: OPUS_FLAGS, tail: REVIEW_ARGS, placement: { kind: 'pool' } }
+  return {
+    route: 'opus',
+    program: DISPATCH_WORKER,
+    flags: OPUS_FLAGS,
+    tail: REVIEW_ARGS,
+    placement: { kind: 'pool' },
+  }
 }
 
 /** The local command of a launch: the `KOVO_REDBLUE_DISPATCH_BIN` stand-in, else the launch's program under node. */

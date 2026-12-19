@@ -98,8 +98,17 @@ test('the real loop plans a Neon reviewer as the AgY review CLI pinned to its no
   const r = loop('--reviewer-model', NEON, '--reviewer-node', 'node-b', '--dry-run')
   assert.equal(r.status, 0, r.stderr)
   const plan = JSON.parse(r.stdout)
-  assert.deepEqual(plan.dispatchRoute, { kind: 'neon', placement: { kind: 'agy_node', node: 'node-b' } })
-  assert.deepEqual(plan.reviewer.args.slice(1, 6), ['review', '--model', 'neon', '--expected-model', NEON])
+  assert.deepEqual(plan.dispatchRoute, {
+    kind: 'neon',
+    placement: { kind: 'agy_node', node: 'node-b' },
+  })
+  assert.deepEqual(plan.reviewer.args.slice(1, 6), [
+    'review',
+    '--model',
+    'neon',
+    '--expected-model',
+    NEON,
+  ])
   assert.deepEqual(plan.author.placement, { kind: 'pool' })
   assert.deepEqual(plan.author.args.slice(1, 5), ['--tier', 'standard', '--mode', 'implement'])
   const opus = JSON.parse(loop('--dry-run').stdout)
@@ -117,7 +126,10 @@ test('a Neon reviewer needs a non-coordinator node, and never runs unplaced on t
   assert.match(local.stderr, /local is the coordinator/)
   const unplaced = loop('--reviewer-model', NEON, '--reviewer-node', 'node-b')
   assert.equal(unplaced.status, 1, unplaced.stderr)
-  assert.match(unplaced.stdout, /DONE status=error .*\n.*pinned to AgY node node-b needs pool placement/)
+  assert.match(
+    unplaced.stdout,
+    /DONE status=error .*\n.*pinned to AgY node node-b needs pool placement/,
+  )
   assert.equal(argvSeen(), null, 'no reviewer session may start on the dispatcher host')
 })
 
@@ -134,9 +146,15 @@ test('pool-placed: the pick is pinned to the Neon node and the node runs the AgY
   assert.equal(res.opusOutage, null)
   assert.equal(res.status, 'exhausted')
   const [pick] = picks()
-  assert.deepEqual(pick!.slice(pick!.indexOf('--node-name'), pick!.indexOf('--node-name') + 2), ['--node-name', 'node-b'])
+  assert.deepEqual(pick!.slice(pick!.indexOf('--node-name'), pick!.indexOf('--node-name') + 2), [
+    '--node-name',
+    'node-b',
+  ])
   assert.deepEqual(argvSeen()!.slice(0, 5), ['review', '--model', 'neon', '--expected-model', NEON])
-  assert.ok(lines.some(l => /R305_POOL_REVIEW_SESSION role=reviewer reviewer=neon node=node-b/.test(l)), lines.join('\n'))
+  assert.ok(
+    lines.some(l => /R305_POOL_REVIEW_SESSION role=reviewer reviewer=neon node=node-b/.test(l)),
+    lines.join('\n'),
+  )
 })
 
 test('pool-placed Opus reviewer: a typed 503 outage comes back as opusOutage', async t => {

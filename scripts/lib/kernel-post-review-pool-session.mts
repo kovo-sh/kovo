@@ -269,7 +269,9 @@ function poolRedblueDispatch(o: {
         : null
     if (outage !== null) {
       o.opusOutages.push(outage)
-      o.say(`[kernel-post-review] R305_OPUS_REVIEWER_OUTAGE role=${role} node=${run.node} ${outage}`)
+      o.say(
+        `[kernel-post-review] R305_OPUS_REVIEWER_OUTAGE role=${role} node=${run.node} ${outage}`,
+      )
     }
     // Pool wait shortened its clock: a timeout is the placement's fault, never the review's (no verdict, no pull-back).
     if (frame.timedOut && grantedMs < spec.timeoutMs)
@@ -325,7 +327,12 @@ export async function runPooledRedblue(o: {
   const dispatch = poolRedblueDispatch({ pool: o.pool, faults, opusOutages, say: o.say })
   const res = await loop.runRedBlueLoop(o.argv, { env: o.env, dispatch })
   const transportFault = faults[0] ?? null
-  return { status: res.status, exit: res.exitCode, transportFault, opusOutage: opusOutages[0] ?? null }
+  return {
+    status: res.status,
+    exit: res.exitCode,
+    transportFault,
+    opusOutage: opusOutages[0] ?? null,
+  }
 }
 
 /** Where the async review child creates its `<id>-<epoch>` review worktrees. */

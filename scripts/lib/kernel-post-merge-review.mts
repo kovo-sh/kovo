@@ -120,7 +120,7 @@ import {
   recordOpusOutage,
 } from './kernel-review-route.mts'
 import { openAgyNodeStore } from './agy-node-registry.mts'
-import { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL } from './kovo-dispatch-kernel-review.mjs'
+import { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL } from './kernel-review-spillover-fallback.mts'
 import {
   type ReviewSpawnFailure,
   type ScopeProbe,
@@ -356,7 +356,8 @@ export async function dispatchKernelPostReviews(
           say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE_WAIT ${line}`)
           continue
         }
-        if (d.route.kind === 'neon' || d.probe) say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE ${line}`)
+        if (d.route.kind === 'neon' || d.probe)
+          say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE ${line}`)
         route = d.route
       }
       probing = outage
@@ -370,7 +371,11 @@ export async function dispatchKernelPostReviews(
       const log = reviewLogPath(resolveStateDir(env), rid)
       const args = [SELF, 'run', '--review-id', id, '--pending-sha', commit, '--base', range.base]
       args.push('--head', range.head, '--repo-dir', o.repoDir, '--state-dir', o.stateDir)
-      args.push('--reviewer', route.kind, ...(route.kind === 'neon' ? ['--reviewer-node', route.node] : []))
+      args.push(
+        '--reviewer',
+        route.kind,
+        ...(route.kind === 'neon' ? ['--reviewer-node', route.node] : []),
+      )
       // A spawn / scope failure is reviewer infra: a replayable `transport_failed` row (the next landing re-dispatches),
       // never a throw out of the orchestrator nor a dangling `review_started`.
       const spawnError = (f: ReviewSpawnFailure) => {
@@ -655,7 +660,10 @@ async function runKernelPostMergeReview(
     const healthy = { kind: 'model', reviewId: rid, now: nowIso() } as const
     if (recordReviewerHealthy(stateDir, healthy, o.say) === 'recovered') await drainAfterRecovery(o)
     if (o.route.kind === 'opus' && clearOpusOutage(stateDir))
-      say('R305_POST_MERGE_OPUS_RECOVERED', '(Opus reviewer verdict: the R305-GEMINI-SPILLOVER outage is over)')
+      say(
+        'R305_POST_MERGE_OPUS_RECOVERED',
+        '(Opus reviewer verdict: the R305-GEMINI-SPILLOVER outage is over)',
+      )
     const late = `(settled by a concurrent run: ${result.kind} verdict not filed)`
     const c = commitTerminal<KernelSettled>(ledger, attempt, (state, records) => {
       const prior = settledVerdict(state, range)
@@ -735,10 +743,16 @@ async function main(argv: readonly string[]): Promise<number> {
   const { values: v } = parseArgs({
     args: [...rest],
     options: Object.fromEntries(
-      ['review-id', 'pending-sha', 'base', 'head', 'repo-dir', 'state-dir', 'reviewer', 'reviewer-node'].map(k => [
-        k,
-        { type: 'string' as const },
-      ]),
+      [
+        'review-id',
+        'pending-sha',
+        'base',
+        'head',
+        'repo-dir',
+        'state-dir',
+        'reviewer',
+        'reviewer-node',
+      ].map(k => [k, { type: 'string' as const }]),
     ),
     strict: true,
   })

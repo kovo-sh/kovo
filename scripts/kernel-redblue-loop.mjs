@@ -449,7 +449,8 @@ export async function runRedBlueLoop(options, deps = {}) {
   /** Where a dispatch-worker session runs: here (`run`), or the caller's placement (lib/kernel-post-review-pool-session). */
   const dispatchRun = deps.dispatch ?? ((s) => s.placement.kind === 'agy_node'
     ? Promise.reject(new RedBlueStepError(`${s.route} session pinned to AgY node ${s.placement.node} needs pool placement`, 'error'))
-    : run(s.command, [...s.prefix, ...s.flags, '--worktree', s.worktree, '--prompt-file', s.promptFile, '--log', s.dispatchLog, ...s.tail], {
+    : run(s.command, [...s.prefix, ...s.flags, '--worktree', s.worktree, '--prompt-file', s.promptFile, '--log', s.dispatchLog,
+      ...s.tail], {
     cwd: s.worktree, logPath: s.stdoutLog, timeoutMs: s.timeoutMs, processGroup: true, doneFile: s.doneFile,
     env: { ...s.env, ...s.extraEnv },
   }))

@@ -57,7 +57,10 @@ test('parseOpusQuotaOutage reads the typed 429/503 API error, also inside a stre
   assert.equal(parseOpusQuotaOutage(OUTAGE_LINE), 'http=503 type=pinned_account_unavailable')
   const raw = 'API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}'
   assert.equal(parseOpusQuotaOutage(raw), 'http=429 type=rate_limit_error')
-  assert.equal(parseOpusQuotaOutage('API Error: 500 {"type":"error","error":{"type":"api_error"}}'), null)
+  assert.equal(
+    parseOpusQuotaOutage('API Error: 500 {"type":"error","error":{"type":"api_error"}}'),
+    null,
+  )
   assert.equal(parseOpusQuotaOutage('the reviewer mentioned quota and 503 in prose'), null)
 })
 
@@ -74,7 +77,10 @@ test('Opus outage + summed remote Gemini 160% routes to neon on a non-coordinato
   const d = nextKernelReviewRoute({ stateDir: dir, reviewId: 'k1', nodes, now: T0 + 60_000 })
   assert.deepEqual(d, { route: { kind: 'neon', node: 'node-b' }, probe: false })
   const lines = kernelReviewRouteStatusLines(dir)
-  assert.match(lines[0]!, /opus_outage since=2026-12-19T12:00:00.000Z .*last=reviewer=neon node=node-b id=k1/)
+  assert.match(
+    lines[0]!,
+    /opus_outage since=2026-12-19T12:00:00.000Z .*last=reviewer=neon node=node-b id=k1/,
+  )
 })
 
 test('Gemini 140% gives wait: deferred with its reason, the outage kept, nothing ledgered', t => {
@@ -83,9 +89,15 @@ test('Gemini 140% gives wait: deferred with its reason, the outage kept, nothing
   const nodes = () => [node('node-b', 70), node('node-c', 70)]
   const d = nextKernelReviewRoute({ stateDir: dir, reviewId: 'k1', nodes, now: T0 + 60_000 })
   assert.equal(d.route.kind, 'wait')
-  assert.match(d.route.kind === 'wait' ? d.route.reason : '', /^opus_outage_gemini_below_150pct:sum=140$/)
+  assert.match(
+    d.route.kind === 'wait' ? d.route.reason : '',
+    /^opus_outage_gemini_below_150pct:sum=140$/,
+  )
   assert.equal(existsSync(ledgerPath(dir)), false)
-  assert.match(kernelReviewRouteStatusLines(dir)[0]!, /opus_outage .*last=reviewer=wait reason=opus_outage_gemini_below_150pct/)
+  assert.match(
+    kernelReviewRouteStatusLines(dir)[0]!,
+    /opus_outage .*last=reviewer=wait reason=opus_outage_gemini_below_150pct/,
+  )
   // Still out: the next decision in the window waits again (never settles, never routes to Opus early).
   const again = nextKernelReviewRoute({ stateDir: dir, reviewId: 'k1', nodes, now: T0 + 120_000 })
   assert.equal(again.route.kind, 'wait')
@@ -129,13 +141,22 @@ test('a coordinator-only Gemini node is never picked nor counted', t => {
 
 test('status lists each in-flight kernel review with the route its review_started row carries', t => {
   const dir = stateDir(t)
-  const row = { kind: 'review_started' as const, base: 'a', head: 'b', landed: ['b'], ts: new Date(T0).toISOString() }
+  const row = {
+    kind: 'review_started' as const,
+    base: 'a',
+    head: 'b',
+    landed: ['b'],
+    ts: new Date(T0).toISOString(),
+  }
   appendLedger(ledgerPath(dir), [
     { ...row, reviewId: 'kernel-k1', backstopSec: 60, reviewer: { kind: 'neon', node: 'node-b' } },
     { ...row, reviewId: 'kernel-k2', backstopSec: 60, reviewer: { kind: 'opus' } },
   ])
   const lines = kernelReviewRouteStatusLines(dir)
-  assert.deepEqual(lines.slice(1), ['    kernel-k1: reviewer=neon node=node-b', '    kernel-k2: reviewer=opus'])
+  assert.deepEqual(lines.slice(1), [
+    '    kernel-k1: reviewer=neon node=node-b',
+    '    kernel-k2: reviewer=opus',
+  ])
 })
 
 test('a Neon closer commit passes the real check-kernel-review.ts with Reviewed-by: gemini-4-neon-high', t => {
@@ -153,23 +174,48 @@ test('a Neon closer commit passes the real check-kernel-review.ts with Reviewed-
   writeFileSync(join(repo, 'README.md'), 'x\n')
   git('add', '-A')
   git('commit', '-q', '-m', 'init')
-  git('commit', '-q', '--allow-empty', '-m', 'fix(oracle): optimistic merge\n\nPost-review: pending k-neon')
+  git(
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'fix(oracle): optimistic merge\n\nPost-review: pending k-neon',
+  )
   const check = (...args: string[]) =>
-    spawnSync(process.execPath, [join(ROOT, 'scripts/check-kernel-review.ts'), '--root', repo, ...args], {
-      encoding: 'utf8',
-    })
+    spawnSync(
+      process.execPath,
+      [join(ROOT, 'scripts/check-kernel-review.ts'), '--root', repo, ...args],
+      {
+        encoding: 'utf8',
+      },
+    )
   const pending = check('--fail-on-pending')
-  assert.notEqual(pending.status, 0, `an open pending review must fail: ${pending.stdout}${pending.stderr}`)
+  assert.notEqual(
+    pending.status,
+    0,
+    `an open pending review must fail: ${pending.stdout}${pending.stderr}`,
+  )
   mkdirSync(join(repo, 'tests/parity/corpus'), { recursive: true })
   const fp = { id: 'k-neon-fp', side: 'fp', expected: { confirmed: false } }
-  writeFileSync(join(repo, 'tests/parity/corpus/k-neon-fp.json'), `${JSON.stringify(fp, null, 2)}\n`)
+  writeFileSync(
+    join(repo, 'tests/parity/corpus/k-neon-fp.json'),
+    `${JSON.stringify(fp, null, 2)}\n`,
+  )
   git('add', '-A')
-  git('commit', '-q', '-m', 'test(parity): pin k-neon-fp\n\nCloses-post-review: k-neon\nReviewed-by: gemini-4-neon-high k-neon-fp')
+  git(
+    'commit',
+    '-q',
+    '-m',
+    'test(parity): pin k-neon-fp\n\nCloses-post-review: k-neon\nReviewed-by: gemini-4-neon-high k-neon-fp',
+  )
   const closed = check('--fail-on-pending')
   assert.equal(closed.status, 0, `${closed.stdout}${closed.stderr}`)
   const list = check('--list-pending', '--json')
   assert.equal(list.status, 0, list.stderr)
   const doc = JSON.parse(list.stdout) as { open: unknown[]; closed: Array<{ reviewId: string }> }
   assert.deepEqual(doc.open, [])
-  assert.deepEqual(doc.closed.map(c => c.reviewId), ['k-neon'])
+  assert.deepEqual(
+    doc.closed.map(c => c.reviewId),
+    ['k-neon'],
+  )
 })
