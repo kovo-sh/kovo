@@ -80,7 +80,8 @@ import { widenTicketLease } from './lib/kovo-dispatch-optimistic-lease.mts'
 import { claimStreamJobs, probeRepairClaim, settleAndRepairRows } from './lib/kovo-dispatch-repair-claim.mts'
 import { fileLeaseRebaseRows } from './lib/kovo-dispatch-lease-rebase.mts'
 import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
-import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter, openWorkerExecSession } from './lib/kovo-dispatch-resume.mts'
+import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
+import { openWorkerExecSession, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
@@ -1428,8 +1429,9 @@ export async function runWorkerExec(argv, deps = {}) {
     worktree = audit.dir
     stderr.write(`[kovo-dispatch] AUDIT_MIRROR job=${o.stream} ref=${o.auditBranch} base=${audit.base} dir=${audit.dir}\n`)
   }
-  // Same-conversation resume (kovo-dispatch-resume.mts): a local Claude implement worker runs the dispatcher's session.
-  const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree })
+  // Same-conversation resume (kovo-dispatch-worker-session.mts): a Claude implement worker runs the dispatcher's session.
+  const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree,
+    stream: o.stream, say: (l) => stderr.write(`${l}\n`), nowMs: Date.now() })
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
   const promptFile = join(tmp, 'prompt.md')
   writeFileSync(promptFile, Buffer.from(o.promptB64, 'base64').toString('utf8'), { mode: 0o600 })
@@ -1464,6 +1466,7 @@ export async function runWorkerExec(argv, deps = {}) {
     })
   } finally {
     ;(deps.registerWorkerExit ?? registerWorkerExit)(handle, res.exitCode, { oom: Boolean(res.oom) })
+    session.settle() // a pool node stashes the transcript in its stream-keyed store before remote-exec tears $WT down
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
     rmSync(tmp, { recursive: true, force: true })
@@ -1729,13 +1732,14 @@ async function executePlan(plan, opts, deps) {
       plan, attempts, env, say, git, rebaseStream: deps.rebaseStream,
       landingGate,
       mergeDeps: { spawn: deps.mergeSpawn, exists: deps.mergeScriptExists }, mergeTrain: deps.mergeTrain,
-      dispatchRepair: (o) => {
+      // Same session pinned to its node (local, or remote node N), else REPAIR_RESUME_FALLBACK + a fresh worker.
+      dispatchRepair: (o) => deps.sessions.runRepair(o, (resumed, session, pinNode) => {
         const ctx = resolveRepoContext(plan.repoRoot, { env, git: deps.git })
-        const { opts: resumed, session } = deps.sessions.repair(o) // same session + worktree, else REPAIR_RESUME_FALLBACK
         const repairOpts = { ...resumed, dag: deps.overrun?.dag, noPreEnqueueCheck: opts.noPreEnqueueCheck }
         const repairPlan = deps.sessions.pin(buildDispatchPlan(repairOpts, ctx), session)
-        return executePlan(repairPlan, repairOpts, { ...deps, overrun: deps.overrun })
-      },
+        const poolNodes = pinNode === null ? deps.poolNodes : poolRegistry(deps, env).filter((n) => n.name === pinNode)
+        return executePlan(repairPlan, repairOpts, { ...deps, poolNodes, overrun: deps.overrun })
+      }),
     }
     // Per-row pipelining: a row's repair starts when ITS merge bounces, under the stream's single repair claim.
     // A branch that already landed on main (another ticket) is settled as landed, never repaired.
@@ -2063,7 +2067,8 @@ export async function runKovoDispatch(argv, deps = {}) {
     return dryRunExit
   }
   const sessions = createWorkerSessionTracker({ env, git: deps.git ?? defaultGit, say, isLocalCliModel, abortExit: ABORT_EXIT_CODE,
-    localDisabled: () => isLocalNodeDisabled(undefined, env) })
+    localDisabled: () => isLocalNodeDisabled(undefined, env), remote: remoteSessionPorts({ registry: () => poolRegistry(deps, env), env }),
+    unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })
   const execute = async (p, o, d) => {
     const res = await executeDispatch(p, o, { ...d, sessions }, planFor)
     const unplaced = res.rows.filter((r) => r.exit === POOL_UNAVAILABLE_EXIT_CODE)

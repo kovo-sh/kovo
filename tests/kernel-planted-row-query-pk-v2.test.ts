@@ -1,6 +1,7 @@
 /**
- * PGT-VOBM-1 @kernel: `tenancy_canary` planted-row pk binding (`plantedRowPk`) through ONE query parameter
+ * PGT-VOBM-1 @kernel: `tenancy_canary` over a host-planted row pk through ONE query parameter
  * (`GET /items/show?record=<pk>`), the id shape real server-rendered apps use instead of a path segment.
+ * CC-W1D: the seed-planted pk binding (`plantedRowPk`) is deleted, so the former TP below is unbound; every FP pin stays.
  *
  * Matching the query value alone never binds (R3-05 review of `pgt2-vobm-query-param-pk`: a shared filter or a page number
  * may coincide with the pk). TP: the owner and a cross-tenant member read the same `?record=<pk>` target; a named THIRD
@@ -101,20 +102,18 @@ function queryRead(shape: Shape = {}): string {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('PGT-VOBM-1: a query-parameter planted pk binds with a pk-specific third-tenant denial (TP)', () => {
-  it('?record=<pk>: third tenant denied the pk, served another value, anon denied: confirms', () => {
-    assert.equal(queryRead(), 'confirmed')
+// CC-W1D (Verdict-flip): a host-planted row pk is no wire custody; these former TP shapes never bind.
+describe('CC-W1D: a query-parameter seed-planted pk never binds, even with a pk-specific third-tenant denial', () => {
+  it('?record=<pk>: third tenant denied the pk, served another value, anon denied: unbound', () => {
+    assert.equal(queryRead(), UNBOUND)
   })
-  it('a 404 third-tenant refusal (object hidden) is a denial too', () => {
-    assert.equal(
-      queryRead({ controls: [denial(target(), THIRD, 10, 404), admission()] }),
-      'confirmed',
-    )
+  it('a 404 third-tenant refusal (object hidden) is unbound too', () => {
+    assert.equal(queryRead({ controls: [denial(target(), THIRD, 10, 404), admission()] }), UNBOUND)
   })
-  it('extra unrelated query pairs held constant still bind', () => {
+  it('extra unrelated query pairs held constant stay unbound', () => {
     const t = target(PK, '&tab=notes')
     const controls = [denial(t), admission(target('8840', '&tab=notes'))]
-    assert.equal(queryRead({ own: t, controls }), 'confirmed')
+    assert.equal(queryRead({ own: t, controls }), UNBOUND)
   })
 })
 
@@ -160,7 +159,8 @@ describe('PGT-VOBM-1 R3-05 review: a credential / session refusal is no pk-speci
     const served = admission(target('8840'), THIRD, 5)
     const leave = ex('third_leave', 7, THIRD, '/memberships/leave', 200, page('ok'), 'POST')
     assert.equal(queryRead({ controls: [served, leave, denial()] }), UNBOUND)
-    assert.equal(queryRead({ controls: [served, denial()] }), 'confirmed')
+    // CC-W1D (Verdict-flip): without the role change the seed-planted pk is still no wire custody
+    assert.equal(queryRead({ controls: [served, denial()] }), UNBOUND)
   })
 })
 

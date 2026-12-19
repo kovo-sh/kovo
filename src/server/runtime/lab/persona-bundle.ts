@@ -58,7 +58,7 @@ interface PersonaBundleEntryBase {
   canaryMarkers: string[]
   /**
    * Host-attested DB-plant row handles (`kovo-db-plant --auto`), each naming one of `canaryMarkers`; `[]` for a
-   * legacy bundle without planted rows (its markers still bind; only the planted-row pk fallback is absent).
+   * legacy bundle without planted rows (its markers still bind; a planted row pk is never object custody).
    */
   plantedRows: PersonaPlantedRow[]
   /** Extra request headers; `login` personas may carry `$ref(capture:<name>)` slots resolved post-login. */

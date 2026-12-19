@@ -9,19 +9,23 @@
  * records the producer dispatcher's pid, the job's worktree, the worker session `(sessionId, node, worktreePath)` and
  * its state (`running` until the dispatcher settles it `landed` / `failed` / `cancelled`).
  *
- *   Session custody   An auto-merging Claude implement job on the LOCAL node runs with a host-minted session id: the
- *                     dispatcher exports it on a local-only env line (WORKER_SESSION_ENV, like the resume tip), and
- *                     worker-exec's spawn seam swaps dispatch-worker's `--no-session-persistence` for
- *                     `--session-id <id>` (a fresh worker) or `--resume <id>` (a repair turn). worker-exec reports
- *                     the session it ran on the job log (WORKER_SESSION_MARKER); the dispatcher ledgers it. A remote
- *                     node never persists one: pool-scheduler remote-exec tears its worktree down after every job.
- *   Repair resume     `resolveResume` is a closed union: `resumed` (the ledgered session's worktree and transcript are
- *                     both on this host) or `session_gone` / `node_unreachable` (typed reason). Only `resumed` pins the
- *                     repair local and delivers the structured failure brief as the session's next turn; every other
- *                     outcome logs REPAIR_RESUME_FALLBACK and THEN dispatches a fresh repair worker (never silently).
+ *   Session custody   An auto-merging Claude implement job runs with a host-minted session id the dispatcher exports
+ *                     on its job command (WORKER_SESSION_ENV); worker-exec's spawn seam (kovo-dispatch-worker-session)
+ *                     pins it and reports the session it ran on the job log; the dispatcher ledgers it. A LOCAL session
+ *                     keeps its worktree + transcript; a REMOTE one is stashed in the node's stream-keyed store
+ *                     (`{ sessionId, node, stream, remoteWorktreeDir, storeFile }`, the worktree is re-cut per run).
+ *   Repair resume     `resolveResume` is a closed union: `resumed` (a local session's worktree and transcript are both
+ *                     on this host, or a remote session's node is still placeable) or `session_gone` /
+ *                     `node_unreachable` (typed reason). Only a record THIS dispatcher armed for the same branch is
+ *                     resumable (pid + startedAt + branch: a stale ledger of an earlier / merged dispatch never is).
+ *                     `resumed` pins the repair to the session's node (local, or `--pool remote` restricted to node N)
+ *                     and delivers the structured failure brief as the session's next turn; every other outcome, and a
+ *                     pinned remote run the node refuses (placement refusal, POOL_UNAVAILABLE), logs
+ *                     REPAIR_RESUME_FALLBACK and THEN dispatches a fresh repair worker on any node (never silently).
  *   Terminal cleanup  When the dispatcher finishes, every ledgered stream settles once: its session transcript is
- *                     removed, and a landed job's clean local worktree is removed (`git worktree remove`, never
- *                     --force: a dirty tree is kept and named). A failed job keeps its worktree (handoff / WIP).
+ *                     removed (a remote store over ssh), and a landed job's clean local worktree is removed (`git
+ *                     worktree remove`, never --force: a dirty tree is kept and named). A failed job keeps its
+ *                     worktree (handoff / WIP).
  *   Producer verdict  `--after-branch <b>` fails fast (AFTER_BRANCH_PRODUCER_FAILED) only when NO producer of <b> is
  *                     live, judged first from host facts (the ledgered dispatcher pid, a live `--dag` node / stream
  *                     dispatch claim / parked re-dispatch of the stream: a parked, codex or untracked re-dispatch never
@@ -35,16 +39,7 @@
  *                     names are reused: an old landed tip of the same name is not this job's landing).
  */
 import { randomUUID } from 'node:crypto'
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  realpathSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { homedir } from 'node:os'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { TRUSTED_MAINLINE_REFS } from './dispatch-branch-changes.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
@@ -60,6 +55,13 @@ import { type StreamLiveWork, streamLiveWork } from './kovo-dispatch-lease-queue
 import { queuePath, readQueue } from './merge-train-queue.mjs'
 import { STREAM_BRANCH_PREFIX, streamKeyOf } from './merge-train-stream-key.mts'
 import { pidAlive } from './pid-claim.mts'
+import {
+  type RemoteSessionPorts,
+  WORKER_SESSION_ENV,
+  type WorkerSession,
+  type WorkerSessionFacts,
+  parseSessionMarker,
+} from './kovo-dispatch-worker-session.mts'
 
 type Env = Readonly<Record<string, string | undefined>>
 type Say = (line: string) => void
@@ -69,26 +71,7 @@ type Git = (
 ) => { code: number; stdout: string; stderr?: string }
 const PRE = '[kovo-dispatch]'
 
-/** Local-only env line the dispatcher sets for worker-exec: `fresh:<uuid>` or `resume:<uuid>`. */
-const WORKER_SESSION_ENV = 'KOVO_JOB_SESSION'
-/** worker-exec reports the session it ran on this job-log line (base64 JSON WorkerSessionFacts). */
-const WORKER_SESSION_MARKER = '[kovo-dispatch] WORKER_SESSION b64='
-const NO_PERSIST_FLAG = '--no-session-persistence'
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const LEDGER_SCHEMA = 'kovo.dispatch-job/v1'
-
-type WorkerSession =
-  | { readonly kind: 'fresh'; readonly sessionId: string }
-  | { readonly kind: 'resume'; readonly sessionId: string }
-
-/** The session one worker-exec actually ran on (host facts from the executing node). */
-interface WorkerSessionFacts {
-  readonly sessionId: string
-  readonly node: string
-  readonly worktreePath: string
-  /** The Claude transcript the session persists to (`<config>/projects/<cwd>/<id>.jsonl`). */
-  readonly sessionFile: string
-}
 
 type JobLedgerState =
   | { readonly kind: 'running' }
@@ -102,7 +85,7 @@ interface DispatchJobRecord {
   readonly branch: string
   readonly pid: number
   readonly worktreePath: string
-  /** null: the last worker kept no session (a remote node, a codex / agy backend, or it never spawned). */
+  /** null: the last worker kept no session (a codex / agy backend, an older remote worker-exec, or it never spawned). */
   readonly session: WorkerSessionFacts | null
   readonly node: string | null
   readonly state: JobLedgerState
@@ -121,116 +104,15 @@ type ResumeOutcome =
       readonly kind: 'resumed'
       readonly sessionId: string
       readonly node: string
-      readonly worktreePath: string
+      /** `local`: the coordinator worktree; `remote`: the store on `node` (the repair worktree is re-cut there). */
+      readonly at:
+        | { readonly kind: 'local'; readonly worktreePath: string }
+        | { readonly kind: 'remote' }
     }
   | { readonly kind: 'session_gone'; readonly reason: string }
   | { readonly kind: 'node_unreachable'; readonly reason: string }
 
 const errText = (err: unknown) => String((err as Error)?.message ?? err).split('\n')[0]
-
-// ---------------------------------------------------------------------------------------------
-// worker-exec: the session spawn seam
-// ---------------------------------------------------------------------------------------------
-
-/** The Claude Code transcript path of `sessionId` started in `cwd` (its projects dir is the cwd, non-alnum -> '-'). */
-function claudeSessionFile(cwd: string, sessionId: string, env: Env): string {
-  const config = env.CLAUDE_CONFIG_DIR?.trim() || join(env.HOME?.trim() || homedir(), '.claude')
-  let real = resolve(cwd)
-  try {
-    real = realpathSync(real)
-  } catch {
-    // not created yet: the spawn creates nothing either; resolveResume then reports the transcript gone
-  }
-  return join(config, 'projects', real.replace(/[^A-Za-z0-9]/g, '-'), `${sessionId}.jsonl`)
-}
-
-const isClaudePrintArgs = (args: readonly string[]) =>
-  args.includes('-p') && args.includes('--output-format') && args.includes('stream-json')
-
-function sessionArgs(
-  args: readonly string[],
-  flag: '--session-id' | '--resume',
-  sessionId: string,
-): string[] {
-  const i = args.indexOf(NO_PERSIST_FLAG)
-  if (i < 0)
-    throw new Error(
-      `dispatch-worker claude args no longer carry ${NO_PERSIST_FLAG}; cannot pin session ${sessionId}`,
-    )
-  return [...args.slice(0, i), flag, sessionId, ...args.slice(i + 1)]
-}
-
-type SpawnImpl = (
-  command: string,
-  args: readonly string[],
-  options: { cwd?: string; env?: Env },
-) => unknown
-
-interface WorkerExecSession {
-  /** Wraps the claude spawn: fresh = `--session-id` (a re-spawn of a persisted transcript resumes it), else `--resume`. */
-  wrap(spawnImpl: SpawnImpl): SpawnImpl
-  /** The WORKER_SESSION_MARKER job-log line once a claude spawn ran on the session, else null. */
-  marker(): string | null
-}
-
-/**
- * worker-exec's session for this run: only a local Claude implement worker whose dispatcher exported
- * WORKER_SESSION_ENV pins one (otherwise `wrap` is the identity: dispatch-worker keeps `--no-session-persistence`).
- * A malformed value throws.
- */
-export function openWorkerExecSession(i: {
-  readonly implement: boolean
-  readonly remote: boolean
-  readonly claude: boolean
-  readonly env: Env
-  readonly node: string
-  readonly worktree: string
-}): WorkerExecSession {
-  const raw = i.env[WORKER_SESSION_ENV]
-  if (!i.implement || i.remote || !i.claude || raw === undefined || raw === '')
-    return { wrap: spawnImpl => spawnImpl, marker: () => null }
-  const [kind, sessionId = ''] = raw.split(':')
-  if ((kind !== 'fresh' && kind !== 'resume') || !UUID_RE.test(sessionId))
-    throw new Error(`${WORKER_SESSION_ENV} must be fresh:<uuid> or resume:<uuid>`)
-  const session: WorkerSession = { kind, sessionId }
-  let facts: WorkerSessionFacts | null = null
-  return {
-    wrap: spawnImpl => (command, args, options) => {
-      if (!Array.isArray(args) || !isClaudePrintArgs(args)) return spawnImpl(command, args, options)
-      const sessionFile = claudeSessionFile(
-        String(options?.cwd ?? i.worktree),
-        sessionId,
-        options?.env ?? i.env,
-      )
-      const resume = session.kind === 'resume' || (facts !== null && existsSync(sessionFile))
-      facts = { sessionId, node: i.node, worktreePath: i.worktree, sessionFile }
-      return spawnImpl(
-        command,
-        sessionArgs(args, resume ? '--resume' : '--session-id', sessionId),
-        options,
-      )
-    },
-    marker: () =>
-      facts &&
-      `${WORKER_SESSION_MARKER}${Buffer.from(JSON.stringify(facts), 'utf8').toString('base64')}`,
-  }
-}
-
-function parseSessionMarker(log: string): WorkerSessionFacts | null {
-  const line = log.split('\n').findLast(l => l.startsWith(WORKER_SESSION_MARKER))
-  if (!line) return null
-  try {
-    const f = JSON.parse(
-      Buffer.from(line.slice(WORKER_SESSION_MARKER.length), 'base64').toString('utf8'),
-    )
-    const ok = ['sessionId', 'node', 'worktreePath', 'sessionFile'].every(
-      k => typeof f?.[k] === 'string',
-    )
-    return ok && UUID_RE.test(f.sessionId) ? f : null
-  } catch {
-    return null // a torn marker is "no session": resolveResume then falls back loudly
-  }
-}
 
 // ---------------------------------------------------------------------------------------------
 // The per-stream dispatch job ledger
@@ -331,15 +213,28 @@ interface WorkerSessionTracker {
   observe(bj: BatchJob): void
   /** The plan's final rows (after repairs): the last row per stream decides its terminal state at close. */
   settled(rows: readonly SettledRow[]): void
-  /** A merge-failed row's repair dispatch: resume the ledgered session, or log the typed fallback first. */
-  repair<O extends { jobs: { stream: string }[]; pool?: string }>(
-    o: O,
-  ): { opts: O; session: WorkerSession | null }
+  /**
+   * A merge-failed row's repair dispatch: `run` it on the ledgered session pinned to its node, or log the typed
+   * REPAIR_RESUME_FALLBACK and `run` a fresh worker (also after a pinned remote run the node refused).
+   */
+  runRepair<O extends RepairOpts, R extends RepairResult>(o: O, run: RepairRun<O, R>): Promise<R>
   /** Attach a repair's resume session to its freshly built plan (consumed by `arm`). */
   pin<P extends { jobs: PlanJob[] }>(plan: P, session: WorkerSession | null): P
   /** Dispatcher end: settle every tracked stream once (state, transcript, landed worktree). */
   close(): void
 }
+
+type RepairOpts = { jobs: { stream: string }[]; pool?: string }
+interface RepairResult {
+  readonly rows: readonly { readonly exit: number | null }[]
+}
+/** One repair dispatch: `pinNode` restricts a remote run to that pool node (null = normal placement). */
+type RepairRun<O, R> = (
+  opts: O,
+  session: WorkerSession | null,
+  pinNode: string | null,
+) => Promise<R>
+type FallbackReason = 'session_gone' | 'node_unreachable' | 'placement_refused'
 
 /** Whether `job` runs a persisted Claude session: an auto-merging implement job, or a pinned resume. */
 const tracksSession = (j: PlanJob, isLocalCliModel: (m: string) => boolean) =>
@@ -349,23 +244,45 @@ const tracksSession = (j: PlanJob, isLocalCliModel: (m: string) => boolean) =>
   (Boolean(j.autoMerge) || Boolean(j.workerSession))
 
 const sessionLine = (s: WorkerSession) =>
-  `if [ "\${KOVO_POOL_REMOTE:-0}" != 1 ]; then ${WORKER_SESSION_ENV}=${s.kind}:${s.sessionId}; export ${WORKER_SESSION_ENV}; fi`
+  `${WORKER_SESSION_ENV}=${s.kind}:${s.sessionId}; export ${WORKER_SESSION_ENV}`
 
 function resolveResume(
   stream: string,
-  deps: { readonly env: Env; readonly localDisabled: () => boolean },
+  t: Tracked,
+  deps: {
+    readonly env: Env
+    readonly localDisabled: () => boolean
+    readonly remote: RemoteSessionPorts
+  },
 ): ResumeOutcome {
   const read = readJobRecord(stream, deps.env)
   if (read.kind === 'missing')
     return { kind: 'session_gone', reason: 'no dispatch-job ledger record' }
   if (read.kind === 'unreadable')
     return { kind: 'session_gone', reason: `ledger unreadable: ${read.why}` }
-  const { session, node } = read.record
+  const { session, node, pid, startedAt, branch } = read.record
+  if (pid !== process.pid || startedAt !== t.startedAt || branch !== t.branch)
+    return {
+      kind: 'session_gone',
+      reason: `ledger record is another dispatch's (pid=${pid} branch=${branch} started=${startedAt})`,
+    }
   if (!session)
     return {
       kind: 'session_gone',
-      reason: `worker on node=${node ?? '-'} kept no session (remote-exec worktrees are torn down; codex/agy keep none)`,
+      reason: `worker on node=${node ?? '-'} kept no session (codex/agy keep none; an older worker-exec on a remote node)`,
     }
+  if (session.kind === 'remote') {
+    if (session.stream !== stream)
+      return { kind: 'session_gone', reason: `remote store is keyed to stream ${session.stream}` }
+    const at = deps.remote.remoteNode(session.node)
+    if (at.kind === 'offline') return { kind: 'node_unreachable', reason: at.reason }
+    return {
+      kind: 'resumed',
+      sessionId: session.sessionId,
+      node: session.node,
+      at: { kind: 'remote' },
+    }
+  }
   if (deps.localDisabled())
     return {
       kind: 'node_unreachable',
@@ -379,7 +296,7 @@ function resolveResume(
     kind: 'resumed',
     sessionId: session.sessionId,
     node: session.node,
-    worktreePath: session.worktreePath,
+    at: { kind: 'local', worktreePath: session.worktreePath },
   }
 }
 
@@ -390,6 +307,12 @@ export function createWorkerSessionTracker(deps: {
   readonly isLocalCliModel: (model: string) => boolean
   readonly localDisabled: () => boolean
   readonly abortExit: number
+  /** The ledgered remote node's placeability + the terminal drop of its stream store. */
+  readonly remote: RemoteSessionPorts
+  /** run-batch's "no eligible node" row exit (the pinned node took no job). */
+  readonly unavailableExit: number
+  /** A plan-time placement refusal (e.g. a dirty resume worktree pins the job local): fall back, never crash. */
+  readonly isPlacementRefusal: (err: unknown) => boolean
 }): WorkerSessionTracker {
   const { env, git, say } = deps
   const tracked = new Map<string, Tracked>()
@@ -398,12 +321,26 @@ export function createWorkerSessionTracker(deps: {
     const r = git(root, ['rev-parse', '--verify', '-q', `refs/heads/${branch}^{commit}`])
     return r.code === 0 ? r.stdout.trim() || null : null
   }
+  /** Remove a session's transcript (a remote store over ssh; a failed drop is left to the node's TTL sweep). */
+  const dropSession = (stream: string, s: WorkerSessionFacts): 'removed' | 'kept' => {
+    if (s.kind === 'local') {
+      rmSync(s.sessionFile, { force: true })
+      return 'removed'
+    }
+    const why = deps.remote.dropRemoteSession(s.node, s.stream)
+    if (why === null) return 'removed'
+    say(
+      `${PRE} REMOTE_SESSION_DROP_FAILED job=${stream} node=${s.node} reason=${JSON.stringify(why)} ` +
+        '(the node sweeps it after its TTL)',
+    )
+    return 'kept'
+  }
   // A fresh session supersedes the ledgered one: drop its transcript when this dispatcher owned it (an escalated or
   // fallback re-dispatch) or its dispatcher died unsettled (kill -9). A live foreign owner keeps it.
-  const dropSupersededTranscript = (prior: LedgerRead) => {
+  const dropSupersededTranscript = (stream: string, prior: LedgerRead) => {
     if (prior.kind !== 'ok' || !prior.record.session) return
     if (prior.record.pid === process.pid || !pidAlive(prior.record.pid))
-      rmSync(prior.record.session.sessionFile, { force: true })
+      dropSession(stream, prior.record.session)
   }
   const settleOne = (stream: string, t: Tracked, root: string | null) => {
     const read = readJobRecord(stream, env)
@@ -435,11 +372,11 @@ export function createWorkerSessionTracker(deps: {
             reason: row ? String(row.detail ?? `exit ${row.exit}`) : 'no settled row',
           }
     const s = read.record.session
-    if (s) rmSync(s.sessionFile, { force: true })
+    const dropped = s ? dropSession(stream, s) : 'none'
     let wt = 'kept'
     if (
       state.kind === 'landed' &&
-      s &&
+      s?.kind === 'local' &&
       root &&
       resolve(s.worktreePath) !== resolve(root) &&
       existsSync(s.worktreePath)
@@ -456,7 +393,7 @@ export function createWorkerSessionTracker(deps: {
     }
     writeJobRecord({ ...read.record, state, updatedAt: new Date().toISOString() }, env)
     say(
-      `${PRE} WORKER_SESSION_CLOSED job=${stream} state=${state.kind} session=${s ? 'removed' : 'none'} ` +
+      `${PRE} WORKER_SESSION_CLOSED job=${stream} state=${state.kind} session=${dropped} ` +
         `worktree=${JSON.stringify(wt)}`,
     )
   }
@@ -483,7 +420,7 @@ export function createWorkerSessionTracker(deps: {
           })
         }
         const prior = readJobRecord(j.stream, env)
-        if (session.kind === 'fresh') dropSupersededTranscript(prior)
+        if (session.kind === 'fresh') dropSupersededTranscript(j.stream, prior)
         const keep = session.kind === 'resume' && prior.kind === 'ok' ? prior.record.session : null
         writeJobRecord(
           {
@@ -513,7 +450,7 @@ export function createWorkerSessionTracker(deps: {
       }
       const read = readJobRecord(bj.name, env)
       if (read.kind !== 'ok') return
-      // No marker: a remote / codex run keeps none (`arm` cleared it); a resume that never spawned keeps its session.
+      // No marker: a codex / older remote run keeps none (`arm` cleared it); a resume that never spawned keeps its session.
       const session = parseSessionMarker(log) ?? read.record.session
       const node = session?.node ?? bj.node ?? null
       writeJobRecord({ ...read.record, session, node, updatedAt: new Date().toISOString() }, env)
@@ -524,30 +461,52 @@ export function createWorkerSessionTracker(deps: {
         if (t) t.lastRow = r
       }
     },
-    repair(o) {
+    async runRepair<O extends RepairOpts, R extends RepairResult>(
+      o: O,
+      run: RepairRun<O, R>,
+    ): Promise<R> {
       const stream = o.jobs[0]?.stream ?? ''
-      const outcome = tracked.has(stream)
-        ? resolveResume(stream, deps)
+      const fresh = (reason: FallbackReason, detail: string) => {
+        say(
+          `${PRE} REPAIR_RESUME_FALLBACK job=${stream} reason=${reason} ` +
+            `detail=${JSON.stringify(detail)} (dispatching a fresh repair worker)`,
+        )
+        return run(o, null, null)
+      }
+      const t = tracked.get(stream)
+      const outcome = t
+        ? resolveResume(stream, t, deps)
         : ({ kind: 'session_gone', reason: 'stream not tracked by this dispatcher' } as const)
-      switch (outcome.kind) {
-        case 'resumed':
-          say(
-            `${PRE} REPAIR_RESUME_SESSION job=${stream} session=${outcome.sessionId} node=${outcome.node} ` +
-              `worktree=${outcome.worktreePath} (the failure brief is the session's next turn)`,
-          )
-          return {
-            opts: { ...o, pool: 'local' },
-            session: { kind: 'resume', sessionId: outcome.sessionId },
+      if (outcome.kind !== 'resumed') return fresh(outcome.kind, outcome.reason)
+      const session: WorkerSession = { kind: 'resume', sessionId: outcome.sessionId }
+      const resumed = `${PRE} REPAIR_RESUME_SESSION job=${stream} session=${outcome.sessionId} node=${outcome.node}`
+      const brief = "(the failure brief is the session's next turn)"
+      switch (outcome.at.kind) {
+        case 'local':
+          say(`${resumed} worktree=${outcome.at.worktreePath} ${brief}`)
+          return run({ ...o, pool: 'local' }, session, null)
+        case 'remote': {
+          if (o.pool === 'local')
+            return fresh(
+              'node_unreachable',
+              `repair pool is local; the session lives on node ${outcome.node}`,
+            )
+          say(`${resumed} pool=remote pinned ${brief}`)
+          let res: R
+          try {
+            res = await run({ ...o, pool: 'remote' }, session, outcome.node)
+          } catch (err) {
+            if (!deps.isPlacementRefusal(err)) throw err
+            return fresh('placement_refused', errText(err))
           }
-        case 'session_gone':
-        case 'node_unreachable':
-          say(
-            `${PRE} REPAIR_RESUME_FALLBACK job=${stream} reason=${outcome.kind} ` +
-              `detail=${JSON.stringify(outcome.reason)} (dispatching a fresh repair worker)`,
+          if (!res.rows.some(r => r.exit === deps.unavailableExit)) return res
+          return fresh(
+            'node_unreachable',
+            `pinned node ${outcome.node} took no job (pool unavailable)`,
           )
-          return { opts: o, session: null }
+        }
         default:
-          return assertNever(outcome)
+          return assertNever(outcome.at)
       }
     },
     pin(plan, session) {

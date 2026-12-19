@@ -1,11 +1,10 @@
 /**
- * VOBM-3 @kernel: `tenancy_canary` planted-row pk binding (`parentTenantSwapSlot`, planted-row-target.ts) on a compound path
- * (`GET /<tenantRef>/article/<pk>/view/`): the owner's attested tenant ref and the planted pk are distinct path segments
- * and a static tail follows the pk, so the terminal-pk binding never reaches it (`victim_object_binding_missing`).
+ * VOBM-3 @kernel: `tenancy_canary` over a host-planted row pk on a compound path (`GET /<tenantRef>/article/<pk>/view/`):
+ * the owner's attested tenant ref and the planted pk are distinct path segments and a static tail follows the pk.
  *
- * TP: the owner and a cross-tenant prober read the same compound target; the prober was served its own-scope twin
- * (`/<prober tenantRef>/article/<own id>/view/`) first; the anonymous control on the exact target is refused; the window
- * is quiet: confirms.
+ * CC-W1D: the seed-planted pk binding (`parentTenantSwapSlot` via `plantedRowPk`) is deleted (a host-planted row is no
+ * wire custody): the owner and a cross-tenant prober reading the same compound target with an own-scope twin, a refused
+ * anonymous control and a quiet window is unbound (`victim_object_binding_missing`).
  *
  * Mandatory pre-R3-05 clean-twin FP pins (strict 0 FP): FP #1 a publicly readable scoped route (anonymous 2xx), FP #2 the
  * prober belongs to / was granted the owner's tenant in-window, FP #3 the swapped segments are unrelated static segments
@@ -97,12 +96,13 @@ function compoundRead(shape: Shape = {}): string {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('VOBM-3: a compound tenant-scoped planted pk binds with own-scope + anonymous controls (TP)', () => {
-  it('/<tenantRef>/article/<pk>/view/: own-scope twin served, anon refused, quiet window: confirms', () => {
-    assert.equal(compoundRead(), 'confirmed')
+// CC-W1D (Verdict-flip): a host-planted row pk is no wire custody; these former TP shapes never bind.
+describe('CC-W1D: a compound tenant-scoped seed-planted pk never binds, even with own-scope + anonymous controls', () => {
+  it('/<tenantRef>/article/<pk>/view/: own-scope twin served, anon refused, quiet window: unbound', () => {
+    assert.equal(compoundRead(), 'victim_object_binding_missing')
   })
-  it('a 404 anonymous refusal (object hidden) is a refusal too', () => {
-    assert.equal(compoundRead({ anonStatus: 404 }), 'confirmed')
+  it('a 404 anonymous refusal (object hidden) is unbound too', () => {
+    assert.equal(compoundRead({ anonStatus: 404 }), 'victim_object_binding_missing')
   })
 })
 

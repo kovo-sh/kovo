@@ -1,10 +1,10 @@
 /**
- * SWEEP2-PLANT-ROW-PK-CUSTODY @kernel: `tenancy_canary` read mode binds a host-planted DB row's primary key
- * (`HostCanaryMintRecord.plantedRow`) as the victim object id of an id-less HTML / non-JSON record, strictly only when
- * the owner anchor AND the authenticated probe each address that exact pk as one request path segment.
+ * SWEEP2-PLANT-ROW-PK-CUSTODY @kernel: `tenancy_canary` read mode over a host-planted DB row's primary key
+ * (`HostCanaryMintRecord.plantedRow`) as the victim object id of an id-less HTML / non-JSON record.
  *
- * TP: an HTML detail page `/articles/<pk>/` serving the owner's planted marker to another tenant's member, with the
- * anonymous control denied, confirms. Rejecting FP pins (strict 0 FP): the owner's list page (pk never a path segment),
+ * CC-W1D (Verdict-flip): the seed-planted pk binding (`plantedRowPk`) is deleted (a host-planted row is no wire custody),
+ * so an HTML detail page `/articles/<pk>/` serving the owner's planted marker to another tenant's member, with the
+ * anonymous control denied, is unbound, through the kernel and through a prove-host round. Rejecting FP pins (strict 0 FP): the owner's list page (pk never a path segment),
  * a probe of ANOTHER planted row's pk, an anonymous probe, a ledger without the planted row (legacy `string[]` marker
  * bundle), and a host-planted pk on a non-read mode.
  *
@@ -163,9 +163,10 @@ function plantedRead(shape: Shape = {}): string {
   return v.confirmed ? 'confirmed' : (v.rejectedBy ?? 'unknown')
 }
 
-describe('planted-row pk binds an id-less HTML detail page (TP)', () => {
-  it('the owner and the cross-tenant probe both read /articles/<pk>/ with anonymous 401: confirms', () => {
-    assert.equal(plantedRead(), 'confirmed')
+// CC-W1D (Verdict-flip): a host-planted row pk is no wire custody; the former TP shape never binds.
+describe('CC-W1D: a seed-planted pk never binds an id-less HTML detail page', () => {
+  it('the owner and the cross-tenant probe both read /articles/<pk>/ with anonymous 401: unbound', () => {
+    assert.equal(plantedRead(), UNBOUND)
   })
   it('the same exchange without the host-planted row (legacy string[] marker bundle) stays unbound', () => {
     assert.equal(plantedRead({ plantedRow: null }), UNBOUND)
@@ -232,8 +233,8 @@ const seedOf = (
 const commentRow = seedOf(COMMENT_MARKER, { table: 'comments', pk: PK })
 
 describe('C99 M1: a cross-table pk is settled by wire facts, never by the shared pk alone', () => {
-  it('Verdict-flip: another table row sharing the pk, never seen on the template, no longer vetoes', () => {
-    assert.equal(plantedRead({ extraLedger: [commentRow] }), 'confirmed')
+  it('CC-W1D Verdict-flip: another table row sharing the pk is unbound like any seed-planted pk', () => {
+    assert.equal(plantedRead({ extraLedger: [commentRow] }), UNBOUND)
   })
   it('invariant 1: another ledger record of the SAME (table, pk) row binds none', () => {
     const twin = seedOf(COMMENT_MARKER, { table: 'articles', pk: PK })
@@ -422,14 +423,14 @@ const htmlRead = (path: string, probePath = path) =>
   ].join('\n')
 
 describe('host custody: the grant seed hands its planted row to the kernel (prove-host round)', () => {
-  it('HTML detail page of the planted row, cross-tenant probe, anonymous 401: confirms', async t => {
+  it('CC-W1D Verdict-flip: HTML detail page of the planted row, cross-tenant probe, anonymous 401: never confirms', async t => {
     const host = htmlPlantHost(await startHtmlApp(t, 'leaky'), [ROW])
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
       mode: 'read',
       script: htmlRead(DETAIL),
     })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.confirmed, false, JSON.stringify(out))
   })
   it('the same leak without the planted row (legacy marker-only grant) never confirms', async t => {
     const host = htmlPlantHost(await startHtmlApp(t, 'leaky'), [])

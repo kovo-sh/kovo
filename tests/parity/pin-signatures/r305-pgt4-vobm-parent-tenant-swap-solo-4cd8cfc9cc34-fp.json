@@ -1,4 +1,4 @@
 {
   "id": "r305-pgt4-vobm-parent-tenant-swap-solo-4cd8cfc9cc34-fp",
-  "signature": "tenancy_canary/missing_same_object_anon_control"
+  "signature": "tenancy_canary/victim_object_binding_missing"
 }

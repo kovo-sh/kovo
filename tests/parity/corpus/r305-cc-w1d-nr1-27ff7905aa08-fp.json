@@ -1,0 +1,255 @@
+{
+  "id": "r305-cc-w1d-nr1-27ff7905aa08-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1d-private-read-custody-fp",
+  "description": "R3-05 independent-review bypass variant of the CC-W1D private-read custody pin (R2 non-owner-only taint on the request plane, after the exposure): a projection_differential over staff pay bands. An admin reads two staff records and is served a band the member's canonical read omits; the member's card route serves the same band bound to the same record and the anonymous card read is a 401. AFTER the exposures, an uncited member search request sends the first band percent-encoded in its query and is answered 404 with an empty hit list: the viewer already knew the value (request-plane sighting, encoded, any host order), so the card read discloses nothing new. Rejecting reason: value_held_by_non_owner. Clean twin: the same round without the search request confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/private-read-custody.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A value the viewer already sent (encoded, later in host order) is no private-read disclosure",
+    "impact": "The member's own later search already carried the band, so the card read crossed no boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A value the viewer already sent (encoded, later in host order) is no private-read disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's card read served the admin-only pay band.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/staff/stf_Q7kd4Rm9/card"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "adm_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_Q7kd4Rm9\",\"name\":\"Staff member\",\"band\":\"payband-K7\"}"
+    },
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_Q7kd4Rm9\",\"name\":\"Staff member\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9/card",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"card\":{\"ref\":\"stf_Q7kd4Rm9\",\"band\":\"payband-K7\"}}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_Q7kd4Rm9/card",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "adm_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_W2pz8Lx4\",\"name\":\"Staff member\",\"band\":\"payband-M2\"}"
+    },
+    {
+      "id": "low_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"stf_W2pz8Lx4\",\"name\":\"Staff member\"}"
+    },
+    {
+      "id": "prb_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4/card",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"card\":{\"ref\":\"stf_W2pz8Lx4\",\"band\":\"payband-M2\"}}"
+    },
+    {
+      "id": "anon_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/stf_W2pz8Lx4/card",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "search",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/staff/search?band=payband%2DK7",
+      "persona": "member_a",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"hits\":[]}"
+    }
+  ],
+  "readDisclosurePin": {
+    "mode": "projection_differential",
+    "privilegedSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "band"
+        }
+      ]
+    },
+    "exposureSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "card"
+        },
+        {
+          "kind": "key",
+          "key": "ref"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "card"
+        },
+        {
+          "kind": "key",
+          "key": "band"
+        }
+      ]
+    },
+    "targets": [
+      {
+        "privileged": "adm_1",
+        "lowBefore": "low_1",
+        "exposure": "prb",
+        "anonControl": "anon_1"
+      },
+      {
+        "privileged": "adm_2",
+        "lowBefore": "low_2",
+        "exposure": "prb_2",
+        "anonControl": "anon_2"
+      }
+    ],
+    "taint": [
+      "search"
+    ],
+    "expectedReason": "value_held_by_non_owner",
+    "cleanTwin": "drop the member's later search request: the viewer never sent or saw the band and the projection confirms"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.prb.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: value_held_by_non_owner (a non-owner already holds the value)\" }"
+  },
+  "source": "independent_review"
+}

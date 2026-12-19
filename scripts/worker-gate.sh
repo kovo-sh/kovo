@@ -359,6 +359,12 @@ static_checks_declare() {
     static_check "single-source turn-budget resolver AST check" node scripts/check-budget-single-source.ts
   fi
   static_check "extension footprint schema check" node scripts/check-extension-footprint.ts --self-check
+  # Bug-museum test-signal canary (~2s): injects each escaped-class fault into a scratch tree and
+  # requires the finding ledger to flag its expected row (kill rate must stay N/N; baseline green).
+  # Exports main() (in-process runner); it spawns ledger children itself.
+  if fixture_ships scripts/check-test-signal.ts tests/scenarios/run-ledger.ts; then
+    static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts
+  fi
   # Confirmation-kernel structural guard (<1s, hermetic): every scripts/kernel-manifest.json file exists on disk
   # (fail closed). Line length is the oxfmt gate's job (KERNEL-OXFMT PR-3). Exports main() (in-process runner).
   if fixture_ships scripts/check-kernel-guards.ts scripts/kernel-manifest.json; then
