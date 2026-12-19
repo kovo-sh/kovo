@@ -193,7 +193,9 @@ const decodeJson: Decoder = (body, sink) => {
  * record is one LF-terminated non-blank line (one trailing CR stripped). Records are independent JSON documents (an
  * escaped JSON text never holds a raw LF), so framing is unambiguous. An unterminated last line is a trailing fragment:
  * never read, and it marks the set `truncated`. A record `JSON.parse` refuses is unreadable: never a leaf, and it marks
- * the set `truncated` too (absence fails closed). A full sink stops the walk (`truncated`).
+ * the set `truncated` too (absence fails closed). A record that repeats a key inside one object is lossy: `JSON.parse`
+ * folds it last-wins and drops the shadowed value a first-wins server may read, so the set is `truncated` (no consumer
+ * may treat that value as absent from the request; post-merge P0 bf053cbe22ee). A full sink stops the walk (`truncated`).
  */
 const decodeNdjson: Decoder = (body, sink) => {
   const lines = body.split('\n')
@@ -208,11 +210,44 @@ const decodeNdjson: Decoder = (body, sink) => {
     }
     const parsed = looksJson(t) ? parseJson(t) : { ok: false as const }
     if (parsed.ok) walkInto(sink, parsed.value, `ndjson:${records}:`, 'ndjson')
-    else sink.truncated = true
+    if (!parsed.ok || repeatsJsonKey(t)) sink.truncated = true
     records++
   }
   if (fragment.trim() !== '') sink.truncated = true
   return records > 0 || fragment.trim() !== ''
+}
+
+/**
+ * True when a raw JSON body text repeats a decoded key inside one object. The codec's `JSON.parse` folds it last-wins,
+ * while a first-wins server or gateway may route on the shadowed value (an operation selector such as `method`,
+ * `operationName`, or `query`), so the body names no single observed operation. Keys are JSON-decoded, so an escaped
+ * spelling of the same key also counts; an undecodable key literal fails closed as a repeat.
+ */
+export function repeatsJsonKey(body: unknown): boolean {
+  if (typeof body !== 'string') return false
+  const s = body.trim()
+  if (!s.startsWith('{') && !s.startsWith('[')) return false
+  const stack: Array<Set<string> | null> = []
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]
+    if (ch === '{') stack.push(new Set<string>())
+    else if (ch === '[') stack.push(null)
+    else if (ch === '}' || ch === ']') stack.pop()
+    else if (ch === '"') {
+      let j = i + 1
+      while (j < s.length && s[j] !== '"') j += s[j] === '\\' ? 2 : 1
+      let k = j + 1
+      while (s[k] === ' ' || s[k] === '\t' || s[k] === '\n' || s[k] === '\r') k += 1
+      const keys = stack[stack.length - 1]
+      if (s[k] === ':' && keys) {
+        const key = parseJson(s.slice(i, j + 1))
+        if (!key.ok || typeof key.value !== 'string' || keys.has(key.value)) return true
+        keys.add(key.value)
+      }
+      i = j
+    }
+  }
+  return false
 }
 
 function assertNeverFrame(f: never): never {
