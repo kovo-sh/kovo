@@ -12,6 +12,9 @@
  * `This reverts commit <sha>` line) where <sha> is L itself or a commit L brought into the target, or
  * `Revert-of: <a>..<b>` (the merge train's red-revert of a whole landing range) with L in `a..b`.
  *
+ * Renames are not deletions: a deleted path whose content git's rename detection (`-M`, default similarity, merge-base
+ * vs tip) finds under a path the same branch adds is no STALE_REVERT (the added path is checked like any other).
+ *
  * Shrink-only ratchet baselines (SHRINK_ONLY_BASELINES) are exempt when the branch's JSON is a shrink of the
  * target's CURRENT JSON (`isJsonShrinkOf`): removing a temporary entry may restore an older blob byte-for-byte without
  * restoring anything the target removed. Re-adding any entry the target dropped still flags (fail closed).
@@ -34,6 +37,8 @@ const GIT_REVERT_RE = /\bThis reverts commit ([0-9a-f]{7,40})\b/g
 
 export interface StaleRevert {
   path: string
+  /** `deletion`: the branch removes the path (no rename); `restore`: the branch's blob is an older superseded one. */
+  kind: 'deletion' | 'restore'
   /** First parent of the superseding landing: the commit whose content the branch reintroduces ('' = none). */
   reintroduces: string
   /** The first-parent landing that moved the path away from the branch's blob. */
@@ -201,6 +206,22 @@ function revertCovers(
 
 const ABSENT_BLOB = /^0+$/
 
+/** Source paths of the renames git detects in `base..tip` (`-M`, default similarity): `R<score>\0<old>\0<new>`. */
+function renamedFrom(git: Git, base: string, tip: string): Verdict<ReadonlySet<string>> {
+  const args = ['diff', '--name-status', '-z', '-M', '--diff-filter=R', base, tip]
+  return git(args, (code, out) => {
+    if (code !== 0) return null
+    const tokens = out.split('\0').filter(Boolean)
+    const from = new Set<string>()
+    for (let i = 0; i < tokens.length; i += 3) {
+      if (!tokens[i]!.startsWith('R') || tokens[i + 2] === undefined)
+        throw new Error(`stale-revert guard: malformed rename record ${tokens[i]}`)
+      from.add(tokens[i + 1]!)
+    }
+    return from
+  })
+}
+
 /** The branch's baseline blob is a JSON shrink of the target's current blob (absent/unparseable: not a shrink). */
 function baselineShrinks(git: Git, blob: string, current: string): Verdict<boolean> {
   if (ABSENT_BLOB.test(blob) || ABSENT_BLOB.test(current)) return conclusive(false)
@@ -242,7 +263,8 @@ export function findStaleReverts(input: {
   if (targetSide.kind === 'inconclusive') return targetSide
   const landings = windowLandings(git, input.target)
   if (landings.kind === 'inconclusive') return landings
-  const candidates: Array<{ path: string; landing: Landing }> = []
+  let renamed: Verdict<ReadonlySet<string>> | null = null // computed on the first deletion candidate only
+  const candidates: Array<{ path: string; landing: Landing; kind: StaleRevert['kind'] }> = []
   for (const [path, [baseBlob, blob]] of branch.value) {
     const current = targetSide.value.get(path)?.[1] ?? baseBlob
     if (blob === current) continue
@@ -250,22 +272,28 @@ export function findStaleReverts(input: {
     // created is an ordinary deletion, not a restore of superseded content (orphan-root history rewrite).
     const landing = landings.value.find(l => l.parent !== '' && l.changes.get(path)?.[0] === blob)
     if (!landing) continue
+    const deleted = ABSENT_BLOB.test(blob)
+    if (deleted) {
+      renamed ??= renamedFrom(git, base.value, input.tip)
+      if (renamed.kind === 'inconclusive') return renamed
+      if (renamed.value.has(path)) continue
+    }
     if (SHRINK_ONLY_BASELINES.has(path)) {
       const shrink = baselineShrinks(git, blob, current)
       if (shrink.kind === 'inconclusive') return shrink
       if (shrink.value) continue
     }
-    candidates.push({ path, landing })
+    candidates.push({ path, landing, kind: deleted ? 'deletion' : 'restore' })
   }
   if (!candidates.length) return conclusive([])
   const reverted = revertedCommits(git, base.value, input.tip)
   if (reverted.kind === 'inconclusive') return reverted
   const found: StaleRevert[] = []
-  for (const { path, landing } of candidates.sort((a, b) => (a.path < b.path ? -1 : 1))) {
+  for (const { path, landing, kind } of candidates.sort((a, b) => (a.path < b.path ? -1 : 1))) {
     const covered = revertCovers(git, reverted.value, landing)
     if (covered.kind === 'inconclusive') return covered
     if (!covered.value)
-      found.push({ path, reintroduces: landing.parent, supersededBy: landing.sha })
+      found.push({ path, kind, reintroduces: landing.parent, supersededBy: landing.sha })
   }
   return conclusive(found)
 }

@@ -105,7 +105,11 @@ import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
 import { onDagNodeFailed } from './dag-runner.mts'
 import { spawnGitRun } from './landed-on-main.mts'
-import { BOUNDED_REPAIR_MODEL, unclassifiedBounceRepair } from './kovo-dispatch-gate-repair.mts'
+import {
+  BOUNDED_REPAIR_MODEL,
+  repairNamedStaleDeletions,
+  unclassifiedBounceRepair,
+} from './kovo-dispatch-gate-repair.mts'
 import { deriveBranchLease } from './merge-train-orphan-derived-lease.mts'
 import {
   orderConcurrentLeases,
@@ -199,6 +203,12 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const REBASE_ONLY = new Set(['conflict', 'base-moved'])
 /** classifyMergeFailure's verdict for a bounce no mechanical signal names (gate-repair classifier decides). */
 const UNCLASSIFIED_BOUNCE = 'unknown'
+/** Pre-enqueue STALE_REVERT bounce: a named-deletion one gets a $0 `Revert-of:` commit (repairNamedStaleDeletions). */
+const STALE_REVERT_REASON = 'stale-revert'
+const NAMED_DELETION_REPAIR_UNWIRED = () => ({
+  kind: 'stop',
+  detail: 'named-deletion repair not wired',
+})
 
 const LEASE_BAD_RE = /[[\]!\\]|^\/|(^|\/)\.\.(\/|$)/
 
@@ -550,6 +560,8 @@ export function rebaseStreamOntoMain({
  * `runPreGateOxfmtAll` verdict, `deriveLease()` -> an unleased bounded round's `deriveBranchLease` verdict.
  * A formatting-only bounce (FORMAT_REASON) that rebases cleanly is fixed by
  * `reformat` and re-merged for $0 (AUTO_REPAIR_OXFMT); only an unfixable one falls through to a worker.
+ * A pre-enqueue `stale-revert` bounce first tries `revertNamedDeletions()` once (kovo-dispatch-gate-repair.mts
+ * `repairNamedStaleDeletions`): a `revert_of` verdict re-merges for $0; a `stop` falls through unchanged.
  * `mainRedLocked(current)` (the bounce about to be repaired) is re-read before every attempt: while main is red
  * (`'lock'` / `'probe'`, the trigger the deferral names; `true` = the lock) nothing starts and the row is returned
  * as REPAIR_DEFERRED_RED_MAIN (never merge-failed), so its DAG node waits for main to go green and re-merges instead
@@ -572,6 +584,7 @@ export async function runAutoRepair(
     deriveLease,
     mainRedLocked,
     kernelFlakeRetry = kernelFlake.KERNEL_FLAKE_RETRY_UNWIRED,
+    revertNamedDeletions = NAMED_DELETION_REPAIR_UNWIRED,
     lease = null,
     say = () => {},
   },
@@ -581,6 +594,7 @@ export async function runAutoRepair(
   let repaired = 0
   let flakeRemerges = 0 // $0 unrelated-flake re-merges (<= MAX_UNRELATED_FLAKE_REMERGES)
   let kernelFlakeRetried = false // kernel-branch-flake-retry.mts: one same-head re-enqueue per row
+  let revertOfTried = false // one $0 named-deletion Revert-of commit per row
   let opusRepairs = 0
   let boundedRounds = 0 // kovo-dispatch-gate-repair.mts rounds spent on unclassified (`unknown`) bounces
   // Repeated identical bounce -> next attempt one tier up (kovo-dispatch-repair-escalation.mts).
@@ -615,6 +629,18 @@ export async function runAutoRepair(
       if (!next || current.exit === 0 || current.detail !== 'merge-failed') break
       k -= 1 // the $0 re-merge spends no repair attempt; flakeRemerges bounds it
       continue
+    }
+    if (current.merge?.preEnqueueReason === STALE_REVERT_REASON && !revertOfTried) {
+      revertOfTried = true
+      const fix = revertNamedDeletions()
+      if (fix.kind === 'revert_of') {
+        const next = await remerge(row, { flakeRetry: false })
+        current = { ...current, ...next, opusFindings: opusFindingsOf(next) }
+        if (current.exit === 0 || current.detail !== 'merge-failed') break
+        k -= 1 // the $0 trailer commit spends no repair attempt; revertOfTried bounds it to once
+        continue
+      }
+      say(`[kovo-dispatch] AUTO_REPAIR_REVERT_OF_SKIPPED job=${row.stream} (${fix.detail})`)
     }
     const p0 = verdict.reason === OPUS_REVIEW_REASON ? p0Findings(opusFindingsOf(current)) : []
     const opus = p0.length > 0 && opusRepairs < Math.min(attempts, MAX_OPUS_REVIEW_REPAIRS)
@@ -931,6 +957,13 @@ export async function repairMergeFailedRow(row, deps) {
           cur?.merge,
           kernelFlake.kernelFlakeRetryIo(job.local.worktree),
         ),
+      revertNamedDeletions: () =>
+        repairNamedStaleDeletions({
+          repo: repoRoot,
+          target: DAG_LEASE_DEFAULT_TARGET,
+          branch: row.branch,
+          say,
+        }),
       lease: job?.lease ?? null,
       say,
     })

@@ -21,8 +21,15 @@
  *   - unclassifiedBounceRepair(): the dispatcher's auto-repair loop (kovo-dispatch-dag.mjs `runAutoRepair`) consults it
  *     for a merge bounce its mechanical classifier calls `unknown`: the full gate log's failing tests and failed phases decide ONE
  *     bounded Opus round (`BOUNDED_REPAIR_MODEL`, the brief above) or an escalation naming `decision.reason`.
+ *   - repairNamedStaleDeletions(): a pre-enqueue `stale-revert` bounce whose every STALE_REVERT finding is a pure
+ *     deletion some `merge-base..tip` commit message names (path or basename) gets one `Revert-of: <landing>` commit
+ *     per landing appended to the branch, then the guard re-runs (AUTO_REPAIR_REVERT_OF). A restored older blob, an
+ *     unnamed deletion, a git fault or a still-failing re-check stops (fail closed: the 2026-12-13 silently deleted
+ *     tests class stays blocked) and the branch ref is left at (or rolled back to) its original tip.
  */
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { findStaleReverts, type StaleRevert } from './stale-revert-guard.mts'
 import { failingTestFilesFromGateLog } from './merge-batch-main-red.mts'
 import { parseFailedPhases } from './merge-gate-phases.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
@@ -486,4 +493,115 @@ export function unclassifiedBounceRepair(
       throw new TypeError(`unclassifiedBounceRepair: unhandled decision ${JSON.stringify(never)}`)
     }
   }
+}
+
+/** Wall clock of one git call of the named-deletion repair (local object store; a hung git fails closed). */
+const REVERT_OF_GIT_TIMEOUT_MS = 60_000
+
+export type NamedDeletionRepair =
+  | {
+      readonly kind: 'revert_of'
+      readonly commit: string
+      readonly findings: readonly StaleRevert[]
+    }
+  | { readonly kind: 'stop'; readonly detail: string }
+
+export interface NamedDeletionRepairInput {
+  readonly repo: string
+  /** The target the pre-enqueue guard compared against (commit-ish). */
+  readonly target: string
+  readonly branch: string
+  readonly say: (line: string) => void
+}
+
+// Characters that continue a path token: a name only counts when no such character touches it.
+const PATH_CONT_RE = /[\w@+-]/
+const PATH_SEP_RE = /[/.]/
+
+/** `message` names `name` as a whole path token (a `/` may precede a basename; a trailing `.` is punctuation). */
+function namesToken(message: string, name: string, allowSlashBefore: boolean): boolean {
+  for (let i = message.indexOf(name); i >= 0; i = message.indexOf(name, i + 1)) {
+    const before = i > 0 ? message[i - 1]! : ''
+    const after = message[i + name.length] ?? ''
+    const next = message[i + name.length + 1] ?? ''
+    const beforeOk =
+      before === '' ||
+      !(
+        PATH_CONT_RE.test(before) ||
+        (PATH_SEP_RE.test(before) && !(allowSlashBefore && before === '/'))
+      )
+    const afterOk =
+      after === '' ||
+      !(PATH_CONT_RE.test(after) || after === '/' || (after === '.' && PATH_CONT_RE.test(next)))
+    if (beforeOk && afterOk) return true
+  }
+  return false
+}
+
+function namesPath(message: string, path: string): boolean {
+  const base = path.slice(path.lastIndexOf('/') + 1)
+  return namesToken(message, path, false) || namesToken(message, base, true)
+}
+
+/**
+ * Auto-repair of a STALE_REVERT bounce that only deletes paths the branch's own commits name: appends one
+ * `Revert-of:` trailer commit (same tree) to `refs/heads/<branch>` and re-runs the guard. Every other shape stops.
+ */
+export function repairNamedStaleDeletions(input: NamedDeletionRepairInput): NamedDeletionRepair {
+  const git = (args: string[], stdin?: string) => {
+    const r = spawnSync('git', ['-C', input.repo, ...args], {
+      encoding: 'utf8',
+      input: stdin,
+      timeout: REVERT_OF_GIT_TIMEOUT_MS,
+      killSignal: 'SIGKILL',
+    })
+    if (r.status === 0) return { ok: true as const, out: r.stdout.trim() }
+    const why = r.error?.message ?? (String(r.stderr ?? '').trim() || `exit ${r.status}`)
+    return { ok: false as const, why: `git ${args[0]}: ${why}` }
+  }
+  const stop = (detail: string): NamedDeletionRepair => ({ kind: 'stop', detail })
+  const ref = `refs/heads/${input.branch}`
+  const tip = git(['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+  if (!tip.ok) return stop(tip.why)
+  const found = findStaleReverts({ repo: input.repo, target: input.target, tip: tip.out })
+  if (found.kind === 'inconclusive') return stop(`stale-revert guard inconclusive: ${found.detail}`)
+  if (found.value.length === 0) return stop(`no STALE_REVERT finding on ${tip.out.slice(0, 12)}`)
+  const restores = found.value.filter(f => f.kind === 'restore').map(f => f.path)
+  if (restores.length)
+    return stop(`restores superseded content (not a deletion): ${restores.join(', ')}`)
+  const base = git(['merge-base', input.target, tip.out])
+  if (!base.ok) return stop(base.why)
+  const log = git(['log', '-z', '--format=%B', `${base.out}..${tip.out}`])
+  if (!log.ok) return stop(log.why)
+  const messages = log.out.split('\0')
+  const unnamed = found.value
+    .filter(f => !messages.some(m => namesPath(m, f.path)))
+    .map(f => f.path)
+  if (unnamed.length)
+    return stop(`deletion named by no branch commit message: ${unnamed.join(', ')}`)
+  const landings = [...new Set(found.value.map(f => f.supersededBy))]
+  const message = [
+    'chore(merge-train): Revert-of for deletions the branch names',
+    '',
+    ...found.value.map(f => `- ${f.path} (added by ${f.supersededBy.slice(0, 12)})`),
+    '',
+    ...landings.map(l => `Revert-of: ${l}`),
+    '',
+  ].join('\n')
+  const commit = git(['commit-tree', `${tip.out}^{tree}`, '-p', tip.out, '-F', '-'], message)
+  if (!commit.ok) return stop(commit.why)
+  const moved = git(['update-ref', ref, commit.out, tip.out])
+  if (!moved.ok) return stop(moved.why)
+  const again = findStaleReverts({ repo: input.repo, target: input.target, tip: commit.out })
+  if (again.kind === 'conclusive' && again.value.length === 0) {
+    for (const f of found.value)
+      input.say(`[kovo-dispatch] AUTO_REPAIR_REVERT_OF path=${f.path} landing=${f.supersededBy}`)
+    return { kind: 'revert_of', commit: commit.out, findings: found.value }
+  }
+  const back = git(['update-ref', ref, tip.out, commit.out])
+  const still =
+    again.kind === 'inconclusive'
+      ? `inconclusive: ${again.detail}`
+      : again.value.map(f => f.path).join(', ')
+  return stop(`re-check still flags (${still})${back.ok ? '' : `; rollback failed: ${back.why}`}`)
 }
