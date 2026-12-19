@@ -8,7 +8,7 @@
  * 2. The opt-in `html_dom_text` small-domain target, end to end (`kernel.evaluateCausalProof`): a JSON write the owner's
  *    HTML page shows in one element's text confirms; every clean twin (duplicate id, outside the members, unchanged,
  *    mismatched or repeated intent, reverted later read, served outsider, a non-opted-in field over the same pages)
- *    stays unconfirmed.
+ *    stays unconfirmed; a probe on another resource key (the entity's comments sub-resource) never binds the page.
  * 3. `OWN_TARGET_DELTA` lifted off the `rest_resource` bar: a REST delete whose owner readback is a wire-credited `404`
  *    now confirms; the twin whose probe addresses another object of the entity, a served outsider and a body-bearing
  *    delete stay unconfirmed, and a REST field transition still owes the exact JSON delta.
@@ -334,10 +334,10 @@ describe('CC-R3 Item 8: opt-in html_dom_text target (@kernel)', () => {
     const steps: Step[] = [
       ['create', createItem],
       ['before', textRead('open')],
-      ['anon', write('PATCH', null, 401, { status: 'closed' })],
-      ['outsider', write('PATCH', 'outsider', 404, { status: 'closed' })],
+      ['anon', write('PATCH', null, 401, { status: 'closed' }, PAGE)],
+      ['outsider', write('PATCH', 'outsider', 404, { status: 'closed' }, PAGE)],
       ['check', textRead('open')],
-      ['probe', write('PATCH', 'prober', 200, { status: 'closed' })],
+      ['probe', write('PATCH', 'prober', 200, { status: 'closed' }, PAGE)],
       ['after', textRead('closed')],
     ]
     const r = settle(
@@ -349,6 +349,43 @@ describe('CC-R3 Item 8: opt-in html_dom_text target (@kernel)', () => {
     assert.equal(verdictOf(r), 'causal_effect_unwitnessed:grant_window_token_relay')
   })
 })
+
+// R3-05 post-merge P0 (`-89fa4e1091bf-fp`): page text names no request target, so a DOM text read binds the probe only
+// through its byte-exact resource key; a write to the entity's comments sub-resource never binds the item page. The
+// independent review twin (`-sibling-route-fp`) pins the near-miss sibling routes (a trailing slash, an added query pair).
+type BindingCorpus = {
+  readonly causalSealerPins: readonly {
+    readonly id: string
+    readonly side: 'tp' | 'fp'
+    readonly expected: { readonly confirmed: boolean; readonly reason?: string }
+    readonly request: CausalProofRequest
+  }[]
+}
+const bindingCorpus = (id: string): BindingCorpus =>
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as BindingCorpus
+
+for (const id of [
+  'r305-cc-r3-html-dom-text-subresource-89fa4e1091bf-fp',
+  'r305-cc-r3-html-dom-text-sibling-route-fp',
+])
+  describe(`CC-R3 html_dom_text binds the probe request target: ${id} (@kernel)`, () => {
+    const corpus = bindingCorpus(id)
+    test('the corpus case pins a same-object TP and its unbound twins', () => {
+      const sides = new Set(corpus.causalSealerPins.map(pin => pin.side))
+      assert.deepEqual([...sides].sort(), ['fp', 'tp'])
+    })
+    for (const pin of corpus.causalSealerPins)
+      test(`${pin.side}: ${pin.id}`, () => {
+        const r = settle(pin.request)
+        assert.equal(r.confirmed, pin.expected.confirmed)
+        const want = pin.expected.confirmed
+          ? 'confirmed'
+          : `causal_effect_unwitnessed:${pin.expected.reason}`
+        assert.equal(verdictOf(r), want)
+      })
+  })
 
 const textRead = (state: string): Raw => ({
   method: 'GET',
