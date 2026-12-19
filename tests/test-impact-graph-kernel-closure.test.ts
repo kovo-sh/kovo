@@ -18,7 +18,6 @@ import {
   kernelObservedFiles,
   listFastTests,
 } from '../scripts/lib/test-impact.ts'
-import { repoGuardTests } from '../scripts/lib/test-impact-repo-guards.mts'
 import { resolveUrlAndBarrelEdges } from '../scripts/lib/test-impact-url-barrel.mts'
 import { REPO_ROOT } from './helpers/test-impact-fixture.ts'
 
@@ -70,7 +69,8 @@ describe('real repository: URL folding, invariant spine, and kernel closure', ()
       sources.filter(f => !callerSupplied(f)),
       [],
     )
-    const guards = new Set(repoGuardTests(REPO_ROOT).tests)
+    // The session's scan (the one `r` was selected with), not a second cold `repoGuardTests` (~9 s uncached).
+    const guards = new Set(graphs.guards(REPO_ROOT).tests)
     const spine = [...universe].filter(t => SPINE.includes(t) || guards.has(t)).sort()
     for (const t of SPINE) assert.ok(universe.has(t), `spine suite ${t} is a fast test`)
     assert.ok(kernelTests().length > 100)
@@ -113,9 +113,11 @@ describe('real repository: URL folding, invariant spine, and kernel closure', ()
   })
 
   test('30-day replay: no history pair of a kernel-* test and code it observes would be dropped by a kernel-parity-pin spine', () => {
+    // `--no-merges --min-parents=1`: exactly one parent. A parentless root commit is not a change — it lists every
+    // tracked file, pairing each kernel test with the whole repo (the history rewrite to one root made it ~26 s).
     const log = execFileSync(
       'git',
-      ['log', '--since=30.days', '--no-merges', '--format=@%H', '--name-only'],
+      ['log', '--since=30.days', '--no-merges', '--min-parents=1', '--format=@%H', '--name-only'],
       {
         cwd: REPO_ROOT,
         encoding: 'utf8',
@@ -164,10 +166,22 @@ describe('real repository: URL folding, invariant spine, and kernel closure', ()
           dropped.push(`${test} <- ${observed.join(',')}`)
       }
     }
-    assert.ok(
-      pairs > 0 || commits.length === 0,
-      'replay window pairs kernel-* tests with code changes',
+    // Parse guard: every window commit parsed, and any commit pairing a kernel-* test with graph code was replayed.
+    // (Since the one-root history rewrite the window may hold no such commit; the root commit is not one.)
+    const windowCount = Number(
+      execFileSync(
+        'git',
+        ['rev-list', '--count', '--since=30.days', '--no-merges', '--min-parents=1', 'HEAD'],
+        { cwd: REPO_ROOT, encoding: 'utf8' },
+      ),
     )
+    assert.equal(commits.length, windowCount, 'every window commit parsed')
+    const pairable = commits.some(
+      files =>
+        files.some(f => KERNEL_TEST_RE.test(f) && universe.includes(f)) &&
+        files.some(f => /^(?:src|worker|scripts)\/.+\.(?:ts|mts)$/.test(f) && graph.forward.has(f)),
+    )
+    assert.equal(pairs > 0, pairable, 'replay window pairs kernel-* tests with code changes')
     assert.deepEqual(dropped, [])
   })
 
