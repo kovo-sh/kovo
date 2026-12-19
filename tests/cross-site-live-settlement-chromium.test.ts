@@ -382,7 +382,8 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     assert.notEqual(controlActor, probeActor, 'each arm is its own isolated browser context')
     // Never a persona, never anonymous: a CDP observation carries no broker-attested principal.
     for (const line of result.trace ?? [])
-      if (line.includes('[crossSiteCdp]')) assert.doesNotMatch(line, /^#\d+ (principal_a|anonymous) /)
+      if (line.includes('[crossSiteCdp]'))
+        assert.doesNotMatch(line, /^#\d+ (principal_a|anonymous) /)
     // The xs.origin document GET is the virtual origin's, never the target's: it stays out of the ledger.
     const paths = (result.timeline ?? []).map(e => `${e.method} ${e.path}`)
     assert.ok(!paths.includes('GET /'), `xs.origin document enrolled: ${paths.join(' | ')}`)
@@ -410,10 +411,17 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     const { result } = await runCsrf('none', 'anyone', 'None', postScript)
     assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
     assert.match(result.reasonCode ?? '', /browser_csrf_no_state_change/)
-    const cdp = cdpLinesOf(result.trace).map(([, method, path, status]) => `${method} ${path} ${status}`)
+    const cdp = cdpLinesOf(result.trace).map(
+      ([, method, path, status]) => `${method} ${path} ${status}`,
+    )
     assert.deepEqual(
       cdp,
-      ['POST /settings/email 303', 'GET /settings 200', 'POST /settings/email 303', 'GET /settings 200'],
+      [
+        'POST /settings/email 303',
+        'GET /settings 200',
+        'POST /settings/email 303',
+        'GET /settings 200',
+      ],
       JSON.stringify(result.trace, null, 2),
     )
   })

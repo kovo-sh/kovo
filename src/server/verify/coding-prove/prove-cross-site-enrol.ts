@@ -37,7 +37,11 @@ import { CROSS_SITE_CDP_TAG } from './prove-explicit-binding-keys.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
-import { hostMintedExchangeId, scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
+import {
+  hostMintedExchangeId,
+  scrubMintedSecretsFromBody,
+  type RoundState,
+} from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
 /** Counter: one target-origin Mode 2 CDP exchange committed into the round ledger. */
@@ -65,7 +69,10 @@ function foldedLinesOf(lines: readonly { readonly name: string; readonly value: 
   for (const { name, value } of lines) {
     const key = name.toLowerCase()
     const prev = folded.get(key)
-    folded.set(key, prev === undefined ? value : `${prev}${key === 'set-cookie' ? '\n' : ', '}${value}`)
+    folded.set(
+      key,
+      prev === undefined ? value : `${prev}${key === 'set-cookie' ? '\n' : ', '}${value}`,
+    )
   }
   return Object.fromEntries(folded)
 }
@@ -161,7 +168,9 @@ export async function enrolCrossSitePageExchanges(
         responseHeaders,
         responseBody,
         responseJson:
-          e.responseText === null ? undefined : parseStructuredProveResponse(responseBody, responseHeaders),
+          e.responseText === null
+            ? undefined
+            : parseStructuredProveResponse(responseBody, responseHeaders),
         actorPersona: actor,
         actorTenant: null,
         actorRole: null,

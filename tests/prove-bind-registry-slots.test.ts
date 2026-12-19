@@ -128,8 +128,14 @@ describe('kovo.bind never takes a Mode 2 CDP-enrolled exchange', () => {
     const cdp = recorded('x2', 2, CROSS_SITE_CDP_TAG)
     const exchanges = [recorded('x1', 1), cdp]
     const bindings = newProveRoundBindings()
-    misuse(() => applyProveBindCall(bindings, exchanges, { probe: 'x2' }), /kovo\.crossSite page request/)
-    misuse(() => applyProveBindCall(bindings, exchanges, { controls: ['x2'] }), /no broker-attested principal/)
+    misuse(
+      () => applyProveBindCall(bindings, exchanges, { probe: 'x2' }),
+      /kovo\.crossSite page request/,
+    )
+    misuse(
+      () => applyProveBindCall(bindings, exchanges, { controls: ['x2'] }),
+      /no broker-attested principal/,
+    )
     assert.equal(exchanges[1], cdp)
     assert.equal(bindings.explicit, false)
   })
