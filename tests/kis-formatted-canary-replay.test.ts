@@ -71,10 +71,18 @@ describe('KIS mint custody codec: purpose + draw round-trip and fail-closed deco
 
   const refusals: ReadonlyArray<readonly [string, unknown, string]> = [
     ['blank purpose', { value: SEED, purpose: '' }, 'missing_purpose'],
-    ['unknown draw tag', { value: SEED, purpose: 'victim_seed', draw: { kind: 'guessed' } }, 'malformed_draw'],
+    [
+      'unknown draw tag',
+      { value: SEED, purpose: 'victim_seed', draw: { kind: 'guessed' } },
+      'malformed_draw',
+    ],
     [
       'unknown format (the SDK `url` alias is never a persisted format)',
-      { value: URL_MINT, purpose: 'victim_baseline_id', draw: { kind: 'formatted_mint', format: 'url' } },
+      {
+        value: URL_MINT,
+        purpose: 'victim_baseline_id',
+        draw: { kind: 'formatted_mint', format: 'url' },
+      },
       'unknown_format',
     ],
     [
@@ -84,12 +92,20 @@ describe('KIS mint custody codec: purpose + draw round-trip and fail-closed deco
     ],
     [
       'email draw on a composite id merely embedding the secret',
-      { value: `space:Page.${EMAIL}`, purpose: 'victim_baseline_id', draw: { kind: 'formatted_mint', format: 'email' } },
+      {
+        value: `space:Page.${EMAIL}`,
+        purpose: 'victim_baseline_id',
+        draw: { kind: 'formatted_mint', format: 'email' },
+      },
       'draw_value_mismatch',
     ],
     [
       'slug draw on a 30-hex value (below the mint body)',
-      { value: HEX34.slice(0, 30), purpose: 'victim_baseline_id', draw: { kind: 'formatted_mint', format: 'slug' } },
+      {
+        value: HEX34.slice(0, 30),
+        purpose: 'victim_baseline_id',
+        draw: { kind: 'formatted_mint', format: 'slug' },
+      },
       'draw_value_mismatch',
     ],
   ]
@@ -248,7 +264,10 @@ describe('host canary mints: 128-bit draws and fail-fast uuid mutation refusal',
     assert.match(plaintextOf(mint('mutationCanary')), /^kovo_tc_[0-9a-f]{34}$/)
     for (const kind of ['victimCanary', 'mutationCanary'] as const) {
       assert.match(plaintextOf(mint(kind, { format: 'slug' })), /^[0-9a-f]{34}$/)
-      assert.match(plaintextOf(mint(kind, { format: 'email' })), /^[0-9a-f]{34}@kovo-mint\.invalid$/)
+      assert.match(
+        plaintextOf(mint(kind, { format: 'email' })),
+        /^[0-9a-f]{34}@kovo-mint\.invalid$/,
+      )
       assert.match(
         plaintextOf(mint(kind, { format: 'httpsUrl' })),
         /^https:\/\/[0-9a-f]{34}\.kovo-mint\.invalid\/cb$/,

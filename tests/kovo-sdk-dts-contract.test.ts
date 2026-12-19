@@ -319,11 +319,10 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/dom.mts': domScript }), [])
   })
 
-  it('mutationCanary takes every strict-field format and the wire carries the shaped value verbatim', async () => {
+  it('mutationCanary takes every 128-bit strict-field format and the wire carries the shaped value verbatim', async () => {
     const shapes = {
       slug: /^[0-9a-f]{34}$/,
       email: /^[0-9a-f]{34}@kovo-mint\.invalid$/,
-      uuid: /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       httpsUrl: /^https:\/\/[0-9a-f]{34}\.kovo-mint\.invalid\/cb$/,
       url: /^https:\/\/[0-9a-f]{34}\.kovo-mint\.invalid\/cb$/,
     }
@@ -346,6 +345,11 @@ describe('kovo.d.ts proof-script SDK contract', () => {
     for (const [format, re] of Object.entries(shapes))
       assert.match(wire.get(format) ?? '', re, format)
     assert.equal(canaryMintFormatOf('mutationCanary', 'default', ['mutationCanary']), undefined)
+    // A v4 UUID's 122 random bits sit below the 128-bit mutation canary bar: refused at mint, never shaped.
+    assert.throws(
+      () => canaryMintFormatOf('mutationCanary', 'uuid', ['mutationCanary']),
+      /refuses \{ format: "uuid" \}/,
+    )
     assert.throws(
       () => canaryMintFormatOf('oobCanary', 'email', ['oobCanary']),
       /only victimCanary \/ mutationCanary accept/,
@@ -390,12 +394,18 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       for (const carrier of oobCarriers) assert.equal(oobMintCarrierOf({ carrier }), carrier)
       assert.throws(() => oobMintCarrierOf({ carrier: 'ftp' }), /unsupported options/)
       for (const kind of formattedCanaryKinds)
-        for (const format of canaryFormats)
+        for (const format of canaryFormats) {
+          // A v4 UUID's 122 random bits sit below the 128-bit mutation canary bar: refused at mint.
+          if (kind === 'mutationCanary' && format === 'uuid') {
+            assert.throws(() => canaryMintFormatOf(kind, format, [kind]), /refuses \{ format: "uuid" \}/)
+            continue
+          }
           assert.equal(
             canaryMintFormatOf(kind, format, [kind]),
             format === 'default' ? undefined : format,
             `${kind} ${format}`,
           )
+        }
       for (const format of canaryFormats.filter(f => f !== 'default'))
         assert.throws(
           () => canaryMintFormatOf('oobCanary', format, ['oobCanary']),

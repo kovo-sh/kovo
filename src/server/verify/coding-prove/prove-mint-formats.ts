@@ -143,12 +143,23 @@ export function shapeCanaryFormat(format: ProveCanaryFormat, hex: string): strin
 /** The canonical strict-field format of a host draw (`url` is an SDK alias of `httpsUrl`, the same wire shape). */
 export type HostCanaryFormat = Exclude<ProveCanaryFormat, 'url'>
 
-// @syntactic-regex: wire-grammar
-const SLUG_MINT_RE = /^[0-9a-f]{32}(?:[0-9a-f]{2})?$/
-// @syntactic-regex: wire-grammar
-const UUID_MINT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
-// @syntactic-regex: wire-grammar
-const SEED_MINT_RE = /^kovo_(?:tc|exp)_[0-9a-f]{32}(?:[0-9a-f]{2})?$/
+/** A 32- or 34-char lowercase-hex body: the `randomBytes(16 | 17).toString('hex')` draw behind every canary mint. */
+const isMintHexBody = (body: string): boolean =>
+  (body.length === CANARY_SECRET_BYTES * 2 || body.length === DELTA_MINT_SECRET_BYTES * 2) &&
+  [...body].every(c => HEX_ALPHABET.includes(c))
+
+/** Exactly the {@link shapeCanaryFormat} `uuid` layout: 8-4-4-4-12 lowercase hex, version `4`, variant `8`-`b`. */
+function isMintUuid(value: string): boolean {
+  const groups = value.split('-')
+  const widths = [8, 4, 4, 4, 12]
+  if (groups.length !== widths.length) return false
+  if (!groups.every((g, i) => g.length === widths[i] && [...g].every(c => HEX_ALPHABET.includes(c))))
+    return false
+  return groups[2]![0] === '4' && '89ab'.includes(groups[3]![0]!)
+}
+
+/** The `kovo_tc_` / `kovo_exp_` seed prefixes (`mintUniqueSecret`, the sealed tenancy seed). */
+const SEED_PREFIXES = ['kovo_tc_', 'kovo_exp_'] as const
 
 /**
  * The strict-field format whose {@link shapeCanaryFormat} layout `value` is, else `null` (the inverse grammar: a 32- or
@@ -156,18 +167,21 @@ const SEED_MINT_RE = /^kovo_(?:tc|exp)_[0-9a-f]{32}(?:[0-9a-f]{2})?$/
  * `uuid`). Grammar only: a slug / UUID layout says nothing about WHO drew the value (a target can issue one too).
  */
 export function formattedCanaryFormatOf(value: string): HostCanaryFormat | null {
-  if (SLUG_MINT_RE.test(value)) return 'slug'
-  if (UUID_MINT_RE.test(value)) return 'uuid'
-  const email = value.endsWith(`@${MINT_DOMAIN}`) ? value.slice(0, -`@${MINT_DOMAIN}`.length) : null
-  if (email !== null && SLUG_MINT_RE.test(email)) return 'email'
+  if (isMintHexBody(value)) return 'slug'
+  if (isMintUuid(value)) return 'uuid'
+  const emailTail = `@${MINT_DOMAIN}`
+  if (value.endsWith(emailTail) && isMintHexBody(value.slice(0, -emailTail.length))) return 'email'
   const urlHead = 'https://'
   const urlTail = `.${MINT_DOMAIN}/cb`
-  if (value.startsWith(urlHead) && value.endsWith(urlTail)) {
-    const host = value.slice(urlHead.length, -urlTail.length)
-    if (SLUG_MINT_RE.test(host)) return 'httpsUrl'
-  }
+  if (
+    value.startsWith(urlHead) &&
+    value.endsWith(urlTail) &&
+    isMintHexBody(value.slice(urlHead.length, -urlTail.length))
+  )
+    return 'httpsUrl'
   return null
 }
 
 /** Is `value` a host-drawn `kovo_tc_` / `kovo_exp_` seed (`mintUniqueSecret` / sealed tenancy seed grammar)? */
-export const isPrefixedSeedCanary = (value: string): boolean => SEED_MINT_RE.test(value)
+export const isPrefixedSeedCanary = (value: string): boolean =>
+  SEED_PREFIXES.some(p => value.startsWith(p) && isMintHexBody(value.slice(p.length)))

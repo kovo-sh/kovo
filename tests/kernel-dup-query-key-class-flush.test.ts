@@ -232,7 +232,7 @@ function secondaryFk(anonPath: string): TenancyCanaryInput {
   const get = (id: string): TenancyCanaryExchange => xs.find(x => x.exchangeId === id)!
   const anchor = get('victim_teams'),
     probe = get('prb')
-  const mutationCanary = /kovo_tc_[0-9a-f]{34}/.exec(JSON.stringify(probe.requestBody))![0]
+  const mutationCanary = /kovo_tc_[0-9a-f]{32}/.exec(JSON.stringify(probe.requestBody))![0]
   const cited = new Set(['victim_teams', 'prb', 'before_tasks', 'after_tasks'])
   return {
     mode: 'secondary_fk_write',
