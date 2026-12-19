@@ -47,7 +47,6 @@ describe('generated ledger routing in the merge-gate graph lane', () => {
       ['package.json', /package manifest/],
       ['tsconfig.json', /TypeScript config/],
       ['scripts/worker-gate.sh', /gate selection machinery/],
-      ['scripts/layer-map.json', /full-suite config JSON/],
       ['new-tool.config.json', /path outside graph-scoping allowlist/],
       ['scripts/new-ledger-baseline.json', /^unclassified scripts\/\*\.json/],
       ['scripts/path-moves.d/nested/ledger.json', /non-TS script, shell, or config/],

@@ -78,6 +78,7 @@ function fixtureRepo(t: TestContext) {
   copyFileSync(join(ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
   for (const name of [
     'lib/gate-graph-select.mts',
+    'lib/gate-lane-plan.mts',
     'lib/test-impact.ts',
     'gen-kernel-manifest.ts',
     'test-tiers.ts',
@@ -201,11 +202,11 @@ test('timing seed: scoped merge-gate lane alone; a co-changed full trigger is na
     'unrelated suite stays unselected',
   )
 
-  // A non-TS script forces FULL through the graph selector: the reason names it, not the earlier-sorted seed.
+  // An unreferenced shell script forces FULL through the graph selector: the reason names it, not the seed.
   put('scripts/sync.sh', '#!/usr/bin/env bash\necho 2\n')
   const sh = plan()
   assert.equal(sh.mode, 'full')
-  assert.ok(sh.reason.startsWith('graph selector: touches non-TS script'), sh.reason)
+  assert.match(sh.reason, /^graph selector: .*: scripts\/sync\.sh /)
   assert.ok(!sh.reason.startsWith(`touches code/config path: ${TIMINGS}`), sh.reason)
 
   // A co-changed boundary-layer file is graph-scoped (no whole-layer FULL rule): the seed stays scoped beside it.

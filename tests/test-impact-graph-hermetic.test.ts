@@ -286,12 +286,12 @@ describe('computeImpactedTests fail-closed triggers', () => {
     assert.equal(impact(root, ['src/hub.ts'], { env: {}, maxClosureRatio: 0.5 }).mode, 'scoped')
   })
 
-  test('graph errors fail closed: unresolved real import, malformed kernel manifest', t => {
+  test('an unresolved real import makes only its file opaque; a malformed kernel manifest fails closed', t => {
     const root = makeFixture(t)
     write(root, 'tests/broken.test.ts', T("import { nope } from '../src/nope.ts'\nvoid nope"))
     const broken = impact(root, ['src/c.ts'], { env: {} })
-    assert.equal(broken.mode, 'full')
-    assert.match(broken.reason, /graph builder error .*unresolved import '\.\.\/src\/nope\.ts'/)
+    assert.equal(broken.mode, 'scoped', broken.reason)
+    assert.ok(broken.opaqueTests.includes('tests/broken.test.ts'), broken.reason)
     rmSync(join(root, 'tests/broken.test.ts'))
     write(root, 'scripts/kernel-manifest.json', '{not json')
     const bad = impact(root, ['src/c.ts'], { env: {} })
@@ -463,6 +463,10 @@ describe('worker-gate.sh legacy graph options', () => {
     symlinkSync(
       join(REPO_ROOT, 'scripts/lib/gate-graph-select.mts'),
       join(repo, 'scripts/lib/gate-graph-select.mts'),
+    )
+    symlinkSync(
+      join(REPO_ROOT, 'scripts/lib/gate-lane-plan.mts'),
+      join(repo, 'scripts/lib/gate-lane-plan.mts'),
     )
     write(repo, 'package.json', '{ "type": "module" }\n')
     write(repo, '.gitignore', '/.kovo/\n') // as in the real repo: the repo-guard cache is not a changed file

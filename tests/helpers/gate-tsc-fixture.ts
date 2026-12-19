@@ -1,8 +1,9 @@
 /**
  * Mini-repo fixtures that copy scripts/worker-gate.sh must ship its one typecheck path
- * (scripts/lib/incremental-tsc.mts): the gate fails the typecheck phase closed without it.
+ * (scripts/lib/incremental-tsc.mts): the gate fails the typecheck phase closed without it. Fixtures that plan a
+ * non-docs diff ship its selection runtime too (`shipGateSelector`), or the plan fails closed to FULL.
  */
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -37,4 +38,31 @@ export function writeStubTypescript(
   const diagnostics = `if (args.includes('--diagnostics')) process.stdout.write(${JSON.stringify(stats)})`
   writeFileSync(bin, `const args = process.argv.slice(2)\n${diagnostics}\n${body}\n`)
   return bin
+}
+
+/**
+ * The gate's fast-suite selection runtime: every module `scripts/worker-gate.sh`'s plan stats or imports. A symlinked
+ * module's own imports resolve via realpath in this checkout, so linking the entry points ships their closure.
+ */
+const GATE_SELECTOR_MODULES: readonly string[] = [
+  'scripts/lib/gate-lane-plan.mts',
+  'scripts/lib/gate-graph-select.mts',
+  'scripts/lib/test-impact.ts',
+  'scripts/lib/preflight-test-select.ts',
+  'scripts/gen-kernel-manifest.ts',
+  'scripts/test-tiers.ts',
+]
+
+/**
+ * Link the real selection runtime into a fixture repo that copies `scripts/worker-gate.sh`, so its plan exercises the
+ * graph lane instead of failing closed to FULL ("graph selector not shipped"). An existing fixture file wins (e.g. a
+ * stub selector); a case asserting the missing-selector outcome deletes the link from its base tree.
+ */
+export function shipGateSelector(repo: string): void {
+  for (const path of GATE_SELECTOR_MODULES) {
+    const dest = join(repo, path)
+    if (lstatSync(dest, { throwIfNoEntry: false })) continue
+    mkdirSync(dirname(dest), { recursive: true })
+    symlinkSync(join(ROOT, path), dest)
+  }
 }

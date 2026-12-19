@@ -92,6 +92,8 @@ const TREE_FILES = [
   'scripts/lib/gate-graph-select.mts',
   'scripts/run-fast-tests.sh',
   'scripts/test-tiers.ts',
+  'scripts/lib/gate-lane-plan.mts',
+  'scripts/lib/test-impact-routes.mts',
 ] as const
 const TOOLCHAIN_FIELDS = [
   'deps',
