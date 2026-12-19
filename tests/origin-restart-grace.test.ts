@@ -1,13 +1,13 @@
 /**
  * Target-origin restart grace (<5s, $0, real 127.0.0.1 loopback only):
- *   - a transient container restart (connection refused, then HTTP 302 on the same port) re-opens the broker's origin
+ *   - a transient container restart (connections reset, then HTTP 302 on the same port) re-opens the broker's origin
  *     breaker twice, makes the origin suspect, and the host's anonymous recovery probe clears it: no
  *     `origin_liveness_lost`, proves settled during the blip read `infra_unavailable`, later ones are untouched, and a
  *     later re-open starts a fresh grace episode;
- *   - a permanently dead origin (refused across the whole grace window) still trips `origin_liveness_lost`, stops the
+ *   - a permanently dead origin (reset across the whole grace window) still trips `origin_liveness_lost`, stops the
  *     run, and relabels unconfirmed proves `infra_unavailable`;
  *   - the run's end (`unbind`) cancels an in-flight recovery probe: it never trips afterwards;
- *   - the lab health check is the same probe (non-5xx = up, 5xx / refused until its window ends = timeout);
+ *   - the lab health check is the same probe (non-5xx = up, 5xx / reset until its window ends = timeout);
  *   - multi-path endpoint discovery (1s probe slices) records the cold boot from its first probe, not the last slice.
  */
 import assert from 'node:assert/strict'
@@ -42,27 +42,28 @@ async function waitUntil(cond: () => boolean, ms = 3_000): Promise<void> {
   }
 }
 
-/** A loopback port nothing listens on (connection refused), which `up()` later serves on (the container came back). */
+/**
+ * A loopback origin whose container is restarting: its published port accepts and resets every connection until `up()`
+ * (the container came back), then answers `status`. The port stays bound for the whole case: releasing it and binding
+ * it again later races every concurrent listener and ephemeral client socket for it (EADDRINUSE under gate load).
+ */
 async function restartingOrigin(status: number) {
-  const reserve = createServer()
-  await new Promise<void>(r => reserve.listen(0, '127.0.0.1', r))
-  const port = (reserve.address() as AddressInfo).port
-  reserve.closeAllConnections()
-  await new Promise<void>(r => reserve.close(() => r()))
-  let server: Server | null = null
+  let live = false
+  const server = createServer((_req, res) => {
+    res.writeHead(status, { location: '/login' })
+    res.end()
+  })
+  server.on('connection', socket => {
+    if (!live) socket.resetAndDestroy()
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
   return {
-    origin: `http://127.0.0.1:${port}`,
-    up: () =>
-      new Promise<void>(r => {
-        server = createServer((_req, res) => {
-          res.writeHead(status, { location: '/login' })
-          res.end()
-        })
-        server.listen(port, '127.0.0.1', r)
-      }),
+    origin: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    up: async () => {
+      live = true
+    },
     close: () =>
       new Promise<void>(r => {
-        if (server === null) return r()
         server.closeAllConnections()
         server.close(() => r())
       }),
@@ -110,7 +111,7 @@ describe('origin restart grace', { concurrency: true }, () => {
     'origin liveness rides out a transient target container restart',
     { concurrency: true },
     () => {
-      it('refused, then HTTP 302 on the same port: the recovery probe clears the suspect origin', async t => {
+      it('reset, then HTTP 302 on the same port: the recovery probe clears the suspect origin', async t => {
         const o = await restartingOrigin(302)
         t.after(() => o.close())
         const runId = 'run-restart-grace-blip'
@@ -126,7 +127,7 @@ describe('origin restart grace', { concurrency: true }, () => {
           'infra_unavailable',
           'blip prove is infra',
         )
-        await sleep(400) // the container restarts: every probe so far is refused
+        await sleep(400) // the container restarts: every probe so far is reset
         assert.equal(run.counters.get('origin.liveness_recovered'), undefined)
         await o.up()
         await waitUntil(() => run.counters.has('origin.liveness_recovered'))
@@ -145,8 +146,9 @@ describe('origin restart grace', { concurrency: true }, () => {
         assert.equal(run.counters.get('origin.liveness_lost'), undefined)
       })
 
-      it('refused across the whole grace window: origin_liveness_lost stops the run and relabels proves', async t => {
+      it('reset across the whole grace window: origin_liveness_lost stops the run and relabels proves', async t => {
         const o = await restartingOrigin(302) // never comes up
+        t.after(() => o.close())
         const runId = 'run-restart-grace-dead'
         const run = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '500' }, () =>
           boundRun(runId, o.origin),
@@ -163,14 +165,15 @@ describe('origin restart grace', { concurrency: true }, () => {
         const loss = run.failures[0]!.loss
         assert.equal(loss.consecutiveOpens, 2)
         assert.equal(loss.status, null)
-        assert.match(loss.reason, /no answer within the restart grace \(\d+ probes, .*ECONNREFUSED/)
+        assert.match(loss.reason, /no answer within the restart grace \(\d+ probes, .*ECONNRESET/)
         const out = run.binding.monitor.classifyProve(rejected)
         assert.equal(out.reasonCode, 'infra_unavailable')
         assert.match(out.hint!, /^origin_liveness_lost: /)
       })
 
-      it('unbind at run end cancels the in-flight recovery probe: no loss afterwards', async () => {
+      it('unbind at run end cancels the in-flight recovery probe: no loss afterwards', async t => {
         const o = await restartingOrigin(302)
+        t.after(() => o.close())
         const runId = 'run-restart-grace-unbind'
         const run = withEnv({ KOVO_ORIGIN_RESTART_GRACE_MS: '300' }, () =>
           boundRun(runId, o.origin),
@@ -207,7 +210,7 @@ describe('origin restart grace', { concurrency: true }, () => {
     'the anonymous recovery probe is the lab health check primitive',
     { concurrency: true },
     () => {
-      it('non-5xx is up; a 5xx edge answer or refusal is not; the window and abort bound it', async t => {
+      it('non-5xx is up; a 5xx edge answer or reset is not; the window and abort bound it', async t => {
         const o = await restartingOrigin(404)
         t.after(() => o.close())
         const down = await awaitOriginRecovery(`${o.origin}/`, 300)
@@ -249,7 +252,10 @@ describe('origin restart grace', { concurrency: true }, () => {
           held.close()
         })
         const origin = `http://127.0.0.1:${(held.address() as AddressInfo).port}/`
-        const out = await awaitOriginRecovery(origin, 400)
+        // The window stays under the 2.5s per-attempt timeout (so the second attempt is window-truncated) but leaves it
+        // ~1.2s after the 250ms poll pause to reach the server: a 400ms window left ~120ms, which a cold first fetch plus
+        // event-loop lag under gate load ate (the second request never arrived).
+        const out = await awaitOriginRecovery(origin, 1_500)
         assert.equal(requests, 2, 'the second attempt was window-truncated')
         assert.deepEqual(out.kind === 'unrecovered' && out.lastError, 'HTTP 502')
       })
