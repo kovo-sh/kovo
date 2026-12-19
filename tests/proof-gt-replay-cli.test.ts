@@ -178,6 +178,29 @@ test('--bucket filter and --baseline delta over a .json directory; raw --export-
   assert.equal(existsSync(parity), false)
 })
 
+test('exit 2 stderr: Usage line only on CLI argument errors, never after a runtime/cassette error', async t => {
+  const dir = scratch(t)
+  const missing = await run(t, [])
+  assert.equal(missing.status, 2, missing.stdout)
+  assert.match(missing.stderr, /^proof-gt-replay: --cassettes <path> is required\nUsage: /)
+  const unknown = await run(t, ['--cassettes', dir, '--bogus'])
+  assert.equal(unknown.status, 2, unknown.stdout)
+  assert.match(
+    unknown.stderr,
+    /Unknown option '--bogus'[^]*\nUsage: node scripts\/proof-gt-replay\.mts /,
+  )
+  const bad = join(dir, 'bad.jsonl')
+  writeFileSync(bad, '{not json\n')
+  const invalid = await run(t, ['--cassettes', bad])
+  assert.equal(invalid.status, 2, invalid.stdout)
+  assert.match(invalid.stderr, /^proof-gt-replay: .*malformed JSON.*\n$/)
+  assert.doesNotMatch(invalid.stderr, /Usage:/)
+  const unreadable = await run(t, ['--cassettes', join(dir, 'absent.jsonl')])
+  assert.equal(unreadable.status, 2, unreadable.stdout)
+  assert.match(unreadable.stderr, /^proof-gt-replay: /)
+  assert.doesNotMatch(unreadable.stderr, /Usage:/)
+})
+
 /** Report JSON minus the only non-deterministic field (walltime). */
 const stableReport = (p: string): string => {
   const { elapsedMs: _elapsed, ...rest } = readJson(p)
