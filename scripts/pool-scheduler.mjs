@@ -1689,8 +1689,10 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const prof = resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
   const all = Array.isArray(state) ? state : state?.nodes ?? []
-  // A gate class skips gateDisabled, quarantined and drained hosts (lib/gate-worker-health.mts), before any pin.
-  const nodes = gateHostNodes(all, prof, env)
+  // A gate class skips quarantined and drained hosts (lib/gate-worker-health.mts), before any pin. gateDisabled nodes
+  // stay visible so selectNode refuses them (`node_gate_disabled`, permanent: pollers stop) instead of waiting.
+  const eligible = gateHostNodes(all, prof, env)
+  const nodes = all.filter((n) => eligible.includes(n) || n.gateDisabled === true)
     .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
   let seen = []
@@ -1707,7 +1709,8 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     open, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, gateDemand, ...floor }))
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.
-  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(nodes, requiredCap).capable).length > 0
+  const demandNodes = nodes.filter((n) => n.gateDisabled !== true)
+  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(demandNodes, requiredCap).capable).length > 0
   const lease = dryRun || noLease
     ? null
     : () => ({
