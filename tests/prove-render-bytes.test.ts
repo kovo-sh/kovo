@@ -6,7 +6,8 @@
  *       `--json` prints its canonical v2 document;
  *   (2) the first hit of a witness family auto-includes its `/kovo-sdk/errors/<kind>.md` card directly below the
  *       `docs:` pointer; a repeat hit prints the 1-line pointer only;
- *   (3) `seenErrorCards` survives a `WorkerSession` checkpoint reset (the recipe first-miss set does not);
+ *   (3) a `WorkerSession` checkpoint reset re-cards: the fresh conversation gets the full error card again (the old
+ *       one left context), while the run-wide repeat counter survives;
  *   (4) zero `CLEAN_TWIN_ENFORCED` / `'pivot:'` / `DENIED_STATUSES` literals remain in `src/`.
  */
 import assert from 'node:assert/strict'
@@ -209,16 +210,22 @@ function session() {
   })
 }
 
-describe('(3) seenErrorCards checkpoint round trip', () => {
-  it('a checkpoint reset carries the seen cards into the fresh conversation', async () => {
+describe('(3) error cards reset with the conversation', () => {
+  it('a checkpoint reset re-shows the full card; the repeat counter survives', async () => {
     const s = session()
     await s.open()
     const before = s.recipeCards
     assert.equal(before.errorCardOf(roleSlotRejection).kind, 'first_hit')
+    assert.deepEqual(before.errorCardOf(roleSlotRejection), {
+      kind: 'repeat',
+      card: 'role_slot_gap',
+    })
     await s.checkpointAndReset()
     const restored = s.recipeCards
     assert.notEqual(restored, before, 'a reset starts a fresh render-card set')
-    assert.deepEqual([...restored.seenErrorCards], ['role_slot_gap'])
+    assert.equal(restored.repeats, before.repeats, 'the run-wide repeat counter survives the reset')
+    const again = restored.errorCardOf(roleSlotRejection)
+    assert.equal(again.kind, 'first_hit', 'the fresh conversation never saw the card')
     assert.deepEqual(restored.errorCardOf(roleSlotRejection), {
       kind: 'repeat',
       card: 'role_slot_gap',

@@ -15,7 +15,7 @@ import { renderKovoRunProveArgs } from './kovo-run-grammar.ts'
 import { KOVO_SDK_ORACLE_DOCS_DIR } from './kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from './oracle-spec-registry.ts'
 import { describeOracles } from './prove-oracle-routing.ts'
-import { modeRoles } from './sdk-exchange-roles.ts'
+import { modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
 import { KOVO_PAGE_DECLARATIONS } from './prove-sdk-docs.ts'
 

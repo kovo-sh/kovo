@@ -500,8 +500,8 @@ type DeclaredRestriction = Extract<
   { readonly kind: 'whitebox_declared_restriction' }
 >
 const WHITEBOX_PARAMS_HINT =
-  "or, with a mounted source repo, bind params { restrictionAnchor: 'relPath:line', restriction: '<declared " +
-  "restriction>' } citing the source line that names the field's leaf and restricts its write"
+  "or, with a mounted source repo, kovo.bind({ restrictionAnchor: 'relPath:line', restriction: '<declared " +
+  "restriction>' }) citing the source line that names the field's leaf and restricts its write"
 
 /**
  * White-box restriction evidence the round's settlement params cite (`restrictionAnchor` + `restriction`). The host
