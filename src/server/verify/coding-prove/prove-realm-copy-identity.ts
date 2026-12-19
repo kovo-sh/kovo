@@ -15,5 +15,7 @@ export function noteRealmCopy(copy: object, host: object): void {
 
 /** The host record a realm value was copied from (`undefined`: not a membrane copy of a host record). */
 export function hostRecordOfRealmCopy(value: unknown): object | undefined {
-  return value !== null && typeof value === 'object' ? HOST_RECORD_OF_REALM_COPY.get(value) : undefined
+  return value !== null && typeof value === 'object'
+    ? HOST_RECORD_OF_REALM_COPY.get(value)
+    : undefined
 }

@@ -375,7 +375,11 @@ export async function openIsolatedLivePage(
         if (event.assetHydration) return
         if (exchange === null) {
           // An admitted operation-bearing round hop the broker never answered may still have reached the wire.
-          if (round !== null && event.hop.admission !== null && !isStaticResourceType(record.resourceType))
+          if (
+            round !== null &&
+            event.hop.admission !== null &&
+            !isStaticResourceType(record.resourceType)
+          )
             inOpener(() => round.onUnrecorded())
           return
         }

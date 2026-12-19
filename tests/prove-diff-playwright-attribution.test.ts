@@ -54,10 +54,25 @@ function roundOf(deleteIntent = false) {
     targetOrigin: APP,
     allowedOrigins: new Set([APP]),
     personaMap: new Map([
-      ['owner', { id: 'owner', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} }],
+      [
+        'owner',
+        {
+          id: 'owner',
+          tenant: 'tenant-a',
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
+      ],
       [
         'outsider',
-        { id: 'outsider', tenant: 'tenant-b', role: 'member', authenticated: true, routingHeaders: {} },
+        {
+          id: 'outsider',
+          tenant: 'tenant-b',
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
       ],
     ]),
     attestedCredentials: new Map(),
@@ -69,7 +84,9 @@ function roundOf(deleteIntent = false) {
     explore: false,
     session: 'r1:7',
     exchanges: [] as RecordedProveExchange[],
-    canaries: deleteIntent ? [{ kind: 'victimCanary', handle: 'h-victim', plaintext: 'victim-9' }] : [],
+    canaries: deleteIntent
+      ? [{ kind: 'victimCanary', handle: 'h-victim', plaintext: 'victim-9' }]
+      : [],
     mints: new Map(),
     mathChallenges: [],
     seq: 0,
@@ -122,7 +139,12 @@ function openLease(tap: LiveRoundTap, persona: string) {
         return inOpener(() =>
           tap.commit({
             url,
-            request: { method, resourceType: spec.resourceType ?? 'document', headers: H({}), body },
+            request: {
+              method,
+              resourceType: spec.resourceType ?? 'document',
+              headers: H({}),
+              body,
+            },
             exchange,
             exchangeRef: `${persona}-${spec.path}-${++hopSerial}`,
             sentOrder,
@@ -261,7 +283,11 @@ describe('kovo.diff multi-write ambiguity fails closed', () => {
         probe: async () => {
           const page = openLease(tap, 'outsider')
           await page.hop({ method: 'POST', path: '/analytics', resourceType: 'fetch' })
-          const id = await page.hop({ method: 'DELETE', path: '/api/notes/9', resourceType: 'fetch' })
+          const id = await page.hop({
+            method: 'DELETE',
+            path: '/api/notes/9',
+            resourceType: 'fetch',
+          })
           return pageResponse(id)
         },
       }),
@@ -336,25 +362,32 @@ describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () 
   test('ORD: only a probe phase write reaches the hook, strictly before its send tick', async () => {
     const { state, tap, counters } = roundOf(true)
     const hooks = () => counters.filter(c => c === 'coding_prove.live_round.pre_probe_hook').length
-    const anonPlanned = () => counters.filter(c => c === 'coding_prove.anon_control.pre_probe').length
+    const anonPlanned = () =>
+      counters.filter(c => c === 'coding_prove.anon_control.pre_probe').length
     // A page outside every diff, and a control-phase write: never a probe.
     await openLease(tap, 'owner').hop({ method: 'DELETE', path: '/api/notes/victim-9' })
     let observeId = ''
-    await diffOf(state).diff({
-      control: async () =>
-        openLease(tap, 'owner').hop({ method: 'DELETE', path: '/api/notes/victim-9' }),
-      probe: async () => {
-        const page = openLease(tap, 'outsider')
-        await page.hop({ path: '/notes/9' })
-        assert.equal(hooks(), 0, 'a probe-phase read never runs the hook')
-        await page.hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' }).catch(
-          () => null,
-        )
-        assert.equal(hooks(), 0, 'a raw-bytes hop is never a probe')
-      },
-    }).catch(() => undefined)
+    await diffOf(state)
+      .diff({
+        control: async () =>
+          openLease(tap, 'owner').hop({ method: 'DELETE', path: '/api/notes/victim-9' }),
+        probe: async () => {
+          const page = openLease(tap, 'outsider')
+          await page.hop({ path: '/notes/9' })
+          assert.equal(hooks(), 0, 'a probe-phase read never runs the hook')
+          await page
+            .hop({ method: 'POST', path: '/upload', bytes: true, resourceType: 'fetch' })
+            .catch(() => null)
+          assert.equal(hooks(), 0, 'a raw-bytes hop is never a probe')
+        },
+      })
+      .catch(() => undefined)
     assert.equal(hooks(), 0)
-    assert.equal(anonPlanned(), 0, 'a control-phase DELETE of the same claim plans no anonymous control')
+    assert.equal(
+      anonPlanned(),
+      0,
+      'a control-phase DELETE of the same claim plans no anonymous control',
+    )
     // The destructive click: the hook runs (in the probe phase's context) before the hop's send tick.
     let probeId = ''
     let ticksAtHook = -1
@@ -383,7 +416,10 @@ describe('Hook 1: pre-probe arms before a destructive probe-phase page hop', () 
     })
     assert.equal(out.probe, 'DELETE /api/notes/victim-9 200')
     assert.equal(hooks(), 1, 'one probe-phase write, one hook')
-    assert.ok(counters.includes('coding_prove.causal_arm.delete_anon_control.failed'), 'never blocks')
+    assert.ok(
+      counters.includes('coding_prove.causal_arm.delete_anon_control.failed'),
+      'never blocks',
+    )
     const o = (id: string) => roundHostOrder(state, id)
     assert.ok(o(observeId).doneOrder! < ticksAtHook, 'beforeRead landed before the hook ran')
     assert.ok(ticksAtHook < o(probeId).sentOrder!, 'the hook finished before the probe was sent')
