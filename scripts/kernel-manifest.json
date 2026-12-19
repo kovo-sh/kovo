@@ -255,6 +255,7 @@
     "src/server/kernel/support/forgery-plane-drift.ts",
     "src/server/kernel/support/form-bracket-path.ts",
     "src/server/kernel/support/frame-ancestors-policy.ts",
+    "src/server/kernel/support/fresh-login-mint.ts",
     "src/server/kernel/support/grant-ablation-witness.ts",
     "src/server/kernel/support/handle-veto-own-cred.ts",
     "src/server/kernel/support/host-csrf-placeholder.ts",
@@ -4121,6 +4122,16 @@
       ],
       "matchedExports": [],
       "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/support/fresh-login-mint.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
+      ]
     },
     {
       "file": "src/server/kernel/support/grant-ablation-witness.ts",

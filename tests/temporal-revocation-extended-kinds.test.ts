@@ -34,6 +34,7 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
 
 const T = 'https://app.target.test'
+const UNPROJECTED = { kind: 'unprojected', reason: 'broker_unprojected' } as const
 const xch = (
   id: string,
   seq: number,
@@ -154,6 +155,7 @@ describe('temporal_revocation revoker-issued kinds (kernel)', () => {
         responseHeaders: { 'set-cookie': 'sid=member-session; Path=/; HttpOnly' },
       }),
       denied: xch('login-denied', 7, '/api/session', 401, { ...login, responseBody: DENIED }),
+      custody: { granted: UNPROJECTED, baseline: UNPROJECTED },
     }
     const replay = xch('replay', 8, '/api/me', 200, { ...member, responseBody: PROFILE })
     const v = verdictOf(disableInput({ freshLoginDenied, postRevokeReplay: replay }))
