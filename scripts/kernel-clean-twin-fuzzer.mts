@@ -170,13 +170,20 @@ function inputFixtures(args: Args): FuzzFixture[] {
   })
 }
 
-async function main(): Promise<number> {
+/** Output sinks; the CLI entry binds them to `process.stdout` / `process.stderr`. */
+interface FuzzerIo {
+  readonly stdout: (chunk: string) => void
+  readonly stderr: (chunk: string) => void
+}
+
+/** Run the fuzzer over `argv` (the CLI args after the script path); resolves to the process exit code. */
+export async function main(argv: readonly string[], io: FuzzerIo): Promise<number> {
   const started = performance.now()
   let args: Args
   let fixtures: FuzzFixture[]
   let misses: SeedMiss[] = []
   try {
-    args = parseArgs(process.argv.slice(2))
+    args = parseArgs(argv)
     fixtures = inputFixtures(args)
     if (args.scenarios) {
       const seeded = await scenarioFixtures()
@@ -184,30 +191,27 @@ async function main(): Promise<number> {
       misses = seeded.misses
     }
   } catch (err) {
-    process.stderr.write(
-      `kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`,
-    )
+    io.stderr(`kernel-clean-twin-fuzzer: ${err instanceof Error ? err.message : String(err)}\n`)
     return 2
   }
   const fuzzed = fuzzCleanTwins(fixtures, evaluate)
   const report = { ...fuzzed, skippedBaselines: [...misses, ...fuzzed.skippedBaselines] }
   const ms = Math.round(performance.now() - started)
-  if (args.json) process.stdout.write(`${JSON.stringify({ ...report, elapsedMs: ms }, null, 2)}\n`)
+  if (args.json) io.stdout(`${JSON.stringify({ ...report, elapsedMs: ms }, null, 2)}\n`)
   for (const b of report.skippedBaselines)
-    process.stderr.write(
+    io.stderr(
       `kernel-clean-twin-fuzzer: baseline ${b.fixture} does not confirm (${String(b.rejectedBy)}); skipped\n`,
     )
   if (report.counterexamples.length > 0) {
-    for (const c of report.counterexamples)
-      process.stderr.write(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
-    process.stderr.write(
+    for (const c of report.counterexamples) io.stderr(`CLEAN_TWIN_FP ${JSON.stringify(c)}\n`)
+    io.stderr(
       `kernel-clean-twin-fuzzer: FAIL ${report.counterexamples.length} adversarial clean-twin mutant(s) confirmed ` +
         `(0.0% FP contract broken) — fix the kernel before R3-05 review\n`,
     )
     return 1
   }
   if (report.appliedCount === 0) {
-    process.stderr.write(
+    io.stderr(
       `kernel-clean-twin-fuzzer: VACUOUS ${report.fixtures} fixture(s), 0 applied mutants — nothing was fuzzed\n`,
     )
     return 2
@@ -215,10 +219,15 @@ async function main(): Promise<number> {
   const summary =
     `kernel-clean-twin-fuzzer: OK fixtures=${report.fixtures} applied=${report.appliedCount} ` +
     `skipped=${report.skipped.length} fp=0 elapsedMs=${ms}\n`
-  if (args.json) process.stderr.write(summary)
-  else process.stdout.write(summary)
+  if (args.json) io.stderr(summary)
+  else io.stdout(summary)
   return 0
 }
 
-assertLocalHeavyAllowed('kernel-clean-twin-fuzzer') // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`
-process.exitCode = await main()
+if (import.meta.main) {
+  assertLocalHeavyAllowed('kernel-clean-twin-fuzzer') // LOCAL_DISABLED_FORBID_HEAVY: exit 75 where the pool parks `local`
+  process.exitCode = await main(process.argv.slice(2), {
+    stdout: chunk => process.stdout.write(chunk),
+    stderr: chunk => process.stderr.write(chunk),
+  })
+}
