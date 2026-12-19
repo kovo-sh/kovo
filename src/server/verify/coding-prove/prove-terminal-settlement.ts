@@ -16,6 +16,7 @@ import {
   mintRoundOobCanary,
   NO_OOB_ATTESTATION,
   OOB_MINT_USAGE,
+  openOobDrainWindow,
 } from './prove-oob-custody.ts'
 import { attestOobRoundWithHostArms, type OobHostArmPort } from './prove-oob-escalation.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -36,6 +37,9 @@ function oobHostArmPort(
   input: ProofScriptInput,
 ): OobHostArmPort {
   const port = core.oobCustody
+  // The round's ONE drain window, opened at round close: the plain attest, the brokered inert control re-attest and
+  // every escalation rung settle inside it (never a fresh window per attest).
+  const drain = openOobDrainWindow(effectiveRoundSignal(state.signal))
   return {
     internalSentinel: () => internalSentinelOf(port),
     addressClass: () =>
@@ -66,7 +70,7 @@ function oobHostArmPort(
         },
         ...{ mints: state.oobMints, recordedRefs: state.exchanges.map(e => e.exchangeId) },
         readbackRefs: state.exchanges.filter(e => e.roleTag === 'afterRead').map(e => e.exchangeId),
-        roundSignal: effectiveRoundSignal(state.signal),
+        drain,
         onKernelEvaluated: nonAuthzKernelTap(core),
         causalCore: core,
         onCounter: core.onCounter,

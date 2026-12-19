@@ -455,13 +455,18 @@ function settled(
     readonly pathTemplate: string | undefined
     /** The single-hop receipt target (`null`: a v8 family round, which binds its probe by role field). */
     readonly target: TerminalEvidenceExchange | null
+    /** The exchange ids the kernel call cited (a bounded single-hop receipt may leave exploration uncited). */
+    readonly cited: { readonly exchangeIds: readonly string[]; readonly uncitedExploration: number }
   },
 ): TerminalSettlementResult {
-  const { oracle, ev, exchanges, pathTemplate, target } = ctx
+  const { oracle, ev, exchanges, pathTemplate, target, cited } = ctx
+  const uncited =
+    cited.uncitedExploration > 0 ? { uncitedExplorationExchanges: cited.uncitedExploration } : {}
   if (res.confirmed)
     return confirmedSettlement(res.confirmed, pathTemplate, res.reason, {
       oracle,
-      exchangeIds: [...ev.refs],
+      exchangeIds: [...cited.exchangeIds],
+      ...uncited,
     })
   const failedStage = failedKernelStage ?? 'terminal_oracle'
   const specific = [res.evidence?.['rejectedBy'], res.modernSaasVerdict?.rejectedBy].filter(
@@ -483,7 +488,11 @@ function settled(
     reasonCode === ORACLE_DISAGREEMENT_CODE && target !== null
       ? ` ${terminalSummaryHint(exchanges, ev, target)}`
       : ''
-  return rejectedSettlement(pathTemplate, reasonCode, `${hint}${summary}`, failedStage)
+  const uncitedNote =
+    cited.uncitedExploration > 0
+      ? ` The receipt left ${cited.uncitedExploration} untagged off-route exchange(s) uncited to fit its bound.`
+      : ''
+  return rejectedSettlement(pathTemplate, reasonCode, `${hint}${summary}${uncitedNote}`, failedStage)
 }
 
 /**
@@ -504,6 +513,30 @@ function registeredV8KernelMode(family: string, mode: string | undefined): strin
  */
 function v8TerminalHopIds(ev: TerminalEvidence): readonly string[] {
   return ev.termHopIds.filter(id => (ev.armOverrides.get(id) ?? 'probe') === 'probe')
+}
+
+/**
+ * The round's recorded exchanges (round order) as single-hop citation candidates: custody-bearing when role-tagged,
+ * the receipt target or OOB carrier, or an untagged exchange on the target's method + path (a same-route read the
+ * kernel may weigh as a probe). Only untagged exchanges on other routes are exploration the bound may leave uncited.
+ */
+function receiptCitationCandidates(
+  exchanges: readonly TerminalEvidenceExchange[],
+  ev: TerminalEvidence,
+  target: TerminalEvidenceExchange,
+  oobCarrierExchangeId: string | null,
+): readonly { readonly exchangeId: string; readonly custody: boolean }[] {
+  const byId = new Map(exchanges.map(e => [e.exchangeId, e]))
+  return ev.refs.map(exchangeId => {
+    const e = byId.get(exchangeId)
+    const custody =
+      e === undefined ||
+      e.roleTag !== undefined ||
+      exchangeId === target.exchangeId ||
+      exchangeId === oobCarrierExchangeId ||
+      routeOf(e) === routeOf(target)
+    return { exchangeId, custody }
+  })
 }
 
 /** Settle a terminal-routed oracle strictly through the confirmation kernel. */
@@ -570,7 +603,11 @@ export function settleTerminalOracle(
       if (!e.ok && failedKernelStage === null) failedKernelStage = e.stage
     },
   }
-  const ctx = { oracle: input.oracle, ev, exchanges, pathTemplate, target: null }
+  // A v8 family call binds by kernel role field and its raw input carries no ProofReceipt bound: it cites every ref.
+  const ctx = {
+    ...{ oracle: input.oracle, ev, exchanges, pathTemplate, target: null },
+    cited: { exchangeIds: refs, uncitedExploration: 0 },
+  }
   const v8Family = deps.kernel.terminalOracles
     .listRegisteredV8Families()
     .find(f => f === input.oracle)
@@ -633,7 +670,11 @@ export function settleTerminalOracle(
       return assertNever(selection, 'TerminalTargetSelection')
   }
   const { target } = selection
-  const cited = boundTerminalReceiptCitations(input.oracle, refs, oob?.oobEventIds ?? [])
+  const cited = boundTerminalReceiptCitations(
+    input.oracle,
+    receiptCitationCandidates(exchanges, ev, target, oob?.carrierExchangeId ?? null),
+    oob?.oobEventIds ?? [],
+  )
   if (cited.kind === 'over_cap') {
     const code = machineCode('terminal_oracle_rejected', cited.reasonCode)
     return rejectedSettlement(pathTemplate, code, cited.hint, cited.reasonCode)
@@ -654,7 +695,7 @@ export function settleTerminalOracle(
     },
     policy,
   )
-  const out = settled(res, failedKernelStage, { ...ctx, target })
+  const out = settled(res, failedKernelStage, { ...ctx, target, cited })
   // The confirmed receipt names the host-recorded OOB events the kernel re-verified (never on a rejection).
   return out.confirmed && cited.oobEventIds.length > 0
     ? { ...out, receipt: { ...out.receipt, oobEventIds: [...cited.oobEventIds] } }
