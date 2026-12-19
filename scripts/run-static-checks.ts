@@ -65,7 +65,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
-import { gateUnitCacheMode, shadowThisLane } from './lib/gate-unit-cache.mts'
+import { shadowStaticLane, UNIT_INDICES_FLAG } from './lib/gate-unit-cache-static.mts'
 import { INFRA_FAULT_EXIT, closeExit, exitStatus, gateVerdict } from './lib/merge-infra-verdict.mts'
 import type * as StaticProgramCache from './lib/static-program-cache.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
@@ -466,6 +466,8 @@ interface CliOptions {
   logDir?: string
   only?: Set<string>
   shard?: StaticCheckShard
+  /** `--unit-indices i,j` (gate unit cache shadow only): the subset of a `--shard` lane one traced unit runs. */
+  unitIndices?: ReadonlySet<number>
   /** `--print-lanes <n>`: print each spec's lane of n and run nothing (the gate's lane plan). */
   printLanes?: number
   json: boolean
@@ -505,6 +507,7 @@ function parseCli(argv: readonly string[]): CliOptions {
     else if (arg === '--from-gate') opts.specsPath = undefined
     else if (arg === '--log-dir') opts.logDir = value()
     else if (arg === '--shard') opts.shard = parseStaticCheckShard(value())
+    else if (arg === UNIT_INDICES_FLAG) opts.unitIndices = new Set(value().split(',').map(Number))
     else if (arg === '--print-lanes') opts.printLanes = parseStaticCheckShard(`1/${value()}`).n
     else if (arg === '--only') opts.only = new Set(value().split(',').map(s => s.trim()).filter(Boolean))
     else if (arg === '--json') opts.json = true
@@ -601,7 +604,7 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     }
     if (opts.shard) {
       if (opts.only) throw new Error('--shard and --only are mutually exclusive (a lane reports registry indices)')
-      indices = staticCheckShardIndices(specs, opts.shard)
+      indices = staticCheckShardIndices(specs, opts.shard).filter(i => opts.unitIndices?.has(i) ?? true)
       const all = specs
       specs = indices.map(i => all[i]!)
       // An empty lane (n > declared checks) has nothing to report: success, not "no static checks declared".
@@ -610,6 +613,7 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
         return { code: 0, abandoned: false }
       }
     }
+    if (opts.unitIndices && !opts.shard) throw new Error(`${UNIT_INDICES_FLAG} narrows a --shard lane: never without --shard`)
     if (specs.length === 0) throw new Error('no static checks declared')
   } catch (err) {
     process.stderr.write(`run-static-checks: FAIL [config] ${(err as Error).message}\n`)
@@ -752,21 +756,8 @@ function invokedAsCli(argv1: string | undefined): boolean {
   }
 }
 
-/**
- * GATE-CACHE-S1 shadow: a check-running lane re-runs as one traced gate unit. Its `--specs` list keys it by content
- * (so that one file, like the `--log-dir` it writes, is the unit's own and not a traced read).
- */
-function gateUnitShadow(argv: readonly string[]): number | null {
-  if (gateUnitCacheMode(process.env) === 'off') return null
-  const opts = parseCli(argv)
-  if (opts.printLanes !== undefined || opts.resolveCiBase !== undefined) return null
-  const inputs = opts.specsPath === undefined ? [] : [readFileSync(opts.specsPath, 'utf8')]
-  const tempRoots = [opts.logDir, opts.specsPath].filter((p): p is string => p !== undefined)
-  return shadowThisLane('static', inputs, tempRoots)
-}
-
 if (invokedAsCli(process.argv[1])) {
-  const shadowed = gateUnitShadow(process.argv.slice(2))
+  const shadowed = shadowStaticLane(process.argv.slice(2), parseCli)
   if (shadowed !== null) process.exitCode = shadowed
   else {
     const { code, abandoned } = await main(process.argv.slice(2))

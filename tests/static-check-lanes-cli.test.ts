@@ -140,3 +140,57 @@ test('gate-static.sh runs real --shard lanes; each watcher follows the lane that
   assert.equal(new Set(pidOf.values()).size, 3, 'three parallel lane processes')
   assert.equal(readFileSync(join(logs, 'static-firstfail'), 'utf8'), 'label check-b')
 })
+
+test('shadow unit cache: a --shard lane runs as an isolated bedrock unit + the rest; every check still runs once', () => {
+  const root = join(scratch, 'shadow')
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  symlinkSync(RUNNER, join(root, 'scripts/run-static-checks.ts'))
+  const ids = ['check-a', 'check-range', 'check-kernel-reader', 'check-b']
+  for (const id of ids) {
+    writeFileSync(
+      join(root, `scripts/${id}.mts`),
+      "import { appendFileSync } from 'node:fs'\n" +
+        // A check whose source names the kernel manifest runs isolated: a kernel read pins its unit fresh.
+        (id === 'check-kernel-reader'
+          ? "export const MANIFEST = 'scripts/kernel-manifest.json'\n"
+          : '') +
+        `export function main(): number {\n  appendFileSync('ran.txt', '${id} ' + process.pid + '\\n')\n` +
+        `  return ${id === 'check-b' ? 1 : 0}\n}\n`,
+    )
+  }
+  const rows = ids.map(
+    id => `label ${id}\tnode\tscripts/${id}.mts${id === 'check-range' ? '\t--base\tmain' : ''}`,
+  )
+  writeFileSync(join(root, 'plan.tsv'), `${rows.join('\n')}\n`)
+  const logs = join(root, 'logs')
+  mkdirSync(logs)
+  const r = spawnSync(
+    process.execPath,
+    [RUNNER, '--specs', 'plan.tsv', '--shard', '1/1', '--log-dir', logs],
+    {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(root, 'cache') },
+    },
+  )
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
+  const units = r.stderr.split('\n').filter(l => l.startsWith('GATE_UNIT_SHADOW unit='))
+  assert.equal(units.length, 2, r.stderr)
+  assert.match(units[0]!, /--unit-indices 1,2 would=fresh reason=bedrock:commit_range:--base /)
+  assert.match(units[1]!, /--unit-indices 0,3 would=/)
+  assert.match(r.stderr, /^GATE_UNIT_SHADOW_SUMMARY lane=static role=local units=2 /m)
+  for (const [i, id] of ids.entries())
+    assert.equal(
+      readFileSync(join(logs, `static-${i}.rc`), 'utf8').trim(),
+      id === 'check-b' ? '1' : '0',
+    )
+  const ran = readFileSync(join(root, 'ran.txt'), 'utf8').trim().split('\n')
+  assert.deepEqual(
+    ran.map(l => l.split(' ')[0]).sort(),
+    [...ids].sort(),
+    'every check ran exactly once',
+  )
+  const bad = printLanes(root, 'plan.tsv', '--unit-indices', '0')
+  assert.equal(bad.status, 2)
+  assert.match(bad.stderr, /--unit-indices narrows a --shard lane/)
+})

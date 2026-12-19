@@ -1,5 +1,6 @@
 /**
- * Gate unit tracer (`scripts/lib/test-import-trace.mts`) over real traced unit processes:
+ * Gate unit tracer (`scripts/lib/test-import-trace.mts` + `gate-unit-cache-tracer-hooks.mts`) over real traced unit
+ * processes:
  *
  * - A failed resolve records what it probed: the literal path (`absent`) and its dir listing (extension / index
  *   variants), so planting the missing module after a recorded PASS is a miss, never a stale hit.
@@ -7,56 +8,17 @@
  *   outside path arg: the git child is an untraced escape and the unit is uncacheable.
  */
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { twin as fixtureTwin } from './helpers/gate-unit-tracer-fixture.ts'
 
-import { openGateUnitSession, runTracedUnit, type Lookup } from '../scripts/lib/gate-unit-cache.mts'
-
-const TRACER_SRC = fileURLToPath(new URL('../scripts/lib/test-import-trace.mts', import.meta.url))
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-absent-gitdir-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
-const tracerJs = stripTypeScriptTypes(readFileSync(TRACER_SRC, 'utf8'))
 
-/** A synthetic checkout (`app-a`) holding the tracer and `unit.mjs`; `run` records one shadowed unit lookup. */
-function twin(name: string, unit: string) {
-  const root = join(scratch, name)
-  const tracer = join(root, 'scripts', 'lib', 'test-import-trace.mjs')
-  mkdirSync(dirname(tracer), { recursive: true })
-  writeFileSync(tracer, tracerJs)
-  writeFileSync(join(root, 'unit.mjs'), unit)
-  const lines: string[] = []
-  const run = (extra: Readonly<Record<string, string>> = {}): Lookup => {
-    const session = openGateUnitSession({
-      lane: 'twin',
-      root,
-      jobs: 1,
-      env: {
-        KOVO_GATE_UNIT_CACHE: 'shadow',
-        KOVO_CACHE_DIR: join(scratch, `${name}-cache`),
-        KOVO_TMPDIR: scratch,
-      },
-      log: l => lines.push(l),
-    })
-    assert.ok(session)
-    const env = { PATH: process.env.PATH ?? '/usr/bin:/bin', ...extra }
-    const u = session.begin({ name: 'unit', argv: ['unit.mjs'], env, tempRoots: [], inputs: [] })
-    const r = runTracedUnit(u, {
-      tracer,
-      execArgv: [],
-      script: 'unit.mjs',
-      args: [],
-      cwd: root,
-      env,
-    })
-    assert.equal(r.status, 0, lines.join('\n'))
-    return r.lookup
-  }
-  return { root, run }
-}
+/** A synthetic checkout (`app-a`) holding the tracer and `unit.mjs` (`tests/helpers/gate-unit-tracer-fixture.ts`). */
+const twin = (name: string, unit: string) => fixtureTwin(scratch, name, unit)
 
 test('failed ESM resolve: planting the probed module after a recorded PASS is a miss', () => {
   const t = twin('absent-esm', `try { await import('./missing.mjs') } catch {}\n`)

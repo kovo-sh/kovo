@@ -1,5 +1,9 @@
 /**
- * GATE-CACHE-S2 guards (`scripts/lib/gate-unit-cache-store.mts`, the `remote-gate-memo.mts` unit transport): the
+ * GATE-CACHE-S2b-1 twins, handshakes and verdict hygiene (each a real traced unit root over a synthetic checkout,
+ * `tests/helpers/gate-unit-tracer-fixture.ts`): `process.execve`, Worker handshakes (`eval` Workers taint),
+ * first-attempt-only recording, the trace-diff falsifier, and the kernel blob-equality counterfactual.
+ *
+ * GATE-CACHE-S2 store guards (`scripts/lib/gate-unit-cache-store.mts`, the `remote-gate-memo.mts` unit transport): the
  * coordinator store, its key custody and dispatch ledger, and a seed / pull round trip. Loopback: the coordinator and
  * each gate "node" are separate dirs, and each node gate is a real traced unit (`runTracedUnit`, the unit tracer
  * preloaded) recording into its own store. The generated sh lines run under a real `sh` in tests/remote-gate-memo.test.ts.
@@ -17,11 +21,9 @@ import {
   statSync,
   writeFileSync,
 } from 'node:fs'
-import { stripTypeScriptTypes } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
-import { fileURLToPath } from 'node:url'
 
 import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
 import {
@@ -33,24 +35,147 @@ import {
   producerOf,
   unitIndexDigest,
 } from '../scripts/lib/gate-unit-cache-store.mts'
-import { openGateUnitSession, runTracedUnit } from '../scripts/lib/gate-unit-cache.mts'
+import {
+  openGateUnitSession,
+  runTracedUnit,
+  type ShadowUnit,
+} from '../scripts/lib/gate-unit-cache.mts'
 import {
   openRemoteGateUnit,
   REMOTE_GATE_UNIT_MARKER,
   takeRemoteGateUnitLine,
 } from '../scripts/lib/remote-gate-memo.mts'
+import { entries, PATH, twin, writeUnitTracer } from './helpers/gate-unit-tracer-fixture.ts'
 
-const LIB = join(dirname(fileURLToPath(import.meta.url)), '..', 'scripts', 'lib')
-const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2-'))
+const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2b-twins-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
-const repo = join(scratch, 'repo')
-mkdirSync(repo)
+
+test('process.execve: the taint is on disk before the image is replaced (no exit handshake ever comes)', () => {
+  const t = twin(scratch, 'execve', `process.execve('/bin/sh', ['sh', '-c', 'exit 0'])\n`)
+  assert.deepEqual(t.run(), { would: 'uncacheable', reason: 'untraced_child:execve:sh' })
+  assert.deepEqual(entries(t), [])
+})
+
+test('Worker thread: it answers its own handshakes, so a file only the worker read is an input', () => {
+  const t = twin(
+    scratch,
+    'worker',
+    `import { Worker } from 'node:worker_threads'\n` +
+      `await new Promise(res => new Worker(new URL('./w.mjs', import.meta.url)).on('exit', res))\n`,
+    {
+      'w.mjs': `import { readFileSync } from 'node:fs'\nreadFileSync('worker-only.txt')\n`,
+      'worker-only.txt': '1',
+    },
+  )
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  writeFileSync(join(t.root, 'worker-only.txt'), '2')
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'read_changed:worker-only.txt' })
+})
+
+test('eval Worker: it never runs the tracer preload, so it is an untraced child', () => {
+  const t = twin(
+    scratch,
+    'evalworker',
+    `import { Worker } from 'node:worker_threads'
+` + `await new Promise(res => new Worker('0', { eval: true }).on('exit', res))\n`,
+  )
+  assert.deepEqual(t.run(), { would: 'uncacheable', reason: 'untraced_child:worker:eval' })
+})
+
+test('first attempt only: a retry PASS is logged uncacheable and never recorded', () => {
+  const t = twin(
+    scratch,
+    'retry',
+    `import { readFileSync } from 'node:fs'\nreadFileSync('r.txt')\n`,
+    {
+      'r.txt': 'r',
+    },
+  )
+  const spec = {
+    name: 'unit',
+    argv: ['unit.mjs'],
+    env: { PATH },
+    tempRoots: [],
+    inputs: [],
+    runs: [],
+  }
+  const cmd = {
+    tracer: t.tracer,
+    execArgv: [],
+    script: 'unit.mjs',
+    args: [],
+    cwd: t.root,
+    env: spec.env,
+  }
+  for (const attempt of [
+    'overlap_flake_retry',
+    'contended_timeout_retry',
+    'warm_fallback_rerun',
+  ] as const) {
+    const u = t.session().begin(spec)
+    // The runner's re-run of a failed file: the same traced root, finished as that attempt.
+    const retried: ShadowUnit = { env: u.env, finish: o => u.finish({ ...o, attempt }) }
+    const r = runTracedUnit(retried, cmd)
+    assert.equal(r.status, 0, t.lines.join('\n'))
+    assert.deepEqual(r.lookup, { would: 'uncacheable', reason: `retry_attempt:${attempt}` })
+    assert.deepEqual(existsSync(join(t.cache, 'gate-unit-cache')) ? entries(t) : [], [])
+  }
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  assert.equal(entries(t).length, 1)
+})
+
+test('trace-diff falsifier: a would-hit run reading what its stored trace lacks logs a divergence', () => {
+  // `gate.txt` sits in the unit's own temp root (never an input): flipping it changes what the unit reads.
+  const own = join(scratch, 'divergence-own')
+  mkdirSync(own, { recursive: true })
+  const t = twin(
+    scratch,
+    'divergence',
+    `import { readFileSync } from 'node:fs'\n` +
+      `if (readFileSync(${JSON.stringify(join(own, 'gate.txt'))}, 'utf8') === 'yes') readFileSync('extra.txt')\n`,
+    { 'extra.txt': 'e' },
+  )
+  writeFileSync(join(own, 'gate.txt'), 'no')
+  assert.deepEqual(t.run({}, [own]), { would: 'miss', reason: 'no_entry' })
+  writeFileSync(join(own, 'gate.txt'), 'yes')
+  assert.equal(t.run({}, [own]).would, 'hit')
+  assert.match(
+    t.lines.find(l => l.startsWith('GATE_UNIT_SHADOW_TRACE_DIVERGENCE')) ?? '',
+    /^GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=twin:unit entry=[0-9a-f]{64} read=path:extra\.txt$/,
+  )
+})
+
+test('kernel: a kernel-manifest read is fresh bedrock, never cached, scored against a blob-equality counterfactual', () => {
+  const t = twin(
+    scratch,
+    'kernel',
+    `import { readFileSync } from 'node:fs'\nreadFileSync('src/server/core/k.ts')\n`,
+    {
+      'scripts/kernel-manifest.json': JSON.stringify({
+        version: 1,
+        files: ['src/server/core/k.ts'],
+      }),
+      'src/server/core/k.ts': 'export {}\n',
+    },
+  )
+  assert.deepEqual(t.run(), { would: 'fresh', reason: 'bedrock:kernel_read:src/server/core/k.ts' })
+  assert.match(t.lines.at(-1)!, / blob_eq=miss$/)
+  assert.deepEqual(t.run(), { would: 'fresh', reason: 'bedrock:kernel_read:src/server/core/k.ts' })
+  assert.match(t.lines.at(-1)!, / blob_eq=hit$/)
+  assert.deepEqual(entries(t), [])
+})
+
+// ---- GATE-CACHE-S2 coordinator store and unit transport ----
+
+const storeScratch = join(scratch, 'store')
+const repo = join(storeScratch, 'repo')
+mkdirSync(repo, { recursive: true })
 const toolchain = gateToolchain(repo)
 
 let n = 0
 /** A fresh coordinator: its own data (custody) and cache (store) dirs, outside `repo`. */
 function coordinator() {
-  const dir = join(scratch, `coord-${n++}`)
+  const dir = join(storeScratch, `coord-${n++}`)
   const env = { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
   const lines: string[] = []
   const store = openCoordinatorStore({ env, repoDir: repo, log: l => lines.push(l) })
@@ -155,7 +280,7 @@ test('key custody: mode 0600 outside the repo; a widened key or a key dir inside
     () => openCoordinatorStore({ env: c.env, repoDir: repo, log: () => {} }),
     /must be 0600/,
   )
-  const inside = { KOVO_DATA_DIR: join(repo, '.data'), KOVO_CACHE_DIR: join(scratch, 'x') }
+  const inside = { KOVO_DATA_DIR: join(repo, '.data'), KOVO_CACHE_DIR: join(storeScratch, 'x') }
   assert.throws(
     () => openCoordinatorStore({ env: inside, repoDir: repo, log: () => {} }),
     /inside the repo/,
@@ -180,7 +305,7 @@ test('key custody: mode 0600 outside the repo; a widened key or a key dir inside
 })
 
 test('toolchain skew: a replica recorded under another node reports miss reason=toolchain:node', () => {
-  const dir = join(scratch, 'replica', hex('b'))
+  const dir = join(storeScratch, 'replica', hex('b'))
   mkdirSync(dir, { recursive: true })
   const skewed = JSON.parse(body(merge('run-4'), { toolchain: { ...toolchain, node: 'v0.0.0' } }))
   writeFileSync(join(dir, `${hex('d')}.json`), JSON.stringify({ body: skewed, mac: hex('e') }))
@@ -201,12 +326,7 @@ test('toolchain skew: a replica recorded under another node reports miss reason=
 })
 
 /** The checkout every node gates (`app-a`): the unit tracer (type-stripped once), the unit, its fixture. */
-const tracer = join(repo, 'scripts', 'lib', 'test-import-trace.mjs')
-mkdirSync(dirname(tracer), { recursive: true })
-writeFileSync(
-  tracer,
-  stripTypeScriptTypes(readFileSync(join(LIB, 'test-import-trace.mts'), 'utf8')),
-)
+const tracer = writeUnitTracer(join(repo, 'scripts', 'lib'))
 writeFileSync(
   join(repo, 'unit.mjs'),
   `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
@@ -215,13 +335,13 @@ writeFileSync(join(repo, 'fixture.json'), '{"a":1}')
 
 /** One node gate: a shadow session as the gate script's env sets it (producer, node cache) over one traced unit. */
 function runNode(name: string, producer: string) {
-  const cache = join(scratch, `${name}-cache`)
+  const cache = join(storeScratch, `${name}-cache`)
   const lines: string[] = []
   const env = {
     KOVO_GATE_UNIT_CACHE: 'shadow',
     KOVO_GATE_UNIT_PRODUCER: producer,
     KOVO_CACHE_DIR: cache,
-    KOVO_TMPDIR: scratch,
+    KOVO_TMPDIR: storeScratch,
   }
   const session = openGateUnitSession({
     lane: 'rt',
@@ -238,6 +358,7 @@ function runNode(name: string, producer: string) {
     env: unitEnv,
     tempRoots: [],
     inputs: [],
+    runs: [],
   })
   const run = { tracer, execArgv: [], script: 'unit.mjs', args: [], cwd: repo, env: unitEnv }
   const r = runTracedUnit(u, run)
@@ -276,9 +397,9 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   // What `remoteGateUnitSeedLines` writes on the node: each signed record under <store>/<index>/<digest>.json.
   const [seed] = c.store.seedRecords()
   assert.ok(seed && second.seedLines.some(l => l.includes(`/${seed.index}/${seed.digest}.json`)))
-  mkdirSync(join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index), { recursive: true })
+  mkdirSync(join(storeScratch, 'node-b-cache', 'gate-unit-cache', seed.index), { recursive: true })
   writeFileSync(
-    join(scratch, 'node-b-cache', 'gate-unit-cache', seed.index, `${seed.digest}.json`),
+    join(storeScratch, 'node-b-cache', 'gate-unit-cache', seed.index, `${seed.digest}.json`),
     seed.text,
   )
   const b = runNode('node-b', 'pre-enqueue:run-b')

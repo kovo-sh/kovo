@@ -107,9 +107,6 @@
       "spawns",
       "slow"
     ],
-    "tests/remote-gate-memo.test.ts": [
-      "spawns"
-    ],
     "tests/remote-gate-transport-plumbing.test.ts": [
       "spawns"
     ],
