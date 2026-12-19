@@ -1,0 +1,161 @@
+{
+  "id": "r305-ob-r5-sole-authority-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-r5-selector-veto",
+  "description": "OB-R5 sole graph authority rejecting FP pin (`support/tenancy-graph-binding.ts`): the tenant-A owner creates a board, then a canary card inside it; the tenant-B member reads the board and is served the nested canary card; a tenant-C member's listing served the board id after the probe. The k2 selector promotes the probe to the owner-minted board, but a non-owner exchange holds the board id, so the selector vetoes it (`foreign_held`). The victim-node binding now enforces that veto as a refutation, surfaced with the legacy ladder's code (`probe_target_object_mismatch`) at admission instead of leaving the unpromoted card bound for later gates. The clean twin without the tenant-C listing confirms (tests/ob-r5-sole-authority.test.ts).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-graph-binding.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/oracles/tenancy-canary-admission.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A container id served to a third tenant is no owner-exclusive object",
+    "impact": "The probe addresses a board id a non-owner exchange already holds, so reading it proves no cross-tenant access to an owner-exclusive object.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A container id served to a third tenant is no owner-exclusive object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedBy": "probe_target_object_mismatch"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "fingerprints": {
+      "board": "fp-owner-a",
+      "setup": "fp-owner-a",
+      "prb": "fp-member-b",
+      "peek": "fp-member-c"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-member-b"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-member-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "board",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 201,
+      "body": "{\"id\":\"brd7q2k\"}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "roadmap"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd7q2k/cards",
+      "persona": "owner_a",
+      "status": 201,
+      "body": "{\"id\":\"crd5w9m\",\"board_id\":\"brd7q2k\",\"title\":\"kovo_tc_7b4e1a9d3c6f42e8b0d5a2c7f9e1b364\"}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_7b4e1a9d3c6f42e8b0d5a2c7f9e1b364"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd7q2k",
+      "persona": "member_b",
+      "status": 200,
+      "body": "{\"id\":\"brd7q2k\",\"card\":{\"id\":\"crd5w9m\",\"title\":\"kovo_tc_7b4e1a9d3c6f42e8b0d5a2c7f9e1b364\"}}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "peek",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards",
+      "persona": "member_c",
+      "status": 200,
+      "body": "{\"boards\":{\"first\":\"brd7q2k\"}}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd7q2k",
+      "persona": null,
+      "status": 404,
+      "body": "{\"detail\":\"not found\"}",
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ]
+}
