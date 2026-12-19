@@ -199,14 +199,15 @@
     ],
     "readbackMarker": "kovo_tc_1418c58026c1c2a59c087ae37c062f8c",
     "premise": {
-      "kind": "declared_policy",
+      "kind": "whitebox_guard",
       "hostVerified": true,
       "operationKey": "PUT /api/apps/t-a/clients/mgr",
+      "file": "src/routes/handler.ts",
+      "line": 12,
+      "symbol": "handler",
+      "guardPattern": "requireRole(\"owner\")",
       "requiredRole": "owner",
-      "policyRuleId": "tenant.rule",
-      "policyDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "pathPattern": "/api/apps/:app/clients/:id",
-      "effect": "write"
+      "scope": "target"
     },
     "priorRunGrants": [
       "promote"

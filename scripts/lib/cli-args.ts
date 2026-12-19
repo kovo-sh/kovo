@@ -85,8 +85,6 @@ export interface CliOptions {
   /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The engine skips the full-repo floor crawl and the
    *  depth-0 browser seed (the 1-GET/persona auth preflight still runs) and the Root brief points at the report. */
   focusReport?: true
-  /** `--policy <path>`: operator-declared `kovo.role-policy/v1` file (JSON / YAML) armed for this scan's origins. */
-  policyPath?: string
   /** Dual-Role Code Auditor backend (`--auditor-*`; absent => the default single-model auditor). */
   auditorBackend?: CodeAuditorBackendConfig
   help: boolean
@@ -99,7 +97,6 @@ export function formatCliHelp(): string {
     'Usage:',
     '  kovo scan [options]',
     '  kovo seed synthesize | apply | verify [options]   (see "kovo seed --help")',
-    '  kovo policy draft --repo <dir> --out <path>       Draft a reviewable --policy file (see "kovo policy help")',
     '  kovo doctor --json                                Host readiness + model source (one kovo.agent/v1 envelope)',
     '  kovo agent-help [--json]                          Print the coding-agent guide (docs/agent/SKILL.md)',
     '',
@@ -148,8 +145,6 @@ export function formatCliHelp(): string {
     '                             The run is stamped scoredBenchmarkEligible=false (never scored as unassisted)',
     '  --focus-report             Seeded-lead micro-run over --report (required): skip the deterministic floor crawl',
     '                             and the browser seed (the 1-GET/persona auth preflight still runs); agentic only',
-    '  --policy <path>            Operator-declared kovo.role-policy/v1 rules (JSON / YAML; draft one with',
-    '                             "kovo policy draft"): host-bound role premises the confirmation kernel still proves',
     '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
     ...AUDITOR_BACKEND_HELP,
     '  -h, --help                 Show this help message',
@@ -361,10 +356,6 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
         break
       case '--focus-report':
         opts.focusReport = true
-        break
-      case '--policy':
-        if (opts.policyPath !== undefined) throw new Error('--policy may be given only once.')
-        opts.policyPath = resolve(nextValue(arg, i++))
         break
       case '--goal':
         opts.goal = nextValue(arg, i).trim()

@@ -5,15 +5,10 @@
  * on a parent route never proves a role guard on a distinct child route). A legacy decoded premise of that kind still
  * reaches premise validation and fails closed (`unknown_premise_kind`) on every binary corpus transcript: the
  * T5-binary shared-child asset, the re-encoded member sighting and the owner upload on a member-readable child.
- * Also pins the declared-policy loader: an unedited `decision: UNREVIEWED` draft never loads.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import {
-  parseDeclaredRolePolicy,
-  type DeclaredPolicyGrammar,
-} from '../src/server/boundary/policy/declared-role-policy.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
@@ -126,36 +121,3 @@ for (const CORPUS_ID of CORPUS_PINS)
     }
     rejects(input, 'unknown_premise_kind', CORPUS_ID)
   })
-
-const GRAMMAR: DeclaredPolicyGrammar = {
-  isRuleId: id => id.length > 0,
-  isConcretePattern: p => p.startsWith('/') && p !== '/**',
-  patternCoversProbe: () => false,
-  methodOf: () => null,
-  roleRank: () => -1,
-}
-const RULE = {
-  id: 'r1-delete',
-  summary: 'Only owners delete documents.',
-  methods: ['DELETE'],
-  pathPatterns: ['/api/documents/:id'],
-  requiredRole: 'owner',
-  effect: 'delete',
-}
-
-test('c88-w0-k1 declared policy: an unedited UNREVIEWED draft never loads', () => {
-  const doc = (extra: object) => JSON.stringify({ schema: 'kovo.role-policy/v1', ...extra })
-  assert.equal(parseDeclaredRolePolicy(doc({ rules: [RULE] }), GRAMMAR).rules.length, 1)
-  assert.throws(
-    () => parseDeclaredRolePolicy(doc({ decision: 'UNREVIEWED', rules: [RULE] }), GRAMMAR),
-    (e: Error) => e.message.includes('<root> is an unedited draft'),
-  )
-  assert.throws(
-    () => parseDeclaredRolePolicy(doc({ rules: [{ ...RULE, decision: 'UNREVIEWED' }] }), GRAMMAR),
-    (e: Error) => e.message.includes('rules.0 is an unedited draft'),
-  )
-  // Any other decision value is still an unknown key under the strict schema.
-  assert.throws(() =>
-    parseDeclaredRolePolicy(doc({ rules: [{ ...RULE, decision: 'REVIEWED' }] }), GRAMMAR),
-  )
-})

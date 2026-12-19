@@ -22,7 +22,7 @@ type Fact = { exchangeId: string; method: string; path: string; responseBody?: s
 type Snapshot = {
   opId: string
   facts: Fact[]
-  policyPremise: { operationKey: string; pathPattern: string }
+  policyPremise: { operationKey: string }
 }
 const CASE_ID = 'rbac-json-readback-probe-action-suffix-anchor-2e990712236e-fp'
 const pins = (
@@ -42,7 +42,6 @@ function onSlotFreeRoute(
   const snap = structuredClone(pin.snapshot)
   snap.opId = `POST ${route}`
   snap.policyPremise.operationKey = `POST ${route}`
-  snap.policyPremise.pathPattern = route
   for (const f of snap.facts) {
     f.path = route
     const body = bodies[f.exchangeId]

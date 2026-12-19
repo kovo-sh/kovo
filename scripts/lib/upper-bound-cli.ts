@@ -11,7 +11,6 @@ import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { resolveProveGuardAnchor, type ProveGuardAnchorOptions } from './kovo-run-prove-script.ts'
 import { expandHome, runExternalBatch } from './upper-bound-batch.ts'
 import { ExternalCaseError, loadExternalCases } from './upper-bound-external-case.ts'
-import { loadCliRolePolicy } from './upper-bound-role-policy.ts'
 
 export class UsageError extends Error {}
 
@@ -70,7 +69,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
           'external-cases-stdin': { type: 'boolean' },
           'force-browser-floor': { type: 'boolean' },
           'dump-snapshot': { type: 'string' },
-          policy: { type: 'string' },
         },
       })
       const mode = values.mode ?? 'farm'
@@ -111,7 +109,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
       process.env.KOVO_TMPDIR = scratch
       const timeoutMs = positiveInt(values['timeout-ms'], '--timeout-ms')
       const dumpSnapshot = values['dump-snapshot']
-      const policyPath = values.policy && resolve(expandHome(values.policy))
       const concurrency = positiveInt(values.concurrency, '--concurrency')
       const options: UpperBoundRunOptions = {
         targetMode: mode,
@@ -126,7 +123,6 @@ export function createUpperBoundCli(run: typeof runUpperBound) {
         forceBrowserFloor: values['force-browser-floor'] === true,
         ...(dumpSnapshot ? { dumpSnapshotPath: resolve(expandHome(dumpSnapshot)) } : {}),
         fsSentinels,
-        rolePolicy: loadCliRolePolicy(policyPath, m => new UsageError(m)),
         ...guard,
         verifier,
       }

@@ -357,14 +357,15 @@
         "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
         "readbackField": "secretLabel",
         "premise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"owner\")",
           "requiredRole": "owner",
-          "policyRuleId": "webhook-secret-rotate",
-          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
-          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
-          "effect": "write"
+          "scope": "target"
         }
       }
     },
@@ -577,14 +578,15 @@
         "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
         "readbackField": "secretLabel",
         "premise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"owner\")",
           "requiredRole": "owner",
-          "policyRuleId": "webhook-secret-rotate",
-          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
-          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
-          "effect": "write"
+          "scope": "target"
         }
       }
     },
@@ -803,14 +805,15 @@
         "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
         "readbackField": "secretLabel",
         "premise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"owner\")",
           "requiredRole": "owner",
-          "policyRuleId": "webhook-secret-rotate",
-          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
-          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
-          "effect": "write"
+          "scope": "target"
         }
       }
     },
@@ -1028,14 +1031,15 @@
         "readbackMarker": "kovo_rb_b4c0ffee0a1b2c3d4e5f60718293a4b5",
         "readbackField": "secretLabel",
         "premise": {
-          "kind": "declared_policy",
+          "kind": "whitebox_guard",
           "hostVerified": true,
           "operationKey": "PUT /api/orgs/org-a/webhooks/w_7/secret",
+          "file": "src/routes/handler.ts",
+          "line": 12,
+          "symbol": "handler",
+          "guardPattern": "requireRole(\"owner\")",
           "requiredRole": "owner",
-          "policyRuleId": "webhook-secret-rotate",
-          "policyDigest": "85cc3969a9e9d08cc59c4a90df95542adbda98ef7e699abd3917e99cdaba5422",
-          "pathPattern": "/api/orgs/:org/webhooks/:id/secret",
-          "effect": "write"
+          "scope": "target"
         }
       }
     }

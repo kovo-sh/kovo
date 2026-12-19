@@ -636,7 +636,7 @@
     {
       "id": "r305-exp134-fp-declared-policy-rest-glob-on-graphql-op",
       "side": "fp",
-      "expectedRejectedBy": "premise_operation_mismatch",
+      "expectedRejectedBy": "unknown_premise_kind",
       "input": {
         "probeExchange": {
           "exchangeId": "probe",

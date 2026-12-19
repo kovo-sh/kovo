@@ -13,7 +13,7 @@
  *      wire by a recorded state-changing 2xx/3xx owner exchange (creatable; `prg` = 3xx + Location); B3 not creatable
  *      or planted but a control exchange records an HTTP denial (401/403/404); B4 none of these (unplanted immutable).
  *   4. Off-wire RBAC Tier 1a: kernel-confirmed ground-truth findings whose `IntraTenantRolePremise` is off-wire
- *      (`whitebox_guard`, `schema_role_annotation`, `declared_policy`): cassettes (replayed now) and parity-corpus TP
+ *      (`whitebox_guard`, `schema_role_annotation`): cassettes (replayed now) and parity-corpus TP
  *      pins (confirmed by the `kernel-parity-pin` gate).
  *   5. Canonical TypeScript-AST import census of the frozen authz monoliths: the `legacy-oracle-freeze.json` entries
  *      whose replacement is the authz causal bridge (`settleCausalAuthz`), split by kernel / non-kernel `src/` /
@@ -62,7 +62,6 @@ const VOBM = 'victim_object_binding_missing'
 const OFF_WIRE_PREMISES: readonly IntraTenantRolePremise['kind'][] = [
   'whitebox_guard',
   'schema_role_annotation',
-  'declared_policy',
 ]
 const AUTHZ_BRIDGE = 'settleCausalAuthz'
 const DENIAL_STATUSES: ReadonlySet<number> = new Set([401, 403, 404])

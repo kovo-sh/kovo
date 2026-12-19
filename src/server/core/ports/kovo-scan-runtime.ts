@@ -242,8 +242,8 @@ export interface RbacPremiseOperationQuery {
   readonly guardAnchor: ProofScriptGuardAnchor | null
 }
 
-/** The premise source the settlement cascade would bind first (live witness > named anchor > auto guard > policy). */
-export type RbacPremiseSource = 'live_witness' | 'named_anchor' | 'auto_guard' | 'declared_policy'
+/** The premise source the settlement cascade would bind first (live witness > named anchor > auto guard). */
+export type RbacPremiseSource = 'live_witness' | 'named_anchor' | 'auto_guard'
 
 /** One cascade step's outcome on the query's synthetic probe view (`unavailable` = the host has no such seam). */
 export type RbacPremiseStep<Resolved> =
@@ -286,11 +286,6 @@ export type RbacPremiseQueryResult =
         | RbacPremiseStep<{ readonly anchor: string }>
         | { readonly status: 'not_named' }
       readonly autoGuard: RbacPremiseStep<{ readonly anchor: string }>
-      readonly declaredPolicy: RbacPremiseStep<{
-        readonly ruleId: string
-        readonly requiredRole: string
-        readonly pathPattern: string
-      }>
       readonly binds: RbacPremiseSource | null
     }
   | {

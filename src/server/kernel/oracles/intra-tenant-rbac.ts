@@ -27,7 +27,6 @@ import {
   type ProofOf,
 } from '../primitives/index.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { provenReadOnlyQuery } from '../support/observed-read-semantics.ts'
 import {
   markerReadbackOutcome,
   readerIsolatedFromProber,
@@ -62,7 +61,6 @@ import {
   collectSubjectIds,
   containsToken,
   credIdentity,
-  declaredPolicyRuleFailure,
   evaluateSuperiorTargetMutation,
   extractBoundRole,
   extractTargetHint,
@@ -83,7 +81,6 @@ import {
   sameResourceRouter,
   samePathAndQuery,
   serializedState,
-  type DeclaredPolicyRule,
 } from './intra-tenant-rbac-helpers.ts'
 import {
   hasUnambiguousQuery,
@@ -190,7 +187,6 @@ export type IntraTenantRolePremise =
             readonly effectKind: RoleDefiningEffectKind
             readonly changedField: string
           }
-        | ({ readonly kind: 'declared_policy' } & Omit<DeclaredPolicyRule, 'operationKey'>)
         | CalibratedCapabilityPremise
       ))
   | DynamicRolePremise
@@ -1109,7 +1105,6 @@ function validatePremise(
   pf: FactExchange,
   dynCtx: (reqRole: string) => DynamicPremiseContext,
   view: View,
-  readOnly: boolean,
 ): { ok: true; requiredRole: string } | Extract<DynamicCheckResult, { ok: false }> {
   if (!premise || typeof premise !== 'object')
     return no('missing_role_restriction_premise', 'explicit role premise required')
@@ -1170,9 +1165,6 @@ function validatePremise(
     ) {
       return no('invalid_role_defining_mutation_premise', 'effectKind/changedField mismatch')
     }
-  } else if (premise.kind === 'declared_policy') {
-    const r = declaredPolicyRuleFailure(premise, pf, pf.isReadOperation || readOnly)
-    if (r) return no(r.code, r.reason)
   } else if (premise.kind === 'calibrated_capability') {
     const r = calibratedCapabilityFailure(premise, reqRole, dynCtx(reqRole), view)
     if (r) return no(r.code, r.reason)
@@ -1384,8 +1376,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
   const principals = principalRelationOf(graph, all)
   const probeKey = oracleFactId(probe),
     probeFact = graph.exchangesById.get(probeKey)!,
-    view = sealFactTranscript(graph.exchanges),
-    readOnly = provenReadOnlyQuery(view, graph, input) // Track 4A: credit-only, never a veto input
+    view = sealFactTranscript(graph.exchanges)
   const controls = [
     ...(input.controlExchanges ?? []),
     ...(input.anonExchanges ?? []),
@@ -1404,7 +1395,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
       : null,
     readbackMarker: HOST_MARKER_RE.test(input.readbackMarker ?? '') ? input.readbackMarker! : null,
   })
-  const prem = validatePremise(input.premise, order, probeFact, dynCtx, view, readOnly)
+  const prem = validatePremise(input.premise, order, probeFact, dynCtx, view)
   if (!prem.ok) {
     const crossOnly =
       input.premise?.hostVerified !== true &&
@@ -1520,7 +1511,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     )
 
   let verified: RbacReadbackPair | null = null
-  if (!probeFact.isReadOperation && !readOnly) {
+  if (!probeFact.isReadOperation) {
     const evRb = { ...evBase, anonControlId }
     if (eff === 'tenant_resource_admin') {
       // C21: tenant resource state = host-marker readback bound to the non-self subject, not actor rows.

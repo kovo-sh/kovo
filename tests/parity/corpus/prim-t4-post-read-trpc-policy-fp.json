@@ -11,7 +11,6 @@
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/support/clean-wire-refusal.ts",
       "src/server/kernel/support/declared-policy-binding.ts",
-      "src/server/kernel/support/observed-read-semantics.ts",
       "src/server/kernel/support/rbac-premise-helpers.ts"
     ],
     "classes": [

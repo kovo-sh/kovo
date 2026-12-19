@@ -52,14 +52,15 @@
       "peer_member"
     ],
     "premise": {
-      "kind": "declared_policy",
+      "kind": "whitebox_guard",
       "hostVerified": true,
       "operationKey": "GET /api/orgs/tenant-a/search",
+      "file": "src/routes/handler.ts",
+      "line": 12,
+      "symbol": "handler",
+      "guardPattern": "requireRole(\"admin\")",
       "requiredRole": "admin",
-      "policyRuleId": "org.search",
-      "policyDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      "pathPattern": "/api/orgs/:org/search",
-      "effect": "read"
+      "scope": "target"
     }
   },
   "personas": [

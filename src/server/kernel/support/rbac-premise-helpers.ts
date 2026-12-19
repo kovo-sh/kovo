@@ -447,9 +447,6 @@ export function sameResourceRouter(
   return scope !== 'route' || (r.length <= q.length && r.every((x, k) => k === i || x === q[k]))
 }
 
-/** EXP-B4 + Track 4B: the declared-policy grammar lives in `declared-policy-binding.ts` (re-exported here). */
-export { declaredPolicyRuleFailure, type DeclaredPolicyRule } from './declared-policy-binding.ts'
-
 export type DynamicEffectRank = 0 | 1 | 2
 export type DynamicSiblingScope = 'same_owner_entity' | 'collection_read_gate'
 type DynamicBase = {

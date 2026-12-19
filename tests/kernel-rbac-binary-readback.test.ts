@@ -5,8 +5,8 @@
  * EvidenceView seal: same media type, same decoded operation + address, both 2xx, >= 64-byte complete raw bodies that
  * are byte-identical, distinct principals, and no anonymous response anywhere carrying those bytes. Differing /
  * redacted bytes, a tiny stub, a truncated envelope, a public binary an anonymous caller was served, and a same-principal
- * pair all fail closed; HTML / JSON pairs keep their existing paths. Also pins the `declared_policy` premise effect
- * class: one `effect: 'write'` rule binds both PATCH and DELETE probes (methods are matched host-side).
+ * pair all fail closed; HTML / JSON pairs keep their existing paths. Also pins that the retired operator-declared
+ * `declared_policy` premise (WRU-K4) never binds: a host route guard premise is the only static premise that remains.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -330,47 +330,6 @@ test('@kernel binary readback: HTML / XHTML and JSON pairs stay on their existin
   )
 })
 
-test('@kernel declared_policy: one effect=write rule binds both PATCH and DELETE probes at the premise', () => {
-  const premise = (
-    method: string,
-    effect: 'read' | 'write' | 'delete',
-  ): IntraTenantRolePremise => ({
-    kind: 'declared_policy',
-    hostVerified: hostVerifiedPremiseForTest(),
-    operationKey: `${method} /api/documents/doc_77`,
-    requiredRole: 'owner',
-    policyRuleId: 'documents-manage',
-    policyDigest: 'ab'.repeat(32),
-    pathPattern: '/api/documents/:id',
-    effect,
-  })
-  const run = (method: string, effect: 'read' | 'write' | 'delete') =>
-    evaluateIntraTenantRbac({
-      probeExchange: ex('probe', 2, MEMBER, 200, '{"ok":true}', {
-        method,
-        path: '/api/documents/doc_77',
-        mediaType: 'application/json',
-        json: { ok: true },
-      }),
-      anonExchanges: [],
-      transcript: [],
-      targetTenant: 'org-a',
-      premise: premise(method, effect),
-    })
-  const premiseCodes = new Set([
-    'premise_operation_mismatch',
-    'unverified_role_restriction_premise',
-  ])
-  for (const method of ['PATCH', 'DELETE']) {
-    const r = run(method, 'write')
-    assert.equal(r.confirmed, false)
-    assert.equal(premiseCodes.has(r.rejectedBy ?? ''), false, `${method}: ${r.reason}`)
-    assert.equal(r.evidence.premiseKind, 'declared_policy', `${method} bound past the premise`)
-    // A read-effect rule never binds a write-class probe.
-    assert.equal(run(method, 'read').rejectedBy, 'premise_operation_mismatch')
-  }
-})
-
 test('@kernel binary readback parity corpus pins reject (public copy, stub, truncated, differing bytes)', () => {
   const id = 'r305-rbac-binary-readback-public-and-stub-fp'
   const doc = JSON.parse(
@@ -521,8 +480,8 @@ test('@kernel binary readback R3-05: partial 206/Range slices, request-plane dri
 })
 
 // ---------------------------------------------------------------------------------------------------------------
-// EXP-B4-DECLARED-ROLE-POLICY kernel: host-bound `declared_policy` premise + full wire proof (TP) vs forged /
-// clean-twin / empty readback (FP).
+// EXP-B4 kernel: host-verified route guard premise + full wire proof (TP) vs forged / clean-twin / empty readback (FP);
+// the retired `declared_policy` premise (WRU-K4) never binds.
 // ---------------------------------------------------------------------------------------------------------------
 const B4_ORIGIN = 'http://127.0.0.1:4410'
 const MARKER = 'kovo_rb_b4a1b2c3d4e5f60718293a4b5c6d7e8f'
@@ -630,81 +589,61 @@ function b4ReadInput(
   }
 }
 
-/**
- * The premise as the host binds an operator-declared `kovo.role-policy/v1` rule to the input's probe (the boundary
- * loader / settlement are a separate slice; the kernel validates the bound fields itself).
- */
-const B4_DIGEST = 'b4'.repeat(32)
+/** The host-verified route guard premise bound to the input's probe (the kernel validates the bound fields itself). */
 function hostPremise(input: Omit<IntraTenantRbacInput, 'premise'>): IntraTenantRolePremise {
   const p = input.probeExchange
   const write = p.method !== 'GET'
   return {
-    kind: 'declared_policy',
+    kind: 'whitebox_guard',
     hostVerified: hostVerifiedPremiseForTest(),
     operationKey: `${p.method} ${p.path}`,
     requiredRole: 'owner',
-    policyRuleId: write ? 'keys-rotate' : 'billing-read',
-    policyDigest: B4_DIGEST,
-    pathPattern: write ? '/api/orgs/:org/api-keys/rotate' : '/api/orgs/{org}/billing',
-    effect: write ? 'write' : 'read',
+    file: 'src/routes/org.ts',
+    line: write ? 41 : 17,
+    symbol: write ? 'rotateKeys' : 'readBilling',
+    guardPattern: 'requireRole("owner")',
+    scope: 'target',
   }
 }
+/** The retired operator-declared rule shape (`declared_policy`): well-formed, yet no premise kind binds it any more. */
+const retiredDeclaredPolicy = (input: Omit<IntraTenantRbacInput, 'premise'>) => ({
+  kind: 'declared_policy',
+  hostVerified: hostVerifiedPremiseForTest(),
+  operationKey: `${input.probeExchange.method} ${input.probeExchange.path}`,
+  requiredRole: 'owner',
+  policyRuleId: 'keys-rotate',
+  policyDigest: 'b4'.repeat(32),
+  pathPattern: '/api/orgs/:org/api-keys/rotate',
+  effect: 'write',
+})
 const b4Verdict = (input: Omit<IntraTenantRbacInput, 'premise'>, premise: unknown) =>
   evaluateIntraTenantRbac({ ...input, premise: premise as IntraTenantRolePremise })
 
-test('@kernel declared_policy TP: host-bound declared_policy + marker readback (write) / substantive diff (read) + anon denied confirms', () => {
+test('@kernel B4 TP: host route guard + marker readback (write) / substantive diff (read) + anon denied confirms', () => {
   const w = b4WriteInput()
   const vw = b4Verdict(w, hostPremise(w))
   assert.equal(vw.confirmed, true, vw.reason)
-  assert.equal(vw.evidence.premiseKind, 'declared_policy')
+  assert.equal(vw.evidence.premiseKind, 'whitebox_guard')
   assert.equal(vw.evidence.readbackVerified, true)
   const r = b4ReadInput()
   const vr = b4Verdict(r, hostPremise(r))
   assert.equal(vr.confirmed, true, vr.reason)
 })
 
-test('@kernel declared_policy FP 1: forged / unverified declared_policy premises reject', () => {
+test('@kernel B4 FP 1: the retired declared_policy premise and forged / unverified route guards reject', () => {
   const w = b4WriteInput()
-  const good = hostPremise(w) as Extract<IntraTenantRolePremise, { kind: 'declared_policy' }>
+  const good = hostPremise(w)
   const cases: [string, unknown, string][] = [
+    ['retired declared_policy', retiredDeclaredPolicy(w), 'unknown_premise_kind'],
     ['hostVerified false', { ...good, hostVerified: false }, 'unverified_role_restriction_premise'],
     [
       'hostVerified truthy string',
       { ...good, hostVerified: 'true' },
       'unverified_role_restriction_premise',
     ],
-    ['missing digest', { ...good, policyDigest: undefined }, 'unverified_role_restriction_premise'],
-    [
-      'short digest',
-      { ...good, policyDigest: 'ab'.repeat(16) },
-      'unverified_role_restriction_premise',
-    ],
-    [
-      'uppercase digest',
-      { ...good, policyDigest: good.policyDigest.toUpperCase() },
-      'unverified_role_restriction_premise',
-    ],
-    ['wildcard rule id', { ...good, policyRuleId: '**' }, 'unverified_role_restriction_premise'],
-    ['bare /** pattern', { ...good, pathPattern: '/**' }, 'unverified_role_restriction_premise'],
-    [
-      'slot-only pattern',
-      { ...good, pathPattern: '/:a/:b/:c/:d/:e' },
-      'unverified_role_restriction_premise',
-    ],
-    [
-      'pattern off the probe',
-      { ...good, pathPattern: '/api/orgs/:org/billing' },
-      'premise_operation_mismatch',
-    ],
-    ['read effect on a write', { ...good, effect: 'read' }, 'premise_operation_mismatch'],
-    [
-      'non-string pattern',
-      { ...good, pathPattern: ['/api'] },
-      'unverified_role_restriction_premise',
-    ],
     [
       'actor not below required',
-      { ...good, requiredRole: 'member' },
+      { ...good, requiredRole: 'member', guardPattern: 'requireRole("member")' },
       'actor_role_not_below_required',
     ],
     ['other operation', { ...good, operationKey: 'POST /api/other' }, 'premise_operation_mismatch'],
@@ -716,7 +655,7 @@ test('@kernel declared_policy FP 1: forged / unverified declared_policy premises
   }
 })
 
-test('@kernel declared_policy FP 2: clean-twin 403 and empty readback reject even with a valid declared_policy premise', () => {
+test('@kernel B4 FP 2: clean-twin 403 and empty readback reject even with a valid host route guard premise', () => {
   const premise = hostPremise(b4WriteInput())
   const twin = b4Verdict(
     b4WriteInput({ probeStatus: 403, afterBody: { keys: [{ id: 'key_1', label: 'primary' }] } }),
@@ -743,7 +682,7 @@ test('@kernel declared_policy FP 2: clean-twin 403 and empty readback reject eve
   )
 })
 
-test('@kernel declared_policy parity corpus r305-exp-b4-* b4Pins replay against the real oracle', () => {
+test('@kernel B4 parity corpus r305-exp-b4-* b4Pins replay (a retired declared_policy pin never confirms)', () => {
   const dir = new URL('./parity/corpus/', import.meta.url)
   const files = readdirSync(dir).filter(f => f.startsWith('r305-exp-b4-'))
   assert.ok(files.length >= 2, 'both rejecting FP corpus cases exist')
@@ -760,6 +699,16 @@ test('@kernel declared_policy parity corpus r305-exp-b4-* b4Pins replay against 
     assert.ok(c.b4Pins.some(p => p.side === 'fp') && c.b4Pins.some(p => p.side === 'tp'), c.id)
     for (const p of c.b4Pins) {
       const v = evaluateIntraTenantRbac(p.input)
+      if ((p.input.premise as { kind?: string } | undefined)?.kind === 'declared_policy') {
+        // A former TP rejects on the retired kind; a former FP keeps its earlier (pre-kind) code or the retired kind.
+        const codes =
+          p.side === 'tp'
+            ? ['unknown_premise_kind']
+            : [p.expectedRejectedBy, 'unknown_premise_kind']
+        assert.equal(v.confirmed, false, `${c.id}/${p.id}: ${v.reason}`)
+        assert.ok(codes.includes(v.rejectedBy ?? ''), `${c.id}/${p.id}: ${v.reason}`)
+        continue
+      }
       assert.equal(v.confirmed, p.side === 'tp', `${c.id}/${p.id}: ${v.reason}`)
       if (p.side === 'fp') assert.equal(v.rejectedBy, p.expectedRejectedBy, `${c.id}/${p.id}`)
     }

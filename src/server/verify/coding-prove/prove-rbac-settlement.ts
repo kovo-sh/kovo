@@ -16,7 +16,6 @@
  * probe.
  */
 import { isDenialWitness } from '../../core/auth/persona-rank.ts'
-import * as rolePolicy from '../../boundary/policy/declared-role-policy.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import type {
   ProofScriptGuardAnchor,
@@ -58,7 +57,7 @@ import {
   autoGuardMissNote,
   autoResolvedGuardPremise,
 } from './prove-rbac-premise-source.ts'
-import { probeDeclaredPolicy, settlementPersonaOrder } from './prove-rbac-premise-query.ts'
+import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import { quiesceWindowReject, type ProveQuiesceWindow } from './prove-prior-run-grants.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { CausalDeltaClaim, RbacSmallDomainK6 } from './prove-causal-authz-settlement.ts'
@@ -88,7 +87,7 @@ import { machineCode } from './prove-terminal-evidence.ts'
 
 export type { ProveRbacPersona }
 
-/** The run's live role-denial ledger / `memberAlive` seam (`unavailable` => only a declared / anchored premise). */
+/** The run's live role-denial ledger / `memberAlive` seam (`unavailable` => only an anchored premise). */
 export interface ProveRbacSettlementDeps extends RbacArmBrokerDeps {
   readonly kernel: BoundKernel
   readonly ensureAnonControl: (probe: RecordedProveExchange) => Promise<void>
@@ -530,9 +529,6 @@ export async function settleProveIntraTenantRbac(
   const advisory = named?.kind === 'rejected' ? named : null
   const auto = premise ? null : autoResolvedGuardPremise(deps, probe)
   if (auto?.kind === 'bound') premise = auto.premise
-  // An operator `kovo scan --policy` rule matching the probe binds last (no-op without `--policy`).
-  const declared = premise ? null : probeDeclaredPolicy(probe, deps.onCounter)
-  if (declared?.kind === 'bound') premise = declared.premise
   const toKernel = (ex: RecordedProveExchange): IntraTenantRbacExchange => ({
     ...toRbacExchange(ex),
     ...(merged ? { seq: merged.seqOf.get(ex.exchangeId) ?? ex.seq } : {}),
@@ -642,7 +638,6 @@ export async function settleProveIntraTenantRbac(
             ) +
             writeDenialFactsNote(gap) +
             (gap.autoGuardUnresolved ? autoGuardMissNote(gap.autoGuardUnresolved) : '') +
-            rolePolicy.declaredPolicyMissNote(declared) +
             transcriptMiss
           : `${verdict.reason}${auto?.kind === 'bound' ? ` auto_guard_anchor=${auto.anchor} (host-resolved route guard)` : ''}`) +
         (served.served ? '' : ` ${probeOutcomeFacts(probe, resolvedPath, served)}`) +
