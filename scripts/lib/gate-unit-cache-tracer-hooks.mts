@@ -569,12 +569,15 @@ export function patchChildren(st: UnitState): void {
       // An explicit `execArgv` is the caller's own (Node validates it as written). An inherited one is
       // `process.execArgv`, whose process-wide / V8 flags (`--disable-proto`, `--regexp-*`) Node rejects as Worker
       // `execArgv` while still applying them to every thread: forward only the flags Node accepts per thread.
-      // The parent's own tracer `--import` (its token) is dropped: the Worker's fresh one replaces it.
-      const inherited = withoutTracer(
+      // The parent's own tracer `--import` (its token) is replaced in place by the Worker's fresh one, so preload order
+      // holds: under a nested unit (a test driving a fixture's traced unit) an outer tracer still loads before the
+      // inner one, which therefore never observes the outer tracer module as a read.
+      const execArgv = withFreshTracer(
         options?.execArgv ?? workerExecArgv(Base, process.execArgv),
         st.tracerHref,
+        tracerImport(st),
       )
-      super(filename, { ...options, execArgv: [...inherited, tracerImport(st)] })
+      super(filename, { ...options, execArgv })
     }
   }
   Reflect.set(workerThreads, 'Worker', TracedWorker)
@@ -587,14 +590,23 @@ export function patchChildren(st: UnitState): void {
 }
 
 /** `argv` without any `--import` of the tracer at `href` (either `--import=<spec>` or `--import <spec>`). */
-function withoutTracer(argv: readonly string[], href: string): string[] {
+/** `argv` with this tracer's `--import` swapped for `fresh` at its first position (appended when absent). */
+function withFreshTracer(argv: readonly string[], href: string, fresh: string): string[] {
   const out: string[] = []
+  let placed = false
+  const place = () => {
+    if (!placed) out.push(fresh)
+    placed = true
+  }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string
-    if (a.startsWith(`--import=${href}`)) continue
-    if (a === '--import' && argv[i + 1]?.startsWith(href) === true) i++
-    else out.push(a)
+    if (a.startsWith(`--import=${href}`)) place()
+    else if (a === '--import' && argv[i + 1]?.startsWith(href) === true) {
+      place()
+      i++
+    } else out.push(a)
   }
+  if (!placed) out.push(fresh)
   return out
 }
 
