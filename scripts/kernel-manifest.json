@@ -49,6 +49,7 @@
     "src/server/kernel/causal/entity-request-custody.ts",
     "src/server/kernel/causal/entity-slot-codec.ts",
     "src/server/kernel/causal/evaluator-helpers.ts",
+    "src/server/kernel/causal/evaluator-stage-kit.ts",
     "src/server/kernel/causal/evaluator.ts",
     "src/server/kernel/causal/form-request-body.ts",
     "src/server/kernel/causal/grant-window.ts",
@@ -61,6 +62,8 @@
     "src/server/kernel/causal/role-entitlement.ts",
     "src/server/kernel/causal/role-order-witness.ts",
     "src/server/kernel/causal/small-domain-diff.ts",
+    "src/server/kernel/causal/state-transition-stage.ts",
+    "src/server/kernel/causal/state-transition-types.ts",
     "src/server/kernel/causal/visibility-denial.ts",
     "src/server/kernel/causal/visibility-entitlement.ts",
     "src/server/kernel/causal/wire-effect-witness.ts",
@@ -1201,6 +1204,14 @@
       ]
     },
     {
+      "file": "src/server/kernel/causal/evaluator-stage-kit.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
       "file": "src/server/kernel/causal/evaluator.ts",
       "reasons": [
         "kernel_directory",
@@ -1295,6 +1306,22 @@
     },
     {
       "file": "src/server/kernel/causal/small-domain-diff.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/state-transition-stage.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/state-transition-types.ts",
       "reasons": [
         "kernel_directory"
       ],
