@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "moves": [
+    {
+      "from": "src/server/kernel/oracles/tenancy-server-defaults.ts",
+      "to": "src/server/kernel/support/tenancy-server-default-primitives.ts",
+      "wave": "W5",
+      "shimExpiresWave": "W5",
+      "kind": "split",
+      "symbols": ["collectDefaults", "collectSent", "isEnumShaped", "nk", "pk", "stripWhere"],
+      "liveShimUntil": "c111-cutover"
+    }
+  ]
+}

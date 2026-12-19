@@ -1,53 +1,26 @@
 /** tenancy_canary stage: denied-control audience scoping (pure, moved verbatim). */
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { canonicalBodyText, safeSerialize, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
+import { canonicalBodyText, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import { sameConcreteObject } from './tenancy-visibility.ts'
-import {
-  credentialHeaderEntries,
-  nonCredHeadersMatch,
-  repeatsHeaderName,
-} from '../support/request-credentials.ts'
+import { scopesAudience as scopesAudienceWith } from '../support/tenancy-share-grant-primitives.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
-import { foldStatus } from '../support/typed-outcome.ts'
-import { isNotFoundOutcome } from '../fact-graph/predicates.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
 
-const credOf = (f: FactExchange): string => stableJson(credentialHeaderEntries(f))
 /** C60: one sealed legacy host-window view of the distinct facts `fs` (`null` when the seal refuses them). */
 const sealFacts = (fs: readonly FactExchange[]): EvidenceView | null =>
   sealFactTranscript([...new Map(fs.map(f => [f.exchangeId, f] as const)).values()])
-/**
- * B10a collection audience witness: an authenticated stranger (own credential, persona distinct from the prober and the
- * owner) got `403` / not-found on the probe's exact request plane (non-credential headers + body). A 401 only shows a
- * login gate, and a tenant-context header / body drift shows a context denial, never a scoped listing. A raw control,
- * probe or anchor record that repeats a case-folded request header name never scopes (QA 6bade8aad: first-wins servers).
- */
-export function scopesAudience(
+/** B10a collection audience witness (k2: moved to `support/tenancy-share-grant-primitives.ts`, sealed body equality here). */
+export const scopesAudience = (
   c: TenancyCanaryExchange,
   cf: FactExchange,
   pf: FactExchange,
   probe: TenancyCanaryExchange,
   anchor: TenancyCanaryExchange,
   af: FactExchange | undefined,
-): boolean {
-  const cp = normStr(c.actorPersona),
-    cred = credOf(cf)
-  return (
-    !!af &&
-    ![c, probe, anchor].some(repeatsHeaderName) &&
-    cred !== '[]' &&
-    cred !== credOf(pf) &&
-    cred !== credOf(af) &&
-    cp !== normStr(probe.actorPersona) &&
-    cp !== normStr(anchor.actorPersona) &&
-    (foldStatus(cf.status).kind === 'forbidden' || isNotFoundOutcome(cf)) &&
-    nonCredHeadersMatch(cf, pf) &&
-    sameCanonicalSealedBody(cf, pf)
-  )
-}
+): boolean => scopesAudienceWith(c, cf, pf, probe, anchor, af, sameCanonicalSealedBody)
 /** C60: both request bodies observable through one sealed view (wire text, never a lossy record), canonically equal. */
 function sameCanonicalSealedBody(cf: FactExchange, pf: FactExchange): boolean {
   const v = sealFacts([cf, pf]),

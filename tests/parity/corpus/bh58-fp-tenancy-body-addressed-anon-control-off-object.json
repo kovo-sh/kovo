@@ -7,7 +7,9 @@
     "files": [
       "src/server/kernel/oracles/boundary-witness.ts",
       "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/oracles/tenancy-visibility.ts"
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/support/tenancy-server-default-primitives.ts",
+      "src/server/kernel/support/tenancy-share-grant-primitives.ts"
     ],
     "classes": ["bola", "authorization"]
   },

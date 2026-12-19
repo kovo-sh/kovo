@@ -351,6 +351,8 @@
     "src/server/kernel/support/tenancy-graph-binding.ts",
     "src/server/kernel/support/tenancy-prior-round-id-slot.ts",
     "src/server/kernel/support/tenancy-record-id-keys.ts",
+    "src/server/kernel/support/tenancy-server-default-primitives.ts",
+    "src/server/kernel/support/tenancy-share-grant-primitives.ts",
     "src/server/kernel/support/tenancy-sibling-write-slot.ts",
     "src/server/kernel/support/tenancy-static-media.ts",
     "src/server/kernel/support/tenancy-third-party-reach.ts",
@@ -3367,14 +3369,10 @@
     {
       "file": "src/server/kernel/oracles/tenancy-server-defaults.ts",
       "reasons": [
-        "call_graph_reachable"
+        "kernel_directory"
       ],
       "matchedExports": [],
-      "reachableFrom": [
-        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
-        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
-        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
-      ]
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/oracles/tenancy-visibility-wire-control.ts",
@@ -5469,6 +5467,28 @@
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
         "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-server-default-primitives.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-share-grant-primitives.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {
