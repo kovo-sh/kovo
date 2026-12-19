@@ -116,7 +116,10 @@ describe('ASJ-C4 error cards: verbatim, compact, tag-free', () => {
 
   it("the protocol_custody_gap csrf probe opts out of host token binding (csrf: 'omit')", () => {
     const md = KOVO_SDK_ERROR_DOCS['errors/protocol_custody_gap.md']!()
-    assert.ok(md.includes("probe: () => owner.fetch(url, { method: 'POST', form: { name }, csrf: 'omit'"), md)
+    assert.ok(
+      md.includes("probe: () => owner.fetch(url, { method: 'POST', form: { name }, csrf: 'omit'"),
+      md,
+    )
   })
 
   it('the protocol_custody_gap card carries the mutation canary on the probe only, never on a control', () => {

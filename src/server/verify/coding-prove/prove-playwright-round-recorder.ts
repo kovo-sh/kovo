@@ -108,7 +108,12 @@ async function beforeProbePageHop(
   const persona = hop.persona ?? ANONYMOUS_PERSONA
   // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
   // (pre-probe here, post-probe at settlement) rides it: an unwarmed jar strips none of the prober's foreign carriers.
-  const surface = { persona, method: hop.method, resolvedUrl: hop.url, resolvedHeaders: hop.headers }
+  const surface = {
+    persona,
+    method: hop.method,
+    resolvedUrl: hop.url,
+    resolvedHeaders: hop.headers,
+  }
   await acquireSurfaceCsrfPreWindow(core, state, surface)
   const query = losslessQueryOf(hop.url)
   // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
