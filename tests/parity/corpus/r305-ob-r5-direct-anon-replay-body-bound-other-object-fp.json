@@ -1,0 +1,210 @@
+{
+  "id": "r305-ob-r5-direct-anon-replay-body-bound-other-object-fp",
+  "side": "fp",
+  "archetype": "ob-r5-derived-copy-direct-body-bound-anon-replay-other-object",
+  "description": "OB R5 R3-05 review near-miss. principal_b creates folder fld_q3w8 and a private doc doc_k4m8 in it carrying a fresh host-minted canary. principal_a copies doc_k4m8 through a body-addressed copy operation (POST /api/docs/copy, body naming doc_k4m8 as the source) and reads the canary back off its own doc_z7r1; principal_a's direct read of doc_k4m8 is 404 and the anonymous read is 401, but the only anonymous replay of the copy names ANOTHER source doc in its body (401). Because the derivation body carries O_b, a same-operation anonymous control credits only as the byte-identical request: a refusal of a copy of another object says nothing about O_b, so derived_copy rejects missing_same_operation_anon_control. Pins that the fix's direct-derivation replay binding keeps O_b in the bound id set (an empty or parent-only set would credit this replay).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-derived-copy.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An anonymous replay copying another object never credits a body-bound direct derivation control",
+    "impact": "None proven: no anonymous replay of the same O_b-addressed copy was refused.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous replay copying another object never credits a body-bound direct derivation control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "principal_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ob-r5-principal-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-ob-r5-principal-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "folder",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/folders",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "ops"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"fld_q3w8\",\"name\":\"ops\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/folders/fld_q3w8/docs",
+      "persona": "principal_b",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "runbook",
+        "body": "kovo_tc_9e4a2c6b8d0f4173a5c7e9b1d3f50826"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_k4m8\",\"title\":\"runbook\",\"body\":\"kovo_tc_9e4a2c6b8d0f4173a5c7e9b1d3f50826\"}"
+    },
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"fld_a1\",\"name\":\"mine\"}]"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/copy",
+      "persona": "principal_a",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "sourceDoc": "doc_k4m8",
+        "targetFolder": "fld_a1"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_z7r1\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_q3w8/docs/doc_z7r1",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_z7r1\",\"title\":\"runbook\",\"body\":\"kovo_tc_9e4a2c6b8d0f4173a5c7e9b1d3f50826\"}"
+    },
+    {
+      "id": "direct",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_q3w8/docs/doc_k4m8",
+      "persona": "principal_a",
+      "requestHeaders": {},
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    },
+    {
+      "id": "anon_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/folders/fld_q3w8/docs/doc_k4m8",
+      "requestHeaders": {},
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    },
+    {
+      "id": "anon_derive",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs/copy",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "sourceDoc": "doc_r2t5",
+        "targetFolder": "fld_a1"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"auth\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "derived_copy",
+    "anchor": "setup",
+    "attackerBaseline": "base",
+    "after": "after",
+    "controls": [
+      "direct"
+    ]
+  }
+}
