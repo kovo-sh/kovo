@@ -169,10 +169,21 @@ interface ActionSite {
 const canonical = (v: unknown): string =>
   JSON.stringify(v, (_k, x: unknown) => (isRegExp(x) ? String(x) : x))
 
+/**
+ * Playwright crosses into a child frame only through its `internal:control=enter-frame` selector part (what
+ * `frameLocator` itself emits); its parser compares that part's body verbatim, so a raw `locator()` selector that never
+ * contains the body cannot leave the page's own document. Matching the bare body over-refuses quoted or malformed
+ * variants, which only fails a secret fill closed.
+ */
+const PLAYWRIGHT_ENTER_FRAME_BODY = 'enter-frame'
+const entersFrame = (step: string, args: readonly unknown[]): boolean =>
+  step === 'frameLocator' ||
+  (step === 'locator' && args.some(a => typeof a === 'string' && a.includes(PLAYWRIGHT_ENTER_FRAME_BODY)))
+
 const childSite = (site: ActionSite, step: string, args: readonly unknown[]): ActionSite => ({
   custody: site.custody,
   path: `${site.path} >> ${step}(${canonical(args).slice(1, -1)})`,
-  document: { url: site.document.url, framed: site.document.framed || step === 'frameLocator' },
+  document: { url: site.document.url, framed: site.document.framed || entersFrame(step, args) },
 })
 
 function recordArmActionTranscript(site: ActionSite, verb: string, args: readonly unknown[]): void {

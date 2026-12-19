@@ -260,6 +260,8 @@ describe('owner.secret(...) in user.newPage() fills', () => {
       await attempt(() => page.getByLabel('Password').fill(pw))
       await page.goto('/login')
       await attempt(() => page.frameLocator('#sso').getByLabel('Password').fill(pw))
+      await attempt(() => page.locator('#sso >> internal:control=enter-frame >> #pw').fill(pw))
+      await attempt(() => page.locator('#form').locator('iframe >> internal:control=enter-frame').locator('#pw').fill(pw))
       await attempt(() => page.goto('/login?pw=' + pw))
       await attempt(async () => page.locator('#' + pw))
       await attempt(() => page.getByLabel('User').fill('alice'))
@@ -268,7 +270,7 @@ describe('owner.secret(...) in user.newPage() fills', () => {
     )
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const refused = 'secret_foreign_origin'
-    assert.equal(out.returnValue, [refused, refused, refused, refused, 'ok'].join('|'))
+    assert.equal(out.returnValue, [refused, refused, refused, refused, refused, refused, 'ok'].join('|'))
     assert.deepEqual(
       fake.log.filter(l => l.startsWith('fill')),
       [`fill label=User alice @${ORIGIN}/login`],
