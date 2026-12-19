@@ -19,6 +19,7 @@
  */
 import {
   formControlAt,
+  readCodecPath,
   sameCodecPath,
   type CodecDocument,
   type CodecLeaf,
@@ -36,6 +37,7 @@ import {
   requestOperation,
   type RecordedRequest,
 } from '../support/observed-operation.ts'
+import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
 
 type HtmlFormDocument = Extract<CodecDocument, { readonly kind: 'html_form' }>
 
@@ -471,19 +473,30 @@ const changedPositions = (
 ): readonly string[] =>
   [...new Set([...a.keys(), ...b.keys()])].filter(k => !sameJsonLeaf(a.get(k), b.get(k)))
 
+/** The probe's side of a JSON delta: its decoded request body and the owner's later reads of the readback. */
+export interface JsonDeltaProbe {
+  /** The probe's request body as a positional document (`unobserved`: bodyless, a form, or a repeated key). */
+  readonly request: CodecDocument
+  /** Every owner read of the readback's request after the readback (`after === after'`, host-ordered). */
+  readonly persisted: readonly CodecDocument[]
+}
+
 /**
  * Gap 2A/2B sign-off Gap 4b (the JSON multi-field delta, enforced on kernel replay from the sealed reads rather than
- * only by the host's target derivation): a JSON owner readback binds a field transition only when the field is the
- * ONE scalar position that changed from the baseline. Positions the baseline and its pre-probe re-read (`reRead`)
- * already disagree on are volatile (no write separates those reads) and never count; a second changed, added or
- * dropped position, or a read that is no positional JSON tree, is `ambiguous_field_path` (fail closed). `null` when
- * neither read is JSON (the HTML bar, `judgeHtmlFormTransition`, judges a page) or the field is the sole change.
+ * only by the host's target derivation). Positions the baseline and its pre-probe re-read (`reRead`) already disagree
+ * on are volatile (no write separates those reads) and never count. The field must be a changed position; when it is
+ * the ONE changed position the readback binds. CC-R3 (key-aligned multi-field, `multiFieldMiss`): more changed
+ * positions bind only when the probe body names the field key-aligned, and every changed position is named key-aligned
+ * with exactly its after value (`D_req`) or is a probe-disjoint side effect, and every later owner read still holds
+ * every changed position. Anything else, or a read that is no positional JSON tree, is `ambiguous_field_path` (fail
+ * closed). `null` when neither read is JSON (the HTML bar, `judgeHtmlFormTransition`, judges a page) or it binds.
  */
 export function jsonFieldDeltaMiss(
   before: CodecDocument,
   reRead: CodecDocument | null,
   after: CodecDocument,
   fieldPath: CodecPath,
+  probe: JsonDeltaProbe,
 ): 'ambiguous_field_path' | null {
   if (before.kind !== 'json' && after.kind !== 'json') return null
   const [base, now] = [jsonScalarLeaves(before), jsonScalarLeaves(after)]
@@ -491,7 +504,256 @@ export function jsonFieldDeltaMiss(
   if (base === null || now === null || again === null) return 'ambiguous_field_path'
   const volatile = new Set(changedPositions(base, again))
   const changed = changedPositions(base, now).filter(k => !volatile.has(k))
-  return changed.length === 1 && changed[0] === positionKey(fieldPath)
-    ? null
-    : 'ambiguous_field_path'
+  const field = positionKey(fieldPath)
+  if (!changed.includes(field)) return 'ambiguous_field_path'
+  if (changed.length === 1) return null
+  return multiFieldMiss(changed, field, now, probe)
+}
+
+/**
+ * CC-R3 key-aligned multi-field delta (pure structure: zero wordlists, zero caps). Each changed position is named by
+ * the probe body at its own path with exactly its after value, or is probe-disjoint: the body holds no leaf there and
+ * no text of its string / number after value under any key (a predicted counter or version smuggled elsewhere is no
+ * side effect). The field itself must be named. A non-empty persistence witness must hold every changed position at
+ * its after value: a side effect of a denied request repeats under the negative controls, so it never persists.
+ */
+function multiFieldMiss(
+  changed: readonly string[],
+  field: string,
+  now: ReadonlyMap<string, CodecLeaf>,
+  probe: JsonDeltaProbe,
+): 'ambiguous_field_path' | null {
+  const request = jsonScalarLeaves(probe.request)
+  const texts = requestTexts(probe.request)
+  if (request === null || texts === null || probe.persisted.length === 0)
+    return 'ambiguous_field_path'
+  if (!request.has(field)) return 'ambiguous_field_path'
+  for (const k of changed) {
+    const [named, value] = [request.get(k), now.get(k)]
+    if (named !== undefined ? !sameJsonLeaf(named, value) : smuggled(value, texts))
+      return 'ambiguous_field_path'
+  }
+  for (const doc of probe.persisted) {
+    const later = jsonScalarLeaves(doc)
+    if (later === null || changed.some(k => !sameJsonLeaf(later.get(k), now.get(k))))
+      return 'ambiguous_field_path'
+  }
+  return null
+}
+
+/** A string / number after value whose text the request carries as some scalar or key (a boolean / null names none). */
+const smuggled = (value: CodecLeaf | undefined, texts: ReadonlySet<string>): boolean =>
+  (value?.kind === 'string' || value?.kind === 'number') && texts.has(String(value.value))
+
+/** Every object key and scalar text of a JSON request body (`null`: no JSON tree). */
+function requestTexts(doc: CodecDocument): ReadonlySet<string> | null {
+  if (doc.kind !== 'json') return null
+  const out = new Set<string>()
+  const stack: unknown[] = [doc.root]
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (Array.isArray(node)) stack.push(...(node as unknown[]))
+    else if (typeof node === 'object' && node !== null)
+      for (const [key, child] of Object.entries(node)) {
+        out.add(key)
+        stack.push(child)
+      }
+    else out.add(String(node))
+  }
+  return out
+}
+
+/** A REST/JSON command's body: none, or a JSON text identical on every calibrated cycle. */
+export type JsonCommandBody =
+  | { readonly kind: 'bodyless' }
+  | { readonly kind: 'json'; readonly text: string }
+
+/** One command on one entity: its request line, its body, and the entity's server-minted handle. */
+export interface JsonCommandLine {
+  readonly submission: FormSubmissionLine
+  readonly body: JsonCommandBody
+  readonly handle: string
+}
+
+/**
+ * CC-R3 `P_cal` / `P_cal2`: a REST/JSON command (a bodyless or JSON write whose body never names the value it sets)
+ * judged against the owner's two identical commands on an independent calibration entity. The caller read every field
+ * value in its declared domain; this judges the structural bar on the decoded documents.
+ */
+export interface JsonCommandCalibration {
+  readonly fieldPath: CodecPath
+  readonly actorIds: readonly string[]
+  readonly target: JsonCommandLine & {
+    readonly before: CodecDocument
+    readonly reRead: CodecDocument
+    readonly after: CodecDocument
+    readonly afterAgain: CodecDocument
+  }
+  readonly calibration: {
+    readonly before: CodecDocument
+    readonly first: JsonCommandLine & { readonly after: CodecDocument }
+    readonly second: JsonCommandLine & { readonly after: CodecDocument }
+  }
+}
+
+export type JsonCommandCalibrationReject =
+  | 'calibration_command_mismatch'
+  | 'calibration_no_transition'
+  | 'calibration_before_mismatch'
+  | 'calibration_value_mismatch'
+  | 'calibration_not_idempotent'
+  | 'ambiguous_field_path'
+  | 'stability_drift'
+  | 'no_transition'
+  | 'readback_unstable'
+  | 'actor_principal_value'
+
+/** The single path segment index that is exactly `handle` (`null`: none, several, or only in the query). */
+function handleSegment(path: readonly string[], handle: string): number | null {
+  const hits = path.flatMap((seg, i) => (seg === handle ? [i] : []))
+  return hits.length === 1 ? hits[0]! : null
+}
+
+/**
+ * The two request lines are one command on two entities: same body, and `b`'s line rebased onto `a`'s handle (its ONE
+ * handle segment replaced, at the index of `a`'s ONE handle segment; a handle in a query or absent fails closed) is
+ * exactly `a`'s line and decodes (`requestOperation`) as `a`'s own observed operation (`operationsAgree`).
+ */
+function sameCommand(a: JsonCommandLine, b: JsonCommandLine): boolean {
+  const [la, lb] = [a.submission, b.submission]
+  const [sa, sb] = [
+    la.pathAndQuery.split('?')[0]!.split('/'),
+    lb.pathAndQuery.split('?')[0]!.split('/'),
+  ]
+  const [ia, ib] = [handleSegment(sa, a.handle), handleSegment(sb, b.handle)]
+  const query = (l: FormSubmissionLine): string =>
+    l.pathAndQuery.slice(l.pathAndQuery.split('?')[0]!.length)
+  const rebased = sb.map((seg, i) => (i === ib ? a.handle : seg)).join('/') + query(lb)
+  const body = (c: JsonCommandLine): string | undefined =>
+    c.body.kind === 'json' ? c.body.text : undefined
+  const [opA, opB] = [
+    requestOperation({ ...la, requestBody: body(a) }),
+    requestOperation({ ...lb, pathAndQuery: rebased, requestBody: body(b) }),
+  ]
+  return (
+    ia !== null &&
+    ia === ib &&
+    body(a) === body(b) &&
+    isObservedOperation(opA) &&
+    isObservedOperation(opB) &&
+    operationsAgree(opA, opB) &&
+    lb.origin === la.origin &&
+    lb.method === la.method &&
+    rebased === la.pathAndQuery
+  )
+}
+
+/** The non-volatile changed positions of one cycle (`null`: a read is no positional JSON tree). */
+function cycleChanges(
+  before: CodecDocument,
+  after: CodecDocument,
+  reRead: CodecDocument | null,
+): {
+  readonly changed: ReadonlySet<string>
+  readonly after: ReadonlyMap<string, CodecLeaf>
+} | null {
+  const [base, now] = [jsonScalarLeaves(before), jsonScalarLeaves(after)]
+  const again = reRead === null ? base : jsonScalarLeaves(reRead)
+  if (base === null || now === null || again === null) return null
+  const volatile = new Set(changedPositions(base, again))
+  return { changed: new Set(changedPositions(base, now).filter(k => !volatile.has(k))), after: now }
+}
+
+/**
+ * Judges a calibrated REST/JSON command, fail closed on every invariant:
+ *  1. the probe and both owner commands are one command on their own entities (`sameCommand`);
+ *  2. `P_cal`: the owner's first command moves the calibration field from the target's exact baseline value to `v_cal`;
+ *  3. `P_cal2`: the owner's second identical command leaves it at `v_cal` (a terminal / idempotent set) or returns it
+ *     to the baseline (a 2-cycle toggle); a value that moves on again is a monotonic counter (`calibration_not_idempotent`);
+ *  4. the owner's pre-probe re-read held the field, the probe moved it to exactly `v_cal` (directional), and every
+ *     other target change is a position the owner's own first command also changed (a calibrated side effect);
+ *  5. `after'` holds every target change, and `v_cal` never names the acting principal.
+ */
+export function judgeJsonCommandCalibration(
+  t: JsonCommandCalibration,
+): JsonCommandCalibrationReject | null {
+  const { target, calibration: cal } = t
+  if (![cal.first, cal.second].every(c => sameCommand(target, c)))
+    return 'calibration_command_mismatch'
+  const field = positionKey(t.fieldPath)
+  const value = (doc: CodecDocument): CodecLeaf | undefined => jsonScalarLeaves(doc)?.get(field)
+  const [before, reRead, after] = [target.before, target.reRead, target.after].map(value)
+  const [calBefore, vCal, calSecond] = [cal.before, cal.first.after, cal.second.after].map(value)
+  if (before === undefined || vCal === undefined || calSecond === undefined)
+    return 'ambiguous_field_path'
+  if (sameJsonLeaf(calBefore, vCal)) return 'calibration_no_transition'
+  if (!sameJsonLeaf(calBefore, before)) return 'calibration_before_mismatch'
+  if (!sameJsonLeaf(calSecond, vCal) && !sameJsonLeaf(calSecond, calBefore))
+    return 'calibration_not_idempotent'
+  if (!sameJsonLeaf(reRead, before)) return 'stability_drift'
+  if (sameJsonLeaf(after, before)) return 'no_transition'
+  if (!sameJsonLeaf(after, vCal)) return 'calibration_value_mismatch'
+  const [probe, owner] = [
+    cycleChanges(target.before, target.after, target.reRead),
+    cycleChanges(cal.before, cal.first.after, null),
+  ]
+  if (probe === null || owner === null || ![...probe.changed].every(k => owner.changed.has(k)))
+    return 'ambiguous_field_path'
+  const later = jsonScalarLeaves(target.afterAgain)
+  if (
+    later === null ||
+    [...probe.changed].some(k => !sameJsonLeaf(later.get(k), probe.after.get(k)))
+  )
+    return 'readback_unstable'
+  return vCal.kind === 'string' && vCal.value.length > 0 && t.actorIds.includes(vCal.value)
+    ? 'actor_principal_value'
+    : null
+}
+
+/** Where a JSON probe body carries one value (`uniqueProbeValueLeaf`). */
+export type ProbeValueLeaf =
+  | { readonly kind: 'unique'; readonly path: CodecPath }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'ambiguous' }
+  | { readonly kind: 'unread' }
+
+/**
+ * The ONE scalar leaf of a JSON request body typed-equal to `value`. Every object key and every scalar whose text reads
+ * as the value counts toward uniqueness (a second copy under any key or type, or the value smuggled as a key, is
+ * `ambiguous`); a lone textual copy of another type is `absent`; a non-JSON or repeated-key body is `unread`.
+ */
+export function uniqueProbeValueLeaf(text: string, value: CodecLeaf): ProbeValueLeaf {
+  const doc = jsonDocument(text)
+  if (doc.kind !== 'json') return { kind: 'unread' }
+  const needle = value.kind === 'null' ? 'null' : String(value.value)
+  let hits = 0
+  let typed: CodecPath | null = null
+  const stack: { readonly node: unknown; readonly path: CodecPath }[] = [
+    { node: doc.root, path: [] },
+  ]
+  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
+    const { node, path } = top
+    if (Array.isArray(node)) {
+      node.forEach((child, index) =>
+        stack.push({ node: child, path: [...path, { kind: 'index', index }] }),
+      )
+    } else if (typeof node === 'object' && node !== null) {
+      for (const [key, child] of Object.entries(node)) {
+        if (key === needle) hits += 1
+        stack.push({ node: child, path: [...path, { kind: 'key', key }] })
+      }
+    } else if (String(node) === needle) {
+      hits += 1
+      const read = readCodecPath(doc, path)
+      if (read.ok && sameJsonLeaf(read.leaf, value)) typed = path
+    }
+  }
+  if (hits > 1) return { kind: 'ambiguous' }
+  return typed === null ? { kind: 'absent' } : { kind: 'unique', path: typed }
+}
+
+/** A request body as a positional document (a non-JSON or repeated-key body has no codec paths). */
+export function jsonDocument(text: string): CodecDocument {
+  if (repeatsJsonKey(text)) return { kind: 'unobserved' }
+  const root = asJson(text)
+  return root === undefined ? { kind: 'unobserved' } : { kind: 'json', root }
 }

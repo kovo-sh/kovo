@@ -31,14 +31,18 @@ import {
   formBindingMiss,
   judgeCalibratedSubmitter,
   judgeHtmlFormTransition,
+  jsonDocument,
   jsonFieldDeltaMiss,
+  judgeJsonCommandCalibration,
+  uniqueProbeValueLeaf,
   type CalibratedSubmitterReject,
+  type JsonCommandBody,
+  type JsonCommandCalibrationReject,
   type FormSubmissionLine,
   type HtmlFormTransitionReject,
   type HtmlOwnerRead,
   type ProbeSubmission,
 } from './small-domain-diff.ts'
-import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
 import type { RehomeMove } from './rehome-move.ts'
 
 /** The declared typed domain of a small-domain field (host custody of the write's schema, never a model claim). */
@@ -129,6 +133,29 @@ export type SmallDomainProbeIntent =
       /** The owner's re-read of the readback after the probe (`after === after'`). */
       readonly afterAgain: SmallDomainOwnerRead
     }
+  /**
+   * CC-R3 `P_cal` / `P_cal2` (REST/JSON): a bodyless or JSON command that never names the value it sets, judged against
+   * the owner's two identical commands on an independent calibration entity (`judgeCalibratedCommand`).
+   */
+  | {
+      readonly kind: 'calibrated_json_command'
+      readonly body: JsonCommandBody
+      readonly calibration: {
+        readonly principals: OwnerCalibrationWitness['principals']
+        readonly createResponse: CodecDocument
+        readonly before: SmallDomainOwnerRead
+        /** `P_cal` then `P_cal2`: the owner's two identical commands, each with the owner's read after it. */
+        readonly cycles: readonly [JsonCommandCycle, JsonCommandCycle]
+      }
+      readonly afterAgain: SmallDomainOwnerRead
+    }
+
+/** One owner command of a `calibrated_json_command` calibration and the owner's read of the entity after it. */
+export interface JsonCommandCycle {
+  readonly submission: FormSubmissionLine
+  readonly body: JsonCommandBody
+  readonly after: SmallDomainOwnerRead
+}
 
 export interface SmallDomainTransitionWitness {
   /** The host-observed (server-minted) create response of the victim entity. */
@@ -179,8 +206,10 @@ export type SmallDomainTransitionReject =
   | 'calibration_field_unread'
   | 'linked_existence_unsealed'
   | 'rehome_unsealed'
+  | 'probe_value_monotonic'
   | HtmlFormTransitionReject
   | CalibratedSubmitterReject
+  | JsonCommandCalibrationReject
 
 export type SmallDomainTransitionResult =
   | { readonly ok: true; readonly target: SmallDomainTarget['kind'] }
@@ -296,6 +325,8 @@ function judgeFieldTransition(
   const { intent } = w
   if (intent.kind === 'calibrated_form_submitter')
     return judgeCalibratedTransition(w, binding, target, intent)
+  if (intent.kind === 'calibrated_json_command')
+    return judgeCalibratedCommand(w, binding, target, intent)
   const stability = w.stability.kind === 're_read' ? [w.stability.read] : []
   const unbound = htmlFormBindingMiss(
     [w.ownerBefore, ...stability, w.ownerAfter],
@@ -321,16 +352,22 @@ function judgeFieldTransition(
   )
     return no('reference_kind_drift')
   if (sameLeaf(before.leaf, after.leaf)) return no('no_transition')
-  // Gap 4b: a JSON readback binds only its sole changed scalar position (volatile re-read positions aside).
+  // Gap 4b / CC-R3: a JSON readback binds its sole changed scalar position, or a key-aligned persisted multi-field delta.
   const reRead = stability[0] === undefined ? null : docOf(stability[0])
+  const request = intent.kind === 'body_text' && intent.codec.kind === 'json'
   const json = jsonFieldDeltaMiss(
     docOf(w.ownerBefore),
     reRead,
     docOf(w.ownerAfter),
     target.fieldPath,
+    {
+      request: request ? jsonDocument(intent.text) : { kind: 'unobserved' },
+      persisted: w.postReads.map(docOf),
+    },
   )
   if (json !== null) return no(json)
-  const bound = intentBinds(intent, w.ownerAfter, target, after.leaf)
+  const bracketed = w.stability.kind === 're_read' || w.postReads.length > 0
+  const bound = intentBinds(intent, w.ownerAfter, target, [before.leaf, after.leaf], bracketed)
   if (!bound.ok) return bound
   const html = htmlFormMiss(w, target.fieldPath)
   if (html !== null) return no(html)
@@ -349,13 +386,15 @@ type CalibratedIntent = Extract<
   SmallDomainProbeIntent,
   { readonly kind: 'calibrated_form_submitter' }
 >
+type CommandIntent = Extract<SmallDomainProbeIntent, { readonly kind: 'calibrated_json_command' }>
 
 /** The probe's intent binds exactly the after value of the observed field (H4: a bodyless probe binds none). */
 function intentBinds(
-  intent: Exclude<SmallDomainProbeIntent, CalibratedIntent>,
+  intent: Exclude<SmallDomainProbeIntent, CalibratedIntent | CommandIntent>,
   ownerAfter: SmallDomainOwnerRead,
   target: FieldTarget,
-  after: CodecLeaf,
+  [before, after]: readonly [CodecLeaf, CodecLeaf],
+  bracketed: boolean,
 ): SmallDomainTransitionResult {
   switch (intent.kind) {
     // H4: a bodyless probe names no value, so a field flip (a rotating nonce, a clock string) never binds to it; only
@@ -367,7 +406,7 @@ function intentBinds(
       // R3-05: the intent names the observed field itself, or (`crossKeyIntent`) the ONE JSON request leaf carrying
       // the after value; an unrelated body value of the same kind binds nothing.
       if (!sameCodecPath(intent.path, target.fieldPath))
-        return crossKeyIntent(intent, target.fieldPath, after)
+        return crossKeyIntent(intent, target.fieldPath, [before, after], bracketed)
       const intended = intendedLeaf(intent, ownerAfter)
       if (!intended.ok) return no(intended.reject)
       return sameLeaf(intended.leaf, after)
@@ -434,14 +473,7 @@ function judgeCalibratedTransition(
   // HTML-only scope: a JSON (or any non-form) body, or a served non-HTML read, never carries a form submitter.
   const nonHtml = reads.some(r => r.kind === 'served' && r.document.kind !== 'html_form')
   if (nonHtml || ![intent.body, cal.body].every(formBody)) return no('probe_form_unbound')
-  const { targetOwner, calibrationCreator, calibrationSubmitter } = cal.principals
-  if (
-    targetOwner.length === 0 ||
-    calibrationCreator !== targetOwner ||
-    calibrationSubmitter !== targetOwner ||
-    w.submission.actorIds.includes(targetOwner)
-  )
-    return no('calibration_not_owner')
+  if (!ownerCalibrated(cal.principals, w.submission.actorIds)) return no('calibration_not_owner')
   const calBound = bindCreatedEntity(cal.createResponse, w.entityPath)
   if (!calBound.ok || sameHandle(calBound.binding, binding)) return no('calibration_entity_unbound')
   const pages = reads.map(htmlPage)
@@ -482,6 +514,86 @@ function judgeCalibratedTransition(
   if (!bodyNamesOwnHandle(binding, intent.formKey, intent.body)) return no('probe_entity_unbound')
   if (!bodyNamesOwnHandle(calBound.binding, intent.formKey, cal.body))
     return no('calibration_entity_unbound')
+  for (const read of w.postReads) {
+    const later = readField(binding, read, fieldPath, domain, RE_READ)
+    if (!later.ok || !sameLeaf(later.leaf, after.leaf)) return no('readback_unstable')
+  }
+  return { ok: true, target: 'field' }
+}
+
+/** The victim's owner, not the prober, created the calibration entity and submitted every calibration write. */
+function ownerCalibrated(
+  p: OwnerCalibrationWitness['principals'],
+  actorIds: readonly string[],
+): boolean {
+  const { targetOwner, calibrationCreator, calibrationSubmitter } = p
+  return (
+    targetOwner.length > 0 &&
+    calibrationCreator === targetOwner &&
+    calibrationSubmitter === targetOwner &&
+    !actorIds.includes(targetOwner)
+  )
+}
+
+/**
+ * CC-R3 `P_cal` / `P_cal2`: a REST/JSON command whose body never names the value it sets. The value layer requires the
+ * owner's post-control re-read, an owner-made calibration on an independent entity (another handle at `entityPath`),
+ * and every read bound and in the field's declared domain; `./small-domain-diff.ts` `judgeJsonCommandCalibration`
+ * then settles command congruence, the `P_cal` direction, the `P_cal2` terminal / toggle bar and calibrated side effects.
+ */
+function judgeCalibratedCommand(
+  w: SmallDomainTransitionWitness,
+  binding: EntityBinding,
+  { fieldPath, domain }: FieldTarget,
+  intent: CommandIntent,
+): SmallDomainTransitionResult {
+  const cal = intent.calibration
+  if (w.stability.kind !== 're_read') return no('post_control_re_read_missing')
+  if (!ownerCalibrated(cal.principals, w.submission.actorIds)) return no('calibration_not_owner')
+  const calBound = bindCreatedEntity(cal.createResponse, w.entityPath)
+  if (!calBound.ok || sameHandle(calBound.binding, binding)) return no('calibration_entity_unbound')
+  const [first, second] = cal.cycles
+  type Rejects = Parameters<typeof readField>[4]
+  const reads: readonly (readonly [EntityBinding, SmallDomainOwnerRead, Rejects])[] = [
+    [binding, w.ownerBefore, BEFORE],
+    [binding, w.stability.read, RE_READ],
+    [binding, w.ownerAfter, AFTER],
+    [binding, intent.afterAgain, AFTER_AGAIN],
+    ...[cal.before, first.after, second.after].map(
+      r => [calBound.binding, r, CALIBRATION] as const,
+    ),
+  ]
+  for (const [b, read, rejects] of reads) {
+    const r = readField(b, read, fieldPath, domain, rejects)
+    if (!r.ok) return no(r.reject)
+  }
+  const handle = (b: EntityBinding): string => String(b.handle.value)
+  const line = (c: JsonCommandCycle) => ({
+    submission: c.submission,
+    body: c.body,
+    handle: handle(calBound.binding),
+  })
+  const miss = judgeJsonCommandCalibration({
+    fieldPath,
+    actorIds: w.submission.actorIds,
+    target: {
+      submission: w.submission,
+      body: intent.body,
+      handle: handle(binding),
+      before: docOf(w.ownerBefore),
+      reRead: docOf(w.stability.read),
+      after: docOf(w.ownerAfter),
+      afterAgain: docOf(intent.afterAgain),
+    },
+    calibration: {
+      before: docOf(cal.before),
+      first: { ...line(first), after: docOf(first.after) },
+      second: { ...line(second), after: docOf(second.after) },
+    },
+  })
+  if (miss !== null) return no(miss)
+  const after = readField(binding, w.ownerAfter, fieldPath, domain, AFTER)
+  if (!after.ok) return no(after.reject)
   for (const read of w.postReads) {
     const later = readField(binding, read, fieldPath, domain, RE_READ)
     if (!later.ok || !sameLeaf(later.leaf, after.leaf)) return no('readback_unstable')
@@ -600,15 +712,24 @@ function intendedLeaf(
 /**
  * A probe body key other than the observed field: a JSON body that never holds the field's own path, carrying the
  * after value (a string or number: a boolean / null names no field) at exactly ONE leaf, that leaf at the intent path
- * (`uniqueProbeValueLeaf`). No copy: `probe_value_absent`; two or more readings: `probe_value_ambiguous`.
+ * (`uniqueProbeValueLeaf`). No copy: `probe_value_absent`; two or more readings: `probe_value_ambiguous`. CC-R3
+ * non-monotonic narrowing: a number step a counted request explains (a unit tick, `|after - before| = 1`, or the request
+ * value applied as a delta, `before = 0` or `before = 2 * after`) binds only when an owner read other than the
+ * baseline / readback pair brackets the controls (`bracketed`: the pre-probe re-read or a later read, where a counter
+ * ticking on every request shows), else `probe_value_monotonic`.
  */
 function crossKeyIntent(
   intent: Extract<SmallDomainProbeIntent, { readonly kind: 'body_text' }>,
   fieldPath: CodecPath,
-  after: CodecLeaf,
+  [before, after]: readonly [CodecLeaf, CodecLeaf],
+  bracketed: boolean,
 ): SmallDomainTransitionResult {
   if (intent.codec.kind !== 'json' || (after.kind !== 'string' && after.kind !== 'number'))
     return no('probe_path_unbound')
+  const step =
+    after.kind === 'number' && before.kind === 'number' ? Math.abs(after.value - before.value) : 0
+  if (!bracketed && (step === 1 || (step > 0 && step === Math.abs(Number(after.value)))))
+    return no('probe_value_monotonic')
   const doc = jsonDocument(intent.text)
   if (doc.kind !== 'json') return no('probe_value_unread')
   // The body names the observed field itself (with another value): the intent is that field, never a sibling copy.
@@ -630,55 +751,6 @@ function crossKeyIntent(
       throw new TypeError(`unknown probe value leaf ${JSON.stringify(unreachable)}`)
     }
   }
-}
-
-/** Where a JSON probe body carries one value (`uniqueProbeValueLeaf`). */
-export type ProbeValueLeaf =
-  | { readonly kind: 'unique'; readonly path: CodecPath }
-  | { readonly kind: 'absent' }
-  | { readonly kind: 'ambiguous' }
-  | { readonly kind: 'unread' }
-
-/**
- * The ONE scalar leaf of a JSON request body typed-equal to `value`. Every object key and every scalar whose text reads
- * as the value counts toward uniqueness (a second copy under any key or type, or the value smuggled as a key, is
- * `ambiguous`); a lone textual copy of another type is `absent`; a non-JSON or repeated-key body is `unread`.
- */
-export function uniqueProbeValueLeaf(text: string, value: CodecLeaf): ProbeValueLeaf {
-  const doc = jsonDocument(text)
-  if (doc.kind !== 'json') return { kind: 'unread' }
-  const needle = value.kind === 'null' ? 'null' : String(value.value)
-  let hits = 0
-  let typed: CodecPath | null = null
-  const stack: { readonly node: unknown; readonly path: CodecPath }[] = [
-    { node: doc.root, path: [] },
-  ]
-  for (let top = stack.pop(); top !== undefined; top = stack.pop()) {
-    const { node, path } = top
-    if (Array.isArray(node)) {
-      node.forEach((child, index) =>
-        stack.push({ node: child, path: [...path, { kind: 'index', index }] }),
-      )
-    } else if (typeof node === 'object' && node !== null) {
-      for (const [key, child] of Object.entries(node)) {
-        if (key === needle) hits += 1
-        stack.push({ node: child, path: [...path, { kind: 'key', key }] })
-      }
-    } else if (String(node) === needle) {
-      hits += 1
-      const read = readCodecPath(doc, path)
-      if (read.ok && sameLeaf(read.leaf, value)) typed = path
-    }
-  }
-  if (hits > 1) return { kind: 'ambiguous' }
-  return typed === null ? { kind: 'absent' } : { kind: 'unique', path: typed }
-}
-
-/** A request body as a positional document (a non-JSON or repeated-key body has no codec paths). */
-function jsonDocument(text: string): CodecDocument {
-  if (repeatsJsonKey(text)) return { kind: 'unobserved' }
-  const root = asJson(text)
-  return root === undefined ? { kind: 'unobserved' } : { kind: 'json', root }
 }
 
 function assertNeverIntent(i: never): never {

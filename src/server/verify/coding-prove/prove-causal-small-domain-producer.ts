@@ -30,17 +30,17 @@
  * typed `unarmed` reason.
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
-import {
-  uniqueProbeValueLeaf,
-  type SmallFieldDomain,
-} from '../../kernel/causal/transition-value.ts'
+import type { SmallFieldDomain } from '../../kernel/causal/transition-value.ts'
 import {
   readCodecPath,
   type CodecDocument,
   type CodecPath,
   type ControlDomain,
 } from '../../kernel/causal/entity-binding.ts'
-import { computeSmallDomainDelta } from '../../kernel/causal/small-domain-diff.ts'
+import {
+  computeSmallDomainDelta,
+  uniqueProbeValueLeaf,
+} from '../../kernel/causal/small-domain-diff.ts'
 import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofRequest } from '../../kernel/index.ts'
