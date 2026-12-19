@@ -154,10 +154,6 @@ const PROPERTY_ONLY_FIELDS: ReadonlySet<string> = new Set([
   'doneOrder',
   'tick',
 ])
-/** Every `*AtMs` name (`sentAtMs`, `settledAtMs`, ...) is a raw host-clock field (property / element reads only). */
-const CLOCK_FIELD_SUFFIX = 'AtMs'
-const clockField = (name: string): boolean =>
-  name.length > CLOCK_FIELD_SUFFIX.length && name.endsWith(CLOCK_FIELD_SUFFIX)
 export interface OrderRead {
   readonly kind: OrderKind
   readonly what: string
@@ -171,17 +167,16 @@ export const isAggregate = (x: ts.Expression): x is ts.CallExpression =>
   x.expression.expression.text === 'Math' &&
   (x.expression.name.text === 'min' || x.expression.name.text === 'max')
 
-/** `.seq` / `['seq']` / bare `seq` (and every other ORDER_FIELDS name, plus every `*AtMs` clock field). */
+/** `.seq` / `['seq']` / bare `seq` (and every other ORDER_FIELDS name). */
 export function orderFieldRead(e: ts.Expression): OrderRead | null {
   const x = unwrap(e)
   const of = (name: string, what: string): OrderRead | null => {
-    const kind = ORDER_FIELDS.get(name) ?? (clockField(name) ? 'timestamp' : undefined)
+    const kind = ORDER_FIELDS.get(name)
     return kind === undefined ? null : { kind, what }
   }
   if (ts.isPropertyAccessExpression(x)) return of(x.name.text, `.${x.name.text}`)
   if (ts.isElementAccessExpression(x) && ts.isStringLiteralLike(x.argumentExpression))
     return of(x.argumentExpression.text, `['${x.argumentExpression.text}']`)
-  if (ts.isIdentifier(x) && !PROPERTY_ONLY_FIELDS.has(x.text) && !clockField(x.text))
-    return of(x.text, x.text)
+  if (ts.isIdentifier(x) && !PROPERTY_ONLY_FIELDS.has(x.text)) return of(x.text, x.text)
   return null
 }

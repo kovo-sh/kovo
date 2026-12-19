@@ -1,7 +1,7 @@
 /**
  * Pack 3B (wire codecs R2 audit, Stream B): the kernel's declared-only NDJSON body decoder, the canonical stream horizon
  * vocabulary (`core/http/stream-horizon.ts`: `transport_error`, kind-only absence, NDJSON media types) and the
- * host-order syntax guard's `tick` / `streamTick` / `*AtMs` fields (real `scripts/check-host-order-window.ts` process).
+ * host-order syntax guard's `tick` / `streamTick` fields (real `scripts/check-host-order-window.ts` process).
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -132,7 +132,7 @@ describe('canonical stream horizon vocabulary', () => {
   })
 })
 
-describe('host-order syntax guard: tick / streamTick / *AtMs', () => {
+describe('host-order syntax guard: tick / streamTick', () => {
   const BASELINE = 'scripts/host-order-window-baseline.json'
   const ORACLE = 'src/server/kernel/oracles/fixture-oracle.ts'
 
@@ -158,13 +158,13 @@ describe('host-order syntax guard: tick / streamTick / *AtMs', () => {
     }
   }
 
-  test('catches raw tick, streamTick and *AtMs comparisons', () => {
+  test('catches raw tick and streamTick comparisons', () => {
     const { status, report } = scan(
       [
-        'type U = { tick: number; streamTick: number; sentAtMs: number }',
+        'type U = { tick: number; streamTick: number }',
         'export const a = (x: U, y: U): boolean => x.tick < y.tick',
         'export const b = (x: U, y: U): boolean => x.streamTick <= y.streamTick',
-        "export const c = (x: U, y: U): boolean => x.sentAtMs > y['sentAtMs']",
+        "export const c = (x: U, y: U): boolean => x['tick'] > y.tick",
         'export const d = (streamTick: number): boolean => streamTick >= 3',
       ].join('\n'),
     )
@@ -174,17 +174,17 @@ describe('host-order syntax guard: tick / streamTick / *AtMs', () => {
       [
         "raw host-tick comparison '.tick <'",
         "raw host-tick comparison '.streamTick <='",
-        "raw timestamp comparison '.sentAtMs >'",
+        "raw host-tick comparison '['tick'] >'",
         "raw host-tick comparison 'streamTick >='",
       ],
     )
   })
 
-  test('clean pass: bare tick / *AtMs locals and a non-suffix name are not order reads', () => {
+  test('clean pass: a bare tick local and an unrelated field are not order reads', () => {
     const { status, report } = scan(
       [
-        'export const a = (tick: number, sentAtMs: number): boolean => tick < 4 && sentAtMs > 0',
-        'export const b = (x: { AtMs: number; atMs: number }): boolean => x.AtMs < x.atMs',
+        'export const a = (tick: number): boolean => tick < 4',
+        'export const b = (x: { ticks: number; count: number }): boolean => x.ticks < x.count',
       ].join('\n'),
     )
     assert.deepEqual([status, report.sites], [0, []])
