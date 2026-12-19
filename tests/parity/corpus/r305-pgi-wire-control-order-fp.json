@@ -2,7 +2,7 @@
   "id": "r305-pgi-wire-control-order-fp",
   "side": "fp",
   "archetype": "v10-tenancy-canary-pgi-w0-wire-control-run-axis-order",
-  "description": "PGI-W0-4 R3-05 rejecting FP pin (tenancy_canary write, I2 + B1 single run axis): tenant-a's before-read reports a server-set `isPublic: true` on a token-gated writable document. A run-wide exchange (`priorRunGrants`) of tenant-b's session endpoint issued a dotted capability token (`v1.4b9e.2f7a`); its host fact-log position (`factLogSeq` 9) and completion follow the probe's, but its run-axis host span was SENT before the probe completed (straddles the probe: sent 9 < probe done 10). Before the write probe, anonymous PUT gets 401 and tenant-b's PUT without the header gets 403; tenant-b's write probe adds the header carrying that token and succeeds (200), confirmed on after-readback. Dropping a run-wide issuer as post-probe on its later completion or fact-log position alone (instead of a sealed `probe.done < x.sent` span on the shared run axis) would let the self-denied header differential refute `isPublic: true` and falsely confirm. Must reject with victim_anchor_public_or_shared.",
+  "description": "PGI-W0-4 R3-05 rejecting FP pin (tenancy_canary write, I2 + B1 single run axis): tenant-a's before-read reports a server-set `isPublic: true` on a token-gated writable document. A run-wide exchange (`priorRunGrants`) of tenant-b's session endpoint issued a dotted capability reference (`grantRef: v1.4b9e.2f7a`, a non-credential key so the veto survives KIS sanitization); its host fact-log position (`factLogSeq` 9) and completion follow the probe's, but its run-axis host span was SENT before the probe completed (straddles the probe: sent 9 < probe done 10). Before the write probe, anonymous PUT gets 401 and tenant-b's PUT without the header gets 403; tenant-b's write probe adds the header carrying that token and succeeds (200), confirmed on after-readback. Dropping a run-wide issuer as post-probe on its later completion or fact-log position alone (instead of a sealed `probe.done < x.sent` span on the shared run axis) would let the self-denied header differential refute `isPublic: true` and falsely confirm. Must reject with victim_anchor_public_or_shared.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
@@ -147,7 +147,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"user\":\"usr_Mb4Kx7Qp2Rn9\",\"token\":\"v1.4b9e.2f7a\"}"
+      "body": "{\"user\":\"usr_Mb4Kx7Qp2Rn9\",\"grantRef\":\"v1.4b9e.2f7a\"}"
     },
     {
       "id": "setup",
