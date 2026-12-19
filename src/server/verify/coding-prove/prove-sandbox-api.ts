@@ -28,6 +28,7 @@ import {
   installProveFetchWebRealm,
   isProveFetchMarker,
   type ProveFetchWebRealm,
+  realmHeadersJoinedPairsOf,
 } from './prove-realm-fetch-web.ts'
 import {
   carrierSearchParamsOf,
@@ -302,12 +303,19 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
         asMisuse(() => searchParamsOf('query', raw['query'], carrierSearchParamsOf)),
       )
     : rawUrl
+  // A realm `Headers` (kept by `HTTP_CARRIER_HANDLES`) resolves to its host-owned list, for every caller alike.
   const rawHeaders = raw['headers']
-  if (rawHeaders !== undefined && rawHeaders !== null && !isPlainObject(rawHeaders)) {
+  const realmHeaders = realmHeadersJoinedPairsOf(rawHeaders)
+  if (
+    realmHeaders === undefined &&
+    rawHeaders !== undefined &&
+    rawHeaders !== null &&
+    !isPlainObject(rawHeaders)
+  ) {
     throw misuse('"headers" must be a plain object')
   }
   const headers: Record<string, string> = {}
-  for (const [k, v] of Object.entries(rawHeaders ?? {})) {
+  for (const [k, v] of realmHeaders ?? Object.entries(rawHeaders ?? {})) {
     // Only a host primitive is ever coerced; a record (a structured mint, a nested object, a function stand-in) never
     // is (its `toString` / `valueOf` would run here): name the field to send instead.
     if (v === null || v === undefined || isPrimitive(v)) headers[k] = String(v)

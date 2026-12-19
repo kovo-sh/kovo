@@ -48,7 +48,7 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { RealmEventSourceSpec } from './prove-realm-event-source.ts'
-import { isRealmBodyStream, realmHeadersPairsOf } from './prove-realm-fetch-web.ts'
+import { isRealmBodyStream } from './prove-realm-fetch-web.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
@@ -163,14 +163,14 @@ const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
 
 /**
- * Fetch `HeadersInit` `[name, value]` pairs or a realm `Headers` as the one header record `kovo.http` takes: a repeated
- * name (any case) joins its values with `, ` exactly as `Headers.append`; a record passes through.
+ * Fetch `HeadersInit` `[name, value]` pairs as the one header record `kovo.http` takes: a repeated name (any case) joins
+ * its values with `, ` exactly as `Headers.append`; a record or a realm `Headers` passes through (`kovo.http` resolves
+ * a realm `Headers` itself, `normalizeHttpArgs`).
  */
 function headersInitOf(raw: unknown): unknown {
-  const list = realmHeadersPairsOf(raw) ?? raw
-  if (!Array.isArray(list)) return raw
+  if (!Array.isArray(raw)) return raw
   const joined = new Map<string, readonly [string, string]>()
-  for (const pair of list) {
+  for (const pair of raw) {
     const ok = Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
     const value: unknown = ok ? pair[1] : undefined
     if (
