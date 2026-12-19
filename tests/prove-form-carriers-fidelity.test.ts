@@ -300,7 +300,7 @@ describe('agent-facing DOM / FormData surface', () => {
     assert.ok(dts.includes(DOM_FORM_DECLARATIONS))
     assert.match(
       dts,
-      /form\?: Record<string, string \| number \| boolean> \| URLSearchParams \| FormData/,
+      /form\?: Record<string, string \| number \| boolean \| readonly \(string \| number \| boolean\)\[\]> \| URLSearchParams \| FormData/,
     )
     assert.doesNotMatch(dts, /formPost/)
   })

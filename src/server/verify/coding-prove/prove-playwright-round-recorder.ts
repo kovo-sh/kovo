@@ -13,6 +13,10 @@
  * `kovo.diff` phase it fails that phase closed (an unrecorded write may have reached the wire), as does an admitted hop
  * the broker never answered (`onUnrecorded`).
  *
+ * `kovo.diff` jar forks: a page opened in a `control` / `probe` phase rides the broker's fork of the round jar
+ * (`jarFork`: `sessionGroupRole` + `forkFromRound`), cloned from the round jar on first use, so its `Set-Cookie` rotations
+ * reach neither a sibling phase nor the round; every other page rides the round jar itself.
+ *
  * `kovo.diff` phases: the lease runs `commit` / `beforeSend` in the async context that opened the page, so a committed
  * hop is recorded on the phase that owns the page (with its Chromium redirect link) for two-tier attribution
  * (`prove-diff.ts`). Hook 1 (`beforeSend`): the first state-changing hop a `kovo.diff` probe phase claims
@@ -24,6 +28,7 @@
 import type {
   LiveRoundHop,
   LiveRoundJarAssignment,
+  LiveRoundJarFork,
   LiveRoundPendingHop,
   LiveRoundTap,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
@@ -40,6 +45,7 @@ import {
 } from './prove-host-core.ts'
 import {
   claimDiffProbeHop,
+  diffArmJarForkRole,
   noteDiffArmUnrecordedPageHop,
   recordDiffArmPageHop,
 } from './prove-diff.ts'
@@ -59,6 +65,9 @@ const LIVE_ROUND_UNANSWERED_UNRECORDED = 'coding_prove.live_round.unanswered_unr
 const LIVE_ROUND_HOP_COMMITTED = 'coding_prove.live_round.hop_committed'
 /** Counter: Hook 1 brokered the round's pre-probe arms before a `kovo.diff` probe phase's page hop was sent. */
 const LIVE_ROUND_PRE_PROBE_HOOK = 'coding_prove.live_round.pre_probe_hook'
+
+/** A page opened outside a `kovo.diff` `control` / `probe` phase rides the round jar itself. */
+const ROUND_JAR: LiveRoundJarFork = Object.freeze({ kind: 'round' })
 
 /**
  * The broker assignment the round's jar is keyed under: the origin quiesce port's mint for the round's caller (the one
@@ -115,6 +124,11 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
   return Object.freeze({
     scopeRef: roundSessionBrokerHandle(state.session),
     assignment: roundJarAssignmentOf(core, state),
+    // A `kovo.diff` `control` / `probe` page forks the round jar (isolated from sibling phases and the round itself).
+    jarFork: (): LiveRoundJarFork => {
+      const role = diffArmJarForkRole()
+      return role === null ? ROUND_JAR : { kind: 'fork', sessionGroupRole: role }
+    },
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
     beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, hop),

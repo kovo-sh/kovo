@@ -243,6 +243,8 @@ export interface JarKeyScope {
   persona?: string | undefined
   personaHandle?: string | undefined
   session?: string | undefined
+  /** A `sessionGroupRole` fork of this parent session label's jar, cloned on first use (`getOrCreateSessionJar`). */
+  forkFromRound?: string | undefined
   scopePolicy?: Pick<ScopePolicy, 'runId'>
 }
 

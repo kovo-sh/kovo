@@ -120,6 +120,8 @@ export interface BrokerHttpRequest {
   personaHeaders?: Record<string, string>
   session?: string
   sessionGroupRole?: 'setup' | 'control' | 'probe' | 'cleanup'
+  /** Host-only `kovo.diff` page jar fork of this round session label (`JarKeyScope.forkFromRound`; no isolated login). */
+  forkFromRound?: string
   csrfBind?: CsrfBind
   /**
    * Host-only (set by the browser wire tap, never by a proof script or agent replay): the request was issued by the
