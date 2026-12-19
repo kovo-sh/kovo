@@ -27,11 +27,19 @@ function sealedContentType(
   return only === undefined ? '' : p.view.read(only)
 }
 
-/** The arm's response is read whole: an uncontradicted payload walk under a complete envelope. */
-function wholeResponse(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+/**
+ * The arm's response read whole (an uncontradicted payload walk under a complete envelope, `null` otherwise): its
+ * decoded JSON tree, or `not_json` (any other body).
+ */
+function wholeResponse(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+): { readonly kind: 'json'; readonly root: unknown } | { readonly kind: 'not_json' } | null {
   const walked = p.view.walkPayload(arm.ref, 'response', '')
-  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted') return false
-  return p.view.envelope(arm.ref).kind === 'complete'
+  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted') return null
+  if (p.view.envelope(arm.ref).kind !== 'complete') return null
+  const json = p.view.responseJson(arm.ref)
+  return 'kind' in json ? { kind: 'not_json' } : { kind: 'json', root: p.view.read(json) }
 }
 
 /** The raw text of a response body under a single sealed `text/html` content type (`null`: anything else). */
@@ -47,9 +55,9 @@ function htmlBodyText(p: FactEvidenceProjection, arm: CustodyArm): string | null
  * `html_document`). Anything else is `unobserved`.
  */
 export function codecDocumentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDocument {
-  if (!wholeResponse(p, arm)) return { kind: 'unobserved' }
-  const json = p.view.responseJson(arm.ref)
-  if (!('kind' in json)) return { kind: 'json', root: p.view.read(json) }
+  const whole = wholeResponse(p, arm)
+  if (whole === null) return { kind: 'unobserved' }
+  if (whole.kind === 'json') return whole
   const html = htmlBodyText(p, arm)
   return html === null ? { kind: 'unobserved' } : decodeHtmlFormDocument(html)
 }
@@ -70,8 +78,7 @@ export function domTextRead(
 ): DomTextOwnerRead {
   const o = foldSealedOutcome(p.view, arm.ref)
   if (o.kind === 'ok' && o.payload === 'substantive') {
-    const json = wholeResponse(p, arm) ? p.view.responseJson(arm.ref) : null
-    const page = json !== null && 'kind' in json ? htmlBodyText(p, arm) : null
+    const page = wholeResponse(p, arm)?.kind === 'not_json' ? htmlBodyText(p, arm) : null
     return page === null
       ? { kind: 'unsettled' }
       : { kind: 'served', reading: htmlDomTextById(page, id) }
