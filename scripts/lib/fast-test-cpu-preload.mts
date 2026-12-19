@@ -9,12 +9,8 @@
  *     ticks), or null where `/proc` is unavailable (the runner then reports the CPU time as unavailable).
  * A process that never reaches `exit` (wall-clock SIGKILL) writes nothing.
  */
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-
-/** The gate unit tracer's pre-patch handles when it is installed: this metrology is never a unit read / taint. */
-const raw = (Reflect.get(globalThis, Symbol.for('kovo.gate-unit-trace.raw')) as
-  | Pick<typeof import('node:fs'), 'existsSync' | 'readFileSync'>
-  | undefined) ?? { existsSync, readFileSync }
+import { writeFileSync } from 'node:fs'
+import { metrology } from './gate-unit-metrology.mts'
 
 const CPU_FILE_ENV = 'KOVO_FAST_TEST_CPU_FILE'
 const PROC_STAT = '/proc/self/stat'
@@ -33,6 +29,7 @@ if (cpuFile) {
   delete process.env[CPU_FILE_ENV]
   process.on('exit', () => {
     const { userCPUTime, systemCPUTime } = process.resourceUsage()
+    const raw = metrology()
     const childCpuTicks = raw.existsSync(PROC_STAT)
       ? reapedChildCpuTicks(raw.readFileSync(PROC_STAT, 'utf8'))
       : null

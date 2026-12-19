@@ -152,11 +152,6 @@ function carriedAttestedAuthHeaders(
   return attested.filter(n => typeof n === 'string' && nonEmpty.has(n.trim().toLowerCase()))
 }
 
-const BROKER_CUT_MARK = 'x-kovo-truncated'
-/** The broker's reserved response cut mark (any case, any value) on raw exchange headers: the capture is a prefix. */
-export const brokerCutMarked = (h: OracleExchangeLike['responseHeaders'] | null): boolean =>
-  Object.keys(h ?? {}).some(k => k.trim().toLowerCase() === BROKER_CUT_MARK)
-
 /** Seq-sorted graph; repeats dedup; conflicts fail closed. */
 export function buildOracleFactGraphWith(
   exchanges: readonly OracleExchangeLike[],

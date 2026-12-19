@@ -75,6 +75,7 @@ import {
   selectStateTransitionPair,
   type HydratableEntry,
 } from '../../v8-oracle-hydrate.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 const ABLATION_DENIED_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 409, 412, 422])
 const ANON_ACTOR_RE = /^(?:anon(?:ymous)?|unauth(?:enticated)?|guest)$/i
@@ -513,8 +514,6 @@ const isJsonResponseMediaType = (e: HydratableEntry): boolean => {
 }
 const isFlightResponseMediaType = (e: HydratableEntry): boolean =>
   isFlightMediaType(e.step.responseHeaders)
-const hasBrokerCutHeader = (e: HydratableEntry): boolean =>
-  Object.keys(e.step.responseHeaders ?? {}).some(k => k.trim().toLowerCase() === 'x-kovo-truncated')
 /** True when a JSON slice loses wire information (repeated key, IEEE-754 lossy numeral, or cut/over-cap). */
 const isLossyJsonDoc = (doc: string): boolean => {
   const wj = parseWireJsonText(doc)
@@ -780,7 +779,7 @@ function wireResponse(
   knownTransport?: string,
 ): { body?: string; json: unknown } | typeof UNREAD {
   const t = e.step
-  if (hasBrokerCutHeader(e)) return UNREAD
+  if (carriesBrokerCutMark(e.step.responseHeaders)) return UNREAD
   let res: { body?: string; json: unknown }
   if (typeof t.body !== 'string') {
     if (t.json !== undefined && responseDigestText(e) === null) return UNREAD

@@ -9,8 +9,9 @@
  * so each budget keeps its quiet-host meaning (`budgetMs` of CPU at reference speed) while a slowed core grants
  * proportionally more CPU. Work that really grew still fails: it raises the shard's CPU but not the slice cost.
  */
-import { readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
+// Harness metrology: under a shadow gate unit tracer this helper's own `/proc/self/stat` read is not an input.
+import { metrology } from '../../scripts/lib/gate-unit-metrology.mts'
 
 /** What a shard run spent, in milliseconds; calibration CPU is excluded from `cpuMs`. */
 export interface ShardCost {
@@ -89,7 +90,7 @@ const PROC_TICKS_PER_SEC = 100
  * and awaits its `close` sees the whole process tree's CPU. Fails loudly off Linux rather than under-reporting.
  */
 function reapedChildCpuMs(): number {
-  const stat = readFileSync('/proc/self/stat', 'utf8')
+  const stat = metrology().readFileSync('/proc/self/stat', 'utf8')
   // `comm` (field 2) may contain spaces and parens; the fixed-position fields start after its LAST `)`, at field 3.
   const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
   const cutime = Number(fields[16 - 3])

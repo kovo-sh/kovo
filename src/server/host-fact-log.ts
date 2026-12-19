@@ -55,6 +55,7 @@ import {
   setCookiePrefixAdmits,
   type SetCookieIssue,
 } from './core/http/html-wire-codec.ts'
+import { BROKER_CUT_MARK_HEADER } from './core/http/stream-horizon.ts'
 
 type HostTranscriptEntry = SignedEntry<ReceiptTranscriptEntry, HostCryptoAttestation>
 
@@ -475,8 +476,6 @@ const STORE_HOST_ENTRY_KEYS = [
   'cleanSession',
 ] as const
 
-/** Host-reserved broker mark of a response body cut at its size cap (read by the seal as a truncated capture). */
-const BROKER_BODY_TRUNCATED_HEADER = 'x-kovo-truncated'
 const BROKER_META_KEYS = [
   'actorPrivilege',
   'actorRole',
@@ -1979,7 +1978,7 @@ export class HostFactLog {
         responseHeaders:
           exchange.bodyTruncated === false
             ? (exchange.respHeaders ?? null)
-            : { ...(exchange.respHeaders ?? {}), [BROKER_BODY_TRUNCATED_HEADER]: '1' },
+            : { ...(exchange.respHeaders ?? {}), [BROKER_CUT_MARK_HEADER]: '1' },
         rawResponseBody: exchange.body,
         actor: exchange.personaHandle ?? request.persona ?? null,
         durationMs: exchange.durationMs,

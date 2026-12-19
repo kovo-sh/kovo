@@ -17,6 +17,7 @@ import { isSingleOperation } from './declared-policy-binding.ts'
 import { isMethodOverridden } from './tenancy-visibility-helpers.ts'
 import { respHdr } from './tenancy-static-media.ts'
 import { foldStatus, outcomeIsClientRejection, outcomeIsDeniedOrNotFound } from './typed-outcome.ts'
+import { BROKER_CUT_MARK_HEADER } from '../../core/http/stream-horizon.ts'
 
 /** Which refusal statuses count: denied / not-found (integer 401 / 403 / 404) or the whole client-rejection band. */
 export type RefusalScope = 'denied_or_not_found' | 'client_rejection'
@@ -61,7 +62,7 @@ const inScope = (f: FactExchange, scope: RefusalScope): boolean => {
 /** Why a refusal-shaped response is not provably whole (`null`: complete, or no body with no declared non-HEAD length). */
 function envelopeGap(f: FactExchange, envelope: ResponseEnvelope): string | null {
   // The broker's reserved cut mark (any case, any value) flags the capture even when the seal saw no body text.
-  if (respHdr(f, 'x-kovo-truncated').length) return 'capture_flagged'
+  if (respHdr(f, BROKER_CUT_MARK_HEADER).length) return 'capture_flagged'
   if (envelope === 'complete') return null
   if (envelope !== 'absent') return envelope
   // No body text: a non-HEAD response declaring any non-zero length lost its body (RFC 9110 §8.6).

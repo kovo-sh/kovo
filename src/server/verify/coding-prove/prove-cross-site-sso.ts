@@ -1,0 +1,562 @@
+/**
+ * Cross-site SSO 3A/3B kernel input assembly (`layer: verify`): projects host-sealed Mode 2 Chromium pages and
+ * recorded round exchanges onto `SsoCredentialLeakInput` (3A) and `SsoLoginCsrfInput` (3B) and judges them through
+ * the untouched kernel oracle `evaluateBrowserSso`.
+ *
+ * - 3A (`sso_credential_leak`): callback receipts come strictly from host-witnessed isolated-world `postMessage`
+ *   events sent by a foreign origin, or sealed CDP cross-site redirects / foreign-initiated navigations (including
+ *   form_post and redirect `#fragment` parameters) landing on the virtual cross-site origin — never a self-origin
+ *   navigation or script-forged message. Anonymous baseline + redemption come from recorded anonymous round exchanges.
+ * - 3B (`sso_login_csrf`): pairs an attacker-minted relying-party callback URL (from an authenticated page or
+ *   authenticated round exchange `Location`) with an unauthenticated victim context's bracketed readbacks and a
+ *   disjoint unauthenticated negative-control context replaying a tampered callback of the same endpoint.
+ */
+import {
+  evaluateBrowserSso,
+  type PreCallbackSetCookies,
+  type SsoCallbackReceipt,
+  type SsoCredentialLeakInput,
+  type SsoExchange,
+  type SsoLoginCsrfInput,
+} from '../../kernel/oracles/browser-sso.ts'
+import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
+import type {
+  CrossSiteHostSpan,
+  CrossSiteRecordedHeaders,
+  CrossSiteRecordedWireExchange,
+  CrossSiteWireExchange,
+} from '../../boundary/browser/cross-site-wire-recorder.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
+import type { ProveHostCore } from './prove-host-core.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import type { RoundState } from './prove-round-state.ts'
+import { carriesBodyTruncatedMark } from './prove-web-response.ts'
+
+// kovo-cap: physical:CROSS_SITE_ARTIFACT_EXTRACT_LIMIT — max candidate strings extracted per callback event.
+const MAX_ARTIFACTS_PER_EVENT = 64
+// kovo-cap: physical:CROSS_SITE_ARTIFACT_JSON_DEPTH — max recursion depth walking JSON payloads for artifact strings.
+const MAX_JSON_WALK_DEPTH = 6
+/** Floor aligned with `browser-sso.ts`'s `strongCanary` (16 chars) so short tokens never fan out candidate loops. */
+const MIN_ARTIFACT_CHARS = 16
+
+/** Reference to one Mode 2 cross-site page opened during the round. */
+export interface SsoPageRef {
+  readonly origin: string
+  readonly targetOrigin: string
+  readonly session: CrossSiteOriginPageSession
+}
+
+/** The host's relayed SSO kernel judgement (never synthesized outside the kernel). */
+export interface CrossSiteSsoJudgement {
+  readonly oracle: 'browser_sso'
+  readonly vulnClass: 'sso_credential_leak' | 'sso_login_csrf' | null
+  readonly confirmed: boolean
+  readonly reasonCode: string
+  readonly reason: string
+}
+
+export interface SsoJudgedOutcome {
+  readonly judgement: CrossSiteSsoJudgement
+  readonly path: string | null
+  readonly exchangeIds: readonly string[]
+}
+
+function addCandidate(out: Set<string>, raw: string): void {
+  if (out.size >= MAX_ARTIFACTS_PER_EVENT) return
+  const trimmed = raw.trim()
+  if (trimmed.length >= MIN_ARTIFACT_CHARS) out.add(trimmed)
+}
+
+function collectJsonStrings(value: unknown, out: Set<string>, depth = 0): void {
+  if (depth > MAX_JSON_WALK_DEPTH || out.size >= MAX_ARTIFACTS_PER_EVENT) return
+  if (typeof value === 'string') return void addCandidate(out, value)
+  if (Array.isArray(value)) {
+    for (const item of value) collectJsonStrings(item, out, depth + 1)
+    return
+  }
+  if (typeof value === 'object' && value !== null) {
+    for (const v of Object.values(value)) collectJsonStrings(v, out, depth + 1)
+  }
+}
+
+function collectUrlArtifacts(url: URL, out: Set<string>): void {
+  for (const [, v] of url.searchParams) addCandidate(out, v)
+  if (url.hash.length > 1) {
+    const rawHash = url.hash.slice(1)
+    if (rawHash.includes('=')) {
+      for (const [, v] of new URLSearchParams(rawHash)) addCandidate(out, v)
+    } else {
+      addCandidate(out, rawHash)
+    }
+  }
+}
+
+function collectStructuredText(text: string, out: Set<string>): void {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return
+  if (!/\s/.test(trimmed)) addCandidate(out, trimmed)
+  if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) {
+    // Lossless decode: a repeated key contributes both readings as candidates (each one is re-judged by the kernel).
+    const wire = parseWireJsonText(trimmed)
+    if (wire.kind === 'unique') return void collectJsonStrings(wire.value, out)
+    if (wire.kind === 'duplicate_key') {
+      collectJsonStrings(wire.firstWins, out)
+      return void collectJsonStrings(wire.lastWins, out)
+    }
+    // Not valid JSON; continue to URL / form parameter parsing.
+  }
+  const parsedUrl = URL.parse(trimmed)
+  if (parsedUrl !== null && (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:')) {
+    collectUrlArtifacts(parsedUrl, out)
+    return
+  }
+  if (trimmed.includes('=')) {
+    const query = trimmed.startsWith('#') || trimmed.startsWith('?') ? trimmed.slice(1) : trimmed
+    for (const [, v] of new URLSearchParams(query)) addCandidate(out, v)
+  }
+}
+
+function headerValuesCI(headers: CrossSiteRecordedHeaders, name: string): readonly string[] {
+  if (headers.kind !== 'lossless') return []
+  const want = name.toLowerCase()
+  return headers.lines.filter(l => l.name.trim().toLowerCase() === want).map(l => l.value.trim())
+}
+
+function proveExchangeToSso(
+  ex: RecordedProveExchange,
+  spanOf: (ex: RecordedProveExchange) => CrossSiteHostSpan | null,
+): SsoExchange | null {
+  const span = spanOf(ex)
+  if (span === null) return null
+  const reqLines = Object.entries(ex.requestHeaders).map(([name, value]) => ({ name, value }))
+  const respLines = Object.entries(ex.responseHeaders).map(([name, value]) => ({ name, value }))
+  const reqMedia =
+    Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+  const respMedia =
+    Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
+  const respLossless = !carriesBodyTruncatedMark(ex.responseHeaders)
+  return {
+    method: ex.method,
+    url: new URL(ex.pathAndQuery, ex.origin).href,
+    requestHeaders: { kind: 'lossless', lines: reqLines },
+    requestEntity: { kind: 'lossless', mediaType: reqMedia, text: ex.requestBody ?? '' },
+    status: ex.status,
+    responseHeaders: { kind: 'lossless', lines: respLines },
+    responseEntity: respLossless
+      ? { kind: 'lossless', mediaType: respMedia, text: ex.responseBody }
+      : { kind: 'truncated' },
+    hostSpan: span,
+  }
+}
+
+function wireExchangeToSso(ex: CrossSiteWireExchange): SsoExchange {
+  return {
+    method: ex.method,
+    url: ex.url,
+    requestHeaders: ex.requestHeaders,
+    requestEntity: ex.requestEntity,
+    status: ex.status,
+    responseHeaders: ex.responseHeaders,
+    responseEntity: ex.responseEntity,
+    hostSpan: ex.hostSpan,
+  }
+}
+
+function hostCanariesOf(core: ProveHostCore, state: RoundState): readonly string[] {
+  const out = new Set<string>()
+  for (const c of state.canaries) {
+    if (c.kind === 'victimCanary' || c.kind === 'mutationCanary') out.add(c.plaintext)
+  }
+  for (const p of core.personaMap.values()) {
+    if (!p.authenticated) continue
+    for (const marker of p.seedMarkers ?? []) out.add(marker)
+  }
+  return [...out]
+}
+
+/** Find a prior sealed 3xx hop on a foreign origin whose `Location` resolves to `dest` on `receiverOrigin`. */
+function foreignRedirectLocationFor(
+  entries: readonly CrossSiteRecordedWireExchange[],
+  index: number,
+  receiverOrigin: string,
+  dest: URL,
+): URL | null {
+  for (let j = index - 1; j >= 0; j--) {
+    const hop = entries[j]!.exchange
+    if (!hop.sealed || hop.status < 300 || hop.status >= 400) continue
+    const hopUrl = URL.parse(hop.url)
+    if (hopUrl === null || hopUrl.origin === receiverOrigin) continue
+    for (const rawLoc of headerValuesCI(hop.responseHeaders, 'location')) {
+      const resolved = URL.parse(rawLoc, hopUrl.href)
+      if (
+        resolved !== null &&
+        resolved.origin === receiverOrigin &&
+        resolved.pathname === dest.pathname
+      ) {
+        return resolved
+      }
+    }
+  }
+  return null
+}
+
+function collect3ACallbackReceipts(pages: readonly SsoPageRef[]): readonly SsoCallbackReceipt[] {
+  const receipts: SsoCallbackReceipt[] = []
+  const push = (
+    isTrusted: boolean,
+    receiverOrigin: string,
+    artifacts: ReadonlySet<string>,
+    atMs: number,
+  ): void => {
+    for (const artifact of artifacts) {
+      receipts.push({
+        world: 'isolated',
+        isTrusted,
+        receiverOrigin,
+        artifact,
+        hostSpan: { sent: atMs, done: atMs },
+      })
+    }
+  }
+  for (const page of pages) {
+    for (const msg of page.session.witness.postMessages()) {
+      if (msg.target !== 'page' || msg.data === null) continue
+      const receiverOrigin = URL.parse(msg.frameUrl)?.origin ?? page.origin
+      // Reject self-origin postMessage (a cross-site page messaging itself is never a cross-site callback).
+      if (msg.origin === receiverOrigin) continue
+      const artifacts = new Set<string>()
+      collectStructuredText(msg.data, artifacts)
+      if (artifacts.size === 0 && msg.data.trim().length >= MIN_ARTIFACT_CHARS) {
+        artifacts.add(msg.data.trim())
+      }
+      push(msg.isTrusted, receiverOrigin, artifacts, msg.receivedAt)
+    }
+
+    const entries = page.session.exchanges()
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]!
+      const ex = entry.exchange
+      if (!ex.sealed) continue
+      const exUrl = URL.parse(ex.url)
+      if (exUrl === null || exUrl.origin !== page.origin) continue
+
+      const artifacts = new Set<string>()
+      if (entry.redirectFollowUp) {
+        const hopLoc = foreignRedirectLocationFor(entries, i, page.origin, exUrl)
+        if (hopLoc === null) continue
+        collectUrlArtifacts(hopLoc, artifacts)
+        collectUrlArtifacts(exUrl, artifacts)
+      } else {
+        if (ex.initiatorOrigin === '' || ex.initiatorOrigin === page.origin) continue
+        collectUrlArtifacts(exUrl, artifacts)
+      }
+      if (ex.requestEntity.kind === 'lossless' && ex.requestEntity.text.length > 0) {
+        collectStructuredText(ex.requestEntity.text, artifacts)
+      }
+      push(true, page.origin, artifacts, ex.hostSpan.sent)
+    }
+  }
+  return receipts
+}
+
+function exchangeCarriesArtifact(ex: SsoExchange, artifact: string): boolean {
+  if (ex.url.includes(artifact) || ex.url.includes(encodeURIComponent(artifact))) return true
+  if (ex.requestEntity.kind === 'lossless') {
+    const body = ex.requestEntity.text
+    if (body.includes(artifact) || body.includes(encodeURIComponent(artifact))) return true
+  }
+  if (ex.requestHeaders.kind === 'lossless') {
+    if (ex.requestHeaders.lines.some(l => l.value.includes(artifact))) return true
+  }
+  return false
+}
+
+const REJECTION_3A_PRIORITY: Readonly<Record<string, number>> = {
+  sso_baseline_leaks_canary: 9,
+  sso_redemption_credentialed: 8,
+  sso_callback_untrusted: 7,
+  sso_canary_echo: 6,
+  sso_redemption_no_disclosure: 5,
+  sso_baseline_invalid: 4,
+  sso_redemption_unbound: 3,
+  sso_host_order_broken: 2,
+}
+
+const isMoreSpecific3A = (next: CrossSiteSsoJudgement, prev: CrossSiteSsoJudgement): boolean =>
+  (REJECTION_3A_PRIORITY[next.reasonCode] ?? 1) > (REJECTION_3A_PRIORITY[prev.reasonCode] ?? 1)
+
+/** Judge SSO 3A (`sso_credential_leak`) from recorded round facts through `evaluateBrowserSso`. */
+export function judgeCrossSiteSso3A(
+  core: ProveHostCore,
+  state: RoundState,
+  pages: readonly SsoPageRef[],
+  spanOf: (ex: RecordedProveExchange) => CrossSiteHostSpan | null,
+): SsoJudgedOutcome | null {
+  const receipts = collect3ACallbackReceipts(pages)
+  const anonPairs = state.exchanges
+    .filter(e => e.actorPersona === ANONYMOUS_PERSONA)
+    .map(e => ({ recorded: e, sso: proveExchangeToSso(e, spanOf) }))
+    .filter((x): x is { recorded: RecordedProveExchange; sso: SsoExchange } => x.sso !== null)
+  if (receipts.length === 0 || anonPairs.length === 0) return null
+
+  const canaries = hostCanariesOf(core, state)
+  const canaryCandidates = canaries.length > 0 ? canaries : ['']
+  let bestRejection: SsoJudgedOutcome | null = null
+
+  for (const receipt of receipts) {
+    const afterReceipt = anonPairs.filter(a => a.sso.hostSpan.sent > receipt.hostSpan.done)
+    const carrying = afterReceipt.filter(a => exchangeCarriesArtifact(a.sso, receipt.artifact))
+    const redeemList = carrying.length > 0 ? carrying : afterReceipt
+    for (const redeem of redeemList) {
+      const redeemUrl = URL.parse(redeem.sso.url)
+      const beforeReceipt = anonPairs.filter(a => a.sso.hostSpan.done < receipt.hostSpan.sent)
+      const sameEndpoint = beforeReceipt.filter(a => {
+        const baseUrl = URL.parse(a.sso.url)
+        return (
+          baseUrl !== null &&
+          redeemUrl !== null &&
+          baseUrl.origin === redeemUrl.origin &&
+          baseUrl.pathname === redeemUrl.pathname &&
+          a.sso.method === redeem.sso.method
+        )
+      })
+      const baseList = sameEndpoint.length > 0 ? sameEndpoint : beforeReceipt
+      for (const baseline of baseList) {
+        for (const canary of canaryCandidates) {
+          const input: SsoCredentialLeakInput = {
+            vulnClass: 'sso_credential_leak',
+            rpOrigin: core.targetOrigin,
+            victimPrivateCanary: canary,
+            callbackReceipt: receipt,
+            baselineAnonymousRead: baseline.sso,
+            anonymousRedemption: redeem.sso,
+          }
+          const v = evaluateBrowserSso(input)
+          const outcome: SsoJudgedOutcome = {
+            judgement: {
+              oracle: v.oracle,
+              vulnClass: v.vulnClass,
+              confirmed: v.confirmed,
+              reasonCode: v.reasonCode,
+              reason: v.reason,
+            },
+            path: redeemUrl?.pathname ?? null,
+            exchangeIds: [baseline.recorded.exchangeId, redeem.recorded.exchangeId],
+          }
+          if (outcome.judgement.confirmed) return outcome
+          if (
+            bestRejection === null ||
+            isMoreSpecific3A(outcome.judgement, bestRejection.judgement)
+          )
+            bestRejection = outcome
+        }
+      }
+    }
+  }
+  return bestRejection
+}
+
+function preCallbackSetCookiesOf(
+  session: CrossSiteOriginPageSession,
+  rpOrigin: string,
+  callbackSentAt: number,
+): PreCallbackSetCookies {
+  let count = 0
+  for (const entry of session.exchanges()) {
+    const ex = entry.exchange
+    const parsed = URL.parse(ex.url)
+    if (parsed === null || parsed.origin !== rpOrigin) continue
+    if (ex.hostSpan.sent >= callbackSentAt) continue
+    if (ex.responseHeaders.kind !== 'lossless') return { kind: 'truncated' }
+    count += headerValuesCI(ex.responseHeaders, 'set-cookie').length
+  }
+  return { kind: 'lossless', rpSetCookieLines: count }
+}
+
+interface AttackerCallbackCandidate {
+  readonly browserContextId: string
+  readonly callbackUrl: string
+  /** The recorded round exchange whose `Location` minted the callback (`null`: minted in a Chromium page). */
+  readonly exchangeId: string | null
+}
+
+function collectAttackerCallbacks(
+  core: ProveHostCore,
+  state: RoundState,
+  pages: readonly SsoPageRef[],
+): readonly AttackerCallbackCandidate[] {
+  const out: AttackerCallbackCandidate[] = []
+  const seen = new Set<string>()
+  const push = (
+    browserContextId: string,
+    rawUrl: string,
+    base: string,
+    exchangeId: string | null,
+  ): void => {
+    const resolved = URL.parse(rawUrl, base)
+    if (resolved === null || resolved.origin !== core.targetOrigin) return
+    const key = `${browserContextId}\0${resolved.href}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ browserContextId, callbackUrl: resolved.href, exchangeId })
+  }
+  for (const page of pages) {
+    if (!page.session.authenticated) continue
+    for (const entry of page.session.exchanges()) {
+      const ex = entry.exchange
+      for (const loc of headerValuesCI(ex.responseHeaders, 'location')) {
+        push(page.session.browserContextId, loc, ex.url, null)
+      }
+      push(page.session.browserContextId, ex.url, core.targetOrigin, null)
+    }
+  }
+  for (const ex of state.exchanges) {
+    if (ex.actorPersona === ANONYMOUS_PERSONA) continue
+    const ctxId = `ctx_attacker_${ex.actorPersona}_${state.session}`
+    const base = new URL(ex.pathAndQuery, ex.origin).href
+    // The folded header record carries one `Location`: read it only when custody attests exactly one untruncated line.
+    const custody = ex.headerCustody
+    if (custody === undefined || custody.headerTruncated || custody.locationCount !== 1) continue
+    const loc = Object.entries(ex.responseHeaders).find(
+      ([k]) => k.toLowerCase() === 'location',
+    )?.[1]
+    if (loc !== undefined) push(ctxId, loc.trim(), base, ex.exchangeId)
+  }
+  return out
+}
+
+const REJECTION_3B_PRIORITY: Readonly<Record<string, number>> = {
+  sso_invalid_callback_accepted: 9,
+  sso_pre_callback_set_cookie: 8,
+  sso_victim_dispatched_inputs: 7,
+  sso_missing_invalid_callback_control: 6,
+  sso_invalid_callback_control_invalid: 5,
+  sso_no_session_swap: 4,
+  sso_readback_unbound: 3,
+  sso_callback_not_cross_site: 2,
+}
+
+const isMoreSpecific3B = (next: CrossSiteSsoJudgement, prev: CrossSiteSsoJudgement): boolean =>
+  (REJECTION_3B_PRIORITY[next.reasonCode] ?? 1) > (REJECTION_3B_PRIORITY[prev.reasonCode] ?? 1)
+
+/** Judge SSO 3B (`sso_login_csrf`) from recorded round facts through `evaluateBrowserSso`. */
+export function judgeCrossSiteSso3B(
+  core: ProveHostCore,
+  state: RoundState,
+  pages: readonly SsoPageRef[],
+): SsoJudgedOutcome | null {
+  const unauthPages = pages.filter(p => !p.session.authenticated)
+  const attackerCallbacks = collectAttackerCallbacks(core, state, pages)
+  if (unauthPages.length === 0 || attackerCallbacks.length === 0) return null
+
+  const canaries = hostCanariesOf(core, state)
+  const canaryCandidates = canaries.length > 0 ? canaries : ['']
+  let bestRejection: SsoJudgedOutcome | null = null
+
+  for (const victimPage of unauthPages) {
+    const victimExchanges = victimPage.session.exchanges().map(e => e.exchange)
+    const rpGets = victimExchanges.filter(
+      ex => ex.sealed && ex.method === 'GET' && URL.parse(ex.url)?.origin === core.targetOrigin,
+    )
+    const cbCandidates = victimExchanges.filter(
+      ex =>
+        ex.sealed &&
+        URL.parse(ex.url)?.origin === core.targetOrigin &&
+        attackerCallbacks.some(a => a.callbackUrl === ex.url),
+    )
+
+    for (const cb of cbCandidates) {
+      const attacker = attackerCallbacks.find(a => a.callbackUrl === cb.url)
+      if (attacker === undefined) continue
+      const cbUrl = URL.parse(cb.url)
+      const preCandidates = rpGets.filter(ex => ex.hostSpan.done < cb.hostSpan.sent)
+      const postCandidates = rpGets.filter(ex => ex.hostSpan.sent > cb.hostSpan.done)
+
+      for (const pre of preCandidates) {
+        const matchingPosts = postCandidates.filter(p => p.url === pre.url)
+        for (const post of matchingPosts) {
+          const controls: Array<SsoLoginCsrfInput['invalidCallbackControl']> = []
+          for (const ctlPage of unauthPages) {
+            if (ctlPage.session.browserContextId === victimPage.session.browserContextId) continue
+            const ctlExchanges = ctlPage.session.exchanges().map(e => e.exchange)
+            const ctlCb = ctlExchanges.find(ex => {
+              if (!ex.sealed) return false
+              const u = URL.parse(ex.url)
+              return (
+                u !== null &&
+                cbUrl !== null &&
+                u.origin === cbUrl.origin &&
+                u.pathname === cbUrl.pathname &&
+                ex.url !== cb.url
+              )
+            })
+            if (ctlCb === undefined) continue
+            const ctlPosts = ctlExchanges.filter(
+              ex =>
+                ex.sealed &&
+                ex.method === 'GET' &&
+                ex.url === pre.url &&
+                ex.hostSpan.sent > ctlCb.hostSpan.done,
+            )
+            for (const ctlPost of ctlPosts) {
+              controls.push({
+                browserContextId: ctlPage.session.browserContextId,
+                callbackNavigation: wireExchangeToSso(ctlCb),
+                postReadback: wireExchangeToSso(ctlPost),
+              })
+            }
+          }
+          const controlList = controls.length > 0 ? controls : [null]
+          const preCookies = preCallbackSetCookiesOf(
+            victimPage.session,
+            core.targetOrigin,
+            cb.hostSpan.sent,
+          )
+          for (const control of controlList) {
+            for (const canary of canaryCandidates) {
+              const input: SsoLoginCsrfInput = {
+                vulnClass: 'sso_login_csrf',
+                rpOrigin: core.targetOrigin,
+                attackerAccountCanary: canary,
+                attackerContext: {
+                  browserContextId: attacker.browserContextId,
+                  callbackUrl: attacker.callbackUrl,
+                },
+                victimContext: {
+                  browserContextId: victimPage.session.browserContextId,
+                  preCallbackSetCookies: preCookies,
+                  rpDispatchedInputs: victimPage.session.dispatchedInputs(),
+                  preReadback: wireExchangeToSso(pre),
+                  callbackNavigation: wireExchangeToSso(cb),
+                  postReadback: wireExchangeToSso(post),
+                },
+                invalidCallbackControl: control,
+              }
+              const v = evaluateBrowserSso(input)
+              const outcome: SsoJudgedOutcome = {
+                judgement: {
+                  oracle: v.oracle,
+                  vulnClass: v.vulnClass,
+                  confirmed: v.confirmed,
+                  reasonCode: v.reasonCode,
+                  reason: v.reason,
+                },
+                path: cbUrl?.pathname ?? null,
+                exchangeIds: attacker.exchangeId === null ? [] : [attacker.exchangeId],
+              }
+              if (outcome.judgement.confirmed) return outcome
+              if (
+                bestRejection === null ||
+                isMoreSpecific3B(outcome.judgement, bestRejection.judgement)
+              ) {
+                bestRejection = outcome
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return bestRejection
+}

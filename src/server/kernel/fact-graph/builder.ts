@@ -66,6 +66,7 @@ import {
 import { classifySessionBoundary } from '../support/session-boundary.ts'
 import { isUnauthenticatedPersonaId } from '../../core/ports/kernel-host-ports.ts'
 import { canonicalActorOf, sealWireAuthCustody } from '../support/evidence-binding-types.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 const HTTP_ACCEPTED = 202,
   HTTP_SWITCHING_PROTOCOLS = 101 // C91 SG-6/M1: an accepted WS upgrade is success; its reply frames are the data
@@ -350,12 +351,8 @@ const VETO_TOKEN_SPLITS: readonly RegExp[] = [
   /(?:%[0-9a-f]{2}|[^\w-])+/i,
   /[\s"'`<>()[\]{},;|\\/?#&]+/,
 ]
-const BROKER_CUT_HEADER = 'x-kovo-truncated',
-  BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
+const BROKER_CUT = Object.freeze({ kind: 'cut', by: 'broker_cut_mark' } as const),
   COMPLETE_EOF = Object.freeze({ kind: 'complete_eof' } as const)
-/** The reserved broker cut mark, any case / any value (RFC 9110 field names are case-insensitive). */
-const carriesBrokerCutMark = (headers: Readonly<Record<string, string>>): boolean =>
-  Object.keys(headers).some(k => k.trim().toLowerCase() === BROKER_CUT_HEADER)
 // C69 (G5/M5): veto-only links from objectIds, JSON scalars, raw request/JSON-family-or-decoded response bodies, link/disposition headers, path/query tokens. `linksTruncated`: a ceiling (MAX_WIRE_BODY_CHARS raw body, JSON walk budget) hid a link source, so it counts as linked.
 function publicVetoObjectIds(
   ex: FactExchange,

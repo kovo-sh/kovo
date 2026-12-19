@@ -4,14 +4,11 @@
  * The host mints a premise on it only through the kernel's own sealed predicate (`isTypedEnvelopeForbidden`), which the
  * kernel re-checks over the sealed fact; the host adds the custody preconditions it alone can see on a ledger record.
  */
-import { headerCI } from '../../core/http/header-read.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import { repeatsJsonKey } from '../../kernel/support/json-leaves.ts'
 import { isTypedEnvelopeForbidden } from '../../kernel/support/typed-envelope-denial.ts'
 import type { DecodedRequest } from '../../protocol/operation-ir.ts'
-
-/** The broker's reserved cut-capture mark: a cut body is never read as a complete envelope. */
-const BROKER_BODY_TRUNCATED_HEADER = 'x-kovo-truncated'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 /**
  * True only for a `2xx` exchange with a raw string body (never pre-parsed `responseJson`), no broker cut mark, no
@@ -29,7 +26,7 @@ export function isWireTypedEnvelopeDenial(
     ex.status < 300 &&
     typeof body === 'string' &&
     !repeatsJsonKey(body) &&
-    headerCI(ex.responseHeaders ?? {}, BROKER_BODY_TRUNCATED_HEADER) === '' &&
+    !carriesBrokerCutMark(ex.responseHeaders) &&
     isTypedEnvelopeForbidden(ex.status, body, decodedRequest)
   )
 }

@@ -37,7 +37,11 @@ import {
   type CalibratedSubmitterField,
 } from './calibrated-submitter-custody.ts'
 import { calibratedProbeIntent } from './calibrated-probe-intent.ts'
-import { crossTenantControlArms } from './cross-tenant-control.ts'
+import {
+  crossTenantControlArms,
+  crossTenantDenialArms,
+  crossTenantWitnessArms,
+} from './cross-tenant-control.ts'
 import { codecDocumentOf, sealedRequestBody } from './sealed-owner-read.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import { rehomeArms } from './rehome-move.ts'
@@ -395,6 +399,11 @@ export function originEntityCustody(
   }
 }
 
+/** A control's served capability witnesses (`canonical_op_denied`'s peer twin): ordered, never write-quiet. */
+export function controlWitnessArms(control: NegControl<BoundaryDimension>): readonly CustodyArm[] {
+  return control.kind === 'canonical_op_denied' ? crossTenantWitnessArms(control) : []
+}
+
 /** The denied arms a control cites (a policy toggle quiets its own enforcement bracket through the probe). */
 export function controlArms(control: NegControl<BoundaryDimension>): readonly CustodyArm[] {
   switch (control.kind) {
@@ -405,7 +414,7 @@ export function controlArms(control: NegControl<BoundaryDimension>): readonly Cu
     case 'peer_denied':
     case 'canonical_op_denied':
     case 'scope_partition':
-      return crossTenantControlArms(control)
+      return crossTenantDenialArms(control)
     case 'anon_read_denied':
       return [control.anonRead, control.outsiderRead]
     case 'same_request_withheld':

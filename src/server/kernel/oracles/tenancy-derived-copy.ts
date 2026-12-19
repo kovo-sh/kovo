@@ -43,7 +43,7 @@ import {
   isDeniedOrNotFoundFact,
   requestContainsLiteral,
 } from '../support/tenancy-visibility-helpers.ts'
-import { brokerCutMarked, oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
+import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { innermostCanaryObjectId, objectBoundCanary, responseLeaf } from './tenancy-context-swap.ts'
 import { victimIssuedHandle, hostMinted } from './tenancy-handle-veto.ts'
 import { citationOf, type KernelCitations } from '../support/kernel-citations.ts'
@@ -56,6 +56,7 @@ import {
   mutationMayHaveCommitted,
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
+import { carriesBrokerCutMark } from '../../core/http/stream-horizon.ts'
 
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 const opt = <T>(x: T | undefined): T[] => (x ? [x] : [])
@@ -210,7 +211,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   if (reflected(rf)) return rej('canary_reflected_from_request', 'victimCanary in afterRead')
   const leaf = stripErrorSubtrees(responseLeaf(rf))
   if (!isSubstantiveSuccess(rf)) return rej('probe_not_ok_or_empty_data', 'O_a readback refused')
-  if ([probe, after].some(x => brokerCutMarked(x.responseHeaders ?? null)))
+  if ([probe, after].some(x => carriesBrokerCutMark(x.responseHeaders ?? null)))
     return rej('probe_not_ok_or_empty_data', 'derived projection truncated')
   const copyId = innermostCanaryObjectId(leaf, canary)
   if (!copyId || !objectBoundCanary(leaf, copyId, canary))

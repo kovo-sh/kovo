@@ -28,6 +28,7 @@ import {
 import { decodeOnce } from '../../support/compute-expr-wire.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import type { CodecPath } from '../entity-binding.ts'
+import { crossTenantControlArms } from '../cross-tenant-control.ts'
 import { createdLocationNames } from '../entity-request-custody.ts'
 import {
   evaluateCausalProof,
@@ -354,7 +355,9 @@ export function settleCrossTenantSmallDomain(
   )
   if (!evaluation.ok) return evaluation
   const reads = [e.ownerBefore, e.stability.arm, e.ownerAfter]
-  const cited = [probe, e.create, ...reads, e.anonControl, e.outsider.ctrl]
+  // CC-R3 K3: a `canonical_op_denied` twin is cited (the stage orders it before the probe and the re-read), never poison.
+  const outsider = crossTenantControlArms(e.outsider)
+  const cited = [probe, e.create, ...reads, e.anonControl, ...outsider]
   const named = new Set(cited.map(a => a.fact.exchangeId))
   const poison = [...input.arms.values()]
     .filter(arm => !named.has(arm.fact.exchangeId) && poisons(p, arm))
