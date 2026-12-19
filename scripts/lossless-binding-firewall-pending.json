@@ -67,11 +67,11 @@
     "description": "Shrink-only per-file ratchet of kernel response-plane JSON reads that never consult the duplicate-key plane (rule 11 folded-response-json, QA b5cbada71): a repeated key folds last-wins. Check view.walkPayload(ref, 'response', ...) for a contradiction (or repeatsJsonKey on the raw text) first and prune with --write-pending.",
     "pending": {
       "src/server/kernel/oracles/identity-binding.ts": 2,
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-readback.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts": 1,
       "src/server/kernel/oracles/protocol-state-mixed-race.ts": 1,
       "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
+      "src/server/kernel/support/rbac-wire-read-premise.ts": 1,
+      "src/server/kernel/support/rbac-wire-readback.ts": 1,
+      "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
       "src/server/kernel/support/unauth-denial-parity.ts": 2
     }
   },
@@ -81,8 +81,8 @@
       "src/server/kernel/invariants/crypto-forgery.ts": 1,
       "src/server/kernel/invariants/impact-step-binding.ts": 1,
       "src/server/kernel/invariants/victim-setup-idor.ts": 2,
-      "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts": 1,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
+      "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
       "src/server/oracle-invariants.ts": 1,
       "src/server/v8-oracle-families.ts": 1
     }

@@ -37,8 +37,6 @@
     },
     "tolerantIdentity": {
       "src/server/kernel/oracles/field-scope-rls.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-principal.ts": 1,
-      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts": 1,
       "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
       "src/server/kernel/oracles/self-role-grant.ts": 1,
       "src/server/kernel/receipts/composite-receipt-4.ts": 1,
