@@ -374,7 +374,7 @@ function sameButHoles(
 
 /**
  * `x`'s request is the probe's with every occurrence of `h` (whole path segments, JSON body scalars) swapped for ONE
- * other token (a decimal integer for a decimal `h`), everything else equal (origin, method, query, every other segment
+ * other token (a decimal integer for a numeric or decimal `h`), everything else equal (origin, method, query, every other segment
  * and leaf); that token, else `null` (a query-plane or non-JSON body reference fails closed).
  */
 function swappedHandle(
@@ -399,7 +399,8 @@ function swappedHandle(
   if (ja === null || jb === null || (ja === undefined) !== (jb === undefined)) return null
   if (ja !== undefined && !sameButHoles(ja, jb, handleScalars(h), holes)) return null
   const [n] = holes
-  const kind = allDigits(text) ? allDigits(n ?? '') : (n ?? '').length > 0
+  const decimal = h.kind === 'number' || allDigits(text)
+  const kind = decimal ? allDigits(n ?? '') : (n ?? '').length > 0
   return n !== undefined && n !== text && kind && holes.every(v => v === n) ? n : null
 }
 
