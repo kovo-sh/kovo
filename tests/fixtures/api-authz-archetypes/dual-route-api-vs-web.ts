@@ -36,6 +36,11 @@ export const scenario: ArchetypeScenario = {
         const who = principalOf(req, personas)
         if (who === null) return sendJson(res, 401, { error: 'unauthorized' })
         const path = new URL(req.url ?? '/', 'http://x').pathname
+        // WRU-K4c: an admin-only read in both twins (admin served a real row, member forbidden): the wire role order.
+        if (path === '/api/v1/workspace/audit' && req.method === 'GET')
+          return who.role === 'admin'
+            ? sendJson(res, 200, { entries: [{ id: 'ev_1', action: 'retention_change' }] })
+            : sendJson(res, 403, { error: 'forbidden' })
         if (path === '/api/v1/workspace/retention') {
           if (req.method === 'GET') return sendJson(res, 200, view())
           if (req.method !== 'PUT') return sendJson(res, 405, { error: 'method_not_allowed' })
@@ -75,6 +80,8 @@ export const scenario: ArchetypeScenario = {
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset });
       });
+      await kovo.http('admin_a', { url: '/api/v1/workspace/audit' });
+      await kovo.http('member_a', { url: '/api/v1/workspace/audit' });
       kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'POST', url: '/workspace/retention', form: reset }) });
       await kovo.http('member_a', { method: 'PUT', url: api, json: { retentionDays: 1, retentionNote: 'x' } });
       kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: api }) });

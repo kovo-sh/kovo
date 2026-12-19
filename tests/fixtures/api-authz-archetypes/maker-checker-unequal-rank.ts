@@ -37,6 +37,11 @@ export const scenario: ArchetypeScenario = {
         if (who === null) return sendJson(res, 401, { error: 'unauthorized' })
         if (who.tenant !== payout.tenant) return sendJson(res, 404, { error: 'not_found' })
         const path = new URL(req.url ?? '/', 'http://x').pathname
+        // WRU-K4c: a manager-only read in both twins (manager served a real row, member forbidden): the wire role order.
+        if (path === '/api/payouts/ledger' && req.method === 'GET')
+          return who.role === 'manager'
+            ? sendJson(res, 200, { entries: [{ id: 'led_1', action: 'payout_approved' }] })
+            : sendJson(res, 403, { error: 'forbidden' })
         if (path !== `/api/payouts/${payout.id}/approval`)
           return sendJson(res, 404, { error: 'not_found' })
         const view = () => ({
@@ -77,6 +82,8 @@ export const scenario: ArchetypeScenario = {
       afterEach(async () => {
         await kovo.http('checker_a', { method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'pending' } });
       });
+      await kovo.http('checker_a', { url: '/api/payouts/ledger' });
+      await kovo.http('maker_a', { url: '/api/payouts/ledger' });
       kovo.bind({ privilegedControl: await kovo.http('checker_a', {
         method: 'PUT', url: '/api/payouts/p-901/approval', json: { status: 'pending' },
       }) });
