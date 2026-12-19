@@ -22,14 +22,15 @@
 # Scheduling: CPU/memory-aware default concurrency (4..24 from os.availableParallelism());
 # longest-expected-first (LPT) ordering from per-file timing history; shared NODE_COMPILE_CACHE for
 # child processes; `--json` reports per-file `files[].ms` and `files[].mode`.
-# Shared-process batching (VELOCITY c, scripts/lib/fast-test-batches.mjs): conservatively classified
-# pure unit files (fast seed timing, no process-global mutation, no `// @isolated` header; per-case
-# quarantine entries do NOT isolate a file) share one `node --test --test-isolation=none f1 f2 ...`
-# process per batch, with batch env flags (KOVO_ALLOW_LOCAL_LAB=1) pinned per env profile; TAP is
-# split back into exact per-file segments. A batch whose only failures are quarantined cases is
-# accepted; any other failing/crashing/mis-attributed batch is re-run file-by-file isolated, so
-# per-file attribution and quarantine matching are unchanged. Everything else stays one hermetic
-# process per file. Affected-first: test files matching `git diff main...HEAD` + working-tree
+# Warm executor (scripts/lib/fast-test-worker-pool.mts, admission facts in scripts/lib/fast-test-batches.mjs): every
+# file whose static process-global mutations the warm driver contains per file runs file-scoped in a persistent
+# forked runner process (one file at a time, own hermetic KOVO_DATA_DIR/TMPDIR sandbox, runtime isolation trap,
+# exact per-file TAP/CPU/wall); env-profile files (KOVO_ALLOW_LOCAL_LAB=1, ...) and read-only repo guards only share
+# a process with files of the same affinity. A trap hit, lost process, or failure the TAP does not attribute re-runs
+# the file isolated (authoritative; a warm failure the isolated run passes is a WARM_FALLBACK_RED line and is
+# learned host-side). Per-case quarantine entries never isolate a file. UI, sim/, `// @isolated`, uncontained
+# mutations, and impure kernel suites stay one hermetic process per file (KOVO_WARM_POOL=0: every file).
+# Affected-first: test files matching `git diff main...HEAD` + working-tree
 # changes run at the front of the queue. Contention-flake retry (scripts/run-fast-tests.mjs
 # runIsolatedFlakeRetries): a file that failed while overlapping another in-flight unit is re-run ONCE
 # serially after the pool drains; a 2nd failure stays a hard FAIL, an isolated pass is reported as
@@ -59,11 +60,10 @@
 #   KOVO_FAST_TEST_JOBS=12 bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json
 #   KOVO_FAST_TEST_COMPILE_CACHE=0 ...      # disable the shared V8/TS compile cache
 #   KOVO_FAST_TEST_TIMINGS=0 ...            # ignore/skip updating host timing history (seed only)
-#   KOVO_FAST_TEST_BATCH_SIZE=0 ...         # disable shared-process batching (1 process per file)
-#   KOVO_FAST_TEST_BATCH_SIZE=24 ...        # max files per shared batch (default 16)
+#   KOVO_WARM_POOL=0 ...                    # isolated reference run: 1 hermetic process per file, no warm pool
 #   KOVO_AFFECTED_FIRST=0 ...               # disable affected-first ordering (default on)
 #   KOVO_NO_FLAKE_RETRY=1 ...               # no isolated contention-flake retry (same as --no-flake-retry)
-#   KOVO_FAST_TEST_BATCH_SEED=<seed.json>   # batch-classification seed (default scripts/fast-test-timings.json)
+#   KOVO_FAST_TEST_BATCH_SEED=<seed.json>   # timing seed for --shard packing + LPT order (default scripts/fast-test-timings.json)
 #   bash scripts/run-fast-tests.sh --suites-only --pool                  # 2-box sharding across local + kovo-worker-1 (or KOVO_FAST_TESTS_POOL=1)
 #   bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json [--file h ...] --files-stream <token>
 #     # incremental file-list input (merge-gate shard): one pool runs the --file/--files-from head plus coordinator
@@ -382,7 +382,6 @@ export FAST_TEST_SHARD_TOTAL="$SHARD_TOTAL"
 export FAST_TEST_BACKLOG="$BACKLOG_PATH"
 export FAST_TEST_PREV_QUARANTINE="$PREV_QUARANTINE_PATH"
 export FAST_TEST_FORBID_KERNEL_VERDICTS="$FORBID_KERNEL_VERDICTS"
-export FAST_TEST_BATCH_SIZE="${KOVO_FAST_TEST_BATCH_SIZE:-}"
 export FAST_TEST_AFFECTED_FIRST="${KOVO_AFFECTED_FIRST:-1}"
 export FAST_TEST_AFFECTED_BASE="${KOVO_AFFECTED_BASE:-main}"
 # Execution-tier diff base: the gate's base ref (post-merge sweeps pass the swept sha = a whole-tree sweep).
@@ -399,7 +398,7 @@ export UI_PINNED_JOINED
 
 node --input-type=module <<'EOF'
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { availableParallelism, hostname, loadavg, tmpdir } from 'node:os'
 import { dirname, join, posix, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -465,12 +464,10 @@ const FILE_TIMEOUT_MS = 55_000 * CI_TIMEOUT_SCALE
 // UI suites drive real Chromium (20-80s per file): longer per-test and per-file ceilings.
 const UI_TEST_TIMEOUT_MS = 180_000 * CI_TIMEOUT_SCALE
 const UI_FILE_TIMEOUT_MS = 600_000
-// Shared-process batch kill ceiling (scaled with the per-file budget on CI).
-const BATCH_TIMEOUT_CAP_MS = 180_000 * CI_TIMEOUT_SCALE
 if (process.env.FAST_TEST_PRINT_TIMEOUTS === '1') {
   const budgets = { isCi: IS_CI, caseTimeoutMs: CASE_TEST_TIMEOUT_MS, fileTimeoutMs: FILE_TIMEOUT_MS }
   Object.assign(budgets, { uiCaseTimeoutMs: UI_TEST_TIMEOUT_MS, uiFileTimeoutMs: UI_FILE_TIMEOUT_MS })
-  writeStdoutSync(JSON.stringify({ ...budgets, batchTimeoutCapMs: BATCH_TIMEOUT_CAP_MS }))
+  writeStdoutSync(JSON.stringify(budgets))
   process.exit(0)
 }
 const skipGitCapCheck = process.env.FAST_TEST_SKIP_GIT_CAP === '1' || !isDefaultTestsDir
@@ -1023,22 +1020,19 @@ if (
   }
 }
 
-// Shared-process batching (VELOCITY c). Classification uses only the checked-in seed timings (never
-// host history) so the batched/isolated split is deterministic across hosts. --update-timings-seed
-// forces batching off so the seed always records true per-file isolated wall times.
-// Partial script copies (e.g. gate fixture repos) may lack the helper: degrade loudly to one process
-// per file rather than crash.
-const BATCH_REPORTER_PATH = resolve(repoRoot, 'scripts/lib/fast-test-batches.mjs')
-const batchMod = existsSync(BATCH_REPORTER_PATH) ? await import(pathToFileURL(BATCH_REPORTER_PATH).href) : null
+// Scheduling facts (warm admission, LPT/affected-first order, OS wall clock). Partial script copies (e.g. gate fixture
+// repos) may lack the helper: degrade loudly to one isolated process per file rather than crash.
+const SCHED_HELPER_PATH = resolve(repoRoot, 'scripts/lib/fast-test-batches.mjs')
+const batchMod = existsSync(SCHED_HELPER_PATH) ? await import(pathToFileURL(SCHED_HELPER_PATH).href) : null
 if (!batchMod && orderedRunFiles.length > 0) {
-  console.error('WARN: scripts/lib/fast-test-batches.mjs not found; shared-process batching and affected-first ordering disabled (one process per file)')
+  console.error('WARN: scripts/lib/fast-test-batches.mjs not found; warm pool and affected-first ordering disabled (one process per file)')
 }
-// Hard OS wall clock per child (`timeout --kill-after`): a sync hang swallows SIGTERM under --test-isolation=none.
+// Hard OS wall clock per isolated child (`timeout --kill-after`): a sync hang swallows SIGTERM under --test-isolation=none.
 const wallClock = (args, ms) => batchMod?.osWallClockCommand(process.execPath, args, ms) ?? { file: process.execPath, args, timeoutMs: ms }
 const wallClockTimedOut = (err, cmd) => (batchMod ? batchMod.isWallClockTimeout(err, cmd.wrapped) : Boolean(err && err.killed))
 if (batchMod && !batchMod.resolveOsTimeoutBin()) console.error('WARN: no coreutils `timeout` on PATH; sync-hung test children may hang')
 // Optional helpers (partial script copies in fixture repos may lack them; degrade loudly, never crash):
-// run-fast-tests.mjs = flake retry + host-wide test slots + rejected-batch salvage; lib/fast-test-spawn.mts =
+// run-fast-tests.mjs = flake retry + host-wide test slots; lib/fast-test-spawn.mts =
 // detached process-group child spawn (group SIGTERM -> SIGKILL on timeout, lingering grandchildren reaped).
 const FLAKE_HELPER_PATH = resolve(repoRoot, 'scripts/run-fast-tests.mjs')
 const flakeMod = existsSync(FLAKE_HELPER_PATH) ? await import(pathToFileURL(FLAKE_HELPER_PATH).href) : null
@@ -1054,16 +1048,16 @@ const contendedMod = existsSync(CONTENDED_HELPER_PATH) ? await import(pathToFile
 // lib/fast-test-hang-classifier.mts classifyFileRun: the one wall-cap verdict (TEST_TIMEOUT / OPEN_HANDLE_HANG) of both runners.
 const { classifyFileRun } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-hang-classifier.mts')).href)
 const testSlots = flakeMod && (orderedRunFiles.length > 0 || filesStreamToken) ? flakeMod.createHostTestSlotPool(process.env) : null
-// Warm forked runner pool (lib/fast-test-worker-pool.mts): the default executor for files the batch classifier isolates
-// but whose every static mutation the driver contains per file (warmEligibility). KOVO_WARM_POOL=0 runs them isolated
-// (isolated reference comparison only); --update-timings-seed always records isolated walls.
+// Warm forked runner pool (lib/fast-test-worker-pool.mts): the ONE default executor for every file whose static
+// mutations the driver contains per file (warmEligibility). KOVO_WARM_POOL=0 runs every file isolated (isolated
+// reference comparison only); --update-timings-seed always records isolated walls.
 const WARM_POOL_PATH = resolve(repoRoot, 'scripts/lib/fast-test-worker-pool.mts')
 const warmMod = batchMod && process.env.KOVO_WARM_POOL !== '0' && process.env.FAST_TEST_UPDATE_TIMINGS_SEED !== '1' &&
   existsSync(WARM_POOL_PATH) ? await import(pathToFileURL(WARM_POOL_PATH).href) : null
 let warmPool = null // opened by the first warm unit, closed once the unit pool drains
 const openWarmPool = () => (warmPool ??= warmMod.createWarmRunnerPool({
   heapRecycleBytes: warmMod.FAST_TEST_WORKER_HEAP_RECYCLE_BYTES, sandboxRoot: process.env.TMPDIR || tmpdir(),
-  bootTimeoutMs: FILE_TIMEOUT_MS,
+  bootTimeoutMs: FILE_TIMEOUT_MS, repoGuardImports: [batchMod.repoGuardPreloadHref(repoRoot)],
 }))
 // One test child under a host-wide slot: resolves { err (execFile-shaped), stdout, stderr, ms (excludes slot wait),
 // idleHang }. `idle` (spawnTestChild's TAP-idle watch, or null) group-SIGKILLs a child whose TAP stops growing.
@@ -1091,10 +1085,7 @@ function runPlainChild(cmd, env, maxOutputBytes) {
   return new Promise(res => execFile(cmd.file, cmd.args, { env, timeout: cmd.timeoutMs, maxBuffer: maxOutputBytes },
     (err, stdout, stderr) => res({ err, stdout, stderr, ms: Date.now() - t0, idleHang: null })))
 }
-const batchSize = !batchMod || process.env.FAST_TEST_UPDATE_TIMINGS_SEED === '1'
-  ? 0
-  : batchMod.resolveBatchSize(process.env.FAST_TEST_BATCH_SIZE)
-// KOVO_FAST_TEST_BATCH_SEED overrides the classification seed (also enables batching for --tests-dir).
+// KOVO_FAST_TEST_BATCH_SEED overrides the timing seed (LPT order; --shard packing reads it above).
 const batchSeedOverride = (process.env.FAST_TEST_BATCH_SEED || '').trim()
 const seedTimings = readTimingsFile(batchSeedOverride ? resolve(batchSeedOverride) : TIMINGS_SEED_PATH)
 const useSeedForBatching = isDefaultTestsDir || Boolean(batchSeedOverride)
@@ -1110,60 +1101,51 @@ if (useSeedForBatching && process.env.FAST_TEST_UPDATE_TIMINGS_SEED !== '1' && r
     )
   }
 }
-// Host-side list of files that previously failed in a shared batch but passed isolated (entries
-// expire after BATCH_ISOLATE_TTL_DAYS). Disabled with KOVO_FAST_TEST_TIMINGS=0 and for --tests-dir.
-const BATCH_ISOLATE_TTL_DAYS = 14
-const batchIsolatePath = !timingsDisabled && timingsPath && isDefaultTestsDir
-  ? join(dirname(timingsPath), 'fast-test-batch-isolate.json')
+// Host-side list of files that failed warm (or tripped the isolation trap) but passed isolated (entries expire after
+// LEARNED_ISOLATE_TTL_DAYS). Disabled with KOVO_FAST_TEST_TIMINGS=0 and for --tests-dir.
+const LEARNED_ISOLATE_TTL_DAYS = 14
+const learnedIsolatePath = !timingsDisabled && timingsPath && isDefaultTestsDir
+  ? join(dirname(timingsPath), 'fast-test-warm-isolate.json')
   : ''
-function readBatchIsolateFile(path) {
+function readLearnedIsolateFile(path) {
   try {
     const raw = JSON.parse(readFileSync(path, 'utf8'))
     const files = raw && typeof raw.files === 'object' && raw.files ? raw.files : {}
     return new Map(
       Object.entries(files).filter(
-        ([, day]) => isValidIsoDate(day) && diffCalendarDays(todayStr, day) <= BATCH_ISOLATE_TTL_DAYS,
+        ([, day]) => isValidIsoDate(day) && diffCalendarDays(todayStr, day) <= LEARNED_ISOLATE_TTL_DAYS,
       ),
     )
   } catch {
     return new Map()
   }
 }
-const learnedIsolate = batchIsolatePath && batchSize > 0 ? readBatchIsolateFile(batchIsolatePath) : new Map()
+const learnedIsolate = learnedIsolatePath && warmMod ? readLearnedIsolateFile(learnedIsolatePath) : new Map()
 const testFileAbs = file => (isDefaultTestsDir ? join(repoRoot, file) : join(testsDirAbs, file.replace(/^tests\//, '')))
-const repoGuards = batchSize > 0 && isDefaultTestsDir && (orderedRunFiles.length > 1 || filesStreamToken)
+const repoGuards = warmMod && isDefaultTestsDir && (orderedRunFiles.length > 1 || filesStreamToken)
   ? await batchMod.fastTestRepoGuards(repoRoot)
   : new Set()
+// One executor decision per file: warm (with its process affinity) or isolated (with the reason). warmEligibility over
+// the source facts (fast-test-batches.mjs warmSourceFacts) plus UI tier, kernel/critical tags, learned interference.
 const classByFile = new Map()
 function classifyFile(f) {
-  if (isUiTierFile(f)) {
-    classByFile.set(f, { mode: 'isolated', reason: 'ui-tier', envProfile: '' })
-    return
-  }
-  if (batchSize === 0) {
-    classByFile.set(f, { mode: 'isolated', reason: 'batching-disabled', envProfile: '' })
+  if (!warmMod) {
+    classByFile.set(f, { kind: 'isolated', reason: 'warm-pool-disabled' })
     return
   }
   let source = null
   try {
     source = readFileSync(testFileAbs(f), 'utf8')
   } catch {
-    source = null
+    source = null // unreadable: warmEligibility keeps it isolated, where the isolated run reports it
   }
-  // Case-level quarantine: quarantined cases never isolate the whole file on their own.
-  const cls = batchMod.classifyFastTestFile({
-    file: f,
-    source,
-    quarantinedCases: quarantinedByFile.get(f)?.size ?? 0,
-    seedMs: useSeedForBatching ? seedTimings.get(f) : undefined,
-    repoGuard: repoGuards.has(f),
+  const w = warmMod.warmEligibility({
+    ...batchMod.warmSourceFacts({ file: f, source, repoGuardMember: repoGuards.has(f) }),
+    uiTier: isUiTierFile(f),
+    kernelOrCritical: isKernelOrCriticalTestFile(f) || readTestFileTags(resolve(testFileAbs(f))).kernel,
+    learnedIsolate: learnedIsolate.has(f),
   })
-  classByFile.set(
-    f,
-    cls.mode === 'batch' && learnedIsolate.has(f)
-      ? { mode: 'isolated', reason: 'learned-batch-interference', envProfile: '' }
-      : cls,
-  )
+  classByFile.set(f, w.kind === 'warm' ? { kind: 'warm', affinity: w.affinity } : { kind: 'isolated', reason: w.reason })
 }
 orderedRunFiles.forEach(classifyFile)
 
@@ -1189,30 +1171,7 @@ if (batchMod && process.env.FAST_TEST_AFFECTED_FIRST !== '0' && isDefaultTestsDi
   ])
 }
 const affectedSet = new Set()
-let batchedFileCount = 0
-let batchCount = 0
 let warmFileCount = 0
-// warmEligibility over the same static facts the batch classifier reads (fast-test-batches.mjs scanners).
-function warmAdmit(f) {
-  if (!warmMod || classByFile.get(f)?.mode !== 'isolated') return false
-  let source = null
-  try {
-    source = readFileSync(testFileAbs(f), 'utf8')
-  } catch {
-    source = null // unreadable: warmEligibility keeps it isolated, where the isolated run reports it
-  }
-  const env = source === null ? null : batchMod.extractModuleEnvProfile(source)
-  return warmMod.warmEligibility({
-    file: f,
-    uiTier: isUiTierFile(f),
-    isolatedHeader: source !== null && batchMod.parseIsolatedHeader(source) !== null,
-    isolatePath: batchMod.isolatePathMatch(f),
-    kernelOrCritical: isKernelOrCriticalTestFile(f) || readTestFileTags(resolve(testFileAbs(f))).kernel,
-    learnedIsolate: learnedIsolate.has(f),
-    moduleEnvProfile: env === null ? null : env.conflicting ? 'conflicting' : env.envProfile,
-    mutations: env === null ? [] : batchMod.scanGlobalMutation(env.residual),
-  }).kind === 'warm'
-}
 // Plan one delivery (the selection, or one streamed batch) into units; the pool orders units across deliveries.
 function planUnits(files) {
   const affected = changedPaths && files.length > 0 ? batchMod.detectAffectedTestFiles([...changedPaths], files) : []
@@ -1223,17 +1182,11 @@ function planUnits(files) {
         files,
         classOf: f => classByFile.get(f),
         expectedMs: f => (batchSeedOverride && seedTimings.has(f) ? seedTimings.get(f) : expectedMs(f)),
-        batchSize,
         affected,
       })
-    : files.map(f => ({ kind: 'isolated', files: [f], expectedMs: expectedMs(f), affected: false }))
-  for (const u of units.filter(u => u.kind === 'batch')) {
-    batchCount += 1
-    batchedFileCount += u.files.length
-  }
-  const planned = units.map(u => (u.kind === 'isolated' && warmAdmit(u.files[0]) ? { ...u, kind: 'warm' } : u))
-  warmFileCount += planned.filter(u => u.kind === 'warm').length
-  return planned
+    : files.map(f => ({ kind: 'isolated', reason: 'helper-missing', files: [f], expectedMs: expectedMs(f), affected: false }))
+  warmFileCount += units.filter(u => u.kind === 'warm').length
+  return units
 }
 const plannedUnits = planUnits(orderedRunFiles)
 
@@ -1298,10 +1251,9 @@ if (!jsonOut) {
         `concurrency=${effectiveJobs}${uiSelectedCount > 0 ? `, ui<=${uiJobs}` : ''})`,
     )
   }
-  if (batchCount > 0 || warmFileCount > 0 || affectedFiles.length > 0) {
+  if (warmFileCount > 0 || affectedFiles.length > 0) {
     console.log(
-      `Scheduling: ${batchedFileCount} file(s) in ${batchCount} shared batch(es) (size<=${batchSize}), ` +
-        `${warmFileCount} warm, ${orderedRunFiles.length - batchedFileCount - warmFileCount} isolated; ` +
+      `Scheduling: ${warmFileCount} warm, ${orderedRunFiles.length - warmFileCount} isolated; ` +
         `affected-first: ${affectedFiles.length} file(s)${orderSeed === null ? '' : `; order seed ${orderSeed}`}`,
     )
   }
@@ -1610,121 +1562,20 @@ async function runOne(file) {
   return { ...evaluateFileExecution(file, raw), host: raw.host }
 }
 
-// One shared `--test-isolation=none` child for a batch of pure files, with two reporters: TAP
-// (canonical per-case stream) + the batch helper's JSONL top-level-result→file map.
-function runBatchRaw({ files, expectedMs, envProfile = '', repoGuard }) {
-  const sandboxDir = createRunSandboxDir(preferredTmpRoot, 'kb-')
-  const tapPath = join(sandboxDir, 'r.tap')
-  const eventsPath = join(sandboxDir, 'r.jsonl')
-  // Batch env flags (e.g. KOVO_ALLOW_LOCAL_LAB=1) are pinned for the whole child so scoped
-  // set/restore writes in any member file are no-ops for its siblings.
-  const stateDir = freshSuiteState()
-  const extraEnv = { ...suiteStateEnv(stateDir), ...batchMod.batchEnvForProfile(envProfile) }
-  if (compileCacheDir) extraEnv.NODE_COMPILE_CACHE = compileCacheDir
-  if (!allowBackendChromium) extraEnv.PLAYWRIGHT_BROWSERS_PATH = NO_CHROMIUM_SENTINEL
-  const env = buildHermeticTestEnv(sandboxDir, { extraEnv })
-  const absFiles = files.map(f => resolve(testFileAbs(f)))
-  const args = buildHermeticNodeTestArgs(absFiles[0], batchMod.batchTestFlags({
-    repoRoot, repoGuard, tapPath, eventsPath, reporterPath: BATCH_REPORTER_PATH, caseTimeoutMs: CASE_TEST_TIMEOUT_MS,
-  })).concat(absFiles.slice(1))
-  const cmd = wallClock(args, Math.min(BATCH_TIMEOUT_CAP_MS, FILE_TIMEOUT_MS + 2 * Math.max(0, expectedMs)))
-  // A batch may outlive any one file's wall cap, but a silent span that long is a hang (a sync-wait-blocked member is
-  // deaf to SIGTERM): the idle watch SIGKILLs it at FILE_TIMEOUT_MS, a timeout whose members re-run isolated.
-  const idle = { progressPath: tapPath, idleMs: FILE_TIMEOUT_MS }
-  const weight = Math.max(...files.map(testWeight))
-  return runTestChild(cmd, env, 16 * 1024 * 1024, idle, weight).then(({ err, ms, idleHang }) => {
-    if (idleHang) {
-      const why = `no TAP output for ${Math.round(idleHang.idleMs / 1000)}s after ${idleHang.progressBytes} byte(s)`
-      console.error(`[fast-test-hang] BATCH_IDLE_HANG ${why}; group SIGKILLed, re-running isolated: ${files.join(' ')}`)
-    }
-    const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
-    const eventsText = existsSync(eventsPath) ? readFileSync(eventsPath, 'utf8') : ''
-    removeTestSandboxDir(sandboxDir)
-    removeTestSandboxDir(stateDir)
-    return { err, ms, timedOut: wallClockTimedOut(err, cmd), tapText, eventsText, absFiles }
-  })
-}
-
-// One batched file's TAP segment -> its accepted per-file result, or null (the file must re-run isolated).
-// A quarantined case that PASSED is accepted here: the stale-entry 2nd verification pass below re-runs that
-// file isolated before declaring the entry stale.
-function evaluateBatchSegment(f, seg, relEvents) {
-  const parsed = parseTapOutput(seg, repoRoot)
-  enrichTapFailureErrors(parsed, seg)
-  const ms = Math.round(relEvents.filter(e => e.file === f).reduce((n, e) => n + e.durationMs, 0))
-  // A shared batch process has no per-file CPU time: batched files report it as unavailable.
-  const r = evaluateFileExecution(f, { parsed, tapText: seg, err: null, ms, cpuMs: null, timedOut: false, stderrSnippet: '' })
-  if (!r.ok || r.missingQuarantined.length > 0) return null
-  r.mode = 'batch'
-  return r
-}
-
-// Evaluate a batch strictly: any timeout, attribution mismatch, missing file, missing quarantined
-// case, unlisted failing case, or non-zero exit not fully explained by quarantined failing cases
-// rejects the batch. Case-level quarantine: a batch whose ONLY failures are per-case quarantined cases is
-// accepted (exit 1 is node --test's failed-case code). A rejected batch keeps the TAP-verified passing files
-// `planBatchSalvage` attributes reliably (`salvaged`); callers re-run only the rest isolated.
-async function runBatch(unit) {
-  const { files } = unit
-  const raw = await runBatchRaw(unit)
-  // Node reports realpaths in `data.file`; TMPDIR/--tests-dir/worktree paths may go through symlinks
-  // (e.g. the short /tmp/kt-* bridge), so match on realpath as well as the resolved path.
-  const canon = p => {
-    try {
-      return realpathSync(p)
-    } catch {
-      return resolve(p)
-    }
-  }
-  const absToRel = new Map()
-  files.forEach((f, i) => {
-    absToRel.set(raw.absFiles[i], f)
-    absToRel.set(canon(raw.absFiles[i]), f)
-  })
-  const events = batchMod.parseBatchEventsJsonl(raw.eventsText)
-  const relEvents = events
-    ? events.map(e => ({ ...e, file: absToRel.get(resolve(e.file || '.')) ?? absToRel.get(canon(e.file || '.')) ?? '' }))
-    : null
-  const culprits = relEvents ? [...new Set(relEvents.filter(e => !e.ok && e.file).map(e => e.file))] : []
-  const reject = reason => {
-    const plan = flakeMod?.planBatchSalvage({
-      files, reason, culprits, events: relEvents, tapText: raw.tapText, splitTap: batchMod.splitBatchTapByFile,
-    })
-    const salvaged = [...(plan?.segments ?? [])].map(([f, seg]) => evaluateBatchSegment(f, seg, relEvents)).filter(Boolean)
-    return { ok: false, reason, culprits, ms: raw.ms, salvaged }
-  }
-  if (raw.timedOut) return reject('timeout')
-  const hasQuarantinedCases = files.some(f => quarantinedByFile.has(f))
-  if (raw.err && !(raw.err.code === 1 && hasQuarantinedCases)) return reject(`exit ${raw.err.code ?? 1}`)
-  if (!relEvents || relEvents.some(e => !e.file)) return reject('attribution-mismatch')
-  const segments = batchMod.splitBatchTapByFile(raw.tapText, relEvents)
-  if (!segments) return reject('attribution-mismatch')
-  const perFile = []
-  for (const f of files) {
-    const seg = segments.get(f)
-    if (seg === undefined) return reject(`no-results:${f}`)
-    const r = evaluateBatchSegment(f, seg, relEvents)
-    if (!r) return reject(`case-failure:${f}`)
-    perFile.push(r)
-  }
-  if (raw.err && !perFile.some(r => r.quarantinedFail > 0)) return reject(`exit ${raw.err.code ?? 1}`)
-  return { ok: true, results: perFile, ms: raw.ms }
-}
-
 // ONE unit pool (scripts/lib/fast-test-file-stream.mts) over the selection or, with --files-stream, the head plus every
-// batch the merge-gate coordinator streams in. A rejected batch re-queues each of its non-salvaged files as an
-// isolated unit at the FRONT of the queue. Streamed runs fail fast: the first failure pauses the pool, its isolated
+// batch the merge-gate coordinator streams in. A warm file the warm run cannot settle re-queues as an isolated unit at
+// the FRONT of the queue. Streamed runs fail fast: the first failure pauses the pool, its isolated
 // flake retry runs with zero neighbours, and only a real failure stops the stream.
 const poolMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-file-stream.mts')).href)
-const batchFallbacks = []
 const isUiUnit = unit => unit.files.some(f => isUiTierFile(f))
 function noteAffectedFailure(r) {
   if (jsonOut || r.ok || !affectedSet.has(r.file)) return
   console.error(`[affected-first] FAIL ${r.file} at +${((Date.now() - tStart) / 1000).toFixed(1)}s — ${r.reason}`)
 }
-// One warm file: accepted only when the warm run is green, untrapped, and its TAP evaluates to a clean pass; otherwise
-// it re-runs isolated at the front of the queue (authoritative). A warm failure that passes isolated is RED telemetry
-// (WARM_FALLBACK_RED) and learned host-side like batch interference, never a silent green.
+// One warm file: accepted only when the warm run completed untrapped with every failure attributed to a TAP case, and
+// that TAP evaluates to a clean pass (case-level quarantine applied exactly as for an isolated run); otherwise it
+// re-runs isolated at the front of the queue (authoritative). A warm failure that passes isolated is RED telemetry
+// (WARM_FALLBACK_RED) and learned host-side, never a silent green.
 // Warm files the isolated path settled (trap hits, red fallbacks): learned host-side so later runs isolate them up front.
 const warmLearned = []
 async function runWarmUnit(unit, slot) {
@@ -1736,13 +1587,15 @@ async function runWarmUnit(unit, slot) {
   const lease = testSlots ? await testSlots.acquire(testWeight(file)) : null
   let warm
   try {
-    ;({ warm } = await openWarmPool().run({ file: resolve(testFileAbs(file)), extraEnv, timeoutMs: FILE_TIMEOUT_MS }))
+    ;({ warm } = await openWarmPool().run({
+      file: resolve(testFileAbs(file)), extraEnv, timeoutMs: FILE_TIMEOUT_MS, affinity: unit.affinity,
+    }))
   } finally {
     lease?.release()
     removeTestSandboxDir(stateDir)
   }
   let v = warmMod.warmVerdict(warm)
-  if (v.kind === 'pass') {
+  if (v.kind === 'attributed') {
     const parsed = parseTapOutput(v.warm.tap, repoRoot)
     enrichTapFailureErrors(parsed, v.warm.tap)
     const r = evaluateFileExecution(file, {
@@ -1755,7 +1608,7 @@ async function runWarmUnit(unit, slot) {
     }
     v = { kind: 'warm_failed', why: r.reason || 'missing quarantined case' }
   }
-  const retry = { kind: 'isolated', files: [file], expectedMs: unit.expectedMs, affected: unit.affected }
+  const retry = { kind: 'isolated', reason: 'warm-retry', files: [file], expectedMs: unit.expectedMs, affected: unit.affected }
   if (v.kind === 'isolation_required') {
     warmPool.telemetry['fast_tests.isolation_required'] += 1
     warmLearned.push({ file, why: `isolation required: ${[...new Set(v.violations.map(x => x.operation))].join(',')}` })
@@ -1766,21 +1619,9 @@ async function runWarmUnit(unit, slot) {
 }
 async function runPoolUnit(unit, slot) {
   if (unit.kind === 'warm') return runWarmUnit(unit, slot)
-  if (unit.kind === 'batch') {
-    const out = await runBatch(unit)
-    if (out.ok) return { results: out.results, requeue: [] }
-    const kept = new Set(out.salvaged.map(r => r.file))
-    const fallback = { files: unit.files, reason: out.reason, culprits: out.culprits, batchMs: out.ms, recovered: [], salvaged: [...kept] }
-    batchFallbacks.push(fallback)
-    const requeue = unit.files.filter(f => !kept.has(f)).map(f => ({
-      kind: 'isolated', files: [f], expectedMs: expectedMs(f), affected: affectedSet.has(f), fallbackOf: fallback,
-    }))
-    return { results: out.salvaged, requeue }
-  }
   const r = await runOne(unit.files[0])
-  r.mode = unit.fallbackOf ? 'batch-fallback' : unit.warmFallbackOf ? 'warm-fallback' : 'isolated'
+  r.mode = unit.warmFallbackOf ? 'warm-fallback' : 'isolated'
   r.overlapped = slot.overlapped
-  if (unit.fallbackOf && r.ok && unit.fallbackOf.culprits.includes(r.file)) unit.fallbackOf.recovered.push(r.file)
   if (unit.warmFallbackOf && r.ok) {
     warmPool.telemetry['fast_tests.warm_fallbacks'] += 1
     warmLearned.push({ file: r.file, why: `warm fallback: ${unit.warmFallbackOf.why.replace(/\s+/g, ' ').slice(0, 160)}` })
@@ -1872,7 +1713,7 @@ if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.tele
 
 // Contention-flake isolated retry: the pool has drained, so each candidate re-runs with zero
 // concurrent neighbours. Pass -> FLAKY_PASS (+ flake-ledger row); fail again -> hard FAIL.
-// The helper is optional (like the batch reporter): a checkout without scripts/run-fast-tests.mjs
+// The helper is optional (like the scheduling helper): a checkout without scripts/run-fast-tests.mjs
 // never retries, so every failure stays a hard FAIL and a visible WARN names the missing helper.
 const streamRetried = new Set(streamRetries.flatMap(s => s.failed))
 const finalRetry = flakeMod
@@ -1922,19 +1763,17 @@ if (slotLine) flakeRetryLines.push(slotLine)
 // --json keeps stdout machine-readable; the FLAKY_PASS lines still reach the CI log on stderr.
 if (jsonOut && flakeRetryLines.length > 0) console.error(flakeRetryLines.join('\n'))
 
-// Files that failed inside a shared batch but passed alone = hidden cross-file state interference.
+// Files that failed warm (or tripped the isolation trap) but passed alone = hidden cross-file state interference.
 // Remember them host-side (scheduling only, never pass/fail) so later runs isolate them up front.
-const batchInterference = batchFallbacks
-  .flatMap(fb => fb.recovered.map(file => ({ file, batchReason: fb.reason })))
-  .concat(warmLearned.map(w => ({ file: w.file, batchReason: w.why })))
-if (batchInterference.length > 0 && batchIsolatePath) {
+const warmInterference = warmLearned.map(w => ({ file: w.file, why: w.why }))
+if (warmInterference.length > 0 && learnedIsolatePath) {
   try {
-    const learned = readBatchIsolateFile(batchIsolatePath)
-    for (const { file } of batchInterference) learned.set(file, todayStr)
-    mkdirSync(dirname(batchIsolatePath), { recursive: true })
-    const tmpPath = `${batchIsolatePath}.tmp.${process.pid}`
+    const learned = readLearnedIsolateFile(learnedIsolatePath)
+    for (const { file } of warmInterference) learned.set(file, todayStr)
+    mkdirSync(dirname(learnedIsolatePath), { recursive: true })
+    const tmpPath = `${learnedIsolatePath}.tmp.${process.pid}`
     writeFileSync(tmpPath, `${JSON.stringify({ version: 1, files: Object.fromEntries([...learned].sort()) }, null, 1)}\n`)
-    renameSync(tmpPath, batchIsolatePath)
+    renameSync(tmpPath, learnedIsolatePath)
   } catch {
     // Learned isolation only affects scheduling.
   }
@@ -2007,7 +1846,7 @@ if (!timingsDisabled && timingsPath && isDefaultTestsDir && results.length > 0) 
     if (flakeMod) lock = await flakeMod.createTestSlotPool({ dir: `${timingsPath}.lock`, slots: 1 }).acquire()
     const { files, cpuMs } = readTimingHistory(timingsPath)
     for (const r of results) {
-      if (!r.ok || r.timedOut || r.mode === 'batch') continue
+      if (!r.ok || r.timedOut) continue
       files.set(r.file, r.ms)
       if (Number.isFinite(r.cpuMs) && r.cpuMs >= 0) cpuMs.set(r.file, r.cpuMs)
       else cpuMs.delete(r.file)
@@ -2123,15 +1962,13 @@ if (jsonOut) {
     totalFail: totalUnlistedFail,
     totalQuarantinedFail,
     totalSkip,
-    batching: {
-      batchSize,
-      batches: batchCount,
-      batchedFiles: results.filter(r => r.mode === 'batch').length,
-      isolatedFiles: results.filter(r => r.mode !== 'batch').length,
-      plannedBatchedFiles: batchedFileCount,
-      fallbacks: batchFallbacks.map(fb => ({ files: fb.files, reason: fb.reason, culprits: fb.culprits, recovered: fb.recovered, salvaged: fb.salvaged })),
+    scheduling: {
+      plannedWarmFiles: warmFileCount,
+      warmFiles: results.filter(r => r.mode === 'warm').length,
+      isolatedFiles: results.filter(r => r.mode !== 'warm').length,
+      warmPool: warmPool ? warmPool.telemetry : null,
+      interference: warmInterference,
       testSlots: testSlots ? testSlots.stats() : null,
-      interference: batchInterference,
       affectedFirst: affectedFiles,
     },
     files: results.map(r => ({ file: r.file, ms: r.ms, tests: r.tests, pass: r.pass, ok: r.ok, mode: r.mode || 'isolated' })),
@@ -2147,22 +1984,14 @@ if (jsonOut) {
   // Must directly follow GATE_FILE_MS: fleet-cpu-profile.mts pairs the two lines into a CPU-to-wall ratio.
   const cpuTimed = results.filter(r => !r.timedOut && typeof r.cpuMs === 'number')
   console.log(`GATE_FILE_CPU_MS ${JSON.stringify(Object.fromEntries(cpuTimed.map(r => [r.file, r.cpuMs])))}`)
-  if (batchCount > 0) {
-    const ranBatched = results.filter(r => r.mode === 'batch').length
+  if (warmFileCount > 0) {
     const ranWarm = results.filter(r => r.mode === 'warm').length
-    console.log(
-      `Batching: ${ranBatched} file(s) passed in ${batchCount - batchFallbacks.length}/${batchCount} shared batch(es), ` +
-        `${ranWarm} passed warm, ${results.length - ranBatched - ranWarm} ran isolated` +
-        (batchFallbacks.length > 0
-          ? ` (${batchFallbacks.length} rejected batch(es) re-ran ${batchFallbacks.reduce((n, fb) => n + fb.files.length - fb.salvaged.length, 0)} ` +
-            `file(s) isolated, ${batchFallbacks.reduce((n, fb) => n + fb.salvaged.length, 0)} kept from batch TAP: ${batchFallbacks.map(fb => fb.reason).join('; ')})`
-          : ''),
-    )
+    console.log(`Warm pool: ${ranWarm} file(s) passed warm, ${results.length - ranWarm} ran isolated`)
   }
-  if (batchInterference.length > 0) {
+  if (warmInterference.length > 0) {
     console.log(
-      `Note: ${batchInterference.length} file(s) settled on the isolated path after a shared batch or warm run ` +
-        `(isolated on later runs): ${batchInterference.map(i => `${i.file} (${i.batchReason})`).join(', ')}`,
+      `Note: ${warmInterference.length} file(s) settled on the isolated path after a warm run ` +
+        `(isolated on later runs): ${warmInterference.map(i => `${i.file} (${i.why})`).join(', ')}`,
     )
   }
   if (flakeRetryLines.length > 0) console.log(flakeRetryLines.join('\n'))

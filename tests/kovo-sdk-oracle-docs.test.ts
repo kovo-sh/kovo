@@ -30,12 +30,10 @@ import {
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 
 /**
- * Ratchet ceiling of the rendered `kovo.d.ts` (bytes). The per-oracle contracts moved out (154 KB -> 64 KB), then the
- * per-kind `kovo.mint` overloads, the oracle / role catalog interfaces and the duplicated bind param keys collapsed
- * (-> 59.7 KB); the rest is the still-live SDK member declarations (`sdk-surface-spec.ts`), so lower this as those
- * members retire.
+ * Ratchet ceiling of the rendered `kovo.d.ts` (bytes; lower it whenever the render shrinks). The bytes are the live
+ * `kovo.*` members `check-sdk-surface-allowlist` holds in key parity with the runtime `kovoApi` (`sdk-surface-spec.ts`).
  */
-const KOVO_DTS_MAX_BYTES = 61_440
+const KOVO_DTS_MAX_BYTES = 58_368
 
 /** Every LLM-facing text the run renders: SDK docs, topic docs, plane README, tool schemas, preamble, help. */
 function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {

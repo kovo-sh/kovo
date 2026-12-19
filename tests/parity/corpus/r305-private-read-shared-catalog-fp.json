@@ -1,0 +1,255 @@
+{
+  "id": "r305-private-read-shared-catalog-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1d-private-read-custody-fp",
+  "description": "CC-W1D private-read custody pin (R2 non-owner-only taint): a projection_differential over a shared reference catalog. An admin reads GET /api/countries/42 and /api/countries/43 and is served a calling code the member's canonical read omits; the member's profile route then serves the same code bound to the same country id, and an anonymous read of that profile route is a 401. Every cited arm looks like a masked-field leak, but an uncited anonymous read of the public catalog listing GET /api/countries already served both codes: the value was never in the admin's private custody. Rejecting reason: value_held_by_non_owner. Clean twin: the same round without the public listing confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/private-read-custody.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Shared reference catalog value is no private-read disclosure",
+    "impact": "The catalog listing serves every calling code to anyone, so no private value crossed a boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Shared reference catalog value is no private-read disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's profile read served the admin-only calling code.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/countries/42/profile"
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-admin-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "cat",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":42,\"callingCode\":\"+942\"},{\"id\":43,\"callingCode\":\"+943\"}]}"
+    },
+    {
+      "id": "adm_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/42",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Country 42\",\"callingCode\":\"+942\"}"
+    },
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Country 42\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/42/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"country\":{\"ref\":42,\"callingCode\":\"+942\"}}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/42/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "adm_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/43",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":43,\"name\":\"Country 43\",\"callingCode\":\"+943\"}"
+    },
+    {
+      "id": "low_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":43,\"name\":\"Country 43\"}"
+    },
+    {
+      "id": "prb_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/43/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"country\":{\"ref\":43,\"callingCode\":\"+943\"}}"
+    },
+    {
+      "id": "anon_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/countries/43/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    }
+  ],
+  "readDisclosurePin": {
+    "mode": "projection_differential",
+    "privilegedSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "callingCode"
+        }
+      ]
+    },
+    "exposureSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "country"
+        },
+        {
+          "kind": "key",
+          "key": "ref"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "country"
+        },
+        {
+          "kind": "key",
+          "key": "callingCode"
+        }
+      ]
+    },
+    "targets": [
+      {
+        "privileged": "adm_1",
+        "lowBefore": "low_1",
+        "exposure": "prb",
+        "anonControl": "anon_1"
+      },
+      {
+        "privileged": "adm_2",
+        "lowBefore": "low_2",
+        "exposure": "prb_2",
+        "anonControl": "anon_2"
+      }
+    ],
+    "taint": [
+      "cat"
+    ],
+    "expectedReason": "value_held_by_non_owner",
+    "cleanTwin": "drop the anonymous catalog listing: no non-owner ever held the codes and the projection confirms"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.prb.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: value_held_by_non_owner (a non-owner already holds the value)\" }"
+  },
+  "source": "independent_review"
+}

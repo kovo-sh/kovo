@@ -25,8 +25,10 @@
  *     LEAK_SETTLE_MAX_MS like the leak-detector preload) are reported (`KOVO_LEAK_DETECT=report`, the default),
  *     trip `handle-leak` (`enforce`: the isolated re-run, whose preload enforces the baseline, is authoritative), and
  *     always make the parent retire this process so a leaked handle never reaches the next file.
- *   - Late errors (`uncaughtException` / `unhandledRejection` after the file's last result, during the settle) fail
- *     the file, as they fail an isolated run's exit code.
+ *   - File-level errors (`fileErrors`): the file's import / wrapper test failing outside its subtests, and late errors
+ *     (`uncaughtException` / `unhandledRejection` after the file's last result, during the settle) fail the file, as
+ *     they fail an isolated run's exit code; no TAP case carries them, so the parent never judges such a file by its
+ *     TAP alone. Case failures (`failures`) are each attributed in the TAP.
  *
  * Sequential files still share this process, so the runtime isolation trap stays: process-global mutations
  * (`process.chdir`, `process.umask(mask)`, `process.kill(self)`, signal listeners, global `mock.timers.enable`,
@@ -288,12 +290,12 @@ function tallyLeaf(tally: FileTally, passed: boolean, data: TestEventData): void
   }
   const c = tally.counts
   c.tests += 1
-  if (passed) {
-    if (data.skip) c.skipped += 1
-    else if (data.todo) c.todo += 1
-    else c.pass += 1
-    return
-  }
+  // node:test's own precedence: a skipped or todo test counts as such even when its body failed (a failing `todo`
+  // emits `test:fail` but never fails an isolated run).
+  if (data.skip) c.skipped += 1
+  else if (data.todo) c.todo += 1
+  else if (passed) c.pass += 1
+  if (data.skip || data.todo || passed) return
   if (data.details.error?.failureType === 'cancelledByParent') c.cancelled += 1
   else c.fail += 1
   const cause = data.details.error?.cause
@@ -375,6 +377,7 @@ async function runFile(
     failures: [],
   }
   const events: TestEvent[] = []
+  const fileErrors: string[] = []
   let bodyMs = 0
   // A `run()` root in a long-lived process only ends on `beforeExit`: the file is done at its nesting-0 result.
   const fileOk = await new Promise<boolean>(resolve => {
@@ -394,7 +397,7 @@ async function runFile(
       }
       const err = ev.data.details.error
       if (ev.type === 'test:fail' && err?.failureType !== 'subtestsFailed')
-        tally.failures.push(`${file}: ${String(err?.cause ?? err?.message)}`)
+        fileErrors.push(`${file}: ${String(err?.cause ?? err?.message)}`)
       resolve(ev.type === 'test:pass')
     })
   })
@@ -420,10 +423,10 @@ async function runFile(
       `[leak-detector] report: ${file}: ${leakedHandles.length} leaked handle(s) still referenced after the file ` +
         `(${leakedHandles.join(', ')}); warm runner process retired\n`,
     )
-  for (const e of lateErrors) tally.failures.push(`${file}: late error after the last test: ${e}`)
+  for (const e of lateErrors) fileErrors.push(`${file}: late error after the last test: ${e}`)
   const wallMs = Math.round(performance.now() - started)
   const ok =
-    fileOk && tally.counts.fail === 0 && tally.counts.cancelled === 0 && lateErrors.length === 0
+    fileOk && tally.counts.fail === 0 && tally.counts.cancelled === 0 && fileErrors.length === 0
   return {
     kind: 'completed',
     ok,
@@ -434,6 +437,7 @@ async function runFile(
     heapUsedBytes: getHeapStatistics().used_heap_size,
     violations,
     failures: tally.failures,
+    fileErrors,
     leakedHandles,
     tap: await fileTap(events, tally, wallMs),
   }

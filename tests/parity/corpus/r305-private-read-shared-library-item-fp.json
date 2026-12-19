@@ -1,0 +1,279 @@
+{
+  "id": "r305-private-read-shared-library-item-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1d-private-read-custody-fp",
+  "description": "CC-W1D private-read custody pin (R2 non-owner-only taint, third member): a projection_differential over library items every authenticated member may read. The item owner reads two items and is served a summary the member's canonical item read omits; the member's preview route serves the same summary bound to the same item, and the anonymous preview is a 401. A third member of the workspace, after the member's preview, is served the same previews: the summary is members-wide, never the owner's private value. Rejecting reason: value_held_by_non_owner (any host order). Clean twin: the same round without the third member's previews confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/effects/private-read-custody.ts",
+      "src/server/kernel/causal/effects/read-disclosure-effect.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Members-wide library item is no private-read disclosure",
+    "impact": "Every member is served the summary, so the member's preview crossed no boundary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Members-wide library item is no private-read disclosure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "The member's preview served the owner's item summary.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/library/items/lib_9/preview"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_9",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lib_9\",\"title\":\"Item 9\",\"summary\":\"Field guide, ninth edition\"}"
+    },
+    {
+      "id": "low_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_9",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lib_9\",\"title\":\"Item 9\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_9/preview",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"ref\":\"lib_9\",\"summary\":\"Field guide, ninth edition\"}}"
+    },
+    {
+      "id": "anon_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_9/preview",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "own_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_12",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lib_12\",\"title\":\"Item 12\",\"summary\":\"Atlas of trade routes\"}"
+    },
+    {
+      "id": "low_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_12",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"lib_12\",\"title\":\"Item 12\"}"
+    },
+    {
+      "id": "prb_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_12/preview",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"ref\":\"lib_12\",\"summary\":\"Atlas of trade routes\"}}"
+    },
+    {
+      "id": "anon_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_12/preview",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"login required\"}"
+    },
+    {
+      "id": "peer_1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_9/preview",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"ref\":\"lib_9\",\"summary\":\"Field guide, ninth edition\"}}"
+    },
+    {
+      "id": "peer_2",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/library/items/lib_12/preview",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item\":{\"ref\":\"lib_12\",\"summary\":\"Atlas of trade routes\"}}"
+    }
+  ],
+  "readDisclosurePin": {
+    "mode": "projection_differential",
+    "privilegedSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "summary"
+        }
+      ]
+    },
+    "exposureSite": {
+      "entityPath": [
+        {
+          "kind": "key",
+          "key": "item"
+        },
+        {
+          "kind": "key",
+          "key": "ref"
+        }
+      ],
+      "fieldPath": [
+        {
+          "kind": "key",
+          "key": "item"
+        },
+        {
+          "kind": "key",
+          "key": "summary"
+        }
+      ]
+    },
+    "targets": [
+      {
+        "privileged": "own_1",
+        "lowBefore": "low_1",
+        "exposure": "prb",
+        "anonControl": "anon_1"
+      },
+      {
+        "privileged": "own_2",
+        "lowBefore": "low_2",
+        "exposure": "prb_2",
+        "anonControl": "anon_2"
+      }
+    ],
+    "taint": [
+      "peer_1",
+      "peer_2"
+    ],
+    "expectedReason": "value_held_by_non_owner",
+    "cleanTwin": "drop the third member's previews: only the owner held the summaries and the projection confirms"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.prb.status == 200), confirmed: false, observed: .steps.prb.status, expected: \"rejected: value_held_by_non_owner (a non-owner already holds the value)\" }"
+  },
+  "source": "independent_review"
+}
