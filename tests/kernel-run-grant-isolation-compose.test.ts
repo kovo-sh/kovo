@@ -168,7 +168,8 @@ const shiftBy =
 /** The clean proof round (anchor, control, probe) after `n` earlier run ticks. */
 const roundAfter = (n: number) => [anchor(), control(2), probe(3)].map(shiftBy(n))
 
-const codeOf = (v: RunGrantIsolationVerdict): string => (v.kind === 'isolated' ? 'isolated' : v.code)
+const codeOf = (v: RunGrantIsolationVerdict): string =>
+  v.kind === 'isolated' ? 'isolated' : v.code
 
 describe('evaluateRunGrantIsolation: both edges clear on a clean run', () => {
   it('a third-tenant-ablated read past a clean control is isolated, citing its discharges and cone', () => {
@@ -233,8 +234,14 @@ describe('evaluateRunGrantIsolation: the causal authority edge (default deny)', 
     const run = [anchor(), control(2), probe(3)]
     const unattested: ProberIdentityAttestation = { kind: 'unattested', persona: 'principal_a' }
     const foreign: ProberIdentityAttestation = { ...IDENTITY, persona: 'principal_b' }
-    assert.equal(codeOf(isolate(run, { identity: unattested })), 'authority_prober_identity_unattested')
-    assert.equal(codeOf(isolate(run, { identity: foreign })), 'authority_prober_identity_unattested')
+    assert.equal(
+      codeOf(isolate(run, { identity: unattested })),
+      'authority_prober_identity_unattested',
+    )
+    assert.equal(
+      codeOf(isolate(run, { identity: foreign })),
+      'authority_prober_identity_unattested',
+    )
   })
 
   const formGrant = (member: string) =>
@@ -339,7 +346,10 @@ describe('evaluateRunGrantIsolation: IsolationScope', () => {
 
 describe('evaluateRunGrantIsolation: the bearer handle-flow cone', () => {
   const issuer = (seq: number) =>
-    outsider('invites', seq, { pathAndQuery: '/api/invites', responseBody: '{"code":"inv_8k2p9q"}' })
+    outsider('invites', seq, {
+      pathAndQuery: '/api/invites',
+      responseBody: '{"code":"inv_8k2p9q"}',
+    })
   const accept = (seq: number) =>
     prober('accept', seq, {
       pathAndQuery: '/api/invites/inv_8k2p9q/accept',

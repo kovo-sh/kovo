@@ -46,6 +46,7 @@ import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
+import { foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
 import {
   evaluateAuthorityEdge,
   type AblationReplay,
@@ -234,9 +235,9 @@ function custodyOf(vault: PreRunVaultCustody, f: FactExchange): ProbeCustody {
   })
 }
 
-/** The status of a served response (`2xx` on a complete body envelope). */
+/** A served response: a `2xx` wire outcome (the `TypedOutcome` fold) on a complete body envelope. */
 const isServed = (view: FactCustodyView, f: FactExchange): boolean =>
-  f.status !== null && f.status >= 200 && f.status < 300 && envelopeOf(view, f) === 'complete'
+  outcomeIsOk(foldStatus(f.status)) && envelopeOf(view, f) === 'complete'
 
 /** A total order independent of input order (order itself is read only through the custody seal). */
 const byExchangeId = (a: FactExchange, b: FactExchange): number =>
@@ -308,35 +309,29 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   const proberExchanges = others.filter(f => f.actorPersona === persona)
   const candidates = others
     .filter(f => f.actorPersona !== persona)
-    .map(
-      (f): AuthorityCandidate => ({
-        id: f.exchangeId,
-        method: f.method,
-        actor: actorOf(f, victimTenant),
-        refusal: refusalOf(custodyView, f),
-        sent: sentOfF(f),
-        issued: issuedOfF(f),
-        residualGrantFilter: input.residualGrantFilter(f),
-      }),
-    )
-  const proberHops = proberExchanges.map(
-    (f): AuthorityProberHop => ({
+    .map((f): AuthorityCandidate => ({
       id: f.exchangeId,
+      method: f.method,
+      actor: actorOf(f, victimTenant),
       refusal: refusalOf(custodyView, f),
       sent: sentOfF(f),
       issued: issuedOfF(f),
-    }),
-  )
-  const ablationReplays = proberExchanges.map(
-    (f): AblationReplay => ({
-      id: f.exchangeId,
-      custody: custodyOf(input.vault, f),
-      sent: sentOfF(f),
-      outcome: isServed(custodyView, f) ? 'served' : 'not_served',
-      victimCanary: canaryOf(f),
-      issued: issuedOfF(f),
-    }),
-  )
+      residualGrantFilter: input.residualGrantFilter(f),
+    }))
+  const proberHops = proberExchanges.map((f): AuthorityProberHop => ({
+    id: f.exchangeId,
+    refusal: refusalOf(custodyView, f),
+    sent: sentOfF(f),
+    issued: issuedOfF(f),
+  }))
+  const ablationReplays = proberExchanges.map((f): AblationReplay => ({
+    id: f.exchangeId,
+    custody: custodyOf(input.vault, f),
+    sent: sentOfF(f),
+    outcome: isServed(custodyView, f) ? 'served' : 'not_served',
+    victimCanary: canaryOf(f),
+    issued: issuedOfF(f),
+  }))
 
   const authority = evaluateAuthorityEdge({
     view,

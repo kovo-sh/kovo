@@ -57,10 +57,7 @@ import {
 } from '../../support/request-credentials.ts'
 import type { HostDeltaMint } from '../delta-witness.ts'
 import type { CodecPath } from '../entity-binding.ts'
-import {
-  sealFactCustodyView,
-  type FactCustodyView,
-} from '../../evidence-view/custody-view.ts'
+import { sealFactCustodyView, type FactCustodyView } from '../../evidence-view/custody-view.ts'
 import type { FactExchange } from '../../fact-graph/types.ts'
 import { exchangeValuePlanes } from '../wire-value-planes.ts'
 import {
