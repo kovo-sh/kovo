@@ -51,7 +51,6 @@
       "src/server/kernel/oracles/tenancy-peer-unauth.ts",
       "src/server/kernel/oracles/tenancy-probe-window.ts",
       "src/server/kernel/oracles/tenancy-sanitized-subset.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/kernel/oracles/universal-impact.ts",
@@ -430,15 +429,9 @@
         "value:src/server/kernel/oracles/tenancy-secondary-fk.ts",
         "value:src/server/kernel/oracles/tenancy-visibility.ts"
       ],
-      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts": [
-        "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
-        "value:src/server/kernel/oracles/tenancy-location-id.ts",
-        "value:src/server/kernel/oracles/tenancy-visibility.ts"
-      ],
       "src/server/kernel/oracles/tenancy-secondary-fk.ts": [
         "typeOnly:src/server/kernel/oracles/tenancy-canary.ts",
         "value:src/server/kernel/oracles/tenancy-location-id.ts",
-        "value:src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
         "value:src/server/kernel/oracles/tenancy-visibility.ts"
       ],
       "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": [

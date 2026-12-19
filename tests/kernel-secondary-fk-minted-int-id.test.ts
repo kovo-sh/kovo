@@ -1,6 +1,6 @@
 /**
  * CANARY10-SECONDARY-FK-MINTED-INT-ID: `secondary_fk_write` admits a small SQL auto-increment integer victim FK id only
- * under the fail-closed in-run proof in `tenancy-secondary-fk-minted-int.ts` (victim create mint, prober-denied /
+ * under the fail-closed in-run proof `mintedIntProof` (`support/object-binding-scope.ts`: victim create mint, prober-denied /
  * victim-served exact read pair, refused unissued-id control on the probe op, no prober-tenant collision). Replays the
  * real oracle over the transcript pinned in
  * `tests/parity/corpus/r305-secondary-fk-minted-int-principal-a-owned-collision-fp.json` plus inline bypass variants.
@@ -82,7 +82,11 @@ function toExchange(e: CorpusExchange, seq: number, c: MintedIntCase): TenancyCa
     method: e.method,
     path: e.pathAndQuery,
     query: {},
-    requestHeaders: p ? { authorization: p.headerValue } : {},
+    // A recorded JSON body carries its declared media type (the address surface never guesses an envelope).
+    requestHeaders: {
+      ...(p ? { authorization: p.headerValue } : {}),
+      ...(e.requestJson !== undefined ? { 'content-type': 'application/json' } : {}),
+    },
     ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
     status: e.status,
     responseHeaders: { 'content-type': 'application/json' },

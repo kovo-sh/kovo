@@ -6,7 +6,7 @@
   "description": "DJ-K2 R3-05 rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a refused unissued-id control and no prober-tenant collision; the prober read of /api/teams/42 was answered 401 and a LATER same-plane 2xx read of its OWN team 17 on the same template exists, BUT between the two the prober's own-record read of /api/teams/17 was ALSO answered 401: wire proof the session refused the prober's own record at that time, so the 401 on 42 may be a dead session, never a refusal of an authenticated principal. mintedIntReplay replays the real oracle: as recorded it MUST reject with baseline_id_invalid (subReason small_int_fk_unproven), as must the 403 own-read and own-401-before-denial variants; the 1-change twin dropping the intervening own-record 401 confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],

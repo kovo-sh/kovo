@@ -7,7 +7,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
-      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],
     "classes": [
