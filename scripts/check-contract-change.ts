@@ -25,7 +25,13 @@ import {
   loadKernelManifestStrict,
   readKernelManifestAtGitRef,
 } from './kernel-manifest-membership.ts'
-import { gateGitProbe, gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
+import {
+  GATE_GIT_MAX_BUFFER_BYTES,
+  GateGitReadError,
+  gateGitProbe,
+  gateGitRead,
+  runGateFailingClosedOnGitRead,
+} from './lib/gate-git.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CORPUS_DIR = 'tests/parity/corpus/'
@@ -38,15 +44,96 @@ export function isParityCorpusFile(relPath: string): boolean {
   return norm.startsWith(CORPUS_DIR) && norm.endsWith('.json')
 }
 
-/** File headers of a `git diff` unified patch (path + deleted flag); hunk bodies are not needed by any gate. */
-export function parseUnifiedDiff(diffText: string): Array<{ file: string; deleted: boolean }> {
-  const files: Array<{ file: string; deleted: boolean }> = []
+/** One `@@` hunk: removed lines numbered in the old file, added lines in the new file. */
+export interface ParsedDiffHunk {
+  removed: Array<{ lineNo: number; text: string }>
+  added: Array<{ lineNo: number; text: string }>
+}
+
+/** A `git diff` unified patch split per file (path, deleted flag, hunks). */
+export function parseUnifiedDiff(diffText: string): Array<{ file: string; deleted: boolean; hunks: ParsedDiffHunk[] }> {
+  const files: Array<{ file: string; deleted: boolean; hunks: ParsedDiffHunk[] }> = []
+  let hunk: ParsedDiffHunk | null = null
+  let oldLine = 0
+  let newLine = 0
   for (const line of diffText.split(/\r?\n/)) {
     const header = /^diff --git [abciwo]\/(.+?) [abciwo]\/(.+)$/.exec(line)
-    if (header) files.push({ file: header[2]!, deleted: false })
-    else if (line.startsWith('+++ /dev/null') && files.length > 0) files[files.length - 1]!.deleted = true
+    if (line.startsWith('diff --git ')) {
+      files.push({ file: header ? header[2]! : '', deleted: false, hunks: [] })
+      hunk = null
+      continue
+    }
+    const file = files[files.length - 1]
+    if (!file) continue
+    if (!hunk && line.startsWith('+++ /dev/null')) file.deleted = true
+    if (!hunk && (line.startsWith('--- ') || line.startsWith('+++ '))) continue
+    const at = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line)
+    if (at) {
+      oldLine = Number(at[1])
+      newLine = Number(at[2])
+      hunk = { removed: [], added: [] }
+      file.hunks.push(hunk)
+      continue
+    }
+    if (!hunk) continue
+    if (line.startsWith('-')) hunk.removed.push({ lineNo: oldLine++, text: line.slice(1) })
+    else if (line.startsWith('+')) hunk.added.push({ lineNo: newLine++, text: line.slice(1) })
+    else if (line.startsWith(' ')) { oldLine += 1; newLine += 1 }
   }
   return files.filter(f => f.file.length > 0)
+}
+
+/** Pathspecs per git diff read (argv-length bound); a chunk whose stdout still overflows is bisected. */
+const PATHSPEC_CHUNK_GROUPS = 256
+
+/** `--name-status -z` output -> path groups; a rename/copy keeps BOTH sides in one group. */
+function parseNameStatusGroups(nameStatusZ: string): string[][] {
+  const tokens = nameStatusZ.split('\0')
+  const groups: string[][] = []
+  let i = 0
+  while (i < tokens.length) {
+    const status = tokens[i]!.trim()
+    if (!status) { i += 1; continue }
+    const arity = status.startsWith('R') || status.startsWith('C') ? 2 : 1
+    const paths = tokens.slice(i + 1, i + 1 + arity)
+    if (paths.length !== arity || paths.some(p => !p)) {
+      throw new GateGitReadError(['--name-status', '-z'], `truncated name-status entry at token ${i} ("${status}")`)
+    }
+    groups.push(paths)
+    i += 1 + arity
+  }
+  return groups
+}
+
+function readGroupsDiff(rootDir: string, diffArgs: readonly string[], groups: readonly string[][]): string {
+  try {
+    return gateGitRead(rootDir, ['--literal-pathspecs', ...diffArgs, '--', ...groups.flat()])
+  } catch (err) {
+    // Only a stdout overflow is split; one group past the ceiling (or any other failure) still fails closed.
+    const overflow = err instanceof GateGitReadError && err.reason.includes(`(${GATE_GIT_MAX_BUFFER_BYTES} bytes)`)
+    if (!overflow || groups.length < 2) throw err
+    const mid = Math.ceil(groups.length / 2)
+    return readGroupsDiff(rootDir, diffArgs, groups.slice(0, mid)) + readGroupsDiff(rootDir, diffArgs, groups.slice(mid))
+  }
+}
+
+/**
+ * Pathspec diffing for the governance gates: list changed paths first (`nameStatusArgs`, `--name-status -z`
+ * with the same rename detection as `diffArgs`), then read unified diffs ONLY for groups touching a path the
+ * gate inspects, in pathspec chunks. A large cleanup elsewhere cannot overflow the git stdout ceiling; a failed
+ * or oversized protected read throws `GateGitReadError`, never an empty diff.
+ */
+export function readProtectedPathspecDiff(
+  rootDir: string,
+  opts: { nameStatusArgs: readonly string[]; diffArgs: readonly string[]; isProtected: (relPath: string) => boolean },
+): string {
+  const groups = parseNameStatusGroups(gateGitRead(rootDir, opts.nameStatusArgs))
+    .filter(group => group.some(p => opts.isProtected(p.replace(/\\/g, '/').replace(/^\.\//, ''))))
+  let out = ''
+  for (let i = 0; i < groups.length; i += PATHSPEC_CHUNK_GROUPS) {
+    out += readGroupsDiff(rootDir, opts.diffArgs, groups.slice(i, i + PATHSPEC_CHUNK_GROUPS))
+  }
+  return out
 }
 
 // Base resolution uses soft probes only: an unresolvable ref means "no base" (documented fallbacks), never an empty diff.

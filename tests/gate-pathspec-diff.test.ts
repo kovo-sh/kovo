@@ -1,7 +1,8 @@
 /**
  * Name-status diffing for the governance gates (`check-contract-change`, `check-verdict-flip`).
  *
- * Both gates decide from `git diff --name-status` and never read a unified diff, so a large cleanup (here two
+ * `check-contract-change` decides from `git diff --name-status` alone; `check-verdict-flip` reads unified diffs
+ * only for modified/deleted `tests/*.test.ts` suites (`readProtectedPathspecDiff`), so a large cleanup (here two
  * 17 MiB files) can never overflow the 16 MiB git stdout ceiling. A failed git read still fails closed (exit 3),
  * never as "no edits". Real-process: spawns both CLIs on a loopback repo.
  */
