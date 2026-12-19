@@ -26,7 +26,7 @@ const PINS_FILE = 'tests/kernel-parity-pin.test.ts'
 const SETTLEMENT_FILE = 'src/server/verify/coding-prove/prove-host-settlement.ts'
 const LEGACY_FREEZE_FILE = 'scripts/legacy-oracle-freeze.json'
 const PINS_DECL = 'const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {\n'
-const SETTLEMENT_TABLE = '  const settlementArms: ArmedSettlementTable<Settled> = {\n'
+const SETTLEMENT_TABLE = '  const settlementArms: BuiltInSettlementArms<Settled> = {\n'
 
 interface RunResult {
   status: number | null

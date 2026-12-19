@@ -3,7 +3,8 @@
  * untouched confirmation kernel (tenancy, intra-tenant RBAC, secondary FK, compute-expr, query-differential,
  * protocol-state, timing-dose, browser-exec, causal sensitive-disclosure, terminal / OOB fallback). The script's own
  * return value is never consulted. This file is the arm table only: each family's settlement lives in its sibling
- * module (`prove-tenancy-settlement.ts`, `prove-query-diff-settlement.ts`, `prove-terminal-settlement.ts`, ...).
+ * module (`prove-tenancy-settlement.ts`, `prove-query-diff-settlement.ts`, `prove-terminal-settlement.ts`, ...), or in a
+ * flat route settlement `oracles/<name>.settle.ts` that settles its arm ahead of the built-in handler here.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
@@ -31,8 +32,10 @@ import { settleTimingDose } from './prove-timing-dose-settlement.ts'
 import { settleBlindExecSentinel } from './prove-blind-exec-settlement.ts'
 import { withTenantPersonaHint } from './prove-rejection-diagnostics.ts'
 import { settlementOracleName } from './prove-oracle-routing.ts'
-import { dispatchArmedSettlement, type ArmedSettlementTable } from './auto-armer/engine.ts'
+import { dispatchArmedSettlement } from './auto-armer/engine.ts'
 import { resolveOracleModule } from './oracle-module-dispatch.ts'
+import { GENERATED_ROUTE_SETTLEMENTS } from './oracles/generated-oracle-settlements.ts'
+import { armRouteSettlements, type BuiltInSettlementArms } from './route-settlement-dispatch.ts'
 import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
@@ -66,7 +69,8 @@ export async function settleRound(
       : settleTerminalFallback(core, state, input)
   const withTenantHint = (r: RoundExecutionResult) =>
     withTenantPersonaHint(r, state.exchanges, core.personaMap.values())
-  const settlementArms: ArmedSettlementTable<Settled> = {
+  // Built-in arms; an arm a flat `oracles/<name>.settle.ts` claims settles there first (`route-settlement-dispatch.ts`).
+  const settlementArms: BuiltInSettlementArms<Settled> = {
     tenancy: p =>
       settleTenancyArm(core, state, input, usedPlaintexts, p.route.canonical, withTenantHint),
     tenancy_handle_squat: async () =>
@@ -110,7 +114,13 @@ export async function settleRound(
       return owned.kind === 'module' ? owned.settle(core, state, input) : terminal()
     },
   }
-  return dispatchArmedSettlement(plan, settlementArms, onCounter)
+  const armed = armRouteSettlements(
+    GENERATED_ROUTE_SETTLEMENTS,
+    settlementArms,
+    (settle, p) => settle({ core, state, input, usedPlaintexts, plan: p }),
+    onCounter,
+  )
+  return dispatchArmedSettlement(plan, armed, onCounter)
 }
 
 /** One arm's settlement (some kernels settle synchronously). */
