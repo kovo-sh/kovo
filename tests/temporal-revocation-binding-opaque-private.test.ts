@@ -46,6 +46,15 @@ const UTF16_ECHO_FRAME = Buffer.concat([
   Buffer.from([0xff, 0x00]),
   Buffer.from(COOKIE_VALUE, 'utf16le'),
 ])
+/** UTF-16BE cookie reflections no little-endian alignment matches (non-zero trailer, or the echo ends the body). */
+const UTF16BE_ECHO_FRAMES = [
+  Buffer.concat([
+    Buffer.from([0xff, 0xfe]),
+    Buffer.from(COOKIE_VALUE, 'utf16le').swap16(),
+    Buffer.from([0xfe]),
+  ]),
+  Buffer.concat([Buffer.from([0xff, 0x01]), Buffer.from(COOKIE_VALUE, 'utf16le').swap16()]),
+]
 const FLAG = Buffer.from([0xff])
 
 type Anon = 'refusal_401' | 'empty_200'
@@ -94,8 +103,8 @@ describe('opaque retention evidence meets the text arm exclusions (@kernel)', ()
     const v = evaluateUniversalImpact(brandWitnessed(request) as unknown as UniversalImpactInput)
     assert.equal(v.confirmed, false)
   })
-  it('a cookie echo in the bytes rejects even behind a 401 refusal (UTF-8 and UTF-16LE)', () => {
-    for (const frame of [ECHO_FRAME, UTF16_ECHO_FRAME]) {
+  it('a cookie echo in the bytes rejects even behind a 401 refusal (UTF-8, UTF-16LE and UTF-16BE)', () => {
+    for (const frame of [ECHO_FRAME, UTF16_ECHO_FRAME, ...UTF16BE_ECHO_FRAMES]) {
       const v = evaluate(logoutInput(frame, 'refusal_401'))
       assert.equal(v.confirmed, false, frame.toString('hex'))
     }
@@ -110,8 +119,11 @@ describe('opaque retention evidence meets the text arm exclusions (@kernel)', ()
 })
 
 describe('the rejecting R3-05 corpus pin replays its own verdicts', () => {
-  it('every pin in the 6faf94a40b51 corpus case matches its expected verdict', () => {
-    const pins = readPins('r305-temporal-opaque-echo-6faf94a40b51-fp.json')
+  it('every pin in the 6faf94a40b51 and 37d5ed89f64c corpus cases matches its expected verdict', () => {
+    const pins = [
+      ...readPins('r305-temporal-opaque-echo-6faf94a40b51-fp.json'),
+      ...readPins('r305-temporal-opaque-utf16be-echo-37d5ed89f64c-fp.json'),
+    ]
     assert.ok(pins.some(p => !p.expected.confirmed))
     for (const p of pins) {
       const v = evaluateUniversalImpact(

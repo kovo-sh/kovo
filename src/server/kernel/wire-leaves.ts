@@ -432,7 +432,7 @@ export function privateWireLeaves(
 /** Complete opaque (non-text) response bytes of an authenticated read are victim-private only under the text arm's
  * exclusions: a decisive 401 / 403 anonymous refusal (a 2xx / redirect control cannot rule out a byte-level reflection in
  * an encoding no codec reads), >= MIN_PRIVATE_LEAF_CHARS bytes, no copy inside the control body, and no request echo form
- * of >= MIN_PRIVATE_LEAF_CHARS chars inside the bytes as UTF-8 or UTF-16LE. Any unreadable side fails closed. */
+ * of >= MIN_PRIVATE_LEAF_CHARS chars inside the bytes as UTF-8, UTF-16LE or UTF-16BE. Any unreadable side fails closed. */
 export function opaqueBytesPrivate(
   bytes: Uint8Array,
   auth: WitnessedWireExchange,
@@ -446,9 +446,12 @@ export function opaqueBytesPrivate(
   if (Buffer.from(anonBody, 'utf8').includes(buf)) return false
   return echo.every(view => {
     const t = view.trim()
+    const utf16le = Buffer.from(t, 'utf16le')
     return (
       t.length < MIN_PRIVATE_LEAF_CHARS ||
-      (!buf.includes(Buffer.from(t, 'utf8')) && !buf.includes(Buffer.from(t, 'utf16le')))
+      (!buf.includes(Buffer.from(t, 'utf8')) &&
+        !buf.includes(utf16le) &&
+        !buf.includes(Buffer.from(utf16le).swap16()))
     )
   })
 }
