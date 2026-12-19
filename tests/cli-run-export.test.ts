@@ -1,6 +1,6 @@
 /**
  * `@kovo-sh/cli` readable scan results in the user's repo (hermetic: loopback fake Web-RPC server, temp dirs):
- *   - `kovo run export <run-id> --json` writes report.md, findings.json, findings.sarif and run.json into
+ *   - `kovo runs export <run-id> --json` writes report.md, findings.json, findings.sarif and run.json into
  *     `<repo>/.kovo/runs/<run-id>/` through tmp + rename, and reports the report path in the envelope;
  *   - every file is redacted (auth headers, cookies, tokens), and SARIF keeps the server's 2.1.0 shape;
  *   - `.kovo/.gitignore` lists `runs/` (the root .gitignore is never touched);
@@ -231,12 +231,12 @@ function assertNoSecrets(dir: string) {
   }
 }
 
-test('kovo run export --repo writes the four redacted files via tmp + rename and reports the report path', async t => {
+test('kovo runs export --repo writes the four redacted files via tmp + rename and reports the report path', async t => {
   const { repo, home } = fixture(t)
   const url = await fakeKovo(t)
   const r = await cli(
     [
-      'run',
+      'runs',
       'export',
       RUN_ID,
       '--repo',
@@ -255,7 +255,7 @@ test('kovo run export --repo writes the four redacted files via tmp + rename and
   const envelope = JSON.parse(r.stdout)
   const dir = join(repo, '.kovo', 'runs', RUN_ID)
   assert.equal(envelope.schemaVersion, 'kovo.agent/v1')
-  assert.equal(envelope.command, 'run export')
+  assert.equal(envelope.command, 'runs export')
   assert.equal(envelope.status, 'ok')
   assert.deepEqual(envelope.data.export, {
     kind: 'written',
@@ -324,7 +324,7 @@ test('findings.sarif is the server SARIF 2.1.0 log with credentials redacted', a
   assert.equal(
     (
       await cli(
-        ['run', 'export', RUN_ID, '--repo', repo, '--dir', home, '--url', url, '--token', TOKEN],
+        ['runs', 'export', RUN_ID, '--repo', repo, '--dir', home, '--url', url, '--token', TOKEN],
         repo,
       )
     ).code,
@@ -354,7 +354,7 @@ test('.kovo/.gitignore gains runs/ next to .env and the repo root .gitignore is 
   assert.equal(
     (
       await cli(
-        ['run', 'export', RUN_ID, '--repo', repo, '--dir', home, '--url', url, '--token', TOKEN],
+        ['runs', 'export', RUN_ID, '--repo', repo, '--dir', home, '--url', url, '--token', TOKEN],
         repo,
       )
     ).code,
@@ -366,7 +366,7 @@ test('.kovo/.gitignore gains runs/ next to .env and the repo root .gitignore is 
   assert.equal(
     (
       await cli(
-        ['run', 'export', RUN_ID, '--repo', repo, '--dir', home, '--url', url, '--token', TOKEN],
+        ['runs', 'export', RUN_ID, '--repo', repo, '--dir', home, '--url', url, '--token', TOKEN],
         repo,
       )
     ).code,
@@ -442,7 +442,7 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
   assert.match(JSON.parse(scan.stdout).data.export.reason, /running URL/)
 
   const r = await cli(
-    ['run', 'export', RUN_ID, '--dir', home, '--url', url, '--token', TOKEN, '--json'],
+    ['runs', 'export', RUN_ID, '--dir', home, '--url', url, '--token', TOKEN, '--json'],
     root,
   )
   assert.equal(r.code, 0, r.stderr)
@@ -451,9 +451,9 @@ test('a URL app or an unlinked project is skipped with a note; nothing is writte
   assert.deepEqual(readdirSync(repo).sort(), ['.git', '.gitignore'])
 })
 
-test('kovo run export --json reports a bad run id as a usage envelope pointing at kovo runs list', async t => {
+test('kovo runs export --json reports a bad run id as a usage envelope pointing at kovo runs list', async t => {
   const { repo } = fixture(t)
-  const r = await cli(['run', 'export', 'not-a-run', '--json'], repo)
+  const r = await cli(['runs', 'export', 'not-a-run', '--json'], repo)
   assert.equal(r.code, 8)
   const envelope = JSON.parse(r.stdout)
   assert.equal(envelope.status, 'usage')
@@ -462,7 +462,15 @@ test('kovo run export --json reports a bad run id as a usage envelope pointing a
     envelope.remediation.map((fix: { command: string }) => fix.command),
     ['kovo runs list --json'],
   )
-  const missing = await cli(['run', 'export', '--json'], repo)
+  const missing = await cli(['runs', 'export', '--json'], repo)
   assert.equal(missing.code, 8)
   assert.equal(JSON.parse(missing.stdout).status, 'usage')
+})
+
+test('the singular kovo run export is gone: kovo runs export is the one export command', async t => {
+  const { repo } = fixture(t)
+  const r = await cli(['run', 'export', RUN_ID, '--json'], repo)
+  assert.equal(r.code, 1)
+  assert.match(r.stderr, /Unknown command "run"/)
+  assert.doesNotMatch((await cli(['--help'], repo)).stdout, /\n {2}run\s/)
 })

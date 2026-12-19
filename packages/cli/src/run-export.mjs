@@ -73,7 +73,7 @@ async function resolveRepo(input, projectId) {
   const why = state.app?.kind === 'url'
     ? 'The app is a running URL, so there is no local repo to write results into.'
     : 'No local repo Kovo booted is linked to this run\'s project.'
-  return { kind: 'skipped', reason: `${why} Pass --repo <path> to \`kovo run export\` to write them into a repo.` }
+  return { kind: 'skipped', reason: `${why} Pass --repo <path> to \`kovo runs export\` to write them into a repo.` }
 }
 
 function isDir(path) {
