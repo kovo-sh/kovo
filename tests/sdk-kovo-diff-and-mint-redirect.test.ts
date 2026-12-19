@@ -85,7 +85,10 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       'GET /items/7',
     ])
     // No dispatcher claims the probe hop here: the staged slots bind with the probe slot, afterRead on its own.
-    assert.deepEqual(r.bound, [{ control: 'ex3', beforeRead: 'ex4', probe: 'ex5' }, { afterRead: 'ex6' }])
+    assert.deepEqual(r.bound, [
+      { control: 'ex3', beforeRead: 'ex4', probe: 'ex5' },
+      { afterRead: 'ex6' },
+    ])
     assert.deepEqual(out, { setup: { id: 7 }, control: { view: 'ex3' }, probe: { view: 'ex5' } })
     assert.ok(Object.isFrozen(out))
   })
