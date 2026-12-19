@@ -42,6 +42,7 @@ import {
   uniqueProbeValueLeaf,
 } from '../../kernel/causal/small-domain-diff.ts'
 import type { PersonaTenancy } from '../../kernel/causal/neg-control.ts'
+import { targetLinkArms } from '../../kernel/causal/linked-existence.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { CausalProofRequest } from '../../kernel/index.ts'
 import type {
@@ -425,6 +426,8 @@ function smallDomainEffectOf(
   armed: SmallDomainArmedControls,
 ): SmallDomainTransitionRequest['effect'] {
   const { claim } = plan
+  // A rehome move's cited arms (the prober's container create) are named, never the window floor (the sealer's rule).
+  const cited = new Set(plan.target.kind === 'rehome' ? targetLinkArms(plan.target) : [])
   return {
     kind: 'small_domain_transition',
     create: armed.create,
@@ -437,6 +440,6 @@ function smallDomainEffectOf(
     anonControl: armed.anon,
     outsiderControl: armed.outsider.exchangeId,
     outsiderTenancy: armed.outsider.tenancy,
-    otherWrites: armed.otherWrites,
+    otherWrites: armed.otherWrites.filter(id => !cited.has(id)),
   }
 }
