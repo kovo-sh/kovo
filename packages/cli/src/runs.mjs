@@ -224,7 +224,9 @@ async function listRuns(ctx, flags, emit) {
       id: r.id, projectId: r.projectId, projectName: r.projectName, status: r.status, phase: r.phase, findings: r.findings,
       createdAt: r.createdAt, goal: r.goal,
     }))
-    const message = listed.length ? `${listed.length} run(s), newest first.` : 'No runs yet. Start one with `kovo scan --origin <url> --json`.'
+    const message = listed.length
+      ? `${listed.length} run(s), newest first.`
+      : 'No runs yet. Start one with `kovo scan --origin <url> --json`.'
     return emit('ok', message, { runs: listed })
   }
   if (!runs.length) {
@@ -352,7 +354,8 @@ function needsConfirmation(ctx, emit, target, limits) {
     `${target.origin} is a live app, not Kovo's local lab. ` +
     `Ask the user this question word for word and wait for their own answer: ${question}`
   if (emit) {
-    const data = { target: { kind: 'needs_confirmation', origin: target.origin, previousOrigin: target.previous?.origin ?? null }, question, limits }
+    const gate = { kind: 'needs_confirmation', origin: target.origin, previousOrigin: target.previous?.origin ?? null }
+    const data = { target: gate, question, limits }
     return emit('needs_human', message, data, remediation)
   }
   ctx.err(message)
@@ -483,7 +486,10 @@ async function scan(ctx, flags, emit) {
 
   if (flags.wait === false) {
     const url = `${conn.origin}/runs/${runId}`
-    if (emit) return emit('ok', `Started run ${runId}. Follow it with \`kovo runs inspect ${runId} --json\`.`, { runId, projectId, budget, target: targetSummary, url })
+    if (emit) {
+      const message = `Started run ${runId}. Follow it with \`kovo runs inspect ${runId} --json\`.`
+      return emit('ok', message, { runId, projectId, budget, target: targetSummary, url })
+    }
     ctx.out(runId)
     return 0
   }

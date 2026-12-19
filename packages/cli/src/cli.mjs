@@ -353,7 +353,8 @@ export async function runCli(argv, overrides = {}) {
   } catch (error) {
     if (onboardingJson && error instanceof CliError) {
       const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
-      const named = subcommand !== null && (command !== 'lab' || ['boot', 'down'].includes(subcommand)) ? `${command} ${subcommand}` : command
+      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down'].includes(subcommand))
+      const named = namesSub ? `${command} ${subcommand}` : command
       return onboardingCommand(ctx, { json: true }, named, () => {
         throw new CliError(error.message, { exitCode: 8, hint: error.hint })
       })
