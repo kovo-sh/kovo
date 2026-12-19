@@ -29,6 +29,7 @@ import { kernelSubReasonNote } from '../src/server/verify/coding-prove/prove-rba
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   NO_SMALL_DOMAIN_K6,
+  NO_WIRE_AUTH_CUSTODY,
   preRoundFactLogTestSeq,
   sequentialRoundHostOrder,
 } from './helpers/prove-host-test-ports.ts'
@@ -446,6 +447,7 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
         factLogSeqOf: preRoundFactLogTestSeq(() => exchanges),
         memberAlive: { kind: 'unavailable', reason: 'test_no_alive_seam' },
         smallDomainK6: NO_SMALL_DOMAIN_K6,
+        wireAuthCustodyOf: NO_WIRE_AUTH_CUSTODY,
         originQuiesce: () => ({ kind: 'single_worker_transcript', reason: 'test_no_fact_log' }),
       },
       exchanges,
