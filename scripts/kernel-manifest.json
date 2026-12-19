@@ -27,6 +27,7 @@
     "src/server/host-fact-evidence-view.ts",
     "src/server/host-fact-log.ts",
     "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+    "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
     "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
     "src/server/kernel/causal/adapters/causal-request-sealer.ts",
@@ -1007,6 +1008,14 @@
     },
     {
       "file": "src/server/kernel/causal/adapters/auth-lifecycle-causal-adapter.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
       "reasons": [
         "kernel_directory"
       ],
