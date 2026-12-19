@@ -7,7 +7,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { computeImpactedTests, type ImpactResult } from '../../scripts/lib/test-impact.ts'
+import { repoGuardTests } from '../../scripts/lib/test-impact-repo-guards.mts'
+import {
+  computeImpactedTests,
+  gateMachineryFiles,
+  type ImpactOptions,
+  type ImpactResult,
+} from '../../scripts/lib/test-impact.ts'
+import { createImportGraphSession } from '../../scripts/lib/test-impact-session.ts'
 
 export const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 const FILLERS = 20
@@ -120,8 +127,26 @@ export function makeFixture(t: { after: (fn: () => void) => void }): string {
   return root
 }
 
+let machinery: ReadonlySet<string> | undefined
+/**
+ * `computeImpactedTests` with a fresh session per call (fixtures are edited between calls, so graphs and guard scans
+ * are never reused) that shares one `gateMachineryFiles()` walk: it scans this read-only checkout, not the fixture,
+ * and costs ~0.4s of CPU per uncached call (a fresh default session per call blew the gate's wall cap under load).
+ */
+export function impact(
+  root: string,
+  changed: readonly string[],
+  opts: ImpactOptions = { env: {} },
+): ImpactResult {
+  const graphs = createImportGraphSession(
+    r => repoGuardTests(r),
+    () => (machinery ??= gateMachineryFiles()),
+  )
+  return computeImpactedTests(root, changed, { graphs, ...opts })
+}
+
 export function scoped(root: string, changed: string[]): ImpactResult {
-  const r = computeImpactedTests(root, changed, { env: {} })
+  const r = impact(root, changed)
   assert.equal(r.mode, 'scoped', `expected scoped for ${changed.join(',')}: ${r.reason}`)
   return r
 }
