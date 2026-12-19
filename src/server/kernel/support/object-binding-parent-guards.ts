@@ -84,7 +84,8 @@ const ownerIssuers = (c: ParentGuardCase): readonly BindingExchange[] =>
  *     `v`, and every other scalar leaf of that record is one the owner's create request sent;
  *   - clean custody (pre-anchor parent mutation, public settings readback, unseen before): no exchange not surely after
  *     the probe, bar the mint, the node's mint / `shows` exchanges and the probe, carries `v`;
- *   - attested probe records (`probeRecordsAttested`): the probe's own records of `v` declare nothing the owner did not;
+ *   - attested served records (`servedRecordsAttested`): the probe's own records of `v`, and those of every owner 2xx
+ *     exchange surely after it (legacy post-probe public / shared readback veto), declare nothing the owner did not;
  *   - issued probe ids (unissued / shared parent FK): every other probe value slot and query key is one a current owner
  *     exchange surely before the probe sent or was served (token-exact for a decimal value).
  */
@@ -102,7 +103,7 @@ export function roundParentSound(
     placedUnderMint(at, v, mint) &&
     ownCreatedRecord(c, v, mint) &&
     cleanParentCustody(c, v, mint) &&
-    probeRecordsAttested(c, v) &&
+    servedRecordsAttested(c, v) &&
     issuedProbeSlots(c, v, at)
   )
 }
@@ -170,18 +171,29 @@ function exchangePairs(c: ParentGuardCase, x: BindingExchange): ReadonlySet<stri
 }
 
 /**
- * Every `(key, scalar)` pair of every record of the probe's JSON response holding `v` was sent or served by a current
- * owner exchange surely before the probe (the `ownCreatedRecord` doctrine on the probe side): a probe record that
- * declares an attribute the owner never wrote or saw (a server-defaulted visibility, say) is an audience the kernel
- * cannot read, so it never promotes. A bodiless probe declares nothing; any other probe body without a complete
- * lossless JSON reading vetoes.
+ * Every `(key, scalar)` pair of every record holding `v` that the probe, or any owner 2xx exchange surely after the
+ * probe, served was sent or served by a current owner exchange surely before the probe (the `ownCreatedRecord` doctrine
+ * on the probe side and past it): a record that declares an attribute the owner never wrote or saw before the probe (a
+ * server-defaulted visibility, say, first shown by a post-probe owner readback) is an audience the kernel cannot read,
+ * so it never promotes. `cleanParentCustody` already vetoes any exchange not surely after the probe that carries `v`,
+ * and the selector's `foreign_held` veto any non-owner exchange holding it; this closes the owner window past the
+ * probe. A bodiless response declares nothing; any other response carrying `v` without a complete lossless JSON
+ * reading vetoes.
  */
-function probeRecordsAttested(c: ParentGuardCase, v: string): boolean {
-  if (responseTextOf(c.view, c.probe).kind === 'absent') return true
-  const holders = jsonRecordsHolding(c.view, c.probe.ref, v)
-  if (holders === null) return false
+function servedRecordsAttested(c: ParentGuardCase, v: string): boolean {
   const attested = new Set(ownerIssuers(c).flatMap(x => [...exchangePairs(c, x)]))
-  return holders.every(r => directPairs(r).every(p => attested.has(p)))
+  const later = c.ledger.filter(
+    x =>
+      x.principal === c.owner &&
+      surelyBefore(c.view, c.probe, x) &&
+      isSuccess(statusOf(c.view, x)) &&
+      responseCarries(c.view, x, v) !== 'absent',
+  )
+  return [c.probe, ...later].every(x => {
+    if (responseTextOf(c.view, x).kind === 'absent') return true
+    const holders = jsonRecordsHolding(c.view, x.ref, v)
+    return holders !== null && holders.every(r => directPairs(r).every(p => attested.has(p)))
+  })
 }
 
 /** The direct scalar `(key, value)` pairs of one record. */

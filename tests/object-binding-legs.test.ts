@@ -636,3 +636,34 @@ test('prep 7 selector: an earlier parent mint binds only under every roundParent
     'vetoed:not_addressed',
   )
 })
+
+test('R3-05 P0 selector: a post-probe readback declaring an unattested parent audience vetoes the parent_mint', () => {
+  const readback = (response: object, who: Arm['who'] = 'alice', status = 200): Arm => ({
+    id: 'readback',
+    who,
+    method: 'GET',
+    target: `/lists/${LIST}`,
+    status,
+    response: JSON.stringify(response),
+  })
+  const arms = (after: Arm) => [parent(), child, probe(`/lists/${LIST}`), after]
+  // Server-defaulted public audience surfaced only by an owner readback after the probe (a non-owner one: foreign_held).
+  assert.equal(selectedOf(arms(readback({ id: LIST, visible: true }))), 'vetoed:not_addressed')
+  assert.equal(
+    selectedOf(arms(readback({ id: LIST, visible: true }, 'mallory'))),
+    'vetoed:foreign_held',
+  )
+  // A post-probe 2xx carrying the parent without a lossless JSON reading fails closed.
+  const page: Arm = {
+    ...readback({}),
+    response: `<a href="/lists/${LIST}">list</a>`,
+    contentType: 'text/html',
+  }
+  assert.equal(selectedOf(arms(page)), 'vetoed:not_addressed')
+  // Clean twins: an attested readback, or a non-2xx one, keeps the promotion.
+  assert.equal(selectedOf(arms(readback({ id: LIST }))), `parent_mint:${LIST}`)
+  assert.equal(
+    selectedOf(arms(readback({ id: LIST, visible: true }, 'alice', 404))),
+    `parent_mint:${LIST}`,
+  )
+})
