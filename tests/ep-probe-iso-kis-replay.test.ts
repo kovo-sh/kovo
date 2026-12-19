@@ -111,7 +111,10 @@ const KNOWN_SANITIZED_DRIFT: ReadonlyMap<string, string> = new Map([
   ...(PROTO_ACCESSOR
     ? ([
         ['r305-created-id-readback-proto-declared-id-fp', 'victim_object_binding_missing'],
-        ['v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp', 'baseline_object_belongs_to_attacker'],
+        [
+          'v10-tenancy-canary-r305-sfk-proto-key-attacker-marker-fp',
+          'baseline_object_belongs_to_attacker',
+        ],
       ] as const)
     : []),
 ])
