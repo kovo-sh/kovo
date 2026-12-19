@@ -139,13 +139,16 @@ const isCleanOk = (ex: FactExchange): boolean =>
   !ex.isMasked &&
   !ex.isJobStub
 /**
- * Refusal only through the canonical exchange reading (`canonical-refusal.ts`, c60-4dbb02aa5b): a soft-200 error on a
- * write, message text, or a GraphQL partial-data mutation whose sibling root committed never manufactures a denied
- * baseline / control or excuses an in-window exchange.
+ * Canonical refusal (`canonical-refusal.ts`, c60-4dbb02aa5b) on a wire `401` / `403` / `404` or code basis (C70-W1A): a
+ * soft-200 write error, message text (a prose-only GraphQL `data: null` included) or a partially committed GraphQL
+ * mutation never manufactures a denied baseline / control or excuses an in-window exchange.
  */
-const isDenied = isRefusedExchange
+const wireOrCode = (ex: FactExchange): boolean =>
+  isHttpDeniedOrNotFound(ex.status) || ex.semanticOutcomeBasis === 'code'
+const isDenied = (ex: FactExchange): boolean => isRefusedExchange(ex) && wireOrCode(ex)
 /** BH51: B / N custody denial of an existing object; a not-found baseline is an absent object, never a delta. */
-const isAuthzDenied = (ex: FactExchange): boolean => exchangeRefusal(ex) === 'auth_denied'
+const isAuthzDenied = (ex: FactExchange): boolean =>
+  exchangeRefusal(ex) === 'auth_denied' && wireOrCode(ex)
 /** Canonical request minus the flawed parameter (key or value) and `skip` headers: N must equal T but for the parameter.
  * `null` when the sealed body is unobserved or a query/form plane is unreadable (compare with `sigEq`: never matches). */
 function requestSig(sr: SealedReq, param: string, skip: ReadonlySet<string>): string | null {
