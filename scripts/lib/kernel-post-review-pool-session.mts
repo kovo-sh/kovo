@@ -27,7 +27,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SESSION_FRAME } from './kernel-post-review-node-session.mts'
-import { CYBER_ENV_MISSING_REASON } from './dispatch-cyber-env.mts'
+import { CYBER_ENV_MISSING_REASON, PROXY_MODEL_MISMATCH_REASON } from './dispatch-cyber-env.mts'
 import type { SessionLaunch } from './kernel-review-launcher.mts'
 import { REVIEWER_SAFETY_STOP_EXIT, parseOpusQuotaOutage } from './kernel-review-route.mts'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
@@ -220,16 +220,18 @@ function shippedTarball(promptFile: string): string | { fault: string } {
 }
 
 /**
- * The tier outage a failed Opus / Cyber session proved: a typed 429/503 API error, or (Cyber) the node has no cyber
- * custody file (dispatch-worker's own `cyber-env-missing` refusal).
+ * The tier outage a failed Opus / Cyber session proved: a typed 429/503 API error, or (Cyber) the node's custody
+ * file is missing (dispatch-worker's own `cyber-env-missing` refusal) or pins a model other than the reviewer model
+ * the session command carried (`proxy-model-mismatch`): never a verdict, never a review on another model.
  */
 function sessionOutage(route: SessionLaunch['route'], frame: SessionFrame): string | null {
   const text = `${frame.stdout}\n${frame.dispatchLog ?? ''}`
   const typed = parseOpusQuotaOutage(text)
   if (typed !== null || route === 'opus') return typed
-  return text.includes(`[dispatch-worker] ${CYBER_ENV_MISSING_REASON} `)
-    ? CYBER_ENV_MISSING_REASON
-    : null
+  const refusal = [CYBER_ENV_MISSING_REASON, PROXY_MODEL_MISMATCH_REASON].find(r =>
+    text.includes(`[dispatch-worker] ${r}`),
+  )
+  return refusal ?? null
 }
 
 /** The loop's dispatch placed on a pool node (see the module doc); faults are pushed to `faults`. */

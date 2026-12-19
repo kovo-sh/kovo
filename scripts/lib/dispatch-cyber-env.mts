@@ -12,6 +12,8 @@ import { resolveKovoStateDir } from './kovo-state-dir.mts'
 export const OPUS_CYBER_MODEL = 'opus-cyber'
 export const FABLE_CYBER_MODEL = 'fable-cyber'
 export const CYBER_ENV_MISSING_REASON = 'cyber-env-missing'
+/** A cyber session refused because its custody file pins a model other than the caller's `--expected-model`. */
+export const PROXY_MODEL_MISMATCH_REASON = 'proxy-model-mismatch'
 export const CYBER_ENV_FILENAME = 'anthropic-cyber.env'
 
 type CyberTier = { readonly base: string; readonly modelKey: string; readonly defaultModel: string }
