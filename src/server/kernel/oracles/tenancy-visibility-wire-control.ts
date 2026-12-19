@@ -105,8 +105,9 @@ export interface AnchorWireControlQuery {
   readonly graph: EvidenceFactGraph
   readonly pool: readonly TenancyCanaryExchange[]
   /**
-   * Run-wide exchanges (I2: a capability issued in an earlier round / session boot stays an issuer); one the sealed run
-   * axis proves sent after the probe completed issued nothing the probe sent ({@link priorRunIssuers}).
+   * Run-wide exchanges (I2: a capability issued in an earlier round / session boot stays an issuer); the response of one
+   * the sealed run axis proves sent after the probe completed issued nothing the probe sent, while its credential and
+   * victim-tenant request planes still carry values ({@link priorRunIssuers}).
    */
   readonly priorRunGrants: readonly TenancyCanaryExchange[]
   readonly anchor: FactExchange
@@ -166,13 +167,29 @@ function issuerTexts(
   for (const f of pool) {
     const text = responseText(f)
     if (text === null) return null
-    out.push(text, safeSerialize(f.responseJson), safeSerialize(f.responseHeaders), cred(f))
-    if (normStr(f.tenant) !== vt) continue
-    const r = sealedRequestOf(f)
-    if (r === null) return null
-    out.push(f.pathAndQuery, safeSerialize(f.requestHeaders), r.text ?? '', safeSerialize(r.json))
+    const carried = carriedPlaneTexts(f, vt)
+    if (carried === null) return null
+    out.push(text, safeSerialize(f.responseJson), safeSerialize(f.responseHeaders), ...carried)
   }
   return out.map(t => t.toLowerCase())
+}
+
+/**
+ * I2 carried planes of `f` (order-independent: a value carried on them is held by that principal whenever it was sent):
+ * its credential header set and, for a victim-tenant exchange, its sealed request (target, headers, body). `null` when
+ * that victim-tenant request is unsealable (it may carry any value).
+ */
+function carriedPlaneTexts(f: FactExchange, vt: string): string[] | null {
+  if (normStr(f.tenant) !== vt) return [cred(f)]
+  const r = sealedRequestOf(f)
+  if (r === null) return null
+  return [
+    cred(f),
+    f.pathAndQuery,
+    safeSerialize(f.requestHeaders),
+    r.text ?? '',
+    safeSerialize(r.json),
+  ]
 }
 
 /**
@@ -197,8 +214,8 @@ function onRunAxis(raw: readonly TenancyCanaryExchange[], f: FactExchange): bool
 }
 
 /**
- * PGI-W0-4 (B1, single run axis): `[probe, ...prior]` sealed together. A prior exchange leaves the issuer set only when
- * it was surely sent after the probe completed: both sit on the host fact-log run axis ({@link onRunAxis}) and the joint
+ * PGI-W0-4 (B1, single run axis): `[probe, ...prior]` sealed together. A prior exchange's response planes leave the
+ * issuer set only when it was surely sent after the probe completed (its carried planes always stay): both sit on the host fact-log run axis ({@link onRunAxis}) and the joint
  * seal orders the stamped pair `probe.done < x.sent` with completion `seq` agreeing; its response cannot have issued a
  * value the probe already sent. An unstamped, mixed-axis, straddling or unsealable pair stays pre-probe (fail closed),
  * as does every prior exchange when the joint seal refuses.
@@ -222,7 +239,15 @@ function priorRunIssuers(q: AnchorWireControlQuery, vt: string): PriorRunIssuers
     vt,
     f => sealFactCustodyView([f])?.responseText(f) ?? null,
   )
-  return texts === null ? { kind: 'blind' } : { kind: 'read', texts }
+  if (texts === null) return { kind: 'blind' }
+  // R3-05 (420ee1d401a1): B1 orders response planes only; a post-probe exchange's credential and victim-tenant request
+  // planes still attest who holds a value (a victim's own static key a later owner read carries), so they stay issuers.
+  for (const f of g.exchanges.filter(sentAfterProbe)) {
+    const carried = carriedPlaneTexts(f, vt)
+    if (carried === null) return { kind: 'blind' }
+    texts.push(...carried.map(t => t.toLowerCase()))
+  }
+  return { kind: 'read', texts }
 }
 
 /** Audience pairs refuted by pre-probe wire denials, or `null` (no attestation: the lexical veto decides). */
