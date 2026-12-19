@@ -32,7 +32,8 @@ function fixture(t: test.TestContext) {
   mkdirSync(join(repo, '.kovo'), { recursive: true })
   writeFileSync(join(repo, '.kovo', 'lab.compose.yml'), 'services:\n  web:\n    build: ..\n')
   const project = lab.labProjectName(repo)
-  const origin = (service: string, port: number) => `http://${lab.labAlias(project, service)}:${port}`
+  const origin = (service: string, port: number) =>
+    `http://${lab.labAlias(project, service)}:${port}`
   return { repo, home: join(user, '.kovo-home'), project, origin }
 }
 
@@ -42,7 +43,11 @@ const model = (f: F, services: Record<string, unknown>) => ({
   services,
   networks: { default: { name: `${f.project}_default` } },
 })
-const web = (f: F) => ({ build: { context: f.repo }, expose: ['3000'], networks: { default: null } })
+const web = (f: F) => ({
+  build: { context: f.repo },
+  expose: ['3000'],
+  networks: { default: null },
+})
 const db = { image: 'db:1', expose: ['3306'], networks: { default: null } }
 
 type Scenario = {
@@ -72,7 +77,11 @@ function world(f: F, s: Scenario) {
       if (rest[0] === 'build') return ok()
       if (rest[0] === 'up') return s.up ?? ok()
       if (rest[0] === 'ps')
-        return ok((s.ps ?? [{ Service: 'web', State: 'running', Health: '' }]).map(r => JSON.stringify(r)).join('\n'))
+        return ok(
+          (s.ps ?? [{ Service: 'web', State: 'running', Health: '' }])
+            .map(r => JSON.stringify(r))
+            .join('\n'),
+        )
       if (rest[0] === 'logs') return ok(s.logs?.[rest.at(-1)!] ?? '')
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
@@ -84,7 +93,8 @@ function world(f: F, s: Scenario) {
         if (service === 'kovo') return ok(`${KOVO_ID}\n`)
         return ok((s.running ?? (() => true))(service) ? `${service}-id\n` : '')
       }
-      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
+        return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
       if (cmd.startsWith('inspect --format {{json .NetworkSettings.Networks}}')) {
         return ok(
           args.at(-1) === KOVO_ID
@@ -157,7 +167,10 @@ test('a lost lab record reuses the oldest local-lab project seeded with the orig
   assert.deepEqual(lab.readLabRecord(f.home, f.project).projectId, 'first')
 
   const g = fixture(t)
-  const fresh = world(g, { model: model(g, { web: web(g) }), projects: [seeded('other-origin', 1)] })
+  const fresh = world(g, {
+    model: model(g, { web: web(g) }),
+    projects: [seeded('other-origin', 1)],
+  })
   const created = await fresh.boot()
   assert.equal(created.projectId, NEW_ID)
   assert.deepEqual(fresh.rpcCalls, ['workspaceData', 'createProject'])
@@ -179,7 +192,11 @@ test('several candidate ports: the one answering HTTP is the entry; a database p
   const w = world(f, {
     model: m,
     probe: (origin, attempt) =>
-      origin === f.origin('db', 3306) ? fail('HPE_INVALID_CONSTANT') : attempt < 3 ? fail('ECONNREFUSED') : ok('200\n'),
+      origin === f.origin('db', 3306)
+        ? fail('HPE_INVALID_CONSTANT')
+        : attempt < 3
+          ? fail('ECONNREFUSED')
+          : ok('200\n'),
   })
   const ready = await w.boot()
   assert.equal(ready.kind, 'ready')
@@ -195,14 +212,25 @@ test('several candidate ports: the one answering HTTP is the entry; a database p
 
   const pinned = world(f, { model: m })
   assert.equal((await pinned.boot('web', 3000)).origin, f.origin('web', 3000))
-  assert.ok(!pinned.probes.has(f.origin('db', 3306)), '--service/--port never probes other candidates')
+  assert.ok(
+    !pinned.probes.has(f.origin('db', 3306)),
+    '--service/--port never probes other candidates',
+  )
 })
 
 test('start and health failures name the volumes reused from an earlier boot', async t => {
   const f = fixture(t)
   const volume = `${f.project}_dbdata`
-  const up = { code: 1, stdout: '', stderr: 'dependency failed to start: container db is unhealthy' }
-  const reused = await world(f, { model: model(f, { web: web(f) }), up, volumes: `${volume}\n` }).boot()
+  const up = {
+    code: 1,
+    stdout: '',
+    stderr: 'dependency failed to start: container db is unhealthy',
+  }
+  const reused = await world(f, {
+    model: model(f, { web: web(f) }),
+    up,
+    volumes: `${volume}\n`,
+  }).boot()
   assert.equal(reused.kind, 'failed')
   assert.match(reused.hint, new RegExp(`reused the volume ${volume} from an earlier boot`))
   assert.match(reused.hint, /`kovo lab down --json` \(it deletes the lab volumes\)/)
@@ -223,8 +251,14 @@ test('a probe failure leads with the stopped app and its log line, never the lis
   }).boot()
   assert.equal(crashed.stage, 'health')
   assert.equal(crashed.fixBy, 'compose_file')
-  assert.match(crashed.hint, /^web is not running \(exited, exit code 1\), so nothing answers at http:\/\//)
-  assert.match(crashed.hint, /Its log ends with "Error: Access denied for user app \(using password: YES\)"/)
+  assert.match(
+    crashed.hint,
+    /^web is not running \(exited, exit code 1\), so nothing answers at http:\/\//,
+  )
+  assert.match(
+    crashed.hint,
+    /Its log ends with "Error: Access denied for user app \(using password: YES\)"/,
+  )
   assert.doesNotMatch(crashed.hint, /0\.0\.0\.0/)
   assert.match(crashed.hint, /reused the volume/)
 
@@ -233,13 +267,17 @@ test('a probe failure leads with the stopped app and its log line, never the lis
     probe: () => fail('ECONNREFUSED'),
     logs: { web: 'listening on 127.0.0.1:3000\n' },
   }).boot()
-  assert.match(silent.hint, /^web's log ends with "listening on 127\.0\.0\.1:3000"\. Kovo cannot reach/)
+  assert.match(
+    silent.hint,
+    /^web's log ends with "listening on 127\.0\.0\.1:3000"\. Kovo cannot reach/,
+  )
   assert.match(silent.hint, /listen on 0\.0\.0\.0:3000/)
 })
 
 test('kovo lab boot --json: the hint is data.message of a strict kovo.agent/v1 envelope', async t => {
   const h = harness(t)
-  const hint = 'web is not running (exited, exit code 1), so nothing answers at http://shop-web:3000.'
+  const hint =
+    'web is not running (exited, exit code 1), so nothing answers at http://shop-web:3000.'
   const result = {
     kind: 'failed',
     stage: 'health',
@@ -247,20 +285,32 @@ test('kovo lab boot --json: the hint is data.message of a strict kovo.agent/v1 e
     services: [{ name: 'web', healthy: false, logTail: ['Error: boom'] }],
     hint,
   }
-  const failed = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { setup: { labBoot: async () => result } })
+  const failed = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
+    setup: { labBoot: async () => result },
+  })
   assert.equal(failed.envelope?.status, 'lab_boot_failed')
   assert.equal(failed.data.message, hint)
-  assert.ok(!('message' in (failed.envelope as object)), 'message lives in data, never at the top level')
+  assert.ok(
+    !('message' in (failed.envelope as object)),
+    'message lives in data, never at the top level',
+  )
   assert.deepEqual(failed.data.logs, [{ name: 'web', lines: ['Error: boom'] }])
-  assert.ok(failed.envelope!.remediation.every(r => r.message.length > 0 && r.command?.includes('--json')))
+  assert.ok(
+    failed.envelope!.remediation.every(r => r.message.length > 0 && r.command?.includes('--json')),
+  )
 
   const asks = {
     kind: 'needs_human',
     reason: 'db:3306, web:3000 all answer HTTP. Say which service and port Kovo should test.',
     candidates: [{ service: 'web', port: 3000 }],
   }
-  const human = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], { setup: { labBoot: async () => asks } })
+  const human = await h.cli(['lab', 'boot', '--json', '--repo', h.repo], {
+    setup: { labBoot: async () => asks },
+  })
   assert.equal(human.envelope?.status, 'needs_human')
   assert.equal(human.data.message, asks.reason)
-  assert.equal(human.envelope!.remediation[0].command, 'kovo lab boot --json --service web --port 3000')
+  assert.equal(
+    human.envelope!.remediation[0].command,
+    'kovo lab boot --json --service web --port 3000',
+  )
 })
