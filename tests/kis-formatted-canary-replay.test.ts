@@ -229,7 +229,11 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
       ...input,
       victimCanary: HEX34,
       hostMintLedger: [
-        { ...input.hostMintLedger[0]!, canary: HEX34, draw: { kind: 'formatted_mint', format: 'slug' } },
+        {
+          ...input.hostMintLedger[0]!,
+          canary: HEX34,
+          draw: { kind: 'formatted_mint', format: 'slug' },
+        },
       ],
     }
     const captured = captureTenancyCanarySnapshot(slugInput, evaluateTenancyCanary(slugInput))
@@ -242,7 +246,11 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
     })
     const bare = { ...slugInput, hostMintLedger: [{ ...input.hostMintLedger[0]!, canary: HEX34 }] }
     const bareCaptured = captureTenancyCanarySnapshot(bare, evaluateTenancyCanary(bare))
-    assert.equal(bareCaptured.canaries[0]?.draw, undefined, 'an unattested slug baseline seals no draw')
+    assert.equal(
+      bareCaptured.canaries[0]?.draw,
+      undefined,
+      'an unattested slug baseline seals no draw',
+    )
   })
 
   it('a tampered draw (seed claimed on the URL mint) refuses the whole capsule', () => {
