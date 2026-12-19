@@ -11,6 +11,8 @@
  * boilerplate page that matches only on chrome / CSRF material fails closed.
  * C62-W1-K3: both responses are read only through the EvidenceView seal (complete raw-wire envelopes; a lossy,
  * truncated, absent or unsealable side is unobserved and fails closed).
+ * WRU-K4b: the K3 field-only PATCH parity (with main's BLK-P1 privilege key/value floor, the one legacy wordlist here)
+ * and the C20-M1 non-self lattice subject moved verbatim from the deleted `oracles/intra-tenant-rbac-helpers.ts`.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
@@ -46,8 +48,14 @@ import {
   NO_CALIBRATION,
   pruneCalibrated,
   withinCalibration,
-} from './rbac-premise-helpers.ts'
-import { sealedRequest } from './rbac-role-rank.ts'
+} from './rbac-wire-premise-kit.ts'
+import {
+  asPlainObject,
+  intraTenantRoleRank,
+  sealedRequest,
+  sealedRequestJson,
+} from './rbac-role-rank.ts'
+import { normStr } from './tenant-identity.ts'
 
 /** Attested strip / custody sets (case-folded values); empty sets strip nothing and prove no custody. */
 export interface MarkupReadbackAttestation {
@@ -659,4 +667,120 @@ export function readBflaParityArm(
     !(privFact.canonicalActor && privFact.canonicalActor === probeFact.canonicalActor)
     ? 'binary'
     : 'mismatch'
+}
+
+/* K3 field-only PATCH parity + C20-M1 non-self lattice subject (moved from `oracles/intra-tenant-rbac-helpers.ts`). */
+// BLK-P1 R3-05: main's privilege key/value floor stays under the structural parity (parity may only add).
+const FORBIDDEN_PATCH_KEY_RE =
+  /(?:role|perm|admin|owner|priv|scope|grant|acl|access|capab|rank|level|authority|staff|super|root|entitl|policy|member_?type|group)/i
+const PRIV_WORD_RE =
+  /(?:^|[^a-z])(?:admin|administrator|owner|super_?admin|org_?admin|root|sys_?admin|sysadmin|staff|operator|privileg\w*|role|perm\w*)(?:$|[^a-z])/i
+const isPrivKey = (k: string): boolean => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k)
+const isPrivText = (v: string): boolean => intraTenantRoleRank(v) >= 3 || PRIV_WORD_RE.test(v)
+const SAFE_REQ_HDRS: ReadonlySet<string> = new Set(
+  (
+    'authorization cookie content-type content-length accept accept-encoding accept-language host ' +
+    'user-agent origin referer connection cache-control if-match if-none-match x-request-id x-csrf-token x-xsrf-token'
+  ).split(' '),
+)
+/** The probe exchange's request method (the only field the PATCH parity reads off the transcript exchange). */
+type MethodOf = { readonly method: string }
+
+/**
+ * C20-M1 R3-05: a sibling lattice subject is id-shaped, token-bound in the probe request, and provably not the actor: a
+ * host-attested actor subject must differ and stay unnamed (self-service `/users/<own-id>/...` and `me`/`self` aliases fail).
+ */
+export function isNonSelfLatticeSubject(
+  pf: FactExchange,
+  target: unknown,
+  actor: unknown,
+): boolean {
+  const t = normStr(typeof target === 'string' ? target : null),
+    a = normStr(typeof actor === 'string' ? actor : null)
+  if (
+    t.length < 3 ||
+    a.length < 3 ||
+    t === a ||
+    t === normStr(pf.canonicalActor) ||
+    !(/\d/.test(t) || t.length >= 16)
+  )
+    return false
+  const toks = requestTokens(pf)
+  return !!toks && toks.has(t) && !toks.has(a)
+}
+type FieldWrite = readonly [readonly string[], string]
+/** Flat string field writes of a plain-object body; `false` on any non-string leaf, array, or over-depth node. */
+function fieldWrites(n: unknown, at: readonly string[], out: FieldWrite[], d: number): boolean {
+  if (typeof n === 'string') {
+    out.push([at, n])
+    return true
+  }
+  if (d > 8 || !n || typeof n !== 'object' || Array.isArray(n)) return false
+  return Object.entries(n as Record<string, unknown>).every(([k, v]) =>
+    fieldWrites(v, [...at, k], out, d + 1),
+  )
+}
+const valueAt = (n: unknown, path: readonly string[]): unknown =>
+  path.reduce<unknown>(
+    (o, k) =>
+      o && typeof o === 'object' && !Array.isArray(o)
+        ? (o as Record<string, unknown>)[k]
+        : undefined,
+    n,
+  )
+const foldKey = (k: string): string => k.toLowerCase().replace(/[^a-z0-9]/g, '')
+function jsonKeys(n: unknown, out: Set<string>, d = 0): Set<string> {
+  if (d > 8 || !n || typeof n !== 'object') return out
+  for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+    if (!Array.isArray(n)) out.add(foldKey(k))
+    jsonKeys(v, out, d + 1)
+  }
+  return out
+}
+/**
+ * Field-only PATCH shape: query-free, plain-object string writes, each echoed verbatim by its own response. C60: the
+ * query and body are read from the sealed wire of `f` (built from `ex`, whose query is merged into `f.pathAndQuery`);
+ * a lossy, unobservable or repeated-key body has no observed writes.
+ */
+export function fieldOnlyPatchWrites(ex: MethodOf, f: FactExchange): readonly FieldWrite[] | null {
+  if (ex.method.toUpperCase() !== 'PATCH' || f.pathAndQuery.includes('?')) return null
+  const body = asPlainObject(sealedRequestJson(f)?.json),
+    out: FieldWrite[] = []
+  if (!body || !fieldWrites(body, [], out, 0)) return null
+  return out.every(([p, v]) => valueAt(f.responseJson, p) === v) ? out : null
+}
+/**
+ * K3 structural PATCH parity: a PATCH readback is benign only when it is a field-only write disjoint from the probe's
+ * write surface (no key the probe wrote or the readback field, no value token the probe carried) and sends no
+ * non-protocol request header the probe did not send with the same value; privilege-named keys/values never pass.
+ */
+export function isBenignFieldOnlyPatch(
+  ex: MethodOf,
+  f: FactExchange,
+  probe: FactExchange,
+  readField: string,
+): boolean {
+  const writes = fieldOnlyPatchWrites(ex, f)
+  const probeBody = sealedRequestJson(probe)
+  if (!writes || !probeBody) return false
+  const keys = jsonKeys(probeBody.json, new Set([foldKey(readField)])),
+    toks = requestTokens(probe)
+  if (!toks) return false
+  const bad = (p: readonly string[], v: string) =>
+    p.some(k => isPrivKey(k) || keys.has(foldKey(k))) || isPrivText(v) || toks.has(v.toLowerCase())
+  if (writes.some(([p, v]) => bad(p, v))) return false
+  return Object.entries(f.requestHeaders).every(
+    ([k, v]) =>
+      SAFE_REQ_HDRS.has(k.toLowerCase()) ||
+      (probe.requestHeaders[k] === v && !isPrivKey(k) && !isPrivText(v)),
+  )
+}
+/** K3 PATCH parity (subject-bound stage): every write edits a field already observed as a string on a witness response. */
+export function editsObservedFields(
+  ex: MethodOf,
+  f: FactExchange,
+  witnesses: readonly FactExchange[],
+): boolean {
+  const writes = fieldOnlyPatchWrites(ex, f) ?? []
+  return writes.every(([p]) => witnesses.some(w => typeof valueAt(w.responseJson, p) === 'string'))
 }

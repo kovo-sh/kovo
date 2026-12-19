@@ -324,7 +324,7 @@ test('@kernel C32 causal_escalation premise: every mode rejects before resolving
 
 test('@kernel C32 causal escalation stays retired: no causal assessor is exported and seq/role shuffles never confirm', async () => {
   const lattice = await import('../src/server/kernel/support/capability-lattice.ts')
-  const premises = await import('../src/server/kernel/oracles/intra-tenant-rbac-premises.ts')
+  const premises = await import('../src/server/kernel/causal/rbac-dynamic-premise-eval.ts')
   for (const mod of [lattice, premises]) {
     const leaked = Object.keys(mod).filter(k => /causal|escalation|minted/i.test(k))
     assert.deepEqual(leaked, [], 'no exported causal / minted-capability assessor')

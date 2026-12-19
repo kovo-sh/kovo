@@ -2,7 +2,10 @@
  * V10-P2 intra-tenant RBAC/BFLA oracle: pure, sync, fail-closed. Peer-tenant denial is
  * isolation, not role restriction; needs premise, privileged control, state proof.
  */
-import type { IntraTenantRbacExchange } from '../support/rbac-wire-principal.ts'
+import type {
+  DynamicPremiseContext,
+  IntraTenantRbacExchange,
+} from '../support/rbac-wire-principal.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasPublicAccessVeto,
@@ -15,7 +18,6 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { unobservedCapabilityLattice } from '../support/capability-lattice.ts'
 import { latticeRoleOrder } from '../support/lattice-role-order.ts'
 import { sealWireRoleOrderDominance } from '../causal/adapters/rbac-role-order-sealer.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
@@ -54,59 +56,64 @@ import {
   projectFactEvidence,
   sealedPartialOkVeto,
 } from '../support/typed-outcome.ts'
-import { principalCredParity } from '../support/request-credentials.ts'
 import {
   assessCapabilityDominance,
   buildCapabilityLattice,
-  collectSubjectIds,
-  containsToken,
-  credIdentity,
   evaluateSuperiorTargetMutation,
-  extractBoundRole,
-  extractTargetHint,
-  findFieldValue,
-  intraTenantRoleRank,
-  editsObservedFields,
-  isBenignFieldOnlyPatch,
-  isGraphqlNullDelete,
-  isNonSelfLatticeSubject,
-  markerReplacedPriorScalar,
-  markerSwapLeaves,
-  pathHasSegment,
-  probeRequestedRole,
-  resourceLeafSegment,
-  resourcePathSegments,
-  readBflaReadbackParity,
-  validatedPremiseCalibration,
-  sameResourceRouter,
-  samePathAndQuery,
-  serializedState,
-} from './intra-tenant-rbac-helpers.ts'
+  unobservedCapabilityLattice,
+} from '../support/capability-lattice.ts'
+import { credIdentity, principalCredParity } from '../support/request-credentials.ts'
 import {
+  containsToken,
+  extractBoundRole,
+  intraTenantRoleRank,
+  probeRequestedRole,
+} from '../support/rbac-role-rank.ts'
+import {
+  collectSubjectIds,
+  type DynamicCheckResult,
+  findFieldValue,
   hasUnambiguousQuery,
   isAmbiguousFormBody,
   isDynamicDeleteProbe,
-  isDynamicRolePremise,
-  isLossyWireJson,
+  markerSwapLeaves,
   mediaTypeEssence,
+  pathHasSegment,
+  resourceLeafSegment,
+  resourcePathSegments,
+  sameResourceRouter,
+  samePathAndQuery,
+  serializedState,
+} from '../support/rbac-wire-premise-kit.ts'
+import {
+  editsObservedFields,
+  isBenignFieldOnlyPatch,
+  isNonSelfLatticeSubject,
+  markerReplacedPriorScalar,
+  readBflaReadbackParity,
+} from '../support/rbac-wire-readback.ts'
+import { isLossyWireJson } from '../support/wire-collision.ts'
+import {
+  isDynamicRolePremise,
   proberIdentityValues,
+  validatedPremiseCalibration,
   validateDynamicPremise,
   verifyDynamicReadback,
-  type DynamicCheckResult,
-  type DynamicPremiseContext,
   type DynamicRolePremise,
-} from './intra-tenant-rbac-premises.ts'
+} from '../causal/rbac-dynamic-premise-eval.ts'
+export type { DynamicRolePremise } from '../causal/rbac-dynamic-premise-eval.ts'
 export type {
   DynamicEffectRank,
-  DynamicRolePremise,
   DynamicSiblingDenialPremise,
   DynamicSiblingScope,
   ServerPageGatePremise,
-} from './intra-tenant-rbac-premises.ts'
+} from '../support/rbac-wire-premise-kit.ts'
 import {
   deleteReadbackBound,
   disposableTwinProbe,
   evaluateDisposableTwin,
+  extractTargetHint,
+  isGraphqlNullDelete,
   namesProber,
   twinReadbackBound,
   type PrincipalRelation,

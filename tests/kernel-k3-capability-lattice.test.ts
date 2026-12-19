@@ -12,7 +12,6 @@ import { buildEvidenceFactGraph, type RawFactExchangeInput } from '../src/server
 import {
   assessCapabilityDominance, buildCapabilityLattice, evaluateSuperiorTargetMutation, type CapabilityFact, type SealedCapabilityFact,
 } from '../src/server/kernel/support/capability-lattice.ts'
-import * as rbacSeam from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
 
 const ORIGIN = 'https://app.example.test'
 const T1 = 'tenant-a', T2 = 'tenant-b'
@@ -93,10 +92,6 @@ test('K3 TP: owner-demotion by a strictly inferior actor is confirmed via before
   const { raws, input } = demotionScenario()
   const v = evaluateSuperiorTargetMutation({ ...input, facts: facts(raws) })
   assert.deepEqual(v, { ok: true, reasonCode: 'inferior_actor_revoked_superior_capability' })
-  // The RBAC helper seam re-exports the identical primitives.
-  assert.equal(rbacSeam.evaluateSuperiorTargetMutation, evaluateSuperiorTargetMutation)
-  assert.equal(rbacSeam.assessCapabilityDominance, assessCapabilityDominance)
-  assert.equal(rbacSeam.buildCapabilityLattice, buildCapabilityLattice)
 })
 
 // ---- Adversarial FP bypasses (all MUST fail closed) ----------------------------------------------------------

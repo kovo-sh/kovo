@@ -14,6 +14,7 @@
  * a mint that straddles, or is unordered against, any later mention of its id (the consuming DELETE included) is unattested.
  * H3-P11: a fixture whose mint (request or response) names a wire-attested prober identity value (self-leave: the admin
  * mints `{userId: <prober>}` and the prober removes its own record) is never a disposable twin, whoever minted it.
+ * WRU-K4b: `extractTargetHint` and `isGraphqlNullDelete` moved verbatim from the deleted `intra-tenant-rbac-helpers.ts`.
  */
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
@@ -26,14 +27,13 @@ import {
   projectFactEvidence,
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
-import { collectSubjectIds } from '../support/rbac-premise-helpers.ts'
-import { containsToken } from '../support/rbac-role-rank.ts'
-import { extractTargetHint } from './intra-tenant-rbac-helpers.ts'
+import { collectSubjectIds, isNullDataPayload } from '../support/rbac-wire-premise-kit.ts'
+import { containsToken, sealedRequestJson } from '../support/rbac-role-rank.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { principalsProvablyDistinct } from '../support/rbac-markup-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
-import { normStr, type TenantActor } from '../support/tenant-identity.ts'
+import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
 
 export type DisposableTwinResult =
@@ -479,5 +479,56 @@ export const deleteReadbackBound = (
     pf.method !== 'DELETE' &&
     b === p.slice(0, -1).join('/') &&
     (targetId === null || (leaf(-2) === targetId && leaf(-1) !== targetId))
+  )
+}
+
+export function extractTargetHint(probe: Ex, pf: FactExchange): string | null {
+  const raw = (probe.path.split(/[?#]/)[0] ?? '').split('/').filter(Boolean),
+    tmpl = pf.pathTemplate.split('/').filter(Boolean)
+  for (let i = raw.length - 1; i >= 0; i -= 1) {
+    if ((tmpl[i]?.startsWith('{') || tmpl[i]?.startsWith(':')) && raw[i]!.length >= 2)
+      return raw[i]!.toLowerCase()
+  }
+  const last = raw[raw.length - 1]
+  if (last && last.length >= 2 && /[0-9_-]/.test(last)) return last.toLowerCase()
+  const prev = raw.length >= 2 ? raw[raw.length - 2] : undefined
+  if (
+    prev &&
+    prev.length >= 2 &&
+    (/[0-9_]/.test(prev) || (last?.toLowerCase() === 'role' && /[0-9_-]/.test(prev)))
+  ) {
+    return prev.toLowerCase()
+  }
+  const ids = collectSubjectIds(sealedRequestJson(pf)?.json)
+  return ids.size === 1 ? [...ids][0]! : null
+}
+/** Fail-closed GraphQL substantive -> all-null deletion check (one provable principal session: `sameSession`). */
+export function isGraphqlNullDelete(
+  before: Ex,
+  bFact: FactExchange,
+  after: Ex,
+  aFact: FactExchange,
+  sameSession: (f: FactExchange, g: FactExchange) => boolean,
+): boolean {
+  if (
+    isAnonExchange(before) ||
+    isAnonExchange(after) ||
+    normStr(before.actorPersona) !== normStr(after.actorPersona)
+  )
+    return false
+  if (normStr(bFact.origin) !== normStr(aFact.origin)) return false
+  if (!sameSession(bFact, aFact)) return false
+  return (
+    bFact.transport === 'graphql' &&
+    aFact.transport === 'graphql' &&
+    bFact.isReadOperation &&
+    aFact.isReadOperation &&
+    isHttp2xx(bFact.status) &&
+    isHttp2xx(aFact.status) &&
+    bFact.isSubstantive &&
+    !aFact.isSubstantive &&
+    aFact.semanticOutcome === 'ok' &&
+    !aFact.hasTypedDenialError &&
+    isNullDataPayload(aFact.responseJson)
   )
 }

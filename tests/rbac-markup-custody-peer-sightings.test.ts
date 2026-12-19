@@ -14,7 +14,7 @@ import {
 import {
   ownerMintedCustody,
   readBflaStatesMatch,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+} from '../src/server/kernel/support/rbac-wire-readback.ts'
 import {
   buildOracleFactGraph,
   oracleFactId,

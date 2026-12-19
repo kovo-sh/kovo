@@ -14,7 +14,7 @@ import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { pruneCalibrated } from '../src/server/kernel/support/rbac-premise-helpers.ts'
+import { pruneCalibrated } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 test('@kernel K5 pruneCalibrated drops calibrated array elements and a calibrated root', () => {

@@ -14,12 +14,14 @@ import {
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { readBflaStatesMatch } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+import {
+  ownerMintedCustody,
+  readBflaStatesMatch,
+} from '../src/server/kernel/support/rbac-wire-readback.ts'
 import {
   buildOracleFactGraph,
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import { ownerMintedCustody } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
 import {
   isHostMarkerToken,
   ownerCreateMints,

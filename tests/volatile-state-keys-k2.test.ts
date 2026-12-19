@@ -17,7 +17,7 @@ import {
   evaluateStateDeltaAndConservation,
   readbackStateFingerprint,
 } from '../src/server/kernel/oracles/family-3.ts'
-import { jsonStatesDiffer } from '../src/server/kernel/support/rbac-premise-helpers.ts'
+import { jsonStatesDiffer } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacInput,

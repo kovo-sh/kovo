@@ -549,7 +549,7 @@ describe('firstWinsQueryRead static ban (scripts/check-kernel-identity-primitive
     for (const f of [
       'src/server/kernel/oracles/tenancy-handle-squat.ts',
       'src/server/kernel/oracles/tenancy-secondary-fk.ts',
-      'src/server/kernel/oracles/intra-tenant-rbac-premises.ts',
+      'src/server/kernel/causal/rbac-dynamic-premise-eval.ts',
       'src/server/kernel/oracles/intra-tenant-rbac.ts',
     ])
       assert.equal(report.firstWinsQueryReads.filter(x => x.file === f).length, 0, f)
