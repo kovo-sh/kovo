@@ -24,7 +24,12 @@ export interface RedeemedTokenScope {
 
 /** Outcome of one registration: refused scopes register nothing; `refused` counts malformed / vault / overflow digests. */
 export type RedeemedTokenRegistration =
-  | { readonly kind: 'registered'; readonly registered: number; readonly refused: number; readonly clipped: number }
+  | {
+      readonly kind: 'registered'
+      readonly registered: number
+      readonly refused: number
+      readonly clipped: number
+    }
   | { readonly kind: 'invalid_scope'; readonly reason: string }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
