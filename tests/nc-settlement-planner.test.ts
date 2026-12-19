@@ -1,12 +1,20 @@
 /**
  * NEG-CONTROLS Track A2: the unified host negative-control planner (`prove-neg-control-planner.ts`) and its family
  * planners. The plan is pure and deterministic, the executor sends arms strictly in plan order (the host order the
- * kernel reads), and the secondary-FK small-int premise lives in the non-kernel int-control module (kernel parity).
+ * kernel reads), and the secondary-FK small-int premise lives in the non-kernel int-control module (kernel parity). A
+ * settlement's anonymous replay is planned only off its declared call's armed gate, and the planner's arm is the one
+ * production importer of `ensureAnonControl`.
  */
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative, sep } from 'node:path'
 import { describe, test } from 'node:test'
+import ts from 'typescript-v6'
 import { isSmallIntKey } from '../src/server/kernel/support/object-binding-scope.ts'
-import type { AnonControlPlan } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
+import {
+  ANY_ANON_CONTROL as ANY,
+  type AnonControlPlan,
+} from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import {
   armNegControls,
   planNegControls,
@@ -162,6 +170,25 @@ describe('planNegControls', () => {
     assert.ok(Object.isFrozen(arm))
   })
 
+  test('anon replay: planned under its plan only for a declared call whose gate the host arms', () => {
+    const probe = exchange()
+    const plan = { placement: 'after_probe', keepSecrets: ['victim'] } as const
+    const armed = planNegControls({
+      family: 'anon_replay',
+      call: { oracle: 'cross_tenant_write', mode: 'write' },
+      probe,
+      plan,
+    })
+    assert.deepEqual(armed, [{ kind: 'anon_replay', probe, plan }])
+    for (const call of [
+      { oracle: 'protocol_state', mode: 'csrf_bypass' },
+      { oracle: 'egress_exfil', mode: undefined },
+      { oracle: 'field_scope_rls', mode: 'secret_mint' },
+      { oracle: 'temporal_revocation', mode: 'same_surface_reuse' },
+    ])
+      assert.deepEqual(planNegControls({ family: 'anon_replay', call, probe, plan }), [], call.oracle)
+  })
+
   test('planning is deterministic and its arms are frozen', () => {
     const req = {
       family: 'secondary_fk',
@@ -196,6 +223,14 @@ describe('armNegControls', () => {
     const { ports, log } = recordingPorts()
     await armNegControls(ports, 'tenancy_canary', [])
     assert.deepEqual(log, ['counter:coding_prove.neg_control.tenancy_canary.empty'])
+  })
+
+  test('a declined anon replay sends nothing and is counted, never silent', async () => {
+    const { ports, log } = recordingPorts()
+    const call = { oracle: 'auth_state_machine', mode: 'state_transition' }
+    const arms = planNegControls({ family: 'anon_replay', call, probe: exchange(), plan: ANY })
+    await armNegControls(ports, 'anon_replay', arms)
+    assert.deepEqual(log, ['counter:coding_prove.neg_control.anon_replay.empty'])
   })
 
   test('a failed arm stops the plan: no later control lands after an unsent earlier one', async () => {
@@ -384,5 +419,36 @@ describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
     assert.deepEqual(unplaced, { kind: 'skipped', reason: 'canary_unplaced' })
     const invalid = planRedirectBenignTwin(redirect({ pathAndQuery: '/go?next=x' }), 'not a url')
     assert.deepEqual(invalid, { kind: 'skipped', reason: 'canary_origin_invalid' })
+  })
+})
+
+describe('one anonymous-control path', () => {
+  /** Every production `.ts` file under `dir` (recursive). */
+  const sources = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap(d => {
+      const path = join(dir, d.name)
+      if (d.isDirectory()) return d.name === 'node_modules' ? [] : sources(path)
+      return d.name.endsWith('.ts') ? [path] : []
+    })
+
+  test("only the planner's anon-replay arm imports ensureAnonControl (zero bypassing call sites)", () => {
+    const importers = ['src', 'worker']
+      .flatMap(sources)
+      .filter(path => {
+        const sf = ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest)
+        return sf.statements.some(
+          st =>
+            ts.isImportDeclaration(st) &&
+            st.importClause?.namedBindings !== undefined &&
+            ts.isNamedImports(st.importClause.namedBindings) &&
+            st.importClause.namedBindings.elements.some(
+              e => (e.propertyName ?? e.name).text === 'ensureAnonControl',
+            ),
+        )
+      })
+      .map(path => relative('.', path).split(sep).join('/'))
+    assert.deepEqual(importers, [
+      'src/server/verify/coding-prove/auto-armer/families/auth-and-controls.ts',
+    ])
   })
 })

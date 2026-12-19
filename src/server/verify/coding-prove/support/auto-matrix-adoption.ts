@@ -6,6 +6,7 @@
  * real rejection / clean `auto_matrix_no_wire_leak`). Never a confirmation of its own.
  */
 import { assertNever } from '../../../run-status.ts'
+import type { AnonControlCall } from '../auto-armer/plan.ts'
 import {
   type AutoMatrixReadSettle,
   type AutoMatrixSweep,
@@ -32,13 +33,14 @@ const NO_VICTIM_ANCHOR = 'missing_host_victim_canary' satisfies MissingVictimCan
 export async function settleWithAutoMatrix(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   settled: RoundExecutionResult,
   adoption: AutoMatrixAdoption,
   settleRead: AutoMatrixReadSettle,
 ): Promise<RoundExecutionResult> {
   // Read before the sweep appends its own cells: only a host-authored owner readback has no probe of its own.
   const ownerReadbackOnly = isOwnerReadbackOnly(state)
-  const sweep = await runAutoMatrixSweep(core, state, settled, settleRead)
+  const sweep = await runAutoMatrixSweep(core, state, call, settled, settleRead)
   switch (sweep.kind) {
     case 'skipped':
       return settled

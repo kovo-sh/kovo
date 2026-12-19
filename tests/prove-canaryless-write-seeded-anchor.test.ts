@@ -23,6 +23,9 @@ import {
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 
+/** The declared tenancy write call whose armed anonymous-control gate the settlement's replay rides. */
+const TENANCY_WRITE_CALL = { oracle: 'cross_tenant_write', mode: 'write' } as const
+
 const ORIGIN = 'https://app.example.test'
 const ITEM = '/api/items/it-1'
 const BASE = { id: 'it-1', title: 'quarterly', archived: false }
@@ -186,7 +189,7 @@ async function settle(t: Twin = {}) {
     onCounter: () => undefined,
   } as unknown as ProveHostCore
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
-  const settled = await settleCanarylessCausalWrite(core, state, probe, ITEM)
+  const settled = await settleCanarylessCausalWrite(core, state, TENANCY_WRITE_CALL, probe, ITEM)
   return { settled, captured }
 }
 

@@ -11,7 +11,6 @@ import type { ProofScriptInput } from '../../../../core/ports/kovo-scan-runtime.
 import { epochFilteredRoleWitnesses } from '../../prove-authz-peer-retarget.ts'
 import { withAttestedCredential } from '../../prove-exchange-views.ts'
 import { personaInfoOf, type ProveHostCore } from '../../prove-host-core.ts'
-import { ensureAnonControl } from '../../prove-host-dispatch.ts'
 import { roundHostOrder } from '../../prove-host-order.ts'
 import { priorRunGrantedPrincipals } from '../../prove-origin-state-epoch.ts'
 import { roundQuiesceWindowOf } from '../../prove-quiet-window.ts'
@@ -26,6 +25,7 @@ import {
   type RoundState,
 } from '../../prove-round-state.ts'
 import { rejectedSettlement } from '../../prove-terminal-evidence.ts'
+import { armPlannedAnonReplay } from '../../prove-neg-control-planner.ts'
 
 /** Registered lattice code (reused: a host slot gap is never a refutation). */
 const SLOT_GAP = 'missing_exchange'
@@ -64,7 +64,7 @@ export async function settleResourceScopedRound(
     )
   if (privControl?.roleTag === 'control')
     core.onCounter?.('coding_prove.resource_rbac.diff_control')
-  await ensureAnonControl(core, state, probe)
+  await armPlannedAnonReplay(core, state, input, probe)
   const out = settleResourceScopedRbac({
     kernel: core.kernel,
     exchanges: [

@@ -186,7 +186,7 @@ export async function settleTenancy(
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
-    const causal = await dispatchCanarylessRound(core, state, mode, selected, pathTemplate)
+    const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
     if (causal.kind === 'settled') return causal.result
     const rejected = rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     // A blocked unattested seed is the round's typed custody witness (never a prose fact line).
