@@ -179,11 +179,11 @@ export const formatDagParallelismHint = (h: DagParallelismHint): string =>
   `[kovo-dispatch] DAG_PARALLELISM_HINT code=${h.code} jobs=${h.jobs.join(',')} hint=${JSON.stringify(h.hint)}`
 
 /** Serial waves a DAG may chain before an interface-first Wave 0 split pays off (COUNCIL-WAVE-SPEED a). */
-const MAX_SERIAL_HOPS = 3 // kovo-cap: render:lane=dag-advisory-hint (advisory hint threshold, never blocks)
+const MAX_SERIAL_HOPS = 3 // kovo-cap: render:lane=dag-parallelism-gate (fail-closed pre-launch; --allow-deep-dag overrides)
 /** A blocker with this many transitive waiters is on the shared critical path. */
 const MIN_BLOCKER_WAITERS = 2
 /** Production files (src/ or scripts/ lease entries) a shared blocker may lease before it is advised to split. */
-const MAX_BLOCKER_PRODUCTION_FILES = 5 // kovo-cap: render:lane=dag-advisory-hint (advisory hint threshold, never blocks)
+const MAX_BLOCKER_PRODUCTION_FILES = 5 // kovo-cap: render:lane=dag-parallelism-gate (fail-closed pre-launch; --allow-deep-dag overrides)
 /** CLI-wide `--after-branch` count that gates every node on unrelated branches (COUNCIL-WAVE-SPEED b). */
 const MIN_COARSE_AFTER_BRANCHES = 2
 
@@ -253,7 +253,8 @@ const productionFileCount = (lease: readonly string[] | undefined): number =>
 
 /**
  * Pure, deterministic critical-path analysis over a parsed `--dag` (COUNCIL-WAVE-SPEED a + b): wait edges are
- * `dependsOn`, `leaseWait` and per-node `afterBranches` naming a DAG node's stream. Advisory warnings only.
+ * `dependsOn`, `leaseWait` and per-node `afterBranches` naming a DAG node's stream. Its structural warnings are
+ * enforced pre-launch by `dagParallelismGate` (ENCODE-ANTI-SEQUENCING a).
  */
 export function analyzeDagCriticalPath(
   dag: readonly DagLintNode[],
@@ -353,6 +354,76 @@ export function formatCriticalPathSummary(a: DagCriticalPathAnalysis): string {
       ),
     ),
   ].join('\n')
+}
+
+/** Pre-launch rejection code (exit 2) for a DAG whose critical-path analysis carries a structural violation. */
+export const DAG_PARALLELISM_VIOLATION = 'DAG_PARALLELISM_VIOLATION'
+export const ALLOW_DEEP_DAG_FLAG = '--allow-deep-dag'
+export const ALLOW_DEEP_DAG_REASON_KEY = 'allowDeepDagReason'
+/** Same audited-reason floor as `--sync-kernel-review-reason`. */
+export const ALLOW_DEEP_DAG_REASON_MIN_CHARS = 8
+
+/** Structural sequencing codes that block a launch (the per-pair lint hints stay advisory). */
+const BLOCKING_CODES: ReadonlySet<DagParallelismHintCode> = new Set([
+  'CRITICAL_PATH_TOO_DEEP',
+  'OVERSIZED_CRITICAL_BLOCKER',
+  'COARSE_AFTER_BRANCH_BARRIER',
+])
+
+const REMEDIATION: Readonly<Record<string, string>> = {
+  CRITICAL_PATH_TOO_DEEP:
+    'drop dependsOn/afterBranches edges a job does not need (a disjoint lease needs no wait), or split an ' +
+    'interface-first Wave 0 contract job so the chain is <= 3 hops',
+  OVERSIZED_CRITICAL_BLOCKER:
+    'split the blocker into a narrow contract slice (<= 5 src/scripts files) that its waiters depend on, and ' +
+    'move the remaining files into a sibling job nobody waits on',
+  COARSE_AFTER_BRANCH_BARRIER:
+    'replace the CLI-wide --after-branch with per-node "afterBranches" on only the jobs whose lease overlaps ' +
+    'that branch',
+}
+
+export type DagParallelismGate =
+  | { readonly kind: 'clean' }
+  | { readonly kind: 'override'; readonly line: string }
+  | { readonly kind: 'reject'; readonly message: string }
+
+/**
+ * Fail-closed pre-launch verdict over `analyzeDagCriticalPath` (ENCODE-ANTI-SEQUENCING a). `reason` is the
+ * `--allow-deep-dag` / manifest `"allowDeepDagReason"` text; a present reason is judged even on a clean DAG so a
+ * malformed override never lingers silently.
+ */
+export function dagParallelismGate(
+  analysis: DagCriticalPathAnalysis,
+  reason: string | undefined,
+): DagParallelismGate {
+  if (reason !== undefined && reason.trim().length < ALLOW_DEEP_DAG_REASON_MIN_CHARS) {
+    return {
+      kind: 'reject',
+      message:
+        `${DAG_PARALLELISM_VIOLATION}: ${ALLOW_DEEP_DAG_FLAG} / "${ALLOW_DEEP_DAG_REASON_KEY}" needs a reason of >= ` +
+        `${ALLOW_DEEP_DAG_REASON_MIN_CHARS} chars (got ${JSON.stringify(reason.trim())})`,
+    }
+  }
+  const violations = analysis.warnings.filter(w => BLOCKING_CODES.has(w.code))
+  if (!violations.length) return { kind: 'clean' }
+  const codes = [...new Set(violations.map(v => v.code))].join(',')
+  if (reason !== undefined) {
+    return {
+      kind: 'override',
+      line: `[kovo-dispatch] DAG_PARALLELISM_OVERRIDE codes=${codes} reason=${JSON.stringify(reason.trim())}`,
+    }
+  }
+  const lines = violations.map(
+    v => `  - ${v.code} [${v.jobs.join(', ')}]: ${v.hint}\n    fix: ${REMEDIATION[v.code]}`,
+  )
+  return {
+    kind: 'reject',
+    message:
+      `${DAG_PARALLELISM_VIOLATION}: the DAG serializes work the merge train could run in parallel ` +
+      `(critical path ${analysis.criticalPathIds.join(' -> ')}, ${analysis.criticalPathDepth} hops)\n` +
+      `${lines.join('\n')}\n  A genuinely unavoidable serial cutover: pass ${ALLOW_DEEP_DAG_FLAG} "<reason>" or set ` +
+      `"${ALLOW_DEEP_DAG_REASON_KEY}" in the manifest object (>= ${ALLOW_DEEP_DAG_REASON_MIN_CHARS} chars, audited).`,
+  }
 }
 
 /** DAG non-kernel Claude implement jobs default to this effort when neither the job nor the CLI names one. */
