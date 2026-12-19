@@ -5,7 +5,7 @@
  *
  *   - every concrete `kovo-run` literal in `KOVO_SDK_DOCS` parses (`parseKovoRunArgv` / `kovoRunHelpOf`);
  *   - every `ORACLE_SPEC_REGISTRY` route has >= 1 mode row with typed params and a compiling example script;
- *   - flag-shaped values, `--help` precedence + `--mode` scoping, one-line parse errors;
+ *   - flag-shaped values, `--help` precedence (one global help), one-line parse errors;
  *   - `oracleNotRoutableHint`: `kovo-run --prove` grammar, token/prefix containment before edit distance <= 2;
  *   - explicit `--mode` is authoritative: an unknown mode is rejected in preflight with ZERO requests sent;
  *   - `signed_url_upload_policy` never settles an untagged exchange as the probe (no `exchanges.at(-1)` fallback);
@@ -17,9 +17,10 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { kovoWhy } from '../scripts/kovo-why.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 import {
@@ -40,7 +41,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 
-const REPO_ROOT = resolve(import.meta.dirname, '..')
+// Absolute CLI path, no repo `cwd`: the repo-guard scan keeps this suite to one import edge on the CLI instead of
+// re-walking its whole src closure as an unanalyzed module (a ~20s derive + an always-on guard on every edit).
+const KOVO_WHY_CLI = fileURLToPath(new URL('../scripts/kovo-why.ts', import.meta.url))
 const disposers: Array<() => unknown> = []
 after(async () => {
   for (const dispose of disposers.splice(0).reverse()) await dispose()
@@ -83,15 +86,16 @@ describe('SDK docs <-> kovo-run grammar', () => {
     assert.ok(checked >= ROUTE_ORACLE_SPECS.length, `only ${checked} kovo-run literals found`)
   })
 
-  it('kovo.d.ts renders the canonical prove synopsis and every mode contract, never --prove --oracle', () => {
+  it('kovo.d.ts renders the canonical prove synopsis; oracles/<oracle>.md every mode contract, never --prove --oracle', () => {
     const dts = renderKovoSdkDts()
     assert.doesNotMatch(dts, /--prove --oracle/)
     assert.match(dts, /kovo-run --prove <oracle> \[--mode <mode>\]/)
     for (const spec of ROUTE_ORACLE_SPECS) {
+      const doc = KOVO_SDK_DOCS[`oracles/${spec.canonicalName}.md`]!()
       for (const m of spec.modes) {
-        const recipe = renderOracleRecipe(spec.canonicalName, m).replaceAll('*/', '*\\/')
-        assert.ok(dts.includes(recipe), `kovo.d.ts misses ${spec.canonicalName} mode ${m.mode}`)
-        assert.ok(dts.includes(`mode ${m.mode} (${m.dialectId}):`))
+        const recipe = renderOracleRecipe(spec.canonicalName, m)
+        assert.ok(doc.includes(recipe), `oracles/${spec.canonicalName}.md misses mode ${m.mode}`)
+        assert.ok(doc.includes(`## Mode \`${m.mode}\` (dialect \`${m.dialectId}\`)`))
       }
     }
   })
@@ -129,28 +133,15 @@ describe('kovo-run parse errors and --help precedence', () => {
     )
   })
 
-  it('--help wins over every other flag and scopes to --mode', () => {
-    const full = kovoRunHelpOf([
-      '--prove',
-      'cross_tenant_write',
-      '--args',
-      '{}',
-      '--dry-run',
-      '--help',
+  it('--help wins over every other flag and is the one global help (never validated, never scoped)', () => {
+    const global = kovoRunHelpOf(['--help'])
+    assert.equal(global?.exitCode, 0)
+    assert.match(global!.text, /\/kovo-sdk\/oracles\/<oracle>\.md/)
+    for (const argv of [
+      ['--prove', 'cross_tenant_write', '--args', '{}', '--dry-run', '--help'],
+      ['--oracle', 'cross_tenant_write', '--mode', 'raed', '--help'],
     ])
-    assert.equal(full?.exitCode, 0)
-    assert.match(full!.text, /mode write \(tenancy_write\)/)
-    assert.match(full!.text, /mode delete \(tenancy_delete\)/)
-    const scoped = kovoRunHelpOf(['--oracle', 'cross_tenant_write', '--mode', 'delete', '--help'])
-    assert.equal(scoped?.exitCode, 0)
-    assert.match(scoped!.text, /mode delete \(tenancy_delete\)/)
-    assert.doesNotMatch(scoped!.text, /mode write \(/)
-    const bad = kovoRunHelpOf(['--oracle', 'cross_tenant_write', '--mode', 'raed', '--help'])
-    assert.equal(bad?.exitCode, 2)
-    assert.match(
-      bad!.text,
-      /unknown mode 'raed' for cross_tenant_write; valid modes: write\|delete/,
-    )
+      assert.deepEqual(kovoRunHelpOf(argv), global, argv.join(' '))
   })
 })
 
@@ -279,8 +270,7 @@ describe('scripts/kovo-why.ts (real process)', () => {
   ins.run('run-b', 'note', 'x', '{}')
   raw.close()
   const why = (...args: string[]) =>
-    spawnSync(process.execPath, ['scripts/kovo-why.ts', ...args], {
-      cwd: REPO_ROOT,
+    spawnSync(process.execPath, [KOVO_WHY_CLI, ...args], {
       encoding: 'utf8',
       env: { ...process.env, NODE_TEST_CONTEXT: '' },
     })

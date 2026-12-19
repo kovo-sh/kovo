@@ -9,7 +9,7 @@ import { basename, join } from 'node:path'
 import { WIRE_INDEX_FILE } from '../../boundary/browser/har-scratch-sink.ts'
 import { SHARED_FILE_MODE, writeFileAtomic } from '../../core/scratch/shared-plane-files.ts'
 import { AST_GUARD_ASYMMETRY_DOC } from '../../discovery/audit/cam-guard-asymmetry-map.ts'
-import { REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
+import { REPO_FILES_DOC, REPO_TREE_DOC } from '../../discovery/repo-topology.ts'
 import { ENTRYPOINT_SINK_INDEX_DOC } from '../../discovery/surface-entrypoint-sink-index.ts'
 import { WORKER_SHARED_MOUNT_TARGET } from '../../runtime/sandbox/worker-backend-mounts.ts'
 import {
@@ -104,10 +104,10 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `jq -r '.objects[] | [.ownerHandle, .tenantRef, .visibility, .readPath] | @tsv' ${S(SEED_MANIFEST_FILE)}`,
   },
   {
-    path: `${S(REPO_TREE_DOC)}, ${S('repo-files.txt')}`,
+    path: `${S(REPO_TREE_DOC)}, ${S(REPO_FILES_DOC)}`,
     writer: 'white-box runs only: the repository topology digest',
     schema: 'markdown tree / one repo-relative path per line',
-    oneLiner: `wc -l ${S('repo-files.txt')}`,
+    oneLiner: `wc -l ${S(REPO_FILES_DOC)}`,
   },
   {
     path: S(ENTRYPOINT_SINK_INDEX_DOC),
@@ -142,12 +142,13 @@ const SHARED_PLANE_DOCS: readonly SharedPlaneDoc[] = [
     oneLiner: `wc -lc ${S('external-report')}*`,
   },
   {
-    path: S('kovo-sdk/{kovo.d.ts,recipes.md,examples/}'),
+    path: S('kovo-sdk/{kovo.d.ts,oracles/,examples/,errors/}'),
     writer:
-      'plane preparation: exact kovo.* types + oracle recipes + runnable proof scripts per OWASP class ' +
-      '(examples/index.md; also at /kovo-sdk)',
+      'plane preparation: exact kovo.* types + one contract per oracle (oracles/<oracle>.md: modes, roles, ' +
+      'mints, params, example) + runnable proof scripts per OWASP class (examples/index.md) + rejection cards ' +
+      '(errors/index.md); also at /kovo-sdk',
     schema: 'TypeScript declarations / markdown / proof-script bodies',
-    oneLiner: `rg -n 'cross_tenant_read' ${S('kovo-sdk/examples/index.md')}`,
+    oneLiner: `rg -n 'recipe:' ${S('kovo-sdk/oracles/cross_tenant_read.md')}`,
   },
   {
     path: S('{kovo.d.ts,docs/*.md}'),

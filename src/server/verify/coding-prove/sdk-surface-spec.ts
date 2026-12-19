@@ -490,7 +490,7 @@ interface KovoResponse {
   readonly location: string | null; readonly cookies: Readonly<Record<string, string>>
   header(name: string): string | undefined
   /** METHOD: structured decode (JSON, XML, RSC Flight); \`undefined\` when not structured. */
-  json(): unknown
+  json(): any
   match(re: RegExp | string, group?: number): string | null
   input(name: string | RegExp): string | null; meta(name: string): string | null
 }

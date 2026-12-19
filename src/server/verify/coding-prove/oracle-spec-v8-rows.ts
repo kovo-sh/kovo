@@ -181,13 +181,13 @@ await kovo.http(a.id, '/fixture-d/me', { role: 'secondarySuccess' })`,
         name: 'revocationKind',
         type: 'string',
         summary:
-          `The revocation the event performs: ${REVOCATION_KINDS.join(' | ')}. ` +
-          "effectAfter: binding 401 on effectBefore's surface (cookie: anonControl's 3xx target); " +
+          `${REVOCATION_KINDS.join(' | ')}. effectAfter: 401 on effectBefore's read (cookie: anonControl's 3xx target); ` +
           'account_disable/grant_revoke/share_revoke: other principal (grants: preGrantControl, grantEvent). ' +
           'password_reset/account_disable: freshLoginGranted (pre-revoke), freshLoginDenied.',
       },
     ],
-    ex: `kovo.bind({ params: { revocationKind: 'logout' } })
+    ex: `// SAME request: baselineAuthRead, postRevokeReplay, anonControl
+kovo.bind({ params: { revocationKind: 'logout' } })
 await kovo.http(a.id, '/fixture-a/me', { role: 'baselineAuthRead' })
 await kovo.http(a.id, '/fixture-a/settings', { role: 'effectBefore' })
 await kovo.http(a.id, 'POST /fixture-a/logout', { json: {}, role: 'revocationEvent' })

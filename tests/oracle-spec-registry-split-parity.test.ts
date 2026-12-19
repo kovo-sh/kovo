@@ -27,7 +27,8 @@
  * economic_conservation; the PROVE-DX W1 field_scope_rls 2-role contract (`baseline > probe`, the settlement's own
  * slots; victimSetup / beforeRead / afterRead optional) re-pinned field_scope_rls); the PRIM-T2B membership mode row
  * (`kovo.mint.membershipDecoy` ABBA arms, moved into the AuthZ rows) re-pinned field_scope_rls; the GEN10-W2 optional
- * freshLoginGranted / freshLoginDenied roles re-pinned temporal_revocation; the coaching-prose trim re-pinned it again.
+ * freshLoginGranted / freshLoginDenied roles re-pinned temporal_revocation; the coaching-prose trim re-pinned it again,
+ * and the same_surface_reuse role-layout comment trim re-pinned it once more.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -74,13 +75,13 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:app_stated_limits', 'c6500f6aa836e702'],
   ['route:xss_stored', '5e9941218cacd1db'],
   ['v8_family:dual_tenant_abac', 'b1909d3562863e21'],
-  ['v8_family:temporal_revocation', '4c23b8027cdbc665'],
+  ['v8_family:temporal_revocation', 'ac1ac8f95f0798f6'],
   ['v8_family:economic_conservation', 'da00d2131f3fb876'],
   ['v8_family:cryptographic_scope_replay', '3328827f3dd7fa8e'],
   ['v8_family:parser_cache_differential', '56ec53fb8afe7eab'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = '07e54ce30fc80b20813608e49503dd25e347cc59c4f1c25703052c6f01a06319'
+const PRE_SPLIT_REGISTRY_SHA256 = '43889f568d6e3631e79acda944194ffa5636350670e775f0c4921b78b3521047'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

@@ -1,0 +1,103 @@
+/**
+ * Per-oracle contract docs (`layer: verify`): one Markdown file per `ORACLE_SPEC_REGISTRY` entry, served read-only at
+ * `/kovo-sdk/oracles/<canonical>.md` beside `kovo.d.ts` (`KOVO_SDK_DOCS`). Each file is the oracle's whole registry
+ * contract: summary, aliases, settlement, every mode's one-line recipe (mints, role chronology, anon control, params),
+ * role synonyms, syntax, the runnable example script, and the doc of every role tag its modes read. Workers open one
+ * file on demand with `cat` / `rg`; no prompt carries it. Documentation only: the host stays the sole validator.
+ */
+import { renderOracleRecipe } from './kovo-run-grammar.ts'
+import {
+  ORACLE_SPEC_REGISTRY,
+  type OracleModeSpec,
+  type OracleSpec,
+} from './oracle-spec-registry.ts'
+import { modeRoles } from './sdk-exchange-roles.ts'
+import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
+
+/** The per-oracle docs' directory under `/kovo-sdk`. */
+export const KOVO_SDK_ORACLE_DOCS_DIR = 'oracles'
+
+/** `oracles/<canonical>.md`: the doc path of one oracle under `/kovo-sdk`. */
+export const oracleDocPathOf = (canonical: string): string =>
+  `${KOVO_SDK_ORACLE_DOCS_DIR}/${canonical}.md`
+
+const code = (s: string): string => `\`${s}\``
+
+function syntaxLine(m: OracleModeSpec): string | null {
+  const { syntax } = m
+  if (syntax.kind === 'delimiters')
+    return `syntax: delimiters ${code(syntax.openDelim)} ${code(syntax.closeDelim)}`
+  if (syntax.kind === 'boolean_style') return `syntax: boolean style ${code(syntax.booleanStyle)}`
+  return null
+}
+
+/** One registry mode: recipe, role synonyms, params, syntax, then the runnable example script. */
+function modeSection(canonical: string, m: OracleModeSpec): readonly string[] {
+  const synonyms = Object.entries(m.roleAliases).map(([r, syn]) => `${r} <- ${syn.join(', ')}`)
+  const syntax = syntaxLine(m)
+  return [
+    `## Mode ${code(m.mode)} (dialect ${code(m.dialectId)})`,
+    '',
+    `- recipe: ${code(renderOracleRecipe(canonical, m))}`,
+    ...(synonyms.length > 0 ? [`- role synonyms: ${synonyms.join('; ')}`] : []),
+    ...m.requiredParams.map(p => `- param ${code(p.name)} (${p.type}): ${p.summary}`),
+    ...(syntax !== null ? [`- ${syntax}`] : []),
+    '',
+    '```ts',
+    m.exampleScript,
+    '```',
+    '',
+  ]
+}
+
+function headerLines(spec: OracleSpec): readonly string[] {
+  if (spec.kind === 'v8_family')
+    return [
+      `- kernel v8 family${spec.modes.length > 0 ? '' : ' (no script-mode role contract)'}`,
+      `- submit: ${code(`kovo-run --prove ${spec.canonicalName} [--mode <mode>] <<'EOF' ... EOF`)}`,
+    ]
+  return [
+    ...(spec.aliases.length > 0 ? [`- aliases: ${spec.aliases.map(code).join(', ')}`] : []),
+    `- settlement: ${code(spec.settlement)} (exclusive per-origin quiesce lease), kernel class ${code(spec.kernelVulnClass)}`,
+    ...(spec.defaultMode !== undefined ? [`- default mode: ${code(spec.defaultMode)}`] : []),
+    ...(spec.note !== undefined ? [`- note: ${spec.note}`] : []),
+    `- submit: ${code(`kovo-run --prove ${spec.canonicalName} [--mode <mode>] <<'EOF' ... EOF`)}`,
+  ]
+}
+
+/** The `KovoExchangeRole` catalog doc of a registry role (the catalog derives every registry role: throws otherwise). */
+function roleDocOf(role: string): string {
+  const doc = SDK_SURFACE_SPEC.exchangeRoles[role]
+  if (doc === undefined)
+    throw new Error(`kovo-sdk-oracle-docs: role '${role}' is not in KovoExchangeRole`)
+  return doc
+}
+
+/** `oracles/<canonical>.md` of one registry entry (deterministic: same registry, same bytes). */
+export function renderOracleDoc(spec: OracleSpec): string {
+  const roles = [...new Set(spec.modes.flatMap(m => modeRoles(m)))].sort()
+  return [
+    `# Oracle ${code(spec.canonicalName)}`,
+    '',
+    spec.summary,
+    '',
+    ...headerLines(spec),
+    '',
+    ...spec.modes.flatMap(m => modeSection(spec.canonicalName, m)),
+    ...(roles.length > 0
+      ? [
+          '## Role tags (`kovo.http(..., { role })`, `kovo.diff` / `kovo.bind` slots)',
+          '',
+          ...roles.map(r => `- ${code(r)}: ${roleDocOf(r)}`),
+          '',
+        ]
+      : []),
+  ].join('\n')
+}
+
+/** One `oracles/<canonical>.md` per `ORACLE_SPEC_REGISTRY` entry, keyed by path under `/kovo-sdk` (`KOVO_SDK_DOCS`). */
+export const KOVO_SDK_ORACLE_DOCS: Readonly<Record<string, () => string>> = Object.freeze(
+  Object.fromEntries(
+    ORACLE_SPEC_REGISTRY.map(s => [oracleDocPathOf(s.canonicalName), () => renderOracleDoc(s)]),
+  ),
+)

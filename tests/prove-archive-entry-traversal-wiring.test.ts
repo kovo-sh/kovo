@@ -18,6 +18,7 @@ import type {
   RuntimeHttpResponse,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import {
   ROUTE_ORACLE_SPECS,
   SDK_MINT_SPECS,
@@ -159,9 +160,10 @@ describe('archive_entry_traversal SDK / registry exposure', () => {
     assert.equal(SDK_MINT_SPECS.archiveEntryCanary.returns, 'handle')
   })
 
-  test('the generated kovo.d.ts exposes the mode, its recipe and the mint', () => {
+  test('the generated kovo.d.ts exposes the mode and the mint; oracles/file_boundary.md its recipe', () => {
     const dts = renderKovoSdkDts()
-    assert.ok(dts.includes('kovo-run --prove file_boundary --mode archive_entry_traversal'))
+    const doc = KOVO_SDK_ORACLE_DOCS['oracles/file_boundary.md']!()
+    assert.ok(doc.includes('kovo-run --prove file_boundary --mode archive_entry_traversal'))
     assert.ok(dts.includes('kind: "archiveEntryCanary"'))
     assert.ok(dts.includes('"archive_entry_traversal"'))
   })

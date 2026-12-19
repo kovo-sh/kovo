@@ -12,7 +12,7 @@
  *     (`bundles/<sha12>.{js,html}`, written by `kovo.fetchPageBundles`), so any worker can `rg` every live client
  *     bundle the run fetched. Without a workspace it is host-only `<scratch>/shared` (host paths, like all scratch),
  *     and the read-only fallback also serves the same `/kovo-shared/<file>` paths (incl. the generated `README.md`).
- *   - Generated SDK (`kovo.d.ts` + oracle `recipes.md`, `KOVO_SDK_DOCS`): read-only at `/kovo-sdk` in every workspace;
+ *   - Generated SDK (`kovo.d.ts` + per-oracle `oracles/*.md`, `KOVO_SDK_DOCS`): read-only at `/kovo-sdk` in every workspace;
  *     without one the read-only fallback serves the same `/kovo-sdk/<file>` paths from the same table (mode parity).
  *   - `last-run.out`: EVERY `kovo-run` output (any exit) is staged there, so the full output of a compacted or
  *     shell-filtered call (`kovo-run ... | jq ...` runs in the workspace bash through the relay) stays readable.

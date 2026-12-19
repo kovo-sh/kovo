@@ -16,8 +16,8 @@ import {
 } from '../src/server/engine/coding-swarm/swarm-floor.ts'
 import {
   KOVO_SDK_DIR,
+  KOVO_SDK_DOCS,
   KOVO_SDK_DTS_FILE,
-  KOVO_SDK_RECIPES_FILE,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderKovoRunDiscoveryLine } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
@@ -60,12 +60,13 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
   test('the bash discovery line (not the core) points at the generated SDK docs, which carry route notes and mint kinds', () => {
     // One pointer: the bash tool's discovery line names the SDK docs; the core never repeats it (no orientation bait).
     assert.ok(renderKovoRunDiscoveryLine().includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`))
-    assert.ok(renderKovoRunDiscoveryLine().includes(`${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`))
+    assert.ok(renderKovoRunDiscoveryLine().includes(`${KOVO_SDK_DIR}/oracles/<oracle>.md`))
     assert.equal(CORE.includes(`${KOVO_SDK_DIR}/`), false)
     const dts = renderKovoSdkDts()
     for (const r of describeOracles()) {
+      const doc = KOVO_SDK_DOCS[`oracles/${r.canonical}.md`]!()
       if (r.note)
-        assert.ok(dts.includes(r.note.split('\n')[0]!.slice(0, 60)), `${r.canonical} note`)
+        assert.ok(doc.includes(r.note.split('\n')[0]!.slice(0, 60)), `${r.canonical} note`)
       for (const d of r.dialects) for (const k of d.mintKinds) assert.ok(dts.includes(k), k)
     }
   })
@@ -116,7 +117,7 @@ describe('proof API preamble contract: a static pointer into the host catalogs',
   test('the preamble points to the verdict channel and the bash schema supplies its grammar', () => {
     const full = codingSwarmProofApiPreamble('bash')
     assert.ok(full.startsWith(`${CORE}\n`))
-    // The discovery forms (`--oracle <o> --help`, `--dry-run`) live once, in the generated bash schema.
+    // The discovery forms (`kovo-run --help`, `/kovo-sdk/oracles/<oracle>.md`) live once, in the generated bash schema.
     assert.equal(full.includes('--oracle'), false)
     const bash = CODING_SWARM_TOOLS.find(tool => tool.function.name === 'bash')
     assert.ok(bash)

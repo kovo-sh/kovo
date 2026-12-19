@@ -225,8 +225,11 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const first = kovo.users.owner
         if (first) await first.fetch('/x', { method: 'POST', json: {} })
       }
+      // SDK v2: every user carries { id, role, tenant } metadata and res.json() is any (read fields directly).
+      const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
+      const jsonIsAny: 0 extends 1 & ReturnType<KovoResponse['json']> ? true : false = true
       void [oracleNames, canonicalOracles, mintKinds, members, browserMembers, dialectIds, dialectOracles]
-      void [noteRoles, proof]
+      void [noteRoles, proof, userMeta, jsonIsAny]
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.ts': sample }), [])
     assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), [...surface.members].sort())

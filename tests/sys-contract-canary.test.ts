@@ -121,12 +121,14 @@ import {
 import {
   KOVO_SDK_DIR,
   KOVO_SDK_DTS_FILE,
-  KOVO_SDK_RECIPES_FILE,
   kovoRunHelpOf,
   parseKovoRunArgv,
   renderKovoRunDiscoveryLine,
-  renderKovoSdkRecipes,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import {
+  KOVO_SDK_ORACLE_DOCS,
+  KOVO_SDK_ORACLE_DOCS_DIR,
+} from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
@@ -226,7 +228,9 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     const bash = tools.find(t => t.function.name === 'bash')!.function.description.split('\n')
     // The SDK docs pointer lives once, in the bash discovery line (the prompt never repeats it).
     assert.equal(prompt.includes(`${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}`), false, kind)
-    assert.ok(renderKovoRunDiscoveryLine().includes(`${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`))
+    assert.ok(
+      renderKovoRunDiscoveryLine().includes(`${KOVO_SDK_DIR}/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md`),
+    )
     assert.equal(bash.filter(line => line === renderKovoRunDiscoveryLine()).length, 1, kind)
     assert.equal(opening.match(/kovo-board fact /g)?.length, 1, kind)
     assert.equal(opening.match(/--mode <mode>/g)?.length, 1, kind)
@@ -279,7 +283,7 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
     ...ROOT_SESSION_TOOLS.map(t => t.function.description),
     ...ROOT_SESSION_TOOLS.map(t => JSON.stringify(t.function.parameters)),
     renderKovoSdkDts(),
-    renderKovoSdkRecipes(),
+    ...Object.values(KOVO_SDK_ORACLE_DOCS).map(render => render()),
   ]
   let helpCalls = 0
   let proveCalls = 0
@@ -371,12 +375,12 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
 
 test('zero-account prompt and recovery hints advertise the denied control versus identity variant route', () => {
   assert.ok(workerPrompt('root').split('\n').includes('  auth_bypass: client_supplied_identity'))
-  // The control-vs-identity-variant choreography is the registry route note, rendered into the generated kovo.d.ts.
-  const dts = renderKovoSdkDts()
-  assert.ok(dts.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
-  assert.ok(dts.includes('client-supplied identity header/cookie'))
+  // The control-vs-identity-variant choreography is the registry route note, rendered into its per-oracle doc.
+  const doc = KOVO_SDK_ORACLE_DOCS['oracles/auth_bypass.md']!()
+  assert.ok(doc.includes("role:'control' the target denies anonymously (401/403, or a 3xx redirect"))
+  assert.ok(doc.includes('client-supplied identity header/cookie'))
   const spawn = COORDINATOR_SWARM_TOOLS.find(tool => tool.name === 'spawn_worker')
-  // The route lives in kovo.d.ts only: the spawn_worker schema carries no choreography recipe of its own.
+  // The route lives in the oracle doc only: the spawn_worker schema carries no choreography recipe of its own.
   assert.ok(!JSON.stringify(spawn?.parameters).includes('control_arm'))
 })
 
@@ -1711,7 +1715,10 @@ test('Check 21: the browser_exec recipe and the xss_no_sink_witness hint name th
   assert.ok(route?.kind === 'route', 'xss_stored is a registry route')
   assert.ok(route.note?.includes(call), String(route.note))
   assert.ok(route.modes.every(m => m.exampleScript.includes(call)), 'every browser_exec example plants the call')
-  assert.ok(renderKovoSdkDts().includes(call), 'the generated kovo.d.ts carries the recipe')
+  assert.ok(
+    KOVO_SDK_ORACLE_DOCS['oracles/xss_stored.md']!().includes(call),
+    'the generated oracles/xss_stored.md carries the recipe',
+  )
 
   // A probe + clean twin armed with the host-minted handle, neither of which the attestor saw call the binding.
   const state: RoundState = {

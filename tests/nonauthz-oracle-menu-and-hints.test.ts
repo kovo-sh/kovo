@@ -9,7 +9,7 @@ import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/s
 import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { roundMintApi } from '../src/server/verify/coding-prove/prove-host-mints.ts'
 import { settleFileBoundary } from '../src/server/verify/coding-prove/prove-file-boundary-settlement.ts'
-import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import { KOVO_SDK_ORACLE_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { settleProtocolState } from '../src/server/verify/coding-prove/prove-protocol-state-settlement.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
@@ -82,9 +82,7 @@ describe('worker --prove oracle menu is rendered from the host oracle manifest',
     prompt.indexOf('Oracles, name (aliases'),
     prompt.indexOf('Each script runs TWICE'),
   )
-  const dts = renderKovoSdkDts()
-
-  test('every routable name and dialect mode is advertised; route notes live in the generated kovo.d.ts', () => {
+  test('every routable name and dialect mode is advertised; route notes live in the generated oracles/<oracle>.md', () => {
     for (const r of describeOracles()) {
       assert.match(menu, new RegExp(`^  ${r.canonical}\\b`, 'm'), r.canonical)
       for (const alias of r.aliases)
@@ -92,7 +90,11 @@ describe('worker --prove oracle menu is rendered from the host oracle manifest',
       for (const d of r.dialects) assert.ok(menu.includes(d.mode), `${r.canonical} mode ${d.mode}`)
       if (r.note) {
         assert.equal(menu.includes(r.note), false, `${r.canonical} note stays out of the prompt`)
-        assert.ok(dts.includes(r.note.slice(0, 60)), `${r.canonical} note in kovo.d.ts`)
+        const doc = KOVO_SDK_ORACLE_DOCS[`oracles/${r.canonical}.md`]!()
+        assert.ok(
+          doc.includes(r.note.slice(0, 60)),
+          `${r.canonical} note in oracles/${r.canonical}.md`,
+        )
       }
     }
     for (const sub of ['serial_twin_race', 'csrf_bypass', 'jwt_oauth_bypass', 'step_up_bypass']) {

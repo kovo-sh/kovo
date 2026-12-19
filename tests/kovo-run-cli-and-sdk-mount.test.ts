@@ -1,13 +1,14 @@
 /**
  * Rung-1 (<5s, $0) `kovo-run` CLI ergonomics + read-only `/kovo-sdk` mount:
  *   - `--args '<json>'` forwarding (explore + prove), `--dry-run` switch grammar;
- *   - `kovo-run --help` / `--oracle <id> --help` rendered from `ORACLE_SPEC_REGISTRY` in <5ms (no host call);
+ *   - `kovo-run --help` rendered from `ORACLE_SPEC_REGISTRY` in <5ms (no host call); one oracle's contract is its
+ *     `/kovo-sdk/oracles/<oracle>.md` doc;
  *   - first-miss zero-turn recipe card (once per (oracle, mode) per session);
  *   - loopback: a real worker session over the real hosted runtime (`createSeamScanRuntime` -> `CodingProveHost`)
  *     against one 127.0.0.1 app: `--args` reaches `kovo.args`, `--dry-run` sends 0 requests and never settles,
  *     `--help` never reaches the kernel;
  *   - `/kovo-sdk`: every shared plane carries `kovo-sdk/`, the worker backend mounts it read-only with `KOVO_SDK`,
- *     the workspace seeds `kovo.d.ts` + `recipes.md`, and the unmounted read-only fallback serves the same table.
+ *     the workspace seeds `kovo.d.ts` + `oracles/*.md`, and the unmounted read-only fallback serves the same table.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -31,9 +32,9 @@ import {
   KOVO_SDK_DOCS,
   kovoRunHelpOf,
   parseKovoRunArgv,
-  renderKovoSdkRecipes,
   renderProveRun,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderOracleDoc } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
 import { WorkerScratch } from '../src/server/engine/coding-swarm/run-artifacts.ts'
 import { createSeamSandbox } from '../src/server/engine/coding-swarm/seam-workspace.ts'
@@ -112,9 +113,8 @@ describe('zero-LLM registry help', () => {
     const t0 = performance.now()
     for (let i = 0; i < runs; i++) {
       kovoRunHelpOf(['--help'])
-      kovoRunHelpOf(['--oracle', 'cross_tenant_write', '--help'])
     }
-    const perCall = (performance.now() - t0) / (runs * 2)
+    const perCall = (performance.now() - t0) / runs
     checkPerfBudget({
       file: import.meta.filename,
       name: 'help-render-per-call',
@@ -123,23 +123,23 @@ describe('zero-LLM registry help', () => {
     })
   })
 
-  it('--oracle <alias> --help prints every mode contract + one-line recipe from the registry', () => {
+  it('oracles/<oracle>.md holds every mode contract + one-line recipe; any --help is the one global help', () => {
     const write = ROUTE_ORACLE_SPECS.find(s => s.canonicalName === 'cross_tenant_write')!
-    const help = kovoRunHelpOf(['--oracle=singleton_subresource_write', '-h'])!
-    assert.equal(help.exitCode, 0)
-    assert.match(help.text, /^oracle cross_tenant_write \(aliases: singleton_subresource_write\)/)
+    const doc = renderOracleDoc(write)
+    assert.match(doc, /^# Oracle `cross_tenant_write`/)
+    assert.match(doc, /- aliases: .*`singleton_subresource_write`/)
     for (const m of write.modes) {
-      assert.ok(help.text.includes(`mode ${m.mode} (${m.dialectId}):`), m.mode)
-      assert.ok(help.text.includes(`--prove cross_tenant_write --mode ${m.mode} | mint `), m.mode)
-      assert.ok(help.text.includes(m.exampleScript.split('\n')[1]!), 'example script rendered')
+      assert.ok(doc.includes(`## Mode \`${m.mode}\` (dialect \`${m.dialectId}\`)`), m.mode)
+      assert.ok(doc.includes(`--prove cross_tenant_write --mode ${m.mode} | mint `), m.mode)
+      assert.ok(doc.includes(m.exampleScript.split('\n')[1]!), 'example script rendered')
     }
-    assert.match(
-      help.text,
-      /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/,
-    )
-    assert.deepEqual(kovoRunHelpOf(['--prove', 'bola', '--help'])!.exitCode, 0)
-    assert.equal(kovoRunHelpOf(['--oracle', 'no_such_oracle', '--help'])!.exitCode, 2)
-    assert.equal(kovoRunHelpOf(['--help', '--mode', 'read'])!.exitCode, 2)
+    assert.match(doc, /roles victimSetup > beforeRead > probe > afterRead \? attackerBaseline/)
+    const global = kovoRunHelpOf(['--help'])
+    for (const argv of [
+      ['--prove', 'bola', '--help'],
+      ['--oracle', 'no_such_oracle', '-h'],
+    ])
+      assert.deepEqual(kovoRunHelpOf(argv), global, argv.join(' '))
   })
 })
 
@@ -291,7 +291,7 @@ describe('worker loopback: real hosted runtime on 127.0.0.1', () => {
       const [helpOut, exploreOut, dryOut] = seen[1]!
         .slice(-3)
         .map(m => (JSON.parse(m) as { content: string }).content)
-      assert.match(helpOut!, /^exit=0\noracle cross_tenant_read/)
+      assert.match(helpOut!, /^exit=0\nusage: kovo-run /)
       assert.match(exploreOut!, /return: "\/fixture-a"/)
       const sentByExplore = sends
       assert.equal(sentByExplore, 0, 'the explore script returned without a request')
@@ -341,7 +341,7 @@ describe('read-only /kovo-sdk mount', () => {
     }
   })
 
-  it('the workspace seeds kovo.d.ts + recipes.md; the unmounted read-only fallback serves the same table', async () => {
+  it('the workspace seeds kovo.d.ts + oracles/*.md; the unmounted read-only fallback serves the same table', async () => {
     const root = fresh('kovo-c48-ws-')
     const sandbox = createSeamSandbox({
       pool: {
@@ -376,8 +376,9 @@ describe('read-only /kovo-sdk mount', () => {
     try {
       const sdkDir = join(ws.shared.hostDir, 'kovo-sdk')
       const docs = Object.keys(KOVO_SDK_DOCS)
-      const nested = (d: string) => d.startsWith('examples/') || d.startsWith('errors/')
-      assert.deepEqual(docs.filter(d => !nested(d)).sort(), ['kovo.d.ts', 'recipes.md'])
+      const nested = (d: string) => /^(examples|errors|oracles)\//.test(d)
+      assert.deepEqual(docs.filter(d => !nested(d)).sort(), ['kovo.d.ts'])
+      assert.ok(docs.includes('oracles/cross_tenant_read.md'))
       assert.ok(docs.includes('examples/index.md'))
       // Every `/kovo-sdk/errors/*` rejection card the shipped docs point at is in the one mounted table.
       for (const doc of Object.keys(KOVO_SDK_ERROR_DOCS)) assert.ok(docs.includes(doc), doc)
@@ -385,9 +386,10 @@ describe('read-only /kovo-sdk mount', () => {
       for (const doc of docs)
         assert.equal(readFileSync(join(sdkDir, doc), 'utf8'), KOVO_SDK_DOCS[doc]!(), doc)
       assert.equal(readFileSync(join(sdkDir, 'kovo.d.ts'), 'utf8'), renderKovoSdkDts())
-      assert.equal(readFileSync(join(sdkDir, 'recipes.md'), 'utf8'), renderKovoSdkRecipes())
-      const res = await ws.sandbox.execBash({ command: 'cat "$KOVO_SHARED/kovo-sdk/recipes.md"' })
-      assert.match(res.stdout, /^# kovo-run oracle recipes/)
+      const res = await ws.sandbox.execBash({
+        command: 'cat "$KOVO_SHARED/kovo-sdk/oracles/cross_tenant_read.md"',
+      })
+      assert.match(res.stdout, /^# Oracle `cross_tenant_read`/)
     } finally {
       await ws.release()
       await sandbox.dispose()
@@ -396,11 +398,12 @@ describe('read-only /kovo-sdk mount', () => {
     const host = fresh('kovo-c48-ro-')
     mkdirSync(join(host, 'w1'))
     const unmounted = new WorkerScratch(join(host, 'w1'), undefined)
-    assert.equal(unmounted.servesHostSide('/kovo-sdk/recipes.md'), true)
-    const cat = await unmounted.readOnly(['cat', '/kovo-sdk/recipes.md'], null)
-    assert.deepEqual(cat, { exitCode: 0, text: renderKovoSdkRecipes() })
+    const oracleDoc = '/kovo-sdk/oracles/cross_tenant_read.md'
+    assert.equal(unmounted.servesHostSide(oracleDoc), true)
+    const cat = await unmounted.readOnly(['cat', oracleDoc], null)
+    assert.deepEqual(cat, { exitCode: 0, text: KOVO_SDK_DOCS['oracles/cross_tenant_read.md']!() })
     const ls = await unmounted.readOnly(['ls', '/kovo-sdk'], null)
-    assert.deepEqual(ls, { exitCode: 0, text: 'errors\nexamples\nkovo.d.ts\nrecipes.md' })
+    assert.deepEqual(ls, { exitCode: 0, text: 'errors\nexamples\nkovo.d.ts\noracles' })
     const card = await unmounted.readOnly(['cat', '/kovo-sdk/errors/index.md'], null)
     assert.deepEqual(card, { exitCode: 0, text: KOVO_SDK_ERROR_DOCS['errors/index.md']!() })
     const missing = await unmounted.readOnly(['cat', '/kovo-sdk/nope.md'], null)

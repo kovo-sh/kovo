@@ -7,7 +7,7 @@
  *                        (`prepareStickyScratchDir`: `0o700` / `0o770` + shared worker gid, live staged-scratch
  *                        registry) DooD-mounted read/write at `/kovo-scratch`, plus the ONE run-shared host-written
  *                        plane (`prepareRunSharedDir`: wire index, page bundles, `seedSharedPlane` topology docs,
- *                        the generated `kovo-sdk/` docs `KOVO_SDK_DOCS`: `kovo.d.ts` types + oracle `recipes.md` + `examples/`)
+ *                        the generated `kovo-sdk/` docs `KOVO_SDK_DOCS`: `kovo.d.ts` types + `oracles/*.md` + `examples/`)
  *                        read-only at `/kovo-shared` (its `kovo-sdk/` also read-only at `/kovo-sdk`), identical
  *                        for the Coordinator and every worker. The container
  *                        opens lazily on the
@@ -202,7 +202,7 @@ export function createSeamSandbox(deps: SeamSandboxDeps): SeamSandbox {
         bump(`workspace.entrypoint_sink_index.${published ? 'published' : 'not_staged'}`)
         if (published) publishAsymmetryMap(dir.sharedDir, bump)
       }
-      // Read-only proof-script SDK (`kovo.d.ts`, oracle `recipes.md`, `examples/*`) at `/kovo-sdk` and
+      // Read-only proof-script SDK (`kovo.d.ts`, `oracles/*.md`, `examples/*`) at `/kovo-sdk` and
       // `/kovo-shared/kovo-sdk`; nested doc dirs (`examples/`) are created shared-mode like the SDK dir itself.
       const sdkDir = join(dir.sharedDir, RUN_SHARED_SDK_DIRNAME)
       mkdirShared(sdkDir)
