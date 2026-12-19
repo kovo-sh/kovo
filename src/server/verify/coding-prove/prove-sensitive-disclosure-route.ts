@@ -219,7 +219,7 @@ export async function settleSensitiveDisclosureRound(
 }
 
 /** Every arm the settled request cites (boundary + disclosure; `otherWrites` are uncited context). */
-function citedArmsOf(request: SensitiveDisclosureCausalRequest): readonly string[] {
+export function citedArmsOf(request: SensitiveDisclosureCausalRequest): readonly string[] {
   const { boundary, disclosure: d } = request
   const [c, e] = [boundary.control, boundary.entitlement]
   const parties =
@@ -243,7 +243,6 @@ function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
     case 'victim_tenancy_unattested':
     case 'third_tenant_control_missing':
       return `${r.kind}.${r.reason}`
-    case 'cross_tenant_projection_unowned':
     case 'arm_unrecorded':
     case 'viewer_anonymous':
     case 'secret_mint_unbound':
@@ -273,7 +272,6 @@ export function unarmedControlGapOf(
     case 'withheld_pair_untagged':
     case 'third_tenant_control_missing':
       return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } }
-    case 'cross_tenant_projection_unowned':
     case 'arm_unrecorded':
     case 'viewer_anonymous':
     case 'secret_mint_unbound':

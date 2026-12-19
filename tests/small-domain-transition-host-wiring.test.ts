@@ -473,7 +473,7 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
     )
     const state = { ...r.state, exchanges, mints: new Map(), canaries } as unknown as RoundState
     const probe = exchanges.find(e => e.exchangeId === 'probe')!
-    const settled = await settleCanarylessCausalWrite(r.core, state, probe, ITEM, 'legacy hint')
+    const settled = await settleCanarylessCausalWrite(r.core, state, probe, ITEM)
     return { settled, captured: r.captured }
   }
 
@@ -496,7 +496,7 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
     const { settled } = await settleRound({ reRead: false })
     assert.ok(settled.kind === 'settled' && !settled.result.confirmed)
     assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
-    assert.match(settled.result.hint ?? '', /stability_re_read_missing.*legacy hint/)
+    assert.match(settled.result.hint ?? '', /stability_re_read_missing/)
   })
 
   test('no victim setup: not_applicable (the missing-canary exit stands)', async () => {

@@ -185,15 +185,8 @@ export async function settleTenancy(
     if (selected.kind !== 'probe' && mode === 'read' && adopted.length > 0)
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
-    // PGT5-K6: a canary-less write's causal claim settles on the pure causal kernel before the missing-canary exit.
-    const causal = await dispatchCanarylessRound(
-      core,
-      state,
-      mode,
-      selected,
-      pathTemplate,
-      missing.hint,
-    )
+    // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
+    const causal = await dispatchCanarylessRound(core, state, mode, selected, pathTemplate)
     if (causal.kind === 'settled') return causal.result
     const rejected = rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     // A blocked unattested seed is the round's typed custody witness (never a prose fact line).
@@ -269,10 +262,9 @@ export async function settleTenancy(
           )
         : null
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
-  // CT-A no-mint baseline custody + C95-S1D causal write veto: a confirmed verdict is re-judged, it never confirms.
+  // CT-A no-mint baseline custody: a confirmed verdict is re-judged, it never confirms.
   const noMintBaseline = seedMint || victimMint ? null : baseline
-  const confirmed = { mode, result, probe, noMintBaseline, victimSetup, beforeRead, afterRead }
-  const veto = await vetoConfirmedTenancy(core, state, confirmed, pathTemplate)
+  const veto = await vetoConfirmedTenancy(core, state, { result, probe, noMintBaseline }, pathTemplate)
   if (veto !== null) return veto
   // Host auto-armers (grant-veto re-anchor, B10a third-tenant control): the kernel re-judges; it never confirms itself.
   const rejection = {

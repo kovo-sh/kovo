@@ -18,7 +18,7 @@
  *    are the legacy settlement's own producers. The request is `standalone` canary custody: the kernel refuses an
  *    unsafe control after the probe, so an unsafe probe with no pre-probe anonymous control is `control_first_anon_missing`.
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`); a host
- * producer miss is `causal_write_unarmed` naming the missing arm (with the legacy canary guidance appended).
+ * producer miss is `causal_write_unarmed` naming the missing arm.
  * A pre-seeded entity with NO attested seed create (a lab `DbPlant` row, or a seed row `kovo-db-plant --adopt-markers`
  * attested from the live DB) anchors instead on the owner's host DB custody (`plantedWriteAnchorOf`: `db_plant_custody`
  * only), for a probe that carries ONE 128-bit host delta mint or none (a mint-free write arms K6's small-domain
@@ -60,16 +60,12 @@ export type CanarylessWriteSettlement =
 
 const NOT_APPLICABLE: CanarylessWriteSettlement = { kind: 'not_applicable' }
 
-/**
- * Settles a canary-less write round's causal claim (module doc). `legacyHint` is the settlement's own missing-canary
- * guidance, kept on an unarmed claim so the author still learns how to bind a 128-bit canary instead.
- */
+/** Settles a canary-less write round's causal claim (module doc). */
 export async function settleCanarylessCausalWrite(
   core: ProveHostCore,
   state: RoundState,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
-  legacyHint: string,
 ): Promise<CanarylessWriteSettlement> {
   const minted = state.canaries.some(c => c.kind === 'victimCanary')
   const setups = state.exchanges.filter(
@@ -81,7 +77,7 @@ export async function settleCanarylessCausalWrite(
   )
   const unarmed = (reason: string): CanarylessWriteSettlement => {
     core.onCounter?.(`coding_prove.causal_write.unarmed.${reason}`)
-    const hint = `Host custody could not arm the canary-less causal write: ${reason}. ${legacyHint}`
+    const hint = `Host custody could not arm the canary-less causal write: ${reason}.`
     const rejected = rejectedSettlement(pathTemplate, 'causal_write_unarmed', hint)
     const facts = causalTransitionGapOf(state.exchanges, probe, reason)
     return { kind: 'settled', result: withRejectFacts(rejected, facts) }

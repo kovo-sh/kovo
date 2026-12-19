@@ -25,7 +25,11 @@
  *   - `grant_window_unattested_link` (`cross_tenant` only): a value the server volunteered to the prober in a served,
  *     non-probe hop (a hop surely after the probe too, unless `valueBirth` proves the value `born_in_proof`), which a
  *     grantor exchange also carries. With `FRESH_TENANTS_UNATTESTED` kept on, nothing on the wire rules out a pre-run
- *     cross-tenant link behind it.
+ *     cross-tenant link behind it. An earlier round's probe of the same claimed attack (`isPriorRoundProbe`: a prober
+ *     hop surely before the anchor binding the probe's origin and operation that addresses an
+ *     object an earlier grantor write freshly minted) never volunteers a value the settling probe response also
+ *     issues: both responses carry the same claimed leak, so dropping that hop leaves the verdict unchanged (the H2
+ *     rule's prior-round exemption, `support/tenancy-grant-provenance.ts`).
  *
  * Scope (`GrantWindowScope`): `cross_tenant` has no attestation field, so Wave 0 cannot turn the link rule off.
  * `same_tenant` (intra-tenant RBAC) drops only the link rule, because peers of one tenant share its data by
@@ -348,7 +352,7 @@ export function evaluateGrantWindow(input: GrantWindowInput): GrantWindowVerdict
       // A prober that already sent a grantor-carried value before the anchor is itself a sign of a pre-run link, so
       // the link rule never takes the persona-static exemption.
       return (
-        unattestedLink(others, probe, anchor, hostExempt, order, relay, input.hostMinted) ??
+        unattestedLink(view, others, probe, anchor, hostExempt, order, relay, input.hostMinted) ??
         ADMITTED
       )
     default:
@@ -366,6 +370,7 @@ function unreachableScope(scope: never): never {
  * `born_in_proof` is exempt there, exactly as in `support/tenancy-grant-provenance.ts`.
  */
 function unattestedLink(
+  view: ObligationView,
   others: readonly GrantWindowHop[],
   probe: GrantWindowHop,
   anchor: GrantWindowHop,
@@ -394,6 +399,15 @@ function unattestedLink(
     mayCarry: carries,
     createSlots: NO_PROVABLE_CREATE_SLOT,
   }
+  const priorRound: PriorRoundProbe = {
+    view,
+    anchor,
+    probe,
+    all: [anchor, probe, ...others],
+    order,
+    carries,
+    relay,
+  }
   for (const p of others) {
     if (p.principal !== 'prober' || !mayHaveTakenEffect(p.outcome)) continue
     const received = candidates(p.issued, exempt)
@@ -402,11 +416,72 @@ function unattestedLink(
     // An echo is a value the prober held on the wire; a speculative decoder reading never excuses a volunteered one.
     const held = heldPlane(p.sent)
     const afterProbe = precedes(order, probe, p)
+    // The settling probe's own disclosure (a cut probe response discloses nothing provably: no exemption).
+    const sameLeak = isPriorRoundProbe(priorRound, p) ? probe.issued : null
     const volunteered = received.filter(
-      v => !held.has(v) && !(afterProbe && valueBirth(birth, v, p).kind === 'born_in_proof'),
+      v =>
+        !held.has(v) &&
+        !(sameLeak !== null && sameLeak.has(v)) &&
+        !(afterProbe && valueBirth(birth, v, p).kind === 'born_in_proof'),
     )
     if (volunteered.some(v => owners.some(o => carries(o, v))))
       return veto('grant_window_unattested_link', p)
   }
   return null
+}
+
+/** The sealed reads `isPriorRoundProbe` needs (one settling grant window). */
+interface PriorRoundProbe {
+  readonly view: ObligationView
+  readonly anchor: GrantWindowHop
+  readonly probe: GrantWindowHop
+  /** The anchor, the probe and every other sealed hop of the window's ledger. */
+  readonly all: readonly GrantWindowHop[]
+  readonly order: HostOrder
+  /** `o` sends or issues `v` (a blind or cut plane may: fail closed). */
+  readonly carries: (o: GrantWindowHop, v: string) => boolean
+  readonly relay: RelayOf
+}
+
+/**
+ * The wire axes an earlier round's probe shares with the settling probe: one claimed operation (as the H2 rule's
+ * `sameOperationAsProbe`). The principal is the hop's attested `prober` actor, never a header-plane reading.
+ */
+const PRIOR_PROBE_AXES = ['origin', 'operation'] as const
+
+/**
+ * `p` is an earlier round's probe of the same claimed attack: a served prober hop that surely completed before the
+ * anchor was sent, binds the probe on origin and operation (sealed `bind`, never a path or key word), and literally holds a value `u` that a served grantor write freshly minted. That write issued `u` while
+ * its readable request never sent it, it surely completed before `p` was sent, and every other hop that may carry `u`
+ * surely follows it. `u` is neither one of this proof's objects (the anchor never carries it) nor a value the probe
+ * may send, so `p` addressed an EARLIER owner object. A pre-existing shared object, which no in-run grantor write minted, never
+ * qualifies (fail closed): its served same-operation read stays a volunteered link.
+ */
+function isPriorRoundProbe(i: PriorRoundProbe, p: GrantWindowHop): boolean {
+  const [pRef, probeRef] = [i.view.ref(p.id), i.view.ref(i.probe.id)]
+  if ('kind' in pRef || 'kind' in probeRef) return false
+  if (p.outcome !== 'served' || !precedes(i.order, p, i.anchor)) return false
+  if ('kind' in i.view.bind(pRef, probeRef, PRIOR_PROBE_AXES, { baseline: null })) return false
+  const probeSent = i.relay(i.probe)
+  if (probeSent === null) return false
+  const freshlyMinted = (o: GrantWindowHop, u: string): boolean => {
+    const sent = i.relay(o)
+    return (
+      o.principal === 'grantor' &&
+      o.effect === 'write' &&
+      o.outcome === 'served' &&
+      o.issued !== null &&
+      o.issued.has(u) &&
+      sent !== null &&
+      !sent.has(u) &&
+      precedes(i.order, o, p) &&
+      i.all.every(e => e === o || !i.carries(e, u) || precedes(i.order, o, e))
+    )
+  }
+  return [...heldPlane(p.sent)].some(
+    u =>
+      !probeSent.has(u) &&
+      !i.carries(i.anchor, u) &&
+      i.all.some(o => o.id !== p.id && freshlyMinted(o, u)),
+  )
 }

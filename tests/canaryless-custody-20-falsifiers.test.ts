@@ -5,7 +5,8 @@
  * requests, or the kernel layer that owns the gate where no id-addressed form exists yet). Every pair asserts the
  * vulnerable side confirms and the clean twin NEVER confirms, pinned to its exact typed reject (`0` FP).
  *
- * Layers: `host` (the canary-less producer -> `evaluateCausalProofWithKis`), `facade` (a recorded
+ * Layers: `host` (the canary-less producer -> `evaluateCausalProofWithKis`: the read settlement derives the whole
+ * secret-mint citation from host custody, and a cross-tenant projection is armed and refused by the kernel), `facade` (a recorded
  * `causalSealerPins` request -> `createKernel().evaluateCausalProof`), `control` (`dischargeNegControl`: the 2T
  * partitions have no cited control form, so the cross-tenant classifier is their gate), `rehome` (`judgeRehomeMove`: no
  * host producer arms a rehome target yet) and `custody` (`evaluateReadDisclosureEffect`: private-read R2 taint).
@@ -40,6 +41,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { settleCanarylessCausalRead } from '../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
 import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
 
 const ORIGIN = 'https://app.example.test'
@@ -171,14 +173,6 @@ const disclosureSteps = (outsiderStatus: number): Step[] => [
   },
   { id: 'anon', who: 'anonymous', path: PREVIEW, status: 401, response: { error: 'login' } },
 ]
-const SECRET_SPEC: SensitiveDisclosureCausalSpec = {
-  mode: 'secret_mint',
-  plant: 'plant',
-  lowBefore: 'low',
-  exposure: 'exposure',
-  fieldPath: ['memo'],
-  withheldPair: { kind: 'untagged' },
-}
 async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureCausalSpec) {
   const r = hostRound(steps)
   const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
@@ -191,6 +185,21 @@ async function hostDisclosure(steps: readonly Step[], spec: SensitiveDisclosureC
     return CONFIRMED
   }
   return out.result.rejectCode
+}
+
+/**
+ * The canary-less READ settlement (`settleCanarylessCausalRead`): the host derives the citation itself (the plant
+ * carrying the host string mint, the viewer's pre-plant baseline, the exposure leaf), never a model spec.
+ */
+async function hostCanarylessRead(steps: readonly Step[]) {
+  const r = hostRound(steps)
+  const probe = r.state.exchanges.find(e => e.exchangeId === 'exposure')!
+  const out = await settleCanarylessCausalRead(r.core, r.state, probe, PREVIEW)
+  if (out.kind === 'not_applicable') return out.kind
+  if (out.result.confirmed) return CONFIRMED
+  // The producer miss names its leg last (`...: <reason>.`).
+  const leg = (out.result.hint ?? '').split(': ').at(-1)?.replace(/\.$/, '')
+  return `${out.result.reasonCode}:${leg}`
 }
 
 // -------------------------------------------------------------- facade: recorded id-addressed corpus requests
@@ -544,9 +553,9 @@ const PAIRS: readonly Pair[] = [
   {
     name: 'private read disclosure: a tenant-b viewer is served the secret a tenant-a owner planted',
     layer: 'host',
-    vulnerable: () => hostDisclosure(disclosureSteps(403), SECRET_SPEC),
-    cleanTwin: () => hostDisclosure(disclosureSteps(200), SECRET_SPEC),
-    twinReject: 'unarmed:third_tenant_control_missing.peer_not_denied',
+    vulnerable: () => hostCanarylessRead(disclosureSteps(403)),
+    cleanTwin: () => hostCanarylessRead(disclosureSteps(200)),
+    twinReject: 'causal_disclosure_unarmed:third_tenant_control_missing',
   },
   facadePair(
     'canary-less state transition: a cross-tenant boolean flip vs an anon-served public write',
@@ -723,7 +732,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     assert.deepEqual(confirmedTwins, [])
   })
 
-  test('a cross-tenant projection_differential is unarmed: no victim tenancy is attributable to a reader', async () => {
+  test('[host] a cross-tenant projection_differential reaches the kernel, which refuses it: a reader owns no target', async () => {
     const steps: Step[] = [
       {
         id: 'priv-0',
@@ -745,6 +754,13 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
         path: '/api/staff/u-1/card',
         status: 200,
         response: { id: 'u-1', pay: 'ZK-7731' },
+      },
+      {
+        id: 'out-0',
+        who: 'outsider',
+        path: '/api/staff/u-1/card',
+        status: 403,
+        response: { error: 'no' },
       },
       {
         id: 'anon-0',
@@ -794,6 +810,18 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
       exposureSite: site,
       targets: [target(0), target(1)],
     }
-    assert.equal(await hostDisclosure(steps, spec), 'unarmed:cross_tenant_projection_unowned')
+    // The host arms the third-tenant `peer_denied` boundary; the kernel alone refuses the victim entitlement (0 FP).
+    const r = hostRound(steps)
+    const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
+    assert.equal(out.kind, 'evaluated', JSON.stringify(out))
+    assert.ok(out.kind === 'evaluated' && !out.result.ok, JSON.stringify(out))
+    assert.equal(out.request.boundary.dimension, 'cross_tenant')
+    assert.equal(out.result.rejectCode, 'causal_boundary_uncontrolled')
+    const u = out.result.unsat
+    assert.equal(
+      'cause' in u ? u.cause.kind : u.reason,
+      'victim_not_target_owner',
+      JSON.stringify(u),
+    )
   })
 })
