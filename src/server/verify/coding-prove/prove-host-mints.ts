@@ -134,7 +134,7 @@ function reflectsMinted(
   const [zero, full] = scaffold
   // `immovable[i]`: position `i` sits in a fixed run at least one reflection window long.
   const immovable = new Array<boolean>(low.length).fill(false)
-  for (let i = 0; i < low.length; ) {
+  for (let i = 0; i < low.length;) {
     let j = i
     while (j < low.length && zero[j] === full[j]) j += 1
     if (j - i >= REFLECTION_WINDOW_CHARS) immovable.fill(true, i, j)

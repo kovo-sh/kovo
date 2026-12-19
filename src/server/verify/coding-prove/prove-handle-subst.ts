@@ -57,7 +57,7 @@ function mintWireSpans(text: string, plaintext: string): MintWireSpan[] {
   const encodedLow = encoded.toLowerCase()
   const textLow = encoded === plaintext ? '' : text.toLowerCase()
   const spans: MintWireSpan[] = []
-  for (let from = 0; from < text.length; ) {
+  for (let from = 0; from < text.length;) {
     const raw = text.indexOf(plaintext, from)
     let enc = encoded === plaintext ? -1 : textLow.indexOf(encodedLow, from)
     while (enc !== -1 && !encodedSpellingAt(text, enc, encoded))

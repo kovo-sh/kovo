@@ -397,7 +397,10 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         for (const format of canaryFormats) {
           // A v4 UUID's 122 random bits sit below the 128-bit mutation canary bar: refused at mint.
           if (kind === 'mutationCanary' && format === 'uuid') {
-            assert.throws(() => canaryMintFormatOf(kind, format, [kind]), /refuses \{ format: "uuid" \}/)
+            assert.throws(
+              () => canaryMintFormatOf(kind, format, [kind]),
+              /refuses \{ format: "uuid" \}/,
+            )
             continue
           }
           assert.equal(

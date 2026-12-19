@@ -44,7 +44,11 @@ export type KisMintCustodyDecode =
   | { readonly ok: true; readonly custody: KisMintCustody }
   | {
       readonly ok: false
-      readonly reason: 'missing_purpose' | 'malformed_draw' | 'unknown_format' | 'draw_value_mismatch'
+      readonly reason:
+        | 'missing_purpose'
+        | 'malformed_draw'
+        | 'unknown_format'
+        | 'draw_value_mismatch'
     }
 
 const HOST_CANARY_FORMATS: Readonly<Record<HostCanaryFormat, true>> = {
@@ -116,11 +120,15 @@ export function decodeKisMintCustody(canary: unknown): KisMintCustodyDecode {
  * reserved `kovo-mint.invalid` email / URL); a slug / UUID baseline id may be target-issued, and a `grant_seed` is
  * operator-written: both stay `unattested` (never over-claimed as a host draw).
  */
-export function liveMintDrawOf(record: Pick<HostCanaryMintRecord, 'canary' | 'purpose'>): KisMintDraw {
+export function liveMintDrawOf(
+  record: Pick<HostCanaryMintRecord, 'canary' | 'purpose'>,
+): KisMintDraw {
   switch (record.purpose) {
     case 'victim_seed':
     case 'attacker_mutation':
-      return isPrefixedSeedCanary(record.canary) ? { kind: 'prefixed_seed' } : { kind: 'unattested' }
+      return isPrefixedSeedCanary(record.canary)
+        ? { kind: 'prefixed_seed' }
+        : { kind: 'unattested' }
     case 'victim_baseline_id': {
       const format = formattedCanaryFormatOf(record.canary)
       return format === 'email' || format === 'httpsUrl'

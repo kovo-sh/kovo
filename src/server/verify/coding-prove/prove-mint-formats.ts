@@ -153,7 +153,9 @@ function isMintUuid(value: string): boolean {
   const groups = value.split('-')
   const widths = [8, 4, 4, 4, 12]
   if (groups.length !== widths.length) return false
-  if (!groups.every((g, i) => g.length === widths[i] && [...g].every(c => HEX_ALPHABET.includes(c))))
+  if (
+    !groups.every((g, i) => g.length === widths[i] && [...g].every(c => HEX_ALPHABET.includes(c)))
+  )
     return false
   return groups[2]![0] === '4' && '89ab'.includes(groups[3]![0]!)
 }
