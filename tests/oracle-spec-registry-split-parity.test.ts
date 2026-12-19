@@ -34,7 +34,8 @@
  * `kovo.bind`, `role:'<slot>'` note prose to backticked slots) re-pinned every route it touched; the CSO-R2b
  * general `kovo.crossSite(routes?)` primitive re-pinned browser_csrf; the W1b async Web Response
  * reader migration (`await r.json()`, `r.headers.get('location')`) re-pinned every route whose example reads a
- * response body or `Location`.
+ * response body or `Location`; the NC-R4 host-sent CORS anonymous control (`variant ? control`) re-pinned
+ * header_contract.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -66,7 +67,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:oob_custody', '7a0de08131b5da2d'],
   ['route:file_boundary', '959565be82998e4f'],
   ['route:auth_state_machine', '9c5093c8d29873e6'],
-  ['route:header_contract', 'c492bf5d0b0e01d4'],
+  ['route:header_contract', '21c576bf56c77843'],
   ['route:missing_authentication', '79aa8834ca4c3d22'],
   ['route:anti_abuse_parity', '32606dd36e6a82a3'],
   ['route:signed_url_upload_policy', '7353efc070316475'],
