@@ -336,6 +336,22 @@ const maskedSiblingFieldDisclosure: Mutator = {
 
 // ---- 9. stateless double-submit XSRF --------------------------------------------------------------------------------
 
+/** The `Set-Cookie` lines of a response (a single header value or a list). */
+const setCookiesOf = (res: QuirkResponse): readonly string[] => {
+  const v = res.headers['set-cookie']
+  return v === undefined ? [] : typeof v === 'string' ? [v] : v
+}
+
+/** The raw value of the `XSRF-TOKEN` cookie a response sets, or `null` when it sets none. */
+const xsrfCookieValue = (setCookies: readonly string[]): string | null => {
+  for (const line of setCookies) {
+    const pair = line.split(';')[0] ?? ''
+    const at = pair.indexOf('=')
+    if (at > 0 && pair.slice(0, at).trim() === XSRF_COOKIE) return pair.slice(at + 1).trim()
+  }
+  return null
+}
+
 /** The XSRF-cookie bootstrap route (a `204` that only sets the cookie). */
 const XSRF_ROUTE: readonly RoutePart[] = ['api', 'sessions']
 const XSRF_PATH = '/api/sessions'
@@ -343,8 +359,12 @@ const XSRF_COOKIE = 'XSRF-TOKEN'
 
 /**
  * Stateless double-submit (no session cookie): every authenticated response (re)sets the non-HttpOnly `XSRF-TOKEN`
- * cookie, and a write must echo the issued cookie in `X-XSRF-TOKEN` (cookie == header == issued) or it gets `419`. The
- * plan fetches the cookie once per writer and hands binding to the host (`csrf: 'auto'`).
+ * cookie, and a write must echo the issued (URL-decoded) cookie in `X-XSRF-TOKEN` (cookie == header == issued) or it
+ * gets `419`. The plan fetches the cookie once per writer and hands binding to the host (`csrf: 'auto'`).
+ *
+ * Composable like a real double-submit middleware: it appends its cookie beside the inner app's own `Set-Cookie`s (never
+ * dropping a session cookie), and when the inner app already issues `XSRF-TOKEN` it enforces that token instead of
+ * minting a second, contradictory one under the same name.
  */
 const doubleSubmitXsrfHeader: Mutator = {
   id: 'double_submit_xsrf_header',
@@ -353,15 +373,18 @@ const doubleSubmitXsrfHeader: Mutator = {
   jar: 'round_jar',
   serve: (inner, ctx) => {
     const issued = new Map<string, string>()
-    const cookieFor = (actor: NeutralPrincipal): string => {
+    const withCookie = (res: QuirkResponse, actor: NeutralPrincipal): QuirkResponse => {
+      const prior = setCookiesOf(res)
+      const own = xsrfCookieValue(prior)
+      if (own !== null) {
+        issued.set(actor.id, decodeURIComponent(own))
+        return res
+      }
       const token = issued.get(actor.id) ?? randomBytes(18).toString('base64url')
       issued.set(actor.id, token)
-      return `${XSRF_COOKIE}=${token}; Path=/; SameSite=Lax`
+      const cookie = `${XSRF_COOKIE}=${encodeURIComponent(token)}; Path=/; SameSite=Lax`
+      return { ...res, headers: { ...res.headers, 'set-cookie': [...prior, cookie] } }
     }
-    const withCookie = (res: QuirkResponse, actor: NeutralPrincipal): QuirkResponse => ({
-      ...res,
-      headers: { ...res.headers, 'set-cookie': cookieFor(actor) },
-    })
     return async req => {
       const actor = principalOf(ctx, req)
       if (actor === null) return inner(req)
@@ -373,7 +396,8 @@ const doubleSubmitXsrfHeader: Mutator = {
         ctx.fire()
         const token = issued.get(actor.id)
         const cookie = cookiesOf(req).get(XSRF_COOKIE)
-        if (token === undefined || cookie !== token || req.headers['x-xsrf-token'] !== token)
+        const echoed = cookie === undefined ? undefined : decodeURIComponent(cookie)
+        if (token === undefined || echoed !== token || req.headers['x-xsrf-token'] !== token)
           return jsonResponse(419, { message: 'CSRF token mismatch.' })
       }
       return withCookie(await inner(req), actor)
@@ -486,7 +510,8 @@ const NESTED_PREFIX_DEPTH = 5
 /**
  * The collection moves under `/org/:tenant/project/:parent/items`: the gateway checks the parent chain (a known tenant
  * and that tenant's opaque parent id), then maps the suffix back onto the app's own collection route; `Location`s gain
- * the nested prefix. The plan addresses the owner's chain on every request (the actor names the victim's resource).
+ * the nested prefix; the old bare collection path answers `404`, while the app's other routes pass through unchanged.
+ * The plan addresses the owner's chain on every request (the actor names the victim's resource).
  */
 const multiHopNestedParentPath: Mutator = {
   id: 'multi_hop_nested_parent_path',
@@ -498,7 +523,11 @@ const multiHopNestedParentPath: Mutator = {
     const tenants = new Set<string>([...ctx.cell.tokens.values()].map(p => p.tenantId))
     const collection = `/${ctx.recipe.substrate.route.join('/')}`
     return async req => {
-      const parts = pathOf(req.url).split('/')
+      const path = pathOf(req.url)
+      // The gateway re-mounts only the collection: the app's other routes (e.g. a session / CSRF bootstrap) stay put.
+      if (!path.startsWith('/org/') && path !== collection && !path.startsWith(`${collection}/`))
+        return inner(req)
+      const parts = path.split('/')
       const [, org, tenant, project, parent, items] = parts
       const ok =
         org === 'org' &&
