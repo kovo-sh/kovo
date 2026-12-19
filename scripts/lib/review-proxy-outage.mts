@@ -100,7 +100,12 @@ export function outageGate(
 }
 
 /** A lane proved a typed outage (or starts its probe): open it (first) or re-stamp it (the cadence restarts). */
-export function recordOutage(stateDir: string, lane: OutageLane, detail: string, now: number): void {
+export function recordOutage(
+  stateDir: string,
+  lane: OutageLane,
+  detail: string,
+  now: number,
+): void {
   const at = new Date(now).toISOString()
   withFileLockSync(
     outagePath(stateDir, lane),

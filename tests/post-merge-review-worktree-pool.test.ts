@@ -23,6 +23,8 @@ import {
   acquireReviewWorktree,
   releaseReviewWorktree,
 } from '../scripts/lib/post-merge-review-worktree-pool.mts'
+import { ledgerPath, readLedger } from '../scripts/lib/post-merge-review-ledger.mts'
+import { defaultReview } from '../scripts/lib/post-merge-review.mts'
 import { withReviewHostUnit } from './helpers/review-host-unit.ts'
 
 type Ctx = { after: (fn: () => void) => void }
@@ -71,7 +73,10 @@ const registered = (repo: string): string[] =>
 function assertExactTree(repo: string, wt: string, head: string): void {
   assert.equal(git(wt, 'rev-parse', 'HEAD'), head)
   assert.equal(git(wt, 'status', '--porcelain', '--ignored', '--untracked-files=all'), '')
-  assert.deepEqual(git(wt, 'ls-files').split('\n'), git(repo, 'ls-tree', '-r', '--name-only', head).split('\n'))
+  assert.deepEqual(
+    git(wt, 'ls-files').split('\n'),
+    git(repo, 'ls-tree', '-r', '--name-only', head).split('\n'),
+  )
   for (const f of git(wt, 'ls-files').split('\n'))
     assert.equal(readFileSync(join(wt, f), 'utf8'), git(repo, 'show', `${head}:${f}`) + '\n', f)
 }
@@ -181,6 +186,40 @@ test('a claim held by a dead owner is swept with its worktree', t => {
   releaseReviewWorktree(next)
 })
 
+test('defaultReview: the second review runs on the reused worktree at exactly its head', async t => {
+  const f = fixture(t)
+  const seen = join(f.dir, 'seen')
+  const pass = JSON.stringify({ verdict: 'PASS', findings: [] })
+  // defaultReview reads the host env (consumer unit PATH, kovo tmp dir) from process.env: set it for this file.
+  const saved = { ...process.env }
+  t.after(() => {
+    for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]
+    Object.assign(process.env, saved)
+  })
+  Object.assign(
+    process.env,
+    withReviewHostUnit(t, {
+      ...f.env,
+      KOVO_GATE_STATE_DIR: join(f.dir, 'state'),
+      KOVO_OPUS_REVIEW_CMD: `pwd >> '${seen}'; git status --porcelain --ignored >> '${seen}'; echo '${pass}'`,
+      KOVO_OPUS_REVIEW_CACHE_DIR: join(f.dir, 'cache'),
+    }),
+  )
+  const review = (baseSha: string, headSha: string) =>
+    defaultReview({
+      ...{ tier: 'opus', repo: f.repo, baseSha, headSha },
+      ...{ queueFile: join(f.dir, 'queue.json'), signal: null },
+    })
+  const h1 = f.commit('one', () => writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 1\n'))
+  assert.equal((await review(f.base, h1)).verdict, 'PASS')
+  const h2 = f.commit('two', () => writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 2\n'))
+  assert.equal((await review(h1, h2)).verdict, 'PASS')
+  const [wt1, wt2, ...rest] = readFileSync(seen, 'utf8').trim().split('\n')
+  assert.equal(wt2, wt1)
+  assert.deepEqual(rest, [], 'the reviewer saw a dirty tree')
+  assertExactTree(f.repo, wt2!, h2)
+})
+
 test('the real review child reuses the pooled worktree on its second range (real process)', t => {
   const f = fixture(t)
   const state = join(f.dir, 'state')
@@ -201,13 +240,20 @@ test('the real review child reuses the pooled worktree on its second range (real
     assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
     return r.stderr
   }
-  const h1 = f.commit('one', () => writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 1\n'))
-  const h2 = f.commit('two', () => writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 2\n'))
+  const h1 = f.commit('one', () =>
+    writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 1\n'),
+  )
+  const h2 = f.commit('two', () =>
+    writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 2\n'),
+  )
   assert.match(run(f.base, h1), /reused=false/)
   assert.match(run(h1, h2), /reused=true/)
   const lines = readFileSync(seen, 'utf8').trim().split('\n')
   assert.equal(lines[0], lines[2], 'second review ran in the same worktree')
   assert.deepEqual([lines[1], lines[3]], [h1, h2])
-  const ledger = readFileSync(join(state, 'post-merge-reviews.jsonl'), 'utf8')
-  assert.equal(ledger.split('\n').filter(l => l.includes('"review_done"')).length, 2, ledger)
+  const done = readLedger(ledgerPath(state)).records.filter(r => r.kind === 'review_done')
+  assert.deepEqual(
+    done.map(r => r.head),
+    [h1, h2],
+  )
 })

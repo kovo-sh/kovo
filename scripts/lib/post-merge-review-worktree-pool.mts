@@ -167,7 +167,8 @@ function sweep(repo: string, pool: string, listed: readonly string[], env: Env):
 function switchTo(wt: string, head: string, env: Env, checkout: boolean): Switched {
   const top = git(wt, ['rev-parse', '--show-toplevel'], env)
   if (!top.ok) return { ok: false, err: `not a worktree: ${top.err}` }
-  if (real(top.out) !== real(wt)) return { ok: false, err: `git top level is ${top.out}, not ${wt}` }
+  if (real(top.out) !== real(wt))
+    return { ok: false, err: `git top level is ${top.out}, not ${wt}` }
   if (checkout) {
     // Re-stat the index first: `checkout --force` rewrites every stat-dirty entry, refresh only reads (hashes).
     git(wt, ['update-index', '-q', '--refresh'], env) // exits 1 on real local changes, which checkout overwrites
@@ -177,7 +178,8 @@ function switchTo(wt: string, head: string, env: Env, checkout: boolean): Switch
   const clean = git(wt, ['clean', '-ffdxq'], env)
   if (!clean.ok) return { ok: false, err: `clean failed: ${clean.err}` }
   const at = git(wt, ['rev-parse', '--verify', 'HEAD'], env)
-  if (!at.ok || at.out !== head) return { ok: false, err: `HEAD is ${at.out || at.err}, not ${head}` }
+  if (!at.ok || at.out !== head)
+    return { ok: false, err: `HEAD is ${at.out || at.err}, not ${head}` }
   const st = git(wt, ['status', '--porcelain', '--ignored', '--untracked-files=all'], env)
   if (!st.ok) return { ok: false, err: `status failed: ${st.err}` }
   if (st.out) return { ok: false, err: `dirty after switch: ${st.out.split('\n')[0]}` }

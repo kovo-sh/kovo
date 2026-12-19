@@ -113,7 +113,10 @@ test('a capacity 503 is a typed outage even when another route answered "Not log
   assert.equal(r.authMissing, undefined)
   assert.match(r.reason, /^reviewer_outage: /)
   assert.match(r.reason, /local: auth_missing: Not logged in/) // the login failure stays named
-  assert.match(r.reason, /proxy: reviewer_outage: http=503 type=unparsed_body: API Error: 503 connection capacity/)
+  assert.match(
+    r.reason,
+    /proxy: reviewer_outage: http=503 type=unparsed_body: API Error: 503 connection capacity/,
+  )
   const c = classifyReviewError(r.reason, r)
   assert.equal(c.errorClass, 'transport_failed')
   assert.match(c.reason, /^reviewer_outage: /)
@@ -140,7 +143,11 @@ test('a recorded reviewer outage pauses auto-replay until one probe review re-op
   const outageReason =
     `reviewer_outage: every reviewer route is out of quota or unavailable ` +
     `(remote:node-a: auth_missing: ${LOGIN}; local: reviewer_outage: http=503 type=unparsed_body: ${CAPACITY})`
-  const outage: ReviewFn = async () => ({ verdict: 'DEGRADED_ASYNC', reason: outageReason, outage: true })
+  const outage: ReviewFn = async () => ({
+    verdict: 'DEGRADED_ASYNC',
+    reason: outageReason,
+    outage: true,
+  })
   const pass: ReviewFn = async () => ({ verdict: 'PASS', findings: [] })
   const range = (n: number) => ({
     repo: dir,
@@ -169,7 +176,11 @@ test('a recorded reviewer outage pauses auto-replay until one probe review re-op
       {
         ...{ trigger: 'landing', env: { ...process.env, KOVO_GATE_STATE_DIR: dir }, nowMs },
         ...{ backstopSec: 60, preflight: () => ({ kind: 'ready' }), spawnChild, say },
-        scopeProbe: { env: {}, run: () => ({ status: 1, stdout: '', stderr: '' }), platform: 'darwin' },
+        scopeProbe: {
+          env: {},
+          run: () => ({ status: 1, stdout: '', stderr: '' }),
+          platform: 'darwin',
+        },
       },
     )
   const checkedAt = Date.parse(recorded.kind === 'outage' ? recorded.checkedAt : '')
@@ -189,7 +200,10 @@ test('a recorded reviewer outage pauses auto-replay until one probe review re-op
   assert.equal(probe.kind, 'replayed')
   assert.equal(probe.kind === 'replayed' && probe.reviewIds.length, 1)
   assert.equal(spawned.length, 1)
-  assert.ok(said.some(l => l.startsWith('REVIEWER_OUTAGE_PROBE ') && l.includes('held=1')), said.join('\n'))
+  assert.ok(
+    said.some(l => l.startsWith('REVIEWER_OUTAGE_PROBE ') && l.includes('held=1')),
+    said.join('\n'),
+  )
   const restamped = readOutage(dir, 'reviewer')
   assert.equal(restamped.kind === 'outage' && restamped.checkedAt, new Date(probeAt).toISOString())
   assert.equal((await replay(probeAt + 1000)).kind, 'outage')

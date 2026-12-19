@@ -131,7 +131,9 @@ export async function autoReplayErroredReviews(
   const outage = readOutage(target.stateDir, 'reviewer')
   const gate = outageGate('reviewer', outage, deps.nowMs)
   if (gate.kind === 'skip') {
-    deps.say(`REVIEWER_OUTAGE trigger=${deps.trigger} auto_replay=0 errored=${due.length} ${gate.note}`)
+    deps.say(
+      `REVIEWER_OUTAGE trigger=${deps.trigger} auto_replay=0 errored=${due.length} ${gate.note}`,
+    )
     return { kind: 'outage', errored: due.length, note: gate.note }
   }
   const entries = await readReplayQueue(target.trainQueue, deps.env)
