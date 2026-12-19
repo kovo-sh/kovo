@@ -50,6 +50,7 @@ import { isKovoWorktree } from './dispatch-velocity-preamble.mts'
 import { preExitMechanicalLines } from './pre-exit-mechanical-fixer.mts'
 import { excludeBrokerNodes } from './pool-registry.mts'
 import { isLocalNodeDisabled } from './post-job-remote-offload.mts'
+import { codexInboxHookArgs } from './worker-inbox-hook.mts'
 import {
   checkpointWorktree,
   WORKTREE_CHECKPOINT_EXCLUDES,
@@ -169,7 +170,8 @@ export function resolveCodexModel(model, serviceTier, { UsageError = Error } = {
 }
 
 /**
- * `codex exec` argv with explicit model settings, per-mode permissions, and the prompt on stdin. A null / omitted
+ * `codex exec` argv with explicit model settings, per-mode permissions, the per-session worker-inbox hooks
+ * (worker-inbox-hook.mts), and the prompt on stdin. A null / omitted
  * `serviceTier` means the standard tier: no `-c service_tier` is passed.
  */
 export function buildCodexExecArgv({
@@ -186,11 +188,12 @@ export function buildCodexExecArgv({
     throw new Error('codex backend: model, reasoningEffort and cwd are required')
   return [
     'exec',
-    '--ephemeral',
     '--skip-git-repo-check',
     '--json',
     '--color',
     'never',
+    // WORKER-STEER-3: operator-inbox hooks; the session persists (no --ephemeral) so `codex queue` / resume reach it.
+    ...codexInboxHookArgs(cwd),
     '-m',
     model,
     ...(serviceTier ? ['-c', `service_tier="${serviceTier}"`] : []),

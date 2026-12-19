@@ -58,6 +58,8 @@ import { ANTHROPIC_ENV_FILE, POST_JOB_KIND } from './lib/post-job-placement.mts'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
+import { claudeWorkerLoadsHooks } from './dispatch-worker.mjs'
+import { openWorkerInbox, publishDispatchedStream, settleDispatchedStream } from './lib/worker-inbox.mts'
 import { createLogSink, registerWorkerExit, registerWorkerStart, resolveWorkerLogPath, runDispatch } from './dispatch-worker.mjs'
 import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output.mts'
 import { CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
@@ -81,7 +83,7 @@ import { claimStreamJobs, probeRepairClaim, settleAndRepairRows } from './lib/ko
 import { fileLeaseRebaseRows } from './lib/kovo-dispatch-lease-rebase.mts'
 import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
-import { openWorkerExecSession, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
+import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
 import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
@@ -154,7 +156,7 @@ import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispat
 import { CODEX_SPILL_EFFORT, CODEX_SPILL_MODEL, codexSpillFields, jobRunModels, withSpillPoolNodes } from './lib/codex-headroom-spill.mts'
 import { CODEX_AUTH_MISSING, codexBatchPoolNodes, codexPlacementLine, placeCodexJob, splitCodexRemotePlan } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, createPoolProbeCache, poolOffByEnv, runBatch } from './run-batch.mjs'
-import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
+import { POOL_UNAVAILABLE_EXIT_CODE, resolveLogDir } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 import { recordJobDoneHookFailure, recoverJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
@@ -1452,6 +1454,9 @@ export async function runWorkerExec(argv, deps = {}) {
   // Same-conversation resume (kovo-dispatch-worker-session.mts): a Claude implement worker runs the dispatcher's session.
   const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree,
     stream: o.stream, say: (l) => stderr.write(`${l}\n`), nowMs: Date.now() })
+  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves).
+  const inbox = backend || claudeWorkerLoadsHooks(o.mode) ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
+    host: env.KOVO_POOL_HOST || null, worktree, sessionId: null, announce: (l) => stderr.write(`${l}\n`) }) : null
   const prompt = withAttachedFiles(Buffer.from(o.promptB64, 'base64').toString('utf8'), o.attach ?? [], env)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
   const promptFile = join(tmp, 'prompt.md')
@@ -1487,6 +1492,7 @@ export async function runWorkerExec(argv, deps = {}) {
     })
   } finally {
     ;(deps.registerWorkerExit ?? registerWorkerExit)(handle, res.exitCode, { oom: Boolean(res.oom) })
+    inbox?.settle(res.threadId ?? null) // a codex thread id routes a late steer to `codex queue`
     session.settle() // a pool node stashes the transcript in its stream-keyed store before remote-exec tears $WT down
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
@@ -1644,6 +1650,9 @@ async function executePlan(plan, opts, deps) {
   const git = deps.git ?? defaultGit
   for (const j of plan.jobs) prepareResume(j, { git, say })
   deps.sessions.arm(plan) // ledger `running` + the local-only worker session env line
+  const jobLogDir = resolveLogDir({}, env) // WORKER-STEER-3 pointer: kovo-steer.mts finds each job's live log here
+  for (const j of plan.jobs) publishDispatchedStream({ stream: j.stream, backend: resolveModel(j.model, j.serviceTier).backend ?? 'claude',
+    jobLogDir, worktreeDir: j.local.worktree }, env)
   const oversize = plan.jobs.filter((j) => j.seamPreamble === 'skipped:max-prompt-bytes')
   for (const j of oversize) stderr.write(`[kovo-dispatch] SEAM_PREAMBLE_SKIPPED job=${j.stream} reason=max-prompt-bytes\n`)
   const jobCtx = Object.fromEntries(
@@ -1688,6 +1697,8 @@ async function executePlan(plan, opts, deps) {
     const settle = async (bj) => {
       const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       deps.sessions.observe(bj)
+      const claudeSessionId = parseSessionMarker(readOr(bj.logPath, ''))?.sessionId ?? null
+      if (!p.unplanned) settleDispatchedStream({ stream: bj.name, jobLog: bj.logPath ?? null, claudeSessionId }, env)
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
       registry ??= bj.node ? poolRegistry(deps, env) : undefined
       const cool = bj.node ? recordCooldownLease({ node: bj.node, jobKind: p.kind, registry, env, stderr }) : null
