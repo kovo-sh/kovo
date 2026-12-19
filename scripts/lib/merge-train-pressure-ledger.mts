@@ -106,15 +106,18 @@ export type LedgerRow =
       readonly at: string
       readonly kind: 'drop'
       readonly stream: string
-      readonly reason: 'owner_gone'
+      // owner_gone: the parked/released run's dispatcher exited; abandoned: its dispatcher cancelled / timed out.
+      // Neither grants a release: the stream's next dispatch is judged afresh under back-pressure.
+      readonly reason: 'owner_gone' | 'abandoned'
       readonly ownerPid: number
     }
 const ROW_KINDS: readonly LedgerRow['kind'][] = ['admit', 'park', 'release', 'hold', 'drop']
 export type ReleaseRow = Extract<LedgerRow, { kind: 'release' }>
 
-type StreamState =
+// A release is bound to the parked run it freed (`ownerPid`): admission consumes it, and it dies with that run.
+export type StreamState =
   | { readonly kind: 'parked'; readonly row: ParkRow }
-  | { readonly kind: 'released'; readonly cause: ReleaseCause }
+  | { readonly kind: 'released'; readonly cause: ReleaseCause; readonly ownerPid: number }
 export interface LedgerState {
   readonly streams: Map<string, StreamState>
   readonly consumedLandings: Set<string>
@@ -207,14 +210,17 @@ export function applyRow(state: LedgerState, r: LedgerRow): void {
     case 'park':
       state.streams.set(r.stream, { kind: 'parked', row: r })
       return
-    case 'release':
-      state.streams.set(r.stream, { kind: 'released', cause: r.cause })
+    case 'release': {
+      const prior = state.streams.get(r.stream)
+      if (prior?.kind !== 'parked') return // a release only ever frees a parked run (never banked)
+      state.streams.set(r.stream, { kind: 'released', cause: r.cause, ownerPid: prior.row.ownerPid })
       if (r.cause.kind === 'landing') {
         state.consumedLandings.add(landingKey(r.cause))
         state.drainCycle++
       }
       state.lastRelease = r
       return
+    }
     case 'hold':
       state.consumedLandings.add(landingKey(r.cause))
       state.drainCycle++
@@ -265,16 +271,11 @@ export function reconcile(
     applyRow(state, row)
     out.push(row)
   }
-  for (const row of parkedInOrder(state))
-    if (!pidAlive(row.ownerPid))
-      push({
-        v: 1,
-        at,
-        kind: 'drop',
-        stream: row.stream,
-        reason: 'owner_gone',
-        ownerPid: row.ownerPid,
-      })
+  for (const [stream, s] of [...state.streams]) {
+    const ownerPid = s.kind === 'parked' ? s.row.ownerPid : s.ownerPid
+    if (!pidAlive(ownerPid))
+      push({ v: 1, at, kind: 'drop', stream, reason: 'owner_gone', ownerPid })
+  }
   for (const l of landings) {
     if (state.consumedLandings.has(l.key)) continue
     const best = parkedInOrder(state).find(r => Date.parse(r.at) < l.mergedAtMs)

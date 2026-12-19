@@ -35,6 +35,9 @@ type Executor = (
   opts: unknown,
   deps?: unknown,
 ) => Promise<{ exitCode: number; rows: Row[] }>
+const { release } = (await import(
+  pathToFileURL(join(REPO_ROOT, 'scripts/lib/merge-train-pressure.mts')).href
+)) as { release: (stream: string, env: Record<string, string>) => { kind: string } }
 const { withMergeTrainPressure } = (await import(
   pathToFileURL(join(REPO_ROOT, 'scripts/lib/kovo-dispatch-pressure.mts')).href
 )) as {
@@ -179,6 +182,22 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     assert.equal(s.ledger().length, 3)
   })
 
+  test('an operator release admits the parked run once and never bypasses a later dispatch', async t => {
+    const s = sandbox(t)
+    overTarget(s)
+    const h = harness(s)
+    const pending = h.dispatch([job('op')])
+    await until('park', parkedIn(s, 'op'))
+    assert.equal(release('op', s.env).kind, 'released')
+    assert.equal((await pending).exitCode, 0)
+    assert.equal(h.lines.at(-1), '[kovo-dispatch] PRESSURE_ADMIT stream=op why=released')
+    assert.equal(release('op', s.env).kind, 'not_parked', 'a release is never banked')
+    const next = harness(s) // a fresh dispatch (not a re-execution inside the admitted run)
+    const later = await next.dispatch([job('op')], { queueMaxWaitSec: 0 })
+    assert.deepEqual([later.exitCode, later.rows[0]!.detail], [75, 'pressure-park-timeout'])
+    assert.deepEqual([h.executed, next.executed], [[['op']], []])
+  })
+
   test('exempt classes never park while over target; a plain implement run does (negative control)', async t => {
     const s = sandbox(t)
     overTarget(s)
@@ -276,7 +295,7 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     assert.equal((await older).exitCode, 130)
   })
 
-  test('cancel and timeout release the parked stream; unreadable pressure state fails open', async t => {
+  test('cancel and timeout abandon the park without a release; unreadable pressure state fails open', async t => {
     const s = sandbox(t)
     overTarget(s)
     const h = harness(s)
@@ -289,23 +308,26 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
       [130, 'c', 130, 'pressure-park-aborted'],
     )
     const timedOut = await h.dispatch([job('w')], { queueMaxWaitSec: 0 })
+    const fresh = harness(s)
     assert.deepEqual([timedOut.exitCode, timedOut.rows[0]!.detail], [75, 'pressure-park-timeout'])
     assert.deepEqual(h.executed, [])
     assert.deepEqual(
       s
         .ledger()
-        .filter(r => r.kind === 'release')
-        .map(r => [r.stream, r.cause.kind]),
+        .filter(r => r.kind !== 'park')
+        .map(r => [r.kind, r.stream, r.reason]),
       [
-        ['c', 'operator'],
-        ['w', 'operator'],
+        ['drop', 'c', 'abandoned'],
+        ['drop', 'w', 'abandoned'],
       ],
     )
     assert.ok(
-      h.lines.includes(
-        '[kovo-dispatch] PRESSURE_PARK_END stream=c reason=aborted release=released',
-      ),
+      h.lines.includes('[kovo-dispatch] PRESSURE_PARK_END stream=c reason=aborted park=abandoned'),
     )
+    // Regression (infra-54949cce56): the abandoned stream's next dispatch still parks while over target.
+    const again = await fresh.dispatch([job('c')], { queueMaxWaitSec: 0 })
+    assert.deepEqual([again.exitCode, again.rows[0]!.detail], [75, 'pressure-park-timeout'])
+    assert.deepEqual([h.executed, fresh.executed], [[], []])
     assert.equal(h.signals.listenerCount('SIGINT'), 0, 'park listeners are removed')
 
     writeFileSync(join(s.state, 'merge-train-queue.json'), '{not json')
@@ -377,7 +399,7 @@ describe('kovo-dispatch.mjs real process', { concurrency: true }, () => {
     assert.deepEqual(s.ledger(), [])
   })
 
-  test('an over-target run parks before any worker, times out (exit 75) and releases its park', async t => {
+  test('an over-target run parks before any worker, times out (exit 75) and abandons its park', async t => {
     const { root, repo, s, args } = realHost(t)
     const r = await spawnAsync(t, process.execPath, args('--queue-max-wait-sec', '0'), {
       cwd: repo,
@@ -390,13 +412,13 @@ describe('kovo-dispatch.mjs real process', { concurrency: true }, () => {
       s.ledger().map(x => [x.kind, x.stream]),
       [
         ['park', 'feat-p'],
-        ['release', 'feat-p'],
+        ['drop', 'feat-p'],
       ],
     )
     assert.ok(!existsSync(join(root, 'worktrees', 'feat-p')), 'no worker worktree while parked')
   })
 
-  test('SIGINT on a parked run exits 130 and releases the park', async t => {
+  test('SIGINT on a parked run exits 130 and abandons the park (no release)', async t => {
     const { repo, s, args } = realHost(t)
     const exited = spawnAsync(t, process.execPath, args('--queue-poll-ms', '50'), {
       cwd: repo,
@@ -410,10 +432,10 @@ describe('kovo-dispatch.mjs real process', { concurrency: true }, () => {
     assert.equal(r.status, 130, r.stderr)
     assert.notEqual(r.signal, 'SIGINT', 'the parked dispatcher handles SIGINT and exits cleanly')
     assert.deepEqual(
-      s.ledger().map(x => [x.kind, x.stream, x.cause?.kind ?? null]),
+      s.ledger().map(x => [x.kind, x.stream, x.reason ?? null]),
       [
         ['park', 'feat-p', null],
-        ['release', 'feat-p', 'operator'],
+        ['drop', 'feat-p', 'abandoned'],
       ],
     )
   })
