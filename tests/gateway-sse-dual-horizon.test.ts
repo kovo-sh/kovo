@@ -12,9 +12,9 @@ import { test, type TestContext } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import {
   type HostTick,
-  sseHorizonAttestsAbsence,
+  streamHorizonAttestsAbsence,
   type StreamHorizon,
-} from '../src/server/boundary/egress/gateway-sse.ts'
+} from '../src/server/core/http/stream-horizon.ts'
 import { type Grant, RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { SecondOrderStore } from '../src/server/boundary/transport/canary-broker.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
@@ -128,7 +128,7 @@ test('idle_window cut: dispatched events are complete units, forwarded redacted;
   )
   assertTicksIncrease(capture.events, capture.horizon)
   assert.equal(
-    sseHorizonAttestsAbsence(capture.horizon),
+    streamHorizonAttestsAbsence(capture.horizon),
     false,
     'H1 idle-window absence is declined',
   )
@@ -155,7 +155,7 @@ test('trailing fragment never credits as an event and blocks absence even at eof
     ['done'],
     'the unterminated event is not dispatched',
   )
-  assert.equal(sseHorizonAttestsAbsence(capture.horizon), false)
+  assert.equal(streamHorizonAttestsAbsence(capture.horizon), false)
 })
 
 test('complete_eof with no trailing fragment is the only horizon that attests absence', async t => {
@@ -174,7 +174,7 @@ test('complete_eof with no trailing fragment is the only horizon that attests ab
     ['message', 'b'],
   )
   assertTicksIncrease(capture.events, capture.horizon)
-  assert.equal(sseHorizonAttestsAbsence(capture.horizon), true)
+  assert.equal(streamHorizonAttestsAbsence(capture.horizon), true)
   const telemetry = seen.find(e => e.kind === 'broker.response.sse_capture')
   assert.equal(telemetry?.detail?.['absenceAttested'], true)
   assert.equal(telemetry?.detail?.['linksTruncated'], false)
@@ -190,7 +190,7 @@ test('absence allow-list: every cut kind declines regardless of trailing fragmen
         linksTruncated: true,
         settledTick: tick,
       }
-      assert.equal(sseHorizonAttestsAbsence(horizon), false, `${kind}/${trailingFragment}`)
+      assert.equal(streamHorizonAttestsAbsence(horizon), false, `${kind}/${trailingFragment}`)
     }
   }
   const eof = (trailingFragment: boolean): StreamHorizon => ({
@@ -199,8 +199,8 @@ test('absence allow-list: every cut kind declines regardless of trailing fragmen
     linksTruncated: false,
     settledTick: tick,
   })
-  assert.equal(sseHorizonAttestsAbsence(eof(false)), true)
-  assert.equal(sseHorizonAttestsAbsence(eof(true)), false)
+  assert.equal(streamHorizonAttestsAbsence(eof(false)), true)
+  assert.equal(streamHorizonAttestsAbsence(eof(true)), false)
 })
 
 test('a non-SSE exchange carries no sseCapture', async t => {
