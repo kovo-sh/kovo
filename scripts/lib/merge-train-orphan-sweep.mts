@@ -763,7 +763,15 @@ function prepareJob(
     brief = buildOrphanRepairBrief(entry, { tail, kernelFiles: kernelFiles ?? [] })
   }
   const { repo, say, processes } = io // a cutover-shaped stream's brief must carry a Deliverable Check (brief lint)
-  brief += orphanDeliverableCheck({ repo, stream: ticket.stream, sha: entry.sha, processes, say })
+  const check = orphanDeliverableCheck({
+    repo,
+    stream: ticket.stream,
+    sha: entry.sha,
+    processes,
+    say,
+  })
+  if (check.kind === 'escalate') return check // deterministic: escalated once, never re-tried at this sha
+  brief += check.text
   mkdirSync(dir, { recursive: true })
   const fileStem = `${ticket.stream}-${entry.sha.slice(0, 12)}`
   const promptFile = resolve(dir, `${fileStem}.md`)
