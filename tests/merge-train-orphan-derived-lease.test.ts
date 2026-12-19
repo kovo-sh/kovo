@@ -1,7 +1,7 @@
 /**
  * scripts/lib/merge-train-orphan-derived-lease.mts through the real orphan sweep: a hand-enqueued (unleased)
  * GATE_FAILED ticket gets a lease derived from its own branch diff (changed files + their same-named tests), recorded
- * on the ticket as `leaseSource: 'derived'`, and one repair dispatch whose real `kovo-dispatch --dry-run` plan carries
+ * on the ticket apart from its enqueue lease (`derivedLease`, `lease` stays null), and one repair dispatch whose real `kovo-dispatch --dry-run` plan carries
  * that lease into the pre-landing lease gate. An unreadable diff escalates `unleased_branch` (fail closed); a kernel
  * diff keeps the kernel lane (`--kernel-review`, `allowKernel`). Real git repos, real queue, real dispatcher planning.
  */
@@ -99,8 +99,8 @@ describe('orphan repair derives a lease for an unleased ticket', () => {
     const derived = ['docs/widget.md', 'src/widget.ts', 'tests/widget.test.ts']
     assert.equal(launched.length, 1, says.join('\n'))
     assert.ok(!says.some(l => /ORPHAN_REPAIR_ESCALATED/.test(l)), says.join('\n'))
-    assert.deepEqual(ticket.lease, { globs: derived, allowLedgers: false })
-    assert.equal(ticket.leaseSource, 'derived')
+    assert.deepEqual(ticket.derivedLease, { sha: f.sha, globs: derived, allowLedgers: false })
+    assert.equal(ticket.lease, null, 'the enqueue lease stays the owner\'s (unleased)')
     const args = launched[0]!.args
     assert.deepEqual(args.slice(-2), ['--pool', 'auto'], 'a non-kernel diff keeps the pool lane')
     assert.deepEqual(manifestOf(args).jobs[0]!.lease, derived)
@@ -121,12 +121,12 @@ describe('orphan repair derives a lease for an unleased ticket', () => {
   test('an explicit lease at enqueue replaces the derived one (never re-derived over it)', () => {
     const f = handBranchRepo(['src/widget.ts'])
     const { ticket, state } = sweepHandTicket(f.dir, f.sha)
-    assert.equal(ticket.leaseSource, 'derived')
+    assert.equal(ticket.derivedLease.sha, f.sha)
     const file = join(state, 'merge-train-queue.json')
     q.enqueueBranch({ branch: BRANCH, sha: f.sha, lease: ['src/**'] }, { file })
     const after = q.readQueue(file).entries[0] as Rec
     assert.deepEqual(after.lease, { globs: ['src/**'], allowLedgers: true })
-    assert.equal(after.leaseSource, undefined)
+    assert.equal(after.derivedLease, undefined)
   })
 
   test('an unreadable branch diff escalates unleased_branch: no dispatch, no lease recorded', () => {
@@ -141,7 +141,7 @@ describe('orphan repair derives a lease for an unleased ticket', () => {
     assert.equal(ticket.orphanRepairEscalation.reason, 'unleased_branch')
     assert.match(ticket.orphanRepairEscalation.detail, /unreadable/)
     assert.equal(ticket.lease, null)
-    assert.equal(ticket.leaseSource, undefined)
+    assert.equal(ticket.derivedLease, undefined)
     assert.equal(ticket.orphanRepairPendingSha, undefined, 'the pending marker is cleared')
     const ledger = readFileSync(join(state, 'dispatch-rejections.jsonl'), 'utf8')
     assert.match(ledger, /ORPHAN_REPAIR_ESCALATED:unleased_branch/)
@@ -157,7 +157,7 @@ describe('orphan repair derives a lease for an unleased ticket', () => {
     const f = handBranchRepo([kernelFile])
     const { launched, says, ticket } = sweepHandTicket(f.dir, f.sha, [kernelFile])
     assert.equal(launched.length, 1, says.join('\n'))
-    assert.deepEqual(ticket.lease, { globs: [kernelFile], allowLedgers: false })
+    assert.deepEqual(ticket.derivedLease, { sha: f.sha, globs: [kernelFile], allowLedgers: false })
     const args = launched[0]!.args
     assert.ok(args.includes('--kernel-review'), args.join(' '))
     assert.ok(!args.includes('--pool'), args.join(' '))

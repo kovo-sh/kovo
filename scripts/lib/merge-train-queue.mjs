@@ -423,7 +423,8 @@ export function enqueueBranch(
     const self = { branch, stream: fields.stream, slice: fields.slice, state: 'queued' }
     for (const line of reslice.supersedeSameSha(q, same, fields, at)) log(line)
     for (const line of reslice.retireOlderSlices(q, self, at)) log(line)
-    if (lease && cur) delete cur.leaseSource // an explicit lease replaces an orphan-sweep derived one
+    // An explicit lease, or a new head, retires an orphan-sweep derived lease (re-derived per sha; never `lease`).
+    if (cur && (lease || cur.sha !== sha)) delete cur.derivedLease
     if (cur && cur.sha === sha) {
       // Same head: only ever ADD facts (a bare discovery re-enqueue never erases a worker's attestation).
       cur.stream = ticket.stream ? fields.stream : cur.stream

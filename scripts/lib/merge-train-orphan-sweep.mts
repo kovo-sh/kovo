@@ -10,7 +10,7 @@
  * The dispatch is `kovo-dispatch.mjs --dag <one-node manifest> --auto-merge`. The node keeps the ticket's recorded
  * landing `lease` (globs + allowLedgers), so the repair lands through the same pre-landing lease gate and post-run
  * lease audit as the original DAG node. An unleased ticket (a hand enqueue: `lease: null`) gets a lease derived from its
- * branch diff (merge-train-orphan-derived-lease.mts; recorded `leaseSource: 'derived'`) and repairs the same way; one
+ * branch diff (merge-train-orphan-derived-lease.mts; recorded apart as `derivedLease`) and repairs the same way; one
  * whose diff is unreadable escalates `unleased_branch`. A ticket enqueued before leases were recorded (no `lease`
  * field) is never repaired unattended (ORPHAN_REPAIR_DEFERRED).
  *
@@ -132,8 +132,11 @@ export interface QueueEntry {
   failure?: { readonly summary?: string } | null
   /** Landing lease recorded at enqueue (null = unleased); absent on tickets enqueued before leases were recorded. */
   lease?: TicketLease | null
-  /** `'derived'`: `lease` was derived from the branch diff by the orphan sweep (re-derived per sha); absent = recorded. */
-  leaseSource?: 'derived'
+  /**
+   * The orphan sweep's repair lease for an unleased ticket (merge-train-orphan-derived-lease.mts), derived from the
+   * branch diff at `sha`. Never `lease`: only the owner's enqueue lease fences a moved head or a re-enqueue.
+   */
+  derivedLease?: DerivedLease
   /** Merge-train lane recorded at enqueue (merge-train-priority.mts `entryPriority`; absent = `normal`). */
   priority?: unknown
   orphanRepairAt?: string
@@ -167,6 +170,10 @@ export interface QueueEntry {
 export interface TicketLease {
   readonly globs: readonly string[]
   readonly allowLedgers: boolean
+}
+/** A repair lease the orphan sweep derived from the ticket's branch diff at `sha` (re-derived per sha). */
+export interface DerivedLease extends TicketLease {
+  readonly sha: string
 }
 interface DispatchObservation {
   readonly pid: number
