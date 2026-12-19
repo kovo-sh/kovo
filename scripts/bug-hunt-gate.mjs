@@ -20,9 +20,9 @@
  *   | --mark-audited <sha> [--advance-rotation 2] [--summary <json>] | --record-finding <json>
  * Exit: 0 ok (any action) | 1 bad input | 2 corrupt ledger / git failure.
  */
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { resolveKovoStateDir, resolveKovoStatePath } from './lib/kovo-state-dir.mts'
@@ -203,17 +203,43 @@ const unquote = p => p.replace(/^.* -> /, '').replace(/^"|"$/g, '')
 const porcelainPaths = out =>
   out.split('\n').flatMap(l => (l.length > 3 ? [unquote(l.slice(3))] : []))
 
-/** Dirty files across every non-main worktree, so auto-fix dispatch never collides with a lease. */
-export function activeLeases(repo) {
+const realOrSelf = p => {
+  try {
+    return realpathSync(p)
+  } catch {
+    return resolve(p) // not created yet: nothing can live inside it, so the lexical path is exact
+  }
+}
+/** `${KOVO_CACHE_DIR:-~/.cache/kovo}/tmp`: where the host checks out its own detached gate/review worktrees. */
+const hostTmpRoot = env =>
+  realOrSelf(join(env.KOVO_CACHE_DIR?.trim() || join(homedir(), '.cache', 'kovo'), 'tmp'))
+const isInside = (path, root) => {
+  const rel = relative(root, realOrSelf(path))
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
+/**
+ * Dirty files across every non-main worktree, so auto-fix dispatch never collides with a lease. Host-owned
+ * temp worktrees (detached AND under `${KOVO_CACHE_DIR}/tmp`: warm gate slots, merge manifests, post-merge
+ * reviews) are not agent leases and are skipped; the count stays visible in `skippedHostWorktrees`. Every
+ * branch-carrying worktree is kept wherever it lives.
+ */
+export function activeLeases(repo, env = process.env) {
   const blocks = (git(repo, ['worktree', 'list', '--porcelain'], true) ?? '').split('\n\n')
+  const tmpRoot = hostTmpRoot(env)
   const files = new Set()
   const worktrees = []
+  let skippedHostWorktrees = 0
   blocks.forEach((block, idx) => {
     const lines = block.split('\n')
     const path = lines.find(l => l.startsWith('worktree '))?.slice(9)
     const branch = lines.find(l => l.startsWith('branch '))?.slice(18) ?? null
     const skip = lines.includes('bare') || lines.some(l => l.startsWith('prunable'))
     if (idx === 0 || !path || skip || branch === 'main' || !existsSync(path)) return
+    if (branch === null && lines.includes('detached') && isInside(path, tmpRoot)) {
+      skippedHostWorktrees += 1
+      return
+    }
     const status = git(path, ['status', '--porcelain', '--untracked-files=all'], true)
     const dirty = status === null ? [] : porcelainPaths(status)
     if (dirty.length) worktrees.push({ path, branch, dirty: dirty.length })
@@ -223,6 +249,7 @@ export function activeLeases(repo) {
   return {
     activeLeaseFiles: sorted.slice(0, MAX_LEASE_FILES),
     activeLeaseFilesTruncated: sorted.length > MAX_LEASE_FILES,
+    skippedHostWorktrees,
     worktrees,
   }
 }
