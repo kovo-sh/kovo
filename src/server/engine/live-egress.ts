@@ -119,6 +119,8 @@ export type V9EngineHttpRequest = EngineHttpRequest & {
   readonly rawRateLimitProbe?: true
   /** Host custody stamper (prove-host minted challenges), bound to the recorded exchange id in the fact log. */
   readonly hostCustody?: ProveExchangeStamper
+  /** The sending prove round's host canary ledger plaintexts (`attestBinaryUpload`); absent = no prove round's hop. */
+  readonly roundMints?: readonly string[]
   /** C47-MWPI W1-S5: the prove round's held `EXCLUSIVE_PROVE` quiesce lease (its hops re-enter it on the broker). */
   readonly quiesce?: V9QuiesceHold
   /** C93 M1: a non-lease hop's host-stamped caller: its worker-scoped broker assignment (jar budget + quiesce). */
@@ -526,7 +528,10 @@ function recordV9Exchange(
   const callerHeaders = asRawCallerHeaders(sent.headers ?? {})
   const sentBody = recordedRequestBody(req)
   // The fact keeps a binary payload as a digest only: attest its carried canaries while the sent bytes are in hand.
-  const binaryUploadCanariesCarried = attestBinaryUpload(requestBinaryPayloads(req))
+  const binaryUploadCanariesCarried = attestBinaryUpload(
+    requestBinaryPayloads(req),
+    req.roundMints ?? [],
+  )
   // Read the host clock once, as the response lands: the fact log's startedAt/endedAt is the clock OOB custody binds to.
   const clock = liveExchangeWallClock({ sentAtMs: sent0.atMs, durationMs: res.durationMs })
   e.metrics.probesSent += 1

@@ -8,7 +8,10 @@
  * size and CRC-32; otherwise (truncated, spoofed `PK` header, malformed, encrypted / unknown method, corrupt, or past
  * the registered inflate / window ceilings) the upload is `opaque` (fail closed). A `scanned` upload stamps the whole
  * host canaries of every byte view (raw bytes, member names, member contents) and the digest of every canary-alphabet
- * window of each view's decoded spellings (the kernel's own `decodedPlaneSpellings`), never the bytes themselves.
+ * window of each view's decoded spellings (the kernel's own `decodedPlaneSpellings`), never the bytes themselves. It
+ * also stamps every one of THIS round's host-minted formatted (`@kovo-mint.invalid` email / url) and ledger (`slug` /
+ * `uuid`) canaries (`roundMints`, the round's host canary ledger plaintexts) a view carries as a whole token: a value
+ * the round never minted is never attested, however mint-shaped (the kernel re-checks it against `hostMints`).
  */
 import { inflateRawSync } from 'node:zlib'
 import { isHighEntropyTenancyCanary } from '../../../kernel/support/value-provenance.ts'
@@ -19,6 +22,7 @@ import {
   type BinaryUploadOpaqueReason,
 } from '../../../kernel/support/missing-authentication-binary-upload.ts'
 import { decodedPlaneSpellings } from '../../../kernel/causal/anon-read-entitlement.ts'
+import { containsToken } from '../../../kernel/support/missing-authentication-anon-carriers.ts'
 import { crc32 } from '../../../core/http/inflate.ts'
 import {
   parseZipDirectory,
@@ -105,13 +109,17 @@ function windowRuns(text: string): string[] {
 }
 
 /**
- * The host attestation of a request's binary upload payloads; `undefined` when it sent none (a text-only body). Throws
- * only on a host defect (never on hostile bytes: every structural doubt is `opaque`).
+ * The host attestation of a request's binary upload payloads; `undefined` when it sent none (a text-only body).
+ * `roundMints` is the sending prove round's host canary ledger (plaintexts; empty for a hop no prove round sent): only
+ * those exact values are attested beside the `kovo_*` seed grammar. Throws only on a host defect (never on hostile
+ * bytes: every structural doubt is `opaque`).
  */
 export function attestBinaryUpload(
   payloads: readonly Uint8Array[],
+  roundMints: readonly string[],
 ): BinaryUploadCanariesCarried | undefined {
   if (payloads.length === 0) return undefined
+  const minted = [...new Set(roundMints)].filter(m => m.length > 0)
   const canaries = new Set<string>(),
     windows = new Set<string>(),
     budget = { left: BINARY_UPLOAD_INFLATE_MAX_BYTES }
@@ -121,6 +129,7 @@ export function attestBinaryUpload(
       for (const text of payloadViews(bytes, budget).flatMap(viewTexts)) {
         for (const t of text.split(/[^A-Za-z0-9_-]+/))
           if (isHighEntropyTenancyCanary(t)) canaries.add(t)
+        for (const m of minted) if (containsToken(text, m)) canaries.add(m)
         for (const run of windowRuns(decodedPlaneSpellings(text, text))) {
           for (let i = 0; i + CANARY_WINDOW_CHARS <= run.length; i++) {
             windows.add(run.slice(i, i + CANARY_WINDOW_CHARS))
