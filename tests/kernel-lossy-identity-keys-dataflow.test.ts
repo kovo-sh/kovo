@@ -18,7 +18,10 @@ import { describe, test } from 'node:test'
 import type { CompositeProofReceipt, HostTranscriptEntry } from '../src/server/composite-receipt.ts'
 import type { AttestedExchangeRef, AttestedObjectId } from '../src/shared/brands.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { crossTenantGrantWindow } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
@@ -90,6 +93,7 @@ describe('(a) grant-window-hops: an unquoted 20-digit share code is issued as it
         ledger: [...s.arms.values()],
         entityPath: null,
         hostMints: [],
+        issuedExemptions: NO_ISSUED_EXEMPTIONS,
       },
       s.p,
     )

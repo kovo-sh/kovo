@@ -547,10 +547,12 @@ const PAIRS: readonly Pair[] = [
     'owner revocation: a seizure the owner credential still holds vs a revoked owner session',
     'r305-rehome-owner-session-revoked-fp',
   ),
+  // intra_tenant_role custody: intentionally stays at the kernel value layer (no cross-tenant canonical_op_denied arm).
   custodyPair(
     'shared catalog: a private projection vs a catalog row every tenant reads',
     'r305-private-read-shared-catalog-fp',
   ),
+  // intra_tenant_role custody: intentionally stays at the kernel value layer (no cross-tenant canonical_op_denied arm).
   custodyPair(
     'prior viewer sight: a private projection vs a value the viewer already saw',
     'r305-private-read-viewer-prior-sight-fp',
@@ -582,6 +584,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
   test('[host] the live rehome producer reproduces every recorded rehome pin on the vulnerable wire', () => {
     const pins: ReadonlyArray<readonly [readonly CorpusExchange[], RehomePin]> = [
       [seizureTwin, SEIZURE.rehomePin],
+      [attach('prober_b'), ATTACH_PIN],
       ...[
         'r305-rehome-shared-board-member-detach-fp',
         'r305-rehome-paginated-list-slide-fp',
@@ -599,6 +602,50 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
     for (const pair of PAIRS)
       if ((await pair.cleanTwin()) === CONFIRMED) confirmedTwins.push(pair.name)
     assert.deepEqual(confirmedTwins, [])
+  })
+
+  test('[host] read-side canonical_op_denied cites the outsider twin served before the plant', async () => {
+    const spec: SensitiveDisclosureCausalSpec = {
+      mode: 'secret_mint',
+      plant: 'plant',
+      lowBefore: 'low',
+      exposure: 'exposure',
+      fieldPath: ['memo'],
+      withheldPair: { kind: 'untagged' },
+    }
+    // Numeric ids: the shared decoder templates both previews onto one operation (`GET /api/notes/:id/preview`).
+    const at41 = (steps: readonly Step[]) =>
+      steps.map(st => (st.path === PREVIEW ? { ...st, path: '/api/notes/41/preview' } : st))
+    const twin: Step = {
+      id: 'twin',
+      who: 'outsider',
+      path: '/api/notes/7/preview',
+      status: 200,
+      response: { id: 'n-9', title: 'own' },
+    }
+    const settle = async (steps: readonly Step[]) => {
+      const r = hostRound(steps)
+      const out = await settleSensitiveDisclosureCausal(r.core, r.state, spec)
+      assert.ok(out.kind === 'evaluated', JSON.stringify(out))
+      return out
+    }
+    const [low, ...rest] = at41(disclosureSteps(403))
+    const cited = await settle([twin, low!, ...rest])
+    assert.ok(cited.result.ok, JSON.stringify(cited.result))
+    assert.deepEqual(cited.request.boundary.control, {
+      kind: 'canonical_op_denied',
+      ctrl: 'outsider',
+      peerOwn: 'twin',
+      tenancy: 'cross_tenant',
+    })
+    // A twin recorded after the victim's plant is never the capability witness: the bare peer_denied stays.
+    const late = await settle([low!, rest[0]!, twin, ...rest.slice(1)])
+    assert.equal(late.request.boundary.control.kind, 'peer_denied')
+    // The served outsider (clean twin) still voids the boundary even beside a capability twin (0 FP).
+    assert.equal(
+      await hostDisclosure([twin, ...at41(disclosureSteps(200))], spec),
+      'unarmed:third_tenant_control_missing.peer_not_denied',
+    )
   })
 
   test('[host] a cross-tenant wire_attested_private projection confirms; a masked canonical read owns no target', async () => {
