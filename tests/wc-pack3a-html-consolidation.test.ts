@@ -89,16 +89,21 @@ describe('one canonical character-reference decoder', () => {
     assert.deepEqual(htmlTableRecords(table), [{ owner: 'A \u00a9 B' }])
   })
 
-  it('veto-direction readback decoding widens: a doubly escaped or case-folded canary spelling is preexisting', () => {
+  it('readback canary decoding is one browser pass: referenced spellings are preexisting, double-encoded ones are not', () => {
     const canary = 'kovo_canary_42'
     const after = { text: `<ul><li>${canary}</li></ul>`, json: undefined, isHtml: true }
     for (const spelled of [
-      'kovo&LOWBAR;canary_42',
-      '&amp;#107;ovo_canary_42',
       'kovo&lowbar;canary&UnderBar;42',
+      '&#0000107;ovo_canary_42',
+      '&#x6b;ovo&#95canary_42',
     ]) {
       const before = { text: `<ul><li>${spelled}</li></ul>`, json: undefined, isHtml: true }
       assert.equal(canaryReadbackDelta(before, after, canary), 'canary_preexisting', spelled)
+    }
+    // A browser renders these literally (no second pass, no case-folded name), so they never carry the canary.
+    for (const spelled of ['&amp;#107;ovo_canary_42', 'kovo&LOWBAR;canary_42']) {
+      const before = { text: `<ul><li>${spelled}</li></ul>`, json: undefined, isHtml: true }
+      assert.deepEqual(canaryReadbackDelta(before, after, canary), ['html_text_node@8'], spelled)
     }
     const clean = { text: '<ul><li>other</li></ul>', json: undefined, isHtml: true }
     assert.deepEqual(canaryReadbackDelta(clean, after, canary), ['html_text_node@8'])

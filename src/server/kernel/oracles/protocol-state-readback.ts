@@ -308,11 +308,11 @@ const isPlainCanaryChar = (c: string): boolean =>
   isAsciiLetter(c) || isAsciiDigit(c) || c === '-' || c === '_'
 
 /**
- * Veto-direction decode for plain `[A-Za-z0-9_-]` canary checks: the canonical WHATWG decoder's `text` superset (full
- * named table incl. `&lowbar;` / `&UnderBar;`, numeric refs with any leading zeros, `;` optional). Every reader below
- * only REJECTS on a decoded hit, so decoding more spellings can only widen a veto.
+ * Canary-check decode for plain `[A-Za-z0-9_-]` canaries: the canonical WHATWG decoder's single browser pass (exact
+ * named references incl. `&lowbar;` / `&UnderBar;`, numeric references with any leading zeros, `;` optional). Exactly
+ * one pass: a double-encoded `&amp;#...;` renders literally in a browser, so it never hides (or vetoes) a canary.
  */
-const decodeHtmlCanaryRefs = (raw: string): string => decodeHtmlCharRefs(raw, 'text')
+const decodeHtmlCanaryRefs = (raw: string): string => decodeHtmlCharRefs(raw, 'attribute')
 
 /** Where a sentinel spliced at `at` tokenizes (`html-wire-codec.ts`): `data` (outside `<template>`), `inert`, `none`. */
 function probeAt(html: string, at: number): 'data' | 'inert' | 'none' {
