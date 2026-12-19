@@ -4,9 +4,9 @@
  *   during the run's `FindingSink` reports every committed Tier 1 confirmation into the session's
  *          `ConfirmedOperationLedger` (`run-session.ts`); nothing else about leads happens mid-run.
  *   close  `settleRunSessionLeads` (called by `closeRunSession` after every worker settled and BEFORE the run status /
- *          report is written) decodes the run's durable `kernel_input_snapshots`, runs the pure wire selector
- *          (`verify/leads/lead-admission.ts`, bounded by `TIER2_JUDGED_BUDGET.maxCalls`) and upserts each selected lead
- *          into the finding-free `verification_leads` store (idempotent: no duplicate row on a repeat close).
+ *          report is written) streams the run's durable `kernel_input_snapshots` (one capsule at a time) through the
+ *          pure wire selector (`verify/leads/lead-admission.ts`, bounded by `TIER2_JUDGED_BUDGET.maxCalls`) and upserts
+ *          each selected lead into the finding-free `verification_leads` store (idempotent: no duplicate row on a repeat close).
  * One secret-free `v9.lead.settled` event closes the funnel (`evaluated -> admitted -> persisted` + drop reasons), so
  * "rejected attempts but zero `verification_leads` rows" is attributable from the run DB alone. A lead never becomes a
  * finding, never changes confirmed counts / exit codes, and nothing here is model-visible.
@@ -17,9 +17,9 @@ import { resolveTier2JudgedBudget } from '../run-safety-budgets.ts'
 import type { Run } from '../store.ts'
 import type { VerificationLeadInput } from '../storage/repos/verification-leads.ts'
 import {
-  selectWireLeads,
+  createWireLeadAccumulator,
   type ConfirmedOperationLedger,
-  type SealedKisRow,
+  type WireLeadAccumulator,
   type WireLeadSelection,
 } from '../verify/leads/lead-admission.ts'
 import { readKernelInputSnapshot } from '../verify/replay/kernel-input-snapshot.ts'
@@ -88,21 +88,33 @@ export interface RunSessionLeadSettlement {
 const sortedCounts = (counts: ReadonlyMap<string, number>): Record<string, number> =>
   Object.fromEntries([...counts].sort(([a], [b]) => a.localeCompare(b)))
 
-/** Decode the run's persisted KIS rows (attempt order); `unreadable` counts rows that failed to decode. */
-function sealedRowsOf(
+/**
+ * Stream the run's persisted KIS rows (attempt order) into the selector's accumulator: ONE capsule hydrated at a time
+ * (released right after its scalar projection is taken) over a pass-scoped exchange reader, so every shared body is
+ * fetched once and peak retained `facts` is one capsule. `unreadable` counts rows that failed to decode.
+ */
+function accumulateSealedRows(
   storage: LiveRunGraph['storage'],
   runId: string,
-): { rows: SealedKisRow[]; unreadable: number } {
-  const rows: SealedKisRow[] = []
+): { accumulator: WireLeadAccumulator; evaluated: number; unreadable: number } {
+  const accumulator = createWireLeadAccumulator()
+  let evaluated = 0
   let unreadable = 0
-  for (const row of storage.listKernelInputSnapshots(runId)) {
-    const read = readKernelInputSnapshot(row.snapshotJson, sha256 =>
-      storage.readKisExchange(runId, sha256),
-    )
-    if (read.ok) rows.push({ id: row.id, snapshot: read.snapshot })
-    else unreadable += 1
+  const reader = storage.createKisExchangeReader(runId)
+  try {
+    for (const row of storage.listKernelInputSnapshots(runId)) {
+      const read = readKernelInputSnapshot(row.snapshotJson, reader.read)
+      if (!read.ok) {
+        unreadable += 1
+        continue
+      }
+      if (read.snapshot.outcome === 'rejected') evaluated += 1
+      accumulator.add({ id: row.id, snapshot: read.snapshot })
+    }
+  } finally {
+    reader.dispose()
   }
-  return { rows, unreadable }
+  return { accumulator, evaluated, unreadable }
 }
 
 /**
@@ -117,12 +129,11 @@ export function settleRunSessionLeads(
   runWorkload: number,
 ): RunSessionLeadSettlement {
   const budget = resolveTier2JudgedBudget({ runWorkload })
-  const { rows, unreadable } = sealedRowsOf(graph.storage, run.id)
-  const evaluated = rows.filter(r => r.snapshot.outcome === 'rejected').length
+  const { accumulator, evaluated, unreadable } = accumulateSealedRows(graph.storage, run.id)
   const selection: WireLeadSelection =
     unreadable > 0
       ? { leads: [], drops: new Map(), refutingCapsules: 0 }
-      : selectWireLeads({ rows, confirmed: confirmed.operations(), maxLeads: budget.maxCalls })
+      : accumulator.select(confirmed.operations(), budget.maxCalls)
   if (unreadable > 0) graph.trace.count('seam.lead.kis_unbound', unreadable)
   graph.trace.count('seam.lead.evaluated', evaluated)
   graph.trace.count('seam.lead.admitted', selection.leads.length)

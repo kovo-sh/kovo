@@ -49,6 +49,7 @@ import { createWorkerShellPool } from '../engine/worker-shell-pool.ts'
 import { releaseRunProviderCircuit } from '../engine/run-provider-circuit.ts'
 import { resolveTier2JudgedBudget, resolveTier2JudgedWallMs } from '../run-safety-budgets.ts'
 import type { StoredVerificationLead } from '../storage/repos/verification-leads.ts'
+import type { KisExchangeReader } from '../store.ts'
 import {
   runTier2JudgedPass,
   type AttorneyBrief,
@@ -142,18 +143,46 @@ function judgedEvent(
   }
 }
 
-/** Every open lead's sealed snapshot, read once (an unreadable capsule resolves `null`: that lead stays Tier 3). */
-function snapshotsOf(session: Tier2JudgedSession): Map<string, KernelInputSnapshotV1> {
+/** The pass's lead -> sealed snapshot source; `dispose` releases its exchange reader once the pass ends. */
+interface LeadSnapshotSource {
+  readonly snapshotOf: (lead: StoredVerificationLead) => KernelInputSnapshotV1 | null
+  readonly dispose: () => void
+}
+
+/**
+ * Lazily hydrates ONLY the passed leads' sealed snapshots (an unreferenced run capsule is never decoded), on demand
+ * inside the pass (so a fault settles `failed`), over one pass-scoped exchange reader. An unreadable capsule resolves
+ * `null`: that lead stays Tier 3.
+ */
+function leadSnapshotSource(
+  session: Tier2JudgedSession,
+  leads: readonly StoredVerificationLead[],
+): LeadSnapshotSource {
   const { storage } = session.graph
   const runId = session.run.id
-  const out = new Map<string, KernelInputSnapshotV1>()
-  for (const row of storage.listKernelInputSnapshots(runId)) {
-    const read = readKernelInputSnapshot(row.snapshotJson, sha =>
-      storage.readKisExchange(runId, sha),
-    )
-    if (read.ok) out.set(row.id, read.snapshot)
+  const wanted = new Set(leads.flatMap(l => (l.kisSnapshotId === null ? [] : [l.kisSnapshotId])))
+  let json: Map<string, string> | null = null
+  let reader: KisExchangeReader | null = null
+  return {
+    snapshotOf: lead => {
+      if (lead.kisSnapshotId === null) return null
+      json ??= new Map(
+        storage
+          .listKernelInputSnapshots(runId)
+          .filter(row => wanted.has(row.id))
+          .map(row => [row.id, row.snapshotJson]),
+      )
+      const snapshotJson = json.get(lead.kisSnapshotId)
+      if (snapshotJson === undefined) return null
+      reader ??= storage.createKisExchangeReader(runId)
+      const read = readKernelInputSnapshot(snapshotJson, reader.read)
+      return read.ok ? read.snapshot : null
+    },
+    dispose: () => {
+      reader?.dispose()
+      json = null
+    },
   }
-  return out
 }
 
 type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
@@ -280,7 +309,7 @@ export function startTier2JudgedPass(
     maxWallMs,
   )
   let recording = true
-  let snapshots: Map<string, KernelInputSnapshotV1> | null = null // read inside the pass: a fault settles `failed`
+  const snapshots = leadSnapshotSource(session, leads)
   const record = (
     lead: StoredVerificationLead,
     verdict: Parameters<typeof session.graph.storage.recordPolicyCorroboratedAssessment>[2],
@@ -292,10 +321,7 @@ export function startTier2JudgedPass(
   const pass = runTier2JudgedPass({
     repo: intake.repo,
     leads,
-    snapshotOf: lead => {
-      snapshots ??= snapshotsOf(session)
-      return lead.kisSnapshotId === null ? null : (snapshots.get(lead.kisSnapshotId) ?? null)
-    },
+    snapshotOf: snapshots.snapshotOf,
     record,
     attorney: binding.port,
     liveness: DEAD_CODE_LIVENESS,
@@ -306,6 +332,7 @@ export function startTier2JudgedPass(
   // The pass resolves at the wall abort itself (every lead races the signal): completed verdicts are already persisted.
   return pass.then(async end => {
     recording = false
+    snapshots.dispose()
     clearTimeout(timer)
     wall.abort(new Error('Tier 2 Judged pass ended'))
     const common = {
