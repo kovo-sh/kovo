@@ -6,7 +6,7 @@
   "description": "DJ-K2 R3-05 rejecting FP (tenancy_canary secondary_fk_write): victim-minted small-int FK 42 with a prober-denied / victim-served exact read pair and no prober-tenant collision; the only unissued-id control on the probe op answered 500 and carried TWO high-entropy canaries (title, description). The later prober listing renders rows by title only: it shows the prober's own same-op write AND the control row by its title canary (wire proof the 5xx committed) while omitting the control's description canary and the swapped integer 9137. A no-persist witness needs EVERY control canary unseen, so as recorded it MUST reject with baseline_id_invalid (subReason small_int_fk_unproven); the 1-change twin whose listing omits the control row confirms.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/tenancy-secondary-fk-minted-int.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],

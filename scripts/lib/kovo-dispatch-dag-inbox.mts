@@ -23,7 +23,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { assertAgentDocsDispatchLeases } from '../check-agent-docs-author.mts'
+import { assertAgentDocsDispatchLeases } from './agent-docs-dispatch.mts'
 import {
   GEMINI_OPT_IN_KEYS,
   geminiDispatchRefusal,

@@ -5,10 +5,9 @@
  * Every class is compiled INSIDE the proof realm from realm intrinsics (so `.constructor.constructor` lands on the
  * realm `Function`, which `codeGeneration.strings: false` disables); host functions live only in the bridge
  * closure and hand back realm values through the membrane. Nothing here touches `fs` / `process` / the network:
- * bytes stay in memory, and a `FormData` / `Blob` `kovo.http` body rides the ONE existing binary-carrier path
- * (`multipart` parts / byte `body`) of the shared request encoder (`realmBodyCarrierOf`).
+ * bytes stay in memory, and a `FormData` / `Blob` `kovo.http` carrier is projected from its host snapshot
+ * (`realmBinarySnapshotOf`) by `prove-form-carriers.ts`.
  */
-import { isUtf8 } from 'node:buffer'
 import { webcrypto } from 'node:crypto'
 import { isUint8Array } from 'node:util/types'
 import { type Context, Script } from 'node:vm'
@@ -19,9 +18,7 @@ import {
   SANDBOX_SUBTLE_MAX_INPUT_BYTES,
   SANDBOX_SUBTLE_MAX_PBKDF2_ITERATIONS,
 } from '../../run-safety-budgets.ts'
-import { assertNever } from '../../../shared/run-status.ts'
-import { headerKeyOf, REQUEST_BODY_CARRIERS } from '../../protocol/request-body-encoder.ts'
-import { ProveHttpBodyError, type ProveMultipartPart } from './prove-http-body.ts'
+import { ProveHttpBodyError } from './prove-http-body.ts'
 import { PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 
 /** Host -> realm value membrane of one proof realm (`createRealmMembrane` in `prove-sandbox-api.ts`). */
@@ -38,21 +35,24 @@ export interface ProveRealmMembrane {
 type RealmBlobSnapshot =
   | { readonly kind: 'blob'; readonly bytes: Buffer; readonly type: string }
   | { readonly kind: 'file'; readonly bytes: Buffer; readonly type: string; readonly name: string }
-type RealmFormEntrySnapshot =
+export type RealmFormEntrySnapshot =
   | { readonly kind: 'text'; readonly name: string; readonly value: string }
   | {
       readonly kind: 'file'
       readonly name: string
       readonly file: RealmBlobSnapshot & { kind: 'file' }
     }
-type RealmBinarySnapshot =
+export type RealmBinarySnapshot =
   | RealmBlobSnapshot
   | { readonly kind: 'form'; readonly entries: readonly RealmFormEntrySnapshot[] }
 
 /** Realm `Blob` / `File` / `FormData` instance -> its latest host snapshot (keyed by identity; lookups run no script). */
 const REALM_BINARY_OF_SHIM = new WeakMap<object, RealmBinarySnapshot>()
-/** `v` is a realm `Blob` / `File` / `FormData` that `realmBodyCarrierOf` resolves (the membrane keeps it by ref). */
+/** `v` is a realm `Blob` / `File` / `FormData` (the membrane keeps it by ref at a `kovo.http` carrier key). */
 export const isRealmBinaryShim = (v: object): boolean => REALM_BINARY_OF_SHIM.has(v)
+/** The latest host snapshot of a realm `Blob` / `File` / `FormData` (a `WeakMap` read: no script runs). */
+export const realmBinarySnapshotOf = (v: object): RealmBinarySnapshot | undefined =>
+  REALM_BINARY_OF_SHIM.get(v)
 
 const REALM_BINARY_SOURCE = String.raw`'use strict';
 (bridge) => {
@@ -811,58 +811,4 @@ function buildTarArchive(entries: readonly ArchiveEntryBytes[]): Buffer {
     at += tarPaddedBytes(e.data.length)
   })
   return out
-}
-
-/**
- * A realm `FormData` part as a `multipart` part. UTF-8 file bytes ride as a text `value` (byte-identical on the wire)
- * so minted handles inside an uploaded file are substituted like any text part; other bytes ride as base64.
- */
-function multipartPartOf(entry: RealmFormEntrySnapshot): ProveMultipartPart {
-  switch (entry.kind) {
-    case 'text':
-      return { name: entry.name, value: entry.value }
-    case 'file': {
-      const { bytes, name: filename, type: contentType } = entry.file
-      const type = contentType === '' ? {} : { contentType }
-      return isUtf8(bytes)
-        ? { name: entry.name, value: bytes.toString('utf8'), filename, ...type }
-        : { name: entry.name, base64: bytes.toString('base64'), filename, ...type }
-    }
-    default:
-      return assertNever(entry, 'realm FormData entry snapshot')
-  }
-}
-
-/**
- * Fetch-shaped realm bodies on the shared carrier path: a realm `FormData` `body` becomes the `multipart` carrier
- * (the byte transport owns the boundary); a realm `Blob` / `File` `body` becomes a byte `body` whose `type` is the
- * content type unless the script set one. Any other request passes unchanged; a second carrier beside such a body is
- * left for the shared encoder to refuse by name.
- */
-export function realmBodyCarrierOf(
-  raw: Readonly<Record<string, unknown>>,
-  headers: Record<string, string>,
-): Readonly<Record<string, unknown>> {
-  const body = raw['body']
-  if (body === null || typeof body !== 'object') return raw
-  const snap = REALM_BINARY_OF_SHIM.get(body)
-  if (snap === undefined) return raw
-  if (REQUEST_BODY_CARRIERS.some(k => k !== 'body' && raw[k] !== undefined && raw[k] !== null))
-    return raw
-  const rest: Record<string, unknown> = { ...raw }
-  delete rest['body']
-  switch (snap.kind) {
-    case 'form':
-      if (snap.entries.length === 0) {
-        throw new ProveHttpBodyError('invalid_multipart', 'FormData body has no entries')
-      }
-      return { ...rest, multipart: snap.entries.map(multipartPartOf) }
-    case 'blob':
-    case 'file':
-      if (snap.type !== '' && headerKeyOf(headers, 'content-type') === undefined)
-        headers['content-type'] = snap.type
-      return { ...rest, body: Buffer.from(snap.bytes) }
-    default:
-      return assertNever(snap, 'realm binary body snapshot')
-  }
 }

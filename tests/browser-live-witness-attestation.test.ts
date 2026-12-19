@@ -161,30 +161,40 @@ function silentSweep(): { sweep: BrowserExecRenderSweep; visits: string[] } {
   return { sweep, visits }
 }
 
-/** A host attestor double whose snapshot reports `calls` verified callbacks from the `/feed` frame. */
+/**
+ * A host attestor double reporting `calls` verified callbacks from the `/feed` frame once `execute()` runs. Like the
+ * real binding, each callback is stamped when the page executes (inside the probe navigation), never when the lease
+ * is constructed: a constructor-time stamp can precede the page's `startedAtMs` by a clock tick.
+ */
 function attestorHelper(calls: number) {
-  return {
+  let at: number | null = null
+  const execute = (): void => {
+    at ??= Date.now()
+  }
+  const helpers = {
     createHostExecutionAttestor: (o: { nonce?: string | undefined }) => {
-      const at = Date.now()
-      const snapshot = (): BrowserExecutionAttestation => ({
-        nonce: o.nonce ?? '',
-        bindingName: '__kovoAttestExecution',
-        verified: calls > 0,
-        callbackCount: calls,
-        rejectedAttempts: 0,
-        attestedSinks: [],
-        sinkTagsOmitted: 0,
-        frameOrigin: calls > 0 ? ORIGIN : null,
-        attestedAt: calls > 0 ? at : null,
-        callbacks: Array.from({ length: calls }, () => ({
-          frameUrl: FEED,
-          runtimeOrigin: ORIGIN,
-          attestedAt: at,
-          channel: 'isolated_binding' as const,
-        })),
-        shortAlias: { status: 'intact' },
-        priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
-      })
+      const snapshot = (): BrowserExecutionAttestation => {
+        const fired = at === null ? 0 : calls
+        return {
+          nonce: o.nonce ?? '',
+          bindingName: '__kovoAttestExecution',
+          verified: fired > 0,
+          callbackCount: fired,
+          rejectedAttempts: 0,
+          attestedSinks: [],
+          sinkTagsOmitted: 0,
+          frameOrigin: fired > 0 ? ORIGIN : null,
+          attestedAt: fired > 0 ? at : null,
+          callbacks: Array.from({ length: fired }, () => ({
+            frameUrl: FEED,
+            runtimeOrigin: ORIGIN,
+            attestedAt: at ?? 0,
+            channel: 'isolated_binding' as const,
+          })),
+          shortAlias: { status: 'intact' },
+          priorNonceCalls: { settled: 0, unsettled: 0, latestSettledAtMs: null },
+        }
+      }
       return {
         nonce: o.nonce ?? '',
         bindingName: '__kovoAttestExecution',
@@ -196,6 +206,7 @@ function attestorHelper(calls: number) {
       } as ShortAliasHostExecutionAttestor
     },
   }
+  return { helpers, execute }
 }
 
 const fakePage = {
@@ -236,9 +247,10 @@ async function liveRound(
     () => sweep,
   )
   recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle])
+  const attestor = attestorHelper(calls)
   const lease = new LiveExecAttestation({
     nonces: [mint.nonce],
-    helpers: attestorHelper(calls),
+    helpers: attestor.helpers,
     scrub: t => t,
     signal: new AbortController().signal,
   })
@@ -250,6 +262,7 @@ async function liveRound(
     lease.noteScriptNavigation()
     lease.noteRootDocument(FEED, 200)
     lease.noteCommitted(FEED)
+    attestor.execute()
     await taint(lease, mint.nonce)
   })
   const out = await settleBrowserExecRoundWithRenderSweep(
@@ -334,7 +347,7 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     })
     const lease = new LiveExecAttestation({
       nonces: [],
-      helpers: attestorHelper(1),
+      helpers: attestorHelper(1).helpers,
       scrub: t => t,
       signal: new AbortController().signal,
     })
@@ -419,6 +432,7 @@ describe('live lease auto-arms the host C-8 binding (real Chromium, loopback app
       requestGuard: UNGUARDED_REQUESTS,
       dialogNonces: nonces,
       entry: { kind: 'navigate' },
+      jar: { jar: 'lease' },
     })
   }
 

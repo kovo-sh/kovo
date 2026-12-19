@@ -114,6 +114,8 @@ const RAW_EXCHANGE_FIELDS: ReadonlySet<string> = new Set([
   'requestJson',
   'requestBody',
   'responseBody',
+  'responseBodyBase64',
+  'responseBodyTruncated',
   QUERY_FIELD,
 ])
 const ORDERING_OPERATORS: ReadonlySet<SyntaxKind> = new Set([

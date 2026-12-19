@@ -12,10 +12,8 @@
 
 import { spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
+import { isAbsolute, join, posix, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { AUTO_QUARANTINE_TTL_MS, type AutoQuarantineMeta, pureToolingClassifier, TOOLING_QUARANTINE_MAX_CASES,
-  toolingQuarantineErrors } from './lib/flaky-auto-quarantine.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -52,39 +50,9 @@ export const PROVIDER_REDACTION_TESTS: readonly string[] = Object.freeze([
 
 export const MAX_KERNEL_QUARANTINE_DAYS = 14
 
-/** Entries carrying an `autoQuarantine` block (AUTO-QUARANTINE: b planner output; they retire by expiry). */
+/** Entries carrying an `autoQuarantine` block: the repealed auto-quarantine shape, rejected by the manifest check. */
 export const isAutoQuarantineEntry = (e: unknown): boolean =>
   !!e && typeof e === 'object' && (e as { autoQuarantine?: unknown }).autoQuarantine !== undefined
-
-/**
- * Validation errors for ONE auto entry (empty = valid): well-formed, TTL <= AUTO_QUARANTINE_TTL_MS, NOT expired at
- * `nowMs` (an expired auto entry fails the gate), never on a kernel / critical suite. `label` prefixes every message.
- */
-export function autoQuarantineErrors(
-  e: { readonly file?: unknown; readonly testName?: unknown; readonly expires?: unknown; readonly autoQuarantine?: unknown },
-  ctx: { readonly nowMs: number; readonly isKernelTest: (file: string) => boolean; readonly label: string },
-): string[] {
-  const m = (e.autoQuarantine ?? {}) as Partial<AutoQuarantineMeta>
-  const where = `${ctx.label}: auto-quarantine ${String(e.file)} :: ${String(e.testName)}`
-  const errs: string[] = []
-  const at = Date.parse(String(m.quarantinedAt))
-  const exp = Date.parse(String(m.expiresAt))
-  if (m.kind !== 'flaky') errs.push(`${where}: autoQuarantine.kind must be 'flaky'`)
-  if (typeof m.ledgerRef !== 'string' || !m.ledgerRef.trim()) errs.push(`${where}: missing autoQuarantine.ledgerRef`)
-  if (!Number.isFinite(at) || !Number.isFinite(exp)) {
-    errs.push(`${where}: autoQuarantine.quarantinedAt / expiresAt must be ISO timestamps`)
-  } else {
-    if (exp - at > AUTO_QUARANTINE_TTL_MS || exp <= at)
-      errs.push(`${where}: TTL must be within 48h (${m.quarantinedAt} -> ${m.expiresAt})`)
-    if (exp <= ctx.nowMs)
-      errs.push(`${where}: expired auto-quarantine (expiresAt=${m.expiresAt}); fix the flaky test and remove the entry`)
-    if (e.expires !== String(m.expiresAt).slice(0, 10))
-      errs.push(`${where}: expires must equal the day of autoQuarantine.expiresAt`)
-  }
-  if (typeof e.file === 'string' && ctx.isKernelTest(e.file))
-    errs.push(`${where}: kernel/critical suites are never auto-quarantined`)
-  return errs
-}
 
 /**
  * Generic triage bucket owners that are forbidden on kernel/critical quarantine entries.
@@ -125,34 +93,6 @@ export function isKernelOrCriticalTestFile(relPath: string): boolean {
     KERNEL_TEST_RE.test(norm) ||
     SCHEMA_AUTHORITY_SET.has(norm) ||
     PROVIDER_REDACTION_SET.has(norm)
-  )
-}
-
-// ============================================================================
-// Execution-tier pins (Test-Suite 10x W3C, `scripts/lib/test-execution-tiers.mts`)
-// ============================================================================
-
-/** Nested approved suites (simulation, kernel property, chaos): always executed on every fast run. */
-const PRODUCT_FAST_PINNED_DIR_RE = /^tests\/(?:sim|kernel-prop|chaos)\//
-/**
- * Safety-core suite names (the `kernel-core` vocabulary of `scripts/lib/test-impact.ts` plus R3-05 and clean-twin):
- * kernel, parity, contract, invariant, R3-05 kernel review and 0%-FP clean-twin suites.
- */
-const SAFETY_CORE_TEST_RE = /^tests\/[^/]*(?:kernel|parity|contract|invariant|r3-?05|clean-twin)[^/]*\.test\.ts$/
-
-/**
- * True when a fast suite is pinned to the `product-fast` execution tier: the conditional `ops-scripts` /
- * `bench-harness` tiers may never claim it (kernel/critical path rules, `@kernel` / `@fixes` header tags,
- * the nested sim / kernel-prop / chaos suites, `kernel-parity-pin`, and every safety-core suite name).
- */
-export function isProductFastPinnedTestFile(relPath: string, tags: TestFileTags): boolean {
-  const norm = normalizeTestRelPath(relPath)
-  return (
-    PRODUCT_FAST_PINNED_DIR_RE.test(norm) ||
-    norm === 'tests/kernel-parity-pin.test.ts' ||
-    SAFETY_CORE_TEST_RE.test(norm) ||
-    isKernelOrCriticalTestFile(norm) ||
-    hasProtectedTestTag(tags)
   )
 }
 
@@ -428,7 +368,6 @@ export interface QuarantinedCase {
   readonly expires: string
   readonly triageClass: string | undefined
   readonly assertionKind: string | undefined
-  readonly auto: boolean
 }
 
 export interface QuarantineCheckInput {
@@ -448,8 +387,6 @@ export interface QuarantineCheckInput {
   readonly forbidKernelVerdicts: boolean
   /** `YYYY-MM-DD` day for expiry checks (`--now`). */
   readonly today: string
-  /** Epoch ms for auto-quarantine expiry checks. */
-  readonly nowMs: number
   /** `EXCLUDE_TESTS` rows by file: a quarantined file may never also be excluded. */
   readonly excluded: ReadonlyMap<string, { readonly tier: string }>
   /** Every discovered `tests/**\/*.test.ts` (repo-relative): entries outside it are stale. */
@@ -640,6 +577,8 @@ export function checkQuarantineManifest(input: QuarantineCheckInput): Quarantine
   } else errors.push(capError)
   if (isCount(parsed.maxKernelVerdictQuarantinedCases)) {
     out.maxKernelVerdictQuarantinedCases = parsed.maxKernelVerdictQuarantinedCases
+    if (parsed.maxKernelVerdictQuarantinedCases !== 0)
+      errors.push(`${label}: maxKernelVerdictQuarantinedCases must be 0 (kernel tests are never quarantined)`)
   } else if (parsed.maxKernelVerdictQuarantinedCases !== undefined) {
     errors.push(`${label}: maxKernelVerdictQuarantinedCases must be a non-negative integer`)
   }
@@ -647,9 +586,7 @@ export function checkQuarantineManifest(input: QuarantineCheckInput): Quarantine
   const prevSnapshots = isV2 ? loadQuarantineBaseline(input, absQ, errors) : []
   for (const key of ['maxQuarantinedCases', 'maxKernelVerdictQuarantinedCases'] as const) {
     const cap = out[key]
-    // AUTO-QUARANTINE: b: the case cap may rise to the operator's pure-tooling ceiling, never above a larger baseline.
-    const floor = key === 'maxQuarantinedCases' ? TOOLING_QUARANTINE_MAX_CASES : 0
-    const grown = cap === null || !isV2 ? undefined : prevSnapshots.find(p => p[key] !== null && cap > Math.max(p[key] ?? cap, floor))
+    const grown = cap === null || !isV2 ? undefined : prevSnapshots.find(p => p[key] !== null && cap > (p[key] ?? cap))
     if (!grown) continue
     const what = key === 'maxQuarantinedCases' ? 'quarantine cap' : 'kernel verdict quarantine cap'
     errors.push(`${label}: ${what} grew (${cap} > ${grown[key]} on ${grown.label}); ${key} may only decrease`)
@@ -661,12 +598,15 @@ export function checkQuarantineManifest(input: QuarantineCheckInput): Quarantine
   }
   const entries = parsed.entries as unknown[]
   out.totalQuarantinedCases = entries.length
-  // AUTO-QUARANTINE: b: every entry (manual or auto) is a pure tooling suite and counts against the cap.
-  const isPureToolingTest = pureToolingClassifier(testsDir.kind === 'repo' ? repoRoot : dirname(testsDir.abs))
-  const caps = { maxCases: out.maxQuarantinedCases, maxKernelVerdictCases: out.maxKernelVerdictQuarantinedCases }
-  errors.push(...toolingQuarantineErrors(entries, { label, ...caps, isPureToolingTest }))
-  const autoCtx = { label, nowMs: input.nowMs, isKernelTest }
-  for (const e of entries) if (isAutoQuarantineEntry(e)) errors.push(...autoQuarantineErrors(e as JsonRecord, autoCtx))
+  const maxCases = out.maxQuarantinedCases
+  if (maxCases !== null && entries.length > maxCases) {
+    errors.push(
+      `${label}: quarantine cap exceeded (${entries.length} entries > maxQuarantinedCases=${maxCases}); ` +
+        'fix or remove existing quarantined tests instead of growing the cap',
+    )
+  }
+  for (const [i, e] of entries.entries())
+    if (isAutoQuarantineEntry(e)) errors.push(`${label}: entries[${i}] carries a repealed 'autoQuarantine' block`)
   const todayValid = isValidIsoDate(today)
   if (!todayValid) errors.push(`Invalid --now date '${today}' (expected YYYY-MM-DD)`)
   const seenCaseKeys = new Set<string>()
@@ -778,7 +718,6 @@ export function checkQuarantineManifest(input: QuarantineCheckInput): Quarantine
       expires,
       triageClass: triageClass || undefined,
       assertionKind: assertionKind || undefined,
-      auto: isAutoQuarantineEntry(e),
     })
   }
 

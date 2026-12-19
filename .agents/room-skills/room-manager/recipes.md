@@ -111,9 +111,6 @@ node scripts/preflight-provider-canary.mjs
 # Velocity watchdog — `@qa-bug-hunt-hygiene-ops` only; coordinator rooms hand it the stalled DAG id instead
 node scripts/velocity-watchdog.mjs --scan-once --json
 # If any signal fires: rerun with --triage (gpt-6.2-sol standard tier -> automatic opus fallback)
-
-# Recall pre-compaction room history before acting or re-asking Will
-node ~/dev-aux/priorities/bin/agy-recall.mjs --room <room> "<query>"
 ```
 
 **Autonomous lease file (`${KOVO_STATE_DIR:-~/.config/kovo}/autonomous-lease.json`, outside repo):**

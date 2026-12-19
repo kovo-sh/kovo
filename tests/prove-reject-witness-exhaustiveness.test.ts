@@ -111,6 +111,8 @@ function sample(kind: RoundRejectKind): RoundRejectFacts {
 const roleGap: RolePremiseGapFacts = {
   kind: 'role_premise_gap',
   probeMethod: 'PATCH',
+  probePath: '/fixture-a/settings',
+  probePersona: 'member',
   denialWitnessCount: 1,
   unresolved: null,
   writeDenialWitnesses: 1,

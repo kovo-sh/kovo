@@ -1,7 +1,7 @@
 /**
  * PROVEDX-W2: the typed shape and renderer of one first-hit reject-code card (`layer: verify`, pure). A rejection whose
  * typed witness family carries no card still names one registered reject code (`reasonCode`); a reject-code card
- * answers an exact set of those codes with numbered next moves, the role table of its example's registry contract and
+ * answers an exact set of those codes with numbered next moves, the recipe line of its example's registry contract and
  * one SDK v2 proof-script example (type-checked and preflighted like every witness card). Every card leads with the
  * valid-role guardrail: in the blind target-model DX eval, rejection text without it drew invented `role` tags.
  */
@@ -30,22 +30,17 @@ export interface KovoSdkRejectCodeCard<K extends RejectCodeCardKind> {
 }
 
 const VALID_ROLE_GUARDRAIL =
-  'NEVER invent a custom `role` tag or `kovo.bind` slot: bind only the roles in the table below and leave every ' +
-  'extra read or control untagged (the host seals every exchange).'
+  "Bind only the recipe's roles (never a custom tag); leave other requests untagged."
 
-/** The card's Markdown: codes + why, the valid-role guardrail, next moves, recipe + role table, SDK v2 example. */
+/** The card's Markdown: codes + why, the valid-role guardrail, next moves, recipe line, SDK v2 example. */
 export function renderRejectCodeCard<K extends RejectCodeCardKind>(
   card: KovoSdkRejectCodeCard<K>,
 ): string {
   return [
     `# ${card.kind}`,
-    '',
     `\`reasonCode\` ${card.codes.map(c => `\`${c}\``).join(' / ')}: ${card.why}`,
-    '',
     VALID_ROLE_GUARDRAIL,
-    '',
     ...card.steps.map((s, i) => `${i + 1}. ${s}`),
-    '',
     ...contractAndExampleLines(card.oracle, card.mode, card.example),
   ].join('\n')
 }

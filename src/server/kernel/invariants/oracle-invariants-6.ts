@@ -3,6 +3,7 @@ import { foldStatus, outcomeIsNotFound } from '../support/typed-outcome.ts'
 import { orderDomains, stepBodyFields } from './impact-step-custody.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
 import { collectJsonLeavesBounded } from '../support/bounded-json-walk.ts'
+import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { OutcomeOracleSealExchange } from '../evidence-view/types.ts'
 import {
@@ -163,7 +164,7 @@ const REPEAT_READINGS: RepeatedTransitionReadings = {
   sealBody: bodyView,
   hostOrderFor: (steps, tx) => stepHostOrder(orderDomains(tx?.length ? tx : steps, steps), tx),
   isNotFound: status => outcomeIsNotFound(foldStatus(status)),
-  isNoContent: status => status === 204,
+  isNoContent: statusFramesNoContent, // G9: the canonical RFC 9110 framer, never a raw `204`
   stepMutatesState,
   stepReadsState,
   isSuccess,

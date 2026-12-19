@@ -13,6 +13,7 @@
  * `unleased_branch` instead of repairing it.
  */
 import { streamKeyOf } from './merge-train-stream-key.mts'
+import type { LeaseSource } from './merge-train-lease-source.mts'
 
 /** The enqueue options createDagMergeTrain's first enqueue takes (kovo-dispatch's ticket). */
 export interface RemergeTicketOpts {
@@ -21,8 +22,8 @@ export interface RemergeTicketOpts {
   readonly priority: string | undefined
   /** Value-stream drum id (merge-train-drum.mts); null = none requested (a re-enqueue keeps the recorded tag). */
   readonly drum: string | null
-  readonly lease: readonly string[] | undefined
-  readonly allowLedgers: boolean | undefined
+  /** Typed lease source (merge-train-lease-source.mts); undefined = declared unleased. */
+  readonly lease: LeaseSource | undefined
   readonly landing: unknown
   readonly resliceOf: string | null
 }
@@ -44,8 +45,8 @@ export interface DeclaredNodeTicket {
   readonly stream: string
   readonly priority: string | undefined
   readonly drum: string | null
-  readonly lease: readonly string[] | undefined
-  readonly allowLedgers: boolean | undefined
+  /** Typed lease source (owner, or a derived orphan-repair scope); undefined = declared unleased. */
+  readonly lease: LeaseSource | undefined
   readonly resliceOf: string | null
 }
 
@@ -110,8 +111,7 @@ export function remergeFacts(
       preflightVerified: false, // an attestation never crosses processes: the tip re-earns it
       priority: typeof ticket.priority === 'string' ? ticket.priority : undefined,
       drum: null, // enqueueBranch keeps the ticket's recorded drum tag while it stays high
-      lease: lease?.globs,
-      allowLedgers: lease?.allowLedgers,
+      lease: lease ? { kind: 'owner', ...lease } : undefined, // the recorded `lease` is always the owner's
       landing: ticket.landing ?? undefined,
       resliceOf: null, // enqueueBranch keeps the ticket's recorded slice (a re-declaration would renumber it)
     },

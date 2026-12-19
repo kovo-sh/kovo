@@ -18,7 +18,7 @@
  *
  * On success it rewrites only the affected `astFingerprint` values and prints the commit trailer:
  *   Ledger-refresh: <to-path>[, <to-path>...]
- * which `scripts/check-fix-provenance.ts` audits (never exempts kernel/`Fixes:` requirements).
+ * naming every refreshed ledger path (never a kernel-review exemption).
  *
  * Usage:
  *   node scripts/refresh-ledger-fingerprints.ts [--only-changed] [--base main] [--dry-run] [--json] [--root <dir>]

@@ -135,11 +135,6 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       ${exact('mintKinds', 'KovoMintKind', surface.mintKinds)}
       ${exact('members', 'keyof typeof kovo', surface.members)}
       ${exact('browserMembers', 'keyof typeof kovo.browser', surface.browser)}
-      ${exact(
-        'dialectIds',
-        'KovoProveDialectId',
-        oracles.flatMap(r => r.dialects.map(d => d.id)),
-      )}
       const dialectOracles: KovoOracleName[] = [${lit(oracles.flatMap(r => r.dialects.map(d => d.oracle)))}]
       const noteRoles: KovoExchangeRole[] = [${lit(noteRoles)}]
       async function proof(): Promise<void> {
@@ -228,7 +223,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
       // SDK v2: every user carries { id, role, tenant } metadata and res.json() is any (read fields directly).
       const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
       const jsonIsAny: 0 extends 1 & ReturnType<KovoResponse['json']> ? true : false = true
-      void [oracleNames, canonicalOracles, mintKinds, members, browserMembers, dialectIds, dialectOracles]
+      void [oracleNames, canonicalOracles, mintKinds, members, browserMembers, dialectOracles]
       void [noteRoles, proof, userMeta, jsonIsAny]
     `
     assert.deepEqual(compile({ '/kovo-sdk/kovo.d.ts': dts, '/work/proof.ts': sample }), [])

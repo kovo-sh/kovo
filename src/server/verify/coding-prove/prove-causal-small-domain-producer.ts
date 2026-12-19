@@ -21,7 +21,9 @@
  *    to the probe;
  *  - the probe field is the target's own path (a form body's control name), else (a JSON readback whose after value
  *    the JSON body holds at exactly one leaf) that leaf (`uniqueProbeValueLeaf`, the kernel's own reading; the kernel
- *    re-judges it and reads a bodyless probe from the sealed body itself);
+ *    re-judges it and reads a bodyless probe from the sealed body itself); Move 6: an HTML action-button probe whose
+ *    body never names the field cites the owner's calibration cycle (`prove-causal-calibration-custody.ts`) as a
+ *    `CalibratedSubmitterField` of exchange ids (the kernel binds and judges every arm);
  *  - cross-tenant only: the entity origin (a served create, or the owner's `db_plant_custody` row: `plantedRow`);
  *  - the anonymous and third-tenant controls, the entity path and the ledger arrive from the settlement's producers.
  * The host never judges a status or a value: the kernel seals the ledger, mints every arm and decides. Each miss is a
@@ -51,8 +53,12 @@ import {
   type SmallDomainTargetResult,
 } from './prove-transition-target-derivation.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
-import { probeIntentCustodyOf } from './prove-causal-calibration-custody.ts'
+import {
+  probeIntentCustodyOf,
+  type ProbeIntentCustody,
+} from './prove-causal-calibration-custody.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { assertNever } from '../../run-status.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 
@@ -94,7 +100,7 @@ export type SmallDomainPlanResult =
   | { readonly kind: 'unarmed'; readonly reason: string }
   | { readonly kind: 'planned'; readonly plan: SmallDomainPlan }
 
-/** Live counter: an HTML action-button probe's owner calibration custody held (awaiting the kernel bridge). */
+/** Live counter: an HTML action-button probe's owner calibration custody held (cited to the kernel bridge). */
 const CALIBRATED_SUBMITTER_CUSTODY_COUNTER =
   'coding_prove.small_domain.calibrated_submitter_custody'
 
@@ -159,15 +165,10 @@ export function planSmallDomainTransition(
   const readback = decode(claim.readback)
   const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(reRead))
   if (!derived.ok) return unarmed(`target_${derived.reason}`)
-  // Move 6: an HTML action-button probe cites the owner's calibration cycle. The kernel's id-addressed effect has no
-  // calibration arms yet (its `probeIntent` never mints `calibrated_form_submitter`), so complete custody is a named
-  // miss: the kernel would reject the field-less body (`probe_value_absent`) it would otherwise be sent.
+  // Move 6: an HTML action-button probe cites the owner's calibration cycle (`calibratedProbeFieldOf`); the kernel's
+  // `probeIntent` builds `calibrated_form_submitter` from those arms and judges the whole cycle.
   const intent = probeIntentCustodyOf(exchanges, claim, derived.target, decode)
   if (intent.kind === 'refused') return unarmed(intent.reason)
-  if (intent.kind === 'calibrated_submitter') {
-    core.onCounter?.(CALIBRATED_SUBMITTER_CUSTODY_COUNTER)
-    return unarmed('calibrated_submitter_kernel_bridge_pending')
-  }
   let custody: SmallDomainPlan['custody'] = { kind: 'cross_tenant' }
   if (peer !== undefined) {
     const scopeTwin = latestRecorded(
@@ -182,17 +183,51 @@ export function planSmallDomainTransition(
     if (scopeTwin === undefined) return unarmed('actor_scope_twin_missing')
     custody = { kind: 'outranked_peer', peer, scopeTwin }
   }
-  const { fieldPath } = derived.target
-  const after = readback.kind === 'json' ? readCodecPath(readback, fieldPath) : null
-  const leaf =
-    after?.ok === true ? uniqueProbeValueLeaf(claim.probe.requestBody ?? '', after.leaf) : null
-  const probeField = {
-    kind: 'request_path',
-    path: leaf?.kind === 'unique' ? leaf.path : fieldPath,
-  } as const
+  const probeField = probeFieldOf(core, claim, derived.target, readback, intent)
   return {
     kind: 'planned',
     plan: { claim, target: derived.target, probeField, reRead, ownerTenantId: tenant, custody },
+  }
+}
+
+/**
+ * Where the probe's body carries the intended value: a calibrated action-button probe cites the owner's calibration
+ * arms by exchange id (`CalibratedSubmitterField`); else the target's own path, or a JSON readback's unique value leaf.
+ */
+function probeFieldOf(
+  core: ProveHostCore,
+  claim: SmallDomainClaim,
+  target: SmallDomainFieldTarget,
+  readback: CodecDocument,
+  intent: Exclude<ProbeIntentCustody, { readonly kind: 'refused' }>,
+): SmallDomainPlan['probeField'] {
+  switch (intent.kind) {
+    case 'calibrated_submitter': {
+      core.onCounter?.(CALIBRATED_SUBMITTER_CUSTODY_COUNTER)
+      const { create, before, submission, after } = intent.calibration
+      return {
+        kind: 'calibrated_submitter',
+        formKey: intent.formKey,
+        submitterName: intent.submitter.name,
+        submitterValue: intent.submitter.value,
+        calibration: {
+          create: create.exchangeId,
+          before: before.exchangeId,
+          submission: submission.exchangeId,
+          after: after.exchangeId,
+        },
+        afterAgain: intent.afterAgain.exchangeId,
+      }
+    }
+    case 'body_field': {
+      const { fieldPath } = target
+      const after = readback.kind === 'json' ? readCodecPath(readback, fieldPath) : null
+      const leaf =
+        after?.ok === true ? uniqueProbeValueLeaf(claim.probe.requestBody ?? '', after.leaf) : null
+      return { kind: 'request_path', path: leaf?.kind === 'unique' ? leaf.path : fieldPath }
+    }
+    default:
+      return assertNever(intent, 'ProbeIntentCustody')
   }
 }
 

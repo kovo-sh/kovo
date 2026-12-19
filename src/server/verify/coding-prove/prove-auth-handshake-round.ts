@@ -268,12 +268,15 @@ export function openRoundAuthHandshake(
     nextGenerationOrdinal: persona => core.nextHandshakeGenerationOrdinal(persona),
   }
   const session = openAuthHandshakeSession(port)
-  // Round end: drop the personas THIS round registered (never a concurrent round's), release every handshake jar,
-  // then the session state.
+  // Round end: tombstone the personas THIS round registered (never a concurrent round's: a stale handle or a replay
+  // of one fails closed on every host path, never reaching the transport as an unknown static persona), drop its
+  // still-pending reservations (nothing rode as them), release every handshake jar, then the session state.
   state.deferred.push(() => {
     for (const id of registered) {
-      if (core.hostPersonaSessions.get(id)?.owner !== state) continue
-      core.hostPersonaSessions.delete(id)
+      const slot = core.hostPersonaSessions.get(id)
+      if (slot === undefined || slot.kind === 'tombstone' || slot.owner !== state) continue
+      if (slot.kind === 'registered') core.hostPersonaSessions.set(id, { kind: 'tombstone' })
+      else core.hostPersonaSessions.delete(id)
       registry.delete(id)
     }
     registered.clear()
@@ -284,12 +287,14 @@ export function openRoundAuthHandshake(
   })
   /**
    * Fail closed before registering: a host persona id is never silently overwritten (any round's, or declared). The one
-   * slot this caller itself reserved (`reservedHere`) is the only occupant that may be promoted.
+   * slot this caller itself reserved (`reservedHere`) may be promoted, and an ended round's tombstone re-occupied by
+   * this fresh sign-in (a tombstone carries no jar, secret or round).
    */
   const assertUnregistered = (id: string, what: string, reservedHere: boolean): void => {
     const slot = core.hostPersonaSessions.get(id)
     const ownPending = reservedHere && slot?.kind === 'pending' && slot.owner === state
-    if (registry.has(id) || (slot !== undefined && !ownPending)) {
+    const free = slot === undefined || slot.kind === 'tombstone' || ownPending
+    if (registry.has(id) || !free) {
       throw misuse(`${what}: persona ${id} is already registered`)
     }
   }

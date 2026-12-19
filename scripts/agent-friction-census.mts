@@ -15,9 +15,6 @@
  *     rate >= 1%`, or `maxSingleAppHits >= 15`) AND a rising trend vs the previous snapshot (`deltaHits > 0`, rate up
  *     > 0.2pp, or net-new at rate >= 2%); with no snapshot (baseline) only rate >= 2% or >= 25 single-app repeats.
  *   - trend: `deltaHits` / `direction` / `rateDelta` against the previous `--out-json` snapshot when one is readable.
- *   - coaching prose (META-AND-BL-COACHING d): the repo's current coaching-prose bytes vs the committed
- *     `scripts/check-coaching-prose-ratchet.mts` baseline, printed beside median proves/app and the top friction rate so
- *     c85 structural replacements track prose deletion and friction delta together (`unavailable` + reason, fail-open).
  *
  * Runs are deduped by `runDir` (the newest digest wins), so overlapping digest re-runs never double count. Missing,
  * corrupt, foreign-schema or oversized digests are skipped and counted (fail-open); directory walks are bounded and
@@ -38,15 +35,9 @@ import {
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { writeFileAtomic } from '../src/server/core/scratch/shared-plane-files.ts'
 import { isKernelRefutation } from '../src/server/verify/leads/reject-lattice.ts'
-import {
-  COACHING_PROSE_BASELINE_REL,
-  measureCoachingProse,
-  parseCoachingProseBaseline,
-} from './check-coaching-prose-ratchet.mts'
 import type { SCHEMA as DIGEST_SCHEMA_TYPE } from './lib/bench-trajectory-render.mts'
 
 const CENSUS_SCHEMA = 'kovo.agent-friction-census/v1'
@@ -70,7 +61,6 @@ const BASELINE_SINGLE_APP_HITS = 25
 const HOUR_MS = 3_600_000
 const EXIT_USAGE = 2
 const EXIT_BREACH = 10
-const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url))
 
 type ClusterSource = 'proveResult' | 'reject'
 type Direction = 'up' | 'down' | 'flat' | 'new'
@@ -145,16 +135,6 @@ interface WitnessTransitions {
 /** The `p<N>.json` witness of a step without one (an errored / refused / witness-less rejection, or a confirmation). */
 const NO_WITNESS = 'none'
 
-type CoachingProseSummary =
-  | {
-      readonly kind: 'measured'
-      readonly bytes: number
-      readonly lines: number
-      readonly baselineBytes: number
-      readonly delta: number
-    }
-  | { readonly kind: 'unavailable'; readonly reason: string }
-
 interface FrictionCensus {
   readonly schema: typeof CENSUS_SCHEMA
   readonly generatedAt: string
@@ -180,7 +160,6 @@ interface FrictionCensus {
   readonly apps: readonly AppProves[]
   readonly clusters: readonly FrictionCluster[]
   readonly breachedClusters: readonly string[]
-  readonly coachingProse: CoachingProseSummary
 }
 
 interface RunDigest {
@@ -377,7 +356,6 @@ function buildCensus(opts: {
   windowHours: number
   now: number
   previous: PreviousSnapshot | null
-  coachingProse: CoachingProseSummary
 }): FrictionCensus {
   const { paths, truncatedDirs } = findOverviews(opts.runsDir)
   const skipped = { stale: 0, corrupt: 0, oversized: 0 }
@@ -494,51 +472,16 @@ function buildCensus(opts: {
     apps: appRows,
     clusters: clusterRows,
     breachedClusters: clusterRows.filter(c => c.breached).map(c => c.key),
-    coachingProse: opts.coachingProse,
-  }
-}
-
-/** Current coaching-prose bytes vs the committed ratchet baseline; a missing / corrupt input is reported, not thrown. */
-function coachingProseSummary(repoRoot: string): CoachingProseSummary {
-  try {
-    const current = measureCoachingProse(repoRoot)
-    const path = join(repoRoot, COACHING_PROSE_BASELINE_REL)
-    const read = readBounded(path, SNAPSHOT_BYTES)
-    if (read.kind !== 'ok')
-      return { kind: 'unavailable', reason: `${COACHING_PROSE_BASELINE_REL} ${read.kind}` }
-    const baseline = parseCoachingProseBaseline(read.text, COACHING_PROSE_BASELINE_REL)
-    return {
-      kind: 'measured',
-      bytes: current.totalProseBytes,
-      lines: current.totalProseLines,
-      baselineBytes: baseline.totalProseBytes,
-      delta: current.totalProseBytes - baseline.totalProseBytes,
-    }
-  } catch (err) {
-    return { kind: 'unavailable', reason: err instanceof Error ? err.message : String(err) }
   }
 }
 
 const cell = (text: string) => text.replaceAll('|', '\\|').replaceAll('\n', ' ')
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
 
-/** One `$0` line: coaching prose vs baseline beside median proves/app and the top non-kernel friction rate. */
-function renderCoachingProseLine(c: FrictionCensus): string {
-  const p = c.coachingProse
-  let prose: string
-  switch (p.kind) {
-    case 'measured':
-      prose = `${p.bytes} B vs baseline ${p.baselineBytes} B (${signed(p.delta)})`
-      break
-    case 'unavailable':
-      prose = `unavailable (${cell(p.reason)})`
-      break
-    default:
-      return assertNever(p)
-  }
+/** One `$0` line: the top non-kernel friction cluster and its per-prove rate. */
+function renderTopFrictionLine(c: FrictionCensus): string {
   const top = c.clusters.find(r => r.category === 'non_kernel_friction')
-  const topText = top ? `\`${cell(top.key)}\` ${(top.rate * 100).toFixed(2)}%` : 'none'
-  return `- Coaching prose ${prose} · median ${c.medianProvesPerApp} proves/app · top friction rate ${topText}`
+  return `- Top friction rate ${top ? `\`${cell(top.key)}\` ${(top.rate * 100).toFixed(2)}%` : 'none'}`
 }
 
 /** One line: consecutive-prove fix / confirm rates per witness class. */
@@ -564,7 +507,7 @@ function renderCensusMarkdown(c: FrictionCensus): string {
     `- proveCalls ${c.proveCalls} · distinct outcome classes ${c.distinctOutcomeClasses}` +
       ` · repeat-loop ratio ${c.repeatLoopRatio} · median ${c.medianProvesPerApp} proves/app`,
     renderTransitionsLine(c),
-    renderCoachingProseLine(c),
+    renderTopFrictionLine(c),
     `- Actionable friction breached: ${c.breachedClusters.length}` +
       ` · ${c.clusters.length - friction.length} informational/kernel-refutation cluster(s) in JSON only`,
     '',
@@ -639,7 +582,6 @@ export async function main(argv: readonly string[]): Promise<number> {
     windowHours,
     now: Date.now(),
     previous: previousSnapshot(outJson),
-    coachingProse: coachingProseSummary(REPO_ROOT),
   })
   const md = renderCensusMarkdown(census)
   const json = `${JSON.stringify(census, null, 2)}\n`

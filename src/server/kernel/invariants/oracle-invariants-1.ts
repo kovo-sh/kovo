@@ -4,6 +4,7 @@ import { stepBodyJson, UNREAD_BODY as UNREAD, type StepBody } from './impact-ste
 import { foldStatus, outcomeIsDeniedOrNotFound, outcomeIsOk } from '../support/typed-outcome.ts'
 import { resolveDescriptorImpactClass } from '../../oracle-spec.ts'
 import { flattenJson } from '../../proof-kernel/reflection.ts'
+import { statusFramesNoContent } from '../evidence-view/wire-completeness.ts'
 import {
   assessPublicness as assessPublicnessKernel,
   type PublicnessAssessment,
@@ -602,7 +603,8 @@ export function stateDelta(
   const beforeFields = before === undefined ? null : flattenJson(before)
   const afterFields = after === undefined ? null : flattenJson(after)
   const deleted =
-    afterFields === null && (afterStatus === 404 || afterStatus === 204 || afterStatus === 410)
+    afterFields === null &&
+    (afterStatus === 404 || afterStatus === 410 || statusFramesNoContent(afterStatus ?? null))
   const excludeVolatile = options?.excludeVolatile !== false
   const allowedFields = options?.allowedFields ?? null
   const includeInvariantFields = options?.includeInvariantFields === true

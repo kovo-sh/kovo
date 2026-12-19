@@ -105,10 +105,8 @@ const NON_GATE_LANES: ReadonlyMap<string, string> = new Map([
   ['scripts/check-council-report.mts', '.agents/room-skills/council-plan/SKILL.md'],
   ['scripts/check-council-signoff-citations.mts', '.agents/room-skills/council-plan/SKILL.md'],
   ['scripts/check-kis-flips.mts', 'scripts/golden-arch-scorecard.mts'],
-  // Superseded in the gate by check-prose-coaching-ratchet.mts (pinned by tests/check-prose-coaching-ratchet.test.ts).
-  ['scripts/check-coaching-prose-ratchet.mts', 'scripts/agent-friction-census.mts'],
 ])
-const NON_GATE_LANES_CEILING = 7
+const NON_GATE_LANES_CEILING = 6
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
@@ -188,7 +186,6 @@ describe('R3-09 Gate Registry: every scripts/check-*.{ts,mts} is wired into work
     assert.ok(workerGateRefs.has('scripts/check-function-growth.ts'), 'worker-gate.sh must invoke check-function-growth.ts')
     assert.ok(workerGateRefs.has('scripts/check-clones.ts'), 'worker-gate.sh must invoke check-clones.ts')
     assert.ok(workerGateRefs.has('scripts/check-verdict-flip.ts'), 'worker-gate.sh must invoke check-verdict-flip.ts')
-    assert.ok(workerGateRefs.has('scripts/check-fix-provenance.ts'), 'worker-gate.sh must invoke check-fix-provenance.ts')
     assert.ok(workerGateRefs.has('scripts/check-security-optional.ts'), 'worker-gate.sh must invoke check-security-optional.ts')
     assert.ok(workerGateRefs.has('scripts/check-empty-catch.ts'), 'worker-gate.sh must invoke check-empty-catch.ts')
     assert.ok(workerGateRefs.has('scripts/check-exhaustive.ts'), 'worker-gate.sh must invoke check-exhaustive.ts')
@@ -220,7 +217,7 @@ describe('CI <-> worker-gate.sh static-check parity (single-source registry)', (
       staticJob.indexOf('--resolve-ci-base') < staticJob.indexOf('run-static-checks.ts --from-gate'),
       'the base must be resolved before the registry runs',
     )
-    for (const spec of registry.filter(s => /^scripts\/check-(contract-change|verdict-flip|fix-provenance)\.ts$/.test(s.script))) {
+    for (const spec of registry.filter(s => /^scripts\/check-(contract-change|verdict-flip)\.ts$/.test(s.script))) {
       assert.deepEqual(spec.args, ['--base', 'HEAD'], `${spec.script} must take the explicit base in CI`)
     }
   })
@@ -248,7 +245,7 @@ describe('CI <-> worker-gate.sh static-check parity (single-source registry)', (
     }
     const strictJob = readFileSync(STRICT_SCOPE_LIB_PATH, 'utf8').match(/^strict_scope_job\(\) \{[\s\S]*?^\}/m)?.[0] ?? ''
     const strictCommands = nodeScriptCommands(strictJob.replace(/^\s*if \[\[[^\]]*\]\]; then /gm, ''))
-    // check-strict-scope.ts (both ratchet lanes in one process) + check-no-new-mjs.mts.
+    // check-strict-scope.ts (both zero-error lanes in one process) + check-no-new-mjs.mts.
     assert.ok(strictCommands.length >= 2, `strict_scope_job commands not found: ${JSON.stringify(strictCommands)}`)
     for (const cmd of strictCommands) {
       const bare = cmd.replace(/\s*\|\|.*$/, '').trim()

@@ -560,7 +560,8 @@ export class CodingProveHost {
       ]
       const rows = await autoRefusedThenDoneOfRound(this.core, opened, filed, active)
       // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
-      const autoSettle = autoSettleOfExploreRound(this.core, opened, listed.ok, diffCalls)
+      const round = { ok: listed.ok, cleanupWarnings: listed.cleanupWarnings?.length ?? 0 }
+      const autoSettle = autoSettleOfExploreRound(this.core, opened, round, diffCalls)
       return { ...withAutoRefusedThenDoneRows(listed, rows), autoSettle }
     } finally {
       if (opened !== undefined) this.core.wire.endSession(opened.session)

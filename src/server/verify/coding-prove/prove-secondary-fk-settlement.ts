@@ -25,7 +25,7 @@ import {
 } from '../../protocol/operation-ir.ts'
 import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { isSmallIntFkId } from '../../kernel/oracles/tenancy-secondary-fk-minted-int.ts'
+import { isSmallIntKey as isSmallIntFkId } from '../../kernel/support/object-binding-scope.ts'
 import {
   ineligibleBaselineIdFacts,
   isNamedTenant,

@@ -37,7 +37,7 @@ import { v8FamilySpecOf } from '../src/server/verify/coding-prove/oracle-spec-re
 import {
   ECON_CONTROL_READBACK_ROLES,
   ECON_READBACK_ROLES,
-} from '../src/server/verify/coding-prove/prove-explicit-binding-keys.ts'
+} from '../src/server/verify/coding-prove/prove-econ-slot-roles.ts'
 import {
   applyProveBindCall,
   newProveRoundBindings,

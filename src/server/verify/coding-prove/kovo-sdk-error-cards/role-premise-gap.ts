@@ -6,19 +6,20 @@ export const ROLE_PREMISE_GAP_CARD: KovoSdkErrorCard<'role_premise_gap'> = {
   oracle: 'intra_tenant_rbac',
   mode: 'bfla',
   fields: {
-    probeMethod: 'HTTP method of the probe',
+    probeMethod: 'probe method',
+    probePath: 'probe path template',
+    probePersona: 'probe persona id',
     denialWitnessCount: 'host-ledger denials of the probe role',
-    unresolved: 'first premise check the resolver could not settle',
-    writeDenialWitnesses: 'write-side denial count',
-    writeDenialRoutes: 'denied `METHOD <path template>` routes',
-    autoGuardUnresolved: 'why no route guard auto-bound from the mounted repo',
-    peerPivot: 'equal-rank same-tenant peers and the tenancy route they settle',
+    unresolved: 'first unsettled premise check',
+    writeDenialWitnesses: 'write-side denials',
+    writeDenialRoutes: 'denied `METHOD <path>` routes',
+    autoGuardUnresolved: 'why no repo route guard auto-bound',
+    peerPivot: 'equal-rank peers + the route they settle',
   },
-  example: `// Zero-request premise query first: kovo-run --premise 'POST /fixture-a/admin/flags' --as <owner id>
+  example: `// first: kovo-run --premise 'POST /fixture-a/flags' --as <owner id>
 const { admin, owner, anon } = kovo.users
-if (!admin || !owner || !anon) throw new Error('needs two ranked users of one tenant')
-const url = '/fixture-a/admin/flags'
-const init = { method: 'POST', json: { label: kovo.mint('mutationCanary') } }
+if (!admin || !owner) throw new Error('needs two ranked users')
+const url = '/fixture-a/flags', init = { method: 'POST', json: { label: kovo.mint('mutationCanary') } }
 kovo.bind({ privilegedControl: await admin.fetch(url, init) })
 await anon.fetch(url, init)
 kovo.bind({ probe: await owner.fetch(url, init) })

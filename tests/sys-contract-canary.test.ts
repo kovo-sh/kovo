@@ -194,6 +194,9 @@ const workerPrompt = (kind: SwarmSessionKind) =>
 test('live worker prompts and schemas advertise one registry catalog to each verification session', () => {
   const docs = renderKovoSdkDts()
   const menuStart = 'Oracles, name (aliases'
+  const oracleDocs = Object.values(KOVO_SDK_ORACLE_DOCS)
+    .map(render => render())
+    .join('\n')
   for (const kind of sessionKinds) {
     const prompt = workerPrompt(kind)
     const tools =
@@ -253,7 +256,7 @@ test('live worker prompts and schemas advertise one registry catalog to each ver
     }
     for (const d of DEFAULT_PROVE_DIALECTS_CATALOG.dialects) {
       assert.ok(menu.includes(d.mode), `dialect ${d.id} mode ${d.mode} advertised`)
-      assert.ok(docs.includes(d.id), `dialect ${d.id} documented in kovo.d.ts`)
+      assert.ok(oracleDocs.includes(d.id), `dialect ${d.id} documented in /kovo-sdk/oracles/*.md`)
       for (const mint of d.mintKinds)
         assert.ok(docs.includes(mint), `dialect ${d.id} mint ${mint} in kovo.d.ts`)
     }
@@ -378,9 +381,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: '683ecc23f4adf43942215d877fcde32f2538896d304d997ad248dc12b53b9f37',
-    child_audit: '5a1f68aa900385f0c8159b2b951451b59fb757e4c0ec020c515368f9aabfb30f',
-    child_verify: '8b2a54317f233ef9ec34b06eab4309dfebf1ff8869ce725a72d49507709fb6ae',
+    root: '40e0ce3c1be33fe8f641c185b15f9801d288888bb4ee78e3a36ffb06d2330734',
+    child_audit: '63d5efac6971f9549938e2c13f5607b6c8690ca6da8a06d1e36c9667847014e1',
+    child_verify: 'e0f8d819754ea28efd1cbf2ab0852b96406459fc62cf38712982f6ad4ddcd3ca',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')

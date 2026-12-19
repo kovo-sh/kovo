@@ -89,11 +89,16 @@ type ArmOrder =
   | { readonly kind: 'either_side' }
   | { readonly kind: 'control_first'; readonly reRead: ReReadAnchor | null }
 
+/** Gap 4a: a canary-less effect with no cited owner re-read: its unsafe denial arms still never follow the probe. */
+const CONTROL_FIRST_UNANCHORED: ArmOrder = Object.freeze({ kind: 'control_first', reRead: null })
+
 /**
  * A small-domain transition (always settled by the causal kernel alone) and a non-cross-tenant typed delta are
  * canary-less; a cross-tenant typed delta is the `tenancy_canary` family, which a victim-canary round only vetoes with
  * post-probe controls (a served pre-probe control there is an `intervening_mutation` in the canary window), so it keeps
- * `CONTROL_LATER`.
+ * `CONTROL_LATER`: the sole `either_side` order. Gap 4a: every other effect (`count_dose`, `twin_delete`,
+ * `read_disclosure`, any future kind) fails closed to `CONTROL_FIRST_UNANCHORED` (an unsafe arm after the probe is a
+ * replay that may commit, `control_after_probe`); safe arms keep either side.
  */
 export function armOrderOf(
   effect: DimensionBoundedEffect,
@@ -112,11 +117,11 @@ export function armOrderOf(
     }
     case 'typed_state_delta': {
       const round = effect.rounds.find(r => r.write.fact.exchangeId === probe.fact.exchangeId)
-      if (dimension === 'cross_tenant' || round === undefined) return { kind: 'either_side' }
-      return first(round.baseline, round.baseline)
+      if (dimension === 'cross_tenant') return { kind: 'either_side' }
+      return round === undefined ? CONTROL_FIRST_UNANCHORED : first(round.baseline, round.baseline)
     }
     default:
-      return { kind: 'either_side' }
+      return CONTROL_FIRST_UNANCHORED
   }
 }
 

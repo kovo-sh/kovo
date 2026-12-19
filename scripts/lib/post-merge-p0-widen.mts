@@ -41,7 +41,7 @@
 import { type SpawnOptions, spawn as nodeSpawn } from 'node:child_process'
 import { readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
-import { isAgentDocPath } from '../check-agent-docs-author.mts'
+import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { readPidLockHolder } from './pid-claim.mts'
 import { buildWidenedP0Brief } from './post-merge-p0-brief.mts'
 import {

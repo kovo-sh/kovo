@@ -24,11 +24,16 @@ export interface RolePremisePeerPivot {
 /**
  * Typed host facts of a `missing_role_restriction_premise` settlement, the same values its hint prints: the probe
  * method, the host-ledger denial witness count, the resolver's first unresolved check, the write-side denial witnesses
- * (count + deduplicated `METHOD <path template>` routes), the mounted repo's auto-guard miss reason, and the peer pivot.
+ * (count + deduplicated `METHOD <path template>` routes), the mounted repo's auto-guard miss reason, the peer pivot,
+ * and the probe's own path template + persona (so the `--premise` fix line is a runnable call, never a placeholder).
  */
 export interface RolePremiseGapFacts {
   readonly kind: 'role_premise_gap'
   readonly probeMethod: string
+  /** The probe's normalized path template (a target leaf, clipped at the rejection boundary). */
+  readonly probePath: string
+  /** The probe's acting persona id (the `--premise ... --as <id>` actor). */
+  readonly probePersona: string
   readonly denialWitnessCount: number
   readonly unresolved: DynamicPremiseUnresolvedReason | null
   readonly writeDenialWitnesses: number
@@ -277,6 +282,7 @@ export function rejectFactsWithLeaves(
     case 'role_premise_gap':
       return {
         ...facts,
+        probePath: leaf(facts.probePath),
         writeDenialRoutes: facts.writeDenialRoutes.map(leaf),
         peerPivot: facts.peerPivot
           ? { ...facts.peerPivot, route: leaf(facts.peerPivot.route) }

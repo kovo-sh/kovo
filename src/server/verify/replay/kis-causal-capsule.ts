@@ -312,6 +312,29 @@ const isSmallDomainTarget = (v: unknown): boolean => {
       (d.kind === 'small_integer' && isNum(d.min) && isNum(d.max)))
   )
 }
+/** Gap 2A: an action-button probe's calibration custody (`CalibratedSubmitterField` of cited ids), every field required. */
+const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {
+  const c = v.calibration
+  return (
+    [v.formKey, v.submitterName, v.submitterValue, v.afterAgain].every(isStr) &&
+    isRec(c) &&
+    [c.create, c.before, c.submission, c.after].every(isStr)
+  )
+}
+/** Where the probe's body carries the intended value (a closed `kind`: anything else refuses the capsule). */
+function isProbeField(v: unknown): boolean {
+  if (!isRec(v)) return false
+  switch (v.kind) {
+    case 'none':
+      return true
+    case 'request_path':
+      return isCodecPath(v.path)
+    case 'calibrated_submitter':
+      return isCalibratedSubmitter(v)
+    default:
+      return false
+  }
+}
 /** K6: a small-domain transition, every arm a cited id and the owner re-read required. */
 const isSmallDomainTransition = (v: unknown): boolean =>
   isRec(v) &&
@@ -322,9 +345,7 @@ const isSmallDomainTransition = (v: unknown): boolean =>
   isRec(v.stability) &&
   v.stability.kind === 're_read' &&
   isStr(v.stability.arm) &&
-  isRec(v.probeField) &&
-  (v.probeField.kind === 'none' ||
-    (v.probeField.kind === 'request_path' && isCodecPath(v.probeField.path))) &&
+  isProbeField(v.probeField) &&
   isTenancy(v.outsiderTenancy) &&
   isStrList(v.otherWrites)
 

@@ -7,8 +7,8 @@ import { injectPersonaHeadersOntoOutbound } from '../../broker-session-isolation
 import { boundSignal, httpResponse, requireExchangeResult } from './pipeline.ts'
 import type { ExchangeHooks } from './spi.ts'
 import { isGrantedLoopbackOrigin, isOriginInGrantScope } from './request-admission-scope.ts'
+import { egressDenied } from './broker-lifecycle-custody.ts'
 import {
-  BrokerDenied,
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   buildWireCredentialProvenance,
@@ -86,7 +86,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
         { reasonCode: 'host_denied', reason, method: auditContext.method, path: auditContext.path },
         auditContext.secrets,
       )
-      throw new BrokerDenied(reason)
+      throw egressDenied('host_denied', reason)
     }
     return addresses
   }

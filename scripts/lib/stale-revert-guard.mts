@@ -62,7 +62,6 @@ const text = (code: number, out: string) => (code === 0 ? out : null)
 /** Shrink-only ratchet baseline JSON files (entries may only be removed; numeric budgets may only fall). */
 const SHRINK_ONLY_BASELINES: ReadonlySet<string> = new Set([
   'scripts/unwired-baseline.json',
-  'scripts/coaching-prose-baseline.json',
   'scripts/prose-coaching-baseline.json',
   'scripts/evidence-binding-baseline.json',
 ])

@@ -4,10 +4,9 @@
 #
 # `node scripts/check-strict-scope.ts` runs as its OWN background job, in parallel with the main
 # `tsc --noEmit --incremental`, so it adds ~0s to the critical path instead of lengthening the sequential
-# static-checks runner. ONE node process runs both ratchet lanes, sharing one parsed-file cache:
-#   - tsconfig.strict.json: zero worker/analyzers leak + down-only per-file diagnostic ratchet
-#     (`.kovo/tsc-strict.tsbuildinfo`, ~2s warm / ~8s cold; ~0.4s when its exact closure record still matches);
-#   - tsconfig.scripts.json: checkJs down-only ratchet over clean leaf `.mjs` + `.mts` harness contracts
+# static-checks runner. ONE node process runs both zero-error lanes:
+#   - tsconfig.strict.json: zero errors + zero worker/analyzers leak (`.kovo/tsc-strict.tsbuildinfo`, ~3s warm);
+#   - tsconfig.scripts.json: zero checkJs errors over clean leaf `.mjs` + `.mts` harness contracts
 #     (`.kovo/tsc-scripts.tsbuildinfo`, ~0.5s).
 #
 # Warm seed (per lane): when the local buildinfo is missing or invalid it is seeded from its host cache
@@ -44,8 +43,7 @@ STRICT_SCOPE_SERIAL=0
 STRICT_SCOPE_WHY="parallel with tsc"
 
 STRICT_SCOPE_REQUIRED_INPUTS=(
-  scripts/check-strict-scope.ts tsconfig.strict.json scripts/strict-scope-baseline.json
-  tsconfig.scripts.json scripts/scripts-scope-baseline.json scripts/check-no-new-mjs.mts
+  scripts/check-strict-scope.ts tsconfig.strict.json tsconfig.scripts.json scripts/check-no-new-mjs.mts
 )
 
 # Prints each missing required input (one per line); empty output = all present.
@@ -107,7 +105,7 @@ strict_scope_job() {
   fi
   strict_scope_seed
   local rc=0
-  # Flagless: both ratchet lanes (tsconfig.strict.json + tsconfig.scripts.json) in this ONE node process.
+  # Flagless: both zero-error lanes (tsconfig.strict.json + tsconfig.scripts.json) in this ONE node process.
   node scripts/check-strict-scope.ts || rc=1
   node scripts/check-no-new-mjs.mts || rc=1
   return "$rc"

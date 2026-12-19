@@ -10,9 +10,9 @@
  * carries the previous attempt's diff summary plus the unchanged failure lines. The ladder tops out at
  * Claude effort `high`: no further escalation. No new budget: attempts stay bounded by `--auto-repair`.
  *
- * Agent-docs-only leases (AGENTS.md / CLAUDE.md / .agents/**, the Neon-only gate's `isAgentDocPath`) never climb:
+ * Agent-docs-only leases (AGENTS.md / CLAUDE.md / .agents/**, `isAgentDocPath`) never climb:
  * only a Gemini agent-docs author may land those files, so an Opus/Codex tier could never pass
- * check-agent-docs-author (REPAIR_ESCALATE_HELD). Such a job whose every failing file lies outside its lease (and
+ * the dispatcher's agent-docs job-done hold (`checkAgentDocsDispatch`, REPAIR_ESCALATE_HELD). Such a job whose every failing file lies outside its lease (and
  * whose own files never appear in the failure) spends no attempt: the row settles `repair-skipped-out-of-lease`.
  *
  * Auto-salvage (`planAutoSalvage`): a near-miss bounce whose full merge-gate log names ONLY 1..AUTO_SALVAGE_ADMIT_COUNT
@@ -24,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
-import { isAgentDocPath } from '../check-agent-docs-author.mts'
+import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { COMMIT_BODY_LOG_ARGS, parseCommitTrailerLog } from './git-commit-trailers.mts'
 import type { BranchFiles } from './kovo-dispatch-unrelated-flake.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
@@ -282,8 +282,8 @@ function autoSalvageBrief(lease: AutoSalvageLease): string {
 }
 
 /**
- * Commit-provenance lines: `check-fix-provenance.ts` requires a `Fixes: <ID>` ticket trailer on any
- * kernel-touching commit or one whose subject names an audit ID such as `R3-05`.
+ * Commit-provenance lines: review commits keep the branch's `Fixes: <ID>` ticket trailers so a kernel-touching
+ * commit stays traceable to its ticket.
  */
 export function fixesProvenanceLines(fixesTrailers: readonly string[]) {
   if (fixesTrailers.length > 0)
