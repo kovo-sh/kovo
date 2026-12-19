@@ -438,11 +438,12 @@ test('R3-05 review pin: higher-ranked privileged control (owner for admin guard)
   const overflow = runPin(() => false)
   assert.equal(overflow.confirmed, false)
   assert.equal(overflow.rejectedBy, 'capability_lattice_unobserved')
-  // Below ceiling (observed) with ow_a ≺ mb_a reverse edge -> must reject even with no literal admin holder. WRU-K4c: the
-  // wire pairs restating member ≺ admin ≺ owner cross that edge, so the closure cycle leaves the pair order-silent.
+  // Below ceiling (observed) with ow_a ≺ mb_a reverse edge -> must reject even with no literal admin holder. P0
+  // fix-forward (ab2885574689): crediting owner at or above admin needs owner served the admin holder's own read too, a
+  // direct owner-over-member cell the billing counter cell contradicts, so the control's privilege is refuted.
   const reverseEdge = runPin(crowdRow)
   assert.equal(reverseEdge.confirmed, false)
-  assert.equal(reverseEdge.rejectedBy, 'uncalibrated_opaque_capability')
+  assert.equal(reverseEdge.reason, 'invalid_privileged_control: privilege_refuted')
   // Clean twin (no crowd, no reverse edge): admin guard with owner control still confirms.
   const cleanTwin = runPin(id => crowdRow(id) || id.includes('billing'))
   assert.equal(cleanTwin.confirmed, true, cleanTwin.reason)
