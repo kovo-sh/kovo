@@ -27,8 +27,16 @@ test('a rejected piped key offers the still-waiting browser sign-in link in data
   const { cli, setup, home } = harness(t)
   const url = 'https://openrouter.ai/auth?callback_url=http%3A%2F%2F127.0.0.1%3A3999'
   mkdirSync(join(home, 'run'), { recursive: true, mode: 0o700 })
-  const listener = { kind: 'waiting', pid: process.pid, sink: 'save', url, expiresAt: Date.now() + 600_000 }
-  writeFileSync(join(home, 'run', 'openrouter-signin.json'), JSON.stringify(listener), { mode: 0o600 })
+  const listener = {
+    kind: 'waiting',
+    pid: process.pid,
+    sink: 'save',
+    url,
+    expiresAt: Date.now() + 600_000,
+  }
+  writeFileSync(join(home, 'run', 'openrouter-signin.json'), JSON.stringify(listener), {
+    mode: 0o600,
+  })
   setup.connectOpenRouter = async () => ({
     kind: 'needs_human',
     reason: 'OpenRouter rejected that key; sign in again or paste a different key.',
@@ -43,7 +51,12 @@ test('a rejected piped key offers the still-waiting browser sign-in link in data
 
 test('a rejected piped key without a waiting listener reports no sign-in link', async t => {
   const { cli, setup } = harness(t)
-  setup.connectOpenRouter = async () => ({ kind: 'needs_human', reason: 'OpenRouter rejected that key.', action: 'Retry.', url: null })
+  setup.connectOpenRouter = async () => ({
+    kind: 'needs_human',
+    reason: 'OpenRouter rejected that key.',
+    action: 'Retry.',
+    url: null,
+  })
   const result = await cli(['setup', '--json', '--key-stdin'])
   assert.equal(result.data.signInUrl, null)
 })
