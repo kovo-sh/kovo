@@ -1,5 +1,5 @@
 /**
- * OOB auto-armer family (C105 Change 5): the host escalation ladder for a single-hop OOB probe the kernel rejected as
+ * OOB auto-armer family (C105 Change 5): the host escalation ladder for an OOB probe flow the kernel rejected as
  * `oob_external_blind_webhook_only` (the target fetched the live callback, but no boundary was attested).
  *
  *   - Tier A `live -> json`: a plain `live` readback carrier is first re-sent as the broker's JSON readback
@@ -105,7 +105,7 @@ export function planOobEscalation(
   }
 }
 
-/** The host-arm I/O of one escalating round (the single-hop probe carriage is already resolved by the caller). */
+/** The host-arm I/O of one escalating round (the probe carriage, single-hop or stored flow, is resolved by the caller). */
 export interface OobEscalationPort {
   readonly internalSentinel: () => InternalSentinelPort
   readonly addressClass: () => OobAddressClass
@@ -119,7 +119,7 @@ export interface OobEscalationPort {
 }
 
 /**
- * Escalate a blind-webhook rejection of a single-hop probe that carried `probeCarrier`: walk the planned rungs, each a
+ * Escalate a blind-webhook rejection of a probe flow that carried `probeCarrier`: walk the planned rungs, each a
  * fresh broker mint replayed in the probe's place then re-settled by the kernel; the first non-rejected verdict wins.
  */
 export async function escalateOobArms(

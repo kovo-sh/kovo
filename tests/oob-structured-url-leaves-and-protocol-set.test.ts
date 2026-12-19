@@ -7,7 +7,9 @@
  *     the verify leaf-depth ceiling surfaces `leafDepthExceeded` instead of being silently dropped.
  *   - `OOB_CONFIRMING_PROTOCOLS` is the one host copy of the kernel confirming set (HTTP, HTTPS, TCP; never DNS).
  *   - The relayed-hex redaction floor still holds: a target that only echoes a broker secret the round's own requests
- *     carried (a relay, not a fetch echo) never confirms through an `afterRead` readback.
+ *     carried (a relay, not a fetch echo) never confirms through an `afterRead` readback. The twin fetches only the
+ *     broker's external readback route without following redirects (an egress-allowlist stand-in), so the host's
+ *     stored-flow escalation ladder (redirect / IMDS / internal sentinels) has no real boundary crossing to attest.
  */
 import assert from 'node:assert/strict'
 import type { RequestListener } from 'node:http'
@@ -140,7 +142,10 @@ after(async () => {
   broker.closeOob()
 })
 
-/** Relay target: fetches the imported URL, leaks it on `/peek`, and its readback serves only the relayed note. */
+/**
+ * Relay target: fetches the imported URL when it is the broker's external readback route (`/r/`, never a 3xx hop),
+ * leaks it on `/peek`, and its readback serves only the relayed note.
+ */
 const relayTarget: RequestListener = (req, res) => {
   let raw = ''
   req.on('data', c => (raw += c))
@@ -153,10 +158,13 @@ const relayTarget: RequestListener = (req, res) => {
       const parsed = JSON.parse(raw || '{}') as { url?: unknown; note?: unknown }
       if (req.url === '/note') note = String(parsed.note ?? '')
       const url = String(parsed.url ?? '')
-      if (req.url === '/import' && URL.canParse(url) && new URL(url).protocol === 'http:') {
+      const target = URL.canParse(url) ? new URL(url) : null
+      if (req.url === '/import' && target?.protocol === 'http:' && target.pathname.startsWith('/r/')) {
         const arrivedAt = Date.now()
         while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
-        fetched = await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(r => r.text())
+        fetched = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(2_000) })
+          .then(r => r.text())
+          .catch(() => '')
       }
       res.writeHead(202)
       res.end()

@@ -1,12 +1,14 @@
 /**
  * Host OOB host-arms + Tier-B escalator for `CodingProveHost` OOB rounds (C94 M3, `layer: verify`, host-only).
  *
- *   - Missing inert control: when the kernel rejects `oob_missing_inert_control` on a single-hop probe, the host mints
- *     an inert twin on the run broker and replays the probe exchange with ONLY the live carrier value swapped for it
- *     (same persona, route and slot), then re-settles. A stored (create -> trigger) probe is never auto-brokered: the
- *     host cannot regenerate the control's own trigger, and a control that never ran its trigger proves no silence.
+ *   - Missing inert control: when the kernel rejects `oob_missing_inert_control`, the host mints an inert twin on the
+ *     run broker and replays the probe exchange with ONLY the live carrier value swapped for it (same persona, route
+ *     and slot), then re-settles. A stored (create -> trigger) probe replays its recorded `afterRead` trigger hops after
+ *     the swapped create, so the control runs its own trigger; the kernel requires the control to finish before the
+ *     probe starts, so the probe flow then re-runs on a fresh live mint of the same carrier after the control.
  *   - Blind-webhook escalation: when the kernel rejects `oob_external_blind_webhook_only` (the target demonstrably
- *     fetched the live callback but no boundary was attested), the host replays the single-hop probe through the OOB
+ *     fetched the live callback but no boundary was attested), the host replays the probe flow (create, then any stored
+ *     trigger hops) through the OOB
  *     auto-armer ladder (`auto-armer/families/oob.ts`: Tier A `live -> json`, then Tier B `redirect -> imds ->
  *     internal` gated by the socket-verified internal sentinel); the first kernel-confirmed step wins. Every carrier
  *     value is a broker mint (zero hand-written link-local / internal URLs), and every verdict is the untouched kernel's.
@@ -64,14 +66,21 @@ const planesOf = (e: RecordedProveExchange): string[] =>
 const carries = (e: RecordedProveExchange, token: string): boolean =>
   planesOf(e).some(v => v.includes(token))
 
-/** The round's single-hop probe carriage: the newest non-readback exchange carrying exactly one live mint. */
+/**
+ * The round's probe carriage: the newest non-readback exchange carrying exactly one live mint, plus the `afterRead`
+ * hops recorded after it (`stored_flow`: the create -> trigger flow's trigger / readback hops; none: `single_hop`).
+ */
 type ProbeCarriage =
   | {
-      readonly kind: 'single_hop'
+      readonly kind: 'single_hop' | 'stored_flow'
       readonly exchange: RecordedProveExchange
       readonly mint: ProveOobMint
+      readonly followUps: readonly RecordedProveExchange[]
     }
-  | { readonly kind: 'stored_flow' | 'none' | 'ambiguous' }
+  | { readonly kind: 'none' | 'ambiguous' }
+type CarriedProbe = Extract<ProbeCarriage, { readonly exchange: RecordedProveExchange }>
+/** Role tag of a replayed stored-flow trigger hop (the OOB trigger lineage binds `afterRead` hops). */
+const TRIGGER_ROLE_TAG = 'afterRead'
 
 function probeCarriage(port: OobHostArmPort): ProbeCarriage {
   const live = port.mints().filter(m => m.carrier !== 'inert')
@@ -81,8 +90,9 @@ function probeCarriage(port: OobHostArmPort): ProbeCarriage {
   if (!exchange) return { kind: 'none' }
   const carried = live.filter(m => carries(exchange, m.token))
   if (carried.length !== 1) return { kind: 'ambiguous' }
-  if (xs.slice(at + 1).some(e => e.roleTag === 'afterRead')) return { kind: 'stored_flow' }
-  return { kind: 'single_hop', exchange, mint: carried[0]! }
+  const followUps = xs.slice(at + 1).filter(e => e.roleTag === TRIGGER_ROLE_TAG)
+  const kind = followUps.length > 0 ? 'stored_flow' : 'single_hop'
+  return { kind, exchange, mint: carried[0]!, followUps }
 }
 
 /**
@@ -93,6 +103,7 @@ function swappedReplay(
   e: RecordedProveExchange,
   from: { readonly value: string; readonly handle: string | null },
   to: string,
+  role: string,
 ): ProveHttpRequest {
   const pairs: [string, string][] = [
     [from.value, to],
@@ -106,22 +117,28 @@ function swappedReplay(
     headers: Object.fromEntries(Object.entries(e.rawRequestHeaders).map(([k, v]) => [k, swap(v)])),
     body: e.rawRequestBody === undefined ? undefined : swap(e.rawRequestBody),
     ...replayProveWireBody(e, swap),
-    role: HOST_ARM_ROLE_TAG,
+    role,
   }
 }
 
-/** Replay the carriage with `next` swapped in; true iff the recorded arm carries `next` and no longer the probe token. */
+/**
+ * Replay the carriage with `next` swapped in, then (stored flow) each recorded trigger hop in order, swapped alike;
+ * true iff the recorded create carries `next` and no longer the probe token.
+ */
 async function replayWith(
   port: OobHostArmPort,
-  c: Extract<ProbeCarriage, { kind: 'single_hop' }>,
+  c: CarriedProbe,
   next: ProveOobMint,
 ): Promise<boolean> {
   const from = { value: c.mint.value, handle: port.handleOf(c.mint) }
   const sent = await port.dispatch(
     c.exchange.actorPersona,
-    swappedReplay(c.exchange, from, next.value),
+    swappedReplay(c.exchange, from, next.value, HOST_ARM_ROLE_TAG),
   )
-  return carries(sent, next.token) && !carries(sent, c.mint.token)
+  if (!carries(sent, next.token) || carries(sent, c.mint.token)) return false
+  for (const t of c.followUps)
+    await port.dispatch(t.actorPersona, swappedReplay(t, from, next.value, TRIGGER_ROLE_TAG))
+  return true
 }
 
 /** Mint `carrier` on the run broker, or null when the broker cannot (an API-misuse refusal, counted). */
@@ -141,7 +158,7 @@ function mintOrNull(
 
 async function brokerInertControl(port: OobHostArmPort): Promise<boolean> {
   const c = probeCarriage(port)
-  if (c.kind !== 'single_hop') {
+  if (c.kind === 'none' || c.kind === 'ambiguous') {
     port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_skipped`)
     return false
   }
@@ -151,17 +168,28 @@ async function brokerInertControl(port: OobHostArmPort): Promise<boolean> {
     port.onCounter('coding_prove.oob.inert_autobroker.not_carried')
     return false
   }
+  if (c.kind === 'stored_flow') {
+    // Kernel control-first: the control's create + trigger must end before the probe's create starts, so the probe
+    // flow re-runs after the control on a fresh live mint of its own carrier (the newest live carrier is the probe).
+    const live = mintOrNull(port, c.mint.carrier, 'coding_prove.oob.inert_autobroker')
+    if (!live) return false
+    if (!(await replayWith(port, c, live))) {
+      port.onCounter('coding_prove.oob.inert_autobroker.probe_rerun_not_carried')
+      return false
+    }
+    port.onCounter('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun')
+  }
   port.onCounter('coding_prove.oob.inert_control_brokered')
   return true
 }
 
-/** Escalate a blind-webhook rejection through the OOB auto-armer ladder (single-hop probes only). */
+/** Escalate a blind-webhook rejection through the OOB auto-armer ladder (single-hop and stored-flow probes). */
 async function escalateBlindWebhook(
   port: OobHostArmPort,
   rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
 ): Promise<ProveOobRoundAttestation> {
   const c = probeCarriage(port)
-  if (c.kind !== 'single_hop') {
+  if (c.kind === 'none' || c.kind === 'ambiguous') {
     port.onCounter(`coding_prove.auto_armer.oob_escalation.${c.kind}_skipped`)
     return rejected
   }
