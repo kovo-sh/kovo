@@ -702,8 +702,8 @@ interface KovoLoginError extends Error {
   readonly status: number | null
 }
 
-/** An exchangeId or a \`kovo.http\` response of this round. */
-type KovoExchangeRef = string | KovoResponse
+/** An exchangeId, a \`kovo.http\` response or a \`kovo.ws\` conversation of this round. */
+type KovoExchangeRef = string | KovoResponse | KovoWsOutcome
 
 /** The known settlement param keys; path params take a pointer, dotted path or segments. */
 interface KovoBindParamKeys {

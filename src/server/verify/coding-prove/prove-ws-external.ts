@@ -424,7 +424,9 @@ export function planProveWebsocket(
   scope: WsPlanScope,
   resolve: (text: string) => string,
 ): BrokerWebsocketRequest {
-  const input = normalizeProveWsCall(call)
+  // The host-owned `role` tag (the anon replay's) is recorded with the exchange, never part of the call shape.
+  const { role: _hostTag, ...shape } = call
+  const input = normalizeProveWsCall(shape)
   const url = new URL(resolve(input.url), scope.targetOrigin)
   for (const [key, value] of Object.entries(input.query ?? {})) {
     url.searchParams.append(key, resolve(value))
