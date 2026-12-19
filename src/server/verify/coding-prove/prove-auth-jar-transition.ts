@@ -485,7 +485,9 @@ export function sealJarPrecursor(
     )
   }
   // Only vault-free bootstrap mints of this jar that also ride blockedReadBefore may precede the login check.
-  const rides = new Set(nextWire.wireCredentialAtoms.map(a => `${a.carrier}\0${a.name}\0${a.valueHmac}`))
+  const rides = new Set(
+    nextWire.wireCredentialAtoms.map(a => `${a.carrier}\0${a.name}\0${a.valueHmac}`),
+  )
   const carried = wire.wireCredentialAtoms
   if (
     wire.hostPersonaBinding.kind !== 'unbound' ||

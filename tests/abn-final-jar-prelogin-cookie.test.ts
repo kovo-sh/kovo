@@ -31,7 +31,11 @@ const mint = (name: string, hmac: string): SetCookieTransition => ({
 
 const csrf = cookie('tok', 'hmac-csrf')
 const session = cookie('sid', 'hmac-session')
-const bootstrap: JarWireHop = { presented: [], transitions: [mint('tok', 'hmac-csrf')], vaultReplay: false }
+const bootstrap: JarWireHop = {
+  presented: [],
+  transitions: [mint('tok', 'hmac-csrf')],
+  vaultReplay: false,
+}
 // loginCheckBefore: refused vault login replay carrying the bootstrap cookie, minting nothing.
 const loginCheckBefore: JarWireHop = { presented: [csrf], transitions: [], vaultReplay: true }
 
@@ -67,7 +71,10 @@ describe('pre-login bootstrap cookie jar algebra', () => {
     const seal = sealJarAtomAlgebra({
       priorHops: [priorLogin],
       before: [cookie('sid', 'hmac-old-session')],
-      probe: { presented: [cookie('sid', 'hmac-old-session')], transitions: [mint('sid', 'hmac-session')] },
+      probe: {
+        presented: [cookie('sid', 'hmac-old-session')],
+        transitions: [mint('sid', 'hmac-session')],
+      },
       after: [session],
     })
     assert.equal(seal.kind === 'unattested' && seal.reason, 'blocked_read_has_session')
