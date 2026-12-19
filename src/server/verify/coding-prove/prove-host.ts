@@ -506,17 +506,18 @@ export class CodingProveHost {
           new Map<string, ProveScriptNote>(),
           [] as RecordedRoundExchange[],
         ]
-        const { state, roundAbort, vmContext, scope, cleanupWarnings, ...sandbox } = openRoundSandbox(
-          this.core,
-          this.rounds.nextSessionSeq(),
-          0,
-          roundInput,
-          usedPlaintexts,
-          notes,
-          exchanges,
-          io,
-          null, // explore rounds carry no upstream cancellation (their own timeout bounds them)
-        )
+        const { state, roundAbort, vmContext, scope, cleanupWarnings, ...sandbox } =
+          openRoundSandbox(
+            this.core,
+            this.rounds.nextSessionSeq(),
+            0,
+            roundInput,
+            usedPlaintexts,
+            notes,
+            exchanges,
+            io,
+            null, // explore rounds carry no upstream cancellation (their own timeout bounds them)
+          )
         opened = state
         diffCalls = sandbox.diffCalls
         return {

@@ -36,7 +36,12 @@ function diffRound() {
   const bound: Record<string, string>[] = []
   let seq = 0
   const send = async (method: string, path: string): Promise<RecordedProveExchange> => {
-    const ex = { exchangeId: `ex${++seq}`, method, path, usedHandles: [] } as unknown as RecordedProveExchange
+    const ex = {
+      exchangeId: `ex${++seq}`,
+      method,
+      path,
+      usedHandles: [],
+    } as unknown as RecordedProveExchange
     log.push(`${method} ${path}`)
     recordScopedExchange(ex)
     return ex

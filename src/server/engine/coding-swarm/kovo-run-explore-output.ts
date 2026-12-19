@@ -225,7 +225,9 @@ export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly
       return []
     case 'bail_denied': {
       const { op, probe, status } = plan.settle
-      return [`auto_settle: bail_denied ${op} probe=${probe} status=${status} (explore round only, no proof round)`]
+      return [
+        `auto_settle: bail_denied ${op} probe=${probe} status=${status} (explore round only, no proof round)`,
+      ]
     }
     case 'promote': {
       const { match: m } = plan.settle
@@ -246,8 +248,11 @@ export function renderAutoSettlePlan(id: string, plan: AutoSettlePlan): readonly
         diffCalls > 1
           ? `${diffCalls} kovo.diff calls in one round (one diff per round auto-settles)`
           : `${candidates.length} registry (oracle, mode) fit`
-      const fill = matches.map(m => `  kovo-run --prove <oracle> --mode <mode> --op ${shellWord(m.op)} --from ${id}`)
-      const lines = candidates.length > 0 ? candidates.map(c => `  ${autoSettleProveOf(id, c)}`) : fill
+      const fill = matches.map(
+        m => `  kovo-run --prove <oracle> --mode <mode> --op ${shellWord(m.op)} --from ${id}`,
+      )
+      const lines =
+        candidates.length > 0 ? candidates.map(c => `  ${autoSettleProveOf(id, c)}`) : fill
       return [`auto_settle: ambiguous ${ops}: ${why}; not promoted, pass one explicitly:`, ...lines]
     }
     default:

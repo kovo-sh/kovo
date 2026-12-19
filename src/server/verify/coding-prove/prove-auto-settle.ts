@@ -114,9 +114,7 @@ function readCall(call: DiffCallRecord, f: AutoSettleRoundFacts): CallReading {
       return ex === null ? [] : [{ slot, ex }]
     },
   )
-  const carried = new Set(
-    bound.flatMap(b => b.ex.usedHandles.flatMap(h => f.mintKindOf(h) ?? [])),
-  )
+  const carried = new Set(bound.flatMap(b => b.ex.usedHandles.flatMap(h => f.mintKindOf(h) ?? [])))
   const pair = f.personas.filter(p => p.id === match.control || p.id === match.probe)
   const pairings: ReadonlySet<string> = new Set(witnessedPersonaPairings(pair))
   const slots = bound.map(b => b.slot)

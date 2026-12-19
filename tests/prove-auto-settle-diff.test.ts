@@ -55,7 +55,8 @@ const persona = (id: string, tenant: string): CodingProvePersonaInfo => ({
 const CROSS_TENANT = [persona('alice', 't-a'), persona('bob', 't-b')]
 const SAME_TENANT = [persona('alice', 't-a'), persona('carol', 't-a')]
 
-const PLANT = "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint.canary({ kind: 'owner' }) } })"
+const PLANT =
+  "await owner.fetch('/items', { method: 'POST', json: { name: kovo.mint.canary({ kind: 'owner' }) } })"
 const READ_DIFF = `const { owner, outsider } = kovo.users
 await kovo.diff({
   setup: async () => (${PLANT}).json().id,
@@ -104,7 +105,10 @@ function storeHost(opts: {
     ...ports,
     originQuiesce: {
       ...barrier,
-      acquire: (...a: Parameters<typeof barrier.acquire>) => (quiesce.acquired++, barrier.acquire(...a)),
+      acquire: (...a: Parameters<typeof barrier.acquire>) => (
+        quiesce.acquired++,
+        barrier.acquire(...a)
+      ),
     },
     runId: `auto-settle-${randomUUID()}`,
     targetOrigin: 'http://127.0.0.1:9',
@@ -141,7 +145,7 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
     })
     assert.equal(quiesce.acquired, 0, 'the explore round reads it without any proof-round lease')
     const proof = await host.runProofScript(proofOf(settle, READ_DIFF))
-    assert.equal(proof.confirmed, true, proof.hint)
+    assert.equal(proof.confirmed, true, JSON.stringify(proof))
     assert.ok(quiesce.acquired > 0, 'the promoted proof rounds take their quiesce lease')
   })
 
@@ -167,9 +171,13 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
   })
 
   it('maps an observed PATCH / DELETE diff onto cross_tenant_write write / delete (registry fit, never the method)', async () => {
-    const patch = WRITE_DIFF.replace('PROBE_INIT', "{ method: 'PATCH', json: { name: kovo.mint.canary() } }")
+    const patch = WRITE_DIFF.replace(
+      'PROBE_INIT',
+      "{ method: 'PATCH', json: { name: kovo.mint.canary() } }",
+    )
     const del = WRITE_DIFF.replace('PROBE_INIT', "{ method: 'DELETE' }")
-    const pick = (s: ExploreAutoSettle | undefined) => s?.kind === 'promote' && [s.oracle, s.mode, s.op]
+    const pick = (s: ExploreAutoSettle | undefined) =>
+      s?.kind === 'promote' && [s.oracle, s.mode, s.op]
     assert.deepEqual(pick(await storeHost({ leaky: true }).explore(patch)), [
       'cross_tenant_write',
       'write',
@@ -212,7 +220,10 @@ describe('prove host: kovo.diff auto-settle reading (real sandbox, real registry
     assert.deepEqual(await explore(READ_DIFF.replace('outsider.fetch', 'owner.fetch')), {
       kind: 'none',
     })
-    const refusedControl = READ_DIFF.replace("owner.fetch('/items/' + id)", "owner.fetch('/missing')")
+    const refusedControl = READ_DIFF.replace(
+      "owner.fetch('/items/' + id)",
+      "owner.fetch('/missing')",
+    )
     assert.deepEqual(await explore(refusedControl), { kind: 'none' })
   })
 })
@@ -265,7 +276,10 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
   it('never binds another persona plant, one of several plants, or a non-canary handle', async () => {
     const setups: [string, (r: ReturnType<typeof diffRound>) => Promise<unknown>][] = [
       ['other persona', r => r.send('bob', 'POST', ['H1'])],
-      ['several', async r => (await r.send('alice', 'POST', ['H1']), r.send('alice', 'POST', ['H1']))],
+      [
+        'several',
+        async r => (await r.send('alice', 'POST', ['H1']), r.send('alice', 'POST', ['H1'])),
+      ],
       ['not a canary', r => r.send('alice', 'POST', ['OTHER'])],
     ]
     for (const [name, setup] of setups) {
@@ -298,14 +312,22 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
       { oracle: 'intra_tenant_rbac', mode: 'read', op: 'GET /docs/:id' },
     ],
   }
-  const BAIL: ExploreAutoSettle = { kind: 'bail_denied', op: 'GET /items/:id', probe: 'bob', status: 403 }
+  const BAIL: ExploreAutoSettle = {
+    kind: 'bail_denied',
+    op: 'GET /items/:id',
+    probe: 'bob',
+    status: 403,
+  }
 
   async function runWorker(settles: ExploreAutoSettle[], abortOnExplore = false) {
     const proofs: ProofScriptInput[] = []
     const seen: string[] = []
     const stop = new AbortController()
     let calls = 0
-    const turns = settles.map((_, i) => ({ command: 'kovo-run', stdin: `await kovo.diff(/* r${i + 1} */)` }))
+    const turns = settles.map((_, i) => ({
+      command: 'kovo-run',
+      stdin: `await kovo.diff(/* r${i + 1} */)`,
+    }))
     const llm: SwarmLlmPort = {
       model: 'mock',
       contextWindow: 200_000,
@@ -381,13 +403,29 @@ describe('worker: promote -> kovo-run --prove once per (oracle, mode, op); bail 
     )
     const [r1, r2, r3, r4] = seen.slice(1)
     const prove = "kovo-run --prove cross_tenant_read --mode read --op 'GET /items/:id' --from"
-    assert.ok(r1?.includes(`[auto-settle] GET /items/:id control=alice probe=bob 2xx -> ${prove} r1`), r1)
+    assert.ok(
+      r1?.includes(`[auto-settle] GET /items/:id control=alice probe=bob 2xx -> ${prove} r1`),
+      r1,
+    )
     assert.ok(r1?.includes('no_diff'), 'the promoted verdict follows the round output')
-    assert.ok(r2?.includes(`already promoted once as cross_tenant_read --mode read; explicit replay: ${prove} r2`), r2)
+    assert.ok(
+      r2?.includes(
+        `already promoted once as cross_tenant_read --mode read; explicit replay: ${prove} r2`,
+      ),
+      r2,
+    )
     assert.ok(r3?.includes('auto_settle: bail_denied GET /items/:id probe=bob status=403'), r3)
     for (const c of AMBIGUOUS.kind === 'ambiguous' ? AMBIGUOUS.candidates : [])
-      assert.ok(r4?.includes(`kovo-run --prove ${c.oracle} --mode ${c.mode} --op 'GET /docs/:id' --from r4`), r4)
-    assert.ok(r4?.includes('cross_principal_2xx(bob)'), 'the unpromoted match rides unproved_signals')
+      assert.ok(
+        r4?.includes(
+          `kovo-run --prove ${c.oracle} --mode ${c.mode} --op 'GET /docs/:id' --from r4`,
+        ),
+        r4,
+      )
+    assert.ok(
+      r4?.includes('cross_principal_2xx(bob)'),
+      'the unpromoted match rides unproved_signals',
+    )
   })
 
   it('never promotes once the run was aborted', async () => {
