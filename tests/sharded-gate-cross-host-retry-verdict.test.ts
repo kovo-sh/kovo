@@ -119,7 +119,7 @@ test('an overload hand-off that passes on another node: the retry decides, gate 
   const log = readFileSync(h.req.logPath, 'utf8')
   assert.match(
     log,
-    /GATE_CROSS_HOST_RETRY shard=1\/2 .* passed=1 failed_again=0 overloaded=1 timed_out=0 decides=host_cleared/,
+    /GATE_CROSS_HOST_RETRY shard=1\/2 .* passed=1 failed_again=0 overloaded=1 timed_out=1 decides=host_cleared/,
   )
   assert.match(
     log,
@@ -132,7 +132,7 @@ test('an overload hand-off that fails again on the other node: the conclusive FA
   const r = await runShardedRemoteGate(h.req, h.deps)
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
   const log = readFileSync(h.req.logPath, 'utf8')
-  assert.match(log, /failed_again=1 overloaded=1 timed_out=0 decides=fail_stands/)
+  assert.match(log, /failed_again=1 overloaded=1 timed_out=1 decides=fail_stands/)
   assert.doesNotMatch(log, /INCONCLUSIVE/)
 })
 
@@ -142,6 +142,6 @@ test('a hand-off beside a genuine failure: both pass elsewhere, yet the FAIL sta
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
   assert.match(
     readFileSync(h.req.logPath, 'utf8'),
-    /files=2 passed=2 failed_again=0 overloaded=1 timed_out=0 decides=fail_stands/,
+    /files=2 passed=2 failed_again=0 overloaded=1 timed_out=1 decides=fail_stands/,
   )
 })

@@ -24,6 +24,11 @@ import {
 
 const TIMED = Array.from({ length: 6 }, (_, i) => `tests/slow-${i + 1}.test.ts`)
 const A = 'tests/real-break.test.ts'
+const LIVE = [
+  'tests/cluster-static-runner-and-signal-ledger.test.ts',
+  'tests/suite-gate-scoping-and-reachability.test.ts',
+  'tests/test-impact-repo-guards.test.ts',
+]
 
 /** One fake node's behaviour: files that time out at the wall cap, fail an assertion or hang on open handles; on a
  *  run of the timed-out files (the retry), `lose` emits an out-of-order batch WANT (the dispatch loses the shard) and
@@ -34,6 +39,8 @@ interface NodeCfg {
   readonly hang?: readonly string[]
   readonly lose?: boolean
   readonly exit?: number
+  /** Gate log lines printed verbatim on the first (non-retry) run; every listed file they name fails. */
+  readonly lines?: readonly string[]
 }
 
 /** The runner's verdict lines verbatim in shape (run-fast-tests.sh `[affected-first] FAIL` / `FAIL [node]` +
@@ -44,8 +51,11 @@ const cfg = JSON.parse(cfgJson)[node] ?? {}
 const list = files.split(',')
 const pick = k => list.filter(f => (cfg[k] ?? []).includes(f))
 const timeout = pick('timeout'), asserted = pick('assert'), hang = pick('hang')
-const bad = new Set([...timeout, ...asserted, ...hang])
-const retry = list.includes(${JSON.stringify(TIMED[0])})
+const retry = !list.includes('tests/a.test.ts')
+const lines = retry ? [] : (cfg.lines ?? [])
+const named = list.filter(f => lines.some(l => l.includes(f)))
+const bad = new Set([...timeout, ...asserted, ...hang, ...named])
+for (const l of lines) console.log(l)
 console.log('GATE_FILE_MS ' + JSON.stringify(Object.fromEntries(list.filter(f => !bad.has(f)).map(f => [f, 5]))))
 for (const f of timeout) {
   if (f === ${JSON.stringify(TIMED.at(-1))}) {
@@ -83,7 +93,7 @@ async function gate(t: TestContext, cfg: Readonly<Record<string, NodeCfg>>) {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-cross-host-timeout-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const runs: Array<{ node: string; files: readonly string[] }> = []
-  const lists = { '1/2': ['tests/a.test.ts', ...TIMED, A], '2/2': ['tests/b.test.ts'] }
+  const lists = { '1/2': ['tests/a.test.ts', ...TIMED, A, ...LIVE], '2/2': ['tests/b.test.ts'] }
   const total = Object.values(lists).flat().length
   const deps: ShardedGateDeps = {
     ...defaultShardedGateDeps(),
@@ -150,7 +160,8 @@ test('six wall-cap timeouts that all pass on another host: host_cleared, gate in
 test('one assertion failure among the timeouts: every file passes elsewhere, yet the FAIL stands', async t => {
   const { r, log } = await gate(t, { 'kovo-worker-1': { timeout: TIMED, assert: [A] } })
   assert.deepEqual([r?.ok, r?.unavailable], [false, false])
-  assert.match(log, /files=7 passed=7 failed_again=0 overloaded=0 timed_out=6 decides=fail_stands/)
+  // The shared classifier fails closed log-wide: an assertion anywhere voids every file's timeout evidence.
+  assert.match(log, /files=7 passed=7 failed_again=0 overloaded=0 timed_out=0 decides=fail_stands/)
   assert.doesNotMatch(log, /INCONCLUSIVE/)
 })
 
@@ -189,4 +200,51 @@ test('a retry that prints PASS but exits non-zero: the FAIL stands', async t => 
     log,
     /exit=3 files=6 passed=6 failed_again=0 overloaded=0 timed_out=6 decides=fail_stands/,
   )
+})
+
+/** Live gate log (12-19, agents/fix-p0-pmr-12df20b2aa06): the FAIL rows and GATE_FILE_VERDICT lines are verbatim;
+ *  the `- [unlisted]` case rows of the 4-unlisted file are a synthetic fill in run-fast-tests.sh's case-row shape. */
+const SUITE = LIVE[1]
+const liveLog = (suiteCases: readonly string[]) => [
+  `FAIL ${LIVE[0]} (1 unlisted / 17 cases, 27788ms) — static-check runner, parse cache, and fast-test batching > test-shape: probe ratchet fail… — test timed out after 25000ms`,
+  `FAIL ${SUITE} (4 unlisted / 23 cases, 43532ms) — Gate fast lanes and seeded incremental tsc > Worker gate scoping and typecheck cache > Te… — test did not finish before its parent and was can…`,
+  ...suiteCases,
+  `FAIL ${LIVE[2]} (1 unlisted / 5 cases, 55295ms) — <timeout> — TIMEOUT (>55s)`,
+  `GATE_FILE_VERDICT {"file":"${LIVE[0]}","verdict":"fail"}`,
+  `GATE_FILE_VERDICT {"file":"${SUITE}","verdict":"fail"}`,
+  `GATE_FILE_VERDICT {"file":"${LIVE[2]}","verdict":"timeout"}`,
+]
+const caseRow = (name: string, error: string) => [
+  `    - [unlisted] ${name} (${SUITE}:40)`,
+  `      ${error}`,
+]
+const CANCELLED = "error: 'test did not finish before its parent and was cancelled'"
+const cascade = (n: number) => caseRow(`Te cached case ${n}`, CANCELLED)
+const TIMED_OUT_CASE = caseRow('Worker gate scoping and typecheck cache', "error: 'test timed out after 25000ms'")
+
+test('live case: node:test case timeouts + cancelled cascades + a wall-cap kill, all pass elsewhere: host_cleared', async t => {
+  const lines = liveLog([...cascade(1), ...TIMED_OUT_CASE, ...cascade(2), ...cascade(3)])
+  const { r, log } = await gate(t, { 'kovo-worker-1': { lines } })
+  assert.deepEqual([r?.ok, r?.unavailable], [false, true])
+  assert.match(
+    log,
+    /GATE_CROSS_HOST_RETRY shard=1\/2 from=kovo-worker-1 to=kovo-worker-2 exit=0 files=3 passed=3 failed_again=0 overloaded=0 timed_out=3 decides=host_cleared/,
+  )
+})
+
+test('live case with one assertion failure among the cases: fail_stands', async t => {
+  const assertion = caseRow('Te asserts', 'AssertionError [ERR_ASSERTION]: Expected values to be strictly equal')
+  const lines = liveLog([...cascade(1), ...TIMED_OUT_CASE, ...cascade(2), ...assertion])
+  const { r, log } = await gate(t, { 'kovo-worker-1': { lines } })
+  assert.deepEqual([r?.ok, r?.unavailable], [false, false])
+  assert.match(log, /files=3 passed=3 failed_again=0 overloaded=0 timed_out=0 decides=fail_stands/)
+  assert.doesNotMatch(log, /INCONCLUSIVE/)
+})
+
+test('a file whose failing cases are only cancelled-by-parent cascades (no timeout case): fail_stands', async t => {
+  const lines = liveLog([...cascade(1), ...cascade(2), ...cascade(3), ...cascade(4)])
+  const { r, log } = await gate(t, { 'kovo-worker-1': { lines } })
+  assert.deepEqual([r?.ok, r?.unavailable], [false, false])
+  assert.match(log, /files=3 passed=3 failed_again=0 overloaded=0 timed_out=2 decides=fail_stands/)
+  assert.doesNotMatch(log, /INCONCLUSIVE/)
 })
