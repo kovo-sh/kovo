@@ -124,6 +124,7 @@ const DAG_ENTRY_KEYS: ReadonlySet<string> = new Set([
   'hold',
   'lease',
   'allowLedgers',
+  'leaseOrigin',
   'stream',
   'promptFile',
   'model',

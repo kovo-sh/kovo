@@ -128,6 +128,7 @@ import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 import { REPAIR_BASE_REF, buildRepairPrompt } from './kovo-dispatch-repair-brief.mts'
 import { REPAIR_OWNED_DETAIL, awaitRepairOwnedLanding } from './kovo-dispatch-repair-claim.mts'
 import { OPS_MODE } from './dispatch-ops-mode.mjs'
+import { parseLeaseOrigin } from './merge-train-lease-source.mts'
 import {
   AUTO_RESUME_TIMEOUT_KEY,
   runWithTimeoutAutoResume,
@@ -174,6 +175,7 @@ const DAG_KEYS = new Set([
   'cmd',
   'lease',
   'allowLedgers',
+  'leaseOrigin',
 ])
 DAG_KEYS.add(AUTO_RESUME_TIMEOUT_KEY).add('afterBranches').add(EXCLUSIVE_KEY)
 for (const k of DAG_TARGET_KEYS) DAG_KEYS.add(k) // per-node integration branch (kovo-dispatch-dag-targets.mts)
@@ -233,6 +235,7 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
       autoMerge !== undefined ||
       raw.lease !== undefined ||
       raw.allowLedgers !== undefined ||
+      raw.leaseOrigin !== undefined ||
       raw[AUTO_RESUME_TIMEOUT_KEY] !== undefined
     ) {
       throw new UsageError(
@@ -252,6 +255,12 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
     )
   const lease =
     raw.lease === undefined ? undefined : parseLease(raw.lease, `${where} (${id})`, UsageError)
+  if (raw.leaseOrigin !== undefined && !lease)
+    throw new UsageError(`${where} (${id}): leaseOrigin needs a lease`)
+  // Who the lease belongs to (merge-train-lease-source.mts): absent = owner; an orphan repair's scope = derived.
+  const leaseOrigin = lease
+    ? parseLeaseOrigin(raw.leaseOrigin, `${where} (${id})`, UsageError)
+    : null
   const targetDeps = { UsageError, targetBranchProblem, isCmd: false, mode: job.mode }
   return {
     id,
@@ -260,7 +269,7 @@ export function parseDagEntry(raw, where, { baseDir, normalizeJob, UsageError })
     autoMerge,
     ...edges,
     ...parseDagNodeTarget(raw, `${where} (${id})`, targetDeps),
-    ...(lease ? { lease } : {}),
+    ...(lease ? { lease, leaseOrigin } : {}),
     ...parseExclusive(raw, { where: `${where} (${id})`, isCmd: false, lease }, UsageError),
     ...(raw.allowLedgers === false ? { allowLedgers: false } : {}),
     ...(raw[AUTO_RESUME_TIMEOUT_KEY] === false ? { [AUTO_RESUME_TIMEOUT_KEY]: false } : {}),
