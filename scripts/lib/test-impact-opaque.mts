@@ -123,7 +123,7 @@ export function opaqueSelection(
 /**
  * A `scoped`-routed data file's observers: its direct referrers that are fast tests plus the fast tests importing a
  * direct referrer (one hop each). Its readers' wider closures and ancestor-directory walkers rely on the route's
- * reviewed guard suites instead (SCRIPTS_JSON_TEST_ROUTING), never on the whole transitive reverse closure.
+ * guard suites instead (`dataFileRoute`), never on the whole transitive reverse closure.
  */
 export function directObserverTests(scope: ReachScope, file: string): string[] {
   const out = new Set<string>()

@@ -185,7 +185,8 @@ export function pinOnlyReviewDelta(delta: readonly ReviewDeltaEntry[] | null): s
     }
     const route = dataFileRoute(e.path)
     if (route?.mode === 'full') return null // a full-suite data file is never narrowed
-    for (const t of route?.tests ?? []) tests.add(t)
+    if (route?.mode === 'scoped' || route?.mode === 'kernel-metadata')
+      for (const t of route.tests) tests.add(t)
   }
   return tests.size ? [...tests] : null
 }
