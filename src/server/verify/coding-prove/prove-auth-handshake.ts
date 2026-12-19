@@ -360,6 +360,7 @@ async function runPersonaLogin(
       personaHandle: persona,
       mintedAt: port.now(),
       headers: login.headers,
+      loginObserved: [], // the handshake fingerprints the minted headers only
     })
     if (generation.ownSecrets.length === 0) return fail('no_session_established', null)
     generations.push(

@@ -1,0 +1,171 @@
+/**
+ * Round-isolated login provenance of a session-end hop (`AccountCustody` `isolated_generation`).
+ *
+ * A round that rides its OWN minted isolated login generation of a scan persona may end that one session carrying a
+ * selector value the login itself handed it, beyond the minted header credential (a refresh token or a storage /
+ * intercepted token of that login's own response). Every such value is admitted ONLY when all three hold:
+ *  (a) the hop's effective persona headers are EXACTLY one cached isolated login generation's own minted headers (never
+ *      a shared vault persona session, a re-auth refresh or a failed mint: those stay `shared_immutable`);
+ *  (b) the value was first observed in THAT generation's own login (`SessionGeneration.loginObserved`), or it is an
+ *      unsigned (`alg: none`) compact JWT whose `sub` exactly equals a principal id that generation's own login-minted
+ *      JWT attests;
+ *  (c) no carrier holds any other host-custody credential value (shared persona, sibling round generation, registered
+ *      secret) or any foreign principal id (a foreign JWT `sub`, a shared persona's attested own principal id). A login
+ *      value that collides with foreign custody is never admitted as own, and a generation principal id that collides
+ *      with a foreign principal id never admits a JWT.
+ * Anything else (an arbitrary query value, a sibling session id, `{all:true}`, a numeric user id) stays denied: the
+ * shield's default-deny carrier judge (`sessionEndCarriersAreOwn`) only gains these proven values.
+ */
+import type { NamedSecret } from '../../redact.ts'
+import {
+  type AccountCustody,
+  type SessionGeneration,
+  SHARED_IMMUTABLE_ACCOUNT,
+  sessionOwnSecrets,
+} from './broker-session-generations.ts'
+import { parseCompactJws } from './broker-wire-custody.ts'
+import type { HeaderBag } from '../../core/http/header-read.ts'
+
+/** Login provenance a single-session end may draw own carrier values from (module doc). */
+export type RoundLoginProvenance =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'round_isolated_login'
+      /** Values first observed in the generation's own login that no foreign custody holds. */
+      readonly ownValues: ReadonlySet<string>
+      /** `sub` claims of the generation's own login-minted JWTs, minus every foreign principal id. */
+      readonly principalIds: ReadonlySet<string>
+      /** Foreign principal ids: foreign custody JWT `sub` claims and shared personas' attested own principal ids. */
+      readonly foreignPrincipalIds: ReadonlySet<string>
+    }
+
+export const NO_ROUND_LOGIN_PROVENANCE: RoundLoginProvenance = Object.freeze({ kind: 'none' })
+
+/** The login provenance an account custody grants: only an `isolated_generation` account carries one. */
+export function roundLoginProvenanceOf(account: AccountCustody): RoundLoginProvenance {
+  return account.kind === 'isolated_generation' ? account.login : NO_ROUND_LOGIN_PROVENANCE
+}
+
+/** Canonical (unpadded, re-encodable) base64url JSON object segment; `null` otherwise. */
+function jsonObjectSegment(segment: string): Record<string, unknown> | null {
+  const bytes = Buffer.from(segment, 'base64url')
+  if (bytes.toString('base64url') !== segment) return null
+  try {
+    const parsed: unknown = JSON.parse(bytes.toString('utf8'))
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null // not a JSON object segment: never a JWT
+  }
+}
+
+/** Decoded header + claims of a structurally valid compact JWS (duplicate-key free), else `null`. */
+function decodeCompactJws(
+  value: string,
+): { readonly header: Record<string, unknown>; readonly claims: Record<string, unknown> } | null {
+  if (parseCompactJws(value) === null) return null
+  const [h = '', p = ''] = value.split('.')
+  const header = jsonObjectSegment(h)
+  const claims = jsonObjectSegment(p)
+  return header && claims ? { header, claims } : null
+}
+
+/** The string `sub` claim of a compact JWS value, else `null`. */
+function jwsSubject(value: string): string | null {
+  const sub = decodeCompactJws(value)?.claims.sub
+  return typeof sub === 'string' && sub.trim().length > 0 ? sub.trim() : null
+}
+
+/** Every scalar leaf of a decoded JSON object (strings verbatim, numbers / booleans by JSON spelling). */
+function scalarLeaves(doc: Record<string, unknown>): string[] {
+  const out: string[] = []
+  const pending: unknown[] = [doc]
+  while (pending.length > 0) {
+    const value = pending.pop()
+    if (typeof value === 'string') out.push(value.trim())
+    else if (typeof value === 'number' || typeof value === 'boolean') out.push(JSON.stringify(value))
+    else if (Array.isArray(value)) pending.push(...value)
+    else if (value !== null && typeof value === 'object') pending.push(...Object.values(value))
+  }
+  return out
+}
+
+/**
+ * Account custody of a hop riding persona credentials (module doc (a)): `isolated_generation` with the generation's
+ * login provenance when its effective `sessionHeaders` are exactly `generation`'s own minted headers, else
+ * `shared_immutable`. `hostCustody` is every host-custody credential value of the run (the generation's own entries are
+ * recognised by identity); `sharedPrincipalIds` are the shared personas' attested own principal ids.
+ */
+export function personaHopAccountCustody(input: {
+  readonly generation: SessionGeneration | null
+  readonly personaHandle: string
+  readonly sessionHeaders: HeaderBag | undefined
+  readonly hostCustody: readonly NamedSecret[]
+  readonly sharedPrincipalIds: ReadonlySet<string>
+}): AccountCustody {
+  const { generation } = input
+  if (generation === null || input.sessionHeaders === undefined) return SHARED_IMMUTABLE_ACCOUNT
+  const minted = new Set(generation.ownSecrets.map(secret => secret.value))
+  const riding = sessionOwnSecrets(`isolated:${input.personaHandle}`, { ...input.sessionHeaders })
+  const ridesExactly =
+    minted.size > 0 && riding.length === minted.size && riding.every(s => minted.has(s.value))
+  if (!ridesExactly) return SHARED_IMMUTABLE_ACCOUNT
+  const generationEntries = new Set<NamedSecret>([...generation.ownSecrets, ...generation.loginObserved])
+  const foreign = new Set<string>()
+  for (const secret of input.hostCustody) {
+    const value = secret.value.trim()
+    if (value.length > 0 && !generationEntries.has(secret) && !minted.has(value)) foreign.add(value)
+  }
+  const foreignPrincipalIds = new Set(input.sharedPrincipalIds)
+  for (const value of foreign) {
+    const sub = jwsSubject(value)
+    if (sub !== null) foreignPrincipalIds.add(sub)
+  }
+  const ownValues = new Set<string>()
+  for (const { value } of generation.loginObserved) if (!foreign.has(value)) ownValues.add(value)
+  const principalIds = new Set<string>()
+  for (const value of [...minted, ...ownValues]) {
+    const sub = jwsSubject(value)
+    if (sub !== null && !foreignPrincipalIds.has(sub) && !foreign.has(sub)) principalIds.add(sub)
+  }
+  return Object.freeze({
+    kind: 'isolated_generation',
+    login: Object.freeze({ kind: 'round_isolated_login', ownValues, principalIds, foreignPrincipalIds }),
+  })
+}
+
+/** `foreignValues` minus the login provenance's own values (a proven own login value is never foreign here). */
+export function loginForeignValues(
+  foreignValues: readonly string[],
+  login: RoundLoginProvenance,
+): readonly string[] {
+  if (login.kind === 'none') return foreignValues
+  return foreignValues.filter(value => !login.ownValues.has(value.trim()))
+}
+
+/**
+ * True when carrier `value` is proven by the login provenance (module doc (b) + (c)): a value first observed in the
+ * generation's own login, or an unsigned compact JWT (`alg: none`, empty signature) whose `sub` is one of the
+ * generation's own principal ids and none of whose header / claim leaves is a foreign value or principal id.
+ */
+export function loginProvenAdmits(
+  login: RoundLoginProvenance,
+  value: string,
+  foreignValues: readonly string[],
+): boolean {
+  if (login.kind === 'none') return false
+  const trimmed = value.trim()
+  if (trimmed.length === 0) return false
+  if (login.ownValues.has(trimmed)) return true
+  if (!trimmed.endsWith('.')) return false // an unsigned compact JWS has an empty signature segment
+  const decoded = decodeCompactJws(trimmed)
+  if (decoded === null || typeof decoded.header.alg !== 'string') return false
+  if (decoded.header.alg.toLowerCase() !== 'none') return false
+  const sub = decoded.claims.sub
+  if (typeof sub !== 'string' || !login.principalIds.has(sub.trim())) return false
+  const foreign = new Set(foreignValues.map(v => v.trim()))
+  return [...scalarLeaves(decoded.header), ...scalarLeaves(decoded.claims)].every(
+    leaf => !foreign.has(leaf) && !login.foreignPrincipalIds.has(leaf),
+  )
+}

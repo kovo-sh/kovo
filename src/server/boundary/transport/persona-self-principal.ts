@@ -386,6 +386,18 @@ export class PersonaSelfPrincipalLedger {
     return UNADDRESSED_SHARED_PRINCIPAL
   }
 
+  /**
+   * Every shared persona's differentially attested own principal id in run `runKey`: a principal id a round-isolated
+   * login's session end must never carry (`isolated-login-provenance.ts`), whatever collection it would address.
+   */
+  attestedPrincipalIds(runKey: string): ReadonlySet<string> {
+    const prefix = `${runKey}\0`
+    const out = new Set<string>()
+    for (const [selfKey, ids] of this.selfIds)
+      if (selfKey.startsWith(prefix)) for (const id of ids.keys()) out.add(id)
+    return out
+  }
+
   /** The attested own principal id of `selfKey` that `pathname` names in a collection its record may live in. */
   private ownPrincipalNamedBy(selfKey: string, pathname: string): string | null {
     for (const [id, own] of this.selfIds.get(selfKey) ?? []) {

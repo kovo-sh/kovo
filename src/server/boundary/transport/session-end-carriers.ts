@@ -12,6 +12,9 @@
  *  - the whole request (path, query, body, every caller header): fail closed when it carries any OTHER host-custody
  *    credential value (a shared persona's or a sibling isolated session's token / cookie).
  *
+ * A hop riding exactly its round's own isolated login generation (`isolated_generation` account) also admits a value
+ * proven by that login's own provenance (`isolated-login-provenance.ts`); every other judge passes no provenance.
+ *
  * A principal id is never admitted as a member, even the persona's own: the isolated session shares its principal with
  * the shared persona session, so a principal-addressed end can reach the shared session too.
  */
@@ -39,6 +42,13 @@ import {
   carriesAnyValue,
 } from './session-end-carrier-values.ts'
 import { sessionEndPathCarriers } from './session-destructive-vocabulary.ts'
+import {
+  loginForeignValues,
+  loginProvenAdmits,
+  NO_ROUND_LOGIN_PROVENANCE,
+  type RoundLoginProvenance,
+} from './isolated-login-provenance.ts'
+import { credentialBareForms } from '../../core/http/auth-credentials.ts'
 
 /**
  * Which session a persona request rides, as the session-end shield sees it:
@@ -254,9 +264,12 @@ function isDynamicIdShape(segment: string): boolean {
 export function sessionEndCarriersAreOwn(
   request: SessionEndRequest,
   custody: Extract<SessionEndCustody, { kind: 'isolated_minted' }>,
+  login: RoundLoginProvenance,
 ): boolean {
-  const isOwn = (value: string): boolean => value.length > 0 && custody.ownValues.has(value)
-  if (carriesAnyValue(carriedValues(request), custody.foreignValues)) return false
+  const foreign = loginForeignValues(custody.foreignValues, login)
+  const isOwn = (value: string): boolean =>
+    value.length > 0 && (custody.ownValues.has(value) || loginProvenAdmits(login, value, foreign))
+  if (carriesAnyValue(carriedValues(request), foreign)) return false
   for (const { position, value } of sessionEndPathCarriers(request.pathAndQuery)) {
     if (isOwn(value)) continue
     if (position === 'member' || isDynamicIdShape(value)) return false
@@ -272,6 +285,7 @@ export function sessionEndCarriersAreOwn(
     return (
       TRANSPORT_FRAMING_HEADERS.has(name) ||
       isOwn(value) ||
+      credentialBareForms(value).some(bare => loginProvenAdmits(login, bare, foreign)) ||
       headerPresentsPrincipal(name, value, custody)
     )
   })
@@ -383,7 +397,7 @@ export function isolatedRevocationTarget(
     principal: { kind: 'round_owned_generation' as const, generation: targetGen },
     foreignValues: [...foreign],
   }
-  return sessionEndCarriersAreOwn(request, custody) ? targetGen : null
+  return sessionEndCarriersAreOwn(request, custody, NO_ROUND_LOGIN_PROVENANCE) ? targetGen : null
 }
 
 const NO_ATTESTED_HEADER_NAMES: ReadonlySet<string> = new Set()

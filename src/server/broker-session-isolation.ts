@@ -22,6 +22,8 @@ import {
 export interface IsolatedPersonaSession {
   headers: Record<string, string>
   cookies?: Record<string, string>
+  /** Credential values the login's own response produced beyond `headers` (`MintedPersonaSession.scrubTokens`). */
+  loginResponseValues?: readonly string[]
 }
 
 export interface MintIsolatedSessionInput {
@@ -269,9 +271,11 @@ export function mintedSessionToIsolatedResult(
   for (const c of frame.cookies) {
     if (c.name && c.value) cookies[c.name] = c.value
   }
+  const loginResponseValues = session.scrubTokens ?? []
   return {
     headers: { ...frame.headers },
     ...(Object.keys(cookies).length > 0 ? { cookies } : {}),
+    ...(loginResponseValues.length > 0 ? { loginResponseValues: [...loginResponseValues] } : {}),
   }
 }
 
@@ -550,7 +554,8 @@ export class IsolatedSessionCache {
         this.loginsByRun.set(input.runId, logins)
         const ordinal = logins.get(key) ?? 0
         logins.set(key, ordinal + 1)
-        const generation = mintSessionGeneration({ ordinal, personaHandle: input.personaHandle, mintedAt: Date.now(), headers })
+        const loginObserved = raw?.loginResponseValues ?? []
+        const generation = mintSessionGeneration({ ordinal, personaHandle: input.personaHandle, mintedAt: Date.now(), headers, loginObserved })
         const entry: StoredIsolatedSession = { headers, mintedAt: generation.mintedAt, principal, generation }
         // Guard against race with `disposeRun` while mint was in flight.
         if (this.inFlightByRun.get(input.runId)?.get(key) === task) {
@@ -627,19 +632,11 @@ export class IsolatedSessionCache {
 
   evictPersona(runId: string, personaHandle: string): void {
     const needle = `\0${personaHandle}\0`
-    const runMap = this.entriesByRun.get(runId)
-    if (runMap) {
-      for (const k of [...runMap.keys()]) {
-        if (k.includes(needle)) runMap.delete(k)
-      }
-      if (runMap.size === 0) this.entriesByRun.delete(runId)
-    }
-    const runInFlight = this.inFlightByRun.get(runId)
-    if (runInFlight) {
-      for (const k of [...runInFlight.keys()]) {
-        if (k.includes(needle)) runInFlight.delete(k)
-      }
-      if (runInFlight.size === 0) this.inFlightByRun.delete(runId)
+    for (const byRun of [this.entriesByRun, this.inFlightByRun] as Map<string, Map<string, unknown>>[]) {
+      const runMap = byRun.get(runId)
+      if (!runMap) continue
+      for (const k of [...runMap.keys()]) if (k.includes(needle)) runMap.delete(k)
+      if (runMap.size === 0) byRun.delete(runId)
     }
   }
 
@@ -667,9 +664,14 @@ export class IsolatedSessionCache {
     return out
   }
 
-  /** Every cached isolated login generation's own credential values in `runId`: host custody of the run (C104a E4). */
+  /** Every cached isolated login generation's own + login-observed values in `runId`: run host custody (C104a E4). */
   generationCustody(runId: string): NamedSecret[] {
-    return [...(this.entriesByRun.get(runId)?.values() ?? [])].flatMap(entry => entry.generation.ownSecrets)
+    return [...(this.entriesByRun.get(runId)?.values() ?? [])].flatMap(({ generation: g }) => [...g.ownSecrets, ...g.loginObserved])
+  }
+
+  /** The cached login generation one isolated session key rides (`null` = none cached: never a minted generation). */
+  generationOf(runId: string, sessionKey: string, personaHandle: string, origin: string): SessionGeneration | null {
+    return this.entriesByRun.get(runId)?.get(this.cacheKey(sessionKey, personaHandle, origin))?.generation ?? null
   }
 
   countForRun(runId: string): number {
