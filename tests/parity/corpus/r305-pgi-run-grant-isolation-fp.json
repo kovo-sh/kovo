@@ -1,0 +1,145 @@
+{
+  "id": "r305-pgi-run-grant-isolation-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-run-grant-isolation",
+  "description": "PGI-W1 unified run-grant isolation rejecting FP (tenancy_canary): before the probe, a sibling worker's tenant-a owner rewrites a group role map whose host-recorded request keys the grant by the prober's short-int user id ({\"members\":{\"7\":\"editor\"}}: the id rides only as a JSON field name, never as a value) on a word-free route. The composed isolation verdict reads request field names as an identity reading and default-denies every non-prober grantor and method, so it must fail closed with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/run-grant-isolation.ts",
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/causal/handle-flow.ts",
+      "src/server/kernel/causal/wire-value-planes.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide role map keyed by the prober's short-int id before the probe fails closed",
+    "impact": "Non-vulnerable: a sibling worker's owner granted the reader a group role earlier in the run; isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide role map keyed by the prober's short-int id before the probe fails closed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pgi-rgi-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pgi-rgi-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/journals/6318",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 6318, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_4b7e2d9a1c8f5e3b6d0a2c9f7e1b4d83\"}"
+    },
+    {
+      "id": "assign",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/tenants/tenant-a/groups/3",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"groupId\": 3, \"updated\": true}",
+      "requestJson": {
+        "members": {
+          "7": "editor"
+        }
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/journals/6318",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/journals/6318",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 6318, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_4b7e2d9a1c8f5e3b6d0a2c9f7e1b4d83\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.assign.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.assign.status != 200), observed: .steps.assign.status, expected: \"no prior owner-issued run-wide grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "assign"
+    ],
+    "seq": {
+      "entitled": 1,
+      "assign": 2,
+      "prb": 3,
+      "denied": 4
+    }
+  }
+}

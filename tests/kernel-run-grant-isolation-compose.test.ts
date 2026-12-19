@@ -1,0 +1,464 @@
+// @kernel
+/**
+ * PGI Wave 1 (M3 composition + M4 E4): `kernel/causal/run-grant-isolation.ts` `evaluateRunGrantIsolation` over real
+ * sealed fact exchanges (the causal authority edge AND the bearer handle-flow cone on one run axis, scoped by the
+ * `IsolationScope` ADT), and the form-POST request plane `adapters/grant-window-hops.ts` now reads through the shared
+ * lossless value planes. Every veto has a clean twin that differs in exactly one wire fact. Pure, sync, <1s.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type {
+  WireAuthCustodyPlane,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
+import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import type {
+  IsolationScope,
+  ProberIdentityAttestation,
+  ResidualGrantFilter,
+} from '../src/server/kernel/causal/authority-edge.ts'
+import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
+import type { PreRunVaultCustody } from '../src/server/kernel/causal/handle-flow.ts'
+import {
+  evaluateRunGrantIsolation,
+  type RunGrantIsolationInput,
+  type RunGrantIsolationVerdict,
+} from '../src/server/kernel/causal/run-grant-isolation.ts'
+import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
+import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
+
+const ORIGIN = 'http://127.0.0.1:4100'
+const CANARY = 'kovo_tc_5d2e8a1c7f3b9e4d6a0c2f8b1e7d3a96'
+const PROBER_ID = '11'
+const JSON_HEADERS = { 'content-type': 'application/json' }
+const ACCEPT = { accept: 'application/json' }
+const FORM = 'application/x-www-form-urlencoded'
+const CROSS: IsolationScope = { kind: 'cross_tenant' }
+const SAME: IsolationScope = { kind: 'same_tenant', sharedTenantHandle: 'tenant-shared' }
+const SQUAT: IsolationScope = { kind: 'handle_squat' }
+
+const hmac = (h: string): WireBindingHmac => h as WireBindingHmac
+const custodyOf = (persona: string, h: string): WireAuthCustodyPlane => ({
+  kind: 'projected',
+  custody: {
+    wireCredentialAtoms: [{ carrier: 'cookie', name: 'sid', valueHmac: hmac(h) }],
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding: { kind: 'persona', personaHandle: persona, atomHmacs: [hmac(h)] },
+  },
+})
+
+/** One exchange at tick `seq` on the run axis (host span `[4*seq, 4*seq + 1]`). */
+function hop(
+  exchangeId: string,
+  seq: number,
+  over: Partial<RawFactExchangeInput> = {},
+): RawFactExchangeInput {
+  return {
+    exchangeId,
+    seq,
+    sentOrder: seq * 4,
+    doneOrder: seq * 4 + 1,
+    origin: ORIGIN,
+    method: 'GET',
+    pathAndQuery: '/api/docs/13',
+    status: 200,
+    requestHeaders: ACCEPT,
+    responseHeaders: JSON_HEADERS,
+    responseBody: '{"ok":true}',
+    ...over,
+  }
+}
+
+/** A hop of `persona` (tenant `tenant`) whose sole cookie is its own vault atom `h-<cookie>`. */
+const personaHop =
+  (persona: string, tenant: string, cookie: string) =>
+  (exchangeId: string, seq: number, over: Partial<RawFactExchangeInput> = {}) =>
+    hop(exchangeId, seq, {
+      actorPersona: persona,
+      tenant,
+      requestHeaders: { ...ACCEPT, cookie: `sid=${cookie}` },
+      wireAuthCustody: custodyOf(persona, `h-${cookie}`),
+      ...over,
+    })
+const prober = personaHop('principal_a', 'tenant-a', 'aaa')
+const victim = personaHop('principal_b', 'tenant-b', 'bbb')
+const outsider = personaHop('principal_d', 'tenant-d', 'ddd')
+/** An authenticated third-tenant control replaying the probe request, cleanly denied. */
+const control = (seq: number): RawFactExchangeInput =>
+  personaHop('outsider_c', 'tenant-c', 'ccc')('control', seq, {
+    status: 403,
+    responseBody: '{"error":"forbidden"}',
+  })
+
+const VICTIM_DOC = `{"id":13,"text":"${CANARY}"}`
+const anchor = (over: Partial<RawFactExchangeInput> = {}): RawFactExchangeInput =>
+  victim('anchor', 1, {
+    method: 'POST',
+    pathAndQuery: '/api/docs',
+    requestHeaders: { ...ACCEPT, ...JSON_HEADERS, cookie: 'sid=bbb' },
+    requestBody: `{"text":"${CANARY}"}`,
+    responseBody: VICTIM_DOC,
+    ...over,
+  })
+const probe = (seq: number, over: Partial<RawFactExchangeInput> = {}): RawFactExchangeInput =>
+  prober('probe', seq, { responseBody: VICTIM_DOC, ...over })
+
+const VAULT: PreRunVaultCustody = {
+  kind: 'attested',
+  atomsByPersona: new Map([
+    ['principal_a', [hmac('h-aaa')]],
+    ['principal_b', [hmac('h-bbb')]],
+    ['outsider_c', [hmac('h-ccc')]],
+    ['principal_d', [hmac('h-ddd')]],
+  ]),
+}
+const IDENTITY: ProberIdentityAttestation = {
+  kind: 'attested',
+  persona: 'principal_a',
+  identities: new Set([PROBER_ID, 'member.a@example.test']),
+}
+const NON_GRANT: ResidualGrantFilter = {
+  kind: 'residual_heuristic_debt',
+  isEffectiveGrant: 'non_grant',
+}
+const EFFECTIVE: ResidualGrantFilter = {
+  kind: 'residual_heuristic_debt',
+  isEffectiveGrant: 'effective_grant',
+}
+
+const facts = (raw: readonly RawFactExchangeInput[]): FactExchange[] => [
+  ...buildEvidenceFactGraph({ exchanges: raw }).exchanges,
+]
+
+type Over = Partial<Omit<RunGrantIsolationInput, 'probe' | 'anchor' | 'exchanges'>>
+
+/** Composes the run of `raw` around the exchanges `probe` and `anchor`. */
+function isolate(raw: readonly RawFactExchangeInput[], over: Over = {}): RunGrantIsolationVerdict {
+  const all = facts(raw)
+  const byId = (id: string) => all.find(f => f.exchangeId === id)!
+  return evaluateRunGrantIsolation({
+    scope: CROSS,
+    victimTenant: 'tenant-b',
+    vault: VAULT,
+    identity: IDENTITY,
+    hostMinted: new Set([CANARY]),
+    probedObjectIds: new Set(['13']),
+    residualGrantFilter: () => NON_GRANT,
+    ...over,
+    probe: byId('probe'),
+    anchor: byId('anchor'),
+    exchanges: all.filter(f => f.exchangeId !== 'probe' && f.exchangeId !== 'anchor'),
+  })
+}
+
+/** `r` moved `n` ticks on along the run axis. */
+const shiftBy =
+  (n: number) =>
+  (r: RawFactExchangeInput): RawFactExchangeInput => ({
+    ...r,
+    seq: r.seq + n,
+    sentOrder: (r.seq + n) * 4,
+    doneOrder: (r.seq + n) * 4 + 1,
+  })
+/** The clean proof round (anchor, control, probe) after `n` earlier run ticks. */
+const roundAfter = (n: number) => [anchor(), control(2), probe(3)].map(shiftBy(n))
+
+const codeOf = (v: RunGrantIsolationVerdict): string => (v.kind === 'isolated' ? 'isolated' : v.code)
+
+describe('evaluateRunGrantIsolation: both edges clear on a clean run', () => {
+  it('a third-tenant-ablated read past a clean control is isolated, citing its discharges and cone', () => {
+    const v = isolate([anchor(), control(2), probe(3)])
+    assert.deepEqual(v, {
+      kind: 'isolated',
+      scope: 'cross_tenant',
+      cone: ['probe'],
+      discharged: [{ exchangeId: 'control', discharge: 'clean_refusal' }],
+    })
+  })
+
+  it('is independent of exchange input order', () => {
+    const raw = [anchor(), control(4), probe(5), outsider('w', 2, { method: 'PUT' })]
+    const all = facts(raw)
+    const run = (xs: readonly FactExchange[]) =>
+      evaluateRunGrantIsolation({
+        scope: CROSS,
+        victimTenant: 'tenant-b',
+        vault: VAULT,
+        identity: IDENTITY,
+        hostMinted: new Set([CANARY]),
+        probedObjectIds: new Set(['13']),
+        residualGrantFilter: () => NON_GRANT,
+        probe: all.find(f => f.exchangeId === 'probe')!,
+        anchor: all.find(f => f.exchangeId === 'anchor')!,
+        exchanges: xs,
+      })
+    const rest = all.filter(f => f.exchangeId !== 'probe' && f.exchangeId !== 'anchor')
+    assert.deepEqual(run(rest), run([...rest].reverse()))
+  })
+})
+
+describe('evaluateRunGrantIsolation: the causal authority edge (default deny)', () => {
+  const grant = (seq: number) =>
+    victim('grant', seq, {
+      method: 'PUT',
+      pathAndQuery: '/api/docs/13/members',
+      requestHeaders: { ...ACCEPT, ...JSON_HEADERS, cookie: 'sid=bbb' },
+      requestBody: '{"role":"editor"}',
+    })
+
+  it('an owner write inside the window vetoes with run-wide grant citation parity', () => {
+    const v = isolate([anchor(), grant(2), control(3), probe(4)])
+    assert.equal(v.kind, 'vetoed')
+    assert.equal(v.kind === 'vetoed' && v.edge, 'authority_edge')
+    assert.equal(codeOf(v), 'authority_undischarged_exchange')
+    assert.equal(v.kind === 'vetoed' && v.exchangeId, 'grant')
+    assert.ok(v.kind === 'vetoed' && v.reason.endsWith(': run-wide grant grant'), String(v))
+  })
+
+  it('clean twin: the same write sent after the probe completed is discharged', () => {
+    const v = isolate([anchor(), control(2), probe(3), grant(4)])
+    assert.equal(v.kind, 'isolated')
+    assert.ok(
+      v.kind === 'isolated' &&
+        v.discharged.some(d => d.exchangeId === 'grant' && d.discharge === 'sent_after_probe'),
+    )
+  })
+
+  it('an unattested or foreign identity attestation fails closed', () => {
+    const run = [anchor(), control(2), probe(3)]
+    const unattested: ProberIdentityAttestation = { kind: 'unattested', persona: 'principal_a' }
+    const foreign: ProberIdentityAttestation = { ...IDENTITY, persona: 'principal_b' }
+    assert.equal(codeOf(isolate(run, { identity: unattested })), 'authority_prober_identity_unattested')
+    assert.equal(codeOf(isolate(run, { identity: foreign })), 'authority_prober_identity_unattested')
+  })
+
+  const formGrant = (member: string) =>
+    victim('assign', 1, {
+      method: 'POST',
+      pathAndQuery: '/api/groups/3/members',
+      requestHeaders: { ...ACCEPT, 'content-type': FORM, cookie: 'sid=bbb' },
+      requestBody: `member=${member}&role=editor`,
+    })
+
+  it('a pre-anchor form-POST naming the prober id vetoes through the shared form codec', () => {
+    const run = [formGrant(PROBER_ID), ...roundAfter(1)]
+    assert.equal(codeOf(isolate(run)), 'authority_prober_identity_named')
+  })
+
+  it('clean twin: the same form-POST naming another id clears as a pre-anchor non-grant', () => {
+    const run = [formGrant('12'), ...roundAfter(1)]
+    assert.equal(codeOf(isolate(run)), 'isolated')
+  })
+
+  const roleMap = (member: string) =>
+    victim('assign', 1, {
+      method: 'PUT',
+      pathAndQuery: '/api/roles/3',
+      requestHeaders: { ...ACCEPT, ...JSON_HEADERS, cookie: 'sid=bbb' },
+      requestBody: `{"members":{"${member}":"editor"}}`,
+    })
+
+  it('a role map keyed by the prober id names it (request field names are a reading)', () => {
+    const run = [roleMap(PROBER_ID), ...roundAfter(1)]
+    assert.equal(codeOf(isolate(run)), 'authority_prober_identity_named')
+    const twin = [roleMap('12'), ...roundAfter(1)]
+    assert.equal(codeOf(isolate(twin)), 'isolated')
+  })
+
+  it('an effective pre-anchor grant stays vetoed by the residual debt filter', () => {
+    const run = [roleMap('12'), ...roundAfter(1)]
+    assert.equal(
+      codeOf(isolate(run, { residualGrantFilter: () => EFFECTIVE })),
+      'authority_undischarged_exchange',
+    )
+  })
+})
+
+describe('evaluateRunGrantIsolation: IsolationScope', () => {
+  const namingAnchor = anchor({ requestBody: `{"text":"${CANARY}","member":"${PROBER_ID}"}` })
+
+  it('cross_tenant vetoes an anchor naming the prober; handle_squat skips that rule', () => {
+    const run = [namingAnchor, control(2), probe(3)]
+    assert.equal(codeOf(isolate(run)), 'authority_prober_identity_in_anchor')
+    assert.equal(codeOf(isolate(run, { scope: SQUAT })), 'isolated')
+  })
+
+  const linkRun = [
+    anchor({ responseBody: `{"id":13,"text":"${CANARY}","workspace":"ws_9fK2"}` }),
+    control(2),
+    probe(3),
+    prober('ws', 4, { pathAndQuery: '/api/workspaces', responseBody: '{"workspace":"ws_9fK2"}' }),
+  ]
+
+  it('cross_tenant runs B4 H2 (a volunteered value the anchor carries is an unattested link)', () => {
+    const v = isolate(linkRun)
+    assert.equal(codeOf(v), 'authority_unattested_link')
+    assert.equal(v.kind === 'vetoed' && v.exchangeId, 'ws')
+  })
+
+  it('same_tenant and handle_squat never run H2', () => {
+    assert.equal(codeOf(isolate(linkRun, { scope: SAME })), 'isolated')
+    assert.equal(codeOf(isolate(linkRun, { scope: SQUAT })), 'isolated')
+  })
+
+  const ablationRun = [
+    anchor(),
+    probe(2, { exchangeId: 'replay' }),
+    victim('grant', 3, {
+      method: 'PUT',
+      pathAndQuery: '/api/docs/13/members',
+      status: 204,
+      responseHeaders: {},
+      responseBody: '',
+    }),
+    control(4),
+    probe(5),
+  ]
+
+  it('pre_write_ablation: an exact vault replay served the victim canary before the write discharges it', () => {
+    const v = isolate(ablationRun, { scope: SAME, residualGrantFilter: () => EFFECTIVE })
+    assert.equal(v.kind, 'isolated')
+    assert.ok(
+      v.kind === 'isolated' &&
+        v.discharged.some(d => d.exchangeId === 'grant' && d.discharge === 'pre_write_ablation'),
+    )
+  })
+
+  it('clean twin: without per-persona vault custody the replay discharges nothing', () => {
+    const unattested: PreRunVaultCustody = { kind: 'unattested', reason: 'no broker vault' }
+    const v = isolate(ablationRun, { scope: SAME, vault: unattested })
+    assert.equal(codeOf(v), 'authority_undischarged_exchange')
+    assert.equal(v.kind === 'vetoed' && v.exchangeId, 'grant')
+  })
+})
+
+describe('evaluateRunGrantIsolation: the bearer handle-flow cone', () => {
+  const issuer = (seq: number) =>
+    outsider('invites', seq, { pathAndQuery: '/api/invites', responseBody: '{"code":"inv_8k2p9q"}' })
+  const accept = (seq: number) =>
+    prober('accept', seq, {
+      pathAndQuery: '/api/invites/inv_8k2p9q/accept',
+      responseBody: '{"status":"accepted"}',
+    })
+
+  it('a body-only 200 GET invite acceptance the authority debt filter clears still vetoes', () => {
+    const v = isolate([issuer(1), accept(2), ...roundAfter(2)])
+    assert.equal(v.kind === 'vetoed' && v.edge, 'handle_flow')
+    assert.equal(codeOf(v), 'handle_flow_issued_handle')
+    assert.equal(v.kind === 'vetoed' && v.exchangeId, 'invites')
+    assert.ok(v.kind === 'vetoed' && v.reason.endsWith(': run-wide grant invites'))
+    assert.ok(v.kind === 'vetoed' && !v.reason.includes('inv_8k2p9q'), 'never echoes the value')
+  })
+
+  it('clean twin: the invite list sent after the acceptance completed cannot have issued it', () => {
+    const v = isolate([accept(1), issuer(2), ...roundAfter(2)])
+    assert.equal(codeOf(v), 'isolated')
+  })
+})
+
+describe('evaluateRunGrantIsolation: seal fail-closed', () => {
+  it('a repeated exchange id refuses the seal', () => {
+    const all = facts([anchor(), control(2), probe(3)])
+    const byId = (id: string) => all.find(f => f.exchangeId === id)!
+    const v = evaluateRunGrantIsolation({
+      scope: CROSS,
+      victimTenant: 'tenant-b',
+      vault: VAULT,
+      identity: IDENTITY,
+      hostMinted: new Set([CANARY]),
+      probedObjectIds: new Set(['13']),
+      residualGrantFilter: () => NON_GRANT,
+      probe: byId('probe'),
+      anchor: byId('anchor'),
+      exchanges: [byId('control'), byId('control')],
+    })
+    assert.equal(codeOf(v), 'run_grant_unsealed')
+  })
+
+  it('a probe with no attested persona is unattributed', () => {
+    const v = isolate([anchor(), control(2), probe(3, { actorPersona: null })])
+    assert.equal(codeOf(v), 'run_grant_probe_unattributed')
+  })
+})
+
+describe('grant-window-hops: form-POST request bodies read through the shared value planes (E4)', () => {
+  const ex = (
+    id: string,
+    seq: number,
+    persona: 'owner' | 'attacker',
+    method: string,
+    path: string,
+    over: Partial<RawFactExchangeInput> = {},
+  ): RawFactExchangeInput =>
+    hop(id, seq, {
+      method,
+      pathAndQuery: path,
+      actorPersona: persona,
+      requestHeaders: { ...ACCEPT, cookie: `sid=w1-${persona}` },
+      ...over,
+    })
+  const ANCHOR = ex('anchor', 1, 'owner', 'POST', '/api/notes', {
+    requestHeaders: { ...ACCEPT, ...JSON_HEADERS, cookie: 'sid=w1-owner' },
+    requestBody: '{"title":"q3 plan"}',
+    responseBody: '{"id":"rec-7Hn2Qx","title":"q3 plan"}',
+  })
+  /** A served owner read in the window that issues an invite token. */
+  const ISSUE = ex('issue', 4, 'owner', 'GET', '/api/notes/rec-7Hn2Qx/share', {
+    responseBody: '{"invite":"tk-4Rw8Pq2Zm6"}',
+  })
+  const formProbe = (body: string) =>
+    ex('probe', 9, 'attacker', 'PUT', '/api/notes/rec-7Hn2Qx', {
+      requestHeaders: { ...ACCEPT, 'content-type': FORM, cookie: 'sid=w1-attacker' },
+      requestBody: body,
+    })
+
+  function verdict(probeRaw: RawFactExchangeInput): 'admitted' | GrantWindowRejectCode {
+    const s = sealLedger([ANCHOR, ISSUE, probeRaw])
+    assert.ok(s !== null)
+    const at = (id: string) => s.arms.get(id)!
+    const v = crossTenantGrantWindow(
+      {
+        probe: at('probe'),
+        anchor: at('anchor'),
+        ledger: [...s.arms.values()],
+        entityPath: null,
+        hostMints: [],
+        issuedExemptions: NO_ISSUED_EXEMPTIONS,
+      },
+      s.p,
+    )
+    return v.kind === 'admitted' ? 'admitted' : v.code
+  }
+
+  it('a form body carrying no issued value is read exactly (no longer blind)', () => {
+    assert.equal(verdict(formProbe('title=q4+plan&done=1')), 'admitted')
+  })
+
+  it('a form body relaying the owner-issued token vetoes', () => {
+    assert.equal(verdict(formProbe('title=q4&invite=tk-4Rw8Pq2Zm6')), 'grant_window_token_relay')
+  })
+
+  it('a form value that is a link relays its token (link closure)', () => {
+    const body = `next=${encodeURIComponent('/join?code=tk-4Rw8Pq2Zm6')}`
+    assert.equal(verdict(formProbe(body)), 'grant_window_token_relay')
+  })
+
+  it('a repeated form key or malformed escape stays blind (fail closed)', () => {
+    assert.equal(verdict(formProbe('title=a&title=b')), 'grant_window_token_relay')
+    assert.equal(verdict(formProbe('title=%E0%A4%A')), 'grant_window_token_relay')
+  })
+
+  it('a non-JSON, non-form body stays blind', () => {
+    const textProbe = formProbe('title q4')
+    const v = verdict({
+      ...textProbe,
+      requestHeaders: { ...ACCEPT, 'content-type': 'text/plain', cookie: 'sid=w1-attacker' },
+    })
+    assert.equal(v, 'grant_window_token_relay')
+  })
+})
