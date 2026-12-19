@@ -269,7 +269,8 @@ function rehomeSeizureOf(
     return (
       walk.ok &&
       walk.leaves.some(
-        ({ leaf }) => (leaf.kind === 'string' || leaf.kind === 'number') && String(leaf.value) === handle,
+        ({ leaf }) =>
+          (leaf.kind === 'string' || leaf.kind === 'number') && String(leaf.value) === handle,
       )
     )
   })

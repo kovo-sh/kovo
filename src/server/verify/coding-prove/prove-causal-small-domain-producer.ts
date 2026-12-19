@@ -451,7 +451,10 @@ function smallDomainEffectOf(
   // never the window floor (the sealer's rule).
   const { outsider } = armed
   const twin = outsider.kind === 'canonical_op_denied' ? [outsider.peerOwn] : []
-  const cited = new Set([...(plan.target.kind === 'rehome' ? targetLinkArms(plan.target) : []), ...twin])
+  const cited = new Set([
+    ...(plan.target.kind === 'rehome' ? targetLinkArms(plan.target) : []),
+    ...twin,
+  ])
   return {
     kind: 'small_domain_transition',
     create: armed.create,

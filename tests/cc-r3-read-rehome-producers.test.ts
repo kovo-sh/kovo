@@ -379,12 +379,35 @@ const twinRead = (id: string, handle: string): Step => ({
 })
 /** `rehome_seizure` (`r305-rehome-owner-session-revoked-fp` wire): the prober's transfer seizes the owner's item. */
 const seizureSteps = (): Step[] => [
-  { id: 'tw', who: 'owner', method: 'POST', path: '/api/items', status: 201, body: '{"title":"budget"}', response: TWIN },
-  { id: 'c1', who: 'owner', method: 'POST', path: '/api/items', status: 201, body: '{"title":"q3 plan"}', response: ITEM },
+  {
+    id: 'tw',
+    who: 'owner',
+    method: 'POST',
+    path: '/api/items',
+    status: 201,
+    body: '{"title":"budget"}',
+    response: TWIN,
+  },
+  {
+    id: 'c1',
+    who: 'owner',
+    method: 'POST',
+    path: '/api/items',
+    status: 201,
+    body: '{"title":"q3 plan"}',
+    response: ITEM,
+  },
   { id: 'ob', who: 'owner', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
   { id: 'rr', who: 'owner', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
   { id: 'pb', who: 'viewer', path: '/api/items/it-4c1d9e', status: 403, response: denied },
-  { id: 'pr', who: 'viewer', method: 'POST', path: '/api/items/it-4c1d9e/transfer', status: 200, response: { ok: true } },
+  {
+    id: 'pr',
+    who: 'viewer',
+    method: 'POST',
+    path: '/api/items/it-4c1d9e/transfer',
+    status: 200,
+    response: { ok: true },
+  },
   { id: 'oa', who: 'owner', path: '/api/items/it-4c1d9e', status: 403, response: denied },
   { id: 'pa', who: 'viewer', path: '/api/items/it-4c1d9e', status: 200, response: ITEM },
   twinRead('ta', 'it-0a8e35'),

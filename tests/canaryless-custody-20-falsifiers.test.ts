@@ -587,7 +587,9 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
         'r305-rehome-paginated-list-slide-fp',
         'r305-rehome-public-collection-detach-fp',
         'r305-rehome-owner-session-revoked-fp',
-      ].map(id => corpusOf<RehomeCorpus>(id)).map(c => [twinOf(c), c.rehomePin] as const),
+      ]
+        .map(id => corpusOf<RehomeCorpus>(id))
+        .map(c => [twinOf(c), c.rehomePin] as const),
     ]
     for (const [xs, pin] of pins) assert.deepEqual(hostRehomeMove(xs, pin.arms), pin.move)
   })
