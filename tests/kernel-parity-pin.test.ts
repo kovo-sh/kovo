@@ -3119,10 +3119,12 @@ function tenancyVerdict(c: Case): Verdict & { rejectedBy?: string } {
   const ledger: TenancyCanaryInput['hostMintLedger'] = [
     { canary: victimCanary ?? '', ownerPersona: anchor.actorPersona ?? '', ownerTenant: anchor.actorTenant ?? '',
       purpose: cfg.purpose ?? 'victim_seed', mintedInExchangeId: cfg.mintedIn ?? anchor.exchangeId,
-      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}), ...(cfg.plantedRow ? { plantedRow: cfg.plantedRow } : {}) },
+      ...(cfg.strayMintFormat ? { format: cfg.strayMintFormat } : {}), ...(cfg.plantedRow ? { plantedRow: cfg.plantedRow } : {}),
+      ...(cfg.victimDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.victimDraw } } : {}) },
     ...(isWriteLike && mutationCanary
       ? [{ canary: mutationCanary, ownerPersona: probe.actorPersona ?? '', ownerTenant: probe.actorTenant ?? '',
-          purpose: 'attacker_mutation' as const }]
+          purpose: 'attacker_mutation' as const,
+          ...(cfg.mutationDraw ? { draw: { kind: 'formatted_mint' as const, format: cfg.mutationDraw } } : {}) }]
       : []),
     ...(cfg.requesterOwnedMint
       ? [{ canary: victimCanary ?? '', ownerPersona: probe.actorPersona ?? '',

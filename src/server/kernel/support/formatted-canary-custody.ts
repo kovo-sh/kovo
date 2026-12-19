@@ -16,6 +16,7 @@
  * before its owner first sends it; one that does was laundered (read off the target, then claimed as a mint). This leaf
  * reads no exchange: the oracle hands it sealed readings (EvidenceView host order and request bodies, custody matchers).
  */
+import { decodeUrlencodedPlane, type UrlencodedPlaneReading } from './decoded-request-plane.ts'
 import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { normStr } from './tenant-identity.ts'
 
@@ -29,9 +30,10 @@ export const MIN_SLIDING_WINDOW = 12
  */
 export const CANARY_REFLECTION_MIN_SECRET_CHARS = 4
 /**
- * Kernel-local mirrors of the registered soundness bars (`run-safety-budgets.ts`, not runtime caps;
- * `tests/kernel-formatted-canary-custody.test.ts` pins them equal): every slug / email / httpsUrl secret and every
- * `attacker_mutation` clears 128 random bits; a v4 UUID carries 122.
+ * Kernel-local mirrors of the registered soundness bars (`run-safety-budgets.ts`, not runtime caps; the pure kernel has
+ * no import edge to that host module, so `tests/kernel-formatted-canary-custody.test.ts` pins them equal): every slug /
+ * email / httpsUrl secret and every `attacker_mutation` clears 128 random bits; a v4 UUID carries 122, enough for an
+ * unguessable `victim_seed` (only a `victim_seed` admits it, {@link seedEntropyBarBits}).
  */
 const FORMATTED_CANARY_ENTROPY_BAR_BITS = 128
 const UUID_V4_VICTIM_SEED_RANDOM_BITS = 122
@@ -108,6 +110,56 @@ export function formattedCanaryFormatOf(value: string): HostCanaryFormat | null 
   return null
 }
 
+/** A value laid out exactly in one host format: the value, its format and the hex draw it lays out. */
+export interface FormattedMintToken {
+  readonly value: string
+  readonly format: HostCanaryFormat
+  readonly hexBody: string
+}
+
+/** `value` laid out exactly in a host format ({@link formattedCanaryFormatOf}) with its hex draw, else `null`. */
+export function formattedMintTokenOf(value: string): FormattedMintToken | null {
+  const format = formattedCanaryFormatOf(value)
+  return format === null ? null : { value, format, hexBody: mintHexBodyOf(value, format) }
+}
+
+/** A whole-token boundary character (`[A-Za-z0-9_.-]`): a mint glued to one is part of a longer token, never a mint. */
+const isTokenChar = (c: string | undefined): boolean =>
+  c !== undefined &&
+  ((c >= 'a' && c <= 'z') ||
+    (c >= 'A' && c <= 'Z') ||
+    (c >= '0' && c <= '9') ||
+    c === '_' ||
+    c === '.' ||
+    c === '-')
+
+/**
+ * Every whole-token reserved-domain mint (`email` / `httpsUrl`, the two layouts no server issues on its own) `text`
+ * carries, email tokens first, each in text order, deduplicated by value. A token is whole when no
+ * `[A-Za-z0-9_.-]` character abuts it on either side; its exact layout is then judged by the one grammar
+ * ({@link formattedCanaryFormatOf}), never a second pattern. Bare `slug` / `uuid` layouts carry no reserved marker and
+ * are never found by grammar alone.
+ */
+export function reservedDomainMintsIn(text: string): readonly FormattedMintToken[] {
+  const found = new Map<string, FormattedMintToken>()
+  for (const [tail, head, format] of [
+    [EMAIL_TAIL, '', 'email'],
+    [URL_TAIL, URL_HEAD, 'httpsUrl'],
+  ] as const) {
+    for (let at = text.indexOf(tail); at >= 0; at = text.indexOf(tail, at + 1)) {
+      const end = at + tail.length
+      if (isTokenChar(text[end])) continue
+      let bodyStart = at
+      while (bodyStart > 0 && isTokenChar(text[bodyStart - 1])) bodyStart--
+      const start = bodyStart - head.length
+      if (start < 0 || !text.startsWith(head, start) || isTokenChar(text[start - 1])) continue
+      const token = formattedMintTokenOf(text.slice(start, end))
+      if (token?.format === format && !found.has(token.value)) found.set(token.value, token)
+    }
+  }
+  return [...found.values()]
+}
+
 /** Is `value` a host-drawn `kovo_tc_` / `kovo_exp_` seed (prefix + hex draw)? */
 export const isPrefixedSeedCanary = (value: string): boolean =>
   SEED_PREFIXES.some(p => value.startsWith(p) && isMintHexBody(value.slice(p.length)))
@@ -150,6 +202,23 @@ export function mintRecordDrawOf(
   }
 }
 
+/**
+ * The random bits a seed-purpose record's formatted draw must carry: a `victim_seed` only needs to be unguessable, so a
+ * v4 UUID's 122 bits clear it; an `attacker_mutation` (and every other purpose) keeps the 128-bit bar.
+ */
+function seedEntropyBarBits(purpose: HostCanaryPurpose): number {
+  switch (purpose) {
+    case 'victim_seed':
+      return UUID_V4_VICTIM_SEED_RANDOM_BITS
+    case 'attacker_mutation':
+    case 'victim_baseline_id':
+    case 'grant_seed':
+      return FORMATTED_CANARY_ENTROPY_BAR_BITS
+    default:
+      return unreachable(purpose, 'HostCanaryMintRecord.purpose')
+  }
+}
+
 /** Random bits a formatted draw of `format` carries (the 128-bit bar for 34-hex layouts; 122 for a v4 UUID). */
 export function formattedDrawRandomBits(format: HostCanaryFormat): number {
   switch (format) {
@@ -165,11 +234,12 @@ export function formattedDrawRandomBits(format: HostCanaryFormat): number {
 }
 
 /**
- * Is `canary` a 128-bit seed secret? The prefix-only `kovo_tc_` / `kovo_canary_` grammar
+ * Is `canary` a high-entropy seed secret? The prefix-only `kovo_tc_` / `kovo_canary_` grammar
  * ({@link isHighEntropyTenancyCanary}), or the value of a seed-purpose `record` (`victim_seed` / `attacker_mutation`)
- * whose host-attested formatted draw ({@link mintRecordDrawOf}) carries at least the 128-bit bar
- * ({@link formattedDrawRandomBits}: a v4 UUID's 122 never does) and whose hex draw clears the same distinct-symbol /
- * aperiodic floor as a prefixed seed. Unattested, low-entropy, periodic and grammar-only values stay refused.
+ * whose host-attested formatted draw ({@link mintRecordDrawOf}) carries at least its purpose's bar
+ * ({@link seedEntropyBarBits} over {@link formattedDrawRandomBits}: a v4 UUID's 122 bits admit a `victim_seed`, never
+ * an `attacker_mutation`) and whose hex draw clears the same distinct-symbol / aperiodic floor as a prefixed seed.
+ * Unattested, low-entropy, periodic and grammar-only values stay refused.
  */
 export function admitsSeedCanary(
   canary: string | undefined,
@@ -180,7 +250,7 @@ export function admitsSeedCanary(
   const draw = mintRecordDrawOf(record)
   return (
     draw.kind === 'formatted_mint' &&
-    formattedDrawRandomBits(draw.format) >= FORMATTED_CANARY_ENTROPY_BAR_BITS &&
+    formattedDrawRandomBits(draw.format) >= seedEntropyBarBits(record.purpose) &&
     isHighEntropyTenancyCanary(`${SEED_PREFIXES[0]}${mintHexBodyOf(record.canary, draw.format)}`)
   )
 }
@@ -243,9 +313,13 @@ export function mutationCanaryReject<X, I extends CustodyInput<X>>(
     : null
 }
 
-/** An exchange as pre-birth custody places it: only its attributed actor persona is read here. */
+/**
+ * An exchange as pre-birth custody places it: its attributed actor persona, and its declared request headers (only the
+ * `Content-Type` is read, to gate {@link requestCarriesCanary}'s form-body decode; credit-side only).
+ */
 interface PreBirthExchange {
   readonly actorPersona: string | null
+  readonly requestHeaders?: Readonly<Record<string, string>> | null
 }
 
 /**
@@ -255,7 +329,7 @@ interface PreBirthExchange {
  * veto-side.
  */
 export interface PreBirthReadings<X> {
-  /** `x`'s sealed request planes (target and whole request body text); `null` = unobservable (never a send). */
+  /** `x`'s sealed request planes `[target, whole request body text]`; `null` = unobservable (never a send). */
   readonly requestPlanes: (x: X) => readonly string[] | null
   /** `x`'s response body may hold the secret (any decode depth; an unsealable body may). */
   readonly mayServe: (x: X) => boolean
@@ -282,7 +356,7 @@ const headerSpellings = (secret: string): readonly string[] => {
  * Pre-birth non-existence of a host-drawn formatted secret (`true` = veto). Engages only on a record whose draw is a
  * `formatted_mint` ({@link mintRecordDrawOf}); `seal` runs only then, over every proof exchange once (role slots and
  * transcript, copies folded by `key`). The first owner send is the owner-persona proof exchange whose request exactly
- * carries the secret (raw or percent-encoded) and that sealed host order places before every other such send; with
+ * carries the secret ({@link requestCarriesCanary}) and that sealed host order places before every other such send; with
  * none (no send, or concurrent sends) the secret was never born in this proof (veto). Every proof response not surely
  * sent after that send completed, and every run-wide `priorRunGrants` response (another timeline: never ordered after
  * it), must not carry the secret. The first send's own response and every later one are exempt, so a 400 -> 201 retry
@@ -308,12 +382,16 @@ export function formattedPreBirthVeto<X extends PreBirthExchange>(
   const proof = [...new Map(slots.flatMap(x => (x ? [[key(x), x] as const] : []))).values()]
   const r = seal(proof)
   const owner = normStr(record.ownerPersona)
-  const sent = [record.canary, encodeURIComponent(record.canary)]
-  const sends = proof.filter(
-    x =>
-      normStr(x.actorPersona) === owner &&
-      (r.requestPlanes(x) ?? []).some(p => sent.some(s => p.includes(s))),
-  )
+  const sends = proof.filter(x => {
+    if (normStr(x.actorPersona) !== owner) return false
+    const planes = r.requestPlanes(x)
+    if (planes === null) return false
+    const [target = '', body = ''] = planes
+    return requestCarriesCanary(
+      { target, contentType: declaredContentType(x.requestHeaders), body },
+      record.canary,
+    )
+  })
   const birth = sends.find(s => sends.every(o => o === s || r.surelyBefore(s, o)))
   if (birth === undefined) return true
   const spellings = headerSpellings(record.canary)
@@ -323,5 +401,71 @@ export function formattedPreBirthVeto<X extends PreBirthExchange>(
   return (
     (input.priorRunGrants ?? []).some(carries) ||
     proof.some(x => x !== birth && !r.surelyBefore(birth, x) && carries(x))
+  )
+}
+
+/** One request as credit-side canary custody reads it. */
+export interface CanaryCarrierRequest {
+  /** The request target (path and query; a URL target is percent-encoded by construction). */
+  readonly target: string
+  /** The request's single declared `Content-Type` value (`null`: none, or several distinct ones). */
+  readonly contentType: string | null
+  /** The sealed request body wire text (`''`: none sent). */
+  readonly body: string
+}
+
+const FORM_URLENCODED = 'application/x-www-form-urlencoded'
+const isMediaWs = (c: string | undefined): boolean => c === ' ' || c === '\t'
+const asciiLower = (s: string): string =>
+  [...s].map(c => (c >= 'A' && c <= 'Z' ? String.fromCharCode(c.charCodeAt(0) + 32) : c)).join('')
+
+/** The media-type essence of a `Content-Type` value (RFC 9110 §8.3.1: before any `;` parameter, trimmed, case-folded). */
+function mediaEssence(contentType: string): string {
+  const semi = contentType.indexOf(';')
+  const raw = semi < 0 ? contentType : contentType.slice(0, semi)
+  let a = 0
+  let b = raw.length
+  while (a < b && isMediaWs(raw[a])) a++
+  while (b > a && isMediaWs(raw[b - 1])) b--
+  return asciiLower(raw.slice(a, b))
+}
+
+/** The single `Content-Type` value `headers` declare (case-insensitive name), else `null` (none, or several distinct). */
+function declaredContentType(
+  headers: Readonly<Record<string, string>> | null | undefined,
+): string | null {
+  const values = new Set(
+    Object.entries(headers ?? {}).flatMap(([k, v]) =>
+      asciiLower(k) === 'content-type' ? [v] : [],
+    ),
+  )
+  return values.size === 1 ? [...values][0]! : null
+}
+
+/** A cleanly decoded urlencoded plane names `secret` in some key or value (an unreadable plane credits nothing). */
+const decodedPlaneCarries = (plane: UrlencodedPlaneReading, secret: string): boolean =>
+  plane.kind === 'pairs' && plane.pairs.some(([k, v]) => k.includes(secret) || v.includes(secret))
+
+/**
+ * Credit-only: does `request` exactly carry `secret`? (`true` credits a send; a missed spelling only ever withholds
+ * credit, so every reading here is exact, never a superset.) The secret counts when the target carries it raw or in its
+ * `encodeURIComponent` spelling, when the target's query decodes (WHATWG urlencoded, {@link decodeUrlencodedPlane}) to
+ * a key or value carrying it, when the body carries it raw, or — only when the request declares exactly one
+ * `application/x-www-form-urlencoded` `Content-Type` — when the body decodes the same way to a key or value carrying
+ * it. A JSON (or any other) body is never percent-decoded: `%40` inside a JSON string is three literal characters the
+ * server stores verbatim, never the secret's `@`. An unreadable plane (a bad `%` escape) credits nothing.
+ */
+export function requestCarriesCanary(request: CanaryCarrierRequest, secret: string): boolean {
+  if (secret.length === 0) return false
+  const { target, body } = request
+  if (target.includes(secret) || target.includes(encodeURIComponent(secret))) return true
+  if (body.includes(secret)) return true
+  const q = target.indexOf('?')
+  if (q >= 0 && decodedPlaneCarries(decodeUrlencodedPlane(target.slice(q + 1), 'form'), secret))
+    return true
+  return (
+    request.contentType !== null &&
+    mediaEssence(request.contentType) === FORM_URLENCODED &&
+    decodedPlaneCarries(decodeUrlencodedPlane(body, 'form'), secret)
   )
 }

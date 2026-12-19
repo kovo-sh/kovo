@@ -695,14 +695,15 @@ describe('kernel evidence-binding coverage guard (@kernel)', () => {
 
   it('new kernel oracle files import the evidence-binding module (legacy set is exact and down-only)', () => {
     const listed = [...baseline.oracleFilesWithoutBindingImport].sort()
-    // A validated live-shim split moves pre-existing code verbatim: its targets are not new oracle files.
-    const splitTargets = new Set(
+    // A validated live-shim split moves pre-existing code verbatim: neither its targets nor its pure re-export `from`
+    // shim (validated pooling: no code of its own) are new oracle files.
+    const splitMembers = new Set(
       [...liveShimSplits(loadRepoMoveLedger(REPO_ROOT))]
         .filter(([from]) => pooling.canonicalOf.has(from))
-        .flatMap(([, targets]) => targets),
+        .flatMap(([from, targets]) => [from, ...targets]),
     )
     assert.deepEqual(
-      cov.oracleFilesWithoutImport.filter(f => !listed.includes(f) && !splitTargets.has(f)),
+      cov.oracleFilesWithoutImport.filter(f => !listed.includes(f) && !splitMembers.has(f)),
       [],
       `kernel oracle files must import ${BINDING_MODULE}`,
     )

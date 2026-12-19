@@ -33,8 +33,38 @@
     },
     {
       "file": "src/server/kernel/oracles/tenancy-canary.ts",
-      "maxLines": 1588,
-      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts)",
+      "maxLines": 22,
+      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 strangler split: a liveShimUntil c95-s4 pure re-export shim (scripts/path-moves.d/tenancy-canary-strangler.json)",
+      "sunsetTicket": "C95-S4"
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "maxLines": 440,
+      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 freeze-preserving split from src/server/kernel/oracles/tenancy-canary.ts",
+      "sunsetTicket": "C95-S4"
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "maxLines": 434,
+      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 freeze-preserving split from src/server/kernel/oracles/tenancy-canary.ts",
+      "sunsetTicket": "C95-S4"
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "maxLines": 441,
+      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 freeze-preserving split from src/server/kernel/oracles/tenancy-canary.ts",
+      "sunsetTicket": "C95-S4"
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "maxLines": 440,
+      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 freeze-preserving split from src/server/kernel/oracles/tenancy-canary.ts",
+      "sunsetTicket": "C95-S4"
+    },
+    {
+      "file": "src/server/kernel/oracles/tenancy-canary-orchestrator.ts",
+      "maxLines": 74,
+      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C95-S4 freeze-preserving split from src/server/kernel/oracles/tenancy-canary.ts",
       "sunsetTicket": "C95-S4"
     },
     {

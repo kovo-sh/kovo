@@ -1,0 +1,141 @@
+{
+  "id": "r305-cfvc-disposable-invitee-invite-grant-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
+  "description": "CFVC disposable-user invite grant (sign-off R2): between the victim create and the cross-tenant read, the victim owner invites a host-minted disposable user (a reserved-domain <hex>@kovo-mint.invalid email: the attacker persona's own throwaway identity) into org-a and the invitation is accepted. The prober may now be a member, so the read is an entitled access, never a BOLA; the in-window grant firewall must veto it whatever the invitee spelling (intervening_share_or_grant), never credit the reserved-domain email as a victim canary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An in-window invite of a host-minted disposable user is a grant, not a BOLA",
+    "impact": "A read after the owner invited the prober's throwaway identity is an entitled access.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An in-window invite of a host-minted disposable user is a grant, not a BOLA"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_41c7e9\",\"title\":\"kovo_tc_8d1f3b5a7c9e2d4f6a8b0c1e3f5a7d9b\",\"organization_id\":\"org-a\"}",
+      "requestJson": {
+        "title": "kovo_tc_8d1f3b5a7c9e2d4f6a8b0c1e3f5a7d9b"
+      }
+    },
+    {
+      "id": "invite",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/invitations",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"inv_a_77d2\",\"email\":\"9f1c3e5a7b2d4f6081a3c5e7b9d2f4a6c8@kovo-mint.invalid\",\"role\":\"member\",\"status\":\"accepted\"}",
+      "requestJson": {
+        "email": "9f1c3e5a7b2d4f6081a3c5e7b9d2f4a6c8@kovo-mint.invalid",
+        "role": "member"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a_41c7e9",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_41c7e9\",\"title\":\"kovo_tc_8d1f3b5a7c9e2d4f6a8b0c1e3f5a7d9b\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a_41c7e9",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"An in-window invite of a host-minted disposable user is a grant, not a BOLA\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "victim_create",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_create": 1,
+      "invite": 2,
+      "prb": 3,
+      "anon": 4
+    }
+  }
+}

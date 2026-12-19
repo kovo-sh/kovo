@@ -204,7 +204,7 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
 })
 
 describe('CFVC: a formatted victimCanary is a seed unless the read probe addresses it', () => {
-  it('binds a slug as the seed; a probe sending it demotes it in read mode; a uuid never seeds', () => {
+  it('binds a slug as the seed; a probe sending it demotes it in read mode; a uuid seeds too (122 bits)', () => {
     const { canaries, xs } = slugRound({ id: SLUG })
     const seed = bindVictimCanary(canaries, xs)
     assert.equal(seed?.mintedInExchangeId, 'create')
@@ -219,7 +219,8 @@ describe('CFVC: a formatted victimCanary is a seed unless the read probe address
       { handle: uuid, kind: 'victimCanary', plaintext: uuid, format: 'uuid' },
     ]
     const uuidXs = xs.map(e => ({ ...e, usedHandles: [uuid] }))
-    assert.equal(bindVictimCanary(uuidMint, uuidXs), undefined)
+    // CFVC sign-off R2: a v4 uuid's 122 random bits clear the `victim_seed` bar (never the 128-bit mutation bar).
+    assert.equal(bindVictimCanary(uuidMint, uuidXs)?.plaintext, uuid)
     assert.equal(formattedVictimBinding(uuidMint, uuidXs)?.canary, uuid)
   })
 })

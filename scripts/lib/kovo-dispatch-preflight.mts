@@ -24,6 +24,7 @@ export const PREFLIGHT_ERROR_CODES = [
   'DEVBOX_BRIEF_PATH',
   'SYNC_KERNEL_REVIEW_REQUIRES_REASON',
   'LOCAL_POOL_DISABLED',
+  'DAG_PARALLELISM_VIOLATION',
 ] as const
 export type PreflightErrorCode = (typeof PREFLIGHT_ERROR_CODES)[number]
 
@@ -146,6 +147,10 @@ const FIX_HINTS = {
     '--sync-kernel-review / "syncKernelReview", or justify it with --sync-kernel-review-reason <text> / ' +
     '"syncKernelReviewReason" (>= 8 chars, e.g. the human approval or release-cut gate).',
   LOCAL_POOL_DISABLED: LOCAL_POOL_DISABLED_FIX_HINT,
+  DAG_PARALLELISM_VIOLATION:
+    'Follow each "fix:" line in the message (drop unneeded dependsOn/afterBranches edges, split a Wave 0 contract ' +
+    'job or an oversized blocker); for a genuinely unavoidable serial cutover pass --allow-deep-dag "<reason>" / ' +
+    'manifest "allowDeepDagReason" (>= 8 chars, logged as DAG_PARALLELISM_OVERRIDE).',
   DELIVERABLE_SCHEMA_INVALID:
     'Fix the brief\'s "## Deliverable Check" section: exactly one fenced ```json block with only must_exist / ' +
     'must_not_exist / exit_commands arrays of typed rules (scripts/lib/cutover-manifest-check.mts); exit_commands ' +
@@ -276,9 +281,9 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     const field = dag ? '--dag' : 'argv'
     const message = err instanceof Error ? err.message : String(err)
     // A parse bounce the dispatcher tags with its own preflight code keeps it (structured, not a generic ARGV_INVALID).
-    if (errorCode(err) === 'SYNC_KERNEL_REVIEW_REQUIRES_REASON') {
-      const code = 'SYNC_KERNEL_REVIEW_REQUIRES_REASON'
-      return { ok: false, errors: [{ code, field, message, fixHint: FIX_HINTS[code] }] }
+    const tagged = errorCode(err)
+    if (tagged === 'SYNC_KERNEL_REVIEW_REQUIRES_REASON' || tagged === 'DAG_PARALLELISM_VIOLATION') {
+      return { ok: false, errors: [{ code: tagged, field, message, fixHint: FIX_HINTS[tagged] }] }
     }
     const code = dag ? 'DAG_INVALID' : 'ARGV_INVALID'
     return {

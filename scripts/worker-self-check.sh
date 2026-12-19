@@ -8,7 +8,11 @@
 #   1. oxfmt on changed canonical-tier files (`--fix` writes first, then the check always runs);
 #   2. warm incremental `tsc --noEmit` (`.kovo/tsc.tsbuildinfo`);
 #   3. the directly changed / nearest impacted fast tests (scripts/lib/preflight-test-select.ts within
-#      KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000; deferred suites are printed, never silently dropped);
+#      KOVO_SELF_CHECK_TEST_BUDGET_MS, default 15000) PLUS every suite the pre-enqueue check will select on the branch
+#      (`--pre-enqueue`: scripts/lib/test-impact.ts via selectPreEnqueueTests, never budgeted; a FULL enqueue
+#      selection stays sharded on the pool and its deferred suites are printed, never silently dropped), run
+#      concurrently (`node --test`, --test-concurrency=$KOVO_FAST_TEST_JOBS when set); every failing test file is
+#      listed in the summary (`FAILED_TEST_FILES=`) so one local turn fixes all of them before the enqueue check;
 #   4. kernel purity + manifest freshness, only when the diff touches a scripts/kernel-manifest.json file;
 #   5. per-commit `Parity-case:` / `Contract-change:` trailers (scripts/self-check-kernel-parity.sh -> the merge
 #      gate's own scripts/check-contract-change.ts against the same resolved base; always run, ~0.05s: the checker
@@ -31,7 +35,8 @@
 # cannot be computed.
 #
 # Failure summary: every step's output streams live and is also captured; on failure the last lines are
-# `worker-self-check: FAILED_STEPS=<step>; ...` plus the last 15 non-blank log lines of each failed command, so a
+# `worker-self-check: FAILED_STEPS=<step>; ...`, then `worker-self-check: FAILED_TEST_FILES=<n>` with one `   - <file>`
+# line per failing impacted test file, plus the last 15 non-blank log lines of each failed command, so a
 # worker fixes the named step without rerunning the whole check. Only exit codes decide failure (a `node --test`
 # `todo` entry exits 0 and never counts); a cold `.kovo/tsc.tsbuildinfo` is a note (a full, slower typecheck), never
 # a failure.
@@ -45,7 +50,7 @@ while (($#)); do
     --base)
       [[ $# -ge 2 ]] || { echo "worker-self-check: --base needs a ref" >&2; exit 2; }
       BASE="$2"; shift ;;
-    -h|--help) sed -n '2,36p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,42p' "$0"; exit 0 ;;
     *) echo "worker-self-check: unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -77,6 +82,7 @@ STEP=""
 RUN_N=0
 FAILED_STEPS=()
 FAILED_LOGS=()
+FAILED_TEST_FILES=()
 INCONCLUSIVE_STEPS=()
 step() { STEP="$1"; printf '\n== self-check: %s\n' "$1"; }
 # failed_step [log]: mark the current step failed; its log (if any) is tailed in the final summary.
@@ -110,6 +116,10 @@ failure_summary() {
     names+="${names:+; }${FAILED_STEPS[i]}"
   done
   printf '\nworker-self-check: FAILED_STEPS=%s\n' "$names"
+  if ((${#FAILED_TEST_FILES[@]})); then
+    printf 'worker-self-check: FAILED_TEST_FILES=%s\n' "${#FAILED_TEST_FILES[@]}"
+    printf '   - %s\n' "${FAILED_TEST_FILES[@]}"
+  fi
   for i in "${!FAILED_STEPS[@]}"; do
     [[ -n "${FAILED_LOGS[i]}" && -s "${FAILED_LOGS[i]}" ]] || continue
     printf -- '-- %s (last 15 log lines)\n' "${FAILED_STEPS[i]}"
@@ -141,7 +151,7 @@ if ((${#CHANGED[@]} == 0)); then
 else
   CSV="$(IFS=,; echo "${CHANGED[*]}")"
   if SEL="$(node scripts/lib/preflight-test-select.ts --changed "$CSV" \
-    --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}")"; then
+    --budget-ms "${KOVO_SELF_CHECK_TEST_BUDGET_MS:-15000}" --pre-enqueue)"; then
     TESTS=()
     if LISTED="$(node -e '
       const s = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
@@ -150,7 +160,21 @@ else
       for (const t of s.selectedTests) console.log(t);
     ' <<<"$SEL")"; then
       [[ -z "$LISTED" ]] || mapfile -t TESTS <<<"$LISTED"
-      if ((${#TESTS[@]} > 0)); then run node --test "${TESTS[@]}"; else echo "no impacted fast tests"; fi
+      if ((${#TESTS[@]} > 0)); then
+        echo "running ${#TESTS[@]} impacted fast test file(s)"
+        FAILED_FILES_LOG="$LOG_DIR/failed-test-files.txt"
+        CONC=()
+        [[ -z "${KOVO_FAST_TEST_JOBS:-}" ]] || CONC=("--test-concurrency=$KOVO_FAST_TEST_JOBS")
+        tests_failed="$fail"; fail=0
+        run node --test "${CONC[@]}" --test-reporter=spec --test-reporter-destination=stdout \
+          --test-reporter=./scripts/lib/self-check-failed-files-reporter.mts \
+          --test-reporter-destination="$FAILED_FILES_LOG" "${TESTS[@]}"
+        if ((fail)) && [[ -s "$FAILED_FILES_LOG" ]]; then
+          mapfile -t FAILED_TEST_FILES <"$FAILED_FILES_LOG"
+          echo "worker-self-check: ${#FAILED_TEST_FILES[@]} failing impacted test file(s): ${FAILED_TEST_FILES[*]}"
+        fi
+        ((tests_failed == 0)) || fail=1
+      else echo "no impacted fast tests"; fi
     else
       echo "worker-self-check: FAILED: test selection"; failed_step
     fi

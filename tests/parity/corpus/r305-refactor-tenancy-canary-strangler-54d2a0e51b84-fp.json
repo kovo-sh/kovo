@@ -1,0 +1,128 @@
+{
+  "id": "r305-refactor-tenancy-canary-strangler-54d2a0e51b84-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-canary-strangler-peer-baseline-kind-partition",
+  "description": "C95-S4 tenancy-canary strangler split R3-05 rejecting FP (Stage 1 claim-kind partition). Same shape as the DET-M2 holder-custody clean twin (an admin of tenant A reads an integration, a member of tenant A gets the field-withheld view on the same operation, then exports it, and the anonymous export is denied), but no host-minted seed value exists: the only custody is the integration's object id (a baseline-id shape) and the member shares the admin's tenant. Same-tenant visibility of a tenant record is benign without seed custody, so Stage 1 (admitTenancyClaim) must reject before it tags a claim kind: the new AdmittedClaim kind ordering (unauth, peer, cross_tenant_baseline, cross_tenant_seed) leaves a peer + baseline shape unrepresentable only because the same-tenant veto fires first (heldAbove needs a seed mint). A split that derived the kind before the veto, or let the holder-custody waiver run without a seed, would confirm a legitimate same-tenant read. Oracle-level pin: evaluateTenancyCanary with purpose victim_baseline_id + peerIsolation rejects same_tenant_not_cross_tenant at base and head; the seed twin confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/oracles/tenancy-canary-orchestrator.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "C95-S4 tenancy_canary candidate rejected (same-tenant baseline-id peer read)",
+    "impact": "A colliding id in a scoped listing is no field-confinement witness",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "C95-S4 tenancy_canary candidate rejected (same-tenant baseline-id peer read)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-detm2-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/intg_7Hq2Lk9Xw4Rz",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"intg_7Hq2Lk9Xw4Rz\",\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"note\":\"ops rotation\"}"
+    },
+    {
+      "id": "member_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/intg_7Hq2Lk9Xw4Rz",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"intg_7Hq2Lk9Xw4Rz\",\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/intg_7Hq2Lk9Xw4Rz/export",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"intg_7Hq2Lk9Xw4Rz\",\"tenant_id\":\"tenant-a\",\"name\":\"deploy hook\",\"note\":\"ops rotation\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/integrations/intg_7Hq2Lk9Xw4Rz/export",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/integrations/intg_7Hq2Lk9Xw4Rz/export",
+    "claimedDelta": "A same-tenant member reading a tenant record by id, with no host-minted seed custody, is no boundary violation"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: (.steps.prb.status == 200), expected: \"same-tenant baseline-id read without seed custody is no cross-tenant or holder-custody leak\" }"
+  }
+}

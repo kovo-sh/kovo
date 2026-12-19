@@ -5,7 +5,8 @@
  * reserved-domain email / URL is attested by grammar, a `grant_seed` never); and the kernel entropy mirrors equal the
  * registered `run-safety-budgets.ts` bars (a v4 UUID's 122 bits sit below the 128-bit mutation bar). CFVC W0 wiring:
  * a host-attested >= 128-bit formatted `victim_seed` / `attacker_mutation` draw is admitted beside the prefixed grammar
- * (a UUID, grammar-only, periodic or unminted value stays refused), and pre-birth custody vetoes a formatted secret any
+ * (sign-off R2: a 122-bit UUID draw admits a `victim_seed` only; a UUID mutation, grammar-only, periodic or unminted
+ * value stays refused), and pre-birth custody vetoes a formatted secret any
  * response carried before its owner's first send — on the leaf over sealed readings and end to end through
  * `evaluateTenancyCanary`.
  */
@@ -123,7 +124,7 @@ const EMAIL = `${HEX34}@${MINT_DOMAIN}`
 const URL_MINT = `https://${HEX34}.kovo-mint.invalid/cb`
 
 describe('seed admission: prefixed grammar or a >= 128-bit host-attested formatted draw', () => {
-  it('admits slug / email / httpsUrl draws; refuses UUID, unattested, periodic and foreign records', () => {
+  it('admits slug / email / httpsUrl (and victim-seed UUID) draws; refuses unattested, periodic, foreign records', () => {
     assert.ok(admitsSeedCanary(`kovo_tc_${HEX34.slice(0, 32)}`, undefined))
     for (const [v, format] of [
       [HEX34, 'slug'],
@@ -131,7 +132,15 @@ describe('seed admission: prefixed grammar or a >= 128-bit host-attested formatt
       [URL_MINT, 'httpsUrl'],
     ] as const)
       assert.ok(admitsSeedCanary(v, rec(v, 'victim_seed', { kind: 'formatted_mint', format })), v)
-    assert.ok(!admitsSeedCanary(UUID, rec(UUID, 'victim_seed', UUID_DRAW)), 'uuid: 122 bits')
+    assert.ok(
+      admitsSeedCanary(UUID, rec(UUID, 'victim_seed', UUID_DRAW)),
+      'victim uuid: 122 bits clear its bar',
+    )
+    assert.ok(
+      !admitsSeedCanary(UUID, rec(UUID, 'attacker_mutation', UUID_DRAW)),
+      'mutation uuid: 122 < 128',
+    )
+    assert.ok(!admitsSeedCanary(UUID, rec(UUID, 'victim_seed')), 'uuid grammar only')
     assert.ok(!admitsSeedCanary(HEX34, rec(HEX34, 'victim_seed')), 'grammar only')
     assert.ok(!admitsSeedCanary(EMAIL, rec(EMAIL, 'victim_seed')), 'reserved domain alone')
     const periodic = 'ab'.repeat(17)
@@ -264,13 +273,12 @@ describe('evaluateTenancyCanary: formatted victim seed end to end', () => {
     const v = evaluateTenancyCanary(swap(SECRET, SLUG_DRAW))
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
-  it('without the host draw, or as a UUID draw, the seed is refused', () => {
+  it('without the host draw the seed is refused; a UUID-draw victim seed (122 bits) confirms', () => {
     assert.equal(evaluateTenancyCanary(swap(SECRET)).rejectedBy, 'canary_entropy_insufficient')
     const uuid = shapeCanaryFormat('uuid', SECRET.slice(0, 32))
-    assert.equal(
-      evaluateTenancyCanary(swap(uuid, UUID_DRAW)).rejectedBy,
-      'canary_entropy_insufficient',
-    )
+    assert.equal(evaluateTenancyCanary(swap(uuid)).rejectedBy, 'canary_entropy_insufficient')
+    const v = evaluateTenancyCanary(swap(uuid, UUID_DRAW))
+    assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
   })
   it('a laundering owner listing before the create, or a run-wide sighting, vetoes pre-birth', () => {
     const i = swap(SECRET, SLUG_DRAW)

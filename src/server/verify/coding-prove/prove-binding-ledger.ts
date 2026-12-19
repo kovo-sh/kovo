@@ -21,15 +21,18 @@
  * every leg on the sealed view.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { sealedPlantedRowOf, type SealedPlantedRow } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { leafVisitor, walkJsonBounded } from '../../kernel/support/bounded-json-walk.ts'
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
 import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
 import { plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { pathSegmentsOf } from './prove-request-targets.ts'
 
 export type {
   BindingLedgerEntry,
@@ -568,4 +571,110 @@ export function sealHostBindingLedger(seal: HostBindingLedgerSeal): SealedHostBi
     default:
       return assertNever(seal, 'HostBindingLedgerSeal')
   }
+}
+
+/**
+ * Scalar leaves of `e`'s JSON response, each spelled as its JSON text reads (`[]`: not JSON, a duplicate key, or a walk
+ * past the registered ceilings: never a partial candidate set).
+ */
+function responseScalars(e: RecordedProveExchange): readonly string[] {
+  const doc = parseWireJsonText(e.responseBody)
+  if (doc.kind !== 'unique') return []
+  const out: string[] = []
+  const walk = walkJsonBounded(
+    doc.value,
+    leafVisitor(v => {
+      if (typeof v !== 'boolean') out.push(String(v))
+    }),
+  )
+  return walk.kind === 'complete' ? out : []
+}
+
+/**
+ * OB R4 live containment producer: the `owner_create` / `id_lineage` / `containment_edge` claims of the container chain
+ * of child create `child`. A container candidate of a create is an earlier-recorded non-replay-safe exchange by the
+ * same sender whose JSON response holds a scalar spelled exactly as one URI-decoded path segment of the create's request
+ * target. Only IMMEDIATE containers are claimed (a candidate that is itself a transitive container of another candidate
+ * of the same create sits further out the chain), each container is walked outward the same way, and every exchange is
+ * walked at most once. These are candidates only: the ledger re-checks each claim against host custody (principal, host
+ * order, a fresh unsent mint, the target lineage plane) and keeps an unprovable one as a typed refusal, and the kernel's
+ * containment leg fails closed on two containers of one child, so a candidate never decides a binding.
+ */
+export function containmentChainClaims(
+  exchanges: readonly RecordedProveExchange[],
+  child: RecordedProveExchange,
+): BindingObservationClaim[] {
+  const rank = new Map<string, number>()
+  exchanges.forEach((e, i) => rank.set(e.exchangeId, rank.get(e.exchangeId) ?? i))
+  const scalars = new Map<string, readonly string[]>()
+  const scalarsOf = (e: RecordedProveExchange) => {
+    const had = scalars.get(e.exchangeId)
+    if (had !== undefined) return had
+    const out = [...new Set(responseScalars(e))]
+    scalars.set(e.exchangeId, out)
+    return out
+  }
+  const direct = new Map<string, readonly { e: RecordedProveExchange; ids: string[] }[]>()
+  const candidatesOf = (x: RecordedProveExchange) => {
+    const had = direct.get(x.exchangeId)
+    if (had !== undefined) return had
+    const segments = new Set(pathSegmentsOf(x.path).filter(s => s !== ''))
+    const before = rank.get(x.exchangeId) ?? -1
+    const out = exchanges.flatMap(e => {
+      if (
+        e.exchangeId === x.exchangeId ||
+        (rank.get(e.exchangeId) ?? before) >= before ||
+        e.actorPersona !== x.actorPersona ||
+        isReplaySafeReadMethod(e.method)
+      )
+        return []
+      const ids = scalarsOf(e).filter(v => segments.has(v))
+      return ids.length === 0 ? [] : [{ e, ids }]
+    })
+    direct.set(x.exchangeId, out)
+    return out
+  }
+  // Transitive containers of `x` (record order strictly decreases along every hop, so the walk terminates).
+  const outer = (x: RecordedProveExchange): ReadonlySet<string> => {
+    const seen = new Set<string>()
+    const stack = [x]
+    for (let at = stack.pop(); at !== undefined; at = stack.pop())
+      for (const { e } of candidatesOf(at))
+        if (!seen.has(e.exchangeId)) {
+          seen.add(e.exchangeId)
+          stack.push(e)
+        }
+    return seen
+  }
+  const claims: BindingObservationClaim[] = []
+  const walked = new Set<string>([child.exchangeId])
+  const queue: RecordedProveExchange[] = [child]
+  for (let at = queue.shift(); at !== undefined; at = queue.shift()) {
+    const carrier = at
+    const found = candidatesOf(carrier)
+    const further = new Set(found.flatMap(({ e }) => [...outer(e)]))
+    for (const { e, ids } of found) {
+      if (further.has(e.exchangeId)) continue
+      if (!walked.has(e.exchangeId)) {
+        walked.add(e.exchangeId)
+        queue.push(e)
+        claims.push({ kind: 'owner_create', create: e.exchangeId })
+      }
+      for (const value of ids) {
+        claims.push({
+          kind: 'id_lineage',
+          value,
+          mintedIn: e.exchangeId,
+          carriedBy: carrier.exchangeId,
+        })
+        claims.push({
+          kind: 'containment_edge',
+          container: e.exchangeId,
+          containerId: value,
+          child: carrier.exchangeId,
+        })
+      }
+    }
+  }
+  return claims
 }
