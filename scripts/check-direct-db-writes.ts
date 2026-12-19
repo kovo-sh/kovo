@@ -29,6 +29,7 @@ import ts from 'typescript-v6'
 import { unwrapExpression } from './lib/ts-unwrap-expression.mts'
 import { aliasMatches, evaluateAliasedCountBaseline, loadRepoMoveLedger } from './lib/path-aliases.ts'
 import type { AliasedCountViolation, PathMoveLedger } from './lib/path-aliases.ts'
+import { perFileFindingsCache } from './lib/static-check-file-cache.mts'
 
 const EXCLUDED_DIRS = new Set(['node_modules', '.git', 'dist', '.output', '.nitro', '.vinxi', '.tanstack', 'coverage'])
 // W4-C1: `src/server/storage/repos/**` repositories are store-owned (the SQLite adapters behind kernel ports).
@@ -192,6 +193,88 @@ function formatCountRegression(label: string, v: AliasedCountViolation): string 
   return `${label} count regression in ${where}: got ${v.actual}, baseline max ${v.allowed}`
 }
 
+/** Per-file findings store: only the pure AST scan below is cached; store-owned skips and baselines stay fresh. */
+const fileCache = perFileFindingsCache(import.meta.url)
+
+/** Every write hit of one file in AST visit order; pure in `(rel, sourceText)`, so the cache serves unchanged files. */
+function scanFileDbWriteHits(rel: string, sourceText: string): DirectDbWriteHit[] {
+  const sf = ts.createSourceFile(rel, sourceText, ts.ScriptTarget.Latest, true)
+  const hits: DirectDbWriteHit[] = []
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const methodName = node.expression.name.text
+      const receiver = node.expression.expression
+
+      // 1. Drizzle `.db.(insert|update|delete)(table)`
+      if ((methodName === 'insert' || methodName === 'update' || methodName === 'delete') && isDbPropertyAccess(receiver)) {
+        const target = extractTargetTableName(node.arguments[0], sf)
+        const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+        if (target === 'findings') {
+          hits.push({
+            file: rel,
+            line,
+            kind: 'drizzle_findings_write',
+            method: `db.${methodName}`,
+            target,
+          })
+        } else {
+          hits.push({
+            file: rel,
+            line,
+            kind: 'drizzle_direct_write',
+            method: `db.${methodName}`,
+            target,
+          })
+        }
+      }
+
+      // 2. Raw SQL `.prepare(...)` / `.exec(...)` targeting `findings`
+      if (methodName === 'prepare' || methodName === 'exec') {
+        const firstArg = node.arguments[0]
+        let isFindingsWrite = false
+        const literal =
+          firstArg && (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg) || ts.isTemplateExpression(firstArg))
+        if (firstArg && literal) {
+          const sqlText = firstArg.getText(sf)
+          if (RAW_SQL_FINDINGS_WRITE_RE.test(sqlText)) {
+            isFindingsWrite = true
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+            hits.push({
+              file: rel,
+              line,
+              kind: 'raw_sql_findings_write',
+              method: methodName,
+              target: 'findings',
+            })
+          }
+        }
+
+        // 3. Raw SQL write / dynamic-SQL calls on a raw SQLite handle (`client` / `db`).
+        const receiverName = rawSqlReceiverName(receiver)
+        if (!isFindingsWrite && firstArg && receiverName && RAW_SQL_RECEIVER_NAMES.has(receiverName)) {
+          const sql = literalSqlText(firstArg)
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
+          const method = `${receiverName}.${methodName}`
+          if (sql === null) {
+            hits.push({ file: rel, line, kind: 'raw_sql_dynamic', method, target: '<dynamic>' })
+          } else if (isSqlWriteStatement(sql)) {
+            const target = sql.trim().split(/\s+/).slice(0, 2).join(' ').toUpperCase().slice(0, 40)
+            hits.push({ file: rel, line, kind: 'raw_sql_write', method, target })
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sf)
+  return hits
+}
+
+function assertNeverHit(kind: never): never {
+  throw new Error(`unhandled direct-db write hit kind: ${String(kind)}`)
+}
+
 export function scanDirectDbWrites(rootDir: string, options: DirectDbWriteScanOptions = {}): DirectDbWriteAuditResult {
   const ledger = options.moveLedger ?? loadRepoMoveLedger(rootDir)
   const drizzleBaseline = options.drizzleBaseline ?? BASELINE_DIRECT_DB_WRITES
@@ -210,77 +293,28 @@ export function scanDirectDbWrites(rootDir: string, options: DirectDbWriteScanOp
     if (aliasMatches(rel, ledger, p => STORE_OWNED_FILE_RE.test(p))) continue
     const abs = join(rootDir, rel)
     if (!statSync(abs).isFile()) continue
-    const sourceText = readFileSync(abs, 'utf8')
-    const sf = ts.createSourceFile(abs, sourceText, ts.ScriptTarget.Latest, true)
-
-    const visit = (node: ts.Node) => {
-      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
-        const methodName = node.expression.name.text
-        const receiver = node.expression.expression
-
-        // 1. Drizzle `.db.(insert|update|delete)(table)`
-        if ((methodName === 'insert' || methodName === 'update' || methodName === 'delete') && isDbPropertyAccess(receiver)) {
-          const target = extractTargetTableName(node.arguments[0], sf)
-          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-          if (target === 'findings') {
-            findingsWriteHits.push({
-              file: rel,
-              line,
-              kind: 'drizzle_findings_write',
-              method: `db.${methodName}`,
-              target,
-            })
-          } else {
-            directDbWriteHits.push({
-              file: rel,
-              line,
-              kind: 'drizzle_direct_write',
-              method: `db.${methodName}`,
-              target,
-            })
-            countsByFile[rel] = (countsByFile[rel] ?? 0) + 1
-          }
-        }
-
-        // 2. Raw SQL `.prepare(...)` / `.exec(...)` targeting `findings`
-        if (methodName === 'prepare' || methodName === 'exec') {
-          const firstArg = node.arguments[0]
-          let isFindingsWrite = false
-          if (firstArg && (ts.isStringLiteral(firstArg) || ts.isNoSubstitutionTemplateLiteral(firstArg) || ts.isTemplateExpression(firstArg))) {
-            const sqlText = firstArg.getText(sf)
-            if (RAW_SQL_FINDINGS_WRITE_RE.test(sqlText)) {
-              isFindingsWrite = true
-              const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-              findingsWriteHits.push({
-                file: rel,
-                line,
-                kind: 'raw_sql_findings_write',
-                method: methodName,
-                target: 'findings',
-              })
-            }
-          }
-
-          // 3. Raw SQL write / dynamic-SQL calls on a raw SQLite handle (`client` / `db`).
-          const receiverName = rawSqlReceiverName(receiver)
-          if (!isFindingsWrite && firstArg && receiverName && RAW_SQL_RECEIVER_NAMES.has(receiverName)) {
-            const sql = literalSqlText(firstArg)
-            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
-            const method = `${receiverName}.${methodName}`
-            if (sql === null) {
-              dynamicSqlHits.push({ file: rel, line, kind: 'raw_sql_dynamic', method, target: '<dynamic>' })
-              dynamicSqlCountsByFile[rel] = (dynamicSqlCountsByFile[rel] ?? 0) + 1
-            } else if (isSqlWriteStatement(sql)) {
-              const target = sql.trim().split(/\s+/).slice(0, 2).join(' ').toUpperCase().slice(0, 40)
-              rawSqlWriteHits.push({ file: rel, line, kind: 'raw_sql_write', method, target })
-              rawSqlWriteCountsByFile[rel] = (rawSqlWriteCountsByFile[rel] ?? 0) + 1
-            }
-          }
-        }
+    for (const hit of fileCache.findings('direct-db-writes', rel, readFileSync(abs, 'utf8'), scanFileDbWriteHits)) {
+      switch (hit.kind) {
+        case 'drizzle_findings_write':
+        case 'raw_sql_findings_write':
+          findingsWriteHits.push(hit)
+          break
+        case 'drizzle_direct_write':
+          directDbWriteHits.push(hit)
+          countsByFile[rel] = (countsByFile[rel] ?? 0) + 1
+          break
+        case 'raw_sql_write':
+          rawSqlWriteHits.push(hit)
+          rawSqlWriteCountsByFile[rel] = (rawSqlWriteCountsByFile[rel] ?? 0) + 1
+          break
+        case 'raw_sql_dynamic':
+          dynamicSqlHits.push(hit)
+          dynamicSqlCountsByFile[rel] = (dynamicSqlCountsByFile[rel] ?? 0) + 1
+          break
+        default:
+          assertNeverHit(hit.kind)
       }
-      ts.forEachChild(node, visit)
     }
-    visit(sf)
   }
 
   const regressions: string[] = []

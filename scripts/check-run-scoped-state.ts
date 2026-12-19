@@ -25,6 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { aliasMatches, expandKeyAliases, loadRepoMoveLedger } from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
+import { perFileFindingsCache } from './lib/static-check-file-cache.mts'
 
 export interface RunScopedStateFinding {
   /** Stable identifier `<file>::<name>` (or `<file>::<Class>.<field>` for class fields). */
@@ -258,6 +259,9 @@ function analyzeClassFieldLifecycle(
   return { mutatedWithRunKey, mutatedAny, disposed }
 }
 
+/** Per-file findings store: only the pure AST scan below is cached; exemptions and the baseline stay fresh. */
+const fileCache = perFileFindingsCache(import.meta.url)
+
 export function scanFileForRunScopedState(
   relFile: string,
   content: string,
@@ -265,6 +269,11 @@ export function scanFileForRunScopedState(
 ): RunScopedStateFinding[] {
   if (EXEMPT_FILES.has(relFile)) return []
   if (ledger && aliasMatches(relFile, ledger, p => EXEMPT_FILES.has(p))) return []
+  return fileCache.findings('run-scoped-state', relFile, content, scanSourceForRunScopedState)
+}
+
+/** Pure in `(relFile, content)`: the content-addressed cache serves it on unchanged files. */
+function scanSourceForRunScopedState(relFile: string, content: string): RunScopedStateFinding[] {
   const sf = ts.createSourceFile(relFile, content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
   const disposerRefs = collectDisposerReferencedIdentifiers(sf)
   const findings: RunScopedStateFinding[] = []
