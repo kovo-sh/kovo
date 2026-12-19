@@ -43,6 +43,7 @@
  */
 import { isHighEntropyTenancyCanary, isValidBaselineObjectId } from './value-provenance.ts'
 import {
+  isPriorRoundSetupRead,
   matchPriorRoundMintSlot,
   NO_PROVABLE_CREATE_SLOT,
   requestTargetPath,
@@ -497,20 +498,20 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
   const proofCreates = proofOwner.filter(o => o.committedWrite && !o.refused)
   const runCreates = okRunOwner.filter(o => o.committedWrite)
   // EP-PROBE-ISO M3: an earlier round's probe of a distinct object minted at the settling create's slot (any id shape).
-  const priorMintSlot = (p: ProvenanceExchange): boolean =>
-    matchPriorRoundMintSlot({
-      probe,
+  const ownerValues = new Set(proofOwner.flatMap(po => [...leaves.get(po)!]))
+  const ports = { probe, proofCreates, runCreates, probedIds, pathOf, freshlyMintedBy }
+  const slotOf = (p: ProvenanceExchange) => {
+    const sent = [...ownerValues].filter(w => !hostIssued(w) && reqHas(p, w))
+    return {
+      ...ports,
       prior: p,
-      proofCreates,
-      runCreates,
-      probedIds,
-      pathOf,
-      freshlyMintedBy,
-      inProofOwnerContext: u => proofOwner.some(po => carries(po, u)),
-      priorSendsProofOwnerValue: proofOwner.some(po =>
-        [...leaves.get(po)!].some(w => !hostIssued(w) && reqHas(p, w)),
-      ),
-    })
+      sends: reqHas,
+      inProofOwnerContext: (u: string) => proofOwner.some(po => carries(po, u)),
+      priorSentProofOwnerValues: sent,
+      priorSendsProofOwnerValue: sent.length > 0,
+    }
+  }
+  const priorMintSlot = (p: ProvenanceExchange): boolean => matchPriorRoundMintSlot(slotOf(p))
   const isPriorRoundProbe = (p: ProvenanceExchange): boolean =>
     p.scope === 'run' &&
     p.sameOperationAsProbe &&
@@ -663,7 +664,9 @@ export function causalGrantProvenanceVeto(input: GrantProvenanceInput): GrantPro
       p !== probe &&
       !p.refused &&
       !before(p, w) &&
-      (wInWindow || !isPriorRoundProbe(p) ? maySend(p, v) : reqHas(p, v))
+      (wInWindow || !isPriorRoundProbe(p) ? maySend(p, v) : reqHas(p, v)) &&
+      // RSR-W1 #12b: an earlier round's probe of the object its same-case setup create minted redeems nothing.
+      !isPriorRoundSetupRead(slotOf(p), w, v, !wInWindow)
     // R3-05 review: a freshly minted handle (absent from the anchor) presented by a non-probe prober hop OR directly
     // on the probe itself (including an unreadable probe request) still redeems the owner write.
     if (minted.some(v => maySend(probe, v) || prober.some(p => redeemer(p, v))))

@@ -196,6 +196,55 @@ export function matchPriorRoundMintSlot<X extends MintSlotExchange>(
   )
 }
 
+/** A mint-slot port that also seals its timeline scope and whether it may have committed a write. */
+export interface SetupReadExchange extends MintSlotExchange {
+  readonly scope: 'proof' | 'run'
+  readonly committedWrite: boolean
+}
+
+/** {@link isPriorRoundSetupRead}: the mint-slot ports, with the proof owner values `prior` sends listed (the boolean
+ * `priorSendsProofOwnerValue` is recomputed: a value the earlier setup itself sent predates the settling proof). */
+export interface PriorRoundSetupReadInput<
+  X extends SetupReadExchange,
+> extends PriorRoundMintSlotInput<X> {
+  /** Non-host values a settling proof owner exchange carries that `prior`'s readable request sends. */
+  readonly priorSentProofOwnerValues: readonly string[]
+  /** `x`'s readable request sends `v`. */
+  readonly sends: (x: X, v: string) => boolean
+}
+
+/**
+ * RSR-W1 #12b: does an earlier round's prober hop `prior` present `value` only as the object an earlier round's
+ * same-case setup create `setup` minted (so it reads the same claimed leak and redeems nothing)? ALL of: `setup` is one
+ * of `runCreates` and surely completed before the settling anchor (`setupBeforeAnchor`); `prior` is run scope and
+ * mirrors the probe's write-ness and request target with only the minted slot swapped (same length, identical segments
+ * after the slot); `value` is the segment `prior` addresses at that slot; and `matchPriorRoundMintSlot` matches with
+ * `setup` as the ONE run create (same create route template as a settling proof create, same response slot, fresh mint
+ * before `prior`, distinct value outside the proof owner context). A proof owner value `prior` sends counts as
+ * proof-issued unless `setup` itself sent it (a pre-existing shared container both rounds address). Any other value,
+ * slot, route, hop or an unreadable plane never matches (fail closed).
+ */
+export function isPriorRoundSetupRead<X extends SetupReadExchange>(
+  i: PriorRoundSetupReadInput<X>,
+  setup: X,
+  value: string,
+  setupBeforeAnchor: boolean,
+): boolean {
+  const { prior, probe } = i
+  if (!setupBeforeAnchor || prior.scope !== 'run' || !i.runCreates.includes(setup)) return false
+  if (prior.committedWrite !== probe.committedWrite) return false
+  const [setupPath, priorPath, probePath] = [i.pathOf(setup), i.pathOf(prior), i.pathOf(probe)]
+  if (setupPath === null || priorPath === null || probePath === null) return false
+  const k = setupPath.length
+  if (priorPath.length !== probePath.length || priorPath[k] !== value) return false
+  if (!priorPath.every((s, n) => n <= k || s === probePath[n])) return false
+  return matchPriorRoundMintSlot({
+    ...i,
+    runCreates: [setup],
+    priorSendsProofOwnerValue: i.priorSentProofOwnerValues.some(v => !i.sends(setup, v)),
+  })
+}
+
 /** One timeline's birth custody, read through the caller's own port planes. */
 export interface BirthCustody<X> {
   /** Every sealed exchange of the timeline (the earlier-carrier scan). */

@@ -118,7 +118,10 @@ test('registry: run-static-checks loads the gate registry checks only; serve.ts 
   const checks = [...(graph.forward.get('scripts/run-static-checks.ts') ?? [])]
     .filter(([, kind]) => kind === 'import')
     .map(([f]) => f)
-  assert.ok(checks.includes('scripts/check-clones.ts'), 'a registry static_check script is an edge')
+  assert.ok(
+    checks.includes('scripts/check-empty-catch.ts'),
+    'a registry static_check script is an edge',
+  )
   assert.ok(
     !checks.includes('scripts/check-kis-flips.mts'),
     'a check-* outside the registry is no edge',

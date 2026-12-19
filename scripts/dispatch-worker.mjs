@@ -39,8 +39,7 @@
  *    (override: `KOVO_DISPATCH_FAST_TEST_JOBS`) so worker-side test runs never starve
  *    the main merge gate, and implement-mode prompts dispatched into a Kovo checkout
  *    are prefixed with a Worker Velocity & Headroom preamble (incremental tsc, no full
- *    `worker-gate.sh`, and the exact size-ratchet headroom of every baselined
- *    `src/server/*.ts` file the prompt names). Disable with `--no-preamble`.
+ *    `worker-gate.sh`, subagent and validation discipline). Disable with `--no-preamble`.
  *
  *  - Read-only research (`--mode research`): same pinned-model watchdog and escalation
  *    ladder as `review` (`--safe-mode --tools "Read,Grep,Glob,Agent"`; built-in subagents inherit
@@ -113,7 +112,7 @@ import { appendSafetyStopLedger, buildSafetyStopEntry, withDefensiveQaBanner } f
 import { createSubagentInvocationCounter } from './lib/dispatch-subagent-velocity.mts'
 import { DISPATCH_DONE_MARKER } from './lib/dispatch-summary-marker.mts'
 import {
-  buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS,
+  buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, WORKER_FAST_TEST_JOBS,
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
 import { formatPreExitChecklist } from './lib/dispatch-preflight.mts'
@@ -139,7 +138,6 @@ import { createFrameInspector as inspectorFor, createStreamParser as parserFor, 
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
-export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
 export { classifyDispatchOutcome, isTransientViolation }
 
 export { HANDOFF_EXIT_CODE, HANDOFF_FILENAME }
@@ -537,18 +535,17 @@ export function buildOpencodeInvocation({
  * dispatches into a Kovo checkout; the raw task otherwise. Handoff records keep
  * hashing the ORIGINAL task prompt.
  */
-export function prepareWorkerPrompt(prompt, opts, { worktree, exists = existsSync, readFile, baseline, baseEnv = process.env } = {}) {
+export function prepareWorkerPrompt(prompt, opts, { worktree, exists = existsSync, readFile, baseEnv = process.env } = {}) {
   if (opts.preamble === false || opts.mode !== 'implement' || !isKovoWorktree(worktree, exists)) {
-    return { prompt, preamble: null, headroom: [] }
+    return { prompt, preamble: null }
   }
-  const { text, headroom } = buildVelocityPreamble(prompt, {
+  const { text } = buildVelocityPreamble({
     worktree,
     ...(readFile ? { readFile } : {}),
-    baseline,
     workerEnv: resolveWorkerEnv(baseEnv),
   })
   const preamble = `${text}${formatPreExitChecklist()}\n---\n` // pre-exit unwired checklist
-  return { prompt: `${preamble}${prompt}`, preamble, headroom }
+  return { prompt: `${preamble}${prompt}`, preamble }
 }
 
 /** Build the `.kovo-handoff.json` record (v2 `stopKind` fields from `outcome` when given). */
@@ -682,8 +679,8 @@ export function buildPlan(opts, { worktree, prompt, workerPrompt = prompt, veloc
     effort: opts.effort ?? CLAUDE_EFFORT_BY_MODE[opts.mode],
     gateEnv: resolveGateBaseEnv(worktree),
     velocity: velocity
-      ? { preambleChars: velocity.preamble ? velocity.preamble.length : 0, headroom: velocity.headroom }
-      : { preambleChars: 0, headroom: [] },
+      ? { preambleChars: velocity.preamble ? velocity.preamble.length : 0 }
+      : { preambleChars: 0 },
   }
   const { gateEnv } = common
   const opencode = buildOpencodeInvocation({ worktree, prompt: workerPrompt, mode: opts.mode, baseEnv, opencodeBin, gateEnv })
@@ -1208,10 +1205,7 @@ async function runDispatchOnce(options, deps) {
   // Neutral defensive-QA context (implement/research, Kovo checkouts, same opt-out as the velocity preamble).
   const bannerOn = opts.preamble !== false && isKovoWorktree(worktree)
   const workerPrompt = withDefensiveQaBanner(velocity.prompt, { mode: opts.mode, enabled: bannerOn }).prompt
-  if (velocity.preamble) {
-    const tight = velocity.headroom.filter((h) => h.headroom < TIGHT_HEADROOM_LINES).length
-    writeLine(stderr, `[dispatch-worker] velocity preamble injected (${velocity.headroom.length} size-ratchet file(s), ${tight} tight)`)
-  }
+  if (velocity.preamble) writeLine(stderr, '[dispatch-worker] velocity preamble injected')
 
   const startedAt = Date.now()
   const branch = gitOut(worktree, ['rev-parse', '--abbrev-ref', 'HEAD'])

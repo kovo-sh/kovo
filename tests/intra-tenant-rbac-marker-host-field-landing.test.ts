@@ -39,6 +39,8 @@ const rx = (
   actorPersona: who?.actorPersona ?? null,
   actorTenant: who?.actorTenant ?? null,
   actorRole: who?.actorRole ?? null,
+  // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+  credentialFingerprint: who ? `fp-${who.actorPersona}` : null,
 })
 
 const base = { id: 'mem_a1', role: 'member', billingEmail: 'b@a.test' }

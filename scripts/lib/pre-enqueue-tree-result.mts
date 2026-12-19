@@ -1,6 +1,7 @@
 import type { preEnqueueTscSkip } from './incremental-tsc.mts'
 import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailReason, PreEnqueueResult } from './pre-enqueue-check.mts'
+import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
 
 export const RESULT_MARKER = 'PRE_ENQUEUE_RESULT '
@@ -65,12 +66,15 @@ export function parseTreeResult(text: string): PreEnqueueResult | null {
   const { elapsedMs, selected, deferredBuild, selection } = o
   if (typeof elapsedMs !== 'number' || typeof selected !== 'number') return null
   if (typeof deferredBuild !== 'number' || typeof selection !== 'string') return null
+  // Telemetry only: an older node's receipt without phases parses (its line then omits the phase fields).
+  const phasesMs = parsePhaseMs(o.phasesMs)
   const stats = {
     elapsedMs,
     selected,
     deferredBuild,
     selection,
     ...(typeof o.sharded === 'number' ? { sharded: o.sharded } : {}),
+    ...(phasesMs ? { phasesMs } : {}),
   }
   if (o.ok === true && typeof o.tsc === 'string') {
     const skipped = typeof o.skipped === 'string' ? { skipped: o.skipped } : {}

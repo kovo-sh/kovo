@@ -191,6 +191,8 @@ const toRbac = (r: WireCall, seq: number): IntraTenantRbacExchange => ({
   ...(r.requestJson !== undefined ? { requestBody: r.requestJson } : {}), status: r.status,
   ...(r.responseJson !== undefined ? { responseJson: r.responseJson } : {}),
   actorPersona: r.actor?.handle ?? null, actorTenant: r.actor?.tenant ?? null, actorRole: r.actor?.role ?? null,
+  // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+  credentialFingerprint: r.actor ? `fp-${r.actor.handle}` : null,
 })
 const anonCall = (origin: string, method: string, path: string): Promise<WireCall> => call(origin, method, path, null)
 
@@ -209,7 +211,9 @@ function tex(over: Partial<TenancyCanaryExchange> & Pick<TenancyCanaryExchange, 
   return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, ...over }
 }
 function rbacEx(over: Partial<IntraTenantRbacExchange> & Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>): IntraTenantRbacExchange {
-  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, actorRole: null, ...over }
+  // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+  const credentialFingerprint = over.actorPersona ? `fp-${over.actorPersona}` : null
+  return { origin: ORIGIN, status: 200, actorPersona: null, actorTenant: null, actorRole: null, credentialFingerprint, ...over }
 }
 const opKey = (method: string, path: string): string => decodeProtocolRequest({ origin: ORIGIN, method, path }).operationKey
 const ownerA = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' } as const

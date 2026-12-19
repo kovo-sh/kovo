@@ -87,6 +87,7 @@ import { formatGateRank, rankGateRemotes } from './lib/pool-gate-rank.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
 import { REMOTE_TSC_OUT_MARKER, pullBackTscSeed, shipTscSeeds } from './lib/remote-tsc-seed.mts'
+import { remoteGateMemoEntries, remoteGateMemoPullLines, remoteGateMemoSeedLines, takeRemoteGateMemoLine } from './lib/remote-gate-memo.mts'
 import { gateCmdTypechecks } from './lib/gate-shard-balance.mts'
 import { sharedSshMux, sshMuxLine, sshMuxOpts, wrapSshMux } from './lib/gate-ssh-mux.mts'
 import { remoteGateCheckoutLines, remoteGateSlotKeepLines } from './lib/remote-gate-warm-slot.mts'
@@ -112,6 +113,7 @@ import {
 import { CPU_SAMPLE_WINDOW_MS, readFastNodePressure, readProcStatCpuTotals } from './lib/pool-psi-probe.mts'
 import { formatGateDemandStatus } from './lib/pool-gate-demand.mts'
 import { formatGateCoreReserve } from './lib/pool-gate-core-reserve.mts'
+import { gateReserveInflight } from './lib/pool-gate-reserve-demand.mts'
 import { formatPlacementTelemetry, placementTelemetry } from './lib/pool-admission-order.mts'
 import { drainUnhealthyGateNodes, recordGateHostFault } from './lib/gate-worker-health.mts'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
@@ -701,6 +703,7 @@ export function buildRemoteGateScript({
   nodeName,
   layout = {},
   tscSeedNames = [],
+  gateMemoEntries = [],
 } = {}) {
   const repoExpr = remotePathExpr(remoteRepoDir)
   const validSha = validateSha(sha, 'sha')
@@ -753,7 +756,10 @@ export function buildRemoteGateScript({
     // Fresh host tsc seeds win over the remote's stale shared caches (scripts/lib/remote-tsc-seed.mts).
     ...remoteSeedExportLines(tscSeedNames),
     ...remoteGateCacheLines(),
+    // Gate check memo PASSes for this tree ride in; this run's PASSes ride back on stderr (scripts/lib/remote-gate-memo.mts).
+    ...remoteGateMemoSeedLines(gateMemoEntries),
     ...remoteGateRunLines(gateCmd),
+    ...remoteGateMemoPullLines(),
     ...remoteSeedPullBackLines(),
   )
   return lines.join('\n')
@@ -1130,6 +1136,9 @@ async function runRemoteGateOverMux({
     if (shipped.error) return noVerdict(shipped.error, shipped.detail)
     stderr?.write?.(bundleCacheLine(host, shipped))
     stderr?.write?.(`[pool-scheduler] remote gate tsc seeds: shipped=[${seeds.shipped}] skipped=[${seeds.notes}]\n`)
+    // Only the typechecking role consults / records the check memo (scripts/lib/gate-check-memo.sh).
+    const memoShipped = gateCmdTypechecks(gateCmd) ? remoteGateMemoEntries(repoDir, targetSha, env) : []
+    stderr?.write?.(`[pool-scheduler] remote gate check memo: shipped=${memoShipped.length}\n`)
     if (listed) {
       const why = String(listed.stderr || listed.error || `exit ${listed.code}`).trim()
       if (listed.code !== 0) return noVerdict('shard_files_scp_failed', why)
@@ -1150,12 +1159,17 @@ async function runRemoteGateOverMux({
       nodeName: target.nodeName,
       layout: target.layout,
       tscSeedNames: seeds.shipped,
+      gateMemoEntries: memoShipped,
     })
     let tscOut = false
     let cleanupFailed = false
+    const memoPulled = { installed: 0, rejected: [] }
     const onStderrLine = (line) => {
       if (line.startsWith(REMOTE_WORKTREE_CLEANUP_FAILED)) cleanupFailed = true
-      return line.startsWith(REMOTE_TSC_OUT_MARKER) && (tscOut = true)
+      const memo = takeRemoteGateMemoLine(line, env)
+      if (memo === 'installed') memoPulled.installed++
+      else if (memo !== null) memoPulled.rejected.push(memo)
+      return memo !== null || (line.startsWith(REMOTE_TSC_OUT_MARKER) && (tscOut = true))
     }
     cleanRemoteTmp = false
     const ceiling = armRemoteGateCeiling({ ...rmIo, say: (l) => stderr?.write?.(`${l}\n`) })
@@ -1178,11 +1192,15 @@ async function runRemoteGateOverMux({
         deps.signalTarget?.removeListener('SIGINT', onCancel)
       }
     }
+    const memoWhy = memoPulled.rejected.length ? ` rejected=[${memoPulled.rejected}]` : ''
+    stderr?.write?.(`[pool-scheduler] remote gate check memo: pulled=${memoPulled.installed}${memoWhy}\n`)
     if (!ceilingVerdict && tscOut && runRes.code === 0 && !cleanupFailed) {
       cleanRemoteTmp = true
-      const seed = await pullBackTscSeed(seedIo, targetSha, baseRef)
-      const why = seed.reason ? ` reason=${seed.reason}` : ''
-      stderr?.write?.(`[pool-scheduler] remote gate tsc buildinfo: promoted=${seed.promoted}${why} file=${seed.file}\n`)
+      const seeds = await pullBackTscSeed(seedIo, targetSha, baseRef)
+      for (const [slot, seed] of Object.entries(seeds)) {
+        const why = seed.reason ? ` reason=${seed.reason}` : ''
+        stderr?.write?.(`[pool-scheduler] remote gate ${slot} tsc buildinfo: promoted=${seed.promoted}${why} file=${seed.file}\n`)
+      }
     }
     // Only a gate that ran and exited is a verdict (fail closed on it); worker-gate exit 75 (INFRA_FAULT), a
     // killed ssh run (128 + n, 255), an unspawnable ssh or the wall-clock ceiling is no verdict -> 75, run it elsewhere.
@@ -1705,8 +1723,17 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
     : null
-  const select = ({ lastPlacedAt, leases, gateDemand }) => (seen = leases, yielded ?? selectNode(withContainerReservations(
-    open, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, gateDemand, ...floor }))
+  // DEVEX-FRICTION-FIX b: live gate cores stay reserved only while a merge gate waits (lib/pool-gate-reserve-demand.mts).
+  const workloadClass = prof.workloadClass ?? 'worker'
+  let reserveIdleLine = null
+  const select = ({ lastPlacedAt, leases, gateDemand }) => {
+    seen = leases
+    if (yielded) return yielded
+    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, gateDemand, env })
+    reserveIdleLine = view.line
+    return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
+      { lastPlacedAt, requiredCap, gateDemand, ...floor })
+  }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.
   const demandNodes = nodes.filter((n) => n.gateDisabled !== true)
@@ -1724,7 +1751,6 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
     // c89 E3 counters (pool-admission-order): every gate-class pick reports static-check/merge-gate overlap.
-    const workloadClass = prof.workloadClass ?? 'worker'
     if (workloadClass !== 'worker') {
       const counters = placementTelemetry(res.decision, workloadClass, seen)
       scoreLines.push(formatPlacementTelemetry(job, workloadClass, counters))
@@ -1732,6 +1758,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     // GATE-SLO-TAIL b: lower-class picks report the live merge-gate core reservation they met (pool-gate-core-reserve).
     const gateCores = formatGateCoreReserve(job, workloadClass, res.decision)
     if (gateCores) scoreLines.push(gateCores)
+    if (reserveIdleLine) scoreLines.push(reserveIdleLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
     if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)

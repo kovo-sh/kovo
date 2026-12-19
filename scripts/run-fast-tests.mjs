@@ -11,7 +11,8 @@
  *   - host-wide test-child slots (FLEET-CPU-OPTIMIZE b2, `createHostTestSlotPool`): every test child of every
  *     concurrent runner on one host holds `testSlotWeight` (its CPU/wall history, 1..4 cores) of the
  *     `floor(0.8 * cores)` pid-claim slot files under `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-slots`, claimed
- *     all-or-none, so simultaneous gates share one budget for estimated CPU demand;
+ *     all-or-none, so simultaneous gates share one budget for estimated CPU demand; a runner keeps its released
+ *     slots in custody (lib/test-slot-custody.mts) for its next file, so it claims host slots O(lanes), not O(files);
  *   - live unit-pool slots (GATE-SLOTS-6 a, GATE-LIVE-CLAMP a, `createLiveSlotSizer`): auto-sized runs re-size the
  *     pool from this node's current CPU use at every unit start; explicit operator budgets stay constant.
  */
@@ -23,6 +24,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createLiveSlotGovernor, hostCpuProbe } from './lib/dynamic-test-slots.mts'
 import { acquirePidLock, pidAlive, readPidLockHolder, releasePidLock } from './lib/pid-claim.mts'
+import { createTestSlotCustody } from './lib/test-slot-custody.mts'
 import { readFlakeRowHost, writeFlakeRows } from './lib/flake-ledger-sink.mts'
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -449,6 +451,8 @@ export function createTestSlotPool({
     }
   }
   return {
+    slots,
+    wakeCeilingMs: TEST_SLOT_WAKE_CEILING_MS,
     async acquire(weight = 1) {
       const w = Math.min(slots, Number.isInteger(weight) && weight > 1 ? weight : 1)
       const t0 = now()
@@ -484,6 +488,15 @@ export function createTestSlotPool({
         kick() // the next queued waiter (now head) retries at once
       }
     },
+    /** Release exactly `indices` (test-slot-custody.mts hands back parked slots one by one); returns how many. */
+    releaseIndices(indices) {
+      let freed = 0
+      for (const i of indices) freed += releaseIndex(i)
+      if (freed > 0) kick()
+      return freed
+    },
+    contendedByOther: headHeldByOther,
+    slotFilesHeld: slotFilesPresent,
     releaseAll() {
       for (const index of [...held]) releaseIndex(index)
       releaseHead()
@@ -493,8 +506,10 @@ export function createTestSlotPool({
 }
 
 /**
- * The runner's host pool: `hostTestSlotCount` slots in `testSlotDir(env)`, every held slot released on process
- * exit (a SIGKILLed runner's slots are reclaimed by dead-pid liveness instead).
+ * The runner's host slots: `hostTestSlotCount` slots in `testSlotDir(env)` under runner-local custody
+ * (lib/test-slot-custody.mts: a released lease parks with the runner and serves its next unit without touching the slot
+ * dir, so a run claims host slots O(lanes), not O(files)). Every held slot is released on process exit (a SIGKILLed
+ * runner's slots are reclaimed by dead-pid liveness instead).
  */
 export function createHostTestSlotPool(env = process.env) {
   const pool = createTestSlotPool({
@@ -505,7 +520,7 @@ export function createHostTestSlotPool(env = process.env) {
     }),
   })
   process.on('exit', () => pool.releaseAll())
-  return pool
+  return createTestSlotCustody(pool)
 }
 
 /** One-line slot-wait telemetry (`null` when no acquisition ever waited). Pure. */
@@ -515,6 +530,7 @@ export function formatTestSlotStats(stats) {
     `test-slots: ${stats.waited}/${stats.acquisitions} child spawn(s) waited for a host slot ` +
     `(total ${(stats.waitedMs / 1000).toFixed(1)}s, max ${(stats.maxWaitMs / 1000).toFixed(1)}s; ` +
     `${stats.slots} slot(s) in ${stats.dir}` +
+    `; ${stats.hostClaims} host slot claim(s)` +
     `${stats.heavy > 0 ? `; ${stats.heavy} weighted spawn(s), max weight ${stats.maxWeight}` : ''}` +
     `${stats.watchErrors > 0 ? `; ${stats.watchErrors} slot-dir watch error(s), woken by the ${TEST_SLOT_WAKE_CEILING_MS}ms ceiling` : ''})`
   )

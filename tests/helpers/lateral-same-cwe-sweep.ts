@@ -10,15 +10,14 @@
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { availableParallelism } from 'node:os'
 import test, { after, describe } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { Worker } from 'node:worker_threads'
 import { HostFactLog } from '../../src/server/host-fact-log.ts'
 import type { RoleName } from '../../src/server/oracle-invariants.ts'
 import { DEFAULT_ORACLE_SPEC_REGISTRY } from '../../src/server/oracle-spec.ts'
 import { buildProofReceipt, verifyReceipt } from '../../src/server/proof-receipt.ts'
 import { evaluateTerminalOracle } from '../../src/server/terminal-oracle-registry.ts'
+import { ModuleWorkerPool, workerFanout } from './module-worker-pool.ts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
 const CORPUS_DIR = join(REPO_ROOT, 'tests', 'parity', 'corpus')
@@ -211,93 +210,20 @@ export function lateralFalseConfirms(cases: readonly CorpusFile[]): {
 const LATERAL_SWEEP_CHUNK_SIZE = 48
 type LateralSweep = ReturnType<typeof lateralFalseConfirms>
 
-/** Worker fan-out: at most 4 threads, fewer when the host or the outer runner's `--test-concurrency` is smaller. */
-function sweepConcurrency(): number {
-  const flag = '--test-concurrency'
-  const index = process.execArgv.findLastIndex(arg => arg === flag || arg.startsWith(`${flag}=`))
-  const arg = process.execArgv[index]
-  const limit = arg === flag ? process.execArgv[index + 1] : arg?.slice(flag.length + 1)
-  return Math.min(availableParallelism(), 4, Number(limit) || Infinity)
-}
-
-/** Worker threads running this real helper module (no test-runner preloads), each loading the kernel graph once. */
-class LateralSweepWorkerPool {
-  readonly #idle: Worker[] = []
-  readonly #live = new Set<Worker>()
-
-  /** `lateralFalseConfirms(chunk)` on an idle (or new) worker; aborting `signal` terminates that worker. */
-  run(chunk: readonly CorpusFile[], signal: AbortSignal): Promise<LateralSweep> {
-    const worker = this.#idle.pop() ?? this.#spawn()
-    return new Promise((resolveSweep, reject) => {
-      const settle = (): void => {
-        signal.removeEventListener('abort', onAbort)
-        worker.off('message', onMessage).off('error', onError).off('exit', onExit)
-      }
-      const onMessage = (sweep: LateralSweep): void => {
-        settle()
-        this.#idle.push(worker)
-        resolveSweep(sweep)
-      }
-      const onError = (error: unknown): void => {
-        settle()
-        this.#discard(worker)
-        reject(error)
-      }
-      const onExit = (code: number): void => {
-        settle()
-        this.#live.delete(worker)
-        reject(
-          new Error(`lateral sweep worker exited with code ${code} before completing its chunk`),
-        )
-      }
-      const onAbort = (): void => {
-        settle()
-        this.#discard(worker)
-        reject(signal.reason)
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-      worker.on('message', onMessage).on('error', onError).on('exit', onExit)
-      worker.postMessage(chunk)
-    })
-  }
-
-  close(): Promise<unknown> {
-    const workers = [...this.#live]
-    this.#live.clear()
-    this.#idle.length = 0
-    return Promise.all(workers.map(worker => worker.terminate()))
-  }
-
-  #spawn(): Worker {
-    const boot = `const { parentPort, workerData } = require('node:worker_threads')
-const helper = import(workerData.helper)
-parentPort.on('message', async chunk => parentPort.postMessage((await helper).lateralFalseConfirms(chunk)))`
-    const worker = new Worker(boot, {
-      eval: true,
-      execArgv: [],
-      workerData: { helper: import.meta.url },
-    })
-    this.#live.add(worker)
-    return worker
-  }
-
-  #discard(worker: Worker): void {
-    this.#live.delete(worker)
-    void worker.terminate()
-  }
-}
-
 /**
  * Register sweep part `part` (1-based) in the calling test file: fixed-size chunks of the part's FP cases, each its own
- * test replayed on a worker thread, run `sweepConcurrency()` at a time. One test over the whole part outgrew a single
+ * test replayed on a worker thread, run `workerFanout()` at a time. One test over the whole part outgrew a single
  * per-test budget under gate CPU contention and cancelled its shards; a fixed chunk keeps per-test work constant as
  * the corpus grows, and a queued chunk's budget starts only when it runs.
  */
 export function defineLateralSweepPart(part: number): void {
   const cases = lateralSweepPart(lateralFpCases(loadCorpusFiles()), part)
   const chunkCount = Math.ceil(cases.length / LATERAL_SWEEP_CHUNK_SIZE)
-  const concurrency = sweepConcurrency()
-  const pool = new LateralSweepWorkerPool()
+  const concurrency = workerFanout()
+  const pool = new ModuleWorkerPool<readonly CorpusFile[], LateralSweep>(
+    import.meta.url,
+    'lateralFalseConfirms',
+  )
   after(() => pool.close())
   const permutations: number[] = []
   const title = `R3-13 lateral same-CWE permutation part ${part}/${LATERAL_SWEEP_PARTS}`

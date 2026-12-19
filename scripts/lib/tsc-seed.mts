@@ -19,7 +19,8 @@
  *       tries seeds newest-first; prints `installed=<seed>` (exit 0) or `kept-local` (exit 0) or `none` / `rejected`
  *       (exit 1); each rejection goes to stderr as `tsc-seed: rejected <seed>: <reason>`.
  *   node scripts/lib/tsc-seed.mts publish --root <wt> --from <buildinfo> --to <seed> [--sha <commit>]
- *   node scripts/lib/tsc-seed.mts promote-main --root <wt> --from <buildinfo> --sha <commit> --base <ref>
+ *   node scripts/lib/tsc-seed.mts promote --root <wt> --sha <commit> --base <ref>
+ *       promotes BOTH host seeds (main <- <wt>/.kovo/tsc.tsbuildinfo, strict <- <wt>/.kovo/tsc-strict.tsbuildinfo)
  */
 import { createHash } from 'node:crypto'
 import {
@@ -221,7 +222,11 @@ export function publishRaw(
   }
 }
 
-/** Publish the buildinfo `from` of checkout `root` to seed file `to` (see publishRaw). */
+/**
+ * Publish the buildinfo `from` of checkout `root` to seed file `to` (see publishRaw). The buildinfo's TypeScript
+ * version must be exactly the checkout's installed `node_modules/typescript` (the compiler that wrote it): a seed
+ * every installer would reject never replaces a usable one.
+ */
 export function publish(
   root: string,
   from: string,
@@ -230,27 +235,65 @@ export function publish(
 ): Parsed<string> {
   const raw = readText(from)
   if (!raw.ok) return { ok: false, reason: raw.reason === 'missing' ? 'no_buildinfo' : raw.reason }
+  const parsed = parseBuildinfo(raw.value)
+  if (!parsed.ok) return { ok: false, reason: `degenerate_buildinfo:${parsed.reason}` }
+  const tsVersion = localTsVersion(root)
+  if (parsed.value.version !== tsVersion)
+    return {
+      ok: false,
+      reason: `ts_version_mismatch:${parsed.value.version}!=${tsVersion ?? 'none'}`,
+    }
   return publishRaw(raw.value, to, localOriginPaths(root, from), sha)
 }
 
+/** A host seed slot (hostTscSeedFiles) and the checkout-local buildinfo a green gate leaves for it. */
+export type SeedSlot = 'main' | 'strict'
+export const LOCAL_SEED_BUILDINFO: Readonly<Record<SeedSlot, string>> = Object.freeze({
+  main: join('.kovo', 'tsc.tsbuildinfo'),
+  strict: join('.kovo', 'tsc-strict.tsbuildinfo'),
+})
+
 /**
- * Promote a green gate's buildinfo to the host main seed stamped with `tipSha` — only for a `main` base unless
- * KOVO_TSC_CACHE_FILE names an explicit seed file.
+ * Promote a green gate's buildinfo to host seed `slot` — only for a `main` base unless KOVO_TSC_CACHE_FILE names an
+ * explicit seed file. Both slots refresh on every promotion path (merge-batch, merge-stream, the remote pull-back), so
+ * neither host seed goes stale while the other advances. Only the main seed gets the `.sha` exactness stamp of
+ * `tipSha` (the gate typecheck wrote it for exactly that commit); the strict seed stays unstamped, like
+ * gate-strict-scope.sh's own publish: its lane may have left it from an earlier run in a reused slot.
  */
-export function promoteMainSeed(
+export function promoteHostSeed(
+  slot: SeedSlot,
   source: { raw: string; paths: OriginPaths } | { root: string; from: string },
   tipSha: string,
   baseRef: string,
   env: Env = process.env,
 ): SeedPromotion {
-  const file = hostTscSeedFiles(env).main
+  const file = hostTscSeedFiles(env)[slot]
   if (baseRef !== 'main' && !env.KOVO_TSC_CACHE_FILE)
     return { promoted: false, reason: 'non_main_base', file }
+  const stamp = slot === 'main' ? tipSha : null
   const r =
     'raw' in source
-      ? publishRaw(source.raw, file, source.paths, tipSha)
-      : publish(source.root, source.from, file, tipSha)
+      ? publishRaw(source.raw, file, source.paths, stamp)
+      : publish(source.root, source.from, file, stamp)
   return r.ok ? { promoted: true, reason: '', file } : { promoted: false, reason: r.reason, file }
+}
+
+/** Promote both host seeds from checkout `root`'s gate buildinfo (LOCAL_SEED_BUILDINFO), one outcome per slot. */
+export function promoteCheckoutSeeds(
+  root: string,
+  tipSha: string,
+  baseRef: string,
+  env: Env = process.env,
+): Record<SeedSlot, SeedPromotion> {
+  const one = (slot: SeedSlot) =>
+    promoteHostSeed(
+      slot,
+      { root, from: join(root, LOCAL_SEED_BUILDINFO[slot]) },
+      tipSha,
+      baseRef,
+      env,
+    )
+  return { main: one('main'), strict: one('strict') }
 }
 
 function localTsVersion(root: string): string | null {
@@ -384,21 +427,20 @@ function main(argv: string[]): number {
     if (!r.ok) process.stderr.write(`tsc-seed: publish ${flags.get('to')} failed: ${r.reason}\n`)
     return r.ok ? 0 : 1
   }
-  if (cmd === 'promote-main') {
+  if (cmd === 'promote') {
     const sha = flags.get('sha') ?? ''
     if (!/^[0-9a-f]{40,64}$/.test(sha))
-      throw new Error('tsc-seed promote-main: --sha must be a full commit id')
-    const r = promoteMainSeed(
-      { root: need('root'), from: need('from') },
-      sha,
-      flags.get('base') ?? '',
-    )
-    const line = `promoted=${r.promoted}${r.reason ? ` reason=${r.reason}` : ''} file=${r.file}\n`
-    // A non-main base is policy, not a failure; every other skip is surfaced on stderr.
-    ;(r.promoted || r.reason === 'non_main_base' ? process.stdout : process.stderr).write(line)
-    return r.promoted ? 0 : 1
+      throw new Error('tsc-seed promote: --sha must be a full commit id')
+    const seeds = promoteCheckoutSeeds(need('root'), sha, flags.get('base') ?? '')
+    for (const [slot, r] of Object.entries(seeds)) {
+      const line = `${slot}: promoted=${r.promoted}${r.reason ? ` reason=${r.reason}` : ''} file=${r.file}\n`
+      // A non-main base is policy and a slot without a buildinfo is no refresh; every other skip is surfaced.
+      const quiet = r.promoted || r.reason === 'non_main_base' || r.reason === 'no_buildinfo'
+      ;(quiet ? process.stdout : process.stderr).write(line)
+    }
+    return seeds.main.promoted ? 0 : 1
   }
-  throw new Error(`tsc-seed: unknown command '${cmd}' (install | publish | promote-main)`)
+  throw new Error(`tsc-seed: unknown command '${cmd}' (install | publish | promote)`)
 }
 
 // realpath: node resolves a symlinked entry script, so import.meta.url never names the link itself.

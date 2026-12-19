@@ -265,11 +265,11 @@ EXCLUDE_SPECS=(
 # --ui-only / --include-ui (CI e2e-ui job), never in the backend fast gate. Each entry names what blocks
 # its `git mv` into tests/ui/; move it (and drop the entry) once that lease frees.
 UI_TIER_PINNED=(
-  "ui-pinned|tests/ux-consent-sticky.test.ts|Playwright UI suite; git mv blocked on path-keyed scripts/check-test-shape.ts baselines"
-  "ui-pinned|tests/ux-round0-stepper.test.ts|Playwright UI suite; git mv blocked on path-keyed scripts/check-test-shape.ts baselines"
-  "ui-pinned|tests/ux-zero-persona-warn.test.ts|Playwright UI suite; git mv blocked on path-keyed scripts/check-test-shape.ts baselines"
-  "ui-pinned|tests/universal-browser-auth.test.ts|real Chromium via src browser-session helpers; git mv blocked on check-test-shape.ts baselines"
-  "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on QUARANTINE.json entry + check-test-shape.ts baselines"
+  "ui-pinned|tests/ux-consent-sticky.test.ts|Playwright UI suite"
+  "ui-pinned|tests/ux-round0-stepper.test.ts|Playwright UI suite"
+  "ui-pinned|tests/ux-zero-persona-warn.test.ts|Playwright UI suite"
+  "ui-pinned|tests/universal-browser-auth.test.ts|real Chromium via src browser-session helpers"
+  "ui-pinned|tests/ux-wave-settings-auth.test.ts|real Chromium via persona-auth adapters; git mv blocked on its QUARANTINE.json entry"
   "ui-pinned|tests/v4-m2-broker-browser-probes.test.ts|real Chromium ScopedBrowser sessions; git mv blocked on QUARANTINE.json entries"
   "ui-pinned|tests/v3-protocol-browser.test.ts|real Chromium ScopedBrowser/browser_chain sessions (indirect launch via src/server, no Playwright import so tests/ui/ Playwright-suite guard blocks git mv)"
   "ui-pinned|tests/v7-cut3e-retire.test.ts|real Chromium browser_sink confirm/retest (indirect launch via src/server floor-recipe browserSessionSeam, no Playwright import so tests/ui/ guard blocks git mv)"
@@ -1692,6 +1692,7 @@ try {
   process.exit(1)
 } finally {
   await warmPool?.close()
+  testSlots?.releaseParked() // the pool drained: parked host slots go back to the host for other runners
 }
 const results = poolOutcome.results
 if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.telemetry)}`)

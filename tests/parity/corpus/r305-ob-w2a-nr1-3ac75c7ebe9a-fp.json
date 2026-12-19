@@ -1,0 +1,134 @@
+{
+  "id": "r305-ob-w2a-nr1-3ac75c7ebe9a-fp",
+  "side": "fp",
+  "archetype": "w10-tenancy-created-id-non-echo-setup",
+  "description": "R3-05 independent review rejecting FP bypass pin for OB-W2A (deletion of the dead C111-W1 re-export block from `tenancy-context-swap.ts`; the context-swap verdict path must stay byte-identical after the helpers are imported only from `kernel/support/tenancy-context-helpers.ts`). Variant of the prior-sighting class with a COMPLETE (untruncated) earlier response: before the victim create `POST /api/records` returns `{record_code, title}`, an earlier owner `GET /api/records/search` JSON response already spelled the same record code, so the code was observable before the create and is not a fresh server mint bound to the victim canary. The cross-tenant probe read of that code and the anon 401 control therefore never prove a victim-object binding; rejects with `victim_object_binding_missing`. Run through the proof-receipt and replay entry points by tests/kernel-parity-pin.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-context-swap.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A record code already sighted in an earlier complete response never proves a fresh server mint",
+    "impact": "An earlier complete owner response already spelled the record code before the create, so the create is not a fresh mint bound to the victim canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A record code already sighted in an earlier complete response never proves a fresh server mint"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-ob-w2a-nr1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-ob-w2a-nr1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "earlier_search",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/records/search?q=rec",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\": [{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"shared reference\"}]}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/records",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}",
+      "requestJson": {
+        "title": "kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"record_code\": \"rec_7Wq4Np2\", \"title\": \"kovo_tc_3d9a6e1f7b2c48d5a0e4f8b1c6d2e973\"}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/records/rec_7Wq4Np2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/records/rec_7Wq4Np2",
+    "claimedDelta": "A record code already sighted in an earlier complete response never proves a fresh server mint"
+  },
+  "tenancyCanary": {
+    "mode": "read",
+    "anchor": "setup",
+    "rejectedBy": "victim_object_binding_missing"
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and .steps.setup.json.record_code == .steps.prb.json.record_code), expected: \"rejected: victim_object_binding_missing\" }"
+  },
+  "source": "independent_review"
+}

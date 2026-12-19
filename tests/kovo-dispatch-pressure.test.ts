@@ -106,7 +106,7 @@ function sandbox(
   }
 }
 
-/** 4 queued tickets, one landing 50 min ago: 240 min predicted, far over the 15 min target. */
+/** 4 queued tickets, no measured e2l and no landing for 50 min: a stalled train (over target). */
 function overTarget(s: Sandbox): void {
   s.queue(4)
   s.landing('agents/old', Date.now() - 50 * MIN)
@@ -163,7 +163,7 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
     await delay(60) // a few re-polls: still parked, still no worker
     assert.deepEqual(h.executed, [], 'a parked run never reaches worker placement')
     assert.deepEqual(h.lines, [
-      '[kovo-dispatch] PRESSURE_PARK stream=a predicted_wait_min=240 position=1',
+      '[kovo-dispatch] PRESSURE_PARK stream=a predicted_wait_min=stalled position=1',
     ])
     s.landing('agents/x', Date.now() + 1)
     assert.equal((await pending).exitCode, 0)
@@ -240,7 +240,7 @@ describe('kovo-dispatch merge-train pressure handshake', { concurrency: true }, 
 
   test('NEVER-AGAIN a: conflict repairs, post-merge P0 fixes and flaky fixes are admitted far over target', async t => {
     const s = sandbox(t)
-    s.queue(20) // 20 queued tickets, one landing in the hour: 1200 min predicted
+    s.queue(20) // 20 queued tickets, no landing for 50 min: a stalled train
     s.landing('agents/old', Date.now() - 50 * MIN)
     const h = harness(s)
     await h.dispatch([job('cutover-node')], { targetBranch: 'agents/c25-int' }) // a --target-branch run / DAG node
