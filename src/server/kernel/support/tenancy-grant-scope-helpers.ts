@@ -20,7 +20,7 @@ import {
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { need } from '../primitives/index.ts'
-import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import type { SealedRequestBody } from './scoped-capability-lattice.ts'
 import {
   boundedContains,

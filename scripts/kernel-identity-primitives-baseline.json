@@ -12,7 +12,6 @@
       "src/server/kernel/oracles/flow-canary.ts": 2,
       "src/server/kernel/oracles/tenancy-visibility.ts": 1,
       "src/server/kernel/receipts/composite-receipt-1.ts": 2,
-      "src/server/kernel/support/entity-id-floors.ts": 1,
       "src/server/kernel/support/missing-authentication.ts": 1,
       "src/server/kernel/support/signed-url-exchange.ts": 1,
       "src/server/kernel/support/stale-privilege-guard.ts": 1,
