@@ -112,8 +112,9 @@ import {
 import { CPU_SAMPLE_WINDOW_MS, readFastNodePressure, readProcStatCpuTotals } from './lib/pool-psi-probe.mts'
 import { formatGateDemandStatus } from './lib/pool-gate-demand.mts'
 import { formatGateCoreReserve } from './lib/pool-gate-core-reserve.mts'
+import { gateReserveInflight } from './lib/pool-gate-reserve-demand.mts'
 import { formatPlacementTelemetry, placementTelemetry } from './lib/pool-admission-order.mts'
-import { drainUnhealthyGateNodes } from './lib/gate-worker-health.mts'
+import { drainUnhealthyGateNodes, recordGateHostFault } from './lib/gate-worker-health.mts'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
 import { STALE_JOB_REF_PRUNE_CALL, staleJobRefPruneDefinition } from './lib/pool-stale-job-refs.mts'
 import { REMOTE_KVM_PROBE_SH, assertNodeCapability, localClaudeAvailable, localCodexAvailable } from './lib/pool-capabilities.mts'
@@ -494,12 +495,19 @@ function partitionByJobRole(nodes, profile) {
   return partitionByNodeRole(nodes, profile.workloadClass ?? 'worker')
 }
 
+/** Gate-class kinds see only gate-eligible hosts (gate-worker-health `drainUnhealthyGateNodes`); others see all. */
+function gateHostNodes(nodes, profile, env) {
+  return (profile.workloadClass ?? 'worker') === 'worker' ? nodes : drainUnhealthyGateNodes(nodes, { env })
+}
+
 /**
- * The nodes whose role admits `jobKind` (GATE-NODE a). Every placement path that bypasses `selectNode` (the
- * pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`) filters its candidates through this first.
+ * The nodes whose role admits `jobKind` (GATE-NODE a), minus quarantined / drained hosts for a gate class. Every
+ * placement path that bypasses `selectNode` (the pre-enqueue shard floor pick, pool-headroom `selectShardFloorNode`)
+ * filters its candidates through this first.
  */
 export function roleAdmittedNodes(nodes, jobKind) {
-  return partitionByJobRole(nodes, resolveProfile(jobKind)).admitted
+  const profile = resolveProfile(jobKind)
+  return gateHostNodes(partitionByJobRole(nodes, profile).admitted, profile, process.env)
 }
 
 /**
@@ -1682,8 +1690,10 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const prof = resolveProfile(job)
   const is = (n, x) => n.name === x || n.host === x || (x === 'local' && n.local)
   const all = Array.isArray(state) ? state : state?.nodes ?? []
-  // A merge gate skips hosts drained for host-specific failures (lib/gate-worker-health.mts), before any pin.
-  const nodes = (job === 'merge-gate' ? drainUnhealthyGateNodes(all, { env: leaseOpts.env ?? process.env }) : all)
+  // A gate class skips quarantined and drained hosts (lib/gate-worker-health.mts), before any pin. gateDisabled nodes
+  // stay visible so selectNode refuses them (`node_gate_disabled`, permanent: pollers stop) instead of waiting.
+  const eligible = gateHostNodes(all, prof, env)
+  const nodes = all.filter((n) => eligible.includes(n) || n.gateDisabled === true)
     .filter((n) => (!nodeName || is(n, nodeName)) && !(excludeNode && is(n, excludeNode)))
   const now = leaseOpts.now ?? Date.now()
   let seen = []
@@ -1696,11 +1706,21 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
     : null
-  const select = ({ lastPlacedAt, leases, gateDemand }) => (seen = leases, yielded ?? selectNode(withContainerReservations(
-    open, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, gateDemand, ...floor }))
+  // DEVEX-FRICTION-FIX b: live gate cores stay reserved only while a merge gate waits (lib/pool-gate-reserve-demand.mts).
+  const workloadClass = prof.workloadClass ?? 'worker'
+  let reserveIdleLine = null
+  const select = ({ lastPlacedAt, leases, gateDemand }) => {
+    seen = leases
+    if (yielded) return yielded
+    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, gateDemand, env })
+    reserveIdleLine = view.line
+    return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
+      { lastPlacedAt, requiredCap, gateDemand, ...floor })
+  }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.
-  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(nodes, requiredCap).capable).length > 0
+  const demandNodes = nodes.filter((n) => n.gateDisabled !== true)
+  const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(demandNodes, requiredCap).capable).length > 0
   const lease = dryRun || noLease
     ? null
     : () => ({
@@ -1714,7 +1734,6 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
     // c89 E3 counters (pool-admission-order): every gate-class pick reports static-check/merge-gate overlap.
-    const workloadClass = prof.workloadClass ?? 'worker'
     if (workloadClass !== 'worker') {
       const counters = placementTelemetry(res.decision, workloadClass, seen)
       scoreLines.push(formatPlacementTelemetry(job, workloadClass, counters))
@@ -1722,6 +1741,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     // GATE-SLO-TAIL b: lower-class picks report the live merge-gate core reservation they met (pool-gate-core-reserve).
     const gateCores = formatGateCoreReserve(job, workloadClass, res.decision)
     if (gateCores) scoreLines.push(gateCores)
+    if (reserveIdleLine) scoreLines.push(reserveIdleLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
     if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
@@ -1815,7 +1835,15 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       stdout: opts.json ? stderr : stdout,
       stderr,
       deps: { signalTarget: process },
-    }).catch((err) => ({
+    }).then((r) => {
+      // Circuit breaker evidence (lib/gate-worker-health.mts): a host-faulting no-verdict exit; a throw is ours.
+      try {
+        recordGateHostFault(r, opts.nodeName ?? opts.host)
+      } catch (err) {
+        stderr.write(`[pool-scheduler] GATE_HEALTH_RECORD_FAILED host=${opts.host} (${err?.message ?? err})\n`)
+      }
+      return r
+    }, (err) => ({
       ok: false, exitCode: INFRA_FAULT_EXIT, fallbackLocal: true, reason: 'gate_infra_setup', error: String(err?.message ?? err),
     }))
     // Every no-verdict exit names its reason + error on stderr (with or without --json): merge-batch's

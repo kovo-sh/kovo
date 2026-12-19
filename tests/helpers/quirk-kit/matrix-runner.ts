@@ -59,7 +59,6 @@ import {
   type SeamPool,
 } from './seam-pool.ts'
 import {
-  ownsSoloCells,
   sliceItems,
   sliceLabel,
   sliceOpenFnTargets,
@@ -627,9 +626,15 @@ async function runShardWork(
 ): Promise<Omit<ShardReport, 'cost'>> {
   const plan = planShard(spec)
   const ran = sliceItems(plan.rows, slice)
-  const solo = ownsSoloCells(slice) ? spec.solo : []
+  // Solo cells are sliced round-robin like the planned rows, so a split shard's parts carry balanced loads.
+  const allSoloRows = spec.solo.map(s => soloRow(spec, s))
+  const owned = sliceItems(
+    spec.solo.map((_, i) => i),
+    slice,
+  )
+  const solo = owned.map(i => spec.solo[i]!)
   const invalid: string[] = []
-  const soloRows = solo.map(s => soloRow(spec, s))
+  const soloRows = owned.map(i => allSoloRows[i]!)
   const both = ['vuln', 'clean'] as const
   const twins = [
     ...ran.flatMap(row => both.map(mode => ({ row, mode }))),
@@ -648,7 +653,11 @@ async function runShardWork(
   )
   const cells = settled.filter((c): c is MatrixCellResult => c !== null)
   const ratchet = matchOpenFnExact(
-    sliceOpenFnTargets(loadOpenFnTargets(OPEN_FN_DIR, spec.name), plan.rows, ran),
+    sliceOpenFnTargets(
+      loadOpenFnTargets(OPEN_FN_DIR, spec.name),
+      [...plan.rows, ...allSoloRows],
+      [...ran, ...soloRows],
+    ),
     cells.map(c => ({
       key: { shard: spec.name, defect: c.row.defect.id, wire: c.row.wire },
       outcome: c.outcome,
@@ -742,7 +751,7 @@ export function defineShardSliceSuite(spec: ShardSpec, slice: ShardSlice): Shard
 
     it('every twin is a valid cell: quirks fired, fixture reached, engine reached the kernel', () => {
       assert.deepEqual(report.invalid, [])
-      const solo = ownsSoloCells(slice) ? spec.solo : []
+      const solo = sliceItems(spec.solo, slice)
       const soloCells = solo.reduce((n, s) => n + (s.modes === 'twins' ? 2 : 1), 0)
       assert.ok(report.ran.length > 0, 'every slice runs at least one planned row')
       assert.equal(report.cells.length, report.ran.length * 2 + soloCells)

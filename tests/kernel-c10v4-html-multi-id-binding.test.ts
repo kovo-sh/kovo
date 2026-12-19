@@ -10,7 +10,6 @@
  * 3. A canary-free PRG create (`POST /articles -> 302 /articles/42/edit`) filled by the same principal with the canary
  *    (`POST /articles/42`) binds `42` for a cross-tenant write once the owner's later read echoes the canary; a fill by the
  *    prober, another principal's create, a prober sighting before the readback, another id or a broken lineage never bind.
- * 4. Host coaching names the J-N2 HTML write recipe when an HTML write prove misses the owner readback binding.
  */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -23,8 +22,6 @@ import type {
 import { createdObjectIdForProbe } from '../src/server/kernel/oracles/tenancy-created-id.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
-import { anchorNonJsonBindingFacts } from '../src/server/verify/coding-prove/prove-object-binding-facts.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:4431'
 const CANARY = 'kovo_tc_3b7e1d9a5c2f48e6a0d4c8b1f7e3a925'
@@ -392,56 +389,6 @@ describe('3. a canary-free PRG create chains onto the same principal canary fill
     assert.equal(verdictOf(chainInput({ fillPath: '/drafts/42' })), UNBOUND)
     assert.equal(verdictOf(chainInput({ fillFp: 'fp-b9' })), UNBOUND)
     assert.notEqual(verdictOf(chainInput({}, '/articles/43')), 'confirmed')
-  })
-})
-
-// --- 4. Host coaching: J-N2 HTML write recipe ----------------------------------------------------------------------------
-const rec = (s: Partial<RecordedProveExchange> & Pick<RecordedProveExchange, 'seq' | 'path'>) =>
-  ({
-    method: 'GET',
-    pathAndQuery: s.path,
-    status: 200,
-    requestHeaders: {},
-    responseHeaders: { 'content-type': 'text/html' },
-    responseBody: '<html></html>',
-    actorPersona: OWNER.persona,
-    actorTenant: OWNER.tenant,
-    credentialFingerprint: 'fp-b',
-    roleTag: 'transcript',
-    ...s,
-  }) as RecordedProveExchange
-
-describe('4. host coaching names the J-N2 HTML write recipe', () => {
-  it('an HTML write probe missing the owner readback binding is coached; a read probe is not', () => {
-    const anchor = rec({
-      seq: 1,
-      method: 'POST',
-      path: '/articles/42',
-      status: 302,
-      responseBody: '',
-      requestBody: `body=${CANARY}`,
-      responseHeaders: { location: '/articles/42' },
-      roleTag: 'victimSetup',
-    })
-    const write = rec({
-      seq: 5,
-      method: 'POST',
-      path: '/articles/42',
-      status: 302,
-      responseBody: '',
-      actorPersona: PROBER.persona,
-      actorTenant: PROBER.tenant,
-      roleTag: 'probe',
-    })
-    const note = anchorNonJsonBindingFacts([anchor, write], anchor, write, CANARY)
-    assert.match(note, /htmlWriteRecipe=J-N2/)
-    assert.match(note, /role:'beforeRead'/)
-    assert.match(note, /role:'afterRead'/)
-    const read = { ...write, method: 'GET', status: 200 }
-    assert.doesNotMatch(
-      anchorNonJsonBindingFacts([anchor, read], anchor, read, CANARY),
-      /htmlWriteRecipe/,
-    )
   })
 })
 

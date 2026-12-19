@@ -2,17 +2,13 @@
  * Rung-1 guard (<5s, $0, no network): host-only choreography fixes that keep the untouched kernel verdicts but cite
  * the right step:
  *   - `csrf_bypass` cites the role:'control' sending the probe's own method + path, not a setup step tagged first,
- *     and names the gap when no control matches;
- *   - a PRG `Location` ending in a static view segment names the exact Location read the binding needs.
+ *     and names the gap when no control matches.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { selectCsrfControl } from '../src/server/verify/coding-prove/prove-csrf-control-selection.ts'
-import { victimObjectBindingNote } from '../src/server/verify/coding-prove/prove-object-binding-facts.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-
-const CANARY = 'kovo_tc_BBBBBBBBBBBBBBBBBBBBBBBBBBBB'
 
 function exchange(over: Partial<RecordedProveExchange> & { seq: number }): RecordedProveExchange {
   const path = over.path ?? '/'
@@ -77,39 +73,5 @@ describe('csrf_bypass control selection matches the probe operation', () => {
 
   it('a lone control is cited unchanged', () => {
     assert.equal(selectCsrfControl([login, probe], csrfMode(), probe).control, login)
-  })
-})
-
-describe('PRG Location with a static tail names the exact Location read', () => {
-  const setup = exchange({
-    seq: 1,
-    method: 'POST',
-    path: '/items',
-    status: 303,
-    roleTag: 'victimSetup',
-    requestBody: `title=${CANARY}`,
-    responseHeaders: { location: '/items/4821/edit' },
-    headerCustody: { locationCount: 1, headerTruncated: false },
-  })
-  const probe = exchange({ seq: 3, path: '/items/4821', roleTag: 'probe', actorPersona: 'eve' })
-
-  it('names the Location path when the beforeRead read another path', () => {
-    const before = exchange({ seq: 2, path: '/items', roleTag: 'beforeRead' })
-    const note = victimObjectBindingNote([setup, before, probe], setup, probe, CANARY, 0)
-    assert.ok(note.includes('prgStaticTail="edit" beforeRead=/items;'), note)
-    assert.ok(note.includes("role:'beforeRead' 2xx read of exactly /items/4821/edit"), note)
-  })
-
-  it('stays silent when the beforeRead already read the Location', () => {
-    const before = exchange({ seq: 2, path: '/items/4821/edit', roleTag: 'beforeRead' })
-    const note = victimObjectBindingNote([setup, before, probe], setup, probe, CANARY, 0)
-    assert.ok(!note.includes('prgStaticTail='), note)
-  })
-
-  it('an id-tailed Location carries no static-tail fact', () => {
-    const idTail = { ...setup, responseHeaders: { location: '/items/4821' } }
-    const note = victimObjectBindingNote([idTail, probe], idTail, probe, CANARY, 0)
-    assert.ok(note.includes('anchorLocation='), note)
-    assert.ok(!note.includes('prgStaticTail='), note)
   })
 })

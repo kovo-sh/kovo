@@ -274,7 +274,13 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       say(
         `pre-enqueue fanout: no peer placed yet; ${req.primary.node} starts, ${slots} late-join slot(s)`,
       )
-    const plan = planPreEnqueueStream(req.tests, start.capacities, slots, verifyExactCover)
+    const plan = planPreEnqueueStream(
+      req.tests,
+      start.capacities,
+      slots,
+      verifyExactCover,
+      req.repo,
+    )
     const gate = newStreamGateId()
     const fanStart = performance.now()
     const shards: StreamShard[] = [req.primary, ...placed.picks].map((node, i) => ({

@@ -2,8 +2,9 @@
  * Host-injected worker lease section (TURN-KILLER-SYSTEMIC-BC: b).
  *
  * The dispatch DAG JSON `lease` array (or `--lease`) is the single source of truth for a worker's file lease. This
- * module renders it as a canonical `## Strictly Scoped File Lease (Host-Injected from DAG)` prompt section, so briefs
- * no longer need a hand-written lease list. When a brief still carries a manual `Strictly Scoped File Lease` section,
+ * module renders it as a canonical prompt section (`SOFT_LEASE_HEADING`: `## File Area Hint (Soft Lease; Hard Fence
+ * Below)`; a `--allow-kernel` stream keeps `HOST_LEASE_HEADING`), so briefs no longer need a hand-written lease list.
+ * When a brief still carries a manual `Strictly Scoped File Lease` section (or an earlier host section),
  * it is replaced in place by the canonical section: identical path sets are `deduplicated`; divergent sets are
  * `unioned` (RELAX-LEASING a) as soft area-ownership hints, reporting the DAG-only / brief-only paths. Listing a path
  * never authorizes it at landing: the hard kernel / parity / agent-doc fence (dispatch-lease-overrun.mts) still
@@ -24,9 +25,16 @@ import {
   TURN0_NEIGHBORHOOD_HEADING,
 } from './repo-symbol-neighborhood.mts'
 
+/** Heading of a kernel-leased (`--allow-kernel`) stream: its leased kernel files are a strict grant. */
 export const HOST_LEASE_HEADING = '## Strictly Scoped File Lease (Host-Injected from DAG)'
+/** Heading of every other stream: the lease is a soft area hint; only the hard fence binds (FIX-NO-COMMITS: a). */
+const SOFT_LEASE_HEADING = '## File Area Hint (Soft Lease; Hard Fence Below)'
+/** Hard fence of the brief: never auto-widened (kovo-dispatch-lease-widen.mts `isHardFencedPath`). */
+const HARD_FENCE_GLOBS = [...KERNEL_FENCE_GLOBS, '.agents/**', 'AGENTS.md', 'CLAUDE.md']
 
-const MANUAL_LEASE_HEADING = /^(#{1,6})[ \t]+Strictly Scoped File Lease\b/i
+/** A brief's manual lease section, or an earlier host section (re-injection replaces it in place). */
+const MANUAL_LEASE_HEADING =
+  /^(#{1,6})[ \t]+(?:Strictly Scoped File Lease|File Area Hint \(Soft Lease)\b/i
 const ANY_HEADING = /^(#{1,6})[ \t]+\S/
 const FENCE = /^[ \t]*(```|~~~)/
 const BULLET = /^[ \t]*[-*+][ \t]+(.*\S)[ \t]*$/
@@ -67,18 +75,22 @@ function normalizeLease(lease: readonly string[]): string[] {
 /** Render the canonical host lease section for a non-empty, normalized lease. */
 function renderLeaseSection(lease: readonly string[], allowKernel: boolean): string {
   const paths = normalizeLease(lease)
+  const fence = HARD_FENCE_GLOBS.map(g => `\`${g}\``).join(', ')
   const lines = [
-    HOST_LEASE_HEADING,
+    allowKernel ? HOST_LEASE_HEADING : SOFT_LEASE_HEADING,
     '',
     'Source of truth: the dispatch DAG JSON `lease` array (unioned with the brief lease). These paths are your ' +
       'primary area (soft ownership hints).',
     '',
     ...paths.map(path => `- \`${path}\``),
     '',
-    `HARD FENCE: ${[...KERNEL_FENCE_GLOBS, '.agents/**', 'AGENTS.md', 'CLAUDE.md'].map(g => `\`${g}\``).join(', ')} ` +
-      'are protected: never touch them unless explicitly authorized (kernel paths need `--allow-kernel`). Outside ' +
-      'the fence you may update impacted non-kernel callers, tests and `scripts/*-baseline.json` as ' +
-      'needed to keep `tsc` and the gates green (the landing logs `LEASE_SOFT_HINT_EXTENDED`).',
+    `HARD FENCE: ${fence} are protected: never touch them unless explicitly authorized (kernel paths need ` +
+      '`--allow-kernel`).',
+    '',
+    'Outside the hard fence, brief prose such as "do not touch unleased files" does NOT forbid directly coupled ' +
+      'callers, tests and `scripts/*-baseline.json` you need for compilation or green checks: edit them and proceed ' +
+      '(the landing logs `SOFT_LEASE_WIDENED`). Only when a HARD-FENCED file is required: stop without committing ' +
+      'and end your final message with one `LEASE_WIDEN: <repo-relative path>` line per file.',
   ]
   if (allowKernel) {
     lines.push(

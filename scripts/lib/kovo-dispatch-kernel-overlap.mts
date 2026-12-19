@@ -103,6 +103,8 @@ type OverlapJob = PreEnqueueJob & { branch: string; kernelReviewCounterexampleRe
 export type PreReviewOutcome =
   | { readonly kind: 'passed' }
   | { readonly kind: 'recovered-after-flake'; readonly files: readonly string[] }
+  /** A pure wall-cap timeout under a saturated pool (flake recheck `load-flake`): deferred to the merge gate. */
+  | { readonly kind: 'load-flake-deferred'; readonly files: readonly string[] }
   | { readonly kind: 'failed'; readonly failure: PreEnqueueFailed }
 export type KernelReviewOverlapResult = {
   review: OverlapReview
@@ -442,6 +444,11 @@ export async function runKernelReviewOverlap(
         `${tag}_PRE_REVIEW_FLAKE_RECOVERED job=${job.stream} files=${preReview.files.join(',')} (reviewing)`,
       )
       break
+    case 'load-flake-deferred':
+      say(
+        `${tag}_PRE_REVIEW_LOAD_FLAKE job=${job.stream} files=${preReview.files.join(',')} (reviewing; merge gate re-gates)`,
+      )
+      break
     case 'failed': {
       const { failure } = preReview
       for (const line of held) say(line)
@@ -480,6 +487,8 @@ async function preReviewOutcome(
   switch (verdict.kind) {
     case 'recovered':
       return { kind: 'recovered-after-flake', files: verdict.files }
+    case 'load-flake':
+      return { kind: 'load-flake-deferred', files: verdict.files }
     case 'ineligible':
     case 'still-failing':
     case 'capacity-timeout': // the retry never ran: the agreed failure stands (fail closed)

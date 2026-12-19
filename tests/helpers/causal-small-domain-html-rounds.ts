@@ -353,7 +353,7 @@ const verdictOf = (r: CausalProofFacadeResult): string => {
 /** Arms the twin through `armCausalTenancyDelta` and settles it on the live KIS-tapped kernel path. */
 export async function settleTwin(t: Twin = {}): Promise<Settled> {
   const { core, state, claim, counters } = round(t)
-  const arming = await armCausalTenancyDelta(core, state, claim)
+  const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind === 'not_applicable' || arming.kind === 'unarmed')
     return {
       outcome: arming.kind === 'unarmed' ? `unarmed:${arming.reason}` : arming.kind,

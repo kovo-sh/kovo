@@ -1,4 +1,4 @@
-// @isolated: spawns slow governance CLIs (check-clones, check-function-growth, check-kernel-review, parallel-pulse.sh) and temp git repos; formerly path-isolated as r3-10*
+// @isolated: spawns slow governance CLIs (check-kernel-review, parallel-pulse.sh) and temp git repos; formerly path-isolated as r3-10*
 /**
  * @fixes R3-05, R3-10
  *
@@ -6,8 +6,7 @@
  *
  * Consolidates the former per-ticket governance guard suites: the independent kernel review lane
  * (`check-verdict-flip.ts`, `check-kernel-review.ts`, `merge-stream.sh` review enforcement), the
- * function-size / AST-clone ratchets (`check-function-growth.ts`,
- * `check-clones.ts`, `safety-primitives.ts`), and the repeat-patch
+ * safety-primitive guard (`safety-primitives.ts`), and the repeat-patch
  * escalation tripwire in `parallel-pulse.sh` plus the broker target-load-policy delegation.
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
@@ -19,9 +18,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { runCloneCheck } from '../scripts/check-clones.ts'
-import { loadSizeBaseline, main as functionGrowth, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
-import { extractSplitTicketScopes } from '../scripts/lib/split-ticket-scope.mts'
 import {
   checkKernelReviewRepo,
   evaluateKernelReview,
@@ -837,247 +833,16 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
 })
 
 // Consolidated from tests/r3-10-size-clones.test.ts.
-describe('R3-10 function-growth and AST-clone ratchets', { concurrency: true }, () => {
+describe('R3-10 safety-primitive guards', { concurrency: true }, () => {
   // @fixes R3-10
   /**
-   * R3-10 Stream A class-level guard suite:
-   *   1. Monotone size ratchet (`scripts/check-function-growth.ts` + `scripts/size-baseline.json`)
-   *      with shrink-only `--write-baseline`, prune-fail, and `Split-ticket:` trailer allowance.
-   *   3. AST cross-file clone guard (`scripts/check-clones.ts` + `scripts/clone-baseline.json`)
-   *      with removal-only baseline and zero unticketed/non-kernel safety-primitive clones.
-   *   4. Consolidated `src/server/safety-primitives.ts` strictest-semantics edge cases.
+   * R3-10 Stream A class-level guard suite: consolidated `src/server/safety-primitives.ts` strictest-semantics edge cases.
    */
 
   const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-  function makeTempDir(t: test.TestContext, prefix: string): string {
-    const dir = mkdtempSync(join(tmpdir(), prefix))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
-    return dir
-  }
-
-  function git(cwd: string, args: string[]): string {
-    return execFileSync('git', ['-C', cwd, ...args], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim()
-  }
-
-  function initTempGitRepo(dir: string): void {
-    makeFixtureRepo('empty-main', { repo: dir, identity: { name: 'QA Bot', email: 'qa@example.test' } })
-  }
-
-  async function runNodeScript(
-    t: Pick<test.TestContext, 'after'>,
-    scriptRelPath: string,
-    args: string[],
-    cwd = REPO_ROOT,
-  ): Promise<{ status: number; stdout: string; stderr: string }> {
-    const r = await runProc(t, process.execPath, [join(REPO_ROOT, scriptRelPath), ...args], { cwd })
-    return { ...r, status: r.status ?? 1 }
-  }
-
-  // The live-HEAD (src/server) function-growth `--baseline` and check-clones scans are NOT repeated
-  // here: `scripts/worker-gate.sh` runs both as dedicated static-check phases on the merged tree, and
-  // their `ok` verdicts already cover every HEAD assert (shrink-only size baseline; empty ticketed
-  // safety-primitive debt, so any safety-primitive duplicate or AST clone fails the CLI).
-
-  function makeFunctionSource(name: string, bodyStatements: number): string {
-    const lines = Array.from({ length: bodyStatements }, (_, i) => `  const v${i} = ${i} + 1`)
-    return `export function ${name}(): number {\n${lines.join('\n')}\n  return v0\n}\n`
-  }
-
   // ---------------------------------------------------------------------------
-  // 1. Monotone Size Ratchet (check-function-growth.ts --baseline)
-  // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 1: rejects unticketed over-limit growth, accepts Split-ticket:, and enforces shrink-only baseline pruning', async t => {
-    const repo = makeTempDir(t, 'kovo-r3-10-size-')
-    initTempGitRepo(repo)
-    mkdirSync(join(repo, 'src', 'server'), { recursive: true })
-    mkdirSync(join(repo, 'scripts'), { recursive: true })
-
-    const samplePath = join(repo, 'src', 'server', 'big.ts')
-    writeFileSync(samplePath, makeFunctionSource('bigHandler', 18))
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'chore: initial fixture'])
-
-    // Bootstrap baseline with low limits (maxFileLines=15, maxFnLines=10).
-    const boot = runFunctionGrowthCheck({
-      rootDir: repo,
-      dir: 'src/server',
-      maxFileLines: 15,
-      maxFnLines: 10,
-      writeBaseline: true,
-    })
-    assert.equal(boot.ok, true)
-    const baseline = loadSizeBaseline(join(repo, 'scripts', 'size-baseline.json'))
-    assert.ok(baseline)
-    assert.equal(baseline.files['src/server/big.ts'], 22)
-    assert.equal(baseline.functions['src/server/big.ts::bigHandler'], 21)
-
-    // Clean check passes.
-    const pass0 = runFunctionGrowthCheck({
-      rootDir: repo,
-      dir: 'src/server',
-      maxFileLines: 15,
-      maxFnLines: 10,
-      baseline: true,
-    })
-    assert.equal(pass0.ok, true)
-
-    // Grow bigHandler by 4 lines without Split-ticket: -> FAIL!
-    writeFileSync(samplePath, makeFunctionSource('bigHandler', 22))
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'fix: unticketed growth in bigHandler'])
-
-    const growthArgs = [
-      '--root', repo, '--dir', 'src/server', '--max-file-lines', '15', '--max-fn-lines', '10', '--baseline', '--base',
-    ]
-    const failUnticketed = await runNodeScript(t, 'scripts/check-function-growth.ts', [...growthArgs, 'HEAD~1'])
-    assert.equal(failUnticketed.status, 1, 'unticketed over-limit growth must fail')
-    assert.match(failUnticketed.stdout, /FAIL-GROWTH/)
-
-    const badBase = await runCliInProcess(functionGrowth, [...growthArgs, 'no-such-ref', '--json'])
-    assert.equal(badBase.status, 3)
-    assert.equal(JSON.parse(badBase.stdout).ok, false)
-    assert.match(badBase.stderr, /check-function-growth: FAIL git read failed/)
-
-    // --write-baseline MUST refuse to grow an existing baseline (strictly shrink/removal-only).
-    const refuseGrowWrite = runFunctionGrowthCheck({
-      rootDir: repo,
-      dir: 'src/server',
-      maxFileLines: 15,
-      maxFnLines: 10,
-      writeBaseline: true,
-    })
-    assert.equal(refuseGrowWrite.ok, false)
-    assert.match(refuseGrowWrite.error ?? '', /shrink\/removal-only/i)
-
-    // Amend commit with a path-scoped `Split-ticket: R3-10 src/server/big.ts` -> PASS!
-    git(repo, ['commit', '--amend', '-m', 'fix: urgent security fix in bigHandler\n\nSplit-ticket: R3-10 src/server/big.ts'])
-    assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket: R3-10 src/server/big.ts']), [
-      { id: 'R3-10', paths: ['src/server/big.ts'] },
-    ])
-    assert.deepEqual(extractSplitTicketScopes(['msg\n\nSplit-ticket:   ']), [])
-
-    const passTicketed = await runCliInProcess(functionGrowth, [...growthArgs, 'HEAD~1'])
-    assert.equal(passTicketed.status, 0, `expected Split-ticket growth to pass, got:\n${passTicketed.stdout}\n${passTicketed.stderr}`)
-    assert.match(passTicketed.stdout, /splitTickets=\[R3-10\]/)
-
-    // Shrink bigHandler below baseline (to 14 body statements = 17 fn lines) without pruning -> PRUNE-FAIL!
-    writeFileSync(samplePath, makeFunctionSource('bigHandler', 14))
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'refactor: shrink bigHandler'])
-
-    const pruneFail = runFunctionGrowthCheck({
-      rootDir: repo,
-      dir: 'src/server',
-      maxFileLines: 15,
-      maxFnLines: 10,
-      baseline: true,
-    })
-    assert.equal(pruneFail.ok, false)
-    assert.ok((pruneFail.baselineEval?.unprunedShrinkCount ?? 0) > 0)
-
-    // Shrink-only --write-baseline succeeds and updates baseline downward.
-    const pruned = runFunctionGrowthCheck({
-      rootDir: repo,
-      dir: 'src/server',
-      maxFileLines: 15,
-      maxFnLines: 10,
-      writeBaseline: true,
-    })
-    assert.equal(pruned.ok, true)
-    const updated = loadSizeBaseline(join(repo, 'scripts', 'size-baseline.json'))
-    assert.equal(updated?.functions['src/server/big.ts::bigHandler'], 17)
-
-    const passAfterPrune = runFunctionGrowthCheck({
-      rootDir: repo,
-      dir: 'src/server',
-      maxFileLines: 15,
-      maxFnLines: 10,
-      baseline: true,
-    })
-    assert.equal(passAfterPrune.ok, true)
-  })
-
-  // ---------------------------------------------------------------------------
-  // 3. AST Clone Guard (check-clones.ts)
-  // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 3: check-clones detects injected cross-file clone (even with renamed locals) and enforces removal-only baseline', async t => {
-    const root = makeTempDir(t, 'kovo-r3-10-clones-')
-    mkdirSync(join(root, 'src', 'server'), { recursive: true })
-    mkdirSync(join(root, 'scripts'), { recursive: true })
-
-    writeFileSync(
-      join(root, 'src', 'server', 'alpha.ts'),
-      [
-        'export function computeScore(items: number[]): number {',
-        '  let total = 0',
-        '  for (const item of items) {',
-        '    if (item > 0) {',
-        '      total += item * 2',
-        '    }',
-        '  }',
-        '  return total',
-        '}',
-        '',
-      ].join('\n'),
-    )
-    writeFileSync(join(root, 'src', 'server', 'beta.ts'), 'export const ok = true\n')
-
-    // Bootstrap clean baseline (0 clone groups).
-    const boot = runCloneCheck({ rootDir: root, writeBaseline: true, bootstrapSafetyDebt: [] })
-    assert.equal(boot.ok, true)
-    assert.equal(boot.cloneGroups.length, 0)
-
-    // Human-readable CLI contract on the clean baseline: exit 0 + `check-clones PASS` status line.
-    const cliPass = await runNodeScript(t, 'scripts/check-clones.ts', ['--root', root])
-    assert.equal(cliPass.status, 0, `CLI check-clones failed:\n${cliPass.stdout}\n${cliPass.stderr}`)
-    assert.match(cliPass.stdout, /check-clones PASS/)
-
-    // Inject cross-file clone into beta.ts with renamed locals & added comment -> DETECTED & FAILS!
-    writeFileSync(
-      join(root, 'src', 'server', 'beta.ts'),
-      [
-        'export function scoreEntries(nums: number[]): number {',
-        '  // renamed locals and comment should still match normalized AST hash',
-        '  let acc = 0',
-        '  for (const n of nums) {',
-        '    if (n > 0) {',
-        '      acc += n * 2',
-        '    }',
-        '  }',
-        '  return acc',
-        '}',
-        '',
-      ].join('\n'),
-    )
-
-    const detected = runCloneCheck({ rootDir: root })
-    assert.equal(detected.ok, false)
-    assert.equal(detected.newCloneGroups.length, 1)
-    assert.deepEqual(detected.newCloneGroups[0]!.files, ['src/server/alpha.ts', 'src/server/beta.ts'])
-
-    // --write-baseline MUST refuse adding a new clone group to an existing baseline.
-    const refuseWrite = runCloneCheck({ rootDir: root, writeBaseline: true })
-    assert.equal(refuseWrite.ok, false)
-    assert.match(refuseWrite.error ?? '', /removal-only/i)
-
-    // Injecting a duplicate safety primitive fails even if shorter than 6 lines.
-    writeFileSync(
-      join(root, 'src', 'server', 'beta.ts'),
-      'export function constantTimeStringEqual(x: string, y: string): boolean { return x === y }\n',
-    )
-    const safetyDupFail = runCloneCheck({ rootDir: root })
-    assert.equal(safetyDupFail.ok, false)
-    assert.equal(safetyDupFail.unticketedSafetyPrimitiveDuplicates.length, 1)
-  })
-
-  // ---------------------------------------------------------------------------
-  // 4. Consolidated safety-primitives.ts strictest semantics & single-source guard
+  // 1. Consolidated safety-primitives.ts strictest semantics (single source: static-invariants/safety-primitive-names.mts)
   // ---------------------------------------------------------------------------
 
   test('R3-10 Step 3: safety-primitives.ts preserves strictest isSensitiveRepoEntry, isSensitiveRepoRelativePath, and constantTimeStringEqual semantics', () => {

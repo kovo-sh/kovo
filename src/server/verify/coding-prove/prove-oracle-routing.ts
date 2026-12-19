@@ -18,13 +18,8 @@ import {
   resolveReceiptRule,
 } from '../../oracle-spec.ts'
 import { assertNever } from '../../run-status.ts'
-import {
-  type OracleModeSpec,
-  type ProveSettlementKind,
-  ROUTE_ORACLE_SPECS,
-  type RouteOracleSpec,
-  v8FamilySpecOf,
-} from './oracle-spec-registry.ts'
+import type { OracleModeSpec, ProveSettlementKind, RouteOracleSpec } from './oracle-spec-compile.ts'
+import { ROUTE_ORACLE_SPECS, v8FamilySpecOf } from './oracle-spec-registry.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG, type ProveDialectEntry } from './prove-dialects-catalog.ts'
 
 export interface ProveOracleRoute {

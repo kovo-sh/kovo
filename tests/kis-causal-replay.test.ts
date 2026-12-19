@@ -29,6 +29,7 @@ import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactua
 import { KIS_CAUSAL_SCHEMA_VERSION } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
+const OWNER_CANARY_VETO = { kind: 'owner_canary_veto' } as const
 const ORIGIN = 'https://app.example.test'
 const NOTE = '/api/notes/n-41'
 const MINT = '3f9a1c7e5b2d8046af1e9c3b7d5a2e8f60'
@@ -157,7 +158,10 @@ function memoryStore() {
 }
 
 /** Records one live causal settlement of `steps` through the production KIS tap; any wire send throws. */
-async function recordRound(steps: readonly Step[]) {
+async function recordRound(
+  steps: readonly Step[],
+  custody: { readonly kind: 'owner_canary_veto' | 'standalone' } = OWNER_CANARY_VETO,
+) {
   const store = memoryStore()
   const taps = liveKernelKisTaps(() => ({ store, runId: 'run-causal' }), new Map())
   const kernelSnapshots: ProveKernelSnapshotPort = { kind: 'bound', ...taps }
@@ -185,7 +189,7 @@ async function recordRound(steps: readonly Step[]) {
     baseline: at('baseline'),
     readback: at('readback'),
   }
-  const armed = await armCausalTenancyDelta(core, state, claim)
+  const armed = await armCausalTenancyDelta(core, state, claim, custody)
   assert.ok(armed.kind === 'armed', JSON.stringify(armed))
   const live = evaluateCausalProofWithKis(core, armed.request)
   assert.equal(store.rows.length, 1)
@@ -229,6 +233,35 @@ describe('causal KIS tap: live settlement -> schemaVersion 2 capsule -> offline 
       assert.deepEqual(
         { confirmed: replayed.confirmed, reasonCode: replayed.reasonCode, reason: replayed.reason },
         { confirmed: recorded.confirmed, reasonCode: recorded.reasonCode, reason: recorded.reason },
+      )
+    }
+  })
+
+  test('Gap 2A Blocker 2: canaryCustody round-trips losslessly and replays the live verdict per custody', async () => {
+    // Post-probe controls: behind an owner canary they confirm; standalone (canary-less) they are control_after_probe.
+    const veto = await recordRound(CONFIRM_STEPS)
+    const standalone = await recordRound(CONFIRM_STEPS, { kind: 'standalone' })
+    assert.equal(veto.live.ok, true, JSON.stringify(veto.live))
+    assert.equal(standalone.live.ok, false)
+    assert.match(JSON.stringify(standalone.live), /control_after_probe/)
+    for (const [{ live, json }, kind] of [
+      [veto, 'owner_canary_veto'],
+      [standalone, 'standalone'],
+    ] as const) {
+      const s = parseKernelInputSnapshot(json)!
+      assert.deepEqual((s.causal as { canaryCustody?: unknown }).canaryCustody, { kind })
+      const replayed = evaluateSnapshot(s)!
+      assert.equal(replayed.confirmed, live.ok)
+      assert.equal(replayed.reasonCode, live.ok ? null : live.rejectCode)
+    }
+    // A capsule naming no (or an unknown) canary custody is refused whole, never defaulted to either kind.
+    for (const canaryCustody of [undefined, { kind: 'either_side' }, 'standalone']) {
+      const copy = JSON.parse(veto.json) as { causal: Record<string, unknown> }
+      copy.causal.canaryCustody = canaryCustody
+      assert.equal(
+        parseKernelInputSnapshot(JSON.stringify(copy)),
+        null,
+        JSON.stringify(canaryCustody),
       )
     }
   })

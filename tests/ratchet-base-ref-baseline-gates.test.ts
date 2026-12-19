@@ -299,3 +299,28 @@ test('check-unwired fails on duplicate baseline entries and --write-baseline ded
   assert.equal(clean.code, 0, clean.out)
   assert.doesNotMatch(clean.out, /duplicate-baseline-entry/)
 })
+
+test('check-unwired never prune-fails: wired / deleted baseline entries only print a NOTE (no cross-branch hub)', t => {
+  const root = scratch(t, {
+    'src/server.ts': "import { ok, now } from './server/a.ts'\nconsole.log(ok, now)\n",
+    'src/server/a.ts': 'export const ok = 1\nexport const now = 2\n',
+    'ARCHITECTURE.md': 'The `orphan` helper is live.\n',
+    'scripts/unwired-baseline.json': json({
+      version: 1,
+      allowedCycles: [],
+      keepUnwired: [
+        { key: 'src/server/a.ts::now', disposition: 'keep-unwired', ticket: 'T-2', reason: 'r' },
+      ],
+      baselinedExports: ['src/server/a.ts::gone', 'src/server/a.ts::ok'],
+      ticketedAdditions: [],
+    }),
+  })
+  const r = run([script('check-unwired.ts'), '--root', root, '--now', '2026-12-15'])
+  assert.equal(r.code, 0, r.out)
+  assert.match(r.out, /check-unwired: PASS/)
+  assert.match(
+    r.out,
+    /NOTE: 3 baselined export\(s\) \/ keep-unwired entries are now wired or deleted/,
+  )
+  assert.doesNotMatch(r.out, /FAIL/)
+})

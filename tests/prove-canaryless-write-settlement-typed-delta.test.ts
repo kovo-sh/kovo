@@ -48,6 +48,8 @@ const PERSONAS = [
 const TAGS: Readonly<Record<string, string>> = {
   create: 'victimSetup',
   baseline: 'beforeRead',
+  anon: 'anon',
+  peer: 'control',
   probe: 'probe',
 }
 
@@ -122,6 +124,16 @@ async function settle(entity: Record<string, unknown>) {
       status: 200,
       response: { id: 'n-41', code: '0', ...entity },
     },
+    // Gap 2A Blocker 2: this standalone claim cites only CONTROL_FIRST controls, then the owner's post-control re-read.
+    write('anon', 'anonymous', 401),
+    write('peer', 'peer', 403),
+    {
+      id: 're-read',
+      who: 'owner',
+      method: 'GET',
+      status: 200,
+      response: { id: 'n-41', code: '0', ...entity },
+    },
     write('probe', 'attacker', 200),
     {
       id: 'readback',
@@ -130,8 +142,6 @@ async function settle(entity: Record<string, unknown>) {
       status: 200,
       response: { id: 'n-41', code: MINT, ...entity },
     },
-    write('anon', 'anonymous', 401),
-    write('peer', 'peer', 403),
   ]
   // Gap 2A H1: the third-tenant peer's own served write (`session_capability` custody) closes the round.
   const exchanges = withPeerSelfSuccess(

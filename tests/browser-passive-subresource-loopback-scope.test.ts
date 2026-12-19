@@ -42,6 +42,7 @@ const DOCUMENT =
 function fakeChromium(subrequests: readonly string[]): PlaywrightBrowserLike {
   return {
     close: async () => undefined,
+    isConnected: () => true,
     newContext: async () => {
       let handler: ((route: unknown) => Promise<void> | void) | null = null
       const drive = async (url: string, resourceType: string) =>

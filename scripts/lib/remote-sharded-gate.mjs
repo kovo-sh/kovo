@@ -11,7 +11,8 @@ import { spawnSync } from 'node:child_process'
 
 const VERDICT_RE = /^worker-gate: (PASS|FAIL) \(\d+s\)\s*$/gm
 const SHARD_MARK_RE = /^worker-gate shard: ((?:0|[1-9][0-9]*)\/[1-9][0-9]*)\b/m
-const FAILED_PHASES_RE = /^worker-gate: FAILED_PHASES=(.*)$/m
+/** worker-gate.sh `phase_summary` lines: FAILED_PHASES= (real FAILs) + ABORTED_PHASES= / INFRA_PHASES= (collateral). */
+const PHASE_LINES_RE = /^worker-gate: ((?:FAILED|ABORTED|INFRA)_PHASES=.*\S)\s*$/gm
 const SUMMARY_RE =
   /Fast-test summary[^:\n]*: (\d+)\/(\d+) files passed, (\d+) failed \((\d+)\/(\d+) cases passed, (\d+) unlisted fail, (\d+) quarantined fail/g
 const STALE_RE = /^Stale quarantine entries \((\d+)/gm
@@ -94,7 +95,11 @@ export function parseGateShardOutput(text) {
   return {
     verdict: verdicts.length > 0 ? verdicts[verdicts.length - 1][1] : null,
     shard: SHARD_MARK_RE.exec(out)?.[1] ?? null,
-    failedPhases: FAILED_PHASES_RE.exec(out)?.[1]?.trim() ?? '',
+    // Non-empty phase lines, e.g. `FAILED_PHASES=typecheck INFRA_PHASES=fast behavioral suites` ('' when none).
+    failedPhases: [...out.matchAll(PHASE_LINES_RE)]
+      .map(m => m[1])
+      .filter(l => !l.endsWith('='))
+      .join(' '),
     summaries,
     fast,
     staleQuarantine,
@@ -121,7 +126,7 @@ export function aggregateGateShards(results, { expected }) {
     if (r.exitCode !== 0) errors.push(`${tag}: exit ${r.exitCode}`)
     if (p.verdict !== 'PASS') errors.push(`${tag}: verdict ${p.verdict ?? 'missing'}`)
     if (p.shard !== r.shard) errors.push(`${tag}: shard marker ${p.shard ?? 'missing'}`)
-    if (p.failedPhases) errors.push(`${tag}: FAILED_PHASES=${p.failedPhases}`)
+    if (p.failedPhases) errors.push(`${tag}: ${p.failedPhases}`)
     if (want !== undefined && p.fast.files !== want) {
       errors.push(`${tag}: ran ${p.fast.files} of ${want} planned fast-test file(s)`)
     }

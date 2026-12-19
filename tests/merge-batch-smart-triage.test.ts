@@ -1,7 +1,7 @@
 /**
  * SMART-TRIAGE (a + b): a red (non-MAIN_RED) merge batch asks a triage model who caused the failure BEFORE blame /
  * solo fan-out. A named culprit leaves the batch and the rest re-gates together ONCE; only a passing gate ever lands
- * anything. A red re-gate falls back to today's path (blame -> solo fan-out). The culprits then gate on their own:
+ * anything. A red re-gate falls back to today's path (blame -> binary split; <= 2 members solo). The culprits then gate on their own:
  * the model's claim never fails a ticket, only a red gate the member rode in does;
  * a malformed reply, a timeout / spawn error, or no culprit takes today's path on the original batch.
  * Hermetic: real temp git repos + real runMergeBatch; injected fake model + fake gate; the default reviewer model is
@@ -302,18 +302,19 @@ describe(
       )
     })
 
-    test("malformed JSON takes today's path (solo fan-out of the whole batch)", async t => {
+    test("malformed JSON takes today's path (binary split of the whole batch)", async t => {
       const env = setup(t, ['b1', 'b2', 'b3'])
       const { gate, gated, passed } = gateOf(env, 'b2')
       const model: TriageModel = async () => ({ ok: true, text: 'b2 is the culprit, probably' })
       const { s, row, stderr, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
       assert.deepEqual(gated[0], ['b1', 'b2', 'b3'])
-      const solos = new Set(gated.slice(1).map(g => g.join(',')))
+      const later = new Set(gated.slice(1).map(g => g.join(',')))
       assert.deepEqual(
-        [...solos].sort(),
-        ['b1', 'b2', 'b3'],
-        'no triage re-gate: every later gate is a solo gate',
+        [...later].sort(),
+        ['b1', 'b1,b2', 'b2', 'b3'],
+        'no triage re-gate: halves [b1,b2] / [b3], then the red half splits to singles',
       )
+      assert.match(stderr, /BINARY_SPLIT depth=0 sizes=2\/1 results=fail\/pass/)
       assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
       assertLandedOnlyOnPass(s.merged, passed)
       assert.equal(row('b2').status, 'GATE_FAILED')

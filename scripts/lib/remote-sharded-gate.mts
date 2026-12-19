@@ -74,7 +74,7 @@ import {
   medianExpectedMs,
   planDynamicShards,
   plannedShardCount,
-  readGateTimings,
+  readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import { GATE_DEMAND_TTL_MS } from './pool-gate-demand.mts'
@@ -888,7 +888,7 @@ async function planSelection(
   let lists: string[][]
   let batches: string[][]
   try {
-    const timings = readGateTimings(req.timingsPath)
+    const timings = readPlacementTimings(req.timingsPath, req.repo, process.env)
     const msOf = medianExpectedMs(timings)
     const head1 = files.filter(f => pinned.has(f))
     // Shard 1 also runs static/tsc (worker-gate --shard 1/K) and every build consumer before its share.

@@ -44,6 +44,7 @@ import {
   operationRequirement,
   type RecordedRequest,
 } from '../support/evidence-binding.ts'
+import { parseZipBoundary, type ZipBoundaryEntry } from '../wire-archive-leaves.ts'
 import {
   exchangePathname,
   exchangeSucceeded,
@@ -60,11 +61,6 @@ import {
   type FileBoundaryAsyncReadback,
   type FileBoundaryReadbackProbes,
 } from './file-boundary-async.ts'
-import {
-  assessZipDownloadBinding,
-  parseZipBoundary,
-  type ZipBoundaryEntry,
-} from './zip-boundary-parse.ts'
 
 export type FileBoundaryMode =
   | 'out_of_root_read'
@@ -1060,8 +1056,15 @@ function evaluateArchiveEntry(i: FileBoundaryArchiveEntryInput): FileBoundaryVer
   if (new Set([k, up, c, v].map(e => normalizeWireOrigin(e.origin))).size !== 1)
     return verdict(mode, 'origin_mismatch')
   if (c.method !== v.method) return verdict(mode, 'arm_method_mismatch')
-  const unbound = assessZipDownloadBinding(recorded(round, c), recorded(round, v))
-  if (unbound) return verdict(mode, unbound)
+  // C-BIND-2D: the benign control download decodes to the variant's protocol operation.
+  const op = bindEvidence([operationRequirement(recorded(round, c), recorded(round, v))])
+  if (!op.bound)
+    return verdict(
+      mode,
+      evidenceBindingRejectSuffix(op) === 'operation_unbound'
+        ? 'control_operation_unbound'
+        : 'control_operation_unobserved',
+    )
   if (binding(c) !== binding(v)) return verdict(mode, 'arm_principal_mismatch')
   if (!crossPrincipal(up, v)) return verdict(mode, 'archive_self_download')
   const minted = [up, c].every(e => points(k.mintedSeq, e))

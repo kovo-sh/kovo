@@ -483,10 +483,13 @@ export interface PlaywrightContext {
 
 export interface PlaywrightBrowserLike {
   newContext(options?: Record<string, unknown>): Promise<PlaywrightContext>
+  /** Playwright `Browser.isConnected()`: `false` once the process crashed / disconnected (pool eviction). */
+  isConnected(): boolean
   close(): Promise<void>
 }
 
 export interface ScopedBrowserOptions {
+  /** Launches the run's ONE pooled Chromium (lazily, relaunched after a crash); defaults to `launchChromium`. */
   launchBrowser?: () => Promise<PlaywrightBrowserLike>
   storage?: SecondOrderStore
   /** Passive CDN/static GET hydration allowlist (active probing stays on target origins). */

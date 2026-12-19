@@ -237,6 +237,7 @@ test('the real checkout gates the TP scenario registry, never the retired OSS-TP
   }
   assert.equal(report.tpScenarios.kind, 'ok')
   assert.deepEqual(Object.keys(report).sort(), [
+    'generatedIndexes',
     'legacyOracleFreeze',
     'ok',
     'reports',

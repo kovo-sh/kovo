@@ -477,14 +477,11 @@ export function extractBranchSegment(output, branch) {
 
 /** worker-gate.sh `FAILED: <label>` -> stable check id + suggested fix commands. */
 const CHECK_RULES = [
-  { re: /^function growth/i, check: 'check-function-growth' },
   { re: /^contract-change/i, check: 'contract-change' },
   { re: /^unwired-export/i, check: 'check-unwired' },
   { re: /^typecheck/i, check: 'typecheck' },
   { re: /^fast behavioral suites/i, check: 'test_failure' },
   { re: /^verdict-flip/i, check: 'verdict-flip' },
-  { re: /^test-shape/i, check: 'check-test-shape' },
-  { re: /^clone /i, check: 'check-clones' },
   { re: /^production dependency/i, check: 'check-prod-deps' },
 ]
 
@@ -519,13 +516,6 @@ function failingTestFiles(text) {
 function suggestedFixes(check, { base, text, worktree, branch }) {
   const inWt = (cmd) => (worktree ? `(cd ${shellQuote(worktree)} && ${cmd})` : cmd)
   switch (check) {
-    case 'check-function-growth': {
-      const cmds = [inWt('node scripts/check-function-growth.ts --suggest --json')]
-      if (/fingerprint|path-moves|ledger/i.test(text)) {
-        cmds.unshift(inWt(`node scripts/refresh-ledger-fingerprints.ts --only-changed --base ${base}`))
-      }
-      return cmds
-    }
     case 'contract-change': return [inWt(`node scripts/check-contract-change.ts --base ${base}`)]
     case 'verdict-flip': return [inWt(`node scripts/check-verdict-flip.ts --base ${base}`)]
     case 'check-unwired': return [inWt('node scripts/check-unwired.ts --json')]

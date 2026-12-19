@@ -14,6 +14,7 @@
  *       live + inert carriers) confirms on a vulnerable target, rejects on a silent clean twin (0 FP), and a missing
  *       inert carrier rejects `oob_missing_inert_control` with the assembly-eligibility diagnostic.
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -254,8 +255,8 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('mints a routable loopback broker callback URL (and a non-routable .invalid inert twin URL)', async () => {
     const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin)
     assert.equal(port.kind, 'bound')
-    const live = port.mintOobCallback('live')
-    const inert = port.mintOobCallback('inert')
+    const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
+    const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
     assert.match(live.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}$/)
     assert.ok(live.value.endsWith(live.token))
     assert.equal(inert.value, `https://${inert.token}.invalid/`)

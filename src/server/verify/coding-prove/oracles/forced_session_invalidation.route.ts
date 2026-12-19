@@ -1,0 +1,5 @@
+/** The `forced_session_invalidation` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import { FORCED_SESSION_INVALIDATION_ROW } from '../oracle-spec-session-lifecycle-rows.ts'
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+
+export const spec: RouteRow = { ...FORCED_SESSION_INVALIDATION_ROW, menuRank: 190 }
