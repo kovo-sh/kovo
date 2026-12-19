@@ -21,6 +21,10 @@ import type { PlantedRowRef } from './prove-db-plant-binding.ts'
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
+import {
+  formattedCanaryFormatOf,
+  type MintRecordDraw,
+} from '../../kernel/support/formatted-canary-custody.ts'
 import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import {
@@ -365,6 +369,8 @@ export interface VictimBaselineBinding<E> {
   readonly anchor: E
   readonly ownerPersona: AuthenticatedPersona
   readonly ownerTenant: string
+  /** CFVC: the host draw, exactly when the bound id IS a formatted mint's secret (an adopted id attests none). */
+  readonly draw: MintRecordDraw
 }
 
 /**
@@ -390,7 +396,13 @@ export function adoptedVictimBinding<E extends RecordedProveExchange>(
     if (probe.seq <= source.seq || norm(probe.actorTenant) === norm(source.actorTenant)) continue
     if (!targets.has(a.value)) continue
     const anchor = readAnchorOf(exchanges, source, probe, a.value)
-    return { canary: a.value, anchor, ownerPersona, ownerTenant: source.actorTenant! }
+    return {
+      canary: a.value,
+      anchor,
+      ownerPersona,
+      ownerTenant: source.actorTenant!,
+      draw: { kind: 'unattested' },
+    }
   }
   return null
 }
@@ -492,8 +504,10 @@ export function formattedVictimBinding<E extends RecordedProveExchange>(
       ) ?? sender
     const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
     const canary = mintedObjectIdOf(anchor, mint.plaintext)
+    const format = canary === mint.plaintext ? formattedCanaryFormatOf(canary) : null
+    const draw: MintRecordDraw = format ? { kind: 'formatted_mint', format } : { kind: 'unattested' }
     if (ownerPersona !== null)
-      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant! }
+      return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant!, draw }
   }
   return null
 }
@@ -536,6 +550,7 @@ export function hostMintLedgerOf<E extends RecordedProveExchange>(
       purpose: 'victim_baseline_id',
       mintedInExchangeId: baseline.anchor.exchangeId,
       mintedSeq: baseline.anchor.seq,
+      ...(baseline.draw.kind === 'unattested' ? {} : { draw: baseline.draw }),
     },
   ]
 }

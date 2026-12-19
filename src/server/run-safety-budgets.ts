@@ -370,6 +370,16 @@ export const BINARY_UPLOAD_WINDOW_DIGESTS_MAX = 4096 // kovo-cap: physical: uplo
 export const TYPED_STATE_DELTA_ENTROPY_BAR_BITS = 128
 
 /**
+ * CFVC soundness bars (not runtime caps): every host-drawn `slug` / `email` / `httpsUrl` canary secret and every
+ * `attacker_mutation` clears {@link FORMATTED_CANARY_ENTROPY_BAR_BITS} random bits; a `uuid` layout fixes its version +
+ * variant nibbles and carries {@link UUID_V4_VICTIM_SEED_RANDOM_BITS}, so it is a `victim_seed` layout only (a uuid
+ * `mutationCanary` is refused, `prove-mint-formats.ts`). The pure kernel mirrors both in
+ * `src/server/kernel/support/formatted-canary-custody.ts`; `tests/kernel-formatted-canary-custody.test.ts` pins them.
+ */
+export const FORMATTED_CANARY_ENTROPY_BAR_BITS = 128
+export const UUID_V4_VICTIM_SEED_RANDOM_BITS = 122
+
+/**
  * ZIP end-of-central-directory backward-scan window (PKWARE APPNOTE 4.3.16): the 22-byte minimum EOCD record plus the
  * 65,535-byte maximum u16 archive comment. An EOCD signature absent from this tail means the bytes are not a ZIP archive.
  */

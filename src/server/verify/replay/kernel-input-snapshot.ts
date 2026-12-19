@@ -30,7 +30,8 @@ import {
 import {
   hydrateOobCustodyMacCustody, isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody, type KisOobCustodyInput,
 } from './kis-oob-custody-capsule.ts'
-import { decodeKisMintCustody, encodeKisMintDraw, liveMintDrawOf, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
+import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
+import { decodeKisMintCustody, encodeKisMintDraw, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { sealHostBindingLedger, type SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
@@ -348,7 +349,7 @@ export function captureTenancyCanarySnapshot(
   const canaries: KisCanary[] = (Array.isArray(input.hostMintLedger) ? input.hostMintLedger : []).map((m: HostCanaryMintRecord) => ({
     value: m.canary, purpose: m.purpose, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant,
     mintedInExchangeId: m.mintedInExchangeId ?? null, mintedSeq: m.mintedSeq ?? null,
-    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)), ...encodeKisMintDraw(liveMintDrawOf(m)),
+    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)), ...encodeKisMintDraw(mintRecordDrawOf(m)),
   }))
   return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
     canaries, policyPremise: null,
@@ -604,6 +605,7 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
       canary: m.value, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant ?? '', purpose: m.purpose as HostCanaryMintRecord['purpose'],
       ...(m.mintedInExchangeId !== null ? { mintedInExchangeId: m.mintedInExchangeId } : {}),
       ...(m.mintedSeq !== null ? { mintedSeq: m.mintedSeq } : {}), ...kernelRowOfCanary(m),
+      ...(m.draw ? { draw: m.draw } : {}), // CFVC: the decoded host draw (parse refused every unsatisfied draw)
     })),
     ...(anchor ? (readLike ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }) : {}),
     ...(readLike && ex(c.before) ? { beforeReadExchange: ex(c.before)! } : {}),

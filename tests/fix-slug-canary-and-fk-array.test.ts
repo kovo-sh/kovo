@@ -98,6 +98,8 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
     assert.equal(binding.canary, `space:Main.${SLUG}`)
     assert.equal(binding.anchor.exchangeId, 'read')
     assert.equal(binding.ownerPersona, 'org_a')
+    // A composite id is no host draw (only the verbatim secret is): the record carries no `draw`.
+    assert.deepEqual(binding.draw, { kind: 'unattested' })
     const ledger = hostMintLedgerOf(canaries, binding)
     assert.deepEqual(ledger, [
       {
@@ -117,7 +119,13 @@ describe('formatted slug victimCanary keeps its minted provenance', () => {
 
   it('keeps the verbatim secret when an id leaf equals it, or when no / several ids embed it', () => {
     const exact = slugRound({ id: SLUG, parentId: `space:Main.${SLUG}` })
-    assert.equal(formattedVictimBinding(exact.canaries, exact.xs)?.canary, SLUG)
+    const exactBinding = formattedVictimBinding(exact.canaries, exact.xs)
+    assert.equal(exactBinding?.canary, SLUG)
+    // CFVC: the verbatim secret carries its host draw onto the kernel record (the pre-birth custody veto reads it).
+    assert.deepEqual(
+      exactBinding ? hostMintLedgerOf(exact.canaries, exactBinding).at(-1)?.draw : null,
+      { kind: 'formatted_mint', format: 'slug' },
+    )
     const unrelated = slugRound({ id: PRIOR_ID, title: SLUG })
     assert.equal(formattedVictimBinding(unrelated.canaries, unrelated.xs)?.canary, SLUG)
     const several = slugRound([{ id: `a:${SLUG}` }, { id: `b:${SLUG}` }])

@@ -130,6 +130,7 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { sameParentCollection } from '../support/same-parent-collection.ts'
+import { formattedBaselinePreBirthVeto } from '../support/formatted-canary-custody.ts'
 import {
   isStaleGenerationEvidence,
   originQuiesceReject,
@@ -950,6 +951,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (isBaseline) {
     if (!isValidBaselineObjectId(input.victimCanary))
       return fail('baseline_id_invalid', 'baseline id invalid')
+    if (baseMint && formattedBaselinePreBirthVeto(input, baseMint))
+      return fail('formatted_canary_pre_birth', 'formatted canary seen before its first send')
   } else if (!isHighEntropyTenancyCanary(input.victimCanary))
     return fail('canary_entropy_insufficient', '128-bit victimCanary required')
   const victimMint = seedMint ?? baseMint

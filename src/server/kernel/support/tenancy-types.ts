@@ -1,6 +1,7 @@
 // C111-W1 freeze-preserving extraction (`scripts/legacy-oracle-freeze.json`) of frozen `oracles/tenancy-canary.ts`
 // k2-safe types (re-exported there until the c111 cutover). Shrink-only: new behavior goes on the causal replacement.
 import type { SealedHostBindingLedger } from './binding-ledger-types.ts'
+import type { HostCanaryDraw, HostCanaryPurpose } from './formatted-canary-custody.ts'
 import type { HostTenantProvisioning } from './tenancy-grant-provenance.ts'
 import type { OriginQuiesceProof, WindowEvidenceExchange } from './tenancy-window-soundness.ts'
 
@@ -11,16 +12,13 @@ export interface HostCanaryMintRecord {
   readonly ownerPersona: string
   readonly ownerTenant: string
   // `grant_seed`: an operator grant-attested persona seed (host marker grammar); custody + handle-veto skip only, never a binding.
-  readonly purpose: 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id' | 'grant_seed'
+  readonly purpose: HostCanaryPurpose
   readonly mintedInExchangeId?: string
   readonly mintedSeq?: number
   readonly plantedRow?: { readonly table: string; readonly pk: string } // SWEEP2: host `DbPlant` row
+  readonly draw?: HostCanaryDraw // CFVC host draw attestation; absent = unattested (`mintRecordDrawOf`)
 }
-/**
- * C53 host stamp, read only by `victimIssuedHandle`. Optional because non-host fixtures / oracles omit it; absence is
- * fail-closed: without `factLogSeq` on both sides, same-timeline raw-seq order applies and cross-timeline pairs always
- * count as redeemable. No cookie-jar scoping: a hop's `Set-Cookie` counts as a redemption in any jar (pmr-719520888774).
- */
+/** C53 host stamp (read by `victimIssuedHandle`; absent = fail-closed raw-seq order, cross-timeline redeemable; pmr-719520888774). */
 export type TenancyCanaryExchange = WindowEvidenceExchange & {
   /** Host fact-log position, monotonic across rounds and the run (orders cross-timeline pairs). */
   readonly factLogSeq?: number

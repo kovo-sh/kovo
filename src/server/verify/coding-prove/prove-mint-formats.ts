@@ -15,6 +15,14 @@
  * `victim_seed` entry.
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import {
+  formattedDrawRandomBits,
+  MINT_DOMAIN,
+} from '../../kernel/support/formatted-canary-custody.ts'
+import {
+  FORMATTED_CANARY_ENTROPY_BAR_BITS,
+  UUID_V4_VICTIM_SEED_RANDOM_BITS,
+} from '../../run-safety-budgets.ts'
 import type { SdkMintKind } from './oracle-spec-registry.ts'
 import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -34,9 +42,6 @@ const FORMATTED_CANARY_KINDS: Readonly<Record<FormattedCanaryKind, true>> = {
   mutationCanary: true,
 }
 
-/** Reserved, never-deliverable / never-resolvable domain for email- and URL-shaped mints. */
-const MINT_DOMAIN = 'kovo-mint.invalid'
-
 const isCanaryFormat = (format: unknown): format is ProveCanaryFormat =>
   typeof format === 'string' && Object.hasOwn(CANARY_FORMATS, format)
 
@@ -51,10 +56,14 @@ export function canaryMintFormatOf(
 ): ProveCanaryFormat | undefined {
   if (format === undefined || format === 'default') return undefined
   // A UUID layout fixes 6 of its 128 bits (122 random): below the 128-bit bar every `attacker_mutation` must clear.
-  if (kind === 'mutationCanary' && format === 'uuid')
+  if (
+    kind === 'mutationCanary' &&
+    isCanaryFormat(format) &&
+    formattedDrawRandomBits(format === 'url' ? 'httpsUrl' : format) < FORMATTED_CANARY_ENTROPY_BAR_BITS
+  )
     throw new ProveSandboxApiMisuseError(
-      'kovo.mint: mutationCanary refuses { format: "uuid" } (a v4 UUID carries 122 random bits, below the ' +
-        '128-bit mutation canary bar)',
+      `kovo.mint: mutationCanary refuses { format: "${format}" } (a v4 UUID carries ${UUID_V4_VICTIM_SEED_RANDOM_BITS} ` +
+        `random bits, below the ${FORMATTED_CANARY_ENTROPY_BAR_BITS}-bit mutation canary bar)`,
       'send a slug / email / httpsUrl mutationCanary, or the default seed: kovo.mint("mutationCanary", { format: "slug" })',
     )
   if (Object.hasOwn(FORMATTED_CANARY_KINDS, kind) && isCanaryFormat(format)) return format
@@ -139,51 +148,3 @@ export function shapeCanaryFormat(format: ProveCanaryFormat, hex: string): strin
     }
   }
 }
-
-/** The canonical strict-field format of a host draw (`url` is an SDK alias of `httpsUrl`, the same wire shape). */
-export type HostCanaryFormat = Exclude<ProveCanaryFormat, 'url'>
-
-/** A 32- or 34-char lowercase-hex body: the `randomBytes(16 | 17).toString('hex')` draw behind every canary mint. */
-const isMintHexBody = (body: string): boolean =>
-  (body.length === CANARY_SECRET_BYTES * 2 || body.length === DELTA_MINT_SECRET_BYTES * 2) &&
-  [...body].every(c => HEX_ALPHABET.includes(c))
-
-/** Exactly the {@link shapeCanaryFormat} `uuid` layout: 8-4-4-4-12 lowercase hex, version `4`, variant `8`-`b`. */
-function isMintUuid(value: string): boolean {
-  const groups = value.split('-')
-  const widths = [8, 4, 4, 4, 12]
-  if (groups.length !== widths.length) return false
-  if (
-    !groups.every((g, i) => g.length === widths[i] && [...g].every(c => HEX_ALPHABET.includes(c)))
-  )
-    return false
-  return groups[2]![0] === '4' && '89ab'.includes(groups[3]![0]!)
-}
-
-/** The `kovo_tc_` / `kovo_exp_` seed prefixes (`mintUniqueSecret`, the sealed tenancy seed). */
-const SEED_PREFIXES = ['kovo_tc_', 'kovo_exp_'] as const
-
-/**
- * The strict-field format whose {@link shapeCanaryFormat} layout `value` is, else `null` (the inverse grammar: a 32- or
- * 34-char lowercase-hex body, the reserved `kovo-mint.invalid` domain for email / URL, the RFC 9562 v4 layout for
- * `uuid`). Grammar only: a slug / UUID layout says nothing about WHO drew the value (a target can issue one too).
- */
-export function formattedCanaryFormatOf(value: string): HostCanaryFormat | null {
-  if (isMintHexBody(value)) return 'slug'
-  if (isMintUuid(value)) return 'uuid'
-  const emailTail = `@${MINT_DOMAIN}`
-  if (value.endsWith(emailTail) && isMintHexBody(value.slice(0, -emailTail.length))) return 'email'
-  const urlHead = 'https://'
-  const urlTail = `.${MINT_DOMAIN}/cb`
-  if (
-    value.startsWith(urlHead) &&
-    value.endsWith(urlTail) &&
-    isMintHexBody(value.slice(urlHead.length, -urlTail.length))
-  )
-    return 'httpsUrl'
-  return null
-}
-
-/** Is `value` a host-drawn `kovo_tc_` / `kovo_exp_` seed (`mintUniqueSecret` / sealed tenancy seed grammar)? */
-export const isPrefixedSeedCanary = (value: string): boolean =>
-  SEED_PREFIXES.some(p => value.startsWith(p) && isMintHexBody(value.slice(p.length)))

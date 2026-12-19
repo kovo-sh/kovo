@@ -1,6 +1,6 @@
 /**
  * KIS mint custody codec (`layer: verify/replay`): the ONE lossless encoding of a capsule canary's `purpose` + host
- * draw ({@link HostCanaryDraw}) inside a sealed `kernel_input_snapshots` capsule canary (`KisCanary`).
+ * draw (kernel `HostCanaryDraw`, `kernel/support/formatted-canary-custody.ts`) inside a sealed `kernel_input_snapshots` capsule canary (`KisCanary`).
  *
  * Wire shape (additive, so capsules sealed before the draw existed replay unmodified):
  *   - `prefixed_seed`  -> `draw: { kind: 'prefixed_seed' }` (a `kovo_tc_` / `kovo_exp_` host seed)
@@ -12,26 +12,19 @@
  * (a `prefixed_seed` without the seed grammar, a `formatted_mint` whose value is not exactly that format's layout) is a
  * decode error (the capsule is refused), never a silently dropped or re-guessed draw.
  */
-import type { HostCanaryMintRecord } from '../../kernel/support/tenancy-types.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   formattedCanaryFormatOf,
   isPrefixedSeedCanary,
+  type HostCanaryDraw,
   type HostCanaryFormat,
-} from '../coding-prove/prove-mint-formats.ts'
-
-/** How the host drew one canary secret: a prefixed kernel seed, or a self-substituting strict-field mint. */
-export type HostCanaryDraw =
-  | { readonly kind: 'prefixed_seed' }
-  | { readonly kind: 'formatted_mint'; readonly format: HostCanaryFormat }
-
-/** A capsule canary's draw: a host draw, or `unattested` (no host draw is attested for the value). */
-export type KisMintDraw = HostCanaryDraw | { readonly kind: 'unattested' }
+  type MintRecordDraw,
+} from '../../kernel/support/formatted-canary-custody.ts'
 
 /** The decoded mint custody of one capsule canary. */
 export interface KisMintCustody {
   readonly purpose: string
-  readonly draw: KisMintDraw
+  readonly draw: MintRecordDraw
 }
 
 /** The draw field of one capsule canary (`KisCanary`); absent exactly on `unattested` canaries. */
@@ -63,7 +56,7 @@ const isHostCanaryFormat = (v: unknown): v is HostCanaryFormat =>
   typeof v === 'string' && Object.hasOwn(HOST_CANARY_FORMATS, v)
 
 /** Encode one draw as capsule canary fields ({@link KisMintCustodyFields}). */
-export function encodeKisMintDraw(draw: KisMintDraw): KisMintCustodyFields {
+export function encodeKisMintDraw(draw: MintRecordDraw): KisMintCustodyFields {
   switch (draw.kind) {
     case 'prefixed_seed':
       return { draw: { kind: 'prefixed_seed' } }
@@ -72,7 +65,7 @@ export function encodeKisMintDraw(draw: KisMintDraw): KisMintCustodyFields {
     case 'unattested':
       return {}
     default:
-      return assertNever(draw, 'KisMintDraw')
+      return assertNever(draw, 'MintRecordDraw')
   }
 }
 
@@ -111,33 +104,4 @@ export function decodeKisMintCustody(canary: unknown): KisMintCustodyDecode {
   if (typeof value !== 'string' || !valueSatisfiesDraw(value, draw))
     return { ok: false, reason: 'draw_value_mismatch' }
   return { ok: true, custody: { purpose, draw } }
-}
-
-/**
- * The live capture draw of a kernel mint-ledger record. Seed purposes (`victim_seed` / `attacker_mutation`) are host
- * seeds by construction (`hostMintLedgerOf` admits no formatted mint there): `prefixed_seed` when the value carries the
- * seed grammar. A `victim_baseline_id` is a formatted host draw only in a layout no target issues on its own (the
- * reserved `kovo-mint.invalid` email / URL); a slug / UUID baseline id may be target-issued, and a `grant_seed` is
- * operator-written: both stay `unattested` (never over-claimed as a host draw).
- */
-export function liveMintDrawOf(
-  record: Pick<HostCanaryMintRecord, 'canary' | 'purpose'>,
-): KisMintDraw {
-  switch (record.purpose) {
-    case 'victim_seed':
-    case 'attacker_mutation':
-      return isPrefixedSeedCanary(record.canary)
-        ? { kind: 'prefixed_seed' }
-        : { kind: 'unattested' }
-    case 'victim_baseline_id': {
-      const format = formattedCanaryFormatOf(record.canary)
-      return format === 'email' || format === 'httpsUrl'
-        ? { kind: 'formatted_mint', format }
-        : { kind: 'unattested' }
-    }
-    case 'grant_seed':
-      return { kind: 'unattested' }
-    default:
-      return assertNever(record.purpose, 'HostCanaryMintRecord.purpose')
-  }
 }

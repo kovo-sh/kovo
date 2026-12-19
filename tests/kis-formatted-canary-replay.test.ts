@@ -31,10 +31,12 @@ import {
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
+  mintRecordDrawOf,
+  type MintRecordDraw,
+} from '../src/server/kernel/support/formatted-canary-custody.ts'
+import {
   decodeKisMintCustody,
   encodeKisMintDraw,
-  liveMintDrawOf,
-  type KisMintDraw,
 } from '../src/server/verify/replay/kis-mint-custody-codec.ts'
 import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
@@ -45,7 +47,7 @@ const URL_MINT = `https://${HEX34}.kovo-mint.invalid/cb`
 const UUID = '7c1e9a3b-5d2f-4086-b1a3-c5e7d9f01357'
 
 describe('KIS mint custody codec: purpose + draw round-trip and fail-closed decode', () => {
-  const cases: ReadonlyArray<readonly [string, KisMintDraw]> = [
+  const cases: ReadonlyArray<readonly [string, MintRecordDraw]> = [
     [SEED, { kind: 'prefixed_seed' }],
     [HEX34, { kind: 'formatted_mint', format: 'slug' }],
     [EMAIL, { kind: 'formatted_mint', format: 'email' }],
@@ -117,7 +119,7 @@ describe('KIS mint custody codec: purpose + draw round-trip and fail-closed deco
 
   it('live capture attests only what no target can issue on its own', () => {
     const draw = (canary: string, purpose: HostCanaryMintRecord['purpose']) =>
-      liveMintDrawOf({ canary, purpose })
+      mintRecordDrawOf({ canary, purpose })
     assert.deepEqual(draw(SEED, 'victim_seed'), { kind: 'prefixed_seed' })
     assert.deepEqual(draw(SEED, 'attacker_mutation'), { kind: 'prefixed_seed' })
     assert.deepEqual(draw(EMAIL, 'victim_baseline_id'), { kind: 'formatted_mint', format: 'email' })
