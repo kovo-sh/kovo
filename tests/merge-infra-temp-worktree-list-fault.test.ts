@@ -6,7 +6,15 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import {
@@ -51,7 +59,10 @@ test('a failing `git worktree list` gives a setup fault (sweep skipped), never a
     const o = openTempWorktree(repo, 'HEAD', PREFIX, env)
     assert.equal(o.ok, false)
     assert.match(o.ok ? '' : o.err, /git worktree list failed: fatal: injected list fault/)
-    assert.ok(!existsSync(join(repo, '.git', 'worktrees')), 'no worktree added after a failed listing')
+    assert.ok(
+      !existsSync(join(repo, '.git', 'worktrees')),
+      'no worktree added after a failed listing',
+    )
     assert.deepEqual(existsSync(tmp) ? readdirSync(tmp).filter(n => n.startsWith(PREFIX)) : [], [])
 
     const verdict = withTempWorktree(

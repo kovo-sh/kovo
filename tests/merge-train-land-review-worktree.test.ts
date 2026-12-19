@@ -13,7 +13,9 @@ import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import { reviewLandingTip } from '../scripts/lib/merge-train-kernel-review.mts'
 import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 
-const MODULE = pathToFileURL(join(import.meta.dirname, '../scripts/lib/merge-train-kernel-review.mts')).href
+const MODULE = pathToFileURL(
+  join(import.meta.dirname, '../scripts/lib/merge-train-kernel-review.mts'),
+).href
 
 /** Start a land review in a child that prints its worktree and hangs in review; resolves once the path is printed. */
 function hungReview(repo: string, env: NodeJS.ProcessEnv) {
