@@ -9,7 +9,6 @@ import { type ProveRealmMembrane, realmGuard } from './prove-sandbox-binary.ts'
 /** The script-facing errors the bridge raises inside the realm (built by the sandbox API that owns their usage text). */
 export interface RealmShimErrors {
   readonly poison: (name: string) => Error
-  readonly viewMisuse: (key: string, shape: string) => Error
 }
 
 /** `data fields ...; methods ...` of a response view, read from the view itself (never a hand-kept list). */
@@ -79,7 +78,5 @@ export function realmShimBridge(membrane: ProveRealmMembrane, errors: RealmShimE
     btoa: guard((text: string) => btoa(text)),
     atob: guard((text: string) => atob(text)),
     poison: (name: string) => membrane.toRealmError(errors.poison(name)),
-    viewMisuse: (key: string, shape: string) =>
-      membrane.toRealmError(errors.viewMisuse(key, shape)),
   }
 }

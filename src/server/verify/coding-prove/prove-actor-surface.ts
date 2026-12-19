@@ -52,6 +52,7 @@ import { isRealmBodyStream, realmHeadersPairsOf } from './prove-realm-fetch-web.
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
+import { registerUsersSlotMap } from './prove-users-slot-guard.ts'
 import type { DisposableAccount } from './prove-disposable-pool.ts'
 
 const KOVO_SYNC_USAGE =
@@ -303,12 +304,14 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
   const slots = userSlotsOf(users)
   // Never a roster entry (`all`, slots, `kovo.user(id)`): only this handle reaches the round's pool user.
   const disposableUser = deps.disposableUser === undefined ? undefined : userOf(deps.disposableUser)
-  return Object.freeze({
+  // The realm copy fails fast on a non-member read (`kovo.users.find`, `kovo.users.<personaId>`).
+  const map: KovoUsers = Object.freeze({
     ...slots,
     all: Object.freeze(users),
     disposable: () => deps.disposable(),
     disposableUser,
   })
+  return registerUsersSlotMap(map, users.map(u => u.id))
 }
 
 const USER_USAGE =
@@ -320,9 +323,15 @@ export function kovoUserApi(users: KovoUsers): (id: unknown) => SandboxUser {
   return id => {
     const user = typeof id === 'string' ? byId.get(id) : undefined
     if (user !== undefined) return user
+    // `kovo.user('anon')`: a slot name, not a persona id; name the slot's persona id.
+    const slotUser: unknown = typeof id === 'string' && Object.hasOwn(users, id) ? Reflect.get(users, id) : undefined
+    const slot = slotUser !== undefined && byId.has((slotUser as { readonly id?: unknown }).id as string)
+      ? ` (kovo.users.${String(id)} is persona ${JSON.stringify((slotUser as SandboxUser).id)})`
+      : ''
     throw new ProveSandboxApiMisuseError(
       `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
-        [...byId.keys()].join(', '),
+        [...byId.keys()].join(', ') +
+        slot,
       USER_USAGE,
     )
   }
