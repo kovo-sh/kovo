@@ -177,6 +177,7 @@ describe('csrf_bypass token state is derived only from the attested token carrie
     assert.equal(dropped.confirmed, true, `token-less form probe: ${brief(dropped)}`)
   })
 
+  // kovo-twin-debt: parked:awaiting-host-or-kernel-fix
   it(
     'a markup token the probe drops never confirms on the clean twin',
     {
