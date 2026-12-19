@@ -102,7 +102,10 @@ describe('ownerLineageAfter: the owner reads the kernel counts after the create'
     assert.deepEqual(ownerLineageAfter([anchor, rotated, after], anchor), [rotated, after])
     const broken = read(3, { credentialFingerprint: 'fp-x' })
     assert.deepEqual(ownerLineageAfter([anchor, broken, read(4)], anchor), [])
-    assert.deepEqual(ownerLineageAfter([anchor, read(3)], { ...anchor, credentialFingerprint: null }), [])
+    assert.deepEqual(
+      ownerLineageAfter([anchor, read(3)], { ...anchor, credentialFingerprint: null }),
+      [],
+    )
   })
 })
 

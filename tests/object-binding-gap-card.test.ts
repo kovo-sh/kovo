@@ -57,7 +57,13 @@ async function startItemsApp(): Promise<string> {
   await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
   const addr = srv.address()
   assert.ok(addr && typeof addr !== 'string')
-  disposers.push(() => new Promise<void>(resolve => srv.close(() => resolve())))
+  disposers.push(
+    () =>
+      new Promise<void>(resolve => {
+        srv.closeAllConnections()
+        srv.close(() => resolve())
+      }),
+  )
   return `http://127.0.0.1:${addr.port}`
 }
 
@@ -102,8 +108,15 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     const observed = fact['observedIds'] as readonly string[]
     assert.equal(candidates.length, 1, JSON.stringify(fact))
     assert.equal(observed.length, 1, JSON.stringify(fact))
-    assert.notEqual(candidates[0], observed[0], 'the probe sent an id the create never returned as its id')
-    assert.doesNotMatch(out.hint ?? '', /victim_object_binding_facts|adoptShadowedByMint|probeSegMatch/)
+    assert.notEqual(
+      candidates[0],
+      observed[0],
+      'the probe sent an id the create never returned as its id',
+    )
+    assert.doesNotMatch(
+      out.hint ?? '',
+      /victim_object_binding_facts|adoptShadowedByMint|probeSegMatch/,
+    )
   })
 
   it('renders the full card on the first hit and the docs pointer alone on a repeat', async () => {
@@ -117,7 +130,10 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
     const repeat = renderProveRun(req, out, cards)
     assert.deepEqual(repeat.errorCard, { kind: 'repeat', card: 'object_binding_gap' })
     assert.ok(repeat.text.includes('docs: /kovo-sdk/errors/object_binding_gap.md'), repeat.text)
-    assert.equal(repeat.text.includes(OBJECT_BINDING_GAP_CARD.example.trim().split('\n')[0]!), false)
+    assert.equal(
+      repeat.text.includes(OBJECT_BINDING_GAP_CARD.example.trim().split('\n')[0]!),
+      false,
+    )
   })
 
   it('the card repair is pure SDK v2 code addressing the created Location / id', () => {
