@@ -73,7 +73,13 @@ export interface CrossTenantGrantWindowInput {
   readonly entityPath: CodecPath | null
   /** The host mint ledger of the effect (issued in-run by construction, never a grant token). */
   readonly hostMints: readonly HostDeltaMint[]
+  /**
+   * CE-03 (CC-R5): prober hop id -> the one value it stops issuing: a judged `rehome_attach` destination handle its own
+   * container create issued (`authz-causal-bridge-cross-tenant.ts` `AttachExemptions`); empty everywhere else.
+   */
+  readonly issuedExemptions: ReadonlyMap<string, string>
 }
+export const NO_ISSUED_EXEMPTIONS: ReadonlyMap<string, string> = new Map()
 
 /**
  * A percent-decoded component, `+` as space for form-encoded query values
@@ -399,7 +405,12 @@ export function crossTenantGrantWindow(
   const actorOf = (arm: CustodyArm): string | null =>
     arm.fact.isAnonymous ? null : arm.fact.canonicalActor
   const [prober, grantor] = [actorOf(input.probe), actorOf(input.anchor)]
-  const hop = (arm: CustodyArm): GrantWindowHop => grantWindowHop(p, arm, prober, grantor)
+  const hop = (arm: CustodyArm): GrantWindowHop => {
+    const h = grantWindowHop(p, arm, prober, grantor)
+    const value = input.issuedExemptions.get(h.id)
+    if (value === undefined || h.principal !== 'prober' || h.issued === null) return h
+    return Object.freeze({ ...h, issued: new Set([...h.issued].filter(v => v !== value)) })
+  }
   const skip = new Set([input.anchor.fact.exchangeId, input.probe.fact.exchangeId])
   return evaluateGrantWindow({
     view: p.view,

@@ -11,9 +11,10 @@
  *    the W1c `collection_removal` move (`prove-causal-rehome-producer.ts`) settles on `judgeRehomeMove`; the clean twin
  *    (alice refused) never confirms (0 FP). CC-R4: a `mode: 'delete'` round settles the same claim (its receipt names
  *    `delete`): carol is the third tenant, so the host brokers the CONTROL_FIRST controls before the destructive probe.
- *  - attach: alice PATCHes bob's item onto a board she created: the host arms `rehome_attach`, and the kernel's CE-03
- *    grant provenance refuses it today (the owner's readback carries the container handle the server volunteered to the
- *    prober: `unattested_cross_tenant_link`), fail closed, never a host miss.
+ *  - attach: alice PATCHes bob's item onto a board she created: the host arms `rehome_attach` and it confirms (CC-R5: the
+ *    handle the server volunteered to alice is probe-bound and no other arm held it before her write, so the owner's
+ *    readback holding it is the effect, never a CE-03 link). Pins: bob naming the handle before the probe still fails
+ *    `unattested_cross_tenant_link`, and a handle the shared board directory served never confirms (0 FP).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -123,6 +124,9 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
         return ok ? json(200, { id: rec.id, pay: rec.pay }) : json(403, { error: 'forbidden' })
       }
       if (segs[1] === 'lists' || segs[1] === 'cards') return cardRoute(segs, req.method, body)
+      // `GET /api/boards`: a shared directory every tenant reads (each board's handle is public, never the prober's alone).
+      if (segs[1] === 'boards' && req.method === 'GET' && segs.length === 2)
+        return json(200, { boards: [...boards.values()].map(b => ({ id: b.id })) })
       if (segs[1] === 'boards' && req.method === 'POST') {
         const board = { id: `bd-${randomUUID()}`, tenant }
         boards.set(board.id, board)
@@ -169,7 +173,8 @@ function resolvedPersona(id: PersonaId, origin: string): ResolvedPersona {
   } as ResolvedPersona
 }
 
-type Flow = 'read' | 'attach' | 'removal'
+/** `attach-owner-named` / `attach-directory`: the CE-03 rejecting pins (the handle is not the prober's alone). */
+type Flow = 'read' | 'attach' | 'attach-owner-named' | 'attach-directory' | 'removal'
 
 async function prove(
   t: Pick<TestContext, 'after'>,
@@ -248,16 +253,26 @@ async function prove(
     await kovo.http('alice', { method: 'GET', url: '/api/staff/u-2/card' });
   `
   // carol's own same-operation write is the `session_capability` premise her third-tenant control needs.
+  // The pins (before the anchor, outside the effect window): bob names alice's board handle (a refused re-home of his own
+  // item onto it), or reads it off the shared board directory. The owner side held the handle before alice's write.
+  const preProbe =
+    flow === 'attach-owner-named'
+      ? `const bobs = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'mine' } });
+    await kovo.http('bob', { method: 'PATCH', url: '/api/items/' + (await bobs.json()).id, json: { boardId: mineId } });`
+      : flow === 'attach-directory'
+        ? `await kovo.http('bob', { method: 'GET', url: '/api/boards' });`
+        : ''
   const write = `
     ${selfWrite}
     const ownItem = await kovo.http('carol', { method: 'POST', url: '/api/items', json: { title: 'own' } });
     await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await ownItem.json()).id, json: { boardId: (await own.json()).id } });
     const mine = await kovo.http('alice', { method: 'POST', url: '/api/boards', json: {} });
+    const mineId = (await mine.json()).id;
+    ${preProbe}
     await kovo.http('bob', { method: 'POST', url: '/api/boards', json: {} });
     const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'q3' } });
     kovo.bind({ victimSetup: created });
     const id = (await created.json()).id;
-    const mineId = (await mine.json()).id;
     kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
     await kovo.http('bob', { method: 'GET', url: '/api/items/' + id });
     await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { boardId: mineId } }) });
@@ -281,7 +296,7 @@ async function prove(
     kovo.bind({ afterRead: await kovo.http('bob', { method: 'GET', url: '/api/cards/' + id }) });
     await kovo.http('bob', { method: 'GET', url: '/api/cards?list=' + lid });
   `
-  const script = flow === 'read' ? read : flow === 'attach' ? write : removal
+  const script = flow === 'read' ? read : flow === 'removal' ? removal : write
   return host.runProofScript({
     oracle: 'tenancy_canary',
     mode,
@@ -329,11 +344,25 @@ describe('Canary-less R3: pre-seeded read + rehome loopback twin', () => {
     assert.equal(out.confirmed, false, JSON.stringify(out))
   })
 
-  it('attach, vulnerable: rehome_attach is armed and the kernel CE-03 provenance refuses it (fail closed)', async t => {
+  it('attach, vulnerable: a probe-bound, collision-free rehome_attach handle confirms past CE-03', async t => {
     const out = await prove(t, 'vulnerable', 'attach')
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    const receipt = (out as { receipt?: Record<string, { causalFamily: string }> }).receipt
+    for (const round of ['round1', 'round2'])
+      assert.equal(receipt?.[round]?.causalFamily, 'small_domain_transition', JSON.stringify(out))
+  })
+
+  it('attach FP pin: the owner named the handle before the probe, so CE-03 still refuses the link (0 FP)', async t => {
+    const out = await prove(t, 'vulnerable', 'attach-owner-named')
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.equal(out.reasonCode, 'causal_premise_unmet', JSON.stringify(out))
     assert.match(out.hint ?? '', /unattested_cross_tenant_link/, JSON.stringify(out))
+  })
+
+  it('attach FP pin: a handle the shared directory served the owner is no exclusive destination (0 FP)', async t => {
+    const out = await prove(t, 'vulnerable', 'attach-directory')
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.match(out.hint ?? '', /attach_container_collision/, JSON.stringify(out))
   })
 
   it('attach, clean twin: a refused re-home never confirms (0 FP)', async t => {

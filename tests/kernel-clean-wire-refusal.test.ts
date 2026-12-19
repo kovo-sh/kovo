@@ -11,7 +11,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { isCleanClientRejection } from '../src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { crossTenantGrantWindow } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
@@ -390,6 +393,7 @@ describe('causal bridge: isCleanClientRejection is the shared clean wire refusal
           ledger: [...s.arms.values()],
           entityPath: null,
           hostMints: [],
+          issuedExemptions: NO_ISSUED_EXEMPTIONS,
         },
         s.p,
       ).kind,

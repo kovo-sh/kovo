@@ -12,6 +12,7 @@
 import { evaluateObligationTree } from '../../primitives/obligation-core.ts'
 import {
   foldSealedOutcome,
+  outcomeAdmits,
   outcomeIsClientRejection,
   type CustodyArm,
   type FactEvidenceProjection,
@@ -116,10 +117,144 @@ function entityTenantMiss(
 }
 
 /**
+ * CE-03 (CC-R5) narrow `rehome_attach` exemption: hop id -> the one handle that hop stops volunteering. The prober's own
+ * container create volunteers the destination handle, and the owner holding it after the prober's attach is that
+ * write's claimed effect, never a pre-run link. Only `settleCrossTenantSmallDomain` builds it, after
+ * `evaluateCausalProof` held (so `judgeRehomeMove` / `exclusiveHandleMiss` already judged the settling handle
+ * probe-bound, collision-free and, when decimal, `C_unissued`-refused). A (create, attach) pair exempts its handle only
+ * when, on the sealed run itself (`attachPairHolds`):
+ *  - the attach's own request target or body literally names the handle (probe-bound);
+ *  - no other sealed arm not surely after the attach may carry it on its request or response, an unreadable body may
+ *    (fail closed), save a REFUSED denial control of the attach (`replay`, below) whose response does not carry it.
+ * The settling pair (the move's container, the probe; `replay`: its cited anonymous / third-tenant denial) must hold,
+ * else nothing is exempt. A prior round's repeat of the same move (the prober's served create of the container's
+ * operation, then its served write of the probe's operation surely before the probe) holds under the same rule, its
+ * `replay` a credential-free anonymous or third-party (neither the prober's nor the owner's attested actor) exact
+ * replay of that write. Each pair exempts exactly the create's handle leaf: its every other value, and the handle on any
+ * other hop, still links.
+ */
+type AttachExemptions = ReadonlyMap<string, { readonly handle: string; readonly path: CodecPath }>
+const NO_ATTACH_EXEMPTIONS: AttachExemptions = new Map()
+
+function attachExemptionsOf(
+  p: FactEvidenceProjection,
+  e: SmallDomainTransitionEffect,
+  arms: Arms,
+): AttachExemptions {
+  if (e.target.kind !== 'rehome' || e.target.move.kind !== 'rehome_attach') return NO_ATTACH_EXEMPTIONS
+  const { proberContainer: container, containerHandlePath: path } = e.target.move
+  const probe = e.write
+  const ledger = [...arms.values()]
+  const refused = (arm: CustodyArm) => {
+    const outcome = foldSealedOutcome(p.view, arm.ref)
+    return outcome.kind !== 'unsealed' && outcomeIsClientRejection(outcome.outcome)
+  }
+  const served = (arm: CustodyArm) => outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
+  const opOf = (arm: CustodyArm): string | null => {
+    const op = p.view.decodedOperation(arm.ref)
+    return op.ok ? op.value.operationKey : null
+  }
+  const before = (a: CustodyArm, b: CustodyArm) => p.view.order(a.ref, b.ref) === 'before'
+  const handleOf = (arm: CustodyArm): string | null => {
+    const leaf = sealedLeafAt(p, arm, path)
+    const h = leaf?.kind === 'string' || leaf?.kind === 'number' ? String(leaf.value) : null
+    return h === null || h.trim() === '' ? null : h
+  }
+  const carries = (arm: CustodyArm, folded: string, side: 'request' | 'response'): boolean => {
+    const body = bodyText(p, arm, side)
+    if (body === null) return true
+    const texts =
+      side === 'request'
+        ? [arm.fact.pathAndQuery, body, ...Object.values(arm.fact.requestHeaders)]
+        : [body, ...Object.values(arm.fact.responseHeaders)]
+    return withDecoded(texts).some(t => boundedContains(t.toLowerCase(), folded))
+  }
+  const attachPairHolds = (create: CustodyArm, write: CustodyArm, h: string, replay: (a: CustodyArm) => boolean) => {
+    const named = (t: string | null) => t !== null && boundedContains(t, h)
+    if (!named(write.fact.pathAndQuery) && !named(bodyText(p, write, 'request'))) return false
+    const folded = h.trim().toLowerCase()
+    return !ledger.some(
+      arm =>
+        arm !== create &&
+        arm !== write &&
+        !before(write, arm) &&
+        (carries(arm, folded, 'response') ||
+          (carries(arm, folded, 'request') && !(refused(arm) && replay(arm)))),
+    )
+  }
+  const settling = handleOf(container)
+  const cited = new Set([e.anonControl, e.outsider.ctrl].map(arm => arm.fact.exchangeId))
+  if (settling === null || !attachPairHolds(container, probe, settling, a => cited.has(a.fact.exchangeId)))
+    return NO_ATTACH_EXEMPTIONS
+  const out = new Map([[container.fact.exchangeId, { handle: settling, path }]])
+  // The grant window's own principal reading (attested actors): a prior-run arm carries no sealed principal binding.
+  const actor = (arm: CustodyArm) => (arm.fact.isAnonymous ? null : arm.fact.canonicalActor)
+  const [proberActor, ownerActor] = [actor(probe), actor(e.create)]
+  const prober = (arm: CustodyArm) => proberActor !== null && actor(arm) === proberActor
+  const [createOp, writeOp] = [opOf(container), opOf(probe)]
+  if (createOp === null || writeOp === null) return out
+  for (const create of ledger) {
+    const h = create === container ? null : handleOf(create)
+    if (h === null || opOf(create) !== createOp || !prober(create) || !served(create)) continue
+    const repeat = ledger.find(
+      w =>
+        w !== probe &&
+        opOf(w) === writeOp &&
+        prober(w) &&
+        served(w) &&
+        before(create, w) &&
+        before(w, probe) &&
+        attachPairHolds(create, w, h, a => {
+          const anon = a.fact.isAnonymous && credentialHeaderEntries(a.fact).length === 0
+          const third = actor(a) !== null && actor(a) !== proberActor && actor(a) !== ownerActor
+          const body = bodyText(p, a, 'request')
+          return (
+            (anon || third) &&
+            a.fact.pathAndQuery === w.fact.pathAndQuery &&
+            body !== null &&
+            body === bodyText(p, w, 'request')
+          )
+        }),
+    )
+    if (repeat !== undefined) out.set(create.fact.exchangeId, { handle: h, path })
+  }
+  return out
+}
+
+/** The JSON with the node at `path` replaced by `null` (a path copy; every other node, and the node count, kept). */
+function withoutLeafAt(root: unknown, path: CodecPath): unknown {
+  const [step, ...rest] = path
+  if (step === undefined) return null
+  if (step.kind === 'index')
+    return Array.isArray(root) && step.index < root.length
+      ? root.map((v: unknown, i) => (i === step.index ? withoutLeafAt(v, rest) : v))
+      : root
+  if (root === null || typeof root !== 'object' || Array.isArray(root)) return root
+  if (!Object.hasOwn(root, step.key)) return root
+  return Object.fromEntries(
+    Object.entries(root).map(([k, v]) => [k, k === step.key ? withoutLeafAt(v, rest) : v] as const),
+  )
+}
+
+/** The run-wide provenance ports with each exempt prober create's handle leaf no longer volunteered. */
+function exemptAttachHandles(
+  ports: readonly ProvenanceExchange[],
+  exempt: AttachExemptions,
+): readonly ProvenanceExchange[] {
+  return ports.map(x => {
+    const leaf = exempt.get(x.id)
+    return leaf !== undefined && x.principal === 'prober' && x.role === 'timeline'
+      ? { ...x, responseJson: withoutLeafAt(x.responseJson, leaf.path) }
+      : x
+  })
+}
+
+/**
  * C95-S4 run-wide provenance: `causalGrantProvenanceVeto` (the shared M5 + H2 classifier, values never names) over
  * every sealed exchange of the run. Principals are sealed bindings: the probe's, else (not contradicted against the
  * victim's create) the owner's, else credential-free public, else a third party only when contradicted against the
- * probe too (an unattributed exchange stays the prober's: its values are identity, fail closed).
+ * probe too (an unattributed exchange stays the prober's: its values are identity, fail closed). CC-R5: each
+ * `AttachExemptions` handle leaf no longer volunteers.
  */
 function runWideMiss(
   p: FactEvidenceProjection,
@@ -128,6 +263,7 @@ function runWideMiss(
   effect: VictimEntity,
   probe: CustodyArm,
   freshTenant: FreshTenantAttestation,
+  exempt: AttachExemptions,
 ): Fail | null {
   const holds = (
     spec: typeof SAME_PRINCIPAL | typeof OTHER_PRINCIPAL,
@@ -186,10 +322,11 @@ function runWideMiss(
     }
   })
   const handle = sealedLeafAt(p, create, effect.entityPath)
+  const before = (a: ProvenanceExchange, b: ProvenanceExchange) =>
+    p.view.order(arms.get(a.id)!.ref, arms.get(b.id)!.ref) === 'before'
   const base = {
-    exchanges: ports,
-    before: (a: ProvenanceExchange, b: ProvenanceExchange) =>
-      p.view.order(arms.get(a.id)!.ref, arms.get(b.id)!.ref) === 'before',
+    exchanges: exemptAttachHandles(ports, exempt),
+    before,
     attestation: FRESH_TENANTS_UNATTESTED,
     // Only a high-entropy string mint is surely host-issued (a small integer / enum / boolean draw is not).
     hostMinted: new Set(effect.hostMints.flatMap(m => (m.kind === 'string' ? [m.value] : []))),
@@ -213,7 +350,7 @@ function runWideMiss(
     attested && unattested?.kind === 'unattested_cross_tenant_link'
       ? causalGrantProvenanceVeto({
           ...base,
-          exchanges: ports.map(x =>
+          exchanges: base.exchanges.map(x =>
             (x.principal === 'owner' || x.principal === 'outsider') &&
             !x.committedWrite &&
             x.role !== 'anchor'
@@ -299,7 +436,7 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
   const veto =
     roundPreAnchorPoison ??
     (req.entityTenant === undefined ? null : entityTenantMiss(p, req.entityTenant, entity)) ??
-    runWideMiss(p, arms, round, entity, probe, req.runWide.freshTenant)
+    runWideMiss(p, arms, round, entity, probe, req.runWide.freshTenant, NO_ATTACH_EXEMPTIONS)
   return veto === null
     ? withGrantWindow(input, p, settled)
     : Object.freeze({ family: req.family, ...veto })
@@ -371,6 +508,8 @@ export function settleCrossTenantSmallDomain(
     named: [...named],
   }
   const entity: VictimEntity = { create: e.create, reads, entityPath: e.entityPath, hostMints: [] }
+  // CE-03 (CC-R5): judged only now, after `evaluateCausalProof` held the move's value layer.
+  const exempt = attachExemptionsOf(p, e, input.arms)
   const ownerRead = (read: CustodyArm) =>
     obligation(
       p,
@@ -388,11 +527,17 @@ export function settleCrossTenantSmallDomain(
     (input.entityTenant === undefined
       ? entityMiss('entity_tenant_unattested')
       : entityTenantMiss(p, input.entityTenant, entity)) ??
-    runWideMiss(p, input.arms, input.round, entity, probe, input.freshTenant) ??
+    runWideMiss(p, input.arms, input.round, entity, probe, input.freshTenant, exempt) ??
     // c111 W2-A: the grant window, conjunctive with `poisons()` and judged last.
     grantWindowMiss(
       p,
-      { ...entity, anchor: e.create, probe, ledger: [...input.arms.values()] },
+      {
+        ...entity,
+        anchor: e.create,
+        probe,
+        ledger: [...input.arms.values()],
+        issuedExemptions: new Map([...exempt].map(([hop, { handle }]) => [hop, handle])),
+      },
       'small_domain_transition',
     ) ??
     evaluation

@@ -43,7 +43,11 @@ import {
   type CustodyArm,
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
-import { crossTenantGrantWindow, type CrossTenantGrantWindowInput } from './grant-window-hops.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+  type CrossTenantGrantWindowInput,
+} from './grant-window-hops.ts'
 import {
   evaluateCausalProof,
   type CausalEffect,
@@ -396,7 +400,11 @@ export function withGrantWindow(
     entityPath: delta ? e.entityPath : null,
     hostMints: delta ? e.hostMints : [],
   }
-  const miss = grantWindowMiss(p, { ...subject, probe: input.probe, ledger: input.ledger }, e.kind)
+  const miss = grantWindowMiss(
+    p,
+    { ...subject, probe: input.probe, ledger: input.ledger, issuedExemptions: NO_ISSUED_EXEMPTIONS },
+    e.kind,
+  )
   return miss === null ? settled : Object.freeze({ family: input.family, ...miss })
 }
 

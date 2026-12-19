@@ -584,6 +584,7 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
   test('[host] the live rehome producer reproduces every recorded rehome pin on the vulnerable wire', () => {
     const pins: ReadonlyArray<readonly [readonly CorpusExchange[], RehomePin]> = [
       [seizureTwin, SEIZURE.rehomePin],
+      [attach('prober_b'), ATTACH_PIN],
       ...[
         'r305-rehome-shared-board-member-detach-fp',
         'r305-rehome-paginated-list-slide-fp',

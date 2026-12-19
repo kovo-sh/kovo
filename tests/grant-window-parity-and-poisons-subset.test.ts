@@ -19,7 +19,10 @@ import {
   poisons,
 } from '../src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { crossTenantGrantWindow } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type {
   GrantWindowRejectCode,
   GrantWindowVerdict,
@@ -68,7 +71,10 @@ const window = (
   probe: CustodyArm,
   ledger: readonly CustodyArm[],
 ): GrantWindowVerdict =>
-  crossTenantGrantWindow({ probe, anchor, ledger, entityPath: null, hostMints: [] }, p)
+  crossTenantGrantWindow(
+    { probe, anchor, ledger, entityPath: null, hostMints: [], issuedExemptions: NO_ISSUED_EXEMPTIONS },
+    p,
+  )
 
 interface SubsetTally {
   pairs: number

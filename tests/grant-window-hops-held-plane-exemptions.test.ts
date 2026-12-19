@@ -14,7 +14,10 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { sealLedger } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
-import { crossTenantGrantWindow } from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
+import {
+  crossTenantGrantWindow,
+  NO_ISSUED_EXEMPTIONS,
+} from '../src/server/kernel/causal/adapters/grant-window-hops.ts'
 import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
 import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 
@@ -90,6 +93,7 @@ function verdict(
       ledger: [...s.arms.values()],
       entityPath: null,
       hostMints: [],
+      issuedExemptions: NO_ISSUED_EXEMPTIONS,
     },
     s.p,
   )
