@@ -30,7 +30,6 @@ import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
 import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
-import { wireAuthCustodyPlane } from './prove-identity-binding-settlement.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
 import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -235,8 +234,6 @@ export function settleTemporalSameSurface(
   if (custodyGap !== null) return reject(custodyGap.code, custodyGap.hint)
   const arm = (role: TemporalRole): RecordedRoundExchange => arms.get(role)!
   const sealed = (role: TemporalRole) => sealRoundExchange(core, state, arm(role))
-  const custodyOf = (role: TemporalRole) =>
-    wireAuthCustodyPlane(true, factLog.getExchange(arm(role).exchangeId))
   const baseline = arm('baselineAuthRead')
   const verdict = core.kernel.evaluateUniversalImpact({
     oracle: FAMILY,
@@ -254,15 +251,8 @@ export function settleTemporalSameSurface(
       grantEvent: arms.has('grantEvent') ? sealed('grantEvent') : null,
       freshLoginDenied:
         freshTagged.length === FRESH_LOGIN_ROLES.length
-          ? {
-              granted: sealed('freshLoginGranted'),
-              denied: sealed('freshLoginDenied'),
-              // GEN10 sign-off P0: broker HMAC custody proves the login minted the baseline's cookie on a scrubbed plane.
-              custody: {
-                granted: custodyOf('freshLoginGranted'),
-                baseline: custodyOf('baselineAuthRead'),
-              },
-            }
+          ? // Broker HMAC custody rides each sealed arm (`sealRoundExchange`): a scrubbed login still binds its mint.
+            { granted: sealed('freshLoginGranted'), denied: sealed('freshLoginDenied') }
           : null,
     },
   })

@@ -1,7 +1,8 @@
 /**
  * The Plane-1 seal of one host-recorded round exchange (`layer: verify`): every settlement that hands the untouched
  * kernel a `WitnessedWireExchange` seals it here, hydrated from the run fact log when one is bound (wire headers and raw
- * bodies, never the script view), plus broker binary custody and the round's host event-order stamps.
+ * bodies, never the script view), plus broker binary custody, broker wire-auth custody (HMAC credential atoms) and the
+ * round's host event-order stamps.
  */
 import { createHostVerifiedExchangeWitness } from '../../../kernel/index.ts'
 import {
@@ -11,6 +12,7 @@ import {
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
+import { wireAuthCustodyPlane } from '../prove-identity-binding-settlement.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
 
@@ -20,7 +22,8 @@ export function sealRoundExchange(
   state: RoundState,
   ex: RecordedProveExchange,
 ): WitnessedWireExchange {
-  const fact = evidenceFactLog(core.evidence)?.getExchange(ex.exchangeId)
+  const factLog = evidenceFactLog(core.evidence)
+  const fact = factLog?.getExchange(ex.exchangeId)
   return sealWitnessedWireExchange({
     hostWitness: createHostVerifiedExchangeWitness(ex.exchangeId, 'broker_transcript'),
     seq: ex.seq,
@@ -30,6 +33,8 @@ export function sealRoundExchange(
     status: ex.status,
     principal: ex.actorPersona,
     credentialFingerprint: ex.credentialFingerprint,
+    // Broker HMAC credential atoms off the fact log (sealed with the hop): kernels compare bindings without plaintext.
+    wireAuthCustody: wireAuthCustodyPlane(factLog !== undefined, fact),
     requestHeaders: fact ? { ...fact.requestHeaders } : ex.requestHeaders,
     requestBody: fact?.rawRequestBody ?? ex.requestBody ?? '',
     responseHeaders: fact ? { ...fact.responseHeaders } : ex.responseHeaders,

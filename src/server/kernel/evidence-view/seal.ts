@@ -112,6 +112,7 @@ import type { EventBodyDecode, EventRequestCustody } from './event-types.ts'
 import {
   frozenData,
   frozenHeaders,
+  frozenWireAuthCustody,
   witnessedEnvelopeError,
   type WireHeadersLike,
   type WitnessedWireExchange,
@@ -865,6 +866,8 @@ const sealDigest = (e: WitnessedWireExchange): string =>
         ...(e.sentOrder === undefined && e.doneOrder === undefined
           ? []
           : [['host_order', e.sentOrder ?? null, e.doneOrder ?? null]]),
+        // Positional tail only with broker wire-auth custody (HMAC atoms): custody-free digests stay byte-identical.
+        ...(e.wireAuthCustody === undefined ? [] : [['wire_auth_custody', e.wireAuthCustody]]),
       ]),
     )
     .digest('hex')
@@ -878,12 +881,15 @@ export function sealWitnessedWireExchange(ex: WitnessedWireExchange): WitnessedW
     ...ex,
     requestHeaders: frozenHeaders(ex.requestHeaders),
     responseHeaders: frozenHeaders(ex.responseHeaders),
+    ...(ex.wireAuthCustody === undefined
+      ? {}
+      : { wireAuthCustody: frozenWireAuthCustody(ex.wireAuthCustody) }),
   }
   Object.defineProperty(copy, SEALED_DIGEST, { value: sealDigest(copy) })
   return Object.freeze(copy)
 }
 function sealError(e: WitnessedWireExchange): boolean {
-  if (!frozenData(e, 4)) return true
+  if (!frozenData(e, 5)) return true // depth 5: exchange > custody plane > custody > atoms > atom
   try {
     return Reflect.get(e, SEALED_DIGEST) !== sealDigest(e)
   } catch {

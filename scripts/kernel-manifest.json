@@ -179,6 +179,7 @@
     "src/server/kernel/oracles/sca-corroborated-cve.ts",
     "src/server/kernel/oracles/self-role-grant.ts",
     "src/server/kernel/oracles/signed-url-upload-policy.ts",
+    "src/server/kernel/oracles/temporal-revocation-binding.ts",
     "src/server/kernel/oracles/temporal-revocation.ts",
     "src/server/kernel/oracles/tenancy-canary.ts",
     "src/server/kernel/oracles/tenancy-context-swap.ts",
@@ -3295,6 +3296,16 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/terminal-oracle-registry.ts::evaluateTerminalOracle"
+      ]
+    },
+    {
+      "file": "src/server/kernel/oracles/temporal-revocation-binding.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/v8-oracle-families.ts::evaluateV8OracleFamily"
       ]
     },
     {
