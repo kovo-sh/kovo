@@ -1,6 +1,6 @@
 /**
- * QA bug-hunt 6552abd0b (P1): a torn own entry (`<store>/<key>.json`) or kernel counterfactual entry
- * (`<store>/kernel-cf/<key>.json`) is a miss for that entry, never a throw out of `session.begin`.
+ * QA bug-hunt 6552abd0b (P1): a torn own entry (`<store>/<key>.json`) is a miss for that entry, never a throw out of
+ * `session.begin`.
  * Real traced unit roots over a synthetic checkout (`tests/helpers/gate-unit-tracer-fixture.ts`).
  */
 import assert from 'node:assert/strict'
@@ -39,14 +39,4 @@ test('unreadable own entry (a directory at the entry path): a miss, never a thro
   const s = t.session()
   const spec = { name: 'unit', argv: ['unit.mjs'], env: {}, tempRoots: [], inputs: [], runs: [] }
   assert.doesNotThrow(() => s.begin(spec))
-})
-
-test('torn kernel counterfactual entry: begin never throws and the own entry still decides', () => {
-  const t = twin(scratch, 'torn-cf', UNIT, { 'fixture.json': '{"a":1}' })
-  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
-  const [entry] = entries(t)
-  assert.ok(entry)
-  mkdirSync(join(t.cache, 'gate-unit-cache', 'kernel-cf'), { recursive: true })
-  writeFileSync(join(t.cache, 'gate-unit-cache', 'kernel-cf', entry), '{"v":')
-  assert.equal(t.run().would, 'hit')
 })

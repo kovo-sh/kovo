@@ -9,14 +9,18 @@
  * have done (`GATE_UNIT_SHADOW unit=… would=hit|miss|fresh|uncacheable reason=… cpu_ms=…`), and (4) records a
  * first-attempt PASS whose trace is clean (a retry / fallback re-run is logged, never recorded). A would-hit unit that
  * then fails logs `GATE_UNIT_SHADOW_UNSOUND`; one whose fresh run reads anything its stored trace lacks logs
- * `GATE_UNIT_SHADOW_TRACE_DIVERGENCE` (the trace-diff falsifier). A kernel-reading unit is also scored against a
- * blob-equality counterfactual entry (`blob_eq=hit|miss`, never consulted for a verdict). `enforce` (skipping
- * would-hit units) is Slice 2: selecting it fails closed here.
+ * `GATE_UNIT_SHADOW_TRACE_DIVERGENCE` (the trace-diff falsifier). `enforce` (skipping would-hit units) is Slice 2:
+ * selecting it fails closed here.
  *
- * Bedrock (never a hit): a read of a kernel-manifest member / `src/server/kernel/**` / `src/server/proof-kernel/**` /
- * `scripts/kernel-manifest.json` (`fresh bedrock:kernel_read:<path>`; checked again at lookup against this checkout's
- * manifest for every candidate entry), a kernel / critical test unit (`fresh bedrock:kernel_test:<file>`), a
- * commit-range flag or env
+ * Kernel reads (`GATE-CACHE-KERNEL-READS: a`): a unit reading a kernel-manifest member / `src/server/kernel/**` /
+ * `src/server/proof-kernel/**` / `scripts/kernel-manifest.json` is a shadow would-hit only when every kernel read of
+ * the entry re-derives byte-for-byte (clean tracked blob digest, absent probe, dir digest; kernel reads are checked
+ * first, so any changed / added / missing kernel blob is `miss kernel_blob_changed:<path>`), with every other read and
+ * key matching as for any unit. Its hit line carries ` kernel_blob_eq=<n>`.
+ *
+ * Bedrock (never a hit): an `untracked` (uncommitted or dirty) kernel read (`fresh bedrock:kernel_read:<path>`;
+ * checked again at lookup against this checkout's manifest for every candidate entry), a kernel / critical test unit
+ * (`fresh bedrock:kernel_test:<file>`), a commit-range flag or env
  * (`fresh bedrock:commit_range:<flag|env>`), a declared always-fresh check (`fresh bedrock:declared_always_fresh:…`).
  * Fail closed: every taint the tracer raises, a missing / torn / unknown trace record, or an unanswered child
  * handshake makes the unit `uncacheable` and no entry is written.
@@ -57,8 +61,8 @@ import {
   harnessKey,
   KERNEL_DIRS,
   KERNEL_MANIFEST,
-  kernelBedrockRead,
   kernelMembers,
+  kernelReads,
   kernelTestUnit,
   treeOf,
   worktreeReader,
@@ -199,8 +203,6 @@ const DECLARED_ALWAYS_FRESH = [
 ]
 const COMMIT_RANGE_ENV = ['KOVO_GATE_BASE_REF', 'KOVO_CONTRACT_BASE', 'KOVO_MERGE_STREAM_BASE']
 const KERNEL_READ_REASON = 'bedrock:kernel_read:'
-/** Blob-equality counterfactual entries of kernel readers (`<store>/kernel-cf/<key>.json`; never a seed / pull). */
-const KERNEL_CF_DIR = 'kernel-cf'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
 
@@ -373,12 +375,11 @@ export function openGateUnitSession(o: {
   const producer: Producer = { ...producerRun, tree: treeOf(root, 'HEAD') }
   const latch = readConsultLatch(env)
   const role = producer.kind === 'dispatched' ? producer.role : 'local'
-  const kernelCf = join(store, KERNEL_CF_DIR)
   const samples: Sample[] = []
   let overheadMs = 0
   let unsound = 0
   let divergent = 0
-  const kernelCounterfactual = { fresh: 0, blobEqHit: 0 }
+  const kernelStats = { fresh: 0, blobEqHit: 0 }
   const timed = <T,>(f: () => T): T => {
     const t0 = performance.now()
     try {
@@ -392,12 +393,12 @@ export function openGateUnitSession(o: {
     log(shadowLine(id, l, cpuMs, extra))
   }
   /** tmp + rename; a write fault (ENOSPC, EACCES) is one shadow fault line, never a red unit. */
-  const writeEntry = (dir: string, entry: UnitEntry) => {
-    const tmp = join(dir, `.${entry.key}.${process.pid}.tmp`)
+  const writeEntry = (entry: UnitEntry) => {
+    const tmp = join(store, `.${entry.key}.${process.pid}.tmp`)
     try {
-      mkdirSync(dir, { recursive: true })
+      mkdirSync(store, { recursive: true })
       writeFileSync(tmp, JSON.stringify(entry))
-      renameSync(tmp, join(dir, `${entry.key}.json`))
+      renameSync(tmp, join(store, `${entry.key}.json`))
     } catch (err) {
       rmSync(tmp, { force: true })
       log(shadowFaultLine('record', err))
@@ -429,8 +430,6 @@ export function openGateUnitSession(o: {
               ? latchedMiss(latch.reason)
               : lookupEntry(h, store, key, index, ctx, log)
         const pre = bedrock ?? looked!.lookup
-        // Blob-equality counterfactual for kernel readers: their own entry, scored but never a verdict.
-        const cf = bedrock === null ? scoreEntries(h, ownEntries(kernelCf, key.digest), ctx) : null
         const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
         const rootToken = randomUUID()
         let finished = false
@@ -466,7 +465,6 @@ export function openGateUnitSession(o: {
               attempt === 'first'
                 ? traced
                 : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
-            const kernelFresh = l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)
             if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
               const entry: UnitEntry = {
                 v: ENTRY_VERSION,
@@ -482,16 +480,16 @@ export function openGateUnitSession(o: {
                 cpuMs: trace.cpuMs,
                 recordedAt: new Date().toISOString(),
               }
-              // A kernel reader is never cached: its entry only feeds the blob-equality counterfactual.
-              if (l.would !== 'fresh') writeEntry(store, entry)
-              else if (kernelFresh) writeEntry(kernelCf, entry)
+              // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
+              if (l.would !== 'fresh') writeEntry(entry)
             }
             overheadMs += performance.now() - t0
             let extra = ''
-            if (kernelFresh && cf !== null) {
-              kernelCounterfactual.fresh += 1
-              if (cf.lookup.would === 'hit') kernelCounterfactual.blobEqHit += 1
-              extra = ` blob_eq=${cf.lookup.would}`
+            if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)) kernelStats.fresh += 1
+            const kernelHit = l.would === 'hit' && looked?.matched ? kernelReads(h.kernel, looked.matched.reads) : null
+            if (kernelHit?.kind === 'blob_eq') {
+              kernelStats.blobEqHit += 1
+              extra = ` kernel_blob_eq=${kernelHit.reads.length}`
             }
             emit(id, l, trace.cpuMs, wallMs, extra)
             return l
@@ -513,8 +511,8 @@ export function openGateUnitSession(o: {
       return (
         `GATE_UNIT_SHADOW_SUMMARY lane=${o.lane} role=${role} units=${samples.length} hit=${count('hit')} ` +
         `miss=${count('miss')} fresh=${count('fresh')} uncacheable=${count('uncacheable')} unsound=${unsound} ` +
-        `divergent=${divergent} kernel_fresh=${kernelCounterfactual.fresh} ` +
-        `kernel_blob_eq_hit=${kernelCounterfactual.blobEqHit} hit_wall_ms=${Math.round(hitMs)} ` +
+        `divergent=${divergent} kernel_fresh=${kernelStats.fresh} ` +
+        `kernel_blob_eq_hit=${kernelStats.blobEqHit} hit_wall_ms=${Math.round(hitMs)} ` +
         `overhead_ms=${Math.round(overheadMs)} delta_s=${deltaS} p50_delta_s=${median(runs.map(r => r.deltaS))} ` +
         `runs=${runs.length}${cut}`
       )
@@ -610,7 +608,6 @@ function bedrockFresh(spec: GateUnitSpec, id: string): Lookup | null {
   return null
 }
 
-/** `<dir>/<key>.json` when it is a recognized entry for `key` (`'unrecognized'`: present but not one). */
 /** This host's own entry for `key`; a torn / unreadable file is `unrecognized` (a miss), never a throw. */
 function ownEntries(dir: string, key: string): UnitEntry[] | 'unrecognized' {
   const own = join(dir, `${key}.json`)
@@ -630,7 +627,10 @@ interface Scored {
   readonly matched: UnitEntry | null
 }
 
-/** A hit when any candidate's reads all re-derive; else the first candidate's changed read, or `none`. */
+/**
+ * A hit when any candidate's reads all re-derive (its kernel reads first: a changed one is `kernel_blob_changed`);
+ * else the first candidate's changed read, or `none`.
+ */
 function scoreEntries(
   h: HostFacts,
   candidates: readonly UnitEntry[] | 'unrecognized',
@@ -642,7 +642,15 @@ function scoreEntries(
   let changedReason: string | null = null
   for (const c of candidates) {
     let changed: string | null = null
-    for (const r of c.reads) if ((changed = readChanged(h, r, ctx)) !== null) break
+    const k = kernelReads(h.kernel, c.reads)
+    if (k.kind === 'blob_eq')
+      for (const r of k.reads)
+        if (readChanged(h, r, ctx) !== null) {
+          changed = `kernel_blob_changed:${r.path}`
+          break
+        }
+    if (changed === null)
+      for (const r of c.reads) if ((changed = readChanged(h, r, ctx)) !== null) break
     if (changed === null) return { lookup: { would: 'hit', entry: c.key }, matched: c }
     changedReason ??= changed
   }
@@ -673,11 +681,15 @@ function lookupEntry(
   const replica = lookupReplica(join(store, index), want, log)
   if (replica.kind === 'entries') candidates.push(...replica.entries)
   else if (replica.kind === 'skew' && reason === 'no_entry') reason = replica.reason
-  // Lookup-time Bedrock: a candidate reading this checkout's kernel (its manifest as of now) is never a hit.
+  // Lookup-time Bedrock: a candidate with an uncommitted read of this checkout's kernel (its manifest as of now) is
+  // never a hit; its committed kernel reads are blob-equality checked in `scoreEntries`.
   for (const c of candidates) {
-    const kernel = kernelBedrockRead(h.kernel, c.reads)
-    if (kernel !== null)
-      return { lookup: { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel}` }, matched: null }
+    const kernel = kernelReads(h.kernel, c.reads)
+    if (kernel.kind === 'bedrock')
+      return {
+        lookup: { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel.path}` },
+        matched: null,
+      }
   }
   return scoreEntries(h, candidates, ctx, reason)
 }
@@ -701,13 +713,13 @@ export function carriesResidue(l: Lookup): boolean {
   )
 }
 
-/** Pre-run bedrock > would-hit > the run's own trace (taint / kernel read) > the lookup's miss. */
+/** Pre-run bedrock > would-hit > the run's own trace (taint / uncommitted kernel read) > the lookup's miss. */
 function classify(h: HostFacts, pre: Lookup, trace: Trace): Lookup {
   if (pre.would === 'fresh' || pre.would === 'hit') return pre
   if (trace.kind === 'tainted')
     return { would: 'uncacheable', reason: taintReason(trace.taints[0]!) }
-  const kernel = kernelBedrockRead(h.kernel, trace.reads)
-  if (kernel !== null) return { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel}` }
+  const kernel = kernelReads(h.kernel, trace.reads)
+  if (kernel.kind === 'bedrock') return { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel.path}` }
   return pre
 }
 

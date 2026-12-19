@@ -1,7 +1,7 @@
 /**
  * GATE-CACHE-S2b-1 twins, handshakes and verdict hygiene (each a real traced unit root over a synthetic checkout,
  * `tests/helpers/gate-unit-tracer-fixture.ts`): `process.execve`, Worker handshakes (`eval` Workers taint),
- * first-attempt-only recording, the trace-diff falsifier, and the kernel blob-equality counterfactual.
+ * first-attempt-only recording, the trace-diff falsifier, and kernel-read blob-equality reuse (GATE-CACHE-KERNEL-READS: a).
  *
  * GATE-CACHE-S2 store guards (`scripts/lib/gate-unit-cache-store.mts`, the `remote-gate-memo.mts` unit transport): the
  * coordinator store, its key custody and dispatch ledger, and a seed / pull round trip. Loopback: the coordinator and
@@ -145,24 +145,72 @@ test('trace-diff falsifier: a would-hit run reading what its stored trace lacks 
   )
 })
 
-test('kernel: a kernel-manifest read is fresh bedrock, never cached, scored against a blob-equality counterfactual', () => {
-  const t = twin(
-    scratch,
-    'kernel',
-    `import { readFileSync } from 'node:fs'\nreadFileSync('src/server/core/k.ts')\n`,
-    {
-      'scripts/kernel-manifest.json': JSON.stringify({
-        version: 1,
-        files: ['src/server/core/k.ts'],
-      }),
-      'src/server/core/k.ts': 'export {}\n',
-    },
-  )
+// ---- GATE-CACHE-KERNEL-READS: a (shadow reuse when every traced kernel-manifest blob is byte-identical) ----
+
+const KERNEL_UNIT =
+  `import { existsSync, readFileSync } from 'node:fs'\n` +
+  `if (existsSync('src/server/core/k.ts')) readFileSync('src/server/core/k.ts')\n`
+/** A committed checkout whose unit reads one kernel-manifest member (a clean tracked blob). */
+function kernelTwin(name: string) {
+  const t = twin(scratch, name, KERNEL_UNIT, {
+    'scripts/kernel-manifest.json': JSON.stringify({ version: 1, files: ['src/server/core/k.ts'] }),
+    'src/server/core/k.ts': 'export {}\n',
+  })
+  commitCheckout(t.root)
+  return t
+}
+test('kernel positive twin: a byte-identical committed kernel blob is a shadow would-hit (the unit still runs)', () => {
+  const t = kernelTwin('kernel-pos')
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  assert.equal(entries(t).length, 1)
+  assert.equal(t.run().would, 'hit')
+  assert.match(t.lines.at(-1)!, / would=hit reason=entry:[0-9a-f]{12} cpu_ms=\d+ kernel_blob_eq=1$/)
+  assert.ok(!t.lines.some(l => l.startsWith('GATE_UNIT_SHADOW_UNSOUND')))
+})
+
+test('kernel negative twin: a 1-byte kernel blob change (committed) misses, so the unit runs fresh', () => {
+  const t = kernelTwin('kernel-neg')
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  writeFileSync(join(t.root, 'src/server/core/k.ts'), 'export {};\n')
+  commitCheckout(t.root)
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'kernel_blob_changed:src/server/core/k.ts' })
+  // A deleted (committed) kernel blob is a miss, never a hit on the stale entry.
+  rmSync(join(t.root, 'src/server/core/k.ts'))
+  commitCheckout(t.root)
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'kernel_blob_changed:src/server/core/k.ts' })
+  // An added kernel blob (where the entry recorded it absent) is a miss too.
+  writeFileSync(join(t.root, 'src/server/core/k.ts'), 'export {}\n')
+  commitCheckout(t.root)
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'kernel_blob_changed:src/server/core/k.ts' })
+  // Negative control: unchanged since that run's own entry, a would-hit.
+  assert.equal(t.run().would, 'hit')
+  assert.ok(!t.lines.some(l => l.startsWith('GATE_UNIT_SHADOW_UNSOUND')))
+})
+
+test('kernel uncommitted twin: a dirty kernel file has no git blob to pin, so it is fresh bedrock and never cached', () => {
+  const t = kernelTwin('kernel-dirty')
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  const before = entries(t).length
+  writeFileSync(join(t.root, 'src/server/core/k.ts'), 'export {};\n')
   assert.deepEqual(t.run(), { would: 'fresh', reason: 'bedrock:kernel_read:src/server/core/k.ts' })
-  assert.match(t.lines.at(-1)!, / blob_eq=miss$/)
-  assert.deepEqual(t.run(), { would: 'fresh', reason: 'bedrock:kernel_read:src/server/core/k.ts' })
-  assert.match(t.lines.at(-1)!, / blob_eq=hit$/)
-  assert.deepEqual(entries(t), [])
+  assert.equal(entries(t).length, before)
+  // Reverting to the committed bytes re-derives the original entry.
+  writeFileSync(join(t.root, 'src/server/core/k.ts'), 'export {}\n')
+  assert.equal(t.run().would, 'hit')
+})
+
+test('kernel latch twin: a latched consult never reuses a byte-identical kernel entry (fresh run)', () => {
+  const t = kernelTwin('kernel-latch')
+  assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
+  assert.equal(t.run().would, 'hit')
+  const latched = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: t.cache, KOVO_GATE_UNIT_CONSULT: 'latched' }
+  const s = openGateUnitSession({ lane: 'twin', root: t.root, jobs: 1, env: latched, log: () => {} })
+  assert.ok(s)
+  const env = { PATH }
+  const unit = s.begin({ name: 'unit', argv: ['unit.mjs'], env, tempRoots: [], inputs: [], runs: [] })
+  const r = runTracedUnit(unit, { tracer: t.tracer, execArgv: [], script: 'unit.mjs', args: [], cwd: t.root, env })
+  assert.equal(r.status, 0)
+  assert.deepEqual(r.lookup, { would: 'miss', reason: 'consult_latched:coordinator' })
 })
 
 // ---- GATE-CACHE-S2 coordinator store and unit transport ----

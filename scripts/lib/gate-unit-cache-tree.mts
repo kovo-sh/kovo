@@ -10,6 +10,7 @@
  *   tree:     `gitTreeReader` lists `<sha>^{tree}` once and reads blobs through one `git cat-file --batch` per call.
  *   verify:   `verifyAgainstTree` re-derives an entry's producer tree, harness digest and every `blob` read digest from the
  *             target tree, and rejects a kernel-manifest / kernel-dir read or a kernel / critical test unit (Bedrock).
+ *   kernel:   `kernelReads` splits a local unit's kernel reads into blob-equality reuse vs. an uncommitted-kernel Bedrock.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -206,19 +207,42 @@ function catBlobs(repoDir: string, oids: readonly string[]): Map<string, Buffer>
   return out
 }
 
-/** The first read of a kernel-manifest member, a kernel dir, or the manifest itself (Bedrock: never a hit). */
+/** A read of a checkout path (blob / untracked / absent / dir). */
+export type PathRead = Extract<Read, { readonly path: string }>
+
+/** A path read of a kernel-manifest member, a kernel dir (or a deep listing over one), or the manifest itself. */
+function isKernelRead(kernel: ReadonlySet<string>, r: Read): r is PathRead {
+  if (r.kind === 'env' || r.kind === 'spawn' || r.kind === 'host') return false
+  const p = r.path
+  if (p === KERNEL_MANIFEST || kernel.has(p) || KERNEL_DIRS.some(d => p.startsWith(d))) return true
+  return r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === '')
+}
+
+/** The first kernel read (coordinator admit Bedrock: a pulled entry reading the kernel is never signed). */
 export function kernelBedrockRead(
   kernel: ReadonlySet<string>,
   reads: readonly Read[],
 ): string | null {
-  for (const r of reads) {
-    if (r.kind === 'env' || r.kind === 'spawn' || r.kind === 'host') continue
-    const p = r.path
-    if (p === KERNEL_MANIFEST || kernel.has(p) || KERNEL_DIRS.some(d => p.startsWith(d))) return p
-    if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === ''))
-      return p
-  }
+  for (const r of reads) if (isKernelRead(kernel, r)) return r.path
   return null
+}
+
+/**
+ * A unit's kernel reads for local shadow reuse (`GATE-CACHE-KERNEL-READS: a`): `blob_eq` when every one is a clean
+ * tracked blob, an absent probe or a dir digest, each re-derived byte-for-byte at lookup (any changed, added or
+ * missing kernel blob is a miss); `bedrock` on an `untracked` kernel read (an uncommitted or dirty kernel file has no
+ * git blob to pin): never a hit.
+ */
+export type KernelReads =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'blob_eq'; readonly reads: readonly PathRead[] }
+  | { readonly kind: 'bedrock'; readonly path: string }
+
+export function kernelReads(kernel: ReadonlySet<string>, reads: readonly Read[]): KernelReads {
+  const hits = reads.filter((r): r is PathRead => isKernelRead(kernel, r))
+  const dirty = hits.find(r => r.kind === 'untracked')
+  if (dirty !== undefined) return { kind: 'bedrock', path: dirty.path }
+  return hits.length === 0 ? { kind: 'none' } : { kind: 'blob_eq', reads: hits }
 }
 
 /** The kernel manifest members in `text` (a missing manifest: none; a torn one throws). */
