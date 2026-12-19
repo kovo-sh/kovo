@@ -7,7 +7,8 @@
  *  (a) the hop's effective persona headers are EXACTLY one cached isolated login generation's own minted headers (never
  *      a shared vault persona session, a re-auth refresh or a failed mint: those stay `shared_immutable`);
  *  (b) the value was first observed in THAT generation's own login (`SessionGeneration.loginObserved`), or it is an
- *      unsigned (`alg: none`) compact JWT whose `sub` exactly equals a principal id that generation's own login, or
+ *      unverified compact JWS (`alg: none`, or a signature the host never checks) whose string or safe-integer `sub`
+ *      exactly equals a principal id that generation's own login, or
  *      another persona's isolated login generation cached under the SAME round session key and origin (a
  *      forced-session-invalidation subject), attests;
  *  (c) no carrier holds any other host-custody credential value (shared persona, sibling round generation, registered
@@ -72,10 +73,15 @@ function decodeCompactJws(
   return header && claims ? { header, claims } : null
 }
 
-/** The string `sub` claim of a compact JWS value, else `null`. */
-function jwsSubject(value: string): string | null {
-  const sub = decodeCompactJws(value)?.claims.sub
+/** A `sub` claim as a principal id: a non-blank string (trimmed) or a safe integer (`String`), else `null`. */
+function subjectId(sub: unknown): string | null {
+  if (typeof sub === 'number') return Number.isSafeInteger(sub) ? String(sub) : null
   return typeof sub === 'string' && sub.trim().length > 0 ? sub.trim() : null
+}
+
+/** The normalized `sub` claim ({@link subjectId}) of a compact JWS value, else `null`. */
+function jwsSubject(value: string): string | null {
+  return subjectId(decodeCompactJws(value)?.claims.sub)
 }
 
 /** Every scalar leaf of a decoded JSON object (strings verbatim, numbers / booleans by JSON spelling). */
@@ -171,8 +177,10 @@ export function loginForeignValues(
 
 /**
  * True when carrier `value` is proven by the login provenance (module doc (b) + (c)): a value first observed in the
- * generation's own login, or an unsigned compact JWT (`alg: none`, empty signature) whose `sub` is one of the
- * generation's own principal ids and none of whose header / claim leaves is a foreign value or principal id.
+ * generation's own login, or an unverified compact JWS (`alg: none` with an empty signature, or any `alg` with a
+ * signature the host never verifies) whose normalized `sub` ({@link subjectId}) is one of the generation's own
+ * principal ids and none of whose header / claim leaves or signature segment is a foreign value or principal id.
+ * Admission rests only on the attested `sub` and the absence of foreign custody, never on the signature.
  */
 export function loginProvenAdmits(
   login: RoundLoginProvenance,
@@ -183,14 +191,15 @@ export function loginProvenAdmits(
   const trimmed = value.trim()
   if (trimmed.length === 0) return false
   if (login.ownValues.has(trimmed)) return true
-  if (!trimmed.endsWith('.')) return false // an unsigned compact JWS has an empty signature segment
   const decoded = decodeCompactJws(trimmed)
-  if (decoded === null || typeof decoded.header.alg !== 'string') return false
-  if (decoded.header.alg.toLowerCase() !== 'none') return false
-  const sub = decoded.claims.sub
-  if (typeof sub !== 'string' || !login.principalIds.has(sub.trim())) return false
+  if (decoded === null) return false
+  const sub = subjectId(decoded.claims.sub)
+  if (sub === null || !login.principalIds.has(sub)) return false
+  const signature = trimmed.slice(trimmed.lastIndexOf('.') + 1)
   const foreign = new Set(foreignValues.map(v => v.trim()))
-  return [...scalarLeaves(decoded.header), ...scalarLeaves(decoded.claims)].every(
-    leaf => !foreign.has(leaf) && !login.foreignPrincipalIds.has(leaf),
-  )
+  return [
+    ...(signature ? [signature] : []),
+    ...scalarLeaves(decoded.header),
+    ...scalarLeaves(decoded.claims),
+  ].every(leaf => !foreign.has(leaf) && !login.foreignPrincipalIds.has(leaf))
 }
