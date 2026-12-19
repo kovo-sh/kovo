@@ -2,7 +2,7 @@
   "id": "r305-cfvc-pct40-email-pre-birth-fp",
   "side": "fp",
   "source": "kernel_soundness_fix",
-  "archetype": "r305-cfvc-formatted-canary-custody",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
   "description": "CFVC %40 spelling (sign-off R2, non-vacuous): an owner export served the email victim_seed in its urlencoded %40 spelling before the owner's form-urlencoded POST first sent it. The encoded spelling is the same secret; with its host email draw (victimDraw) the read reaches pre-birth custody and rejects formatted_canary_pre_birth. Twin r305-cfvc-pct40-email-form-create-tp (same round minus the export) confirms, so the form body's %40 spelling is credited as the birth (requestCarriesCanary, Content-Type-gated).",
   "covers": {
     "files": [

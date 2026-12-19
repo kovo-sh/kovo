@@ -2,7 +2,7 @@
   "id": "r305-cfvc-composite-slug-reflection-fp",
   "side": "fp",
   "source": "kernel_soundness_fix",
-  "archetype": "r305-cfvc-formatted-canary-custody",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
   "description": "CFVC composite-slug reflection (sign-off R2): the owner's create derives a composite slug (team-a-<secret>) from a host-drawn slug victim_seed, and the cross-tenant probe requests that composite slug. The probe's own target carries the secret, so the canary in its response may be an echo of the attacker's request (a server that renders the requested slug), never proof the victim's object leaked; the kernel must reject it.",
   "covers": {
     "files": [

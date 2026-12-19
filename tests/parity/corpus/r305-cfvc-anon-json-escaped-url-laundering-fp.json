@@ -2,7 +2,7 @@
   "id": "r305-cfvc-anon-json-escaped-url-laundering-fp",
   "side": "fp",
   "source": "kernel_soundness_fix",
-  "archetype": "r305-cfvc-formatted-canary-custody",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
   "description": "CFVC anonymous pre-birth sighting (sign-off R2, non-vacuous): a public feed served the reserved-domain httpsUrl victim_seed, JSON-escaped slashes, before the owner first sent it. A publicly served value is neither fresh nor victim-private; with its host httpsUrl draw (victimDraw) the read reaches pre-birth custody and rejects formatted_canary_pre_birth. Twin r305-cfvc-anon-json-escaped-url-fresh-tp (same round minus the feed) confirms.",
   "covers": {
     "files": [

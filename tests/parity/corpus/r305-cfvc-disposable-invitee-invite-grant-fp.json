@@ -2,7 +2,7 @@
   "id": "r305-cfvc-disposable-invitee-invite-grant-fp",
   "side": "fp",
   "source": "kernel_soundness_fix",
-  "archetype": "r305-cfvc-formatted-canary-custody",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
   "description": "CFVC disposable-user invite grant (sign-off R2): between the victim create and the cross-tenant read, the victim owner invites a host-minted disposable user (a reserved-domain <hex>@kovo-mint.invalid email: the attacker persona's own throwaway identity) into org-a and the invitation is accepted. The prober may now be a member, so the read is an entitled access, never a BOLA; the in-window grant firewall must veto it whatever the invitee spelling (intervening_share_or_grant), never credit the reserved-domain email as a victim canary.",
   "covers": {
     "files": [
