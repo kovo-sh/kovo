@@ -12,6 +12,9 @@
  *   - `unmodeled_envelope`: a body media type, path shape (dot / empty / matrix segment, encoded separator) or request
  *     target (fragment, second `?`, non-origin form) the grammar does not model, or a body with no `content-type` that
  *     is not a complete JSON object / array (OB-W2A prep 6: an undeclared JSON container reads as JSON).
+ * OB-R3 (GraphQL inline-argument plane): a JSON string leaf that IS one executable GraphQL document (the one spec parser,
+ * `core/graphql/lexer.ts`) lifts each inline argument literal to its own body slot ({@link graphqlDocumentSlots}); the
+ * leaf keeps the document with every lifted literal a hole, so any other spelling of a value still embeds in it.
  * C106: a query value spelling ONE syntactic `key:scalar` filter term (`query-filter-term.ts`) adds a second query slot
  * for its scalar (`filterKey` = the term's folded key) beside the whole-value slot, so the scalar is an exact slot that still
  * shares its plane with the value embedding it. The response side ({@link responseUriSlot}, {@link htmlAttrAddressSlots})
@@ -33,6 +36,11 @@ import {
   spelledJsonReading,
   type SpelledJsonLeaf,
 } from '../../core/json/wire-json.ts'
+import {
+  parseGraphqlExecutableDocument,
+  type GraphqlSelection,
+  type GraphqlValue,
+} from '../../core/graphql/lexer.ts'
 import { parseQueryFilterTerm } from '../../protocol/query-filter-term.ts'
 import { collectJsonLeavesBounded, KERNEL_JSON_WALK_MAX_DEPTH } from './bounded-json-walk.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
@@ -74,9 +82,21 @@ export interface AddressSlot {
   readonly exact: string
   /**
    * `text`: a path / query / form / header value; `json_string` / `json_number`: a JSON body leaf of that JSON type;
-   * `json_literal`: a JSON body boolean, `null`, or empty object / array, `exact` its JSON text (`true`, `null`, `{}`).
+   * `json_literal`: a JSON body boolean, `null`, or empty object / array, `exact` its JSON text (`true`, `null`, `{}`),
+   * or a lifted GraphQL inline `true` / `false` / `null` literal (the same spelling, never an object address);
+   * `graphql_document`: a JSON string leaf read as one GraphQL document, `exact` the document with each lifted inline
+   * literal a hole (it carries no value of its own: names, `$var` references, punctuation, comments);
+   * `graphql_string` / `graphql_number`: one lifted GraphQL inline argument literal, `exact` its decoded string or its
+   * verbatim number lexeme.
    */
-  readonly valueType: 'text' | 'json_string' | 'json_number' | 'json_literal'
+  readonly valueType:
+    | 'text'
+    | 'json_string'
+    | 'json_number'
+    | 'json_literal'
+    | 'graphql_document'
+    | 'graphql_string'
+    | 'graphql_number'
 }
 
 const slotOf = (carrier: AddressCarrier, exact: string): AddressSlot => ({
@@ -293,6 +313,113 @@ function jsonLeafSlot(carrier: AddressCarrier, leaf: BodyLeaf): AddressSlot {
   return { carrier, folded: folded.toLowerCase(), exact: spelling, valueType }
 }
 
+/** The hole a lifted literal leaves in its document; a document already holding U+0000 never lifts. */
+const LITERAL_HOLE = '\u0000'
+
+/** The argument value leaves of a document's selection sets, and what makes the document keep its leaf whole. */
+interface ArgumentWalk {
+  /** Each leaf's `keyPath` (`.`-joined as the lexer spells it) and whether it sits under a multi-element list. */
+  readonly paths: [string, boolean][]
+  /** Directives the walk met (the `@` count of the document must match: a variable-definition directive does not). */
+  directives: number
+  /** An enum argument value: a value the lexer records no literal span for, so it would hide in the document. */
+  enumValue: boolean
+}
+
+function valuePaths(v: GraphqlValue, path: string, listed: boolean, walk: ArgumentWalk): void {
+  if (v.kind === 'list' && v.items.length > 0) {
+    const many = listed || v.items.length > 1
+    v.items.forEach((x, i) => valuePaths(x, `${path}.${i}`, many, walk))
+  } else if (v.kind === 'object' && v.fields.length > 0) {
+    for (const f of v.fields) valuePaths(f.value, `${path}.${f.name}`, listed, walk)
+  } else {
+    walk.enumValue ||= v.kind === 'enum'
+    walk.paths.push([path, listed])
+  }
+}
+
+/** Every field and selection-directive argument value leaf of `selections`, any depth. */
+function selectionPaths(selections: readonly GraphqlSelection[], walk: ArgumentWalk): void {
+  for (const s of selections) {
+    walk.directives += s.directives.length
+    const args = s.kind === 'field' ? s.args : []
+    for (const a of [...args, ...s.directives.flatMap(d => d.args)])
+      valuePaths(a.value, a.name, false, walk)
+    if (s.kind !== 'spread') selectionPaths(s.selections, walk)
+  }
+}
+
+/**
+ * OB-R3: the slots of a JSON string leaf (`slotPath`, `listed`) that is one executable GraphQL document, or `null` to
+ * keep the leaf whole. Each inline argument literal (`core/graphql/lexer.ts` `literalSpans`) becomes its own slot at
+ * `<slotPath>(<keyPath>)`: `exact` the decoded string, the verbatim number lexeme, or `true` / `false` / `null` (a
+ * `json_literal`: the same spelling as JSON's); `folded` a number's round-trip numeral. The leaf itself becomes a `graphql_document` slot whose `exact` is the document with
+ * each lifted literal replaced by {@link LITERAL_HOLE}, so a value spelled by any other token or comment still embeds
+ * there, and the holes with the lifted slots spell the document back (a hole's `keyPath` is read off its context).
+ * Only a document whose every value is a lifted literal lifts, so the `graphql_document` slot carries no value: names,
+ * `$var` references, punctuation, comments and holes. The leaf stays whole (fail closed) on: a parse failure or a
+ * past-budget document; more than one operation (which runs is not this grammar's to pick); an argument path bound
+ * twice anywhere (a first-wins and a last-wins reader disagree, and two slot carriers would alias); an enum argument
+ * value, a variable default, an operation / fragment directive argument or a variable-definition directive (values the
+ * lexer records no literal span for); a string or number token outside a literal span (a description); a number a
+ * double cannot carry; no literal at all.
+ */
+function graphqlDocumentSlots(text: string, slotPath: string, listed: boolean): AddressSlot[] | null {
+  if (text.includes(LITERAL_HOLE)) return null
+  const doc = parseGraphqlExecutableDocument(text, null)
+  if (!doc.ok || doc.operations.length !== 1 || doc.literalSpans.length === 0) return null
+  const { operations, fragments } = doc.definitions
+  const walk: ArgumentWalk = { paths: [], directives: 0, enumValue: false }
+  for (const d of [...operations, ...fragments.values()]) {
+    if (d.directives.some(x => x.args.length > 0)) return null
+    walk.directives += d.directives.length
+    selectionPaths(d.selections, walk)
+  }
+  const listedAt = new Map(walk.paths)
+  const marks = doc.tokens.filter(t => t.kind === 'punct' && t.value === '@').length
+  const defaulted = operations.some(op => op.variables.some(x => x.defaultValue !== null))
+  if (walk.enumValue || defaulted || marks !== walk.directives || listedAt.size !== walk.paths.length)
+    return null
+  const starts = new Set(doc.literalSpans.map(s => s.start))
+  const valued = (t: { readonly kind: string }) => t.kind !== 'name' && t.kind !== 'punct'
+  if (doc.tokens.some(t => valued(t) && !starts.has(t.start))) return null
+  const slots: AddressSlot[] = []
+  let skeleton = ''
+  let from = 0
+  for (const span of doc.literalSpans) {
+    const keyPath = span.keyPath.join('.')
+    const under = listedAt.get(keyPath)
+    const numeric = span.valueKind === 'number'
+    if (under === undefined || span.start < from || (numeric && typeof span.value !== 'number'))
+      return null
+    const lexeme = text.slice(span.start, span.end)
+    const exact = span.valueKind === 'string' ? String(span.value) : lexeme
+    const valueType = numeric
+      ? 'graphql_number'
+      : span.valueKind === 'string'
+        ? 'graphql_string'
+        : 'json_literal'
+    const carrier: AddressCarrier = {
+      plane: 'body_json',
+      slotPath: `${slotPath}(${keyPath})`,
+      listed: listed || under,
+    }
+    const folded = (numeric ? String(span.value) : exact).toLowerCase()
+    slots.push({ carrier, folded, exact, valueType })
+    skeleton += text.slice(from, span.start) + LITERAL_HOLE
+    from = span.end
+  }
+  skeleton += text.slice(from)
+  const carrier: AddressCarrier = { plane: 'body_json', slotPath, listed }
+  const document: AddressSlot = {
+    carrier,
+    folded: skeleton.toLowerCase(),
+    exact: skeleton,
+    valueType: 'graphql_document',
+  }
+  return [document, ...slots]
+}
+
 function jsonLeaves(root: unknown, sink: Sink): PlaneResult {
   const leaves = collectJsonLeavesBounded(literalLeaves(root, 0))
   if (leaves.kind === 'exhausted') return gapOf('unreadable_plane')
@@ -301,7 +428,11 @@ function jsonLeaves(root: unknown, sink: Sink): PlaneResult {
     const read = typeof leaf.value === 'string' ? readBodyLeaf(leaf.value) : null
     if (read === null) return gapOf('unreadable_plane')
     const carrier: AddressCarrier = { plane: 'body_json', slotPath: leaf.path, listed: leaf.listed }
-    sink.slots.push(jsonLeafSlot(carrier, read))
+    const lifted =
+      read.valueType === 'json_string'
+        ? graphqlDocumentSlots(read.spelling, leaf.path, leaf.listed)
+        : null
+    sink.slots.push(...(lifted ?? [jsonLeafSlot(carrier, read)]))
     if (leaf.key) sink.incidental.push(leaf.key.toLowerCase())
   }
   return OK
