@@ -3,8 +3,8 @@
  * PASS cache for gate units (one fast-test file, one static lane). The gate typecheck is out of scope (S2b-1): the
  * native compiler it runs is untraceable, so it would only ever log `uncacheable` and skew the shadow lift.
  *
- * `KOVO_GATE_UNIT_CACHE=off|shadow|enforce` (unset: `off` in a bare runner; every role-dispatched gate gets `shadow`
- * unless the coordinator runs with `enforce`, remote-gate-memo.mts `dispatchedGateUnitMode`). `shadow` runs EVERY unit exactly as before
+ * `KOVO_GATE_UNIT_CACHE=off|shadow|enforce` (unset: `off` in a bare runner; every role-dispatched gate gets `enforce`
+ * unless the coordinator runs with `shadow` / `off`, remote-gate-memo.mts `dispatchedGateUnitMode`). `shadow` runs EVERY unit exactly as before
  * and, around it: (1) looks the unit up in the local store (`$KOVO_CACHE_DIR/gate-unit-cache/`), (2) traces every input the
  * unit's processes read (`scripts/lib/test-import-trace.mts` unit tracer), (3) logs what an enforcing cache would
  * have done (`GATE_UNIT_SHADOW unit=… would=hit|miss|fresh|uncacheable reason=… cpu_ms=…`), and (4) records a

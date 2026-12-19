@@ -450,7 +450,7 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
     })
   const first = open('merge', 'run-a')
   assert.ok(first, say.join('\n'))
-  assert.ok(first.seedLines.includes('export KOVO_GATE_UNIT_CACHE=shadow'))
+  assert.ok(first.seedLines.includes('export KOVO_GATE_UNIT_CACHE=enforce'))
   assert.ok(first.seedLines.includes("export KOVO_GATE_UNIT_PRODUCER='merge:run-a'"))
   const a = runNode('node-a', 'merge:run-a')
   assert.deepEqual(a.lookup, { would: 'miss', reason: 'no_entry' })
@@ -468,7 +468,7 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   assert.equal(first.take('unrelated'), false)
   assert.equal(
     first.settle(0),
-    'GATE_UNIT_TRANSPORT role=merge run=run-a mode=shadow shipped=0 pulled=1',
+    'GATE_UNIT_TRANSPORT role=merge run=run-a mode=enforce shipped=0 pulled=1',
   )
 
   const second = open('pre-enqueue', 'run-b')

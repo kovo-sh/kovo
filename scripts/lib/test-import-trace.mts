@@ -347,7 +347,8 @@ export function installUnitTrace(outDir: string): void {
     node: process.version,
     exec: process.execPath,
   })
-  // The tracer and its preload host load before the resolve hook exists: they are inputs too. An injected tracer
+  // The tracer and its preload host load before the resolve hook exists: they are noted too (a copy at a tree root's
+  // harness path is dropped as harness, `gate-unit-cache-tracer-hooks.mts` TRACER_HARNESS_FILES). An injected tracer
   // (URL token) is the very file its parent installed from, so only a root preload notes it (in a nested unit root
   // the injected file is the OUTER unit's plumbing, whose unanswered handshake fails the outer unit closed).
   if (urlToken === null) {

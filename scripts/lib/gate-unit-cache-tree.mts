@@ -39,6 +39,8 @@ export type HarnessLane = 'test' | 'static'
  *           quarantine manifest feeds the runner's pass bit (`checkQuarantineManifest`), and the runner that loads it is
  *           a `.sh` root whose inline imports are never scanned.
  *   static: the static-check runner and its shared program cache.
+ * Every lane also keys the unit tracer (its import closure): its own modules are harness, never per-unit reads
+ * (`gate-unit-cache-tracer-hooks.mts` TRACER_HARNESS_FILES).
  */
 export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
   test: [
@@ -49,8 +51,13 @@ export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
     'scripts/lib/leak-detector-preload.ts',
     'scripts/lib/fast-test-shared-program-hook.mts',
     'scripts/test-tiers.ts',
+    'scripts/lib/test-import-trace.mts',
   ],
-  static: ['scripts/run-static-checks.ts', 'scripts/lib/static-program-cache.mts'],
+  static: [
+    'scripts/run-static-checks.ts',
+    'scripts/lib/static-program-cache.mts',
+    'scripts/lib/test-import-trace.mts',
+  ],
 }
 
 /**

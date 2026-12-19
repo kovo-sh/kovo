@@ -228,7 +228,7 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   assert.ok(pulled.every(l => first.take(l)))
   assert.equal(
     first.settle(0),
-    'GATE_UNIT_TRANSPORT role=merge run=run-a mode=shadow shipped=0 pulled=1',
+    'GATE_UNIT_TRANSPORT role=merge run=run-a mode=enforce shipped=0 pulled=1',
   )
 
   const second = open('pre-enqueue', 'run-b')

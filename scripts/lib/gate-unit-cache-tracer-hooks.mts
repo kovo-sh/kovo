@@ -283,9 +283,21 @@ function noteOp(st: UnitState, raw: RawFs, p: unknown, deep: boolean, op: ReadOp
   }
 }
 
+/**
+ * The unit tracer's own modules at a checkout's harness path: every lane's harness key carries them
+ * (`gate-unit-cache-tree.mts` HARNESS_ROOTS), so a tree root's copy is harness, never a per-unit read, whichever tracer
+ * copy (this checkout's, or an outer unit's injected one) loaded it.
+ */
+const TRACER_HARNESS_FILES = [
+  'scripts/lib/test-import-trace.mts',
+  'scripts/lib/gate-unit-cache-tracer-hooks.mts',
+  'scripts/lib/gate-unit-cache-host-paths.mts',
+] as const
+
 function noteAbs(st: UnitState, raw: RawFs, abs: string, deep: boolean, op: ReadOp): void {
   const hit = classify(st, abs)
   if (hit === undefined) return noteOutside(st, raw, abs, deep, op)
+  if (hit.kind === 'tree' && TRACER_HARNESS_FILES.some(f => abs === join(hit.dir, f))) return
   // A tree path already read was already resolved through its links.
   if (hit.kind === 'tree' && !noteTreeRead(st, raw, hit.dir, abs, deep)) return
   // A path through a symlink also reads where it resolves, an own / deps path too: a link into the tree is a tree
