@@ -40,10 +40,10 @@ export function resolveBenignReadPath(f: BenignReadPathFacts): BenignReadPathRes
   if (f.benignFieldPath.length > 0 && readPath(payload, f.benignFieldPath).found) {
     return { path: f.benignFieldPath }
   }
-  const lead = `benignReadPath omitted and the role:'twinRead' readback has no leaf at benignFieldPath "${f.benignFieldPath.join('.')}"`
+  const lead = `benignReadPath omitted and the twinRead readback has no leaf at benignFieldPath "${f.benignFieldPath.join('.')}"`
   if (payload === undefined) {
     return {
-      gap: `${lead}: role:'twinRead' is not a decodable read (REST GET, GraphQL / tRPC query); ${FIX}`,
+      gap: `${lead}: the twinRead slot is not a decodable read (REST GET, GraphQL / tRPC query); ${FIX}`,
     }
   }
   const at = f.benignValue === undefined ? [] : [...new Set(leafPathsEqual(payload, f.benignValue))]

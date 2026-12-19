@@ -126,7 +126,7 @@ function dialFixture(
         }
         readCappedResponseBody({
           wire: res, headers, cap: o.cap, label: 'Fixture HTTP/1.1 response', isDone: () => done,
-          wireComplete: () => res.complete, cancelWire: () => res.destroy(), fail,
+          wireComplete: () => res.complete, cancelWire: () => res.destroy(), trailers: () => res.trailers, fail,
           settle: read => {
             done = true
             resolve({ ...base, ...read })

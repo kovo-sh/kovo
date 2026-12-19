@@ -169,7 +169,7 @@ const script = `
     method: 'POST', url: '/api/records', json: { note: canary },
     headers: { 'X-Inertia': 'true' },
   }); kovo.bind({ victimSetup: created });
-  const rec = created.json();
+  const rec = (await created.json());
   kovo.bind({ control: await kovo.http('victim', {
     method: 'GET', url: '/api/records/' + rec.id, headers: { 'X-Inertia': 'true' },
   }) });

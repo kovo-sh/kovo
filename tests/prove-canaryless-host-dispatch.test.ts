@@ -34,6 +34,8 @@ import type {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { plantedWriteAnchorOf } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 
+const CALL = { oracle: 'cross_tenant_read', mode: 'read' } as const
+
 const ID = '0b5e9c4e-6f0e-4d1f-9a43-3f2c1d7e8a90'
 const PK = '7301'
 const MARKER = 'kovo_tc_5f0c2a9e7b1d4c3a8e6f9b2d1c0a7e4f'
@@ -126,11 +128,18 @@ describe('dispatchCanarylessRound', () => {
     const tagged = { kind: 'probe', probe } as const
     // A read with no host string mint planted by another persona is no disclosure claim (host custody untouched).
     for (const mode of ['read', 'delete'] as const) {
-      const out = await dispatchCanarylessRound(untouchableCore, state, mode, tagged, '/d/:id')
+      const out = await dispatchCanarylessRound(
+        untouchableCore,
+        state,
+        CALL,
+        mode,
+        tagged,
+        '/d/:id',
+      )
       assert.deepEqual(out, { kind: 'not_applicable' }, mode)
     }
     const untagged = { kind: 'missing_probe_tag', candidates: [probe] } as const
-    const out = await dispatchCanarylessRound(untouchableCore, state, 'write', untagged, '/d')
+    const out = await dispatchCanarylessRound(untouchableCore, state, CALL, 'write', untagged, '/d')
     assert.deepEqual(out, { kind: 'not_applicable' })
   })
 })

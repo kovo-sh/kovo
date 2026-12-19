@@ -170,7 +170,7 @@ describe('browser_exec stored-XSS planting write binding', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const id = (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json().id
+        const id = (await (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
         await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })
         await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })`,
     })

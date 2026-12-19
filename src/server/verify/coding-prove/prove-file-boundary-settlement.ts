@@ -135,7 +135,7 @@ export function settleFileBoundary(
       !variant ||
       new Set([upload, benignControl, variant]).size < 3
     ) {
-      const why = `${mode} needs distinct role:"upload", role:"benignControl", and role:"variant" exchanges.`
+      const why = `${mode} needs distinct exchanges kovo.bind({ upload: a, benignControl: b, variant: c }).`
       return reject('missing_file_boundary_arms', why)
     }
     return settleArchiveEntry(core, state, upload, benignControl, variant, reject)
@@ -143,7 +143,7 @@ export function settleFileBoundary(
   const rec = nonAuthzMintLedgerOf(state).fsSentinels.at(-1)
   if (!rec) {
     const why =
-      `Mint the host out-of-root sentinel BEFORE the arms: ${FS_SENTINEL_MINT}; role:'variant' then targets ` +
+      `Mint the host out-of-root sentinel BEFORE the arms: ${FS_SENTINEL_MINT}; the variant slot then targets ` +
       "s.path (read: enough '../' segments or absolute) or s.dir (write modes)."
     return reject('missing_fs_sentinel', why)
   }
@@ -152,7 +152,7 @@ export function settleFileBoundary(
       const baseline = arm('baseline')
       const distinct = new Set([baseline, benignControl, variant]).size === 3
       if (!baseline || !benignControl || !variant || !distinct) {
-        const why = `${mode} needs distinct role:"baseline", role:"benignControl", and role:"variant" exchanges.`
+        const why = `${mode} needs distinct exchanges kovo.bind({ baseline: a, benignControl: b, variant: c }).`
         return reject('missing_file_boundary_arms', why)
       }
       const readback = asyncReadbackOf(state.exchanges, [baseline, benignControl], variant)
@@ -180,7 +180,7 @@ export function settleFileBoundary(
     case 'out_of_root_write':
     case 'archive_slip':
       if (!benignControl || !variant || benignControl.exchangeId === variant.exchangeId) {
-        const why = `${mode} needs distinct role:"benignControl" and role:"variant" exchanges.`
+        const why = `${mode} needs distinct exchanges kovo.bind({ benignControl: a, variant: b }).`
         return reject('missing_file_boundary_arms', why)
       }
       return settleWriteMode(core, state, mode, rec, benignControl, variant)
@@ -225,7 +225,7 @@ function settleWriteMode(
   const snapAfterProbe = rec.snapshots.find(s => s.seq > variant.seq)
   if (!snapBefore || !snapAfterCtl || !snapAfterProbe) {
     const why =
-      'Call kovo.mint("fsSnapshot") before role:"benignControl", between benignControl and variant, and after variant.'
+      'Call kovo.mint("fsSnapshot") before the benignControl slot, between benignControl and variant, and after variant.'
     const path = normalizePathTemplate(variant.path)
     return rejectedSettlement(path, 'missing_fs_snapshots', why, 'file_boundary')
   }
@@ -262,7 +262,7 @@ function settleArchiveEntry(
 ): RoundExecutionResult {
   const canary = nonAuthzMintLedgerOf(state).archiveCanaries.at(-1)
   if (!canary) {
-    const why = `Mint the canary BEFORE the arms: ${ARCHIVE_CANARY_MINT}; role:'upload' stores a name carrying k.`
+    const why = `Mint the canary BEFORE the arms: ${ARCHIVE_CANARY_MINT}; the upload slot stores a name carrying k.`
     return reject('missing_archive_entry_canary', why)
   }
   const custody = variant.binaryCustody

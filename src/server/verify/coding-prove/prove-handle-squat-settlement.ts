@@ -93,7 +93,7 @@ export async function settleHandleSquat(
         rejectedSettlement(
           pathTemplate,
           tagged.length === 0 ? 'missing_witness_role' : 'ambiguous_witness_role',
-          `${witness} needs exactly one exchange tagged role: '${role}' (got ${tagged.length}); ` +
+          `${witness} needs exactly one exchange bound as kovo.bind({ ${role}: res }) (got ${tagged.length}); ` +
             `witness order: ${roles.join(' > ')}`,
         ),
         roundRoleSlotGap(deps.declaredPersonaIds, state.exchanges, 'role_tag', slots),
@@ -139,7 +139,8 @@ export async function settleHandleSquat(
     return rejectedSettlement(
       pathTemplate,
       'missing_mutation_canary',
-      `pre_registration needs kovo.mint('mutationCanary') carried by principal_a's role: 'attackerWrite' exchange`,
+      `pre_registration needs kovo.mint('mutationCanary') carried by principal_a's attackerWrite exchange ` +
+        '(kovo.bind({ attackerWrite: res }))',
     )
   await deps.ensureAnonControl(probe, [
     victimCanary,

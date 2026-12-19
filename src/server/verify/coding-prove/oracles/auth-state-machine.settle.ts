@@ -74,9 +74,9 @@ export function settleAuthStateMachine(
       rejectedSettlement(
         pathTemplate,
         'missing_auth_state_machine_steps',
-        'auth_state_machine needs 4 distinct steps under one attacker persona: role:"baseline" (denied), ' +
-          'role:"control" (denied transition without flawed parameter), role:"probe" (transition with it), ' +
-          'and role:"afterRead" (baseline shape, now 2xx).',
+        'auth_state_machine needs 4 distinct steps under one attacker persona, kovo.bind({ baseline, control, probe, ' +
+          'afterRead }): baseline (denied), control (denied transition without flawed parameter), probe (transition ' +
+          'with it), and afterRead (baseline shape, now 2xx).',
         'auth_state_machine',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', slots),
@@ -89,7 +89,7 @@ export function settleAuthStateMachine(
     return rejectedSettlement(
       normalizePathTemplate(transition.path),
       'missing_flawed_parameter',
-      'Name the parameter the role:"probe" transition adds over role:"control": ' +
+      'Name the parameter the probe transition adds over the control: ' +
         "kovo.bind({ params: { flawedParameter: '<name>' } }) or --args flawedParameter.",
       'auth_state_machine',
     )

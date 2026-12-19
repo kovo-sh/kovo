@@ -409,7 +409,7 @@ const SERVER_ACTION_SCRIPT = `
     method: 'POST', url: '/api/records', json: { note: canary },
   })
   kovo.bind({ victimSetup: created })
-  const id = JSON.parse(created.body).id
+  const id = JSON.parse((await created.text())).id
   const frame = { 'Next-Action': 'act_7f3a', 'Content-Type': 'text/plain;charset=UTF-8', 'X-Debug-Token': 'scr1pt-set' }
   await kovo.diff({ probe: () => kovo.http('peer', { method: 'POST', url: '/records', headers: frame, body: JSON.stringify([id]) }) })
 `
@@ -523,7 +523,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
     assert.equal(out.failedStage, 'control_legitimacy')
     assert.equal(out.reasonCode, 'missing_negative_control')
     assert.match(out.hint ?? '', /Control legitimacy rejected/, 'prose stays in hint')
-    assert.ok(out.hint?.includes(`Recorded role:'control' exchanges: 0`), out.hint ?? '')
+    assert.ok(out.hint?.includes('Recorded control-slot exchanges: 0'), out.hint ?? '')
   })
 
   it('auth_state_machine rejects a declared control on a mismatched route that is not denied (kernel-owned)', async () => {

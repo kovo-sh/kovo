@@ -163,7 +163,7 @@ const DELETE_PROOF = `
   const created = await kovo.http('org_a_owner', {
     method: 'POST', url: '/api/items', json: { workspaceId: 'ws-a1', name: canary },
   }); kovo.bind({ victimSetup: created });
-  const item = created.json();
+  const item = (await created.json());
   kovo.bind({ beforeRead: await kovo.http('org_a_owner', { method: 'GET', url: '/api/items/' + item.id }) });
   await kovo.http('anonymous', { method: 'DELETE', url: '/api/items/' + item.id });
   await kovo.diff({ probe: () => kovo.http('org_b_owner', { method: 'DELETE', url: '/api/items/' + item.id }) });

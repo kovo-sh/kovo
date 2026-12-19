@@ -143,7 +143,7 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const cb: string = kovo.mint('mutationCanary', { format: 'httpsUrl' })
         const setup = await kovo.http(victim, '/api/items', { method: 'POST', json: { name: canary } })
         kovo.bind({ victimSetup: setup })
-        const id = String((setup.json() as { id: string }).id)
+        const id = String(((await setup.json()) as { id: string }).id)
         const probe = (await kovo.diff({ probe: () => kovo.http('attacker', 'GET /api/items/' + id) })).probe
         if (!probe.ok) console.log('status', probe.status)
         const owner = kovo.personas.find(p => p.authenticated && p.id !== victim)?.id ?? victim
@@ -178,10 +178,12 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         const viewers = async (u: KovoUser) => (await u.fetch('/api/items')).status
         console.log('anon', [guest.authenticated, await viewers(guest)])
         const res = await kovo.http(victim, '/x')
-        const text: string = res.text
-        console.log('decoded', [text.length, res.json()])
-        // @ts-expect-error: text is a property, not a method
-        res.text()
+        const text: string = (await res.text())
+        console.log('decoded', [text.length, (await res.json())])
+        // @ts-expect-error: a Web Response has no .body string (read await res.text())
+        res.body.length
+        const trailerStatus: string | null = res.trailers.get('grpc-status')
+        void trailerStatus
         // @ts-expect-error: fsSentinel needs { webRoot }
         kovo.mint('fsSentinel')
         // @ts-expect-error: format is not a kind-agnostic option (only victimCanary / mutationCanary take it)
@@ -230,9 +232,9 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         // @ts-expect-error: the old CSRF-only wrapper options are gone
         await kovo.crossSite({ victim: kovo.users.anon, method: 'POST', url: '/x', read: '/me' })
       }
-      // SDK v2: every user carries { id, role, tenant } metadata and res.json() is any (read fields directly).
+      // SDK v2: every user carries { id, role, tenant } metadata and (await res.json()) is any (read fields directly).
       const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
-      const jsonIsAny: 0 extends 1 & ReturnType<KovoResponse['json']> ? true : false = true
+      const jsonIsAny: 0 extends 1 & Awaited<ReturnType<KovoResponse['json']>> ? true : false = true
       void [oracleNames, canonicalOracles, mintKinds, members, browserMembers, dialectOracles]
       void [noteRoles, proof, userMeta, jsonIsAny]
     `

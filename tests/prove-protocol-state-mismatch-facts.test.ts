@@ -61,7 +61,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
       'csrf_bypass',
       `
       const c = kovo.mint('mutationCanary')
-      const token = (await kovo.http('victim', '/csrf')).json().token
+      const token = (await (await kovo.http('victim', '/csrf')).json()).token
       kovo.bind({ control: await kovo.http('victim', '/api/a', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' } }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/b', { method: 'POST', json: { name: 'anon' } }) })
       kovo.bind({ beforeRead: await kovo.http('victim', '/api/b') })
@@ -87,7 +87,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
       'step_up_bypass',
       `
       const c = kovo.mint('mutationCanary')
-      const token = (await kovo.http('victim', '/csrf')).json().token
+      const token = (await (await kovo.http('victim', '/csrf')).json()).token
       kovo.bind({ control: await kovo.http('victim', '/api/b', { method: 'POST', headers: { 'x-csrf-token': token }, json: { name: 'ctl' } }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', '/api/b', { method: 'POST', json: { name: 'anon' } }) })
       kovo.bind({ beforeRead: await kovo.http('victim', '/api/b') })
@@ -107,7 +107,7 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     )
     assert.match(hint, /Sibling protocol_state oracles: .*csrf_bypass needs control, /, brief(out))
     assert.ok(hint.includes('probe POST /api/b'), brief(out))
-    assert.ok(hint.includes("step_up_bypass: role:'wrongFactor'"), brief(out))
+    assert.ok(hint.includes('step_up_bypass: kovo.bind slots wrongFactor'), brief(out))
     assertSecretFree(hint)
   })
 })

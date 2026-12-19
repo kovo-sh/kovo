@@ -24,6 +24,7 @@ import {
   responseCredentialAttestationOf,
   responseEgressAttestationOf,
   responseHeaderCustodyOf,
+  responseTrailersOf,
   responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
 import {
@@ -36,7 +37,7 @@ import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import { bodyTruncatedMark } from '../coding-prove/prove-response-helpers.ts'
+import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import {
   credentialCustodySnapshotOf,
   recordFactCredentialCustody,
@@ -137,6 +138,7 @@ export function recordBrokerProveHop(hop: {
     headers: { ...view.headers, ...mark, [EXCHANGE_ID_HEADER]: hop.exchangeId },
     body: view.body,
     ...responseBinaryCustodyOf(res),
+    ...responseTrailersOf(res),
     ...responseHeaderCustodyOf(res),
     ...responseCredentialAttestationOf(res),
     ...responseWireRequestAttestationOf(hop.scriptRequest.headers, hop.brokerRequest, res),

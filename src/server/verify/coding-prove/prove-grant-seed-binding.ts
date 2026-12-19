@@ -19,7 +19,9 @@
  * Origin custody: only a marker under host `DbPlant` custody (every owner persona's vault attests its one planted
  * row) binds. A pre-existing marker the owner merely reads back (`unattested_read_seed`: an operator recipe marker, or
  * a shared object an admin persona can read) is never promoted to a trusted owner seed: settlement counts it and
- * names the missing victim canary instead.
+ * names the missing victim canary instead. Canary-less R3: the block yields only to the round's kernel-CONFIRMED
+ * canary-less causal read (`unattestedReadSeedYields`), e.g. a pre-seeded `wire_attested_private` projection the kernel
+ * attests from wire denials alone, never from the marker; any other canary-less outcome keeps the typed seed witness.
  *
  * Prober-write anti-forgery: a marker any principal outside its owner personas ever sent in a request (this round, or
  * any earlier round / sibling worker on the run-wide host fact log) never binds: the owner's readback may then serve a
@@ -50,6 +52,9 @@ export const GRANT_SEED_TIER_REFUSED_COUNTER = 'coding_prove.tenancy.grant_seed_
 export const ORIGIN_PROVENANCE_CLASSIFIED_COUNTER = 'coding_prove.origin_provenance_classified'
 /** Settlement counter: an owner readback of a marker without `DbPlant` custody refused as a victim seed. */
 export const UNATTESTED_READ_SEED_BLOCKED_COUNTER = 'coding_prove.unattested_read_seed_blocked'
+/** Settlement counter: a blocked `unattested_read_seed` round the kernel confirmed on wire custody alone (R3 lift). */
+export const UNATTESTED_READ_SEED_WIRE_LIFTED_COUNTER =
+  'coding_prove.unattested_read_seed_wire_lifted'
 
 /**
  * A same-tenant (owner, probe) role pair the host hands the kernel, mirroring `tenancy-canary.ts`'s same-tenant gates
@@ -112,6 +117,22 @@ export function countGrantSeedOrigin(
   onCounter?.(ORIGIN_PROVENANCE_CLASSIFIED_COUNTER)
   if (b.kind === 'unattested_read_seed')
     onCounter?.(UNATTESTED_READ_SEED_BLOCKED_COUNTER, b.blockedMarkers)
+}
+
+/**
+ * Whether a settled canary-less causal result may stand for a round whose grant seed binding is `b` (C106 / R3 lift).
+ * An `unattested_read_seed` marker never binds as a victim seed; only the kernel's confirmation of the round's causal
+ * claim (attested from wire custody, never from the marker) lifts that block. A rejected causal outcome yields to the
+ * typed seed custody witness (the actionable fault: seed the object under host `DbPlant` custody). Any other binding: yes.
+ */
+export function unattestedReadSeedYields(
+  b: GrantSeedBinding,
+  causal: { readonly confirmed: boolean },
+  onCounter: ((name: string, delta?: number) => void) | undefined,
+): boolean {
+  if (b.kind !== 'unattested_read_seed') return true
+  if (causal.confirmed) onCounter?.(UNATTESTED_READ_SEED_WIRE_LIFTED_COUNTER)
+  return causal.confirmed
 }
 
 /** The settlement hint of a `tier_refused` grant seed (persona ids + roles only, never markers or credentials). */

@@ -32,5 +32,5 @@ export function settleRbacAutoMatrix(
 ): Promise<RoundExecutionResult> {
   const adoption = rbacAutoMatrixAdoption(state)
   const read = autoMatrixRead(core, input, usedPlaintexts)
-  return settleWithAutoMatrix(core, state, settled, adoption, read)
+  return settleWithAutoMatrix(core, state, input, settled, adoption, read)
 }

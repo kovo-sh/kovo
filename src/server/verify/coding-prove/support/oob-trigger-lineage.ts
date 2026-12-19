@@ -86,7 +86,7 @@ export function oobProbeReadbackOf(
 
 /** Where an independent inert control goes (single-hop and multi-step create -> trigger rounds alike). */
 const INERT_ARM_HINT =
-  "Send it bare in its OWN role:'control' exchange on the probe's route + slot; for a create -> trigger flow run " +
+  "Send it bare in its OWN control exchange (the kovo.diff control arm) on the probe's route + slot; for a create -> trigger flow run " +
   "the control arm's create (inert token) and its trigger before the probe arm's create (live URL) and trigger."
 
 /**
@@ -281,7 +281,8 @@ export function oobTriggerLineageFact(lineage: OobTriggerLineage): string {
     case 'unbound':
       return (
         `storedTriggerLineage=${lineage.reason}: the probe's callback landed past its create window and could not ` +
-        "be bound to a recorded role:'afterRead' trigger hop that started before it, followed by a silent inert " +
+        'be bound to a recorded afterRead trigger hop (kovo.bind({ afterRead: res })) that started before it, followed ' +
+        'by a silent inert ' +
         'control that ran its own create -> trigger first. '
       )
     default:

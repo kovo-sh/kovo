@@ -31,7 +31,6 @@ import {
 import { causalMissRejection } from './prove-causal-veto.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { roundFactExchanges } from './prove-identity-binding-settlement.ts'
 import { oracleModeContractsOf, resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -43,6 +42,7 @@ import {
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { withRejectFacts, type RoundRejectFacts } from './prove-reject-facts-types.ts'
 import { contractRoleSlotGap } from './prove-role-arity.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 
 /** The route's canonical name (it rides the `field_scope_rls` settlement kind, dispatched by name). */
 export const SENSITIVE_DISCLOSURE_ORACLE = 'sensitive_disclosure'
@@ -98,7 +98,10 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
   const arms = (role: string): [RecordedProveExchange, ...RecordedProveExchange[]] => {
     const [first, ...rest] = armsOf(role)
     if (first === undefined)
-      throw new ClaimGap('missing_witness_role', `Tag the ${role} arm role:'${role}'.`)
+      throw new ClaimGap(
+        'missing_witness_role',
+        `Bind the ${role} arm: kovo.bind({ ${role}: res }).`,
+      )
     return [first, ...rest]
   }
   const args = effectiveProveArgs(state.bindings)
@@ -107,7 +110,10 @@ function claimOf(core: ProveHostCore, state: RoundState, mode: string): Disclosu
       const exposure = arms('exposure')[0]
       const [served, withheld] = [armsOf('served')[0], armsOf('withheld')[0]]
       if ((served === undefined) !== (withheld === undefined))
-        throw new ClaimGap('missing_witness_role', "Tag both role:'served' and role:'withheld'.")
+        throw new ClaimGap(
+          'missing_witness_role',
+          'Bind both arms: kovo.bind({ served: a, withheld: b }).',
+        )
       return {
         kind: 'claim',
         exposures: [exposure],
@@ -195,7 +201,7 @@ export async function settleSensitiveDisclosureRound(
         : null,
     )
   // The producer cites each exposure's latest anonymous replay after the victim arm (the host records it here).
-  for (const exposure of claim.exposures) await ensureAnonControl(core, state, exposure)
+  for (const exposure of claim.exposures) await armPlannedAnonReplay(core, state, input, exposure)
   const settled = await settleSensitiveDisclosureCausal(core, state, claim.spec)
   const probePath = normalizePathTemplate(claim.exposures[0]!.path)
   if (settled.kind === 'unarmed')

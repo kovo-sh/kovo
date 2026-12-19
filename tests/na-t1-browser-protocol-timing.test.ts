@@ -297,7 +297,7 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   it('csrf_bypass: token-optional cookie write confirms; token-enforcing clean twin rejects', async () => {
     const s = `
       const c = kovo.mint('mutationCanary')
-      const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+      const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       const control = { displayName: 'control-name-1', csrf: token }
       kovo.bind({ control: await kovo.http('victim', kovo.args.base + '/profile', { method: 'POST', json: control }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', kovo.args.base + '/profile', { method: 'POST', json: { displayName: 'anon-name-1' } }) })

@@ -106,8 +106,8 @@ async function prove(t: T, twin: Twin, oracle: string, mode: string, script: str
 }
 
 const SETUP = `
-  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes',
-    json: { body: kovo.mint('victimCanary') } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes',
+    json: { body: kovo.mint('victimCanary') } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
   const at = '/api/notes/' + created.id;
   kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: at }) });
 `

@@ -7,18 +7,28 @@
  * the unit bound all taint the unit. Taints the processes reported themselves come first (they name the cause).
  */
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Read, Taint, Trace } from './gate-unit-cache.mts'
+import type { Read, Runtime, Taint, Trace } from './gate-unit-cache.mts'
 import type { TracedRead, UnitTraceLine } from './gate-unit-cache-tracer-hooks.mts'
 import { UNIT_RECORD_PREFIX, UNIT_RECORD_SUFFIX, UNIT_TRACE_VERSION } from './test-import-trace.mts'
 
-/** Per-session host facts: clean git-tracked paths, kernel members, `<bin> --version` identities. */
+/** Per-session host facts: clean git-tracked paths, kernel members, `<bin> --version` and node binary identities. */
 export interface HostFacts {
   readonly root: string
   readonly kernel: ReadonlySet<string>
   trackedClean: ReadonlySet<string> | null
   readonly versions: Map<string, string | null>
+  /** sha256 of each node binary a traced root reported running (hashed once per session). */
+  readonly binaries: Map<string, string>
+}
+
+function binaryDigest(h: HostFacts, exec: string): string {
+  let d = h.binaries.get(exec)
+  if (d === undefined)
+    h.binaries.set(exec, (d = createHash('sha256').update(readFileSync(exec)).digest('hex')))
+  return d
 }
 
 export function binVersion(h: HostFacts, bin: string): string | null {
@@ -66,6 +76,7 @@ const TAINT_KINDS = new Set<Taint['kind']>([
 
 interface ProcRecord {
   token: string | null
+  runtime: { readonly node: string; readonly exec: string } | null
   ended: boolean
   cpuMs: number
   reads: TracedRead[]
@@ -82,6 +93,7 @@ const hasKind = (x: unknown, known: ReadonlySet<string>): boolean =>
 function parseRecord(text: string): ProcRecord | string {
   const rec: ProcRecord = {
     token: null,
+    runtime: null,
     ended: false,
     cpuMs: 0,
     reads: [],
@@ -104,6 +116,8 @@ function parseRecord(text: string): ProcRecord | string {
       case 'start':
         if (l.v !== UNIT_TRACE_VERSION || typeof l.pid !== 'number') return 'unknown_version'
         rec.token = l.token
+        if (typeof l.node === 'string' && typeof l.exec === 'string')
+          rec.runtime = { node: l.node, exec: l.exec }
         break
       case 'token':
         rec.token ??= l.token
@@ -154,8 +168,10 @@ export function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace 
     else records.push(r)
   }
   const started = new Set(records.map(r => r.token))
-  if (!started.has(rootToken))
-    structural.push({ kind: 'trace_write_failed', detail: 'no_root_record' })
+  const root = records.find(r => r.token === rootToken)
+  if (root === undefined) structural.push({ kind: 'trace_write_failed', detail: 'no_root_record' })
+  else if (root.runtime === null)
+    structural.push({ kind: 'trace_write_failed', detail: 'no_root_runtime' })
   if (records.some(r => r.spawned.some(t => !started.has(t))))
     structural.push({ kind: 'worker_or_child_no_handshake', phase: 'start' })
   if (records.some(r => !r.ended))
@@ -176,8 +192,16 @@ export function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace 
     else reads.set(JSON.stringify(read), read)
   }
   const taints = new Map([...reported, ...structural].map(t => [JSON.stringify(t), t]))
-  if (taints.size > 0) return { kind: 'tainted', taints: [...taints.values()], cpuMs }
-  return { kind: 'clean', reads: [...reads.values()], cpuMs }
+  if (taints.size > 0 || !root?.runtime)
+    return { kind: 'tainted', taints: [...taints.values()], cpuMs }
+  let runtime: Runtime
+  try {
+    runtime = { node: root.runtime.node, binary: binaryDigest(h, root.runtime.exec) }
+  } catch (err) {
+    const detail = `runtime_unreadable:${(err as NodeJS.ErrnoException).code ?? 'error'}`
+    return { kind: 'tainted', taints: [{ kind: 'trace_write_failed', detail }], cpuMs }
+  }
+  return { kind: 'clean', reads: [...reads.values()], cpuMs, runtime }
 }
 
 function toRead(h: HostFacts, r: TracedRead): Read | null {

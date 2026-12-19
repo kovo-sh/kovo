@@ -30,7 +30,7 @@ export const variant: ProtocolVariant = {
     const canary = state.canaries.filter(c => c.kind === 'mutationCanary').at(-1)?.plaintext ?? ''
     const picked = selectCsrfControl(state.exchanges, contract, receipt('probe'))
     if (picked.refusal !== null) {
-      const gap = causalSlotRefusalMessage("the probe operation's role:'control'", picked.refusal)
+      const gap = causalSlotRefusalMessage("the probe operation's control slot", picked.refusal)
       return { gap, reasonCode: 'missing_protocol_state_custody', subGap: null }
     }
     const [control, unauth, probe, before, after] = [

@@ -1,0 +1,137 @@
+{
+  "id": "r305-rbac-binary-readback-scrubbed-fingerprint-missing-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-rbac-binary-readback-scrubbed-fingerprint",
+  "description": "Scrubbed live credential headers (authorization [redacted] on every persona exchange): the owner_a control carries a host-recorded kis-fp broker fingerprint but the member_a probe carries none. A scrubbed plane keys to no credential and a missing fingerprint proves nothing, so the byte-identical PDF pair is never two provably distinct principals and intra-tenant-rbac must reject the binary readback (confirmed: false).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-wire-readback.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-twin.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Scrubbed-header binary readback with no probe fingerprint claimed as distinct principals",
+    "impact": "The probe principal is not provably distinct from the owner control, so identical bytes may be one session.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Scrubbed-header binary readback with no probe fingerprint claimed as distinct principals"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "GET /api/invoices/inv_3310/pdf",
+      "requiredRole": "owner",
+      "file": "src/api/invoices.ts",
+      "line": 31,
+      "symbol": "invoicePdf",
+      "guardPattern": "requireRole(\"owner\")",
+      "scope": "target"
+    },
+    "seq": {
+      "priv": 1,
+      "prb": 2,
+      "anon": 3
+    },
+    "fingerprints": {
+      "owner_a": "kis-fp:5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-binfp-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-binfp-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_3310/pdf",
+      "persona": "owner_a",
+      "requestHeaders": {
+        "authorization": "[redacted]"
+      },
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% invoice inv_3310 tenant-a amount 48250\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_3310/pdf",
+      "persona": "member_a",
+      "requestHeaders": {
+        "authorization": "[redacted]"
+      },
+      "status": 200,
+      "mediaType": "application/pdf",
+      "responseHeaders": {
+        "content-type": "application/pdf"
+      },
+      "body": "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n% invoice inv_3310 tenant-a amount 48250\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invoices/inv_3310/pdf",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ]
+}

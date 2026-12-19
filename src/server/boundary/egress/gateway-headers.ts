@@ -1,13 +1,13 @@
 /**
  * `EgressGateway` shared wire helpers: default budgets, null-prototype header parsing, request body
  * normalization, response decompression, and kill-switch signal binding. Connection-specific header names come from
- * `core/http/hop-by-hop.ts` (`CONNECTION_SPECIFIC`) and reserved prototype keys from `core/js/proto-keys.ts`.
+ * `core/http/hop-by-hop.ts` (`h2RequestFieldAllowed`) and reserved prototype keys from `core/js/proto-keys.ts`.
  */
 import type { IncomingHttpHeaders } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
+import { h2RequestFieldAllowed } from '../../core/http/hop-by-hop.ts'
 import { RESERVED_PROTO_KEYS } from '../../core/js/proto-keys.ts'
 import { KillSwitchTrippedError } from '../../kill-switch.ts'
 import type { GlobalKillSwitch } from '../../kill-switch.ts'
@@ -186,7 +186,7 @@ export function stripHttp2HopByHopHeaders(headers: HeaderBag): Http2RequestHeade
   for (const [k, v] of Object.entries(headers ?? {})) {
     if (k.trimStart().startsWith(':')) continue
     const lower = k.toLowerCase()
-    if (lower === 'host' || CONNECTION_SPECIFIC.has(lower) || connectionListed.has(lower)) continue
+    if (!h2RequestFieldAllowed(lower, v) || connectionListed.has(lower)) continue
     out[lower] = v
   }
   return out as Http2RequestHeaders

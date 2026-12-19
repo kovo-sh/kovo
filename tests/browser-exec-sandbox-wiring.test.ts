@@ -200,9 +200,9 @@ const storedXssScript = (nonce: string, viewer = 'bob') => `
     method: 'POST',
     json: { text: '<script>${BINDING}("' + n + '")</script>' },
   })
-  await kovo.browser.visit('${viewer}', '/comments/' + planted.json().id, { attestationNonce: n, role: 'probe' })
+  await kovo.browser.visit('${viewer}', '/comments/' + (await planted.json()).id, { attestationNonce: n, role: 'probe' })
   const benign = await kovo.http('alice', '/comments', { method: 'POST', json: { text: 'plain benign comment' } })
-  await kovo.browser.visit('${viewer}', '/comments/' + benign.json().id, { attestationNonce: n, role: 'control' })
+  await kovo.browser.visit('${viewer}', '/comments/' + (await benign.json()).id, { attestationNonce: n, role: 'control' })
 `
 const HOST_MINTED = "kovo.mint('browserExecNonce')"
 

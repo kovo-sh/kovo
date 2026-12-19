@@ -1,6 +1,6 @@
 /**
  * Rung-1 (<5s, $0) shared WHATWG HTML codec (`src/server/core/http/html-wire-codec.ts`) + shared `Set-Cookie` splitter, and
- * their callers: `kovo.http` response helpers, the adopt-html ID facts, and `csrf_bypass` token-carrier custody through
+ * their callers: `csrf_bypass` token-carrier custody through
  * the real seam runtime -> `CodingProveHost` -> untouched kernel against a 127.0.0.1 vulnerable / clean twin.
  * F3: markup inside a comment, a `<textarea>` or a `<template>` never issues a token (custody gap, 0 FP), while a real
  * `<script>` body literal and an unquoted attribute value still do (the dropped carrier confirms only on the vuln twin).
@@ -14,8 +14,6 @@ import {
   htmlTokens,
   setCookiePairs,
 } from '../src/server/core/http/html-wire-codec.ts'
-import { htmlIdAttributeFacts } from '../src/server/verify/coding-prove/prove-adopt-html-facts.ts'
-import { buildProveResponseHelpers } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
@@ -113,39 +111,6 @@ describe('shared Set-Cookie splitter', () => {
   })
 })
 
-describe('kovo.http response helpers read through the shared codec', () => {
-  const view = (body: string, headers: Record<string, string> = {}) =>
-    buildProveResponseHelpers({ status: 200, headers, body, exchangeId: 'ex-1' })
-
-  it('input()/meta() read unquoted and entity-decoded values and ignore commented / textarea markup', () => {
-    const res = view(
-      '<!-- <input name="_csrf" value="fake-1"> --><textarea><input name="_csrf" value="fake-2"></textarea>' +
-        '<input name=_csrf value=a&#x2B;b&amp;c><meta name="csrf-token" content="m&quot;1">',
-    )
-    assert.equal(res.input('_csrf'), 'a+b&c')
-    assert.equal(res.meta('csrf-token'), 'm"1')
-  })
-
-  it('cookies parse through the shared splitter (Expires comma kept, DQUOTE value unwrapped)', () => {
-    const res = view('', {
-      'Set-Cookie': 'sid=abc; Expires=Mon, 01 Jan 2035 00:00:00 GMT, csrf="q1"; Path=/',
-    })
-    assert.deepEqual({ ...res.cookies }, { sid: 'abc', csrf: 'q1' })
-  })
-})
-
-describe('adopt-html ID facts read through the shared codec', () => {
-  it('counts unquoted ID attributes and never counts comment / noscript / template markup', () => {
-    assert.deepEqual(
-      htmlIdAttributeFacts(
-        '<a href=/orders/42><!-- <a href="/orders/7"> --><noscript><input value="9"></noscript>' +
-          '<template><input value="8"></template><input value=11>',
-      ),
-      { href: 1, action: 0, value: 1 },
-    )
-  })
-})
-
 type Variant = 'vuln' | 'clean'
 const VICTIM_SID = 'victim-session-91c7e0a2b44d6f38'
 const CSRF_TOKEN = 'issued-token-3b8e51c07d92a4f6'
@@ -218,7 +183,7 @@ async function runtimeFor(t: TestContext) {
       script: `
         const c = kovo.mint('mutationCanary')
         const url = kovo.args.base + '/profile'
-        const text = (await kovo.http('victim', kovo.args.base + '/page/${page}')).text
+        const text = (await (await kovo.http('victim', kovo.args.base + '/page/${page}')).text())
         const token = text.slice(text.indexOf(kovo.args.tokenPrefix), text.indexOf(kovo.args.tokenPrefix) + ${CSRF_TOKEN.length})
         kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'n1' }, csrf: 'omit' }) })
         kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })

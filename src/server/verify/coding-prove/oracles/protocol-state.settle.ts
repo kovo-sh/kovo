@@ -68,12 +68,12 @@ const VARIANTS: Readonly<Record<ProtocolSubOracle, ProtocolVariant>> = {
 /** The sub-oracle's arm choreography, rendered from its registry contract (roles in order, mints, params). */
 function armHintOf(oracle: ProtocolSubOracle): string {
   const c = contractOf(oracle)
-  const order = c.chronologyGroups.map(g => g.map(r => `role:'${r}'`).join(' + ')).join(' < ')
-  const optional = c.optionalRoles.map(r => `role:'${r}'`).join(', ')
+  const order = c.chronologyGroups.map(g => g.join(' + ')).join(' < ')
+  const optional = c.optionalRoles.join(', ')
   const mints = c.requiredMints.map(k => `kovo.mint('${k}')`).join(', ')
   const params = c.requiredParams.map(p => `${p.name} (${p.summary})`).join('; ')
   return (
-    `${oracle}: ${order}${optional ? `; optional ${optional}` : ''}` +
+    `${oracle}: kovo.bind slots ${order}${optional ? `; optional ${optional}` : ''}` +
     `${mints ? `; host mints ${mints}` : ''}` +
     `${params ? `; params via --args or kovo.bind({ params }): ${params}` : ''}.`
   )

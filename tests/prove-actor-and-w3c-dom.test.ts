@@ -316,7 +316,7 @@ describe('kovo.sync: explicit host-attested release barrier', () => {
           () => owner.fetch('/pair/a', { method: 'POST', json: {} }),
           () => outsider.fetch('/pair/b', { method: 'POST', json: {} }),
         ])
-        return [a.status, b.status, JSON.parse(a.body).together, JSON.parse(b.body).together].join('|')`,
+        return [a.status, b.status, JSON.parse((await a.text())).together, JSON.parse((await b.text())).together].join('|')`,
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     assert.equal(out.returnValue, '200|200|2|2')

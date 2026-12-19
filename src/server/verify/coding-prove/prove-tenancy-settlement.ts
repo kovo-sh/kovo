@@ -51,6 +51,7 @@ import {
   GRANT_SEED_TIER_REFUSED_COUNTER,
   grantSeedTierRefusalHint,
   grantSeedVictimMint,
+  unattestedReadSeedYields,
   type GrantSeedBinding,
 } from './prove-grant-seed-binding.ts'
 import { armPlannedNegControls } from './prove-neg-control-planner.ts'
@@ -186,8 +187,13 @@ export async function settleTenancy(
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6 / R2: a canary-less write's or read's causal claim settles on the causal kernel before the missing-canary exit.
-    const causal = await dispatchCanarylessRound(core, state, mode, selected, pathTemplate)
-    if (causal.kind === 'settled') return causal.result
+    // R3: a blocked unattested seed yields only to a kernel confirmation (a pre-seeded `wire_attested_private` read).
+    const causal = await dispatchCanarylessRound(core, state, input, mode, selected, pathTemplate)
+    if (
+      causal.kind === 'settled' &&
+      unattestedReadSeedYields(grantSeedBinding, causal.result, core.onCounter)
+    )
+      return causal.result
     const rejected = rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     // A blocked unattested seed is the round's typed custody witness (never a prose fact line).
     const seedCustody = seedCustodyFactsOf(grantSeedBinding)
@@ -248,13 +254,13 @@ export async function settleTenancy(
       ? rejectedSettlement(
           pathTemplate,
           'missing_mutation_canary',
-          `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant role: 'probe' write`,
+          `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant probe write (kovo.diff probe arm)`,
         )
       : verdict.rejectedBy === 'missing_or_invalid_after_readback' && !afterRead
         ? rejectedSettlement(
             pathTemplate,
             'missing_after_readback',
-            `${mode} mode needs the victim owner's readback of the object after the probe: { role: 'afterRead' }`,
+            `${mode} mode needs the victim owner's readback of the object after the probe: kovo.bind({ afterRead: res })`,
           )
         : null
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)

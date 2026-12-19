@@ -36,6 +36,7 @@ import {
 import { principalCredParity } from '../support/request-credentials.ts'
 import { requestTokens, sameDecodedOperation } from './rbac-wire-readback.ts'
 import { normStr } from '../support/tenant-identity.ts'
+import type { PrincipalRelation } from './rbac-markup-readback.ts'
 
 export { selfIdNorm }
 
@@ -688,4 +689,6 @@ export interface DynamicPremiseContext {
   readonly privControlKey: string | null
   /** Host readback marker (validated host shape) or `null`; the privileged-control window exemption binds to it. */
   readonly readbackMarker: string | null
+  /** The run's principal relation (host broker fingerprints joined with principal credential parity). */
+  readonly principals: PrincipalRelation
 }

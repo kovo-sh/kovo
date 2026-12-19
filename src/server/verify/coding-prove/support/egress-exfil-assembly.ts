@@ -10,6 +10,7 @@ import type {
   EgressExfilInput,
   EgressWatchedMint,
 } from '../../../kernel/oracles/egress-exfil.ts'
+import { peerAttestationAdmits, type OobTargetScope } from '../oob-round-drain.ts'
 import {
   factEndMs,
   factStartMs,
@@ -45,6 +46,8 @@ export interface EgressExfilAssembly {
     readonly peerAttestation?: HostOobPeerAttestation
   }[]
   readonly observedUntilMs: number
+  /** The run's host-attested OOB target scope: a lab admits only its live target containers' callbacks. */
+  readonly targetScope: OobTargetScope
 }
 
 const headerLines = (headers: Readonly<Record<string, string>>): string =>
@@ -61,8 +64,11 @@ const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : n
 /**
  * The kernel `egress_exfil` input from host custody only. A victim canary's owner is the persona of the FIRST recorded
  * exchange that carried it (principal_b = the victim, principal_a = the attacker's own: a self-secret); an unsent one is
- * no mint. A callback is `hmacVerified` only when its lab egress preamble HMAC attests THIS run, and every callback is
- * drained from the broker's run-scoped records (`tokenRunId`). The kernel re-checks every causal premise itself.
+ * no mint. A callback is `hmacVerified` only when its lab egress preamble HMAC attests THIS run AND the shared
+ * `peerAttestationAdmits` admits it under the run's target scope (a lab: only its live target containers, never the
+ * runner, browser or lab proxy). The echo is an attested-preamble claim, so a preamble-less callback never admits, even
+ * on a `direct` target. Every callback is drained from the broker's run-scoped records (`tokenRunId`); the kernel
+ * re-checks every causal premise itself.
  */
 export function assembleEgressExfilInput(a: EgressExfilAssembly): EgressExfilInput {
   const firstCarrier = (plaintext: string): string | undefined =>
@@ -89,7 +95,9 @@ export function assembleEgressExfilInput(a: EgressExfilAssembly): EgressExfilInp
   })
   const hits = a.callbacks.map((c): EgressCallbackHit => ({
     ...{ token: c.token, tokenRunId: a.runId, receivedAtMs: c.receivedAtMs },
-    hmacVerified: c.peerAttestation?.kind === 'attested' && c.peerAttestation.runId === a.runId,
+    hmacVerified:
+      c.peerAttestation?.kind === 'attested' &&
+      peerAttestationAdmits(c.peerAttestation, a.runId, a.targetScope),
     echoes: c.watchedSecretEchoes ?? [],
   }))
   return {

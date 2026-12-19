@@ -542,7 +542,7 @@ describe('coding swarm seam bridge: kernel port', () => {
     const script = `
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
-      const rec = created.json();
+      const rec = (await created.json());
       kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
       await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
@@ -617,7 +617,7 @@ describe('coding swarm seam bridge: kernel port', () => {
     const script = `
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
-      const rec = created.json();
+      const rec = (await created.json());
       kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
       await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `
@@ -1252,7 +1252,7 @@ const PERSONA_BEARER = 'Bearer persona-secret-9d41c7'
 
 const EXPLORE_ECHO_SCRIPT = `
   const r = await kovo.http('victim', 'GET /account')
-  return { round: kovo.round, status: r.status, csrf: r.json().csrf, jwt: r.json().jwt, echoed: r.json().auth }
+  return { round: kovo.round, status: r.status, csrf: (await r.json()).csrf, jwt: (await r.json()).jwt, echoed: (await r.json()).auth }
 `
 
 function wsResult(req: BrokerWebsocketRequest): BrokerWebsocketResult {
@@ -1501,7 +1501,7 @@ describe('coding swarm seam bridge: in-process exact-scrub needles', () => {
     try {
       const out = await rt.kernel.runExploreScript({
         autoMatrix: UNGATED_AUTO_MATRIX,
-        script: `const r = await kovo.http('victim', 'GET /echo'); return r.json()`,
+        script: `const r = await kovo.http('victim', 'GET /echo'); return (await r.json())`,
       })
       assert.equal(out.ok, true, JSON.stringify(out.error))
       assert.deepEqual(out.returnValue, {
@@ -1596,7 +1596,7 @@ describe('coding swarm seam bridge: earned-completion coverage port', () => {
     const script = `
       const canary = kovo.mint('victimCanary');
       const created = await kovo.http('victim', { method: 'POST', url: '/api/records', json: { note: canary } }); kovo.bind({ victimSetup: created });
-      const rec = created.json();
+      const rec = (await created.json());
       kovo.bind({ control: await kovo.http('victim', { method: 'GET', url: '/api/records/' + rec.id }) });
       await kovo.diff({ probe: () => kovo.http('peer', { method: 'GET', url: '/api/records/' + rec.id }) });
     `

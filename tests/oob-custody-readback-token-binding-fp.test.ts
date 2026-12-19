@@ -154,7 +154,7 @@ const SPLIT_RELAY_SCRIPT = `
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
   kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
   await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
-  const held = String((await kovo.http('alice', { method: 'GET', url: '/peek' })).json().kovo_readback ?? '')
+  const held = String((await (await kovo.http('alice', { method: 'GET', url: '/peek' })).json()).kovo_readback ?? '')
   await kovo.http('alice', { method: 'POST', url: '/note', json: { a: held.slice(0, 16), b: held.slice(16) } })
   kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
 `

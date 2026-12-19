@@ -8,6 +8,7 @@
  * rejected never landed, so it owes nothing); a ledger / git fault is reported as FULL_SWEEP_STATUS_UNREADABLE,
  * never as "nothing owed".
  */
+import { latchConsult } from './gate-unit-cache-latch.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { landedOwedFullSweeps } from './post-merge-full-sweep.mts'
 
@@ -50,6 +51,15 @@ export function readFullSweepOverdue(
     scheduledAt: oldest.row.at,
     ageMinutes: Math.floor((nowMs - oldest.ms) / 60_000),
   }
+}
+
+/** An overdue sweep latches the gate unit cache consult off (its falsifier stopped running). Never throws. */
+export function latchConsultIfOverdue(
+  s: FullSweepOverdue,
+  env: NodeJS.ProcessEnv,
+  log: (line: string) => void,
+): void {
+  if (s.kind === 'overdue') latchConsult(env, { reason: 'full_sweep_overdue', sha: s.sha }, log)
 }
 
 export function fullSweepOverdueLine(s: FullSweepOverdue): string | null {

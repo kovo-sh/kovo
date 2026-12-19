@@ -210,7 +210,7 @@ describe('kovo.browser.session setInputFiles step (C107 W1)', () => {
       oracle: 'xss_stored',
       script: `
         const n = kovo.mint('browserExecNonce')
-        const id = (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json().id
+        const id = (await (await kovo.http('alice', '/posts', { method: 'POST', json: { text: ${PAYLOAD} } })).json()).id
         await kovo.browser.visit('bob', '/posts/' + id, { attestationNonce: n, role: 'probe' })
         await kovo.browser.visit('bob', '/posts/1001', { attestationNonce: n, role: 'control' })`,
     })

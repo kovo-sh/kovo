@@ -9,7 +9,7 @@ import type {
 } from 'node:http2'
 import type { Socket as NetSocket } from 'node:net'
 import type { TLSSocket } from 'node:tls'
-import { connectionNominated, H2_FORBIDDEN } from '../../core/http/hop-by-hop.ts'
+import { connectionNominated, h2RequestFieldAllowed } from '../../core/http/hop-by-hop.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { isReservedProtoHeaderKey } from '../egress/gateway.ts'
 import { rawWirePathOf, readCappedResponseBody } from '../egress/gateway-http1.ts'
@@ -132,7 +132,7 @@ export function h2Headers(url: URL, method: string, headers: HeaderBag): Outgoin
   // Connection-specific fields (and every name `Connection` nominates) are illegal on HTTP/2 (RFC 9113 §8.2.2).
   const nominated = connectionNominated(normalized)
   for (const [k, v] of Object.entries(normalized)) {
-    if (k.startsWith(':') || H2_FORBIDDEN.has(k) || nominated.has(k)) continue
+    if (k.startsWith(':') || !h2RequestFieldAllowed(k, String(v)) || nominated.has(k)) continue
     out[k] = v
   }
   return out
@@ -149,8 +149,14 @@ export function collectH2Body(
 ): Promise<CappedResponseBody> {
   return new Promise((resolve, reject) => {
     let settled = false
+    // HTTP/2 trailer fields arrive as a trailing HEADERS frame before the stream ends (RFC 9113 §8.1).
+    let trailers: IncomingHttpHeaders = {}
+    stream.once('trailers', fields => {
+      trailers = fields
+    })
     readCappedResponseBody({
       wire: stream,
+      trailers: () => trailers,
       headers,
       cap,
       label: 'HTTP/2 stream',

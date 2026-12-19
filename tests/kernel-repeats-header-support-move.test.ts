@@ -23,6 +23,7 @@ import {
   buildOracleFactGraph,
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
+import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { repeatsHeaderName } from '../src/server/kernel/support/request-credentials.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
@@ -246,6 +247,7 @@ test('R3-05 C63 move pin: relocated repeatsHeaderName voids padded RBAC transcri
     atLeast: r => r === 'owner',
     privControlKey: null,
     readbackMarker: null,
+    principals: principalRelationOf(graph, [cleanWit]),
   })
   assert.equal(res.ok, false)
   assert.equal(res.ok ? null : res.code, 'unverified_role_restriction_premise')

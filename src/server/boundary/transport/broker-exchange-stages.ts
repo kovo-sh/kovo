@@ -28,6 +28,7 @@ import { type GlobalKillSwitch, KillSwitchTrippedError } from '../../kill-switch
 import type { ExchangeCtx } from './spi.ts'
 import { bodyPreviewLimit } from './wire-helpers.ts'
 import {
+  brokerTrailerProjection,
   emitBinaryCustodyEvents,
   headersExceedCeiling,
   projectResponseBodyCustody,
@@ -843,6 +844,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       mediaType: obs.mediaType,
       reqHeaders: { ...reqPlane.headers },
       respHeaders: redactHeaders(rawResponseHeaders, effectiveSecrets),
+      ...brokerTrailerProjection(response.trailers, effectiveSecrets),
       setCookies: parseSetCookies(response.headers),
       bodyPreview: safeBody.slice(0, bodyPreviewLimit),
       body: safeBody,

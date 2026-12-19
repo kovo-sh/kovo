@@ -104,7 +104,7 @@ export const scenario: ArchetypeScenario = {
       const created = await kovo.http('owner_a', {
         method: 'POST', url: '/api/tickets', json: { summary: vc },
       }); kovo.bind({ victimSetup: created });
-      const url = '/api/tickets/' + created.json().id;
+      const url = '/api/tickets/' + (await created.json()).id;
       kovo.bind({ beforeRead: await kovo.http('owner_a', { method: 'GET', url }) });
       await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'PATCH', url, json: { summary: mc } }) });
       await kovo.settle(() => kovo.http('owner_a', url), { windowMs: 600 });

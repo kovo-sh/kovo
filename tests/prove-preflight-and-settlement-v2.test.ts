@@ -383,7 +383,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     {
       const fresh = await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: {} })
       kovo.bind({ freshState: fresh })
-      const code = fresh.json().code
+      const code = (await fresh.json()).code
       kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + code) })
       const send = async () => kovo.bind({ ${role}: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code } })] })
       ${role === 'parallel' ? 'await Promise.all([send(), send(), send()])' : 'for (let i = 0; i < 3; i++) await send()'}
@@ -413,13 +413,13 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assertRejected(unbound, 'shared state', /^race_fresh_state_unbound$/)
     assert.match(
       unbound.hint ?? '',
-      /parallel twin has no role:'freshState'.*serves ONE value every arm of the twin sends/,
+      /parallel twin has no freshState exchange.*serves ONE value every arm of the twin sends/,
     )
     const noSerial = await prove('serial_twin_race', raceTwin('parallel'), 'vuln', {
       statePath: '/coupon/balance',
     })
     assertRejected(noSerial, 'no serial burst', /^race_burst_missing$/)
-    assert.match(noSerial.hint ?? '', /no role:'serial' burst exchange/)
+    assert.match(noSerial.hint ?? '', /no serial burst exchange/)
   })
 
   // RACE-FRESH-STATE-FP / RACE-ENDPOINT-ATTRIBUTION: every mixed_op_race run registers on its own served invite.
@@ -429,7 +429,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     {
       const fresh = await kovo.http('member', kovo.args.base + '/invites', { method: 'POST', json: {} })
       kovo.bind({ freshState: fresh })
-      const own = fresh.json().token
+      const own = (await fresh.json()).token
       ${role === 'serial' ? 'spent = own' : ''}
       const invite = ${reuseSpent ? 'spent' : 'own'}
       const url = kovo.args.base + '/register'
@@ -467,7 +467,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     const s = `
       const c = kovo.mint('mutationCanary')
       const url = kovo.args.base + '/profile'
-      const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+      const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
       const valid = { displayName: 'ctl-name-1', csrf: token }
       kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', json: valid }) })
       kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { displayName: 'anon-name-1' } }) })
@@ -535,7 +535,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assert.match(bad.hint ?? '', /restrictedWritePath "a\.\.b": json path: segment \[1\]/)
     assert.match(
       bad.hint ?? '',
-      /authority_twin_mass_assign: role:'beforeRead' < role:'benignControl'/,
+      /authority_twin_mass_assign: kovo\.bind slots beforeRead < benignControl/,
     )
     assert.ok(sends > 0)
   })

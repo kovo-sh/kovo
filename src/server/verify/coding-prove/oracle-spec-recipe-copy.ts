@@ -35,5 +35,6 @@ export const PRG_SEED_RECIPE =
   'PRG setup (the owner create answers 302 / 303; prove mode never follows redirects): the seed binds only after ' +
   'TWO owner reads — GET the Location target, then one more 2xx owner read of the created object whose response ' +
   'echoes the victimCanary (the first read after a redirect never binds alone). ' +
-  'The created id for the probe is a path segment of r.location (new URL(r.location, kovo.origin)); a bare ' +
+  "The created id for the probe is a path segment of the Location (new URL(r.headers.get('location'), kovo.origin)); a " +
+  'bare ' +
   'numeric id never settles as the baseline on its own.'

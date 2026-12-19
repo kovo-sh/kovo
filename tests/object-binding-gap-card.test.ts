@@ -77,7 +77,7 @@ async function startItemsApp(): Promise<string> {
 const SCRIPT = `
   const c = kovo.mint('victimCanary');
   const res = await kovo.http('org_a', { method: 'POST', url: '/items', json: { body: c } }); kovo.bind({ victimSetup: res });
-  const created = res.json();
+  const created = await res.json();
   await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/items/' + created.key }) });
 `
 
@@ -146,7 +146,13 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
   it('the card repair is pure SDK v2 code addressing the created Location / id', () => {
     const { example } = OBJECT_BINDING_GAP_CARD
     assert.doesNotMatch(example, /kovo\.http\(|\brole\s*:|adoptRecordedValue/)
-    for (const v2 of ['kovo.users', '.fetch(', 'kovo.bind(', 'kovo.diff(', 'created.location'])
+    for (const v2 of [
+      'kovo.users',
+      '.fetch(',
+      'kovo.bind(',
+      'kovo.diff(',
+      "res.headers.get('location')",
+    ])
       assert.ok(example.includes(v2), `card example uses ${v2}`)
   })
 

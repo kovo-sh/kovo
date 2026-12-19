@@ -89,6 +89,7 @@ function readFrom(
       label: 'Loopback wire',
       isDone: () => done,
       wireComplete: () => complete,
+      trailers: () => ({}),
       cancelWire: () => {
         cancelled += 1
         wire.destroy()

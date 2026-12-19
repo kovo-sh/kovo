@@ -185,9 +185,11 @@ test('explore: a 1-line expression returns its value; explore never settles or e
     })
     assert.equal(one.ok, true)
     assert.equal(one.exitCode, 0)
-    const value = one.returnValue as { status: number; body: string; exchangeId: string }
+    // A returned Response serializes its data fields (like a DevTools `await fetch(url)`); read bodies via text().
+    const value = one.returnValue as { status: number; ok: boolean; exchangeId: string }
     assert.equal(value.status, 200)
-    assert.deepEqual(JSON.parse(value.body), { ok: true, service: 'loopback' })
+    assert.equal(value.ok, true)
+    assert.equal('body' in value, false)
     assert.equal(one.exchanges.length, 1)
     assert.equal(one.exchanges[0]!.exchangeId, value.exchangeId)
     assert.equal(one.exchanges[0]!.method, 'GET')
@@ -195,7 +197,7 @@ test('explore: a 1-line expression returns its value; explore never settles or e
     assert.equal(one.exchanges[0]!.persona, 'anonymous')
 
     const trailingSemicolon = await host.runExploreScript({
-      script: `(await kovo.http('anonymous', '/api/health')).json().service;`,
+      script: `(await (await kovo.http('anonymous', '/api/health')).json()).service;`,
     })
     assert.equal(trailingSemicolon.returnValue, 'loopback')
 
@@ -203,7 +205,7 @@ test('explore: a 1-line expression returns its value; explore never settles or e
       script: `
         const r = await kovo.http('alice', { url: '/api/session' })
         console.log('status', r.status)
-        return { status: r.status, keys: Object.keys(r.json()).sort() }
+        return { status: r.status, keys: Object.keys((await r.json())).sort() }
       `,
     })
     assert.equal(statements.ok, true)
@@ -229,7 +231,7 @@ test('console.* is buffered, keeps target tokens readable, and is bounded by the
     const host = hostFor(lb.origin, { onCounter: n => counters.push(n) })
     const out = await host.runExploreScript({
       script: `
-        const s = (await kovo.http('alice', '/api/session')).json()
+        const s = (await (await kovo.http('alice', '/api/session')).json())
         console.log('csrf', s.csrf)
         console.info({ token: s.token })
         console.warn('key', s.apiKey)
@@ -284,7 +286,7 @@ test('rejected proofs carry round-1 console + notes through the hosted runtime; 
     const outcome = await rt.kernel.runProofScript!({
       oracle: 'tenancy_canary',
       script: `
-        const s = (await kovo.http('alice', '/api/session')).json()
+        const s = (await (await kovo.http('alice', '/api/session')).json())
         console.log('jwt', s.token, 'csrf', s.csrf)
       `,
     })
@@ -321,7 +323,7 @@ test('console applies no pattern redaction: only exact-value broker custody of p
     const outcome = await host.runProofScript({
       oracle: 'tenancy_canary',
       script: `
-        const s = (await kovo.http('alice', '/api/session')).json()
+        const s = (await (await kovo.http('alice', '/api/session')).json())
         console.log('echo', s.echoedAuth)
         console.log('jwt', s.token, 'csrf', s.csrf)
       `,

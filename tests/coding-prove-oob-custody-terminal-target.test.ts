@@ -390,9 +390,9 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       kovo.mint('oobCanary', { carrier: 'inert' })
       const c = await kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: 'none' } })
       kovo.bind({ control: c })
-      kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + c.json().id + '/deliver' }) })
+      kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + (await c.json()).id + '/deliver' }) })
       const p = (await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/api/hooks', json: { url: live } }) })).probe
-      kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + p.json().id + '/deliver' }) })
+      kovo.bind({ afterRead: await kovo.http('alice', { method: 'POST', url: '/api/hooks/' + (await p.json()).id + '/deliver' }) })
     `
     const { outcome, factLog } = await proveOob(
       'oob-two-step-no-inert',

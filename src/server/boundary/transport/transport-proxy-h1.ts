@@ -136,6 +136,7 @@ export function readProxiedHttp1Response(
     isDone: () => ctx.isDone(),
     wireComplete: () => res.complete,
     cancelWire: () => res.destroy(),
+    trailers: () => res.trailers,
     trackDecomp: stream => ctx.trackDecomp(stream),
     settle: read => {
       ctx.markDone()

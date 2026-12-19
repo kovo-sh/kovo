@@ -17,7 +17,6 @@ import { buildEvidenceFactGraph } from '../../kernel/fact-graph/builder.ts'
 import type { RawFactExchangeInput } from '../../kernel/fact-graph/types.ts'
 import type { MembershipArms, MembershipPair } from '../../kernel/support/field-scope-membership.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import { roundFactExchanges, roundMintedCanaries } from './prove-identity-binding-settlement.ts'
@@ -33,6 +32,8 @@ import { type FieldScopeClaimGapFacts, withRejectFacts } from './prove-reject-fa
 import { roundRoleSlotGap } from './prove-role-arity.ts'
 import { roundMembershipDecoys } from './prove-membership-decoy-mint.ts'
 import type { OracleModeSpec } from './oracle-spec-registry.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 
 const ORACLE = 'field_scope_rls'
 const MEMBERSHIP_MODE = 'membership'
@@ -103,6 +104,7 @@ function objectIdsOf(args: Readonly<Record<string, unknown>>): readonly [string,
 async function settleMembership(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   modes: readonly OracleModeSpec[],
   pathTemplate: string | undefined,
 ): Promise<RoundExecutionResult> {
@@ -143,7 +145,7 @@ async function settleMembership(
     { ...decoys[0]!.pair, objectId: objectIds[0] },
     { ...decoys[1]!.pair, objectId: objectIds[1] },
   ]
-  await ensureAnonControl(core, state, t1)
+  await armPlannedAnonReplay(core, state, call, t1)
   const graph = buildEvidenceFactGraph({
     exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
     mintedCanaries: [m1, m2].map((mint, i) => ({
@@ -223,7 +225,7 @@ export async function settleFieldScopeRls(
   const modes = oracleModeContractsOf(input.oracle, input.mode)
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   if (modes.length === 1 && modes[0]!.mode === MEMBERSHIP_MODE)
-    return settleMembership(core, state, modes, pathTemplate)
+    return settleMembership(core, state, input, modes, pathTemplate)
   const priv = firstRoleArm(state.exchanges, modes, 'baseline')
   const probe = firstRoleArm(state.exchanges, modes, 'probe')
   // The registry contract's two required slots (its other roles are optional: the kernel derives every p_low mask).
@@ -260,7 +262,7 @@ export async function settleFieldScopeRls(
       binary,
     )
 
-  await ensureAnonControl(core, state, probe)
+  await armPlannedAnonReplay(core, state, input, probe)
   const graph = buildEvidenceFactGraph({
     exchanges: roundFactExchanges(core, state).map(ex => scopedFactExchange(core, ex)),
     mintedCanaries: [

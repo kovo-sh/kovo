@@ -93,7 +93,7 @@ const brief = (out: ProofScriptOutcome): string =>
 const script = (midWindow: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+  const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: { 'x-csrf-token': token }, json: { displayName: 'ctl-name-1' } }) })
   kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', json: { displayName: 'anon-name-1' } }) })
   kovo.bind({ beforeRead: await kovo.http('victim', url) })
@@ -132,10 +132,6 @@ describe('csrf_bypass vetoes an uncited mutation inside the readback window', ()
     // ASJ-C3: two same-operation role:'control' writes have no one causal receipt, so the host refuses before the
     // kernel (the untagged twin above keeps pinning the kernel's own `intervening_mutation` veto).
     assert.match(String(out.reasonCode), /missing_protocol_state_custody/, brief(out))
-    assert.match(
-      String(out.hint),
-      /role:'control' sent 2 requests \(2 state-changing\)/,
-      brief(out),
-    )
+    assert.match(String(out.hint), /control slot sent 2 requests \(2 state-changing\)/, brief(out))
   })
 })

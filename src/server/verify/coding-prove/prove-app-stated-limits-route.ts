@@ -68,7 +68,10 @@ export function settleAppStatedLimitsRound(
     if (arms.length === 0 && role === 'entitled') ids.push(null)
     else if (arms.length !== 1)
       return withRejectFacts(
-        reject('missing_witness_role', `Send exactly ONE role:'${role}' arm (got ${arms.length}).`),
+        reject(
+          'missing_witness_role',
+          `Send exactly ONE kovo.bind({ ${role}: res }) arm (got ${arms.length}).`,
+        ),
         contractRoleSlotGap(core.personaMap.keys(), state.exchanges, modes, {}),
       )
     else ids.push(arms[0]!.exchangeId)

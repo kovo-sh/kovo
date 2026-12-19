@@ -44,7 +44,7 @@ const SCRIPT = `const s = await kovo.http('bob', '/api/notes', { method: 'POST',
 kovo.bind({ victimSetup: s })
 const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })
 for (const [n, role] of [[own, 'control'], [s, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: n.json().id, webhook: kovo.mint('oobCanary') } }) })`
+  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
 
 let target: Server
 let targetOrigin = ''

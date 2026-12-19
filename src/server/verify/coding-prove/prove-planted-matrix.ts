@@ -8,7 +8,7 @@
  *    2xx, one or more owner-exclusive grant seed markers returned verbatim, none of the owner's markers sent); a row
  *    that fails sends no probe.
  * 2. Fan-out: every probe persona sends the same read (`role: 'probe'`), then the host's protocol-faithful anonymous
- *    replay (`ensureAnonControl`) is the one negative control. Cells only summarize the recorded facts through
+ *    replay (`armPlannedAnonReplay`) is the one negative control. Cells only summarize the recorded facts through
  *    `bindDbPlantedCanaryToOwnerReadback` (`distinct_principal`) over the exact admitted marker the probe returned: a
  *    probe by the marker's own persona / credential stays `probe_owns_marker`, a control that got ANY owner marker
  *    `control_also_served`, and a returned marker a non-owner sent anywhere in the run (the settlement's run-wide
@@ -29,12 +29,14 @@ import {
 } from './prove-db-plant-binding.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
+import { dispatchExchange } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { isHttp2xx, isTenantAttributedActor } from './prove-request-targets.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 
 /** One probe's wire summary (never a verdict: the kernel judges a settled representative). */
 export type PlantedMatrixCellStatus =
@@ -177,13 +179,14 @@ function cellStatusOf(
   return leakStatusOf(ctx.personas, { owner: ctx.owner, persona: ctx.persona })
 }
 
-/** The host's anonymous replay of `probe` (`ensureAnonControl`), located by its recorded op after the probe. */
+/** The host's anonymous replay of `probe` (`armPlannedAnonReplay`), located by its recorded op after the probe. */
 async function anonymousControlOf(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   probe: RecordedProveExchange,
 ): Promise<RecordedProveExchange | null> {
-  await ensureAnonControl(core, state, probe, { placement: 'any', keepSecrets: [] })
+  await armPlannedAnonReplay(core, state, call, probe)
   const anon = state.exchanges.filter(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&
@@ -201,6 +204,7 @@ async function anonymousControlOf(
 export async function runPlantedReadRow(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   row: PlantedMatrixRowSpec,
 ): Promise<PlantedMatrixRowResult> {
   const personas = roundPersonasOf(core, state)
@@ -220,7 +224,7 @@ export async function runPlantedReadRow(
   const probes: Array<{ readonly persona: string; readonly probe: RecordedProveExchange }> = []
   for (const persona of row.probes) probes.push({ persona, probe: await send(persona, 'probe') })
   if (probes.length === 0) return { kind: 'cells', cells: [] }
-  const control = await anonymousControlOf(core, state, probes[0]!.probe)
+  const control = await anonymousControlOf(core, state, call, probes[0]!.probe)
   // The run-wide sends after the row's own hops (one fact-log read per row, never per cell).
   const runSends = evidenceFactLog(core.evidence)?.orderedExchanges() ?? []
   const cells = probes.map(({ persona, probe }) => ({

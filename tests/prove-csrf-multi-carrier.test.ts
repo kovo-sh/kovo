@@ -157,7 +157,7 @@ const script = (probeFields: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
   const fields = async () => {
-    const html = (await kovo.http('victim', kovo.args.base + '/form')).text
+    const html = (await (await kovo.http('victim', kovo.args.base + '/form')).text())
     const value = name => new RegExp('name="' + name + '" value="([^"]+)"').exec(html)[1]
     return { csrftoken: value('csrftoken'), nonce: value('nonce') }
   }

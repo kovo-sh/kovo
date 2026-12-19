@@ -197,7 +197,7 @@ const fresh = [await anon.loginAs(owner), await anon.loginAs(owner)]
 console.log('LOGIN ' + JSON.stringify(fresh.map(u => u.id)))
 for (const u of fresh) {
   const me = await u.fetch('/me')
-  console.log('ME ' + u.id + ' ' + me.status + ' ' + me.text)
+  console.log('ME ' + u.id + ' ' + me.status + ' ' + (await me.text()))
 }
 const pw = kovo.users.owner.secret('password')
 console.log('PLACEHOLDER ' + pw)

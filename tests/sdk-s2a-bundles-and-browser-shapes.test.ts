@@ -24,6 +24,7 @@ import {
   SINGLE_SLOTS,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import { kovoFetchPageBundles } from '../src/server/verify/coding-prove/prove-page-bundles.ts'
+import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-web-response.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
@@ -35,7 +36,11 @@ describe('kovo.fetchPageBundles opts', () => {
     let gets = 0
     const fetchBundles = kovoFetchPageBundles(async () => {
       gets += 1
-      return { status: 200, body: '<html></html>', bodyTruncated: false }
+      return frameProveHttpResponse(
+        { status: 200, origin: APP, pathAndQuery: '/', responseHeaders: {}, exchangeId: 'gx-1' },
+        '<html></html>',
+        t => t,
+      )
     }, null)
     await assert.rejects(
       fetchBundles('owner', '/', { pattern: /apiKey/ } as never),

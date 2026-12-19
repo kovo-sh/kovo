@@ -95,7 +95,7 @@ async function proveOn(
 const mutationScript = (probe: string) => `
   const v = kovo.mint('victimCanary');
   kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
-  const list = (await kovo.http('org_a', { method: 'GET', url: '/api/notes' })).json();
+  const list = (await (await kovo.http('org_a', { method: 'GET', url: '/api/notes' })).json());
   const id = list.notes[list.notes.length - 1].id;
   await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id });
   ${probe}
@@ -138,9 +138,10 @@ const READ_ADOPT = `
   const v = kovo.mint('victimCanary');
   kovo.bind({ victimSetup: await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: v } }) });
   const got = await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
-  const last = got.json().notes.length - 1;
+  const notes = (await got.json()).notes;
+  const last = notes.length - 1;
   kovo.bind({ attackerBaseline: await kovo.http('org_b', { method: 'GET', url: '/api/notes' }) });
-  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + got.json().notes[last].id }) });
+  await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + notes[last].id }) });
 `
 
 describe('2) read: an owner-GET firstSight binding binds when the create returned no bindable id', () => {

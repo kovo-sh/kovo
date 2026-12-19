@@ -70,7 +70,7 @@ function thrown(fn: () => unknown): Error & { reasonCode?: string } {
 }
 
 describe('adoptRecordedValue runtime content misses are adopt_unusable_response, not sandbox_api_misuse', () => {
-  it('a text-span miss names status, Content-Type, Location and HTML id attributes', () => {
+  it('a text-span miss names status, Content-Type and Location', () => {
     const err = thrown(() => adopt(htmlExchange(), 'data-id="', { from: 'text', until: '"' }))
     assert.ok(err instanceof ProveAdoptUnusableResponseError)
     assert.ok(
@@ -82,7 +82,7 @@ describe('adoptRecordedValue runtime content misses are adopt_unusable_response,
     assert.match(err.message, /does not occur in page/)
     assert.match(err.message, /status=200 content-type=text\/html; charset=utf-8/)
     assert.match(err.message, /location=none/)
-    assert.match(err.message, /html-id-attributes: href=1 action=1 value=1/)
+    assert.doesNotMatch(err.message, /html-id-attributes/)
     assert.doesNotMatch(err.message, /Usage:/, 'a content miss never re-prints the API signature')
   })
 

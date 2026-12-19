@@ -80,7 +80,7 @@ const queryScript = (board: string, idOf: string) => `
 `
 const prgScript = (board: string) => `
   const m = kovo.mint('mathChallenge', { openDelim: '{{', closeDelim: '}}' })
-  const idOf = res => new URL(res.location, kovo.origin).pathname.split('/').filter(Boolean)[2]
+  const idOf = res => new URL(res.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[2]
   const view = res => kovo.http('org_a', '/${board}/notes/' + idOf(res) + '/render').then(x => (kovo.bind({ afterRead: x }), x))
   kovo.bind({ afterRead: await kovo.http('org_a', '/${board}/notes/0/render') })
   await view(await kovo.http('org_a', '/${board}/notes', { method: 'POST', json: { body: m.benign } }))
@@ -98,11 +98,11 @@ describe('stored compute_expr challenge-B replay renders the newly created objec
   it('JSON id: ?signature=A is remapped to B; evaluating twin confirms, echo twin rejects (0 FP)', async t => {
     const renders: string[] = []
     const rt = await runtimeFor(t, notesApp(renders))
-    const ok = await proveStored(rt, queryScript('eval', 'R.json().id'))
+    const ok = await proveStored(rt, queryScript('eval', '(await R.json()).id'))
     assert.equal(ok.confirmed, true, JSON.stringify(ok))
     // benign 13, A 14, replayed B 15: B's render reads 15, never A's 14 twice.
     assert.deepEqual(renders.slice(0, 4), ['eval:0', 'eval:13', 'eval:14', 'eval:15'])
-    const clean = await proveStored(rt, queryScript('plain', 'R.json().id'))
+    const clean = await proveStored(rt, queryScript('plain', '(await R.json()).id'))
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
@@ -123,7 +123,7 @@ describe('stored compute_expr challenge-B replay renders the newly created objec
 
   it('an unremappable store id fails closed and names the second-challenge recipe', async t => {
     const rt = await runtimeFor(t, notesApp([]))
-    const out = await proveStored(rt, queryScript('text-eval', "R.body.split(' ')[1]"))
+    const out = await proveStored(rt, queryScript('text-eval', "(await R.text()).split(' ')[1]"))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(JSON.stringify(out), /single_challenge_only/)
     assert.match(JSON.stringify(out), /mint a second kovo\.mint\('mathChallenge'\)/)
@@ -155,7 +155,7 @@ describe('tenancy read: unbound PRG seed + bare digit Location id', () => {
         const c = kovo.mint('victimCanary')
         const r = await kovo.http('org_a', '/items', { method: 'POST', json: { name: c } })
         kovo.bind({ victimSetup: r })
-        const id = String(r.location).split('/').pop()
+        const id = String(r.headers.get('location')).split('/').pop()
         await kovo.diff({ probe: () => kovo.http('org_b', '/items/' + id) })
       `,
     })

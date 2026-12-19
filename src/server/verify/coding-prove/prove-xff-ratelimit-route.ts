@@ -161,7 +161,7 @@ export function settleXffRateLimitRound(
     return withRejectFacts(
       reject(
         'missing_witness_role',
-        `Send >= ${MIN_BASELINE_ARMS} role:'baseline' arms (got ${baselineArms.length}).`,
+        `Send >= ${MIN_BASELINE_ARMS} baseline arms, each kovo.bind({ baseline: res }) (got ${baselineArms.length}).`,
       ),
       slotGap(),
     )
@@ -170,7 +170,10 @@ export function settleXffRateLimitRound(
     const arms = armsOf(role)
     if (arms.length !== 1)
       return withRejectFacts(
-        reject('missing_witness_role', `Send exactly ONE role:'${role}' arm (got ${arms.length}).`),
+        reject(
+          'missing_witness_role',
+          `Send exactly ONE kovo.bind({ ${role}: res }) arm (got ${arms.length}).`,
+        ),
         slotGap(),
       )
     singles.push(arms[0]!)

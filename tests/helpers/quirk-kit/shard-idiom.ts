@@ -152,7 +152,7 @@ type IdiomDefectId = 'conserved-read' | 'strict-read' | 'write'
 const IDIOM_DEFECT_IDS: readonly IdiomDefectId[] = ['conserved-read', 'strict-read', 'write']
 
 const NOTE_ID =
-  "const noteId = r => { const m = /n[0-9a-f]{16}/.exec(r.body + ' ' + (r.headers.location || '')); " +
+  "const noteId = async r => { const m = /n[0-9a-f]{16}/.exec((await r.text()) + ' ' + (r.headers.get('location') || '')); " +
   "if (!m) throw new Error('no note id: ' + r.status); return m[0]; };"
 
 /** `at(id)`: the item address under the selected `idLocation` (url + any id-carrying header). */
@@ -195,7 +195,7 @@ function idiomScript(
     const created = await kovo.http('a_admin', {
       method: 'POST', url: '/api/notes', ${createCarrier(levels.createStyle, fields)},
     }); kovo.bind({ victimSetup: created });
-    const id = noteId(created);
+    const id = await noteId(created);
     afterEach(() => kovo.http('a_admin', { method: 'DELETE', ...at(id) }));
     const read = (who, extra) => kovo.http(who, { method: 'GET', ...at(id), ...extra });`
   if (defect === 'write') {

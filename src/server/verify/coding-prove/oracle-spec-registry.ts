@@ -103,7 +103,8 @@ export const SDK_MINT_SPECS = Object.freeze({
     'handle',
     false,
     [],
-    'browser_exec sink nonce: plant it, arm kovo.browser with it; writer and viewer need distinct host-attested credentials.',
+    'browser_exec sink nonce: plant it in a stored write; a newPage() opened after the mint is auto-armed with it ' +
+      '(or arm kovo.browser.visit); writer and viewer need distinct host-attested credentials.',
   ),
 } satisfies Readonly<Record<string, SdkMintSpec>>)
 

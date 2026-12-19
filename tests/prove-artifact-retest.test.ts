@@ -400,7 +400,7 @@ async function tenantNotesTarget(t: test.TestContext) {
 
 const TENANCY_SCRIPT = `
   const canary = kovo.mint('victimCanary');
-  const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  const created = (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
   await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
 `
 

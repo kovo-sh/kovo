@@ -80,7 +80,7 @@ const SEEDED_WRITE = `
     method: 'POST', url: '/form/notes', form: { title: 't', body: canary },
   })
   kovo.bind({ victimSetup: created })
-  const id = (created.location ?? '').split('/').pop()
+  const id = (created.headers.get('location') ?? '').split('/').pop()
   const m = kovo.mint('mutationCanary')
   kovo.bind({ beforeRead: await kovo.http('org_a', '/api/notes/' + id) })
   await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + id, json: { body: m } }) })
@@ -148,7 +148,7 @@ const RACE = `
   kovo.bind({ params: { statePath: '/coupon/balance' } })
   const principal = kovo.personas.find(p => p.authenticated)
   const twin = async (role, send) => {
-    const code = (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json().code
+    const code = (await (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json()).code
     kovo.bind({ beforeRead: await kovo.http(principal.id, '/coupon?code=' + code) })
     kovo.bind({ [role]: await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } })) })
     kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })

@@ -197,7 +197,7 @@ const prove = (script: string, variant: 'vuln' | 'clean'): Promise<ProofScriptOu
     args: { tamperKind: 'tampered_claim', base: `/${variant}`, forged: FORGED_KEY },
   })
 
-const ISSUE = `const issued = (await kovo.http('member', kovo.args.base + '/keys')).json().value`
+const ISSUE = `const issued = (await (await kovo.http('member', kovo.args.base + '/keys')).json()).value`
 const QUERY_ROUND = [
   `kovo.bind({ baseline: await kovo.http('member', kovo.args.base + '/me?api_key=none') })`,
   `kovo.bind({ control: await kovo.http('anonymous', kovo.args.base + '/me?api_key=junk') })`,

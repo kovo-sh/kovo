@@ -55,7 +55,7 @@ const groupKey = (g: BindingGroup): string =>
   JSON.stringify(g.kind === 'persona' ? [g.kind, g.persona] : [g.kind])
 const groupLabel = (g: BindingGroup): string =>
   g.kind === 'login_pair'
-    ? "the role:'freshLoginGranted' / role:'freshLoginDenied' login pair"
+    ? 'the freshLoginGranted / freshLoginDenied login pair'
     : g.persona || 'anonymous'
 
 /**
@@ -94,6 +94,6 @@ export function scrubbedPlaneCustodyGap<R extends string>(
     hint:
       `broker custody shows ${diverged.join(', ')} riding different credentials across the revocation arms behind ` +
       'one vault-scrubbed plane (a re-minted session is not the revoked grant): send every session arm but ' +
-      "role:'loginRepeat' on the same session, and both fresh logins as one identical login request.",
+      'loginRepeat on the same session, and both fresh logins as one identical login request.',
   }
 }

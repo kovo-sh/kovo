@@ -93,7 +93,7 @@ const brief = (out: ProofScriptOutcome): string =>
 const script = (o: { readonly controlToken: boolean; readonly probeCsrf: string }): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/profile'
-  const page = (await kovo.http('victim', kovo.args.base + '/page')).text
+  const page = (await (await kovo.http('victim', kovo.args.base + '/page')).text())
   const token = /content="([^"]+)"/.exec(page)[1]
   const ctl = ${o.controlToken ? `{ 'x-csrf-token': token }` : '{}'}
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, json: { displayName: 'ctl-name-1' } }) })

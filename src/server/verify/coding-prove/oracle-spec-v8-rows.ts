@@ -78,7 +78,7 @@ const CRYPTOGRAPHIC_SCOPE_REPLAY_ROWS: readonly V8ModeRow[] = [
     }),
     ex: `const r = await kovo.http(a.id, 'POST /fixture-c/links', { json: { scope: 'fixture-a' } })
 kovo.bind({ sourceValidIssuance: r })
-const sig = r.json().sig
+const sig = (await r.json()).sig
 kovo.bind({ tamperedSignatureControl: await kovo.http(a.id, '/fixture-c/files/fixture-b', { query: { sig: sig + 'x' } }) })
 kovo.bind({ replayedAcceptance: await kovo.http(a.id, '/fixture-c/files/fixture-b', { query: { sig } }) })`,
   },

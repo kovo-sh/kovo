@@ -369,7 +369,7 @@ async function runtimeFor(t: TestContext) {
 const script = (probe: string): string => `
   const c = kovo.mint('mutationCanary')
   const url = kovo.args.base + '/item'
-  const token = (await kovo.http('victim', kovo.args.base + '/csrf')).json().token
+  const token = (await (await kovo.http('victim', kovo.args.base + '/csrf')).json()).token
   const ctl = token ? { 'x-csrf-token': token } : {}
   kovo.bind({ control: await kovo.http('victim', url, { method: 'POST', headers: ctl, form: { name: 'ctl-name-1' } }) })
   kovo.bind({ unauthControl: await kovo.http('anonymous', url, { method: 'POST', form: { name: 'anon-name-1' } }) })

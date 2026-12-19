@@ -110,7 +110,7 @@ describe('probe_target_object_mismatch: concrete repair when the probe already r
     assert.match(out, /address bound id "it_9f2c41" in the probe path \/ query/)
     assert.match(
       out,
-      /bind the id the probe uses \("it_77ab30", returned by #2 \[-\] HTTP 200 org_a\): tag that create \/ readback role:'victimSetup'/,
+      /uses \("it_77ab30", returned by #2 \[-\] HTTP 200 org_a\): kovo\.bind\(\{ victimSetup: res \}\) that create \/ readback/,
     )
   })
 

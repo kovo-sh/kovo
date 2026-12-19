@@ -23,7 +23,6 @@ import {
   CANONICAL_PROVE_ORACLES,
   resolveOracleRoute,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import { frameProveHttpResponse } from '../src/server/verify/coding-prove/prove-response-helpers.ts'
 import { parseStructuredProveResponse } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   evaluateSingleHopProof,
@@ -77,16 +76,10 @@ describe('(a) XML wire codec', () => {
     }
   })
 
-  it('a denial document projects faithfully through prove json()', () => {
+  it('a denial document projects faithfully through the host structured decoder', () => {
     const body = '<error code="403"><message>Access denied</message></error>'
     const denial = { error: { message: 'Access denied', code: '403' } }
     assert.deepEqual(parseStructuredProveResponse(body, XML), denial)
-    const framed = frameProveHttpResponse(
-      { status: 403, responseHeaders: XML, exchangeId: 'gx-1' },
-      body,
-      t => t,
-    )
-    assert.deepEqual(framed.json(), denial)
     // JSON still wins; HTML never gains structure on the prove sandbox path.
     assert.deepEqual(parseStructuredProveResponse('{"a":1}', XML), { a: 1 })
     assert.equal(

@@ -23,6 +23,7 @@ import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
 import {
+  asMisuse,
   extractHandles,
   parseStructuredProveResponse,
   ProveSandboxApiMisuseError,
@@ -33,6 +34,7 @@ import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import { carriesRoundSecretPlaceholder, roundSecretCustodyOf } from './prove-secret-placeholders.ts'
 import {
   JAR_VAULT_SECRET_SUBSTITUTED_COUNTER,
+  maskHopVaultEcho,
   NO_HOP_VAULT_SECRETS,
   substituteHopVaultSecrets,
   type HopSecretPlane,
@@ -308,7 +310,8 @@ async function prepareHop(
   ])
 
   const raw = { url: rawReq.url, headers: rawHeaders, wireBody, body: rawBody }
-  const resolved = resolveProveWire(core.targetOrigin, state.mints, raw)
+  // A binary body's handle substitution refuses with its own reason (`binary_substitution_length_mismatch`).
+  const resolved = asMisuse(() => resolveProveWire(core.targetOrigin, state.mints, raw))
   const { resolvedHref, resolvedUrl, resolvedHeaders, resolvedBody } = resolved
   if (!core.allowedOrigins.has(resolvedUrl.origin)) {
     throw new ProveHttpTransportError(
@@ -468,9 +471,15 @@ export function recordPreparedExchange(
 ): RecordedRoundExchange {
   const { res } = sent
   const { persona, rawReq, resolvedUrl, usedHandles } = p
-  // 204 / HEAD / header-less transports: never let an absent body or header map crash the round.
-  const resHeaders: Readonly<Record<string, string>> = res.headers ?? {}
-  const resBody = typeof res.body === 'string' ? res.body : ''
+  // 204 / HEAD / header-less transports: never let an absent body or header map crash the round. A substituted vault
+  // value a target echoes back is masked before the round records (and the script reads) the response.
+  const echo = maskHopVaultEcho(p.vaultSecrets, {
+    headers: res.headers ?? {},
+    body: typeof res.body === 'string' ? res.body : '',
+    ...(res.trailers ? { trailers: res.trailers } : {}),
+    ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
+  })
+  const { headers: resHeaders, body: resBody } = echo
   const pInfo = personaInfoOf(core, persona)
   const attested = res.credentialFingerprint
   const credFp = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
@@ -506,7 +515,8 @@ export function recordPreparedExchange(
       responseHeaders: resHeaders,
       responseBody: resBody,
       responseJson: parseStructuredProveResponse(resBody, resHeaders),
-      ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
+      ...(echo.binaryCustody ? { binaryCustody: echo.binaryCustody } : {}),
+      ...(echo.trailers ? { responseTrailers: echo.trailers } : {}),
       ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
       ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
       ...(res.egressIp ? { egressIp: res.egressIp } : {}),

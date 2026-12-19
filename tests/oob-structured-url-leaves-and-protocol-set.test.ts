@@ -124,7 +124,7 @@ const RELAY_SCRIPT = `
   const inert = kovo.mint('oobCanary', { carrier: 'inert' })
   kovo.bind({ control: await kovo.http('alice', { method: 'POST', url: '/import', json: { url: inert } }) })
   await kovo.diff({ probe: () => kovo.http('alice', { method: 'POST', url: '/import', json: { url: live } }) })
-  const peek = (await kovo.http('alice', { method: 'GET', url: '/peek' })).json()
+  const peek = (await (await kovo.http('alice', { method: 'GET', url: '/peek' })).json())
   await kovo.http('alice', { method: 'POST', url: '/note', json: { note: String(peek.kovo_readback ?? '') } })
   kovo.bind({ afterRead: await kovo.http('alice', { method: 'GET', url: '/imported' }) })
 `

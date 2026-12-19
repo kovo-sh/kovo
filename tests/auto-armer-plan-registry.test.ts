@@ -1,6 +1,7 @@
 /**
- * Canonical-route auto-armer: every canonical route's settlement-kind arm, the contract-gated anonymous control (parity with the
- * registry `+anon` mode contracts), the exhaustive settlement dispatch, the registered origin-down resend budget and
+ * Canonical-route auto-armer: every canonical route's settlement-kind arm, the contract-gated anonymous control (parity
+ * with the registry `+anon` mode contracts and the host anon-replay arms, 1-to-1 with the planner's `anon_replay`
+ * sends), the exhaustive settlement dispatch, the registered origin-down resend budget and
  * the post-verdict sub-round's shared causal axis.
  */
 import assert from 'node:assert/strict'
@@ -13,8 +14,16 @@ import {
   sendWithOriginDownResend,
   type ArmedSettlementTable,
 } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
-import { resolveAutoArmerPlan } from '../src/server/verify/coding-prove/auto-armer/plan.ts'
-import type { SettlementArm } from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import {
+  hostAnonControlGateOf,
+  resolveAutoArmerPlan,
+} from '../src/server/verify/coding-prove/auto-armer/plan.ts'
+import { autoArmerPreflightLines } from '../src/server/verify/coding-prove/auto-armer/preflight.ts'
+import {
+  HOST_ANON_REPLAY_ARMS,
+  type SettlementArm,
+} from '../src/server/verify/coding-prove/auto-armer/types.ts'
+import { ANY_ANON_CONTROL } from '../src/server/verify/coding-prove/prove-arm-plan.ts'
 import { HANDLE_SQUAT_ORACLE } from '../src/server/verify/coding-prove/prove-handle-squat-settlement.ts'
 import {
   nextHostTick,
@@ -26,6 +35,8 @@ import {
   explicitModesOf,
   oracleModeContractsOf,
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import { planNegControls } from '../src/server/verify/coding-prove/prove-neg-control-planner.ts'
+import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { SENSITIVE_DISCLOSURE_ORACLE } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
 
@@ -43,7 +54,8 @@ test('arm: every canonical route resolves to its own settlement kind (sub-routes
   }
 })
 
-test('anon gate parity: armed iff a same-kernel (oracle, mode) registry contract reads +anon', () => {
+test('anon gate parity: armed iff a same-kernel +anon contract settles on a host anon-replay arm', () => {
+  const hostReplays: readonly string[] = HOST_ANON_REPLAY_ARMS
   for (const r of describeOracles()) {
     for (const mode of [undefined, ...explicitModesOf(r.canonical)]) {
       const plan = resolveAutoArmerPlan({ oracle: r.canonical, mode }, () => {})
@@ -56,9 +68,63 @@ test('anon gate parity: armed iff a same-kernel (oracle, mode) registry contract
           kind: 'declined',
           reason: 'kernel_consumes_no_anon_control',
         })
+      else if (!hostReplays.includes(r.settlement))
+        assert.deepEqual(plan.anonControl, {
+          kind: 'declined',
+          reason: 'script_binds_anon_control',
+        })
       else assert.deepEqual(plan.anonControl, { kind: 'armed', modes: anon.map(m => m.mode) })
     }
   }
+})
+
+test('anon gate 1-to-1: the plan advertises armed iff the planner sends the anonymous replay', () => {
+  const probe = { exchangeId: 'p', seq: 1 } as RecordedProveExchange
+  const calls = [
+    ...describeOracles().flatMap(r =>
+      [undefined, ...explicitModesOf(r.canonical)].map(mode => ({ oracle: r.canonical, mode })),
+    ),
+    { oracle: 'temporal_revocation', mode: 'same_surface_reuse' },
+    { oracle: 'no_such_oracle_route', mode: undefined },
+  ]
+  for (const call of calls) {
+    const plan = resolveAutoArmerPlan(call, () => {})
+    assert.deepEqual(hostAnonControlGateOf(call), plan.anonControl, call.oracle)
+    const arms = planNegControls({ family: 'anon_replay', call, probe, plan: ANY_ANON_CONTROL })
+    assert.equal(arms.length, plan.anonControl.kind === 'armed' ? 1 : 0, JSON.stringify(call))
+  }
+})
+
+test('anon gate: script-bound and unrouted controls are never advertised as host-armed', () => {
+  for (const [oracle, mode] of [
+    ['protocol_state', 'csrf_bypass'],
+    ['protocol_state', 'step_up_bypass'],
+    ['protocol_state', 'jwt_oauth_bypass'],
+    ['credential_redemption', undefined],
+    ['auth_state_machine', undefined],
+  ] as const) {
+    const gate = resolveAutoArmerPlan({ oracle, mode }, () => {}).anonControl
+    assert.deepEqual(gate, { kind: 'declined', reason: 'script_binds_anon_control' }, oracle)
+  }
+  const temporal = resolveAutoArmerPlan({ oracle: 'temporal_revocation' }, () => {})
+  assert.equal(temporal.kind, 'unrouted')
+  assert.deepEqual(temporal.anonControl, {
+    kind: 'declined',
+    reason: 'unrouted_script_bound_controls',
+  })
+  const [line] = autoArmerPreflightLines({ oracle: 'temporal_revocation' }, () => {})
+  assert.match(line!, /settles on kernel v8 family temporal_revocation; script-bound control role /)
+  assert.match(
+    line!,
+    /anonControl\); no host anonymous control \(unrouted_script_bound_controls\)$/,
+  )
+})
+
+test('preflight: the delete anonymous-control premise names only live victim custody', () => {
+  const lines = autoArmerPreflightLines({ oracle: 'cross_tenant_write', mode: 'delete' }, () => {})
+  const del = lines.find(l => l.includes('delete_anon_control'))
+  assert.ok(del?.includes('adoptRecordedValue-bound'), del ?? 'no delete_anon_control line')
+  assert.ok(!lines.some(l => l.includes('firstSight')), lines.join('\n'))
 })
 
 test('anon gate: kernels consuming no anonymous control never receive one', () => {

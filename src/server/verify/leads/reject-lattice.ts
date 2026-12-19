@@ -62,6 +62,7 @@ export type ProveSandboxMisuseCode =
   | 'invalid_multipart'
   | 'request_body_too_large'
   | 'binary_body_requires_byte_transport'
+  | 'binary_substitution_length_mismatch'
   | 'browser_unavailable'
   | 'browser_scratch_unavailable'
   | 'fs_sentinel_unavailable'
@@ -94,6 +95,7 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   invalid_multipart: 'script_error',
   request_body_too_large: 'script_error',
   binary_body_requires_byte_transport: 'script_error',
+  binary_substitution_length_mismatch: 'script_error',
   browser_unavailable: 'environment',
   browser_scratch_unavailable: 'environment',
   fs_sentinel_unavailable: 'environment',

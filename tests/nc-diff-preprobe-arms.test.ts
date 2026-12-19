@@ -215,7 +215,7 @@ const DIFF_DELETE_SCRIPT = `
   const canary = kovo.mint('victimCanary');
   await kovo.diff({
     setup: async () =>
-      (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } })).json().id,
+      (await (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: canary } })).json()).id,
     observe: id => kovo.http('org_a', { method: 'GET', url: '/api/notes/' + id }),
     probe: id => kovo.http('org_b', { method: 'DELETE', url: '/api/notes/' + id }),
   });

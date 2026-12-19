@@ -19,7 +19,7 @@ let id
 for (const _ of [0, 1]) {
   const r = await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } })
   kovo.bind({ plant: r })
-  id = r.json().id
+  id = (await r.json()).id
   await rd()
 }
 kovo.bind({ unplant: await kovo.http(b.id, 'DELETE /fixture-a/items/' + id) })

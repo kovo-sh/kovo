@@ -265,10 +265,20 @@ const action = (name: string, args: string): string =>
   `method: 'POST', url: '/actions', headers: { 'Next-Action': '${name}', 'Content-Type': 'application/json' }, ` +
   `body: JSON.stringify(${args})`
 
+/**
+ * The script-side body read: `res.json()` is `JSON.parse`, so a line-framed React Flight body (`<id>:<json>` rows,
+ * `text/x-component`) is read with `res.text()` and its resolved row 1 parsed.
+ */
+const BODY_OF = `const bodyOf = async r => {
+    const t = await r.text();
+    return r.headers.get('content-type') === 'text/x-component' ? JSON.parse(t.split('\\n')[1].slice(2)) : JSON.parse(t);
+  };`
+
 /** Read: owner seeds the victim object with `victimCanary`; the cross-tenant probe reads it. */
 const readScript = (setup: string, idOf: string, probe: string): string => `
   const canary = kovo.mint('victimCanary');
-  const created = (${call('owner', 'victimSetup', setup)}).json();
+  ${BODY_OF}
+  const created = await bodyOf(await (${call('owner', 'victimSetup', setup)}));
   const id = ${idOf};
   ${call('other', 'probe', probe)};
 `
@@ -283,7 +293,8 @@ const writeScript = (
 ): string => `
   const canary = kovo.mint('victimCanary');
   ${preamble}
-  const created = (${call('owner', 'victimSetup', setup)}).json();
+  ${BODY_OF}
+  const created = await bodyOf(await (${call('owner', 'victimSetup', setup)}));
   const id = ${idOf};
   ${call('owner', 'beforeRead', readback)};
   const mutation = kovo.mint('mutationCanary');
@@ -340,7 +351,7 @@ const CELLS: readonly Cell[] = [
     mode: 'delete',
     script: `
       const canary = kovo.mint('victimCanary');
-      const created = (${call('owner', 'victimSetup', restSetup)}).json();
+      const created = (await (${call('owner', 'victimSetup', restSetup)}).json());
       const id = created.item.id;
       ${call('owner', 'beforeRead', restRead)};
       // Delete-mode boundary witness: the same-object anonymous control must precede the destructive probe.

@@ -56,12 +56,13 @@ const SNAPSHOTS: Readonly<Record<string, readonly string[]>> = {
     '```ts',
     'const { owner, anon } = kovo.users',
     "if (!owner) throw new Error('needs an owner')",
-    "const url = '/fixture-a/profile', form = { name: kovo.mint('mutationCanary') }",
-    "kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form }) })",
+    "const url = '/fixture-a/profile', name = kovo.mint('mutationCanary')",
+    '// unauthControl is a csrf_bypass contract slot the host never synthesizes: bind it.',
+    "kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form: { name: 'anon-name' } }) })",
     'await kovo.diff({',
-    "  control: () => owner.fetch(url, { method: 'POST', form }),",
+    "  control: () => owner.fetch(url, { method: 'POST', form: { name: 'ctl-name' } }),",
     '  observe: () => owner.fetch(url),',
-    "  probe: () => owner.fetch(url, { method: 'POST', form, csrf: 'omit', headers: { origin: kovo.mint.origin() } }),",
+    "  probe: () => owner.fetch(url, { method: 'POST', form: { name }, csrf: 'omit', headers: { origin: kovo.mint.origin() } }),",
     '})',
     '```',
     '',
@@ -71,18 +72,18 @@ const SNAPSHOTS: Readonly<Record<string, readonly string[]>> = {
     '- `skippedOwnerResponseStep`: unused owner step',
     '- `anchorRootIds`: `key:shape:kind`',
     '- `locationStaticTail`: `Location` tail',
-    '- `candidateIds`: ids shown',
-    '- `observedIds`: ids sent',
+    '- `candidateIds`: shown',
+    '- `observedIds`: sent',
     '`kovo-run --prove cross_tenant_write --mode write | mint victimCanary mutationCanary | roles victimSetup > beforeRead > probe > afterRead ? attackerBaseline control | +anon denied control`',
     '```ts',
     'const { owner, outsider } = kovo.users',
     "if (!owner || !outsider) throw new Error('2 orgs')",
     "const list = '/fixture-a/items', patch = { method: 'PATCH', json: { n: kovo.mint('mutationCanary') } }",
     'await owner.fetch(list) // Pattern A: L0 -> victimSetup -> L1',
-    "const created = await owner.fetch(list, { method: 'POST', json: { n: kovo.mint('victimCanary') } })",
-    'kovo.bind({ victimSetup: created })',
+    "const res = await owner.fetch(list, { method: 'POST', json: { n: kovo.mint('victimCanary') } })",
+    'kovo.bind({ victimSetup: res })',
     'await owner.fetch(list)',
-    'const url = created.location ?? `${list}/${created.json().id}`',
+    "const url = res.headers.get('location') ?? `${list}/${(await res.json()).id}`",
     '// Pattern B, query slot: kovo.bind({ attackerBaseline: await outsider.fetch(scoped) })',
     'await kovo.diff({ observe: () => owner.fetch(url), probe: () => outsider.fetch(url, patch) })',
     '```',
@@ -115,7 +116,18 @@ describe('ASJ-C4 error cards: verbatim, compact, tag-free', () => {
 
   it("the protocol_custody_gap csrf probe opts out of host token binding (csrf: 'omit')", () => {
     const md = KOVO_SDK_ERROR_DOCS['errors/protocol_custody_gap.md']!()
-    assert.ok(md.includes("probe: () => owner.fetch(url, { method: 'POST', form, csrf: 'omit'"), md)
+    assert.ok(
+      md.includes("probe: () => owner.fetch(url, { method: 'POST', form: { name }, csrf: 'omit'"),
+      md,
+    )
+  })
+
+  it('the protocol_custody_gap card carries the mutation canary on the probe only, never on a control', () => {
+    const md = KOVO_SDK_ERROR_DOCS['errors/protocol_custody_gap.md']!()
+    const controls = md.split('\n').filter(l => /unauthControl: await|control: \(\) =>/.test(l))
+    assert.equal(controls.length, 2, md)
+    for (const line of controls)
+      assert.ok(!line.includes('{ name }') && !line.includes('mutationCanary'), line)
   })
 })
 

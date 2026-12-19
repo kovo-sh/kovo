@@ -65,7 +65,7 @@ export const scenario: ArchetypeScenario = {
       const created = await kovo.http('owner_a', {
         method: 'POST', url: '/api/projects/pz-11/tasks', json: { title: canary },
       }); kovo.bind({ victimSetup: created });
-      const id = created.json().id;
+      const id = (await created.json()).id;
       kovo.bind({ control: await kovo.http('owner_a', { method: 'GET', url: '/api/projects/pz-11/tasks/' + id }) });
       await kovo.diff({ probe: () => kovo.http('peer_b', { method: 'GET', url: '/api/projects/pe-22/tasks/' + id }) });
     `,

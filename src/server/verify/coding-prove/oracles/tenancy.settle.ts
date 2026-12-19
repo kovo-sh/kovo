@@ -24,5 +24,5 @@ export const settle: RouteSettle = async ctx => {
   const settled = withTenantPersonaHint(own, state.exchanges, core.personaMap.values())
   if ((input.mode ?? 'read') !== 'read') return settled
   const read = autoMatrixRead(core, input, usedPlaintexts)
-  return settleWithAutoMatrix(core, state, settled, 'adopt_same_endpoint_read', read)
+  return settleWithAutoMatrix(core, state, input, settled, 'adopt_same_endpoint_read', read)
 }

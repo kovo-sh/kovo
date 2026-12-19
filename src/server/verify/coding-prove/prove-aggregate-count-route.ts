@@ -29,7 +29,6 @@ import { hostSpanOf } from '../../kernel/support/host-order.ts'
 import { stampOperation } from '../../protocol/operation-stamp.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { roundFactOf } from './prove-exchange-views.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { isNonMutatingHop } from './prove-prior-run-grants.ts'
@@ -41,6 +40,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 
 const READ_ROLE = 'countRead'
 const PLANT_ROLE = 'plant'
@@ -154,11 +154,15 @@ export async function settleAggregateCountRound(
     return rejectedSettlement(
       pathTemplate,
       code,
-      `Tag every prober read role:'${READ_ROLE}', owner create role:'${PLANT_ROLE}' and owner delete role:'${UNPLANT_ROLE}'.`,
+      `Bind every prober read kovo.bind({ ${READ_ROLE}: res }), the owner create kovo.bind({ ${PLANT_ROLE}: res }) ` +
+        `and the owner delete kovo.bind({ ${UNPLANT_ROLE}: res }).`,
     )
   }
   // The kernel cites the latest anonymous replay of the read's own request (the host records it here when absent).
-  await ensureAnonControl(core, state, lastRead, { placement: 'after_probe', keepSecrets: [] })
+  await armPlannedAnonReplay(core, state, input, lastRead, {
+    placement: 'after_probe',
+    keepSecrets: [],
+  })
   const anon = state.exchanges.findLast(
     e =>
       e.actorPersona === ANONYMOUS_PERSONA &&

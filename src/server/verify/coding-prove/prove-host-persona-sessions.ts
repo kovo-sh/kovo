@@ -187,17 +187,24 @@ export function roundPersonasOf(
   )
 }
 
-/** A host-held persona response with every captured (and newly set) session value masked out of headers and body. */
+/**
+ * A host-held persona response with every captured (and newly set) session value masked out of headers, trailers and
+ * body.
+ */
 function maskedSessionResponse(
   res: RuntimeHttpResponse,
   session: HostPersonaSession,
 ): RuntimeHttpResponse {
   for (const [, value] of setCookieValuesOf(res)) session.secrets.add(value)
-  const headers = Object.fromEntries(
-    Object.entries(res.headers ?? {}).map(([k, v]) => [k, maskSecrets(v, session.secrets)]),
-  )
+  const mask = (fields: Readonly<Record<string, string>>): Record<string, string> =>
+    Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, maskSecrets(v, session.secrets)]))
   const body = typeof res.body === 'string' ? maskSecrets(res.body, session.secrets) : res.body
-  return { ...res, headers, body }
+  return {
+    ...res,
+    headers: mask(res.headers ?? {}),
+    ...(res.trailers ? { trailers: mask(res.trailers) } : {}),
+    body,
+  }
 }
 
 /**

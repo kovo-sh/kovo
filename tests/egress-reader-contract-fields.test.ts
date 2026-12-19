@@ -32,6 +32,7 @@ const RAW_HTTP1_CONTRACT = new Set([
   'body',
   'bodyBytes',
   'bodyTruncated',
+  'trailers',
   'tls',
   'egressIp',
   ...CUSTODY,
@@ -44,12 +45,20 @@ const HTTP2_CONTRACT = new Set([
   'body',
   'bodyBytes',
   'bodyTruncated',
+  'trailers',
   'pinnedAddress',
   'egressIp',
   'durationMs',
   ...CUSTODY,
 ])
-const CAPPED_BODY_CONTRACT = ['body', 'rawBytes', 'bodyBytes', 'bodyTruncated', 'headers']
+const CAPPED_BODY_CONTRACT = [
+  'body',
+  'rawBytes',
+  'bodyBytes',
+  'bodyTruncated',
+  'headers',
+  'trailers',
+]
 /** Non-UTF-8 body: lossy through `toString('utf8')`, so only `rawBytes` keeps it. */
 const BINARY_BODY = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0xff, 0xfe, 0x80, 0xc3, 0x28])
 const LONG_HEADER = 'v'.repeat(4096)
@@ -88,12 +97,16 @@ async function h2Loopback(t: TestContext): Promise<string> {
   })
   server.on('stream', (stream: ServerHttp2Stream) => {
     stream.resume()
-    stream.respond({
-      ':status': 200,
-      'content-type': 'application/octet-stream',
-      location: '/a',
-      'x-long': LONG_HEADER,
-    })
+    stream.respond(
+      {
+        ':status': 200,
+        'content-type': 'application/octet-stream',
+        location: '/a',
+        'x-long': LONG_HEADER,
+      },
+      { waitForTrailers: true },
+    )
+    stream.on('wantTrailers', () => stream.sendTrailers({ 'grpc-status': '0' }))
     stream.end(BINARY_BODY)
   })
   server.listen(0, '127.0.0.1')
@@ -129,6 +142,7 @@ test('shared capped reader settles the CappedResponseBody contract with exact (n
       isDone: () => done,
       wireComplete: () => true,
       cancelWire: () => wire.destroy(),
+      trailers: () => ({}),
       settle: body => {
         done = true
         resolve(body)
@@ -172,6 +186,11 @@ test('pinned HTTP/2 dial settles wire custody and nothing outside EgressHttp2Res
   assert.deepEqual(res.rawBytes, BINARY_BODY)
   assert.equal(res.locationCount, 1)
   assert.equal(res.headerTruncated, true)
+  assert.deepEqual(
+    { ...res.trailers },
+    { 'grpc-status': '0' },
+    'the trailing HEADERS frame is settled',
+  )
   assert.deepEqual(undeclared(res, HTTP2_CONTRACT), [])
 })
 

@@ -13,7 +13,7 @@ import type {
   RuntimeWireRequestAttestation,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
-import type { NamedSecret } from '../../redact.ts'
+import { type NamedSecret, redactHeaders } from '../../redact.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
@@ -59,6 +59,34 @@ export function responseBinaryCustodyOf(res: {
 }): { readonly binaryCustody?: RuntimeResponseBinaryCustody } {
   if (res.rawResponseBodyBase64 === undefined) return {}
   return { binaryCustody: { bodyBase64: res.rawResponseBodyBase64, truncated: res.bodyTruncated } }
+}
+
+/**
+ * The broker projection of a wholly read response's trailer fields (H1 chunked trailer section / H2 trailing HEADERS):
+ * the same ceiling clip and secret redaction as `respHeaders`, spread only when the reader attested at least one field.
+ */
+export function brokerTrailerProjection(
+  trailers: IncomingHttpHeaders | undefined,
+  secrets: readonly NamedSecret[],
+): { readonly respTrailers?: Record<string, string> } {
+  const fields = Object.entries(trailers ?? {}).filter(
+    ([k, v]) => v !== undefined && !k.startsWith(':'),
+  )
+  if (fields.length === 0) return {}
+  const joined: Record<string, string> = Object.create(null) as Record<string, string>
+  for (const [k, v] of fields)
+    joined[k.toLowerCase()] = joinedHeaderValue(v as string | string[]).slice(
+      0,
+      HEADER_VALUE_CEILING_CHARS,
+    )
+  return { respTrailers: redactHeaders(joined, secrets) }
+}
+
+/** The ONE projection of an exchange's redacted trailer fields onto engine / prove responses (absent = none). */
+export function responseTrailersOf(res: {
+  readonly respTrailers?: Record<string, string> | undefined
+}): { readonly trailers?: Readonly<Record<string, string>> } {
+  return res.respTrailers === undefined ? {} : { trailers: res.respTrailers }
 }
 
 /**

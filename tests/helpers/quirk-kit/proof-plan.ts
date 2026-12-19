@@ -53,7 +53,7 @@ export type MintField = (typeof MINT_FIELDS)[StructuredMint][number]
 
 // ---- expressions ------------------------------------------------------------------------------------------------------
 
-/** Where the script reads a scalar from a recorded response (standard `res.json()` / `res.location` / `res.text`). */
+/** Where the script reads a scalar from a recorded response (`await res.json()`, `Location`, `await res.text()`). */
 export type AdoptSource =
   | { readonly from: 'body'; readonly pointer: string }
   | { readonly from: 'location'; readonly pathIndex: number }
@@ -232,14 +232,14 @@ function compileAdoptSource(of: BindingName, s: AdoptSource): string {
   switch (s.from) {
     case 'body': {
       const segs = s.pointer.split('/').slice(1)
-      return `${of}.json()${segs.map(seg => `[${str(seg)}]`).join('')}`
+      return `(await ${of}.json())${segs.map(seg => `[${str(seg)}]`).join('')}`
     }
     case 'location':
       if (!Number.isInteger(s.pathIndex) || s.pathIndex < 0)
         throw new Error(`proof-plan: bad location path index ${s.pathIndex}`)
-      return `decodeURIComponent(new URL(${of}.location, kovo.origin).pathname.split('/').filter(Boolean)[${s.pathIndex}])`
+      return `decodeURIComponent(new URL(${of}.headers.get('location'), kovo.origin).pathname.split('/').filter(Boolean)[${s.pathIndex}])`
     case 'text':
-      return `${of}.text.split(${str(s.open)})[1].split(${str(s.until)})[0].trim()`
+      return `(await ${of}.text()).split(${str(s.open)})[1].split(${str(s.until)})[0].trim()`
     default:
       return assertNever(s)
   }

@@ -287,9 +287,9 @@ describe('peer baseline hint (prove host, loopback)', () => {
       mode: 'read',
       script: `
         const v = kovo.mint('victimCanary');
-        const created = (await kovo.http('user_b', {
+        const created = (await (await kovo.http('user_b', {
           method: 'POST', url: '/api/notes', json: { body: v },
-        }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+        }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
         await kovo.diff({ probe: () => kovo.http('user_a', { method: 'GET', url: '/api/notes/' + created.id }) });
       `,
     })

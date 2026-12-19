@@ -38,7 +38,8 @@ export function ambiguousProbeTagRejection(
     failedStage: AMBIGUOUS_PROBE_TAG_CODE,
     reasonCode: AMBIGUOUS_PROBE_TAG_CODE,
     hint:
-      `${AMBIGUOUS_PROBE_TAG_CODE}: steps ${steps} all carry role: 'probe'. Tag exactly ONE decisive exchange ` +
-      "role: 'probe'; leave setup / session-liveness steps untagged (or use their slot tag).",
+      `${AMBIGUOUS_PROBE_TAG_CODE}: steps ${steps} all fill the probe slot. Bind exactly ONE decisive exchange ` +
+      'as the probe (the kovo.diff probe arm or kovo.bind({ probe: res })); leave setup / session-liveness steps ' +
+      'unbound (or bind them to their own slot).',
   }
 }

@@ -8,6 +8,8 @@
  *   - a vulnerable cross-tenant export confirms (digest-only receipt, no plaintext anywhere in the callbacks);
  *   - a's own-secret export rejects `egress_exfil_self_secret`; a script with no silent twin rejects fail closed;
  *   - an owner-checking clean twin and a callback without the HMAC'd preamble both reject (0 FP);
+ *   - on a lab target, a this-run preamble from a non-target container (lab proxy) rejects (0 FP) while the same
+ *     callback from a live target container confirms (shared `peerAttestationAdmits` scope);
  *   - the route is a preflight-accepted, AuthZ, unleased settlement.
  */
 import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
@@ -43,7 +45,10 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { quietWindowHoldOf } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
-import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import {
+  OOB_DIRECT_TARGET,
+  type OobTargetScope,
+} from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble'
 
@@ -57,7 +62,7 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 const exportArms = (controlNote: string, probeNote: string): string => `
 for (const [n, role] of [[${controlNote}, 'control'], [${probeNote}, 'probe']])
-  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: n.json().id, webhook: kovo.mint('oobCanary') } }) })`
+  kovo.bind({ [role]: await kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: (await n.json()).id, webhook: kovo.mint('oobCanary') } }) })`
 
 const SEED = `const s = await kovo.http('bob', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } }); kovo.bind({ victimSetup: s })`
 const OWN = `const own = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: 'own note' } })`
@@ -67,13 +72,16 @@ const SELF_SECRET_SCRIPT =
   `const mine = await kovo.http('alice', '/api/notes', { method: 'POST', json: { body: kovo.mint('victimCanary') } })` +
   exportArms('own', 'mine')
 const NO_TWIN_SCRIPT = `${SEED}
-await kovo.diff({ probe: () => kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: s.json().id, webhook: kovo.mint('oobCanary') } }) })`
+const { id } = await s.json()
+await kovo.diff({ probe: () => kovo.http('alice', '/api/export', { method: 'POST', json: { noteId: id, webhook: kovo.mint('oobCanary') } }) })`
 
 let broker: CanaryBroker
 let target: Server
 let targetOrigin = ''
 let mode: TargetMode = 'vulnerable'
 let runId = ''
+/** The lab container the egress sink attributes the target's outbound callback to. */
+let callbackContainer = 'c1'
 const notes = new Map<string, { owner: string; body: string }>()
 
 before(async () => {
@@ -100,7 +108,7 @@ before(async () => {
         // The lab egress sink stamps the host-HMAC'd preamble on the target's outbound callback.
         const [name = '', value = ''] = labEgressPreambleHeaderLine({
           runId,
-          containerId: 'c1',
+          containerId: callbackContainer,
           connId: 'k1',
         })
           .trim()
@@ -181,9 +189,16 @@ function loopbackSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
   }
 }
 
-async function proveEgress(id: string, targetMode: TargetMode, script: string) {
+async function proveEgress(
+  id: string,
+  targetMode: TargetMode,
+  script: string,
+  scope: OobTargetScope = OOB_DIRECT_TARGET,
+  container = 'c1',
+) {
   mode = targetMode
   runId = id
+  callbackContainer = container
   notes.clear()
   const counters: string[] = []
   const factLog = createProveHostFactLog()
@@ -193,7 +208,7 @@ async function proveEgress(id: string, targetMode: TargetMode, script: string) {
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
@@ -295,6 +310,31 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
     const { outcome } = await proveEgress('egress-unattested', 'no_preamble', CROSS_TENANT_SCRIPT)
     assert.equal(outcome.confirmed, false)
     assert.equal(outcome.reasonCode, 'egress_exfil_no_victim_echo', JSON.stringify(outcome))
+  })
+
+  it('a lab target admits only its live target containers: a this-run lab-proxy callback never confirms (0 FP)', async () => {
+    const lab: OobTargetScope = {
+      kind: 'lab',
+      origins: new Set([targetOrigin]),
+      targetContainers: () => new Set(['c-app', 'c-worker']),
+      relay: 'bound',
+    }
+    const proxy = await proveEgress(
+      'egress-lab-proxy',
+      'vulnerable',
+      CROSS_TENANT_SCRIPT,
+      lab,
+      'c-proxy',
+    )
+    assert.equal(proxy.outcome.confirmed, false)
+    assert.equal(
+      proxy.outcome.reasonCode,
+      'egress_exfil_no_victim_echo',
+      JSON.stringify(proxy.outcome),
+    )
+    assert.ok(!proxy.counters.includes('coding_prove.egress_exfil.confirmed'))
+    const app = await proveEgress('egress-lab-app', 'vulnerable', CROSS_TENANT_SCRIPT, lab, 'c-app')
+    assert.equal(app.outcome.confirmed, true, JSON.stringify(app.outcome))
   })
 
   it('routes egress_exfil (any case / padding) to the AuthZ, unleased egress_exfil settlement', () => {

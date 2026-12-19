@@ -107,8 +107,8 @@ async function harness() {
 const diffScript = (canary: boolean, probeUser: 'peer' | 'outsider', probe: string) => `
   const { owner, peer, outsider } = kovo.users
   await kovo.diff({
-    setup: async () => (await owner.fetch('/api/notes', { method: 'POST',
-      json: { body: ${canary ? "kovo.mint.canary({ kind: 'owner' })" : "'plain'"} } })).json().id,
+    setup: async () => (await (await owner.fetch('/api/notes', { method: 'POST',
+      json: { body: ${canary ? "kovo.mint.canary({ kind: 'owner' })" : "'plain'"} } })).json()).id,
     observe: id => owner.fetch('/api/notes/' + id),
     control: id => owner.fetch('/api/notes/' + id),
     probe: id => ${probeUser}.fetch(${probe}),

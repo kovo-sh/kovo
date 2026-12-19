@@ -195,7 +195,7 @@ async function prove(
   })
   const selfWrite = peerSelfWrite
     ? `const own = await kovo.http('carol', { method: 'POST', url: '/api/items', json: { title: 'own' } });
-       await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + own.json().id, json: { archived: true } });`
+       await kovo.http('carol', { method: 'PATCH', url: '/api/items/' + (await own.json()).id, json: { archived: true } });`
     : ''
   const link = preRunLink
     ? `await kovo.http('alice', { method: 'PATCH', url: '/api/items/${PRE_EXISTING_ID}', json: { archived: false } });`
@@ -204,7 +204,7 @@ async function prove(
     ${selfWrite}
     ${link}
     const created = await kovo.http('bob', { method: 'POST', url: '/api/items', json: { title: 'quarterly' } }); kovo.bind({ victimSetup: created });
-    const id = created.json().id;
+    const id = (await created.json()).id;
     kovo.bind({ beforeRead: await kovo.http('bob', { method: 'GET', url: '/api/items/' + id }) });
     ${reRead ? "await kovo.http('bob', { method: 'GET', url: '/api/items/' + id });" : ''}
     await kovo.diff({ probe: () => kovo.http('alice', { method: 'PATCH', url: '/api/items/' + id, json: { archived: true } }) });

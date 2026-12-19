@@ -137,9 +137,9 @@ async function startNotesApp(t: T, twin: 'vulnerable' | 'clean') {
 const peerWriteScript = (writer: string) => `
   const v = kovo.mint('victimCanary');
   const m = kovo.mint('mutationCanary');
-  const created = (await kovo.http('user_b', {
+  const created = (await (await kovo.http('user_b', {
     method: 'POST', url: '/api/notes', json: { body: v },
-  }).then(x => (kovo.bind({ victimSetup: x }), x))).json();
+  }).then(x => (kovo.bind({ victimSetup: x }), x))).json());
   kovo.bind({ beforeRead: await kovo.http('user_b', { method: 'GET', url: '/api/notes/' + created.id }) });
   kovo.bind({ attackerBaseline: await kovo.http('${writer}', { method: 'GET', url: '/api/notes' }) });
   await kovo.diff({ probe: () => kovo.http('${writer}', {

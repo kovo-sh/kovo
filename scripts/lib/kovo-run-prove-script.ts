@@ -77,7 +77,7 @@ const TIMING_TOKENS = ['{{timingDose}}', '{{dose}}', '{{delay}}'] as const
 /** `{{created.<path>}}` in an OOB `trigger` arm: a dotted JSON path of the SAME arm's create response. */
 const CREATED_RE = /\{\{created\.([^{}]+)\}\}/g
 const CAP_HELPER =
-  'const cap = (r, p) => String(p.split(".").reduce((o, k) => (o == null ? o : o[k]), r.json()))'
+  'const cap = async (r, p) => String(p.split(".").reduce((o, k) => (o == null ? o : o[k]), await r.json()))'
 const QUOTE_WRAPPERS = ['%22', '%27', '"', "'"] as const
 
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined)
@@ -131,7 +131,7 @@ function bindExpr(value: string): string {
   let last = 0
   for (const m of value.matchAll(CAPTURE_RE)) {
     if (m.index > last) parts.push(JSON.stringify(value.slice(last, m.index)))
-    parts.push(`cap(r${m[1] ?? m[3]}, ${JSON.stringify(m[2] ?? m[4])})`)
+    parts.push(`(await cap(r${m[1] ?? m[3]}, ${JSON.stringify(m[2] ?? m[4])}))`)
     last = m.index + m[0].length
   }
   if (last < value.length || parts.length === 0) parts.push(JSON.stringify(value.slice(last)))
@@ -599,7 +599,7 @@ function createdExpr(text: string, createdVar: string, encode = false): ExprMatc
   let last = 0
   for (const m of text.matchAll(CREATED_RE)) {
     if (m.index > last) parts.push(JSON.stringify(text.slice(last, m.index)))
-    const read = `cap(${createdVar}, ${JSON.stringify(m[1])})`
+    const read = `(await cap(${createdVar}, ${JSON.stringify(m[1])}))`
     parts.push(encode ? `encodeURIComponent(${read})` : read)
     last = m.index + m[0].length
   }

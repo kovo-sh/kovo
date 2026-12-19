@@ -38,7 +38,7 @@ import type { HostFactLog } from '../../host-fact-log.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
-import { carriesBodyTruncatedMark } from './prove-response-helpers.ts'
+import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
 

@@ -75,7 +75,7 @@ export async function settleHeaderContract(
       return rejectedSettlement(
         pathTemplate,
         'missing_redirect_canary',
-        'Mint an external redirect canary via kovo.mint("redirectCanary") and send a role:"variant" carrying it in a ' +
+        'Mint an external redirect canary via kovo.mint("redirectCanary") and send a kovo.bind({ variant: res }) carrying it in a ' +
           'query or form parameter; the host sends the benign "/" twin as the control.',
         'header_contract',
       )
@@ -113,7 +113,7 @@ export async function settleHeaderContract(
         rejectedSettlement(
           pathTemplate,
           'missing_header_contract_arms',
-          'open_redirect needs a role:"variant" carrying the redirect canary in a query or form parameter (the host ' +
+          'open_redirect needs a kovo.bind({ variant: res }) carrying the redirect canary in a query or form parameter (the host ' +
             'sends its benign "/" twin as the control), or a canary-entry script page then a benign same-path ' +
             `script page.${pages.hint}`,
           'header_contract',
@@ -149,8 +149,8 @@ export async function settleHeaderContract(
     return rejectedSettlement(
       pathTemplate,
       'missing_cors_canary_origin',
-      'Mint an external origin via kovo.mint("corsCanaryOrigin"), send an authenticated role:"variant" ' +
-        'with Origin set to the canary and an anonymous role:"control" on the same surface.',
+      'Mint an external origin via kovo.mint("corsCanaryOrigin") and send an authenticated kovo.bind({ variant: res }) ' +
+        'with Origin set to the canary; the host sends the anonymous control of the same surface itself.',
       'header_contract',
     )
   }
@@ -159,7 +159,7 @@ export async function settleHeaderContract(
       rejectedSettlement(
         pathTemplate,
         'missing_header_contract_arms',
-        'cors_credentialed_read needs an authenticated role:"variant" and an anonymous role:"control".',
+        'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }); the host sends the anonymous control itself.',
         'header_contract',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { variant }),
@@ -178,7 +178,7 @@ export async function settleHeaderContract(
       rejectedSettlement(
         normalizePathTemplate(variant.path),
         'missing_header_contract_arms',
-        'cors_credentialed_read needs an anonymous role:"control" distinct from the credentialed role:"variant".',
+        'cors_credentialed_read needs an anonymous control slot distinct from the credentialed variant slot.',
         'header_contract',
       ),
       { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'anon' } },
