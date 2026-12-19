@@ -2,49 +2,29 @@
  * The response plane of a small decimal-integer object key (`layer: kernel`; pure k2 support leaf).
  *
  * A per-role integer key (`3`) is a whole token of unrelated response text far more often than a run-unique id:
- * `carriesToken` already refuses `h3` / `#333` / `2023`, but it keeps `-` and `.` as boundaries (so `id="row-3"`,
- * `/items/3` and `/items/3.json` still carry `3`), which lets styling and number syntax read as an id sighting. Three
- * syntax-derived rules (no vocabulary, no framework names) narrow the RESPONSE plane only; request planes stay on the
- * raw token scan, so a value a requester typed is never laundered into a mint:
+ * `carriesToken` already refuses `h3` / `#333` / `2023`, but it keeps `.` as a boundary (so `/items/3` and `/items/3.json`
+ * still carry `3`), which lets number syntax read as an id sighting. Two syntax-derived rules (no vocabulary, no framework
+ * names) narrow the RESPONSE plane only; request planes stay on the raw token scan, so a value a requester typed is never
+ * laundered into a mint:
  *   1. Decimal point: a token occurrence that is the fractional part of a number (`2.3`, `0.3`) or an integer part with
  *      a non-zero fraction (`3.5`, `3.05`) is a decimal, not the integer. `3.0` / `3.00` (numerically the integer),
  *      `3.json` and a sentence-final `3.` still carry `3`.
- *   2. HTML styling and encoding: on a response whose ONE recorded `Content-Type` is `text/html` or
- *      `application/xhtml+xml`, the values of the `class`, `style` and `charset` attributes (CSS class tokens, CSS
- *      declarations, an encoding label: HTML Standard) and the raw text of a `<style>` element are blanked to spaces
- *      through the canonical WHATWG tokenizer (`core/http/html-dom-codec.ts`). `href`, `action`, `id`, `value`,
- *      `data-*`, element text, comments and `<script>` bodies stay intact. A truncated document (EOF inside a tag) or an
- *      unclosed `<style>` element is read raw (fail closed: the conservative collision stands); a `<style>` body holding
- *      `<` (live markup under foreign content) is kept raw.
- *   3. JSON numerals: a unique JSON body also shows the key when a numeric leaf's verbatim wire numeral equals it exactly
+ *   2. JSON numerals: a unique JSON body also shows the key when a numeric leaf's verbatim wire numeral equals it exactly
  *      (`3e0`, `30e-1`), on top of the rule-1 token scan of its wire text (`3`, `3.0`); JSON strings and keys take rule 1
  *      through that scan.
- * Blanking only removes occurrences: every blanked byte is inside a quoted / unquoted attribute value or a raw-text body,
- * whose delimiters (`"`, `'`, `=`, `>`, `<`, whitespace) are already token boundaries, so no new occurrence can appear.
+ * No markup context is ever blanked: an HTML attribute name or element kind never decides whether a token is a sighting.
+ * A `class` token (`team-3`), a CSS `url(/teams/3)` in a `style` attribute or `<style>` body, and generated `content`
+ * text are as much a public spelling of the id as `id="row-3"` or `href="/teams/3"`, so every veto-polarity plane keeps
+ * them (fail closed: the conservative collision stands).
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
-import { htmlDomTokens, type HtmlDomRawTextElement } from '../../core/http/html-dom-codec.ts'
 import {
   parseWireJsonText,
   readSpelledLeaf,
   spelledJsonReading,
 } from '../../core/json/wire-json.ts'
-import type { Attested, AttestedExchangeRef, EvidenceViewSeal } from '../../../shared/brands.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
-
-/**
- * The sealed-view reads the plane needs, as a local structural port carrying the nominal `EvidenceViewSeal` brand (the
- * sealed `EvidenceView`, `BindingView` and first-sight's view satisfy it; no unsealed literal can).
- */
-interface IntKeyView extends EvidenceViewSeal {
-  read<T>(att: Attested<T>): T
-  wireHeaders(
-    x: AttestedExchangeRef,
-    plane: 'response',
-    name: string,
-  ): readonly Attested<string>[] | { readonly kind: 'unobserved'; readonly suffix: string }
-}
 
 const isDigit = (code: number): boolean => code >= 48 && code <= 57
 /** The `carriesToken` boundary alphabet: ASCII letters and digits. */
@@ -77,54 +57,6 @@ export function carriesIntKey(text: string, key: string, times: 1 | 2): boolean 
   return false
 }
 
-/** The response's one recorded `Content-Type` names an HTML document (a repeated or unrecorded header does not). */
-function servesHtml(view: IntKeyView, ref: AttestedExchangeRef): boolean {
-  const lines = view.wireHeaders(ref, 'response', 'content-type')
-  if ('kind' in lines || lines.length !== 1) return false
-  const essence = view.read(lines[0]!).split(';', 1)[0]!.trim().toLowerCase()
-  return essence === 'text/html' || essence === 'application/xhtml+xml'
-}
-
-/** The raw-text body span of a closed `<style>` element; `null` when its end tag is missing (unclosed to EOF). */
-function closedStyleBody(
-  html: string,
-  el: HtmlDomRawTextElement,
-): readonly [number, number] | null {
-  const whole = html.slice(el.start, el.end)
-  const close = whole.toLowerCase().lastIndexOf('</style')
-  if (close < 0 || !whole.endsWith('>') || !whole.slice(0, close).endsWith(el.text)) return null
-  return [el.start + close - el.text.length, el.start + close]
-}
-
-/** Rule 2 over one HTML document: the styling / encoding spans blanked to spaces, or `null` when it reads raw. */
-function blankHtmlStyling(html: string): string | null {
-  const { tokens, truncated } = htmlDomTokens(html)
-  if (truncated) return null
-  const spans: (readonly [number, number])[] = []
-  for (const t of tokens) {
-    if (t.kind !== 'startTag' && t.kind !== 'rawText') continue
-    for (const a of t.attributes)
-      if (a.name === 'class' || a.name === 'style' || a.name === 'charset')
-        spans.push([a.at, a.at + a.value.length])
-    if (t.kind !== 'rawText' || t.name !== 'style' || t.text.includes('<')) continue
-    const body = closedStyleBody(html, t)
-    if (body === null) return null
-    spans.push(body)
-  }
-  const chars = html.split('')
-  for (const [from, to] of spans) for (let i = from; i < to; i++) chars[i] = ' '
-  return chars.join('')
-}
-
-/** The text a decimal-integer key is searched in on one response body: rule 2 applied on an HTML document, else raw. */
-export function responseIntKeyText(
-  view: IntKeyView,
-  ref: AttestedExchangeRef,
-  text: string,
-): string {
-  return servesHtml(view, ref) ? (blankHtmlStyling(text) ?? text) : text
-}
-
 /**
  * The verbatim JSON wire numeral `n` (RFC 8259 grammar) is exactly the decimal integer `key`, compared in decimal digits,
  * never through a double: `3`, `3.0`, `3e0`, `30e-1` and `0.3E1` are `3`; `3.5`, `-3` and `0` never are.
@@ -150,7 +82,7 @@ function numeralIsKey(n: string, key: string): boolean {
 }
 
 /**
- * Rule 3: a numeric leaf of a unique JSON body equals `key` exactly (its verbatim wire numeral, `spelledJsonReading`). It
+ * Rule 2: a numeric leaf of a unique JSON body equals `key` exactly (its verbatim wire numeral, `spelledJsonReading`). It
  * only adds sightings to the token scan: a duplicate-key or non-JSON body, or leaves past the bounded walk's budget, add
  * none.
  */
@@ -168,14 +100,7 @@ function jsonNumeralShowsKey(text: string, key: string): boolean {
   return hit
 }
 
-/** One response body shows the decimal-integer `key`: rules 1-2 over its text, plus rule 3's exact JSON numerals. */
-export function responseShowsIntKey(
-  view: IntKeyView,
-  ref: AttestedExchangeRef,
-  text: string,
-  key: string,
-): boolean {
-  return (
-    carriesIntKey(responseIntKeyText(view, ref, text), key, 1) || jsonNumeralShowsKey(text, key)
-  )
+/** One response body shows the decimal-integer `key`: rule 1 over its raw text, plus rule 2's exact JSON numerals. */
+export function responseShowsIntKey(text: string, key: string): boolean {
+  return carriesIntKey(text, key, 1) || jsonNumeralShowsKey(text, key)
 }

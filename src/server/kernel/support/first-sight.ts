@@ -18,9 +18,9 @@
  *     `unslotted` = first shown only embedded in a string or key, or in a body that has no lossless JSON reading).
  *     Both fail closed.
  * Values compare after the entity-handle fold (`foldIdentityText`), so a sighting and a handle id agree by construction.
- * A decimal-integer value is read on response planes through `int-key-plane.ts` (a decimal numeral such as `3.5`, or an
- * HTML document's `class` / `style` / `charset` value or `<style>` body, never shows `3`); request planes keep the raw
- * token scan, so `requester_supplied` never narrows.
+ * A decimal-integer value is read on response planes through `int-key-plane.ts` (a decimal numeral such as `3.5` never
+ * shows `3`; every markup context, `class` / `style` values and `<style>` bodies included, still does); request planes
+ * keep the raw token scan, so `requester_supplied` never narrows.
  * C106 response planes beside the JSON body (veto polarity: every one counts toward `public` / `multi_principal`):
  *   - every `Location` value of every exchange (`wireHeaders`, never last-wins), origin authority dropped; its terminal path segment
  *     (`responseUriSlot`) is an exact slot only when it is the value's sole occurrence there, any other mention a slot of
@@ -42,7 +42,7 @@ import type { Attested, AttestedExchangeRef, EvidenceViewSeal } from '../../../s
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
 import { foldIdentityText } from './entity-handle.ts'
-import { carriesIntKey, responseIntKeyText } from './int-key-plane.ts'
+import { carriesIntKey } from './int-key-plane.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { extractRequestAddressSurface } from './object-address.ts'
 import {
@@ -152,10 +152,7 @@ function soleOccurrence(text: string, needle: string): boolean | 'unreadable' {
   return twice.kind === 'inconclusive' ? 'unreadable' : twice.kind !== 'found'
 }
 
-/**
- * A body with no lossless JSON reading: one exact HTML attribute slot holding the sole occurrence, else unslotted. `text`
- * is the int-key plane for a decimal-integer needle (styling / encoding spans of an HTML document blanked).
- */
+/** A body with no lossless JSON reading: one exact HTML attribute slot holding the sole occurrence, else unslotted. */
 function nonJsonBodySighting(text: string, needle: string): ResponseSighting {
   const found = presenceIn([text], needle, 'response')
   if (found !== 'found') return found === 'unreadable' ? { kind: 'unreadable' } : { kind: 'none' }
@@ -178,10 +175,7 @@ function bodySighting(
   const text = view.read(body)
   const wire = parseWireJsonText(text)
   if (wire.kind !== 'unique' || wire.exactNumerals.size > 0)
-    return nonJsonBodySighting(
-      isDecimalIntKey(needle) ? responseIntKeyText(view, ref, text) : text,
-      needle,
-    )
+    return nonJsonBodySighting(text, needle)
   // Every object entry's key is a slot whatever its value (nested object, null, empty array: no leaf carries it), so
   // keys are read per entry, values per scalar leaf, by the one budgeted walker.
   let exactLeaves = 0
