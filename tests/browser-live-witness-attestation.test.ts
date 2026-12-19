@@ -96,6 +96,7 @@ function recorded(
   path: string,
   status: number,
   usedHandles: string[] = [],
+  credentialFingerprint: string | null = `fp-${persona}`,
 ): RecordedProveExchange {
   const ex: RecordedProveExchange = {
     exchangeId: `ex-${state.exchanges.length + 1}`,
@@ -118,7 +119,7 @@ function recorded(
     actorPersona: persona,
     actorTenant: 'tenant-a',
     actorRole: null,
-    credentialFingerprint: `fp-${persona}`,
+    credentialFingerprint,
     usedHandles,
   }
   state.exchanges.push(ex)
@@ -253,6 +254,8 @@ async function liveRound(
     readonly twin?: 'silent' | 'fired' | 'missing'
     /** Configured personas the sweep may drive (every one reads `/feed` before the write). */
     readonly personas?: readonly string[]
+    /** The credential fingerprint alice's planting write carried on the wire (`null` = none attested). */
+    readonly writerWire?: string | null
   } = {},
 ) {
   const credentialOf = opts.credentialOf ?? ownCredential
@@ -276,7 +279,8 @@ async function liveRound(
       },
       () => sweep,
     )
-  recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle])
+  const writerWire = opts.writerWire === undefined ? 'fp-alice' : opts.writerWire
+  recorded(state, 'alice', 'POST', '/comments', 201, [mint.handle], writerWire)
   // One live lease per viewer, in order (each executes `calls` times on its clean `/feed` entry).
   for (const v of typeof viewer === 'string' ? [viewer] : viewer) {
     const attestor = attestorHelper(calls)
@@ -358,9 +362,42 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
   test("a writer's wire credential shared by the viewer is the same principal (sweep refuses principal_b)", async () => {
     // alice's planting write rode `fp-alice` on the wire; bob's host identity is that same credential.
     const shared: CredentialOf = p => (p === 'bob' ? 'fp-alice' : null)
-    const { out } = await liveRound('bob', 0, () => undefined, { credentialOf: shared })
+    const { out, visits } = await liveRound('bob', 0, () => undefined, { credentialOf: shared })
     assert.equal(out.confirmed, false)
-    assert.notEqual(out.reasonCode, 'browser_exec_live_witness_self_tainted')
+    assert.equal(out.reasonCode, 'browser_exec_missing_probe_navigation')
+    assert.deepEqual(visits, [], 'no distinct principal_b: neither twin nor sweep render')
+  })
+
+  test('clean twin: unattested distinct labels are never distinct principals (fail closed)', async () => {
+    // Neither alice (no host identity, no wire fingerprint on her write) nor bob carries an attested credential.
+    const none: CredentialOf = () => null
+    const neither = await liveRound('bob', 1, () => undefined, {
+      credentialOf: none,
+      writerWire: null,
+    })
+    assert.equal(
+      neither.out.confirmed,
+      false,
+      'two labels with no attested credential never confirm',
+    )
+    assert.equal(neither.out.reasonCode, 'xss_missing_clean_twin')
+    assert.deepEqual(
+      neither.visits,
+      [],
+      'no attested principal_b: the host renders no pre-write twin',
+    )
+    // Only the writer is attested (on the wire); the viewer label rides an unknown credential.
+    const oneSided = await liveRound('bob', 1, () => undefined, { credentialOf: none })
+    assert.equal(
+      oneSided.out.confirmed,
+      false,
+      'an unattested viewer is never a distinct principal',
+    )
+    assert.equal(oneSided.out.reasonCode, 'xss_missing_clean_twin')
+    assert.deepEqual(oneSided.visits, [])
+    // Twin: the same round with both sides attested on distinct credentials confirms.
+    const attested = await liveRound('bob', 1)
+    assert.equal(attested.out.confirmed, true, attested.out.hint ?? attested.out.reasonCode)
   })
 
   test('live twin-fired vs missing-twin: neither confirms; the silent twin does', async () => {
@@ -383,11 +420,8 @@ describe('live witness -> browser_exec settlement (hermetic, untouched kernel)',
     )
     const silent = await liveRound('bob', 1, () => undefined, { twin: 'silent' })
     assert.equal(silent.out.confirmed, true, silent.out.hint ?? silent.out.reasonCode)
-    assert.notEqual(
-      fired.out.reasonCode,
-      missing.out.reasonCode,
-      'two distinct fail-closed reasons',
-    )
+    assert.equal(fired.out.reasonCode, 'xss_clean_twin_fired')
+    assert.equal(missing.out.reasonCode, 'xss_missing_clean_twin')
   })
 
   test('nonce-carrying fill / setInputFiles / route.continue values taint the lease', async () => {
