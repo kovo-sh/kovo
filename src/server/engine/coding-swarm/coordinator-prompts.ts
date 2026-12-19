@@ -88,6 +88,23 @@ const CLASS_BALANCE_LINE =
   'auth / session lifecycle, browser_exec / blind_exec / oob_custody / open_redirect, state / race) rather than ' +
   'one.'
 
+/**
+ * Lane-shape guidance (prose only, never a cap or gate): depth over fragmentation, and audit lanes beside verify
+ * lanes when source is readable. Run-constant per target mode, so the Root prefix stays KV-stable.
+ */
+function laneShapeLine(mode: TargetMode): string {
+  const depth =
+    'Prefer fewer, deeper workers: give each worker a whole module or route family so it reuses its warm ' +
+    'repository understanding and cache across related routes, rather than many short-lived single-route workers.'
+  if (mode.kind === 'blackbox') return depth
+  return (
+    'Lane roles: audit workers systematically review source across modules for authorization flaws (cross-tenant ' +
+    'access, privilege escalation, missing guards) and post leads; verify workers prove or falsify concrete ' +
+    'candidate endpoints. With source available, pair 1-2 deep audit lanes alongside the verify lanes instead of a ' +
+    `verify-only fan-out. ${depth}`
+  )
+}
+
 /** The Root's assignment: one reviewer of the whole target that may delegate leased areas to sub-workers. */
 export function renderRootBrief(f: RootBriefFacts): string {
   return [
@@ -98,6 +115,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
       'reports arrive through wait_for_workers, message_worker steers a running worker, stop_worker cancels one.',
     targetModeLine(f.targetMode),
     CLASS_BALANCE_LINE,
+    laneShapeLine(f.targetMode),
     f.orientationCard,
     `Sub-workers: max_children=${f.maxChildren} at boot (idle worker slots = max_children - active_children; ` +
       'the host facts of every turn carry the live max_children, re-sized from the realized $ per agent-second against ' +
