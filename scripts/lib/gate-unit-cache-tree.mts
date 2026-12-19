@@ -8,8 +8,9 @@
  *             unit on the static-check runner. Each root's in-tree RUNTIME imports are followed transitively (one
  *             `ts.createSourceFile` parse per file, no binder / typechecker; relative specifiers only: bare packages
  *             are the toolchain's `deps`; an `import type` / `export type` is erased before it runs, so it is no
- *             input), plus `KOVO_LEAK_DETECT`. Selection code (`test-tiers.ts`) is no input of a unit's execution, and
- *             a file the unit itself reads after the tracer installs (`handle-leak-baseline.json`) is a traced read.
+ *             input), plus `KOVO_LEAK_DETECT`. `test-tiers.ts` is a test root: the runner's quarantine manifest decides
+ *             which failing cases the verdict absorbs, and `run-fast-tests.sh` (unscanned: `.sh`) is its only loader.
+ *             A file the unit itself reads after the tracer installs (`handle-leak-baseline.json`) is a traced read.
  *             `harnessKey` hashes each path's bytes (or `absent`) with the env values the entry carries verbatim.
  *   tree:     `gitTreeReader` lists `<sha>^{tree}` once and reads blobs through one `git cat-file --batch` per call.
  *   verify:   `verifyAgainstTree` re-derives an entry's producer tree, harness digest and every `blob` read digest from the
@@ -34,7 +35,9 @@ export type HarnessLane = 'test' | 'static'
  * The untraced runner files each lane's unit verdicts depend on (their in-tree runtime imports are followed):
  *   test:   `run-fast-tests.sh` (scheduling + the verdict judge), the warm driver, `runtime-profile.ts` (hermetic argv /
  *           env, TAP parser) and the preloads a unit process loads before the unit tracer installs (CPU probe, leak
- *           detector, which hosts the tracer, and the repo-guard shared-program hook).
+ *           detector, which hosts the tracer, and the repo-guard shared-program hook), plus `test-tiers.ts`: its
+ *           quarantine manifest feeds the runner's pass bit (`checkQuarantineManifest`), and the runner that loads it is
+ *           a `.sh` root whose inline imports are never scanned.
  *   static: the static-check runner and its shared program cache.
  */
 export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
@@ -45,6 +48,7 @@ export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
     'scripts/lib/fast-test-cpu-preload.mts',
     'scripts/lib/leak-detector-preload.ts',
     'scripts/lib/fast-test-shared-program-hook.mts',
+    'scripts/test-tiers.ts',
   ],
   static: ['scripts/run-static-checks.ts', 'scripts/lib/static-program-cache.mts'],
 }
