@@ -103,6 +103,11 @@ function fixture(specs: readonly Spec[], opts: PortOpts = {}): Fixture {
       kind: 'bytes',
       key: JSON.stringify([a.spec.target, a.spec.body ?? null]),
     }),
+    // Object-elided operation: the bound object's terminal path segment blanked (the test's object ids stand in).
+    operation: a =>
+      a.spec.object === undefined
+        ? { kind: 'unobserved' }
+        : { kind: 'key', key: JSON.stringify([a.spec.method, a.spec.target.split('/').slice(0, -1)]) },
     objectId: a =>
       a.spec.object === undefined
         ? { kind: 'unbound' }
@@ -595,6 +600,11 @@ describe('judgeRoleOrderWitness: evidence-carrying equal-tier peer', () => {
     const mine = { ...MINT, who: 'actor' as const }
     const f = fixture([mine, ...PEERS.slice(1)])
     expectReject(judgeRoleOrderWitness(f.port, peer(f)), 'third_object_not_foreign')
+  })
+
+  it('WRU-K2: own objects served through two different handlers are no shared operation', () => {
+    const f = fixture([MINT, PEERS[1]!, own('peer', 'p-own', 'n-2', '/api/files/102'), ...PEERS.slice(3)])
+    expectReject(judgeRoleOrderWitness(f.port, peer(f)), 'operation_differs')
   })
 
   it('R3-05: one persona on two sessions is never its own peer', () => {

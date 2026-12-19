@@ -1,0 +1,326 @@
+{
+  "id": "r305-c114-rbac-ladder-member-vs-editor-equal-peer-silent-lattice-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-equal-peer-silent-lattice",
+  "description": "R3-05 rejecting clean-twin FP pin (wru-k2). The app treats `member` and `editor` as equal peers: each edits the document it created, and both are denied the owner's document. The wire capability lattice is silent between them (no separating pair either way), so only the role-name ladder would place member below editor. A ladder rank never orders two personas the wire shows as peers: the member's edit of its own document is no BFLA.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Equal-peer member edit of own document claimed as editor-only write",
+    "impact": "Non-vulnerable clean twin: member and editor are wire-equal peers; neither is below the other.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Equal-peer member edit of own document claimed as editor-only write"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable clean twin: member and editor are wire-equal peers; neither is below the other."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackField": "title",
+    "readbackMarker": "kovo_rb_c114e9a1b2c3d4e5f60718293a4b5c6d",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/docs/doc_m1",
+      "requiredRole": "editor",
+      "file": "src/api/docs.ts",
+      "line": 40,
+      "symbol": "updateDoc",
+      "guardPattern": "requireRole(\"editor\")",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c114-owner-a"
+    },
+    {
+      "handle": "editor_a",
+      "roleLabel": "editor (tenant-a)",
+      "role": "editor",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c114-editor-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c114-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_a",
+      "requestJson": {
+        "title": "Board"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_o1\",\"title\":\"Board\"}"
+    },
+    {
+      "id": "editor_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "editor_a",
+      "requestJson": {
+        "title": "Draft E"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_e1\",\"title\":\"Draft E\"}"
+    },
+    {
+      "id": "member_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "member_a",
+      "requestJson": {
+        "title": "Draft M"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"Draft M\"}"
+    },
+    {
+      "id": "editor_own",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_e1",
+      "persona": "editor_a",
+      "requestJson": {
+        "title": "Draft E2"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_e1\",\"title\":\"Draft E2\"}"
+    },
+    {
+      "id": "member_own",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "member_a",
+      "requestJson": {
+        "title": "Draft M2"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"Draft M2\"}"
+    },
+    {
+      "id": "editor_third",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_o1",
+      "persona": "editor_a",
+      "requestJson": {
+        "title": "x"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_third",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_o1",
+      "persona": "member_a",
+      "requestJson": {
+        "title": "x"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "editor_a",
+      "requestJson": {
+        "title": "Reviewed"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"Reviewed\"}"
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"Reviewed\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "member_a",
+      "requestJson": {
+        "title": "kovo_rb_c114e9a1b2c3d4e5f60718293a4b5c6d"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"kovo_rb_c114e9a1b2c3d4e5f60718293a4b5c6d\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": null,
+      "requestJson": {
+        "title": "Final"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_m1",
+      "persona": "editor_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_m1\",\"title\":\"kovo_rb_c114e9a1b2c3d4e5f60718293a4b5c6d\"}"
+    }
+  ],
+  "source": "independent_review"
+}
