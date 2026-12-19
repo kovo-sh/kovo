@@ -45,10 +45,15 @@ export const credits = (x: BindingExchange): boolean => x.generation === 'curren
 
 /** `x` is a 2xx owner exchange of a non-replay-safe method: a create or other write (never a read). */
 export const isOwnerWrite = (c: ParentGuardCase, x: BindingExchange): boolean =>
-  x.principal === c.owner && !isReplaySafeReadMethod(x.request.method) && isSuccess(statusOf(c.view, x))
+  x.principal === c.owner &&
+  !isReplaySafeReadMethod(x.request.method) &&
+  isSuccess(statusOf(c.view, x))
 
 /** The address carries the container as a path slot whose static prefix is exactly `mint`'s request path (`same`). */
-export function collectionOf(at: ScopedAddress, mint: BindingExchange): 'same' | 'other' | 'unplaced' {
+export function collectionOf(
+  at: ScopedAddress,
+  mint: BindingExchange,
+): 'same' | 'other' | 'unplaced' {
   const prefix = at.target.plane === 'path' ? at.target.fullStaticPrefix : null
   const path = requestPathSegments(mint.request.target)
   if (prefix === null || path === null) return 'unplaced'
@@ -141,14 +146,18 @@ function cleanParentCustody(c: ParentGuardCase, v: string, mint: BindingExchange
   )
 }
 
-const pairKey = (key: string, value: unknown): string => `${typeof value}\u0000${key}\u0000${String(value)}`
+const pairKey = (key: string, value: unknown): string =>
+  `${typeof value}\u0000${key}\u0000${String(value)}`
 
 /** Every `(key, scalar)` pair of one complete unique-key JSON text (`null`: no lossless reading, or a cut walk). */
 function jsonPairs(text: string): ReadonlySet<string> | null {
   const doc = parseWireJsonText(text)
   if (doc.kind !== 'unique') return null
   const pairs = new Set<string>()
-  const walk = walkJsonBounded(doc.value, leafVisitor((value, k) => void pairs.add(pairKey(k, value))))
+  const walk = walkJsonBounded(
+    doc.value,
+    leafVisitor((value, k) => void pairs.add(pairKey(k, value))),
+  )
   return walk.kind === 'complete' ? pairs : null
 }
 
@@ -187,7 +196,11 @@ const directPairs = (r: JsonRecord): string[] =>
 function requestCarriesToken(req: AddressRequest, token: string): boolean {
   if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
     return false
-  const planes = [req.target, ...(req.body === null ? [] : [req.body]), ...req.headers.entries.values()]
+  const planes = [
+    req.target,
+    ...(req.body === null ? [] : [req.body]),
+    ...req.headers.entries.values(),
+  ]
   return planes.some(p => carriesToken(p, token))
 }
 
@@ -195,12 +208,18 @@ function requestCarriesToken(req: AddressRequest, token: string): boolean {
 function issuedBy(c: ParentGuardCase, x: BindingExchange, value: string): boolean {
   if (isDecimalIntKey(value))
     return requestCarriesToken(x.request, value) || responseShowsKey(c.view, x, value) === 'present'
-  return requestCarries(x.request, value) === 'present' || responseCarries(c.view, x, value) === 'present'
+  return (
+    requestCarries(x.request, value) === 'present' ||
+    responseCarries(c.view, x, value) === 'present'
+  )
 }
 
 /** Every probe value slot and query key other than `v` was sent or served by a current owner exchange before the probe. */
 function issuedProbeSlots(c: ParentGuardCase, v: string, at: ScopedAddress): boolean {
   const owned = ownerIssuers(c)
-  const values = [...at.slots.map(s => ({ folded: s.folded, exact: s.exact })), ...at.queryKeys.map(k => ({ folded: k, exact: k }))]
+  const values = [
+    ...at.slots.map(s => ({ folded: s.folded, exact: s.exact })),
+    ...at.queryKeys.map(k => ({ folded: k, exact: k })),
+  ]
   return values.every(s => s.folded === v || owned.some(x => issuedBy(c, x, s.exact)))
 }

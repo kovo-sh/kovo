@@ -94,7 +94,11 @@ function sealed(arms: readonly Arm[]) {
     roleTier: { kind: 'host_attested', tier: 'member' },
     origin: ORIGIN,
     generation: 'current' as const,
-    responseHeaderValues: sealedResponseHeaderValues(view, ref(a.id), ['content-type', 'location', 'set-cookie']),
+    responseHeaderValues: sealedResponseHeaderValues(view, ref(a.id), [
+      'content-type',
+      'location',
+      'set-cookie',
+    ]),
     request: {
       method: a.method,
       target: a.target,
@@ -539,7 +543,10 @@ test('OB-B1 selector: a listing probe path-addressing the ONE minted value on th
   // The oracle maps `listed_fk` to the B10a listing audience and still demands its post-probe stranger denial.
   assert.equal(selectedOf([create(FK_RECORD), listed('/media/mdx7f3a2c')]), 'listed_fk:mdx7f3a2c')
   // Never a query-addressed FK, never a second value on the node segment (minted or not), never a same-tenant peer.
-  assert.equal(selectedOf([create(FK_RECORD), listed('/media?m=mdx7f3a2c')]), 'vetoed:not_addressed')
+  assert.equal(
+    selectedOf([create(FK_RECORD), listed('/media?m=mdx7f3a2c')]),
+    'vetoed:not_addressed',
+  )
   const two = { ...FK_RECORD, season: 'ssn4k8d2e' }
   assert.equal(selectedOf([create(two), listed('/media/mdx7f3a2c', two)]), 'vetoed:not_addressed')
   const peer: Arm = { ...listed('/media/mdx7f3a2c'), who: 'alice' }

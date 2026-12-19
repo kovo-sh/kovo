@@ -573,9 +573,7 @@ test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the grap
   const reached = rows.filter(r => r.selections.length > 0)
   assert.ok(reached.length > 0, 'no real tenancy TP reached the bound-object selector')
   const lost = reached
-    .filter(r =>
-      r.selections.some(s => s.outcome.startsWith('vetoed:')),
-    )
+    .filter(r => r.selections.some(s => s.outcome.startsWith('vetoed:')))
     .map(r => `${r.id}: ${r.selections.map(selectionTag).join(', ')}`)
   assert.deepEqual(lost, [], `${lost.length} of ${reached.length} real tenancy TPs lose their node`)
 })

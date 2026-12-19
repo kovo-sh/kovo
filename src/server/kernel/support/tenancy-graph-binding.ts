@@ -34,7 +34,7 @@ import type { AddressRequest } from './object-address-planes.ts'
 import type { ShareFlagPredicate } from './object-binding-audience.ts'
 import { resolveObjectBindingGraph } from './object-binding-graph.ts'
 import { selectBoundObjectLeg } from './object-binding-legs.ts'
-import type { ObjectBindingLegsCase } from './object-binding-legs.ts'
+import type { ObjectBindingLegsCase, PriorRunExchange } from './object-binding-legs.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
 import type { ScopeAnchorClaim } from './object-binding-scope.ts'
 import type { PrgClaim } from './object-binding-prg-legs.ts'
@@ -169,12 +169,23 @@ export function victimNodeBinding<A extends BoundNode>(
   const inputs =
     start === null
       ? null
-      : victimLegsInputs(graph, input, c.anchor, c.mintedFactKey, c.pending, start, port.seal, c.priorRun)
+      : victimLegsInputs(
+          graph,
+          input,
+          c.anchor,
+          c.mintedFactKey,
+          c.pending,
+          start,
+          port.seal,
+          c.priorRun,
+        )
   const leg = inputs === null ? null : selectBoundObjectLeg(inputs.legs)
   const promoted =
     inputs === null || leg === null || input.mode !== 'read' || inner === null
       ? null
-      : promotionOf(inputs.legs, leg, raw => port.anchor.listingAudience(graph, c.anchor, input, c.pending, raw))
+      : promotionOf(inputs.legs, leg, raw =>
+          port.anchor.listingAudience(graph, c.anchor, input, c.pending, raw),
+        )
   const id = port.anchor.listedTarget(graph, input, promoted?.id ?? start, inner)
   const extraIds = id !== null && inner !== null && inner !== id ? [inner] : []
   const anchored: AnchoredNode = {
@@ -214,7 +225,11 @@ function replayOf(
   inputs: VictimLegsInputs,
   leg: BoundObjectLeg,
   id: string,
-): { readonly node: AttestedObjectId; readonly mint: BindingExchange; readonly anchors: readonly ScopeAnchorClaim[] } | null {
+): {
+  readonly node: AttestedObjectId
+  readonly mint: BindingExchange
+  readonly anchors: readonly ScopeAnchorClaim[]
+} | null {
   const node = objectBindingKey(victimPrivateObjectHandle(id))
   if (node === null) return null
   return leg.kind === 'selected' && leg.node === node && leg.nodeMint !== null
@@ -277,9 +292,19 @@ function priorRunView(
   const view = seal.sealFactTranscript(prior.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
   if (view === null) return { kind: 'unsealable' }
   const custody = poolCustody(grants)
-  const rows = prior.exchanges.map(f => bindingExchange(view, f, custody, seal))
-  const ledger = rows.filter((r): r is BindingExchange => r !== null)
-  return ledger.length === rows.length ? { kind: 'sealed', view, ledger } : { kind: 'unsealable' }
+  const ledger: PriorRunExchange[] = []
+  for (const f of prior.exchanges) {
+    const row = bindingExchange(view, f, custody, seal)
+    if (row === null) return { kind: 'unsealable' }
+    const body = view.rawBodyText(row.ref, 'response')
+    const lossy =
+      'kind' in body && body.suffix === 'pre_parsed_lossy' && f.responseJson !== undefined
+    ledger.push({
+      row,
+      preParsed: lossy ? { kind: 'json', value: f.responseJson } : { kind: 'none' },
+    })
+  }
+  return { kind: 'sealed', view, ledger }
 }
 
 /** The probe's claimed effect on the node, with its owner-side readbacks (`null` = no graph effect claim). */
