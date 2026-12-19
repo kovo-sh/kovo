@@ -14,6 +14,7 @@
  *  - RFC 9111 `Cache-Control` / `Vary` reads of the run's immutable static-chunk cache.
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
+import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isRfcRequestCredentialHeader } from '../transport/request-admission-headers.ts'
@@ -71,9 +72,9 @@ function isBrowserForwardForbidden(lower: string): boolean {
  * dropped; `Origin`, `Referer` and the rest pass through byte for byte.
  */
 export function browserForwardedHeaders(
-  headers: Readonly<Record<string, string>>,
+  headers: RawCallerHeaders,
   hop: { readonly assetHydration: boolean; readonly principal: HopPrincipal },
-): Record<string, string> {
+): RawCallerHeaders {
   const forwarded = Object.entries(headers).filter(([name, value]) => {
     const lower = name.toLowerCase()
     // Host placeholders (wire-vault) never travel to the broker: it injects the persona's real credentials itself.
@@ -84,7 +85,7 @@ export function browserForwardedHeaders(
     return !(hop.assetHydration && lower.startsWith('x-'))
   })
   // Chromium hands one value per (unique) header name, so the projection is the identity on the kept entries.
-  return Object.fromEntries(forwarded)
+  return asRawCallerHeaders(Object.fromEntries(forwarded))
 }
 
 /**
@@ -104,7 +105,7 @@ export interface TappedBodySource {
 }
 
 /** A request that declares a body (`content-type`, or a non-zero `content-length`) on a body-bearing method. */
-function declaresBody(method: string, headers: Readonly<Record<string, string>>): boolean {
+function declaresBody(method: string, headers: RawCallerHeaders): boolean {
   // A replay-safe read carries no body by RFC 9110 semantics (a stray body Chromium exposes is still forwarded).
   if (isReplaySafeReadMethod(method)) return false
   for (const [name, value] of Object.entries(headers)) {
@@ -123,7 +124,7 @@ function declaresBody(method: string, headers: Readonly<Record<string, string>>)
  */
 export function tappedBodyOf(
   method: string,
-  headers: Readonly<Record<string, string>>,
+  headers: RawCallerHeaders,
   source: TappedBodySource,
 ): TappedBody | { readonly kind: 'unavailable' } {
   const text = source.postData()

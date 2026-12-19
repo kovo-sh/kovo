@@ -22,6 +22,7 @@ import type { CsrfBind } from '../../../replay-spec.ts'
 import { classifyApqTier1Negotiation, evaluateReadOnlyPrivilegedGuard } from '../../core/scope/policy.ts'
 import type { OperationDisposition } from '../../core/discovery/operation-ledger-types.ts'
 import { headerCI } from '../../core/http/header-read.ts'
+import { asRawCallerHeaders, type RawCallerHeaders } from '../../core/http/header-planes.ts'
 import { CONNECTION_SPECIFIC } from '../../core/http/hop-by-hop.ts'
 import { redact, SENSITIVE_HTTP_HEADER_RE } from '../../redact.ts'
 import { BROKER_RESPONSE_BODY_HARD_MAX_BYTES } from '../../run-safety-budgets.ts'
@@ -158,7 +159,7 @@ export interface WireTapEvent {
 export interface WireTapHopFacts {
   readonly method: string
   readonly resourceType: string
-  readonly headers: Readonly<Record<string, string>>
+  readonly headers: RawCallerHeaders
   readonly body: TappedBody
   /** The very admission object `site.quiesceOf` resolved for this hop (`null`: refused before admission). */
   readonly admission: BrowserHopQuiesce | null
@@ -599,7 +600,7 @@ async function sendThroughBroker(route: WireTapRoute, context: WireTapContext, s
   // B5: an anonymous page's or a control hop forwards no page-set credential value; B4: never a cache validator.
   const credentialless = site.persona === undefined || site.brokerScope.sessionGroupRole === 'control'
   const principal = credentialless ? 'credentialless' : 'credentialed'
-  const forwardedHeaders = browserForwardedHeaders(req.headers, { assetHydration, principal })
+  const forwardedHeaders = browserForwardedHeaders(asRawCallerHeaders(req.headers), { assetHydration, principal })
   const facts = { method, resourceType, headers: forwardedHeaders, body: req.wireBody }
   let admission: BrowserHopQuiesce | null = null
   const scope = brokerScopeOf(site)
@@ -702,7 +703,7 @@ export async function interceptBrowserRequest(route: WireTapRoute, context: Wire
   const url = URL.parse(rawUrl)
   if (url === null) { deny({ kind: 'malformed_url' }); await route.abort('blockedbyclient').catch(() => undefined); return }
   const headers = request.headers()
-  const wireBody = tappedBodyOf(method, headers, request)
+  const wireBody = tappedBodyOf(method, asRawCallerHeaders(headers), request)
   if (wireBody.kind === 'unavailable') {
     // B5: a declared body Chromium does not expose (or only lossily) is never sent body-less (fail closed).
     deny({ kind: 'policy', code: 'request_body_unavailable', offGrant: false })

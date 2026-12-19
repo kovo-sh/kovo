@@ -34,6 +34,7 @@ import {
   isStaticResourceType,
   tappedBodyOf,
 } from '../src/server/boundary/browser/wire-tap-resource-types.ts'
+import { asRawCallerHeaders as H } from '../src/server/core/http/header-planes.ts'
 import type { DeniedRequest } from '../src/server/boundary/browser/wire-tap-nav-ledger.ts'
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import type {
@@ -253,10 +254,10 @@ describe('WireTap B4/B5 bedrock', () => {
       offGrant: false,
     })
     // A lossy decode with no raw bytes is refused the same way; a body-less GET is not.
-    const lossy = tappedBodyOf('PUT', {}, { postData: () => 'a\uFFFDb' })
+    const lossy = tappedBodyOf('PUT', H({}), { postData: () => 'a\uFFFDb' })
     assert.equal(lossy.kind, 'unavailable')
     assert.equal(
-      tappedBodyOf('GET', { 'content-type': 'text/plain' }, { postData: () => null }).kind,
+      tappedBodyOf('GET', H({ 'content-type': 'text/plain' }), { postData: () => null }).kind,
       'none',
     )
   })
@@ -385,7 +386,7 @@ describe('round exchange ledger bridge', () => {
       request: {
         method: 'POST',
         resourceType: 'fetch',
-        headers: { 'content-type': 'application/json' },
+        headers: H({ 'content-type': 'application/json' }),
         body: { kind: 'text', text: '{"title":"canary-plain-42"}' },
       },
       exchange: browserExchange('owner', { credentialFingerprint: 'fp-owner' }),
@@ -443,7 +444,7 @@ describe('round exchange ledger bridge', () => {
       request: {
         method: 'GET',
         resourceType: 'fetch',
-        headers: { accept: 'application/json' },
+        headers: H({ accept: 'application/json' }),
         body: { kind: 'none' },
       },
       exchange: browserExchange(null),
@@ -465,7 +466,7 @@ describe('round exchange ledger bridge', () => {
       request: {
         method: 'POST',
         resourceType: 'fetch',
-        headers: {},
+        headers: H({}),
         body: { kind: 'bytes', text: '\uFFFD', base64: Buffer.from([0xff]).toString('base64') },
       },
       exchange: browserExchange('owner'),
@@ -477,13 +478,17 @@ describe('round exchange ledger bridge', () => {
     assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
     tapRound.commit({
       url: new URL(`${APP}/api/notes?id=1&id=2`),
-      request: { method: 'GET', resourceType: 'fetch', headers: {}, body: { kind: 'none' } },
+      request: { method: 'GET', resourceType: 'fetch', headers: H({}), body: { kind: 'none' } },
       exchange: browserExchange('owner'),
       exchangeRef: 'run-ex-repeated',
       sentOrder: tapRound.tick(),
       doneOrder: tapRound.tick(),
     })
-    assert.equal(state.exchanges.length, 1, 'a repeated query key is never folded last-wins into the ledger')
+    assert.equal(
+      state.exchanges.length,
+      1,
+      'a repeated query key is never folded last-wins into the ledger',
+    )
     assert.ok(counters.includes('coding_prove.live_round.repeated_query_unrecorded'))
   })
 })
