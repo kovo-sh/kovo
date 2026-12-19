@@ -2,6 +2,7 @@
 // runtime outcomes (live-state recovery of a done `start` and lab lives in `setup-jobs.mjs`).
 import { existsSync } from 'node:fs'
 import { redactText } from './fix-prompt.mjs'
+import { isRemoteSession } from './openrouter-auth.mjs'
 import { isPidAlive, pendingKeyFile, readSignInState } from './openrouter-signin.mjs'
 import { resolveConnection } from './rpc.mjs'
 import { SKIPPABLE_STEPS, statusData } from './setup-state.mjs'
@@ -36,10 +37,13 @@ const modelKeyFixes = [
 ]
 
 /**
- * The URL of a browser sign-in listener that is still waiting, else null.
- * @param {string} home @param {number} nowMs @returns {string | null}
+ * The URL of a browser sign-in listener that is still waiting, else null. Over SSH (without `--browser-signin`) a
+ * localhost link would open on the wrong computer, so none is offered.
+ * @param {object} ctx @param {string} home @param {object} flags @returns {string | null}
  */
-export function liveSignInUrl(home, nowMs) {
+export function liveSignInUrl(ctx, home, flags) {
+  if (isRemoteSession(ctx.env) && !flags['browser-signin']) return null
+  const nowMs = ctx.now()
   const state = readSignInState(home)
   if (state?.kind !== 'waiting' || state.expiresAt <= nowMs || !isPidAlive(state.pid)) return null
   return state.url
@@ -65,7 +69,7 @@ export function modelOutcome(result, liveUrl) {
     return {
       ...needsHuman(result.reason, result.action),
       fixes: [
-        remediation('Check again after adding OPENROUTER_API_KEY and restarting the agent', 'kovo setup --json'),
+        remediation('Check again after setting OPENROUTER_API_KEY in your profile and restarting the agent', 'kovo setup --json'),
         remediation('Use the browser sign-in anyway (port forwarded)', 'kovo setup --json --browser-signin'),
         SKIP_MODEL_KEY,
       ],

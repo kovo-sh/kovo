@@ -623,6 +623,7 @@ test('v3 ScopedBrowser & browser_chain: 100% broker-proxied, out-of-scope abort,
   await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, async () => {
     const broker = new RequestBroker({ rejectUnauthorized: false })
     const browser = new ScopedBrowser(broker)
+    t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     const sig = AbortSignal.timeout(60_000)
 
     const canary = 'kovoInteractiveCanary7331'

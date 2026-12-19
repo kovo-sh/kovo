@@ -15,6 +15,7 @@
  * that advances only when a hop starts, so the control-watch vs callback-latency comparison never races wall time
  * on a loaded shard (`oob_control_window_too_short` was a scheduler artifact, not a verdict).
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
@@ -393,7 +394,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     assert.equal(oobMintCarrierOf({ carrier: 'internal' }), 'internal')
     const port = bindBrokerOobCustody(loopback, 'oob-int-shape', targetOrigin)
     assert.equal(port.kind, 'bound')
-    const m = port.mintOobCallback('internal')
+    const m = port.mintOobCallback('internal', SECRET_READBACK_REPLY)
     const match = INTERNAL_CARRIER_RE.exec(m.value)
     assert.ok(match, m.value)
     assert.equal(m.carrier, 'internal')
@@ -403,7 +404,10 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
     // The broker records the sentinel root's `internal` custody role; the carrier is a live arm.
     assert.equal(loopback.carrierRoleOf(match[1]!, 'oob-int-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(m.token, 'oob-int-shape'), 'live')
-    assert.notEqual(INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal').value)?.[1], match[1])
+    assert.notEqual(
+      INTERNAL_CARRIER_RE.exec(port.mintOobCallback('internal', SECRET_READBACK_REPLY).value)?.[1],
+      match[1],
+    )
   })
 
   it('Tier A: an echoed internal secret on a loopback external base rejects as address-class unattested (0 FP)', async () => {

@@ -46,7 +46,7 @@ import {
   attestSignedUrlHandler,
   mintedStorageBucketOf,
 } from '../inline/signed-url-handler-witness.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
+import { armPlannedNegControls } from './prove-neg-control-planner.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { signedUrlMintPrivilege } from './prove-persona-privilege.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from './prove-host-mints.ts'
@@ -415,7 +415,7 @@ export async function settleHeaderContract(
     state.exchanges.find(e => e.roleTag === 'control') ??
     state.exchanges.find(e => e.roleTag === 'anon')
   if (!control) {
-    await ensureAnonControl(core, state, variant)
+    await armPlannedNegControls(core, state, { family: 'header_contract', variant })
     control = state.exchanges.find(e => e.roleTag === 'anon' && e.actorPersona === 'anonymous')
   }
   if (!control || control.exchangeId === variant.exchangeId) {

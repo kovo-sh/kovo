@@ -53,11 +53,13 @@ export const LAB_LIVENESS_GRACE_MS = 60_000
 
 /**
  * Probe the registered lab origin from inside the Kovo server (retrying within {@link LAB_LIVENESS_GRACE_MS} while its
- * entry service runs), then one connect to each recorded host port. No side effects.
+ * entry service runs, and never past the calling command's `deadline`: an agent's call must not block for a minute),
+ * then one connect to each recorded host port. No side effects. A lab still unanswered at the deadline is down, and
+ * setup restores it in a background job.
  * @param {Clock} ctx @param {LabEngine} engine @param {string} home @param {string} repo host repo path
- * @param {HostPortOpen} hostPortOpen @returns {Promise<LabLiveness>}
+ * @param {HostPortOpen} hostPortOpen @param {number} deadline @returns {Promise<LabLiveness>}
  */
-export async function labLive(ctx, engine, home, repo, hostPortOpen) {
+export async function labLive(ctx, engine, home, repo, hostPortOpen, deadline) {
   const record = readLabRecord(home, labProjectName(repo))
   if (record === null || record.origin === '') return { kind: 'unrecorded' }
   const kovo = await kovoContainer(engine)
@@ -67,7 +69,7 @@ export async function labLive(ctx, engine, home, repo, hostPortOpen) {
     record.restore === null
       ? { kind: 'none' }
       : { kind: 'service', project: labProjectName(repo), service: record.restore.service }
-  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, ctx.now() + LAB_LIVENESS_GRACE_MS, watch)
+  const probe = await probeOrigin(ctx, engine, kovo.id, record.origin, Math.min(ctx.now() + LAB_LIVENESS_GRACE_MS, deadline), watch)
   if (probe.kind !== 'answered') return { kind: 'down', reason: probe.reason }
   for (const port of record.hostPorts)
     if (!(await hostPortOpen(port)))

@@ -188,7 +188,7 @@ export async function settleSensitiveDisclosureRound(
     )
   // The producer cites each exposure's latest anonymous replay after the victim arm (the host records it here).
   for (const exposure of claim.exposures) await ensureAnonControl(core, state, exposure)
-  const settled = settleSensitiveDisclosureCausal(core, state, claim.spec)
+  const settled = await settleSensitiveDisclosureCausal(core, state, claim.spec)
   const probePath = normalizePathTemplate(claim.exposures[0]!.path)
   if (settled.kind === 'unarmed')
     return withRejectFacts(
@@ -219,7 +219,9 @@ function citedArmsOf(request: SensitiveDisclosureCausalRequest): readonly string
       ? [e.victim, ...visibilityDenialArms(e.peer).all, e.actorScopeTwinDenial]
       : c.kind === 'same_request_withheld' && e.kind === 'role_withheld_projection'
         ? [e.victim, c.served, c.withheld]
-        : [boundary.probe]
+        : c.kind === 'peer_denied' && e.kind === 'victim_tenancy'
+          ? [e.victim, c.ctrl]
+          : [boundary.probe]
   const effect =
     d.kind === 'secret_mint'
       ? [d.lowBefore, d.plant, d.exposure, d.anonControl]

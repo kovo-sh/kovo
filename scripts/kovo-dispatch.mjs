@@ -259,7 +259,9 @@ export const USAGE = `Usage:
       [--queue-poll-ms <n>]   park ($0, no LLM) until every <b> landed on main and (--wait-leases) no other live --dag
       run holds an active "exclusive" node overlapping a lease (plain overlaps: SOFT_LEASE_OVERLAP_HINT, never a park);
       DAG jobs may set "afterBranches": [...] to wait per node. Timeout exits 75. Per-node "targetBranch",
-      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG).
+      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG). DAG jobs may set
+      "requires": [{"kind":"file","path":..}|{"kind":"export","file":..,"name":..}] checked on the node's baseSha
+      before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>] [--any-room]   (latest = newest live run of this repo + room)
@@ -1457,8 +1459,13 @@ export async function runWorkerExec(argv, deps = {}) {
   // Same-conversation resume (kovo-dispatch-worker-session.mts): a Claude implement worker runs the dispatcher's session.
   const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree,
     stream: o.stream, say: (l) => stderr.write(`${l}\n`), nowMs: Date.now() })
-  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves).
-  const inbox = backend || claudeWorkerLoadsHooks(o.mode) ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
+  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves). The inbox
+  // lives in the worktree, so only a job that owns its checkout gets one: an implement worktree or a per-job audit
+  // mirror. A shared repo root / node repo dir or a read-only target mirror would hand one inbox to every concurrent
+  // job (a steer, even --terminate, reaching the wrong stream), so those jobs announce none and kovo-steer fails closed.
+  const ownsWorktree = o.mode === 'implement' || audit !== null
+  const opensInbox = ownsWorktree && (backend || claudeWorkerLoadsHooks(o.mode))
+  const inbox = opensInbox ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
     host: env.KOVO_POOL_HOST || null, worktree, sessionId: null, announce: (l) => stderr.write(`${l}\n`) }) : null
   const prompt = withAttachedFiles(Buffer.from(o.promptB64, 'base64').toString('utf8'), o.attach ?? [], env)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))

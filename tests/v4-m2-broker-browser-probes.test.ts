@@ -957,6 +957,7 @@ test('M2.11 & M2.12 broker/browser no longer scan gn2o_ markers & Zero-LLM telem
 
   const broker = new RequestBroker({ rejectUnauthorized: false, storage: tmp.storage })
   const browser = new ScopedBrowser(broker, { storage: tmp.storage })
+  t.after(() => browser.close()) // the warm pooled Chromium lives until close()
   const grant = makeLabGrant(fx.origin)
   const sig = AbortSignal.timeout(30_000)
 

@@ -1,38 +1,33 @@
 /**
  * Which `pre-enqueue-tree-cache.jsonl` rows a receipt write keeps (pre-enqueue-tree-attestation.mts
- * `recordTreeAttestation`). The row-count ceiling bounds the rewritten file only; within it, every row stays,
- * expired ones included: a lookup filters freshness itself, so a kept expired row changes no verdict, and a ticket
- * whose receipt aged out misses as `no_ticket_attestation:expired` instead of `missing`. Over the ceiling, rows that
- * can never cut a fast suite go first, then the oldest:
- *   1. expired rows (no lookup credits them),
- *   2. `static-only` rows (they never project to a suite attestation),
- *   3. the oldest `suites` rows by `passedAt`.
+ * `recordTreeAttestation`). Eviction is TTL-only: a row inside the freshness window (`now - passedAt <= windowMs`) is
+ * never evicted, whatever its coverage or the file's size, so a landing burst never drops a live `suites` receipt the
+ * merge train could still reuse. Expired rows stay too while the file is under its high-water mark: a lookup filters
+ * freshness itself, so a kept expired row changes no verdict, and a ticket whose receipt aged out misses as
+ * `no_ticket_attestation:expired` instead of `missing`. Once the rows exceed `room` (disk sanity only), every expired
+ * row goes. Live rows past `room` stay and are reported as `liveOverflow` (telemetry; the window bounds them).
  * Eviction only removes reuse (the gate then runs the suites itself); it never credits a suite. Pure.
  */
 
-/** The row fields retention reads. */
+/** The row field retention reads. */
 export interface RetainedRow {
   readonly passedAt: number
-  readonly coverage: { readonly kind: 'static-only' | 'suites' }
 }
 
-/** Why a row is evicted before another: lower ranks go first (expired, then static-only, then live suites). */
-const rank = (row: RetainedRow, now: number, windowMs: number): number =>
-  now - row.passedAt > windowMs ? 0 : row.coverage.kind === 'static-only' ? 1 : 2
-
 /**
- * The rows of `rows` (file order) to keep beside one new row, at most `room`: all of them when they fit, else the
- * `rows.length - room` lowest-ranked (oldest first within a rank) dropped. `evicted` counts the drop (telemetry).
+ * The rows of `rows` (file order) to keep beside one new row: all of them while they fit in `room`, else only the
+ * live ones. `evicted` counts the expired rows dropped; `liveOverflow` the live rows kept past `room`.
  */
 export function retainReceiptRows<T extends RetainedRow>(
   rows: readonly T[],
   opts: { readonly now: number; readonly windowMs: number; readonly room: number },
-): { readonly kept: T[]; readonly evicted: number } {
-  const over = rows.length - Math.max(0, opts.room)
-  if (over <= 0) return { kept: [...rows], evicted: 0 }
-  const order = rows
-    .map((row, i) => ({ i, rank: rank(row, opts.now, opts.windowMs), at: row.passedAt }))
-    .sort((a, b) => a.rank - b.rank || a.at - b.at || a.i - b.i)
-  const drop = new Set(order.slice(0, over).map(o => o.i))
-  return { kept: rows.filter((_, i) => !drop.has(i)), evicted: drop.size }
+): { readonly kept: T[]; readonly evicted: number; readonly liveOverflow: number } {
+  const room = Math.max(0, opts.room)
+  if (rows.length <= room) return { kept: [...rows], evicted: 0, liveOverflow: 0 }
+  const kept = rows.filter(row => opts.now - row.passedAt <= opts.windowMs)
+  return {
+    kept,
+    evicted: rows.length - kept.length,
+    liveOverflow: Math.max(0, kept.length - room),
+  }
 }

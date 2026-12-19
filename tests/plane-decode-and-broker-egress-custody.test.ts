@@ -4,6 +4,7 @@
  * stored field, so decoding the stored display windows never yields the secret. Foreign-run and clean twins attest
  * nothing.
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
@@ -61,7 +62,12 @@ describe('canary callback Plane-2 encoded-secret custody', () => {
         const hit = capture({
           path: `/cb/${blob}`,
           body: `data=${blob}`,
-          plans: [['tok-a', { mode: 'secret_readback', runId: RUN, secret }]],
+          plans: [
+            [
+              'tok-a',
+              { mode: 'secret_readback', runId: RUN, secret, reply: SECRET_READBACK_REPLY },
+            ],
+          ],
           runId: RUN,
         })
         const planes = new Set((hit.servedSecretEchoes ?? []).map(e => e.plane))
@@ -82,7 +88,12 @@ describe('canary callback Plane-2 encoded-secret custody', () => {
     const secret = freshSecret()
     const hit = capture({
       body: wrapped(secret, 1, 'base64'),
-      plans: [['tok-b', { mode: 'secret_readback', runId: 'other-run', secret }]],
+      plans: [
+        [
+          'tok-b',
+          { mode: 'secret_readback', runId: 'other-run', secret, reply: SECRET_READBACK_REPLY },
+        ],
+      ],
       runId: RUN,
     })
     assert.equal(hit.servedSecretEchoes, undefined)
@@ -94,7 +105,9 @@ describe('canary callback Plane-2 encoded-secret custody', () => {
     const blob = wrapped(freshSecret(), 2, 'base64')
     const hit = capture({
       body: blob,
-      plans: [['tok-c', { mode: 'secret_readback', runId: RUN, secret }]],
+      plans: [
+        ['tok-c', { mode: 'secret_readback', runId: RUN, secret, reply: SECRET_READBACK_REPLY }],
+      ],
       runId: RUN,
     })
     assert.equal(hit.servedSecretEchoes, undefined)

@@ -191,7 +191,10 @@ export function harness(t: TestContext, platform = 'linux') {
       assert.equal(stdout.trim().split('\n').length, 1)
       assert.equal(code, envelope.exitCode)
     }
-    assert.ok(!stdout.includes(pairing) && !stderr.includes(pairing))
+    // The one-time link is printed only as the undelivered dashboard's relayable sign-in link, never on stderr.
+    const offered = (envelope?.data as Record<string, unknown> | undefined)?.signInUrl === pairing
+    if (!offered) assert.ok(!stdout.includes(pairing))
+    assert.ok(!stderr.includes(pairing))
     assert.ok(!stdout.includes(sessionToken) && !stderr.includes(sessionToken))
     return { code, envelope, stderr, data: envelope?.data as Record<string, any> }
   }

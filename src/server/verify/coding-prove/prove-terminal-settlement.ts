@@ -4,6 +4,7 @@
  * the auth-bypass causal ablation replays. The script's own return value is never consulted.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { SECRET_READBACK_REPLY } from '../../boundary/transport/canary-broker-readback-reply.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import { baselineReadbackRejectFactsOf } from './prove-readback-shape-diff.ts'
 import { ensureAuthBypassCausalArms } from './prove-auth-bypass-arms.ts'
@@ -47,7 +48,7 @@ function oobHostArmPort(
       [...state.mints.values()].find(m => m.kind === 'oobCanary' && m.plaintext === mint.value)
         ?.handle ?? null,
     mint: carrier => {
-      const m = mintRoundOobCanary(port, carrier)
+      const m = mintRoundOobCanary(port, carrier, SECRET_READBACK_REPLY)
       if (!m)
         throw new ProveSandboxApiMisuseError('no host OOB broker backs this round', OOB_MINT_USAGE)
       state.oobMints.push(m)
