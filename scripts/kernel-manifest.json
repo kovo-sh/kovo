@@ -45,6 +45,7 @@
     "src/server/kernel/causal/effects/event-plane-race-effect.ts",
     "src/server/kernel/causal/effects/generated-effects-index.ts",
     "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+    "src/server/kernel/causal/effects/private-read-custody.ts",
     "src/server/kernel/causal/effects/read-disclosure-effect.ts",
     "src/server/kernel/causal/effects/retained-read-effect.ts",
     "src/server/kernel/causal/entity-binding.ts",
@@ -1166,6 +1167,14 @@
     },
     {
       "file": "src/server/kernel/causal/effects/oob-blind-exec-effect.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
+    },
+    {
+      "file": "src/server/kernel/causal/effects/private-read-custody.ts",
       "reasons": [
         "kernel_directory"
       ],

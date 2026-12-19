@@ -33,16 +33,22 @@ import {
   type FactEvidenceProjection,
 } from '../../support/typed-outcome.ts'
 import {
-  bindCreatedEntity,
-  entityBoundAt,
   readCodecPath,
   sameCodecPath,
   type CodecDocument,
   type CodecLeaf,
   type CodecPath,
-  type EntityHandle,
 } from '../entity-binding.ts'
 import { definePureEffectModule, type EffectDischarge } from './effect-module-contract.ts'
+import {
+  custodyDistinct,
+  evaluatePrivateReadCustody,
+  type CustodiedLeak,
+  type DisclosureReadSite,
+  type PrivateReadReject,
+  type PrivateReadWire,
+  type ProjectionDisclosureTarget,
+} from './private-read-custody.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`):
 // a minted secret matches by chance with probability `2^-bits`, the same bar a typed state delta meets.
@@ -56,19 +62,7 @@ export interface HostSecretMint {
   readonly value: string
 }
 
-/** Where a read binds its entity handle and serves the disclosed leaf (positional codec paths only). */
-export interface DisclosureReadSite {
-  readonly entityPath: CodecPath
-  readonly fieldPath: CodecPath
-}
-
-/** One entity of a projection differential: the privileged read, the viewer's canonical and exposure reads, anon. */
-export interface ProjectionDisclosureTarget {
-  readonly privileged: CustodyArm
-  readonly lowBefore: CustodyArm
-  readonly exposure: CustodyArm
-  readonly anonControl: CustodyArm
-}
+export type { DisclosureReadSite, ProjectionDisclosureTarget }
 
 export type ReadDisclosureEffect =
   | {
@@ -116,23 +110,9 @@ export type ReadDisclosureReject =
   | 'plant_omits_secret'
   | 'secret_poisoned'
   | 'secret_in_baseline'
-  | 'exposure_unread'
-  | 'exposure_scalar_mismatch'
   | 'secret_viewer_already_seen'
-  | 'anon_not_anonymous'
-  | 'anon_exposed'
-  | 'exposure_anonymous'
   | 'paths_overlap'
-  | 'privileged_unserved'
-  | 'entity_unbound'
-  | 'trivial_leaf'
-  | 'baseline_not_denied_or_masked'
-  | 'baseline_exposed'
-  | 'exposure_unserved'
-  | 'exposure_entity_unbound'
-  | 'exposure_echoes_value'
-  | 'targets_share_entity'
-  | 'constant_projection'
+  | PrivateReadReject
 /** A fail-closed miss no obligation leaf reports (shape of the evaluator's `CausalPrimitiveMiss`). */
 export interface ReadDisclosureMiss<C extends ReadDisclosureRejectCode = ReadDisclosureRejectCode> {
   readonly ok: false
@@ -325,13 +305,6 @@ function sameScalar(a: CodecLeaf, b: CodecLeaf): boolean {
   if (a.kind === 'null' || b.kind === 'null') return a.kind === b.kind
   return a.kind === b.kind && a.value === b.value
 }
-/** Coercion-closed equality: a viewer read showing `"42"` for a privileged `42` already shows the value. */
-function looselySame(a: CodecLeaf, b: CodecLeaf): boolean {
-  if (a.kind === 'null' || b.kind === 'null') return a.kind === b.kind
-  return String(a.value) === String(b.value)
-}
-const sameHandle = (a: EntityHandle, b: EntityHandle): boolean =>
-  a.kind === b.kind && a.value === b.value
 
 /** The secret's honest entropy: `floor(log2(|alphabet|^length))` when the value is a draw of that domain, else `null`. */
 function secretBits(mint: HostSecretMint): number | null {
@@ -425,33 +398,23 @@ function substringAdmits(
   return !priorActorSawSecret
 }
 
-type TargetLeak = { readonly handle: EntityHandle; readonly leaf: CodecLeaf }
+/** The raw-wire readings private-read custody judges each projection target on (bound to one projection). */
+const wireOf = (p: FactEvidenceProjection): PrivateReadWire =>
+  Object.freeze({
+    document: (arm: CustodyArm) => documentOf(p, arm),
+    shows: (arm: CustodyArm, needle: string) => responseShows(p, arm, needle),
+    sends: (arm: CustodyArm, needle: string) => requestCarries(p, arm, needle),
+    served: (arm: CustodyArm) => served(p, arm),
+    denied: (arm: CustodyArm) => wireDenied(p, arm),
+    anonymous: isAnonymous,
+  })
 
-/** Canonical text of a disclosed scalar (`42` and `"42"` share it, so a coerced copy still vetoes). */
-const leafText = (leaf: CodecLeaf): string => (leaf.kind === 'null' ? 'null' : String(leaf.value))
-
-/**
- * The viewer's canonical read withholds the leak: it never shows the value anywhere (any path, any scalar type), and
- * is either a wire `401` / `403` or a served read of the same bound entity (the field absent or masked).
- */
-function baselineWithholds(
-  p: FactEvidenceProjection,
-  site: DisclosureReadSite,
-  arm: CustodyArm,
-  leak: TargetLeak,
-): ReadDisclosureReject | null {
-  if (responseShows(p, arm, leafText(leak.leaf))) return 'baseline_exposed'
-  if (wireDenied(p, arm)) return null
-  if (!served(p, arm)) return 'baseline_not_denied_or_masked'
-  const bound = entityBoundAt({ path: site.entityPath, handle: leak.handle }, documentOf(p, arm))
-  return bound.ok ? null : 'entity_unbound'
-}
-
+/** One target's host-order / wholeness / quiet obligations, then its private-read custody (R1-R5). */
 function projectionTarget(
   p: FactEvidenceProjection,
   e: Extract<ReadDisclosureEffect, { readonly kind: 'projection_differential' }>,
   t: ProjectionDisclosureTarget,
-): Fail | TargetLeak {
+): Fail | CustodiedLeak {
   const arms = {
     privileged: t.privileged.fact.exchangeId,
     lowBefore: t.lowBefore.fact.exchangeId,
@@ -463,30 +426,9 @@ function projectionTarget(
     groups: { otherWrites: e.otherWrites },
   })
   if (!r.ok) return unsat(r)
-  if (isAnonymous(t.exposure)) return unwitnessed('exposure_anonymous')
-  if (!isAnonymous(t.anonControl)) return unwitnessed('anon_not_anonymous')
-  if (!served(p, t.privileged)) return unwitnessed('privileged_unserved')
-  const priv = documentOf(p, t.privileged)
-  const bound = bindCreatedEntity(priv, e.privilegedSite.entityPath)
-  if (!bound.ok) return unwitnessed('entity_unbound')
-  const read = readCodecPath(priv, e.privilegedSite.fieldPath)
-  if (!read.ok) return unwitnessed('privileged_unserved')
-  if (read.leaf.kind !== 'string' && read.leaf.kind !== 'number') return unwitnessed('trivial_leaf')
-  const leak: TargetLeak = { handle: bound.binding.handle, leaf: read.leaf }
-  const withheld = baselineWithholds(p, e.privilegedSite, t.lowBefore, leak)
-  if (withheld !== null) return unwitnessed(withheld)
-  if (!served(p, t.exposure)) return unwitnessed('exposure_unserved')
-  // A viewer that sent the value (an echoed query filter or body field) reads its own reflection, never a disclosure.
-  if (requestCarries(p, t.exposure, leafText(leak.leaf)) !== false)
-    return unwitnessed('exposure_echoes_value')
-  const exposed = documentOf(p, t.exposure)
-  if (!entityBoundAt({ path: e.exposureSite.entityPath, handle: leak.handle }, exposed).ok)
-    return unwitnessed('exposure_entity_unbound')
-  const shown = readCodecPath(exposed, e.exposureSite.fieldPath)
-  if (!shown.ok) return unwitnessed('exposure_unread')
-  if (!sameScalar(shown.leaf, leak.leaf)) return unwitnessed('exposure_scalar_mismatch')
-  if (responseShows(p, t.anonControl, leafText(leak.leaf))) return unwitnessed('anon_exposed')
-  return leak
+  const sites = { privileged: e.privilegedSite, exposure: e.exposureSite }
+  const custody = evaluatePrivateReadCustody(p, wireOf(p), sites, t, new Set(exposureIds(e)))
+  return custody.ok ? custody.leak : unwitnessed(custody.reason)
 }
 
 function projectionStage(
@@ -495,7 +437,7 @@ function projectionStage(
 ): Fail | number {
   for (const site of [e.privilegedSite, e.exposureSite])
     if (sameCodecPath(site.entityPath, site.fieldPath)) return unwitnessed('paths_overlap')
-  const leaks: TargetLeak[] = []
+  const leaks: CustodiedLeak[] = []
   const [first] = e.targets
   for (const t of e.targets) {
     if (t !== first) {
@@ -507,9 +449,8 @@ function projectionStage(
     }
     const leak = projectionTarget(p, e, t)
     if ('rejectCode' in leak) return leak
-    if (leaks.some(l => sameHandle(l.handle, leak.handle)))
-      return unwitnessed('targets_share_entity')
-    if (leaks.some(l => looselySame(l.leaf, leak.leaf))) return unwitnessed('constant_projection')
+    const distinct = custodyDistinct(leaks, leak)
+    if (distinct !== null) return unwitnessed(distinct)
     leaks.push(leak)
   }
   return leaks.length
