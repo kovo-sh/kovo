@@ -8,17 +8,11 @@
  * runs on the bound marker unchanged.
  */
 import type { EvidenceView } from '../evidence-view/types.ts'
-import { mutationMayHaveCommitted } from '../fact-graph/builder.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
-import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { all, evaluateObligationTree, quiet } from '../primitives/index.ts'
-import { boundedCanonicalJson, walkJsonLeavesBounded } from './bounded-json-walk.ts'
-import { credParity } from './request-credentials.ts'
-import { sealFactCustodyView, type FactCustodyView } from './scoped-capability-lattice.ts'
+import { walkJsonLeavesBounded } from './bounded-json-walk.ts'
 import { normStr } from './tenant-identity.ts'
-import { wireTextIdentity } from './wire-text-identity.ts'
-import { writeAck } from './write-ack.ts'
 
 /** Host-minted marker token shape (the run's `kovo_rb_` / `kovo_tc_` canaries). */
 // @syntactic-regex: host-minted readback marker grammar (shared HOST_MARKER_RE)
@@ -681,121 +675,4 @@ export function findInterveningMutationId(
   const spec = all(...opens.map((_, i) => quiet(`open${i}`, 'close', 'muts', 'window_unquiet')))
   const r = evaluateObligationTree(spec, view, { arms, groups: { muts } })
   return r.ok ? null : r.cause.kind === 'intruder' ? r.cause.member : muts[0]!
-}
-/**
- * K4 isolated null-step slot-delta readback of a collection-removal delete (a REST `DELETE` answered by a bare `204` or
- * any ack: the ack reads back nothing, so only this readback proves the row left). The before / after reads are one
- * reader's complete, uniquely-keyed JSON 2xx reads of one collection object (`sameObject`), and:
- *   - null step: an earlier read of the same object, no possibly-committed write between it and `before`
- *     (sealed host order), serves byte-canonical-equal state (the collection is stable without the probe);
- *   - isolation: no write but the probe lies between `before` and `after`;
- *   - slot delta: `before` lists exactly one row naming `targetId` (absent: an idempotent delete of a row already gone);
- *     `after` names it nowhere, and is `before` minus that one row (every other row and every non-row field equal).
- * Any walk past the registered ceilings, an ambiguous collection or a missing leg is refuted (fail closed).
- */
-export type SlotDeltaCode =
-  | 'slot_delta_readback_unbound'
-  | 'slot_delta_null_step_missing'
-  | 'slot_delta_null_step_changed'
-  | 'slot_delta_window_unquiet'
-  | 'slot_delta_collection_unbound'
-  | 'slot_delta_target_absent_before'
-  | 'slot_delta_target_still_present'
-  | 'slot_delta_not_isolated'
-export type SlotDelta =
-  | { readonly kind: 'verified' }
-  | { readonly kind: 'refuted'; readonly code: SlotDeltaCode }
-export interface SlotDeltaPorts {
-  /** Sealed host order places `a` strictly before `b` (unsealed, mixed or concurrent: never). */
-  readonly before: (a: FactExchange, b: FactExchange) => boolean
-  /** One readback object: same decoded operation, query / body reading and sealed request body. */
-  readonly sameObject: (a: FactExchange, b: FactExchange) => boolean
-}
-const refuted = (code: SlotDeltaCode): SlotDelta => ({ kind: 'refuted', code })
-const SLOT_VERIFIED: SlotDelta = Object.freeze({ kind: 'verified' })
-
-/** A complete, lossless JSON 2xx readback: its wire decode and wire-text identity (else `null`). */
-function wholeJsonRead(
-  cv: FactCustodyView,
-  f: FactExchange,
-): { json: unknown; canon: string } | null {
-  if (!f.isReadOperation || !isHttp2xx(f.status) || f.semanticOutcome !== 'ok') return null
-  const ack = writeAck(f, cv.responseText(f))
-  if (f.hasTypedDenialError || f.isMasked || ack.kind !== 'content' || ack.json.kind !== 'json')
-    return null
-  // Lossless identity: a repeated key or a folded number lexeme leaves the read unbound (so row compares are lossless).
-  const id = wireTextIdentity(ack.text, ack.json.value)
-  return id.kind === 'bound' ? { json: ack.json.value, canon: id.key } : null
-}
-/** The collection's rows and its non-row remainder: a bare array, or the object's one array-valued member. */
-function collectionOf(
-  json: unknown,
-): { key: string; rows: readonly unknown[]; rest: string } | null {
-  if (Array.isArray(json)) return { key: '', rows: json, rest: '' }
-  if (json === null || typeof json !== 'object') return null
-  const arrays = Object.entries(json).filter(([, v]) => Array.isArray(v))
-  const [only, ...more] = arrays
-  if (!only || more.length > 0) return null
-  const rest = boundedCanonicalJson({ ...json, [only[0]]: null })
-  return rest.kind === 'ok' ? { key: only[0], rows: only[1] as unknown[], rest: rest.value } : null
-}
-/** `true` / `false` over a complete walk; `null` past a ceiling. */
-const rowNamesId = (node: unknown, id: string): boolean | null => {
-  const w = walkJsonLeavesBounded(node, l => String(l.value) === id)
-  return w.kind === 'ok' ? w.value : null
-}
-
-export function assessRowRemovalSlotDelta(
-  facts: readonly FactExchange[],
-  probe: FactExchange,
-  before: FactExchange,
-  after: FactExchange,
-  targetId: string | null,
-  ports: SlotDeltaPorts,
-): SlotDelta {
-  const cv = sealFactCustodyView(facts)
-  if (!cv) return refuted('slot_delta_readback_unbound')
-  const [bc, ac] = [wholeJsonRead(cv, before), wholeJsonRead(cv, after)]
-  const reader = (x: FactExchange) =>
-    normStr(x.actorPersona) === normStr(before.actorPersona) &&
-    !x.isAnonymous &&
-    credParity(x, before) === 'same'
-  // R3-05 P0: a named non-prober custody session (a prober-only view proves a hide, never a delete)
-  if (before.canonicalActor === null) return refuted('slot_delta_readback_unbound')
-  const custody =
-    before.canonicalActor !== probe.canonicalActor &&
-    before.origin === probe.origin &&
-    credParity(probe, before) === 'distinct'
-  if (!targetId || !custody || !bc || !ac || !reader(after) || !ports.sameObject(before, after))
-    return refuted('slot_delta_readback_unbound')
-  const quiet = (open: FactExchange, close: FactExchange, own: FactExchange | null): boolean =>
-    facts.every(
-      w =>
-        w.isReadOperation ||
-        w === own ||
-        !mutationMayHaveCommitted(w) ||
-        ports.before(w, open) ||
-        ports.before(close, w),
-    )
-  const nulls = facts.filter(
-    n => n !== before && reader(n) && ports.sameObject(n, before) && ports.before(n, before),
-  )
-  const step = nulls.findLast(n => wholeJsonRead(cv, n) !== null && quiet(n, before, null))
-  if (!step) return refuted('slot_delta_null_step_missing')
-  if (wholeJsonRead(cv, step)?.canon !== bc.canon) return refuted('slot_delta_null_step_changed')
-  if (!ports.before(before, probe) || !ports.before(probe, after) || !quiet(before, after, probe))
-    return refuted('slot_delta_window_unquiet')
-  const [b, a] = [collectionOf(bc.json), collectionOf(ac.json)]
-  if (!b || !a || b.key !== a.key) return refuted('slot_delta_collection_unbound')
-  const hits = b.rows.map(r => rowNamesId(r, targetId))
-  if (hits.includes(null)) return refuted('slot_delta_collection_unbound')
-  const at = hits.indexOf(true)
-  if (at < 0) return refuted('slot_delta_target_absent_before')
-  if (hits.lastIndexOf(true) !== at) return refuted('slot_delta_collection_unbound')
-  if (rowNamesId(ac.json, targetId) !== false) return refuted('slot_delta_target_still_present')
-  const canon = (rows: readonly unknown[]) => boundedCanonicalJson(rows)
-  const [kept, left] = [canon(b.rows.filter((_, i) => i !== at)), canon(a.rows)]
-  return b.rest === a.rest && kept.kind === 'ok' && left.kind === 'ok' && kept.value === left.value
-    ? SLOT_VERIFIED
-    : refuted('slot_delta_not_isolated')
 }

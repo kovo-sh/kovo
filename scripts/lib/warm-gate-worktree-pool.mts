@@ -21,9 +21,12 @@
  *
  * Dependency links go through the one shared primitive (`linkWorktreeDeps`). `release()` keeps a warm checkout in
  * place and frees its lock; an ephemeral checkout is removed. Releasing twice is a no-op.
+ *
+ * Caller: the sharded gate's local tip-plan checkout (remote-sharded-gate.mts `selectInLocalWorktree`) leases from
+ * `warmGatePoolFor(repo)`, one pool per repository, instead of a full `git worktree add` + `remove` per gate.
  */
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { join, resolve, sep } from 'node:path'
@@ -36,6 +39,26 @@ export const WARM_GATE_SLOT_CONCURRENCY = 2
 /** Default pool root: on the home filesystem, never the RAM-backed `/tmp` tmpfs. */
 export function defaultWarmGatePoolDir(home: string = homedir()): string {
   return join(home, '.cache', 'kovo', 'gate-worktrees')
+}
+
+/**
+ * The warm pool of `repo`'s gate worktrees on this host (`home`'s cache): one pool dir per repository (keyed by the
+ * repository's real path), so a slot never gets evicted for being registered against another repository.
+ */
+export function warmGatePoolFor(
+  repo: string,
+  emit: (event: WarmPoolEvent) => void,
+  home: string = homedir(),
+): WarmGatePoolConfig {
+  const id = createHash('sha256').update(realpathSync(repo)).digest('hex').slice(0, 12)
+  return {
+    repoRoot: repo,
+    poolDir: join(defaultWarmGatePoolDir(home), id),
+    slots: WARM_GATE_SLOT_CONCURRENCY,
+    depSource: repo,
+    git: runGit,
+    emit,
+  }
 }
 
 export interface GitResult {

@@ -845,15 +845,6 @@ export type RuntimeBrowserStep =
   | { readonly kind: 'waitForXhr'; readonly urlPattern?: string; readonly timeoutMs?: number }
   /** Same-page navigation to an absolute in-scope URL. */
   | { readonly kind: 'navigate'; readonly url: string }
-  /**
-   * Genuine top-level `<form method="post">` navigation Chromium submits from the current document (which must be on
-   * the visit origin) to an absolute in-scope URL; fields are `application/x-www-form-urlencoded` name / value pairs.
-   */
-  | {
-      readonly kind: 'formPost'
-      readonly url: string
-      readonly fields: Readonly<Record<string, string>>
-    }
   /** Full rendered DOM written to the visit's scratch dir (requires {@link RuntimeBrowserVisitOptions.scratch}). */
   | { readonly kind: 'domSnapshot' }
   /** In-memory screened upload into one `<input type="file">` (never a host path); see {@link RuntimeBrowserInputFile}. */

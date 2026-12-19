@@ -12,8 +12,6 @@
  *     concurrent runner on one host holds `testSlotWeight` (its CPU/wall history, 1..4 cores) of the
  *     `floor(0.8 * cores)` pid-claim slot files under `${KOVO_CACHE_DIR:-~/.cache/kovo}/test-slots`, claimed
  *     all-or-none, so simultaneous gates share one budget for estimated CPU demand;
- *   - rejected-batch salvage (FLEET-CPU-OPTIMIZE c2, `planBatchSalvage`): TAP-verified completed files of a
- *     rejected shared batch are kept; only the incomplete / failing remainder re-runs isolated.
  *   - live unit-pool slots (GATE-SLOTS-6 a, GATE-LIVE-CLAMP a, `createLiveSlotSizer`): auto-sized runs re-size the
  *     pool from this node's current CPU use at every unit start; explicit operator budgets stay constant.
  */
@@ -520,56 +518,6 @@ export function formatTestSlotStats(stats) {
     `${stats.heavy > 0 ? `; ${stats.heavy} weighted spawn(s), max weight ${stats.maxWeight}` : ''}` +
     `${stats.watchErrors > 0 ? `; ${stats.watchErrors} slot-dir watch error(s), woken by the ${TEST_SLOT_WAKE_CEILING_MS}ms ceiling` : ''})`
   )
-}
-
-/**
- * Which files of a REJECTED shared batch keep their TAP-verified batch results (FLEET-CPU-OPTIMIZE c2). Returns
- * `{ mode, why, segments }`: `segments` maps each salvage-candidate file to its own TAP segment (the caller still
- * evaluates each one and re-runs isolated anything that is not a clean pass). Pure.
- *
- *   - `timeout` -> `partial`: the stream was cut mid-run, so the longest event prefix that splits cleanly
- *     (`splitTap` over the TAP plus a synthetic `1..n` plan) is used, and only files followed by a different
- *     file's result (and reported contiguously) are complete; the last reported file may still have been running.
- *   - `case-failure:*`, `no-results:*`, or `exit 1` with >= 1 attributed failing file (`culprits`) -> `complete`:
- *     the stream must split exactly (plan == results == events).
- *   - anything else (`exit` with no attributed failure, e.g. a root `after` hook or an unhandled error after the
- *     last test; crashes; `attribution-mismatch`) -> `none`: file attribution is unreliable, re-run everything.
- */
-export function planBatchSalvage({ files, reason, culprits = [], events, tapText, splitTap } = {}) {
-  const none = why => ({ mode: 'none', why, segments: new Map() })
-  if (!Array.isArray(events) || events.length === 0 || events.some(e => !e?.file))
-    return none('unattributed')
-  const inBatch = new Set(Array.isArray(files) ? files : [])
-  const keepBatchFiles = segments => {
-    for (const f of [...segments.keys()]) if (!inBatch.has(f)) segments.delete(f)
-    return segments
-  }
-  const why = String(reason ?? '')
-  if (why === 'timeout') {
-    const text = String(tapText ?? '').replace(/\n?$/, '\n')
-    for (let n = events.length; n >= 2; n -= 1) {
-      const prefix = events.slice(0, n)
-      const segments = splitTap(`${text}1..${n}\n`, prefix)
-      if (!segments) continue
-      const runs = new Map()
-      prefix.forEach((e, i) => {
-        if (i === 0 || prefix[i - 1].file !== e.file) runs.set(e.file, (runs.get(e.file) ?? 0) + 1)
-      })
-      for (const f of [...segments.keys()])
-        if (f === prefix[n - 1].file || runs.get(f) !== 1) segments.delete(f)
-      return { mode: 'partial', why, segments: keepBatchFiles(segments) }
-    }
-    return none('truncated_unsplittable')
-  }
-  const attributable =
-    why.startsWith('case-failure:') ||
-    why.startsWith('no-results:') ||
-    (why === 'exit 1' && Array.isArray(culprits) && culprits.length > 0)
-  if (!attributable) return none('unattributable_exit')
-  const segments = splitTap(String(tapText ?? ''), events)
-  return segments
-    ? { mode: 'complete', why, segments: keepBatchFiles(segments) }
-    : none('attribution-mismatch')
 }
 
 export const USAGE = `Usage: node scripts/run-fast-tests.mjs --print-adaptive-concurrency

@@ -1,0 +1,72 @@
+// `scripts/check-no-oss-vuln-leaks.mts` real process against a throwaway git repo (<2s): commit messages of
+// `merge-base(--base, HEAD)..HEAD` come from ONE `git log -z` (HEAD alone when the range is empty), and an untracked
+// (unignored) `plans/` file fails exactly like a tracked one.
+import assert from 'node:assert/strict'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+const SCRIPT = fileURLToPath(new URL('../scripts/check-no-oss-vuln-leaks.mts', import.meta.url))
+/** A synthetic disclosure-style case id, assembled at runtime so this file itself never carries one. */
+const CASE_ID = ['app', 'vuln', '007'].join('-')
+const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
+
+function repo(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'oss-leaks-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const git = (...args: string[]) =>
+    execFileSync('git', args, { cwd: dir, env: ENV, encoding: 'utf8' }).trim()
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.name', 'Leak Test')
+  git('config', 'user.email', 'leak@example.invalid')
+  writeFileSync(join(dir, 'README.md'), '# app-a\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'base')
+  const run = () =>
+    spawnSync(process.execPath, [SCRIPT, '--base', 'main'], {
+      cwd: dir,
+      env: ENV,
+      encoding: 'utf8',
+    })
+  return { dir, git, run }
+}
+
+test('clean branch passes; HEAD alone is scanned when the range is empty', t => {
+  const { run } = repo(t)
+  const r = run()
+  assert.equal(r.status, 0, r.stderr)
+  assert.match(r.stdout, /OK \(1 files/)
+})
+
+test('every commit message in the branch range is scanned, not only HEAD', t => {
+  const { dir, git, run } = repo(t)
+  git('checkout', '-q', '-b', 'feat')
+  writeFileSync(join(dir, 'a.ts'), 'export const a = 1\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', `fix: ${CASE_ID} reproduction`)
+  writeFileSync(join(dir, 'b.ts'), 'export const b = 1\n')
+  git('add', '-A')
+  git('commit', '-q', '-m', 'chore: clean follow-up')
+  const r = run()
+  assert.equal(r.status, 1, r.stdout)
+  const sha = git('rev-parse', 'HEAD~1').slice(0, 12)
+  assert.match(
+    r.stderr,
+    new RegExp(`FAIL commit ${sha} message line 1: disclosure-id ${CASE_ID.slice(2)}`),
+  )
+  assert.doesNotMatch(r.stderr, new RegExp(`commit ${git('rev-parse', 'HEAD').slice(0, 12)}`))
+})
+
+test('an untracked plans/ file fails closed; an ignored one does not', t => {
+  const { dir, run } = repo(t)
+  mkdirSync(join(dir, 'plans'))
+  writeFileSync(join(dir, 'plans', 'ledger.md'), '# ledger\n')
+  const r = run()
+  assert.equal(r.status, 1, r.stdout)
+  assert.match(r.stderr, /FAIL plans plans\/ledger\.md/)
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), '/plans/\n')
+  assert.equal(run().status, 0)
+})

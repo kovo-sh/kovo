@@ -3,7 +3,7 @@
  * reading runs the round's own script through the worker's untouched `kovo-run --prove` path (two rounds, kernel
  * verdict, FindingSink) exactly once per `(oracle, mode, op)` per worker, and never after the run was aborted. Every
  * other reading runs nothing: `bail_denied` ends in the explore round, `ambiguous` fails closed with its candidate
- * override list. An explicit `kovo-run --prove` is never consulted against (or recorded in) this ledger.
+ * override list, `held_destructive` cites its one fit without replaying a round that already mutated state. An explicit `kovo-run --prove` is never consulted against (or recorded in) this ledger.
  */
 import type {
   CrossPrincipalMatch,
@@ -26,6 +26,8 @@ export type AutoSettlePlan =
   /** The run was aborted before the promotion: nothing runs. */
   | { readonly kind: 'aborted'; readonly settle: Settle<'promote'> }
   | { readonly kind: 'ambiguous'; readonly settle: Settle<'ambiguous'> }
+  /** The lone fit is held: a replay would re-run the explore round's state mutation (explicit `--prove` only). */
+  | { readonly kind: 'held_destructive'; readonly settle: Settle<'held_destructive'> }
 
 /** Per-worker once-per-`(oracle, mode, op)` promotion ledger (dropped with the worker: one entry per promotion). */
 export class AutoSettlePromotions {
@@ -40,6 +42,8 @@ export class AutoSettlePromotions {
         return { kind: 'bail_denied', settle }
       case 'ambiguous':
         return { kind: 'ambiguous', settle }
+      case 'held_destructive':
+        return { kind: 'held_destructive', settle }
       case 'promote': {
         if (aborted) return { kind: 'aborted', settle }
         const key = `${settle.oracle}\u0000${settle.mode}\u0000${settle.op}`
@@ -63,6 +67,7 @@ export function unpromotedMatchesOf(plan: AutoSettlePlan): readonly CrossPrincip
     case 'ambiguous':
       return plan.settle.matches
     case 'already_promoted':
+    case 'held_destructive':
       return [plan.settle.match]
     case 'none':
     case 'bail_denied':

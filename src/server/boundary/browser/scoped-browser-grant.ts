@@ -32,6 +32,7 @@ import { isXhrRecord, type BrowserQuiesceOf } from './wire-tap.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type {
   HostScopedLivePage,
+  LiveJarBinding,
   LivePageEntry,
   LivePageSession,
 } from './scoped-browser-live-page-types.ts'
@@ -64,6 +65,8 @@ export interface ScopedBrowserLivePageOptions {
   readonly requestGuard: BrowserRequestGuard
   /** Live (`navigate`, script pages) or host-sealed (`sealed`, a rendered proof arm) root entry document. */
   readonly entry: LivePageEntry
+  /** The jar the page's hops ride: its own `lease` jar, or a proof `round`'s jar + exchange ledger tap. */
+  readonly jar: LiveJarBinding
   /** Host-minted nonces the passive dialog observer watches (`dialog_nonce_seen` diagnostics, never attestation). */
   readonly dialogNonces: readonly string[]
 }
@@ -171,7 +174,7 @@ export interface ScopedBrowserGrantOptions {
   readonly onExchange?: (exchange: BrokerExchangeResult) => string
 }
 
-function toAction(step: RuntimeBrowserStep, visitOrigin: string): BrowserInteractiveAction {
+function toAction(step: RuntimeBrowserStep): BrowserInteractiveAction {
   switch (step.kind) {
     case 'click':
       return { type: 'click', selector: step.selector }
@@ -183,13 +186,6 @@ function toAction(step: RuntimeBrowserStep, visitOrigin: string): BrowserInterac
       return { type: 'select_option', selector: step.selector, value: step.value }
     case 'navigate':
       return { type: 'navigate', url: step.url }
-    case 'formPost':
-      return {
-        type: 'form_post_navigate',
-        url: step.url,
-        fields: step.fields,
-        declaredOrigin: visitOrigin,
-      }
     case 'domSnapshot':
       return { type: 'dom_snapshot' }
     case 'setInputFiles':
@@ -405,7 +401,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           ...(attestationNonce !== null ? { attestationNonce } : {}),
           ...(opts.quiesceOf ? { quiesceOf: opts.quiesceOf } : {}),
           requestGuard: opts.requestGuard,
-          ...(steps.length > 0 ? { actions: steps.map(st => toAction(st, url.origin)) } : {}),
+          ...(steps.length > 0 ? { actions: steps.map(toAction) } : {}),
           ...(scratch ? { onCapturedFrame: scratch.onFrame } : {}),
           ...(chunks ? { onJsChunk: chunks.onChunk } : {}),
           ...(options.onExchange ? { onExchange: options.onExchange } : {}),
@@ -453,6 +449,7 @@ export function bindScopedBrowserGrant(options: ScopedBrowserGrantOptions): Scop
           onExchange: options.onExchange ?? null,
           scrub,
           entry: opts.entry,
+          jar: opts.jar,
         },
         grant,
         lease.signal,

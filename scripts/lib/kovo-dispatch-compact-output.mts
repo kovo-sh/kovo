@@ -331,9 +331,9 @@ export interface RootCauseRow {
 
 type RootCauseRule = readonly [RegExp, (m: RegExpExecArray) => string]
 /**
- * One line each, priority order (the first rule with a hit wins): hard stops, then the provenance / lease /
+ * One line each, priority order (the first rule with a hit wins): hard stops, then the lease /
  * wiring checks, then compile errors, then failing tests. Tokens are the producers' own wire markers
- * (check-fix-provenance, check-unwired, kovo-dispatch-dag-lease, pre-enqueue-check, merge-stream, tsc).
+ * (check-unwired, kovo-dispatch-dag-lease, pre-enqueue-check, merge-stream, tsc).
  */
 const ROOT_CAUSE_RULES: readonly RootCauseRule[] = [
   [/\b(KERNEL_REVIEW_(?:REJECT|FAILED|REQUIRED)|BLOCKED_[A-Z_]+)\b/, m => m[1]!],
@@ -341,7 +341,6 @@ const ROOT_CAUSE_RULES: readonly RootCauseRule[] = [
   [/^(?:handoff: \S+ reason=|reason: )(\S.*)$/, m => m[1]!],
   [/\blease-violation \(\d+ file\(s\) outside lease\): (\S+)/, m => `lease-violation: ${m[1]}`],
   [/\bLEASE_VIOLATION\b/, () => 'lease-violation'],
-  [/\bmissing_fixes_trailer: commit ([0-9a-f]+)/, m => `missing_fixes_trailer ${m[1]}`],
   [/\[new-unwired-export\]: (\S+)/, m => `new-unwired-export: ${m[1]}`],
   [/(?:^|\s)([^\s(]+)\(\d+,\d+\): error (TS\d+)/, m => `${m[2]} ${m[1]}`],
   [/\berror (TS\d+)/, m => m[1]!],

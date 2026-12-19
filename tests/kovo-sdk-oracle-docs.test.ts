@@ -142,9 +142,8 @@ describe('kovo.d.ts size', () => {
       assert.equal(dts.includes(retired), false, retired)
     assert.match(dts, /^type KovoCanonicalOracle = "/m)
     assert.match(dts, /^type KovoExchangeRole = "/m)
-    const bindKeys = /^interface KovoBindSlots extends KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(
-      dts,
-    )?.[1]
+    const bindKeys =
+      /^interface KovoBindSlots extends KovoBindParamKeys, [^{\n]+\{\n([\s\S]*?)^\}/m.exec(dts)?.[1]
     assert.ok(bindKeys !== undefined, 'KovoBindSlots extends the one KovoBindParamKeys list')
     const paramKeys = /^interface KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(dts)?.[1] ?? ''
     const keysOf = (body: string) => [...body.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)

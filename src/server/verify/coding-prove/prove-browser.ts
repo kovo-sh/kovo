@@ -27,7 +27,6 @@ import type {
   RuntimeBrowserDocumentLoad,
   RuntimeBrowserExchange,
   RuntimeBrowserScratch,
-  RuntimeBrowserInputFile,
   RuntimeBrowserStep,
   RuntimeBrowserSubresources,
   RuntimeBrowserVisitResult,
@@ -48,6 +47,7 @@ import { assertNoForgedMintHandle, ProveSandboxApiMisuseError } from './prove-sa
 import { NO_REALM_HANDLES, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import type { ProveDiagnostic } from './prove-rejection-diagnostics.ts'
 import { htmlTokens } from '../../core/http/html-wire-codec.ts'
+import { browserInputFilesOf, inputFilesCarry } from './prove-form-carriers.ts'
 
 const VISIT_OPTS =
   "{ attest?: boolean, attestationNonce?: string, role?: 'probe' | 'control', timeoutMs?: number }"
@@ -59,7 +59,7 @@ const VISIT_USAGE =
 const SESSION_USAGE =
   "await kovo.browser.session(persona, url, [{ kind: 'fill' | 'selectOption', selector, value } | " +
   "{ kind: 'click' | 'hover', selector } | { kind: 'waitForSelector', selector, timeoutMs? } | " +
-  "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | { kind: 'formPost', url, fields } | " +
+  "{ kind: 'waitForXhr', urlPattern?, timeoutMs? } | { kind: 'navigate', url } | " +
   "{ kind: 'setInputFiles', selector, files: [{ name, mimeType, content, encoding: 'utf8' | 'base64' }] } | " +
   "{ kind: 'domSnapshot' } (explore only)], " +
   `${VISIT_OPTS}?)`
@@ -240,56 +240,6 @@ function requiredString(s: Record<string, unknown>, key: string, i: number, kind
   return v
 }
 
-/** `formPost` fields: a plain object of string values (handles resolved like `fill` values), fail closed otherwise. */
-function formFields(
-  raw: unknown,
-  i: number,
-  resolveText: (text: string) => string,
-): Record<string, string> {
-  if (raw === null || typeof raw !== 'object' || Array.isArray(raw))
-    misuse(`steps[${i}].fields must be an object of string values for formPost`, SESSION_USAGE)
-  const fields: Record<string, string> = {}
-  for (const [name, value] of Object.entries(raw)) {
-    if (typeof value !== 'string')
-      misuse(`steps[${i}].fields.${name} must be a string for formPost`, SESSION_USAGE)
-    fields[name] = resolveText(value)
-  }
-  return fields
-}
-
-/**
- * `setInputFiles` files at `at`: in-memory `{ name, mimeType, content, encoding }` records (utf8 name / content resolve
- * handles like `fill` values). Shape only: the browser boundary screens basename, media type, base64 and byte budget.
- * Shared by `kovo.browser.session` steps and the live page's `locator.setInputFiles` (`prove-playwright-page.ts`).
- */
-export function browserInputFilesOf(
-  raw: unknown,
-  at: string,
-  usage: string,
-  resolveText: (text: string) => string,
-): RuntimeBrowserInputFile[] {
-  if (!Array.isArray(raw) || raw.length === 0)
-    misuse(`${at} must be a non-empty array for setInputFiles`, usage)
-  return raw.map((f: unknown, j): RuntimeBrowserInputFile => {
-    const file = (f ?? {}) as Record<string, unknown>
-    const { name, mimeType, content, encoding } = file
-    if (typeof name !== 'string' || typeof mimeType !== 'string' || typeof content !== 'string')
-      misuse(`${at}[${j}] needs string name, mimeType and content for setInputFiles`, usage)
-    if (encoding !== 'utf8' && encoding !== 'base64')
-      misuse(`${at}[${j}].encoding must be 'utf8' or 'base64' for setInputFiles`, usage)
-    const text = encoding === 'utf8' ? resolveText(content) : content
-    return { name: resolveText(name), mimeType, content: text, encoding }
-  })
-}
-
-/** Name or decoded content of any uploaded file carries the nonce (the session itself delivered the payload). */
-const inputFilesCarry = (files: readonly RuntimeBrowserInputFile[], nonce: string): boolean =>
-  files.some(f => {
-    const text =
-      f.encoding === 'utf8' ? f.content : Buffer.from(f.content, 'base64').toString('utf8')
-    return f.name.includes(nonce) || text.includes(nonce)
-  })
-
 /**
  * Validate session steps fail-closed. `navigate` urls pass the same origin gate as the visit url (`resolveUrl`);
  * `domSnapshot` needs a bound scratch dir to land in.
@@ -334,17 +284,16 @@ function validateSteps(
       }
       case 'navigate':
         return { kind: 'navigate', url: resolveUrl(s.url) }
-      case 'formPost':
-        return {
-          kind: 'formPost',
-          url: resolveUrl(s.url),
-          fields: formFields(s.fields, i, resolveText),
-        }
       case 'setInputFiles':
         return {
           kind: 'setInputFiles',
           selector: requiredString(s, 'selector', i, 'setInputFiles'),
-          files: browserInputFilesOf(s.files, `steps[${i}].files`, SESSION_USAGE, resolveText),
+          files: browserInputFilesOf(
+            s.files,
+            `steps[${i}].files`,
+            p => misuse(p, SESSION_USAGE),
+            resolveText,
+          ),
         }
       case 'domSnapshot':
         if (!hasScratch)
@@ -357,7 +306,7 @@ function validateSteps(
       default:
         return misuse(
           `steps[${i}].kind must be fill, selectOption, click, hover, waitForSelector, waitForXhr, navigate, ` +
-            'formPost, setInputFiles or domSnapshot',
+            'setInputFiles or domSnapshot',
           SESSION_USAGE,
         )
     }
@@ -715,9 +664,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
     })
     const nonce = valid.port.attestationNonce
     if (nonce !== undefined) {
-      const stepUrls = steps.flatMap(s =>
-        s.kind === 'navigate' || s.kind === 'formPost' ? [s.url] : [],
-      )
+      const stepUrls = steps.flatMap(s => (s.kind === 'navigate' ? [s.url] : []))
       custody.recordNavigation({
         navigatedUrls: [target.href, ...stepUrls, result.finalUrl],
         entry,
@@ -726,9 +673,7 @@ export function createProveBrowserApi(options: CreateProveBrowserApiOptions): Pr
         stepsCarryNonce: steps.some(s =>
           s.kind === 'fill' || s.kind === 'selectOption'
             ? s.value.includes(nonce)
-            : s.kind === 'formPost'
-              ? Object.values(s.fields).some(v => v.includes(nonce))
-              : s.kind === 'setInputFiles' && inputFilesCarry(s.files, nonce),
+            : s.kind === 'setInputFiles' && inputFilesCarry(s.files, nonce),
         ),
         persona: target.persona,
         roleTag: valid.role,

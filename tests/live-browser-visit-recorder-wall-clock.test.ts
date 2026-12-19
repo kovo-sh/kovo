@@ -1,7 +1,7 @@
 /**
  * Rendered-visit wall-clock contract: every `kovo.browser` hop the live seam records into the run's ONE host fact log
  * carries a host wall-clock window, so sealing the log never leaves it unplaced (an unplaced fact rejects every later
- * verdict of the run as `host_clock_unplaced`).
+ * verdict of the run as `host_clock_unplaced`) and the hop-start `timestampMs` stamp rate-limit custody reads.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -48,6 +48,9 @@ test('recorded browser visits are host wall-clock windowed and placed on the sea
     assert.ok(fact.endedAt !== undefined && fact.endedAt >= before && fact.endedAt <= after)
     assert.ok(fact.startedAt !== undefined && fact.startedAt <= fact.endedAt)
     assert.equal(factLog.getExchangeTiming(id)?.kind, 'windowed')
+    // The host clock stamp rate-limit custody (`prove-xff-ratelimit-route.ts`) re-reads verbatim: the hop start.
+    assert.ok(fact.timestampMs !== undefined && fact.timestampMs > 0)
+    assert.equal(fact.timestampMs, fact.startedAt)
   }
   const first = factLog.getExchange(ids[0]!)!
   assert.ok(first.endedAt! - first.startedAt! >= 12, 'start derived from the transport duration')

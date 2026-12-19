@@ -22,6 +22,13 @@ export interface CrossPrincipalMatch {
   readonly probe: string
 }
 
+/**
+ * Why an explore round's lone fit is never auto-promoted: its `afterEach` restores reported failures
+ * (`cleanup_warnings`), or it committed a `2xx` state-changing request while no `kovo.diff` arm bound a committed
+ * `victimSetup` create (`preexisting_state_mutation`: the write hit state the round did not create).
+ */
+export type DestructiveHoldCause = 'cleanup_warnings' | 'preexisting_state_mutation'
+
 export type ExploreAutoSettle =
   /** No `kovo.diff` call, a failed round, or a diff that is neither denied nor a cross-principal `2xx` match. */
   | { readonly kind: 'none' }
@@ -35,6 +42,18 @@ export type ExploreAutoSettle =
   /** The round's ONE diff is a cross-principal `2xx` match that exactly one registry `(oracle, mode)` fits. */
   | {
       readonly kind: 'promote'
+      readonly oracle: string
+      readonly mode: string
+      readonly op: string
+      readonly match: CrossPrincipalMatch
+    }
+  /**
+   * The lone registry fit a `promote` would replay, held back: a proof replays the script in two more rounds, and its
+   * explore round already left state the replays would mutate again (`DestructiveHoldCause`). Nothing runs.
+   */
+  | {
+      readonly kind: 'held_destructive'
+      readonly cause: DestructiveHoldCause
       readonly oracle: string
       readonly mode: string
       readonly op: string

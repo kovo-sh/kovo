@@ -9,8 +9,10 @@
  * array or prototype ever reaches script code. The DOM is strictly read-only: there are no setters and no mutators.
  *
  * `document.forms` / `form.elements` / control `value` / `checked` and the FormData entry list follow the HTML
- * "constructing the entry list" algorithm structurally (submittable elements, disabled / fieldset exclusion, checked
- * radios and checkboxes, selected options, the submitter button only), never by field-name vocabulary.
+ * "constructing the entry list" algorithm structurally (submittable elements, disabled / fieldset / optgroup exclusion,
+ * `datalist` barring, checked radios and checkboxes, selected options, the submitter button only, `input` value modes and
+ * sanitization), never by field-name vocabulary. Form owners (`form=` id references included) come from one per-document
+ * index built in a single tree walk (`buildDocFormIndex`), so every form read is linear in the document.
  */
 import { createRequire } from 'node:module'
 import { Script, type Context } from 'node:vm'
@@ -66,12 +68,21 @@ function isDOMParserSupportedType(type: string): type is DOMParserSupportedType 
       return false
   }
 }
-/** HTML "listed" form-associated elements (`form.elements`), in tree order. */
-const LISTED_SELECTOR = 'button, fieldset, input, object, output, select, textarea'
-/** HTML submit `input`s (with submit `button`s, the only legal `FormData` submitters); `type` matches ASCII-case-insensitively. */
-const SUBMIT_INPUT_SELECTOR = 'input[type=submit i], input[type=image i]'
-/** Button-like `input`s that never contribute an entry unless they are the submitter. */
-const BUTTON_INPUT_SELECTOR = `${SUBMIT_INPUT_SELECTOR}, input[type=reset i], input[type=button i]`
+/** HTML "listed" form-associated elements (`form.elements`, image buttons excepted), by local name. */
+function isListed(el: LdElement): boolean {
+  switch (el.localName) {
+    case 'button':
+    case 'fieldset':
+    case 'input':
+    case 'object':
+    case 'output':
+    case 'select':
+    case 'textarea':
+      return true
+    default:
+      return false
+  }
+}
 
 let parserCtor: LdParser | undefined
 /** `linkedom` loads on the first parse only, so a tree without it fails just the `DOMParser` call (never module load). */
@@ -86,19 +97,55 @@ function linkedomParser(): LdParser {
 type FormEntryWire = readonly [name: string, value: string, kind: 'text' | 'file']
 
 const lower = (s: string | null): string => (s ?? '').toLowerCase()
-const inputTypeOf = (el: LdElement): string => {
+/** The HTML `input` `type` state: its keyword ASCII-lowercased; a missing or unknown keyword is the Text state. */
+function inputTypeOf(el: LdElement): string {
   const t = lower(el.getAttribute('type'))
-  return t === '' ? 'text' : t
+  switch (t) {
+    case 'hidden':
+    case 'search':
+    case 'tel':
+    case 'url':
+    case 'email':
+    case 'password':
+    case 'date':
+    case 'month':
+    case 'week':
+    case 'time':
+    case 'datetime-local':
+    case 'number':
+    case 'range':
+    case 'color':
+    case 'checkbox':
+    case 'radio':
+    case 'file':
+    case 'submit':
+    case 'image':
+    case 'reset':
+    case 'button':
+      return t
+    default:
+      return 'text'
+  }
 }
 const isButtonElement = (el: LdElement): boolean => el.localName === 'button'
 const buttonTypeOf = (el: LdElement): string => {
   const t = lower(el.getAttribute('type'))
   return t === 'reset' || t === 'button' ? t : 'submit'
 }
-const isSubmitButton = (el: LdElement): boolean =>
-  isButtonElement(el)
-    ? buttonTypeOf(el) === 'submit'
-    : el.localName === 'input' && el.matches(SUBMIT_INPUT_SELECTOR)
+/** Submit `button`s and `input type=submit | image`: the only legal `FormData` submitters. */
+const isSubmitButton = (el: LdElement): boolean => {
+  if (isButtonElement(el)) return buttonTypeOf(el) === 'submit'
+  if (el.localName !== 'input') return false
+  const type = inputTypeOf(el)
+  return type === 'submit' || type === 'image'
+}
+/** Button-like controls: they never contribute an entry unless they are the submitter. */
+const isButtonLike = (el: LdElement): boolean => {
+  if (isButtonElement(el)) return true
+  if (el.localName !== 'input') return false
+  const type = inputTypeOf(el)
+  return type === 'submit' || type === 'image' || type === 'reset' || type === 'button'
+}
 /** HTML "ASCII whitespace" (tab, LF, FF, CR, space). */
 const ASCII_WHITESPACE = '\t\n\f\r '
 /** HTML "strip and collapse ASCII whitespace". */
@@ -116,32 +163,135 @@ function collapse(s: string): string {
   if (word !== '') words.push(word)
   return words.join(' ')
 }
+/** HTML "strip leading and trailing ASCII whitespace". */
+function stripAsciiWhitespace(s: string): string {
+  let start = 0
+  let end = s.length
+  while (start < end && ASCII_WHITESPACE.includes(s[start]!)) start++
+  while (end > start && ASCII_WHITESPACE.includes(s[end - 1]!)) end--
+  return s.slice(start, end)
+}
+/** HTML "strip newlines": every U+000A LF and U+000D CR removed. */
+const stripNewlines = (s: string): string => s.replaceAll('\n', '').replaceAll('\r', '')
+
+const isAsciiDigit = (ch: string | undefined): boolean => ch !== undefined && ch >= '0' && ch <= '9'
+/** HTML "valid floating-point number": `-`? (digits (`.` digits)? | `.` digits) ([eE] [+-]? digits)?. */
+function isValidFloatingPointNumber(s: string): boolean {
+  let i = 0
+  const digits = (): number => {
+    const start = i
+    while (isAsciiDigit(s[i])) i++
+    return i - start
+  }
+  if (s[i] === '-') i++
+  const whole = digits()
+  if (s[i] === '.') {
+    i++
+    if (digits() === 0) return false
+  } else if (whole === 0) return false
+  if (s[i] === 'e' || s[i] === 'E') {
+    i++
+    if (s[i] === '+' || s[i] === '-') i++
+    if (digits() === 0) return false
+  }
+  return i === s.length
+}
+/** HTML "valid simple color": `#` then six ASCII hex digits. */
+function isValidSimpleColor(s: string): boolean {
+  if (s.length !== 7 || s[0] !== '#') return false
+  for (const ch of s.slice(1).toLowerCase())
+    if (!isAsciiDigit(ch) && !(ch >= 'a' && ch <= 'f')) return false
+  return true
+}
+
+/** HTML value sanitization of an `input` in the "value" mode (the types whose sanitization needs no locale). */
+function sanitizedInputValue(type: string, raw: string): string {
+  switch (type) {
+    case 'text':
+    case 'search':
+    case 'tel':
+    case 'password':
+      return stripNewlines(raw)
+    case 'url':
+    case 'email':
+      return stripAsciiWhitespace(stripNewlines(raw))
+    case 'number':
+      return isValidFloatingPointNumber(raw) ? raw : ''
+    case 'color':
+      return isValidSimpleColor(raw) ? raw.toLowerCase() : '#000000'
+    default:
+      return raw
+  }
+}
+
+/** HTML `input` `value` IDL per value mode: filename (`file`: no file is ever chosen), default/on, default, value. */
+function inputValueOf(el: LdElement): string {
+  const type = inputTypeOf(el)
+  const attr = el.getAttribute('value')
+  switch (type) {
+    case 'file':
+      return ''
+    case 'checkbox':
+    case 'radio':
+      return attr ?? 'on'
+    case 'hidden':
+    case 'submit':
+    case 'image':
+    case 'reset':
+    case 'button':
+      return attr ?? ''
+    default:
+      return sanitizedInputValue(type, attr ?? '')
+  }
+}
 
 function optionValueOf(opt: LdElement): string {
   return opt.getAttribute('value') ?? collapse(opt.textContent ?? '')
 }
+/** A `select`'s list of options: its `option` children and the `option` children of its `optgroup` children. */
 function optionsOf(select: LdElement): readonly LdElement[] {
-  return Array.from(select.querySelectorAll('option'))
+  const out: LdElement[] = []
+  for (const child of Array.from(select.children)) {
+    if (child.localName === 'option') out.push(child)
+    else if (child.localName === 'optgroup')
+      for (const opt of Array.from(child.children)) if (opt.localName === 'option') out.push(opt)
+  }
+  return out
 }
-/** The selectedness of a `select`'s options (a single-select with none selected selects its first enabled option). */
+/** The `select` an `option` belongs to (its parent, or its `optgroup` parent's parent), else `null`. */
+function selectOfOption(opt: LdElement): LdElement | null {
+  const parent = opt.parentElement
+  if (parent?.localName === 'select') return parent
+  const grand = parent?.localName === 'optgroup' ? parent.parentElement : null
+  return grand?.localName === 'select' ? grand : null
+}
+/** An `option` is disabled by its own `disabled` or its `optgroup` parent's. */
+const isOptionDisabled = (opt: LdElement): boolean =>
+  opt.hasAttribute('disabled') ||
+  (opt.parentElement?.localName === 'optgroup' && opt.parentElement.hasAttribute('disabled'))
+/** HTML "display size": a valid `size` > 0, else 4 for `multiple`, else 1. */
+function displaySizeOf(select: LdElement): number {
+  const size = select.getAttribute('size')
+  const n = size !== null && size !== '' && [...size].every(isAsciiDigit) ? Number(size) : 0
+  return n > 0 ? n : select.hasAttribute('multiple') ? 4 : 1
+}
+/** The selectedness of a `select`'s options: a single-select keeps its last selected option; a drop-down (display
+ *  size 1) with none selected selects its first enabled option; a list box may select none. */
 function selectedOptionsOf(select: LdElement): readonly LdElement[] {
   const options = optionsOf(select)
   const selected = options.filter(o => o.hasAttribute('selected'))
   if (select.hasAttribute('multiple')) return selected
   if (selected.length > 0) return [selected[selected.length - 1]!]
-  const first = options.find(o => !o.hasAttribute('disabled'))
+  if (displaySizeOf(select) !== 1) return []
+  const first = options.find(o => !isOptionDisabled(o))
   return first === undefined ? [] : [first]
 }
 
 /** HTML `value` IDL of a form control (read-only projection of its content attributes / children). */
 function controlValueOf(el: LdElement): string | null {
   switch (el.localName) {
-    case 'input': {
-      const v = el.getAttribute('value')
-      const t = inputTypeOf(el)
-      if (v === null) return t === 'checkbox' || t === 'radio' ? 'on' : ''
-      return v
-    }
+    case 'input':
+      return inputValueOf(el)
     case 'textarea':
       return el.textContent ?? ''
     case 'select': {
@@ -159,8 +309,10 @@ function controlValueOf(el: LdElement): string | null {
   }
 }
 
-/** Disabled per HTML: its own `disabled`, or a disabled ancestor `fieldset` outside that fieldset's first `legend`. */
+/** Disabled per HTML: an `option` by itself or its `optgroup`; any other element by its own `disabled`, or a disabled
+ *  ancestor `fieldset` outside that fieldset's first `legend`. */
 function isDisabled(el: LdElement): boolean {
+  if (el.localName === 'option') return isOptionDisabled(el)
   if (el.hasAttribute('disabled')) return true
   let child: LdElement = el
   for (let p = el.parentElement; p !== null; child = p, p = p.parentElement) {
@@ -171,46 +323,86 @@ function isDisabled(el: LdElement): boolean {
   return false
 }
 
-/** The form owner of a listed element: its `form=` attribute target, else its nearest ancestor `form`. */
-function formOwnerOf(doc: LdDocument, el: LdElement): LdElement | null {
-  const forId = el.getAttribute('form')
-  if (forId !== null) {
-    const target = Array.from(doc.querySelectorAll('form')).find(
-      f => f.getAttribute('id') === forId,
-    )
-    return target ?? null
-  }
-  return el.parentElement?.closest('form') ?? null
+/**
+ * One document's form association, built in a single tree-order walk (the parsed DOM is read-only, so it never goes
+ * stale): the first element per `id`, every listed element's form owner, each form's listed elements in tree order,
+ * and the listed elements under a `datalist` (barred from every entry list).
+ */
+interface DocFormIndex {
+  readonly firstById: ReadonlyMap<string, LdElement>
+  readonly ownerOf: ReadonlyMap<LdElement, LdElement | null>
+  readonly listedOf: ReadonlyMap<LdElement, readonly LdElement[]>
+  readonly inDatalist: ReadonlySet<LdElement>
 }
 
-/** `form.elements`: every listed element whose form owner is `form`, in tree order. */
-function formElementsOf(doc: LdDocument, form: LdElement): readonly LdElement[] {
-  return Array.from(doc.querySelectorAll(LISTED_SELECTOR)).filter(
-    el => formOwnerOf(doc, el) === form,
+function buildDocFormIndex(doc: LdDocument): DocFormIndex {
+  const firstById = new Map<string, LdElement>()
+  const listed: Array<{ readonly el: LdElement; readonly ancestorForm: LdElement | null }> = []
+  const inDatalist = new Set<LdElement>()
+  type Frame = {
+    readonly el: LdElement
+    readonly form: LdElement | null
+    readonly datalist: boolean
+  }
+  const stack: Frame[] =
+    doc.documentElement === null ? [] : [{ el: doc.documentElement, form: null, datalist: false }]
+  for (let f = stack.pop(); f !== undefined; f = stack.pop()) {
+    const { el, form, datalist } = f
+    const id = el.getAttribute('id')
+    if (id !== null && !firstById.has(id)) firstById.set(id, el)
+    if (isListed(el)) {
+      listed.push({ el, ancestorForm: form })
+      if (datalist) inDatalist.add(el)
+    }
+    const kids = Array.from(el.children)
+    const next = el.localName === 'form' ? el : form
+    const underDatalist = datalist || el.localName === 'datalist'
+    for (let i = kids.length - 1; i >= 0; i--)
+      stack.push({ el: kids[i]!, form: next, datalist: underDatalist })
+  }
+  const ownerOf = new Map<LdElement, LdElement | null>()
+  const listedOf = new Map<LdElement, LdElement[]>()
+  for (const { el, ancestorForm } of listed) {
+    // A `form` attribute names the first element with that id, which must itself be a form; else the nearest ancestor.
+    const forId = el.getAttribute('form')
+    const target = forId === null ? undefined : firstById.get(forId)
+    const owner = forId === null ? ancestorForm : target?.localName === 'form' ? target : null
+    ownerOf.set(el, owner)
+    if (owner === null) continue
+    const list = listedOf.get(owner)
+    if (list === undefined) listedOf.set(owner, [el])
+    else list.push(el)
+  }
+  return { firstById, ownerOf, listedOf, inDatalist }
+}
+
+/** `form.elements`: every listed element whose form owner is `form`, in tree order, image buttons excepted. */
+function formElementsOf(index: DocFormIndex, form: LdElement): readonly LdElement[] {
+  return (index.listedOf.get(form) ?? []).filter(
+    el => el.localName !== 'input' || inputTypeOf(el) !== 'image',
   )
 }
 
 /** HTML "constructing the entry list" for `form` with an optional submitter (`FormData(form, submitter)`). */
 function formEntryListOf(
-  doc: LdDocument,
+  index: DocFormIndex,
   form: LdElement,
   submitter: LdElement | null,
 ): readonly FormEntryWire[] {
-  if (submitter !== null && (!isSubmitButton(submitter) || formOwnerOf(doc, submitter) !== form)) {
+  if (submitter !== null && (!isSubmitButton(submitter) || index.ownerOf.get(submitter) !== form)) {
     throw new TypeError(
       "FormData: the submitter is not a submit button of this form ('NotFoundError')",
     )
   }
   const entries: FormEntryWire[] = []
-  for (const el of formElementsOf(doc, form)) {
+  for (const el of index.listedOf.get(form) ?? []) {
     if (el.localName === 'fieldset' || el.localName === 'output' || el.localName === 'object') {
       continue
     }
-    if (isDisabled(el)) continue
+    if (index.inDatalist.has(el) || isDisabled(el)) continue
     const isInput = el.localName === 'input'
     const type = isInput ? inputTypeOf(el) : ''
-    const buttonLike = isButtonElement(el) || (isInput && el.matches(BUTTON_INPUT_SELECTOR))
-    if (buttonLike && el !== submitter) continue
+    if (isButtonLike(el) && el !== submitter) continue
     if (isInput && (type === 'checkbox' || type === 'radio') && !el.hasAttribute('checked'))
       continue
     const name = el.getAttribute('name') ?? ''
@@ -222,7 +414,7 @@ function formEntryListOf(
     if (name === '') continue
     if (el.localName === 'select') {
       for (const opt of selectedOptionsOf(el)) {
-        if (!opt.hasAttribute('disabled')) entries.push([name, optionValueOf(opt), 'text'])
+        if (!isOptionDisabled(opt)) entries.push([name, optionValueOf(opt), 'text'])
       }
       continue
     }
@@ -397,6 +589,15 @@ export function installProveDomRealm(
     return n as LdElement
   }
   const ownerOf = (n: LdNode): LdDocument => docOf.get(n)!
+  // One form index per parsed document, built on first use (the parsed DOM is read-only); dies with the realm.
+  const formIndexes = new WeakMap<LdDocument, DocFormIndex>()
+  const formIndexOf = (doc: LdDocument): DocFormIndex => {
+    const known = formIndexes.get(doc)
+    if (known !== undefined) return known
+    const built = buildDocFormIndex(doc)
+    formIndexes.set(doc, built)
+    return built
+  }
   const listJson = (items: Iterable<LdNode>, doc: LdDocument): string =>
     JSON.stringify(Array.from(items, n => handle(n, doc)))
   const isElement = (n: LdNode): n is LdElement => n.nodeType === ELEMENT_NODE
@@ -475,7 +676,7 @@ export function installProveDomRealm(
         case 'body':
           return handle(isElement(n) ? null : (n as LdDocument)[name], doc)
         case 'form':
-          return handle(isElement(n) ? formOwnerOf(doc, n) : null, doc)
+          return handle(isElement(n) ? formOwnerOfElement(formIndexOf(doc), n) : null, doc)
         default:
           throw new TypeError(`DOM: unknown relation ${name}`)
       }
@@ -492,7 +693,10 @@ export function installProveDomRealm(
         case 'forms':
           return listJson(isElement(n) ? [] : Array.from(doc.querySelectorAll('form')), doc)
         case 'elements':
-          return listJson(isElement(n) && n.localName === 'form' ? formElementsOf(doc, n) : [], doc)
+          return listJson(
+            isElement(n) && n.localName === 'form' ? formElementsOf(formIndexOf(doc), n) : [],
+            doc,
+          )
         case 'options':
           return listJson(isElement(n) && n.localName === 'select' ? optionsOf(n) : [], doc)
         default:
@@ -509,9 +713,8 @@ export function installProveDomRealm(
     }),
     byId: guard((id: number, want: string) => {
       const n = nodeAt(id)
-      const hit = Array.from(rootOf(n).querySelectorAll('[id]')).find(
-        e => e.getAttribute('id') === want,
-      )
+      if (!isElement(n)) return handle(formIndexOf(ownerOf(n)).firstById.get(want), ownerOf(n))
+      const hit = Array.from(n.querySelectorAll('[id]')).find(e => e.getAttribute('id') === want)
       return handle(hit, ownerOf(n))
     }),
     attr: guard((id: number, name: string) => elementAt(id).getAttribute(name)),
@@ -526,14 +729,22 @@ export function installProveDomRealm(
       const form = elementAt(formId)
       if (form.localName !== 'form') throw new TypeError('FormData(form): not a <form> element')
       const submitter = submitterId === null ? null : elementAt(submitterId)
-      return JSON.stringify(formEntryListOf(ownerOf(form), form, submitter))
+      return JSON.stringify(formEntryListOf(formIndexOf(ownerOf(form)), form, submitter))
     }),
   })
   return { ...binary, ...dom }
 }
 
+/** The `form` IDL: a listed element's form owner; an `option` reports its `select`'s; anything else `null`. */
+function formOwnerOfElement(index: DocFormIndex, el: LdElement): LdElement | null {
+  const listed = index.ownerOf.get(el)
+  if (listed !== undefined) return listed
+  const select = el.localName === 'option' ? selectOfOption(el) : null
+  return select === null ? null : (index.ownerOf.get(select) ?? null)
+}
+
 function optionSelected(opt: LdElement): boolean {
-  const select = opt.closest('select')
+  const select = selectOfOption(opt)
   return select === null ? opt.hasAttribute('selected') : selectedOptionsOf(select).includes(opt)
 }
 

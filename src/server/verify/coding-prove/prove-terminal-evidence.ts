@@ -37,7 +37,7 @@ import {
 import { assertNever } from '../../run-status.ts'
 import type { NonAuthzObligationRelay } from '../inline/non-authz-dispatch.ts'
 import { v8FamilySpecOf, type V8FamilyOracleSpec } from './oracle-spec-registry.ts'
-import { ECON_CONTROL_READBACK_ROLES } from './prove-explicit-binding-keys.ts'
+import { ECON_CONTROL_READBACK_ROLES } from './prove-econ-slot-roles.ts'
 import { FACT_LOG_UNBOUND, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { oracleNotRoutableHint } from './prove-oracle-routing.ts'
 import { boundTerminalReceiptCitations, clampedClaimedDelta } from './terminal-receipt-citations.ts'

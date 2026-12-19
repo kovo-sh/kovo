@@ -13,10 +13,8 @@ import ts from 'typescript-v6'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { createProveBrowserApi } from '../src/server/verify/coding-prove/prove-browser.ts'
 import { ProveRoundClock } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
-import {
-  isRealmBinaryShim,
-  realmBodyCarrierOf,
-} from '../src/server/verify/coding-prove/prove-sandbox-binary.ts'
+import { isRealmBinaryShim } from '../src/server/verify/coding-prove/prove-sandbox-binary.ts'
+import { realmBodyCarrierOf } from '../src/server/verify/coding-prove/prove-form-carriers.ts'
 import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { prepareExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'

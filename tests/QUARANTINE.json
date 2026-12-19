@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "maxQuarantinedCases": 10,
+  "maxQuarantinedCases": 0,
   "maxKernelVerdictQuarantinedCases": 0,
   "entries": []
 }

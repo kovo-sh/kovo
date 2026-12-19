@@ -10,9 +10,9 @@
  *     - rejects quarantining kernel verdict assertions (`assertionKind: 'verdict'`, `[verdict]` /
  *       `verdict:` / `@verdict` names, new `verdict_fp_guard`/`verdict_tp_loss` entries, and
  *       `maxKernelVerdictQuarantinedCases` cap growth), including `@kernel`-tagged suites.
- *     - AUTO-QUARANTINE: b: every entry must be a pure tooling suite (kernel / product entries always fail).
+ *     - the case cap only ratchets down (floor 0) and binds the entry count; repealed `autoQuarantine` entries fail.
  *  3. Real `tests/QUARANTINE.json` invariants (in process, no full-repo script spawn): 0 provider-redaction quarantined entries,
- *     the pure-tooling cap (10 cases, manual + auto) and kernel verdict cap 0, and the full quarantine check.
+ *     the zero case cap (no tooling auto-quarantine) and kernel verdict cap 0, and the full quarantine check.
  *  4. `scripts/check-test-shape.ts` AST detection and monotone downward baseline ratchet.
  */
 import assert from 'node:assert/strict'
@@ -37,7 +37,6 @@ import {
   parseStreamBacklog,
   parseTierSpecs,
 } from '../scripts/test-tiers.ts'
-import { TOOLING_QUARANTINE_MAX_CASES } from '../scripts/lib/flaky-auto-quarantine.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -65,13 +64,12 @@ function checkFixture(dir: string, quarantine: string, prev: string, backlogPath
     baseline: { kind: 'file', path: prev },
     forbidKernelVerdicts,
     today: TODAY_FIXTURE,
-    nowMs: Date.parse(TODAY_FIXTURE),
     excluded: new Map(),
     discovered: new Set(discoverTestFiles(testsDirAbs)),
   })
 }
 
-/** One entry for the pure tooling `tests/sample-tool.test.ts`; the expiry-ratchet fixtures differ only in `expires`. */
+/** One entry for the non-kernel `tests/sample-tool.test.ts`; the expiry-ratchet fixtures differ only in `expires`. */
 function writeSampleQuarantine(dir: string, name: string, expires: string): string {
   const path = join(dir, name)
   writeFileSync(path, JSON.stringify({
@@ -91,25 +89,11 @@ function writeSampleQuarantine(dir: string, name: string, expires: string): stri
   return path
 }
 
-/**
- * Tiny `--tests-dir` fixture: one kernel-path suite, one `@kernel`-tagged suite, one pure tooling suite (plus the
- * policy docs and kernel manifest the pure-tooling classifier reads), and a two-row backlog.
- */
+/** Tiny `--tests-dir` fixture: one kernel-path suite, one `@kernel`-tagged suite, one plain suite, and a backlog. */
 function writeRulesFixture(t: { after: (fn: () => void) => void }) {
   const dir = makeTempDir(t, 'r306-rules-')
-  for (const sub of ['tests', 'scripts', '.agents/rules']) mkdirSync(join(dir, sub), { recursive: true })
-  writeFileSync(join(dir, 'AGENTS.md'), '# agents\n')
-  writeFileSync(join(dir, '.agents/rules/r3-05-kernel-review.md'), '# r3-05\n')
-  writeFileSync(join(dir, 'scripts/kernel-manifest.json'), '{"files":[]}\n')
-  writeFileSync(join(dir, 'scripts/sample-tool.mts'), 'export const tool = 1\n')
-  writeFileSync(join(dir, 'tests/sample-tool.test.ts'), "import { tool } from '../scripts/sample-tool.mts'\nexport { tool }\n")
-  // The classifier's repo-guard scan caches per host: keep fixture entries out of the shared cache.
-  const prevCache = process.env.KOVO_CACHE_DIR
-  process.env.KOVO_CACHE_DIR = join(dir, '.cache')
-  t.after(() => {
-    if (prevCache === undefined) delete process.env.KOVO_CACHE_DIR
-    else process.env.KOVO_CACHE_DIR = prevCache
-  })
+  mkdirSync(join(dir, 'tests'), { recursive: true })
+  writeFileSync(join(dir, 'tests/sample-tool.test.ts'), 'export {}\n')
   writeFileSync(join(dir, 'tests/sample-oracle.test.ts'), 'export {}\n')
   writeFileSync(join(dir, 'tests/custom-tagged.test.ts'), '// @kernel\nexport {}\n')
   const backlogPath = join(dir, 'STREAM-BACKLOG.md')
@@ -153,8 +137,6 @@ function assertOwnerVerdictErrors(errs: readonly string[]): void {
   )
   assert.ok(errs.some(e => e.includes('kernel verdict quarantine cap grew')), `missing verdict cap growth error: ${all}`)
   assert.ok(errs.some(e => e.includes('maxKernelVerdictQuarantinedCases must be 0')), `missing verdict cap 0 error: ${all}`)
-  for (const file of ['tests/sample-oracle.test.ts', 'tests/custom-tagged.test.ts'])
-    assert.ok(errs.some(e => e.includes(`${file} :: `) && e.includes('is not a pure tooling test')), `missing ${file} tooling error: ${all}`)
 }
 
 // ============================================================================
@@ -230,6 +212,28 @@ test('R3-06: quarantine check rejects invented/completed kernel owners and kerne
   assert.ok(carried.errors.some(e => e.includes('brand new kernel verdict failure') && e.includes('cannot be quarantined')), carried.errors.join('; '))
 })
 
+test('R3-06: quarantine check ratchets the case cap from 0, binds the entry count, and rejects autoQuarantine entries', (t) => {
+  const { dir, backlogPath } = writeRulesFixture(t)
+  const zeroQ = join(dir, 'QUARANTINE.zero.json')
+  writeFileSync(zeroQ, JSON.stringify({ version: 2, maxQuarantinedCases: 0, maxKernelVerdictQuarantinedCases: 0, entries: [] }))
+  assert.deepEqual(checkFixture(dir, zeroQ, zeroQ, backlogPath).errors, [], 'the empty zero-cap manifest passes')
+  // Raising the cap above a 0 baseline fails even for a plain suite: there is no tooling ceiling to grow into.
+  const grown = checkFixture(dir, writeSampleQuarantine(dir, 'QUARANTINE.grown.json', '2026-12-04'), zeroQ, backlogPath)
+  assert.ok(grown.errors.some(e => e.includes('quarantine cap grew (1 > 0')), grown.errors.join('; '))
+  const auto = join(dir, 'QUARANTINE.auto.json')
+  const autoBlock = { kind: 'flaky', quarantinedAt: '2026-11-26T00:00:00Z', expiresAt: '2026-11-27T00:00:00Z', ledgerRef: 'x#1' }
+  const sample = { file: 'tests/sample-tool.test.ts', ownerStream: 'fix-flaky-sample-tool', reason: 'flaky', expires: '2026-11-27' }
+  writeFileSync(auto, JSON.stringify({
+    version: 2,
+    maxQuarantinedCases: 1,
+    maxKernelVerdictQuarantinedCases: 0,
+    entries: [{ ...sample, testName: 'auto case', autoQuarantine: autoBlock }, { ...sample, testName: 'over the cap' }],
+  }))
+  const res = checkFixture(dir, auto, auto, backlogPath)
+  assert.ok(res.errors.some(e => e.includes("entries[0] carries a repealed 'autoQuarantine' block")), res.errors.join('; '))
+  assert.ok(res.errors.some(e => e.includes('quarantine cap exceeded (2 entries > maxQuarantinedCases=1)')), res.errors.join('; '))
+})
+
 test('R3-06: run-fast-tests.sh --check-only --json wires the quarantine check end to end (tiny isolated fixture)', async (t) => {
   const { dir, backlogPath } = writeRulesFixture(t)
   const { prevQ, badQ } = writeBadOwnerVerdictQuarantine(dir)
@@ -282,9 +286,9 @@ test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt an
     entries: Array<{ file: string; ownerStream: string; expires: string; triageClass?: string }>
   }
   assert.equal(qRaw.version, 2)
-  // AUTO-QUARANTINE: b: at most 10 pure-tooling cases (manual + auto), never a kernel verdict case.
-  assert.ok(qRaw.maxQuarantinedCases <= TOOLING_QUARANTINE_MAX_CASES, `cap ${qRaw.maxQuarantinedCases} > tooling ceiling`)
-  assert.ok(qRaw.entries.length <= qRaw.maxQuarantinedCases, 'entries (manual + auto) must fit the cap')
+  // Tooling auto-quarantine is repealed: zero quarantined cases, never a kernel verdict case.
+  assert.equal(qRaw.maxQuarantinedCases, 0)
+  assert.equal(qRaw.entries.length, 0)
   assert.equal(qRaw.maxKernelVerdictQuarantinedCases, 0)
 
   // Zero provider-redaction entries remain quarantined!
@@ -301,7 +305,6 @@ test('R3-06: checked-in tests/QUARANTINE.json retires provider-redaction debt an
     baseline: { kind: 'git' },
     forbidKernelVerdicts: false,
     today: new Date().toISOString().slice(0, 10),
-    nowMs: Date.now(),
     excluded: readExcludeSpecs(),
     discovered: new Set(discoverTestFiles(join(REPO_ROOT, 'tests'))),
   })

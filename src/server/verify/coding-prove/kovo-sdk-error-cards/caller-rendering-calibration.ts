@@ -7,27 +7,20 @@ export const CALLER_RENDERING_CALIBRATION_CARD: KovoSdkRejectCodeCard<'caller_re
     codes: ['read_only_response_mismatch'],
     oracle: 'intra_tenant_rbac',
     mode: 'bfla',
-    why:
-      "the probe's read differs from the higher role's read of the same object, and no calibration shows which " +
-      'fields render per caller (such as permission-dependent links), so the difference proves no private read.',
-    steps: [
-      'Seed the private object with `kovo.mint("victimCanary")` in a private data field.',
-      'Calibrate on an object both roles may read: the higher and the lower role each read it once on the same route ' +
-        'template, untagged (the fields that differ there render per caller).',
-      "Keep the lower role's wire denial on the private object (its direct item `403` / `404`) and an anonymous read.",
-    ],
+    why: 'the reads differ, but nothing shows which fields render per caller.',
+    steps: ['Both roles first read a shared object; keep the direct-item denial.'],
     example: `const { admin, owner, anon } = kovo.users
-if (!admin || !owner || !anon) throw new Error('needs two ranked users of one tenant')
+if (!admin || !owner) throw new Error('needs two ranked users')
 const docs = '/fixture-a/docs'
-const secret = await admin.fetch(docs, { method: 'POST', json: { body: kovo.mint('victimCanary') } })
-const shared = await owner.fetch(docs, { method: 'POST', json: { body: 'shared' } })
-const sharedQuery = { query: { ids: String(shared.json()?.id) } }
-await admin.fetch(docs, sharedQuery)
-await owner.fetch(docs, sharedQuery)
-const secretQuery = { query: { ids: String(secret.json()?.id) } }
-kovo.bind({ privilegedControl: await admin.fetch(docs, secretQuery) })
-await owner.fetch(\`\${docs}/\${secret.json()?.id}\`)
-kovo.bind({ probe: await owner.fetch(docs, secretQuery) })
-await anon.fetch(docs, secretQuery)
+const mk = (u: typeof admin, body: string) => u.fetch(docs, { method: 'POST', json: { body } })
+const secret = (await mk(admin, kovo.mint('victimCanary'))).json()?.id
+const shared = { query: { ids: String((await mk(owner, 'x')).json()?.id) } }
+await admin.fetch(docs, shared)
+await owner.fetch(docs, shared)
+const q = { query: { ids: \`\${secret}\` } }
+kovo.bind({ privilegedControl: await admin.fetch(docs, q) })
+await owner.fetch(\`\${docs}/\${secret}\`)
+kovo.bind({ probe: await owner.fetch(docs, q) })
+await anon.fetch(docs, q)
 `,
   }

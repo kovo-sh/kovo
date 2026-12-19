@@ -116,7 +116,7 @@ import {
   buildVelocityPreamble, CLAUDE_EFFORT_LEVELS, effortChoiceError, isKovoWorktree, TIGHT_HEADROOM_LINES, WORKER_FAST_TEST_JOBS,
 } from './lib/dispatch-velocity-preamble.mts'
 import { createOpencodeResultCollector } from './lib/opencode-json-events.mts'
-import { formatPreExitChecklist, formatPreExitProvenance, runPreExitProvenanceCheck } from './lib/dispatch-preflight.mts'
+import { formatPreExitChecklist } from './lib/dispatch-preflight.mts'
 import { preExitMechanicalLines } from './lib/pre-exit-mechanical-fixer.mts'
 import { OPS_MODE, OPS_OPENCODE_DIRECTIVE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsClaudeModeArgs } from './lib/dispatch-ops-mode.mjs'
 import { WORKER_GUARD_ENV } from './lib/claude-hooks.mts'
@@ -136,6 +136,7 @@ import {
 } from './lib/dispatch-outcome.mts'
 import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
+import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
@@ -546,7 +547,7 @@ export function prepareWorkerPrompt(prompt, opts, { worktree, exists = existsSyn
     baseline,
     workerEnv: resolveWorkerEnv(baseEnv),
   })
-  const preamble = `${text}${formatPreExitChecklist()}\n---\n` // pre-exit Fixes:/unwired checklist
+  const preamble = `${text}${formatPreExitChecklist()}\n---\n` // pre-exit unwired checklist
   return { prompt: `${preamble}${prompt}`, preamble, headroom }
 }
 
@@ -1443,13 +1444,9 @@ async function runDispatchOnce(options, deps) {
   const deadline = startDeadlineCheckpoint({ ...deadlineArgs, say: (l) => writeLine(stderr, l) })
   try {
     res = await lifecycle()
-    // Post-commit Fixes: provenance re-check of this session's kernel commits (fails fast, before the R3-05 lane).
+    // Mechanical pre-exit repairs (ticket-prefixed test rename) + unwired / contract-change summaries.
     if (opts.mode === 'implement' && res.exitCode === 0 && startHead && isKovoWorktree(worktree)) {
-      // Mechanical pre-exit repairs first (Fixes: stamp, ticket-prefixed test rename), so the re-check sees them.
       for (const line of preExitMechanicalLines(worktree, startHead)) writeLine(stderr, `[dispatch-worker] ${line}`)
-      const check = runPreExitProvenanceCheck({ worktree, base: startHead })
-      const say = check.status === 'skipped' ? note : (l) => writeLine(stderr, l)
-      for (const line of formatPreExitProvenance(check, startHead)) say(`[dispatch-worker] ${line}`)
     }
   } finally {
     heartbeat.stop()
@@ -1543,6 +1540,7 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  installHangupAsTerm() // SIGHUP aborts like SIGTERM: the claude child is terminated, never left running detached
   main().catch((err) => {
     process.stderr.write(`[dispatch-worker] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1

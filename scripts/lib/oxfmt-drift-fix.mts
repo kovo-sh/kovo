@@ -4,7 +4,7 @@
  * a branch cannot edit its own checker), the write step
  * (`--files <drifted> --write`, never a non-drifted file) with its re-check, and the kernel-file policy:
  * confirmation-kernel files are oxfmt-canonical (KERNEL-OXFMT PR-3) and format like any file. A format-only kernel
- * edit is format-equivalent, so check-fix-provenance and check-kernel-review exempt it; the kernel manifest is
+ * edit is format-equivalent, so check-kernel-review exempts it; the kernel manifest is
  * never consulted here. Callers own only their commit / ref step: `runPreGateOxfmtAll`
  * (kovo-dispatch-results.mjs: job-done, worker-exec, scratch) and the enqueue autofix (enqueue-autofix.mts).
  *

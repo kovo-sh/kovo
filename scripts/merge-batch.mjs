@@ -215,7 +215,7 @@ export function consumeMergeHookEnv(env = process.env) {
  *   postMergeReview({ repo, baseSha, headSha, branches, stateDir, queueFile }) => start result (fire-and-forget;
  *     default: detached scripts/lib/post-merge-review.mts child)
  *   rerunOnBase({ repo, baseSha, files }) => Promise<{ ok, failedCases, error }> (ONE base re-run of failing tests; 3x:
- *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger + quarantine, one re-gate lands on a pass; default: a
+ *     >=2/3 red -> MAIN_RED lock, 1/3 FLAKY (same cases) -> ledger, one re-gate lands on a pass; default: a
  *     pool node via runRemoteJob, local worktree fallback — lib/merge-batch-remote-rerun.mts)
  *   flakyDispatch: Partial<FlakyDispatchDeps> (fix-worker spawn for the first FLAKY row per test; lib/flaky-test-dispatch.mts)
  *   wrapGate(gate) => gate (speculative train / critical lane: reuse an exact base+tree stacked verdict, observe the head tip)
@@ -280,8 +280,7 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
   // Red = N/N on base (red-revert's probe count) and no open FLAKY ledger record; else normal flaky handling, no lock.
   const mainRed = createMainRedClassifier({ repo, rerunOnBase, say, isKernelTest,
     openFlakyTests: () => openFlakyTests(opts.stateDir), rerunChecksOnBase: deps.rerunChecksOnBase || rerunChecksOnBase })
-  const flaky = createFlakyTracker({ repo, stateDir: opts.stateDir, queueDir: opts.queueDir, dryRun: opts.dryRun,
-    identityEnv: identityEnv(repo, process.env), isKernelTest,
+  const flaky = createFlakyTracker({ repo, stateDir: opts.stateDir, queueDir: opts.queueDir, dryRun: opts.dryRun, isKernelTest,
     now, say, dispatch: { ...defaultFlakyDispatchDeps(say), ...deps.flakyDispatch } })
   const smartTriage = createSmartTriage({ git, repo, opts, say, model: deps.smartTriageModel }) // SMART-TRIAGE: model names culprits
   const postMergeReview = deps.postMergeReview || startPostMergeReview
@@ -507,9 +506,8 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       return solve(res.group, externalRetries - 1, regateOf(res, 'external_base_move'))
     }
     const branches = res.group.map((b) => b.name), rec = res.timing
-    if (!opts.dryRun) res = { ...res, tip: timing.time(rec, 'quarantine', () => flaky.quarantineOnto(res.tip)) } // FLAKY rides along
-    // The checks started beside the gate count only for this exact (base, tip, members); a quarantine commit, a reused
-    // speculative tip or a failed pre-start re-runs them here. The kernel review verdict is consulted first.
+    // The checks started beside the gate count only for this exact (base, tip, members); a reused speculative tip or a
+    // failed pre-start re-runs them here. The kernel review verdict is consulted first.
     const { kr, lc } = await timing.timeAsync(rec, 'post_gate', async () => {
       const pre = await res.checks
       const same = pre && pre.baseSha === res.baseSha && pre.tip === res.tip && pre.refs === branches.join(',')
@@ -578,7 +576,6 @@ async function runBatch(rawOpts, deps, buildCache, startedAt) {
       state.base = res.tip
       landings += 1
       timing.landed({ group: landings, sha: res.tip, branches: landing.branches, phases: rec, logPath: res.logPath })
-      flaky.confirmLanded(res.tip)
       buildCache.promote(res.tip); clearNote(res.group, res.baseSha)
       // GENERALIZED-LANDING-BUS: main-landings.jsonl + detached subscribers (fail-open; origin's carried landings excluded).
       announceMainLanding({ repo, base: opts.base, oldSha: res.group.find((b) => b.carry)?.sha ?? res.baseSha, newSha: res.tip,
