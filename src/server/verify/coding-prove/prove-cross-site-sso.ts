@@ -418,7 +418,9 @@ function collectAttackerCallbacks(
     // The folded header record carries one `Location`: read it only when custody attests exactly one untruncated line.
     const custody = ex.headerCustody
     if (custody === undefined || custody.headerTruncated || custody.locationCount !== 1) continue
-    const loc = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
+    const loc = Object.entries(ex.responseHeaders).find(
+      ([k]) => k.toLowerCase() === 'location',
+    )?.[1]
     if (loc !== undefined) push(ctxId, loc.trim(), base, ex.exchangeId)
   }
   return out

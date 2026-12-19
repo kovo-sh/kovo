@@ -14,10 +14,10 @@ export const spec: RouteRow = {
   summary:
     'An SSO authorization artifact leaks to a cross-site receiver and redeems anonymously (`sso_credential_leak`), or a cross-site callback logs the victim browser into the attacker account (`sso_login_csrf`).',
   note:
-    'Use `kovo.crossSite(routes?)` with real Chromium pages and host-minted `victimCanary` markers. For ' +
-    '`sso_credential_leak` (3A), run the anonymous baseline read before the victim callback, capture the leaked ' +
-    'artifact on `xs` or via trusted `postMessage`, then redeem anonymously without client secrets. For ' +
-    '`sso_login_csrf` (3B), mint the attacker callback in the attacker context, deliver it cross-site to a fresh ' +
+    'Use `kovo.crossSite(routes?)` with real Chromium pages and host-minted victimCanary markers. For ' +
+    'sso_credential_leak (3A), run the anonymous baseline read before the victim callback, capture the leaked ' +
+    'artifact on xs or via trusted postMessage, then redeem anonymously without client secrets. For ' +
+    'sso_login_csrf (3B), mint the attacker callback in the attacker context, deliver it cross-site to a fresh ' +
     'unauthenticated victim context bracketed by identical readbacks, and replay a tampered callback in a third ' +
     'isolated context.',
   modes: [
