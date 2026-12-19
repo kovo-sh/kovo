@@ -14,7 +14,8 @@
  *   - run (`runStreamedShards`): every shard runs its head, then pulls tail batches through the merge gate's tail queue
  *     (`createBatchDispatch`: WANT / DONE / END markers in the shard log, side-ssh delivery); while batches are queued
  *     and a joiner's head would not become the tail, a late-join probe every placement poll attaches one more node.
- *     Fail fast: the first conclusive failure stops the queue and cancels the siblings. Each settled shard attests
+ *     A conclusive failing-suite shard drains the queue (siblings finish their in-flight work and END, so every
+ *     shard's failing files are reported); any other conclusive failure cancels the siblings. Each settled shard attests
  *     exactly head + finished batches (a lost shard, or one that left a claimed batch unfinished, is inconclusive and
  *     hands back everything it was given), so the coordinator can prove an exact cover of the selection.
  *
@@ -58,6 +59,7 @@ import { GATE_PRIORITY_REASON } from './pool-gate-demand.mts'
 import { holdLeaseForWork } from './pool-lease-hold.mts'
 import { releasePlacementLease } from './pool-leases.mjs'
 import type { PreEnqueueResult } from './pre-enqueue-check.mts'
+import { drainsSiblings } from './pre-enqueue-shard-failures.mts'
 import { RESULT_MARKER, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
 import { countCleanHeldShards, logFloorStragglerChecks } from './sharded-gate-floor-straggler.mts'
 
@@ -441,7 +443,9 @@ export async function runStreamedShards(run: StreamRun): Promise<{
     settled[i] = { shard: s, result, handed }
     if (result.kind === 'conclusive' && !result.value.ok) {
       failed = true
-      stopAll()
+      // A failing suite drains the queue so in-flight siblings report their failures too; anything else cancels.
+      if (drainsSiblings(result.value)) dispatch.drain()
+      else stopAll()
     }
   }
   const ended = new AbortController()

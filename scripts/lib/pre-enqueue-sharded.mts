@@ -44,6 +44,12 @@ import {
   streamToken,
 } from './pre-enqueue-shard-run.mts'
 import { parseTreeResult, readChecksPassed, shardVerdict } from './pre-enqueue-tree-result.mts'
+import {
+  drainsSiblings,
+  failedFilesLine,
+  mergeShardFailures,
+  type ShardFailure,
+} from './pre-enqueue-shard-failures.mts'
 
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
@@ -111,16 +117,21 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   let attempt = 0
   let primaryTsc: string | null = null
   let primaryPhases: PreEnqueuePhaseMs | null = null
-  let failure: Extract<PreEnqueueResult, { ok: false }> | undefined
+  /** Every conclusive shard failure, in arrival order (`pre-enqueue-shard-failures.mts` merges them). */
+  const failures: ShardFailure[] = []
   const cancel = () => {
     if (stopped.signal.aborted) return
     stopped.abort()
     for (const handle of handles) handle.cancel()
   }
   const cancelled = () => inconclusive('crash', 'pre-enqueue shard dispatch cancelled')
-  /** The first conclusive shard failure (a closure read: retries may set it after an earlier check). */
-  const failedWith = (plan: ShardPlan, sharded: number): FanoutResult | null =>
-    failure ? conclusive({ plan, result: { ...failure, sharded } }) : null
+  /** Every conclusive shard failure merged (a closure read: retries may add one after an earlier check). */
+  const failedWith = (plan: ShardPlan, sharded: number): FanoutResult | null => {
+    const failure = mergeShardFailures(failures)
+    if (!failure) return null
+    say(failedFilesLine(failure))
+    return conclusive({ plan, result: { ...failure, sharded } })
+  }
   process.on('SIGTERM', cancel)
   process.on('SIGINT', cancel)
 
@@ -201,8 +212,9 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       primaryPhases = passed?.phasesMs ?? null
     }
     if (result.kind === 'conclusive' && !result.value.ok) {
-      failure = result.value
-      cancel()
+      failures.push(result.value)
+      // A failing test shard lets its in-flight siblings finish (the stream drains its queue); anything else cancels.
+      if (!testOnly || !drainsSiblings(result.value)) cancel()
     }
     return result
   }
