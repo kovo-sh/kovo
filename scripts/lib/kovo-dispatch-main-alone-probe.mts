@@ -14,7 +14,7 @@ import type { PreEnqueueStats } from './pre-enqueue-check.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
 import { conclusive } from './merge-infra-verdict.mts'
-import { proofGtTreeReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
+import { proofGtTreeReplay } from './pre-enqueue-proof-gt-replay.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 type Git = (
@@ -75,8 +75,12 @@ export function probeMainPreEnqueueRed({
       const tree = checkMergedTree(wt, { main, changedFiles: [] }, stats, { ...deps, env: runEnv })
       if (tree.kind !== 'conclusive' || !tree.value.ok) return tree
       // No diff gates the replay here: main alone can fail it, and `whole-tree` means this probe decides.
-      const replay = proofGtTreeReplayFailure(wt, { env: runEnv })
-      return replay ? conclusive({ ok: false, ...replay, ...stats(0, 0, 'proof-gt-replay') }) : tree
+      // A replay that named no verdict (spawn error, signal kill) stays inconclusive: a never-cached `fault`.
+      const replay = proofGtTreeReplay(wt, { env: runEnv })
+      if (replay.kind === 'inconclusive') return replay
+      return replay.value
+        ? conclusive({ ok: false, ...replay.value, ...stats(0, 0, 'proof-gt-replay') })
+        : tree
     })
   } catch (err) {
     return {
