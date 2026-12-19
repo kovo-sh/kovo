@@ -17,9 +17,6 @@
  * A SIGTERM handler dumps live tracked handles so an outer timeout names the exact leaker, then arms a 2s SIGKILL so a
  * test's own SIGTERM listener can never keep a timed-out `node --test` process spinning.
  */
-// One hook site (GATE-CACHE-S1): the gate unit tracer installs first (with `KOVO_GATE_UNIT_TRACE_DIR` set), so the
-// spawn / listen / connect patches below wrap the tracer's instead of shadowing them, under every leak mode.
-import './test-import-trace.mts'
 import { ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
@@ -39,6 +36,10 @@ interface TrackedHandle {
   isLive: () => boolean
   teardown: () => void
 }
+
+// One hook site (GATE-CACHE-S1): inside a traced gate unit the unit tracer installs first, so the spawn / listen /
+// connect patches below wrap the tracer's instead of shadowing them, under every leak mode (not loaded otherwise).
+if (process.env.KOVO_GATE_UNIT_TRACE_DIR) await import('./test-import-trace.mts')
 
 const SELF_PATH = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(SELF_PATH), '..', '..')
