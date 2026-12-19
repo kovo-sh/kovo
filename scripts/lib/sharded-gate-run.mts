@@ -62,7 +62,7 @@ import type {
   ShardedGateResult,
 } from './remote-sharded-gate.mts'
 
-const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: FAILED_PHASES=.*$/gm
+const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: (?:FAILED|ABORTED|INFRA)_PHASES=.*$/gm
 const GATE_VERDICT_RE = /^worker-gate: (?:PASS|FAIL) \(\d+s\)\s*$/m
 /** worker-memcap.mjs `gate-slice-argv` stderr marker: the gates slice's pinned CPUs for this shard's gate. */
 const GATE_CPU_PIN_RE = /^(?:worker-memcap: )?GATE_CPU_PIN=(\d[\d,-]*|unpinned)\s*$/m

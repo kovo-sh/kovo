@@ -17,6 +17,12 @@
  * host-specific failing file on it at the current base and the run passes (merge-batch starts the probe detached
  * after a batch that ends with a drained host; one probe at a time via a pid lock).
  *
+ * Circuit breaker (DEVEX-FRICTION-FIX a): `remote-gate` records a `gate_infra` row per host-faulting no-verdict exit
+ * (GATE_HOST_INFRA_REASONS). Over a sliding BREAKER_WINDOW_MS, a host with >= 3 failing gate events (infra rows or
+ * host-specific gate runs) that are either its trailing streak or >= 50% of its events is quarantined from every
+ * gate-class pick (POOL_HOST_QUARANTINED) until they age out; if every live headless remote trips, the healthiest one
+ * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a gate at all.
+ *
  * The ledger is read from its tail only (GATE_HEALTH_LEDGER_READ_BYTES, a physical read ceiling; a truncated read
  * prints GATE_WORKER_HEALTH_TRUNCATED) and compacted to that tail on append.
  *
@@ -62,7 +68,27 @@ export const gateWorkerHealthPath = (stateDir: string): string =>
   join(stateDir, GATE_WORKER_HEALTH_FILE)
 const gateStateDir = (env: Env): string => resolveKovoStatePath('gate', env)
 
+/**
+ * `remote-gate` no-verdict reasons that fault the gate host itself (pool-scheduler `main`, a resolved runRemoteGate
+ * result): its ssh preflight failed, its checkout is missing, or its worker-gate exited INFRA_FAULT during setup. A
+ * coordinator-side throw or a cancelled run is never recorded (it says nothing about the host).
+ */
+export const GATE_HOST_INFRA_REASONS = Object.freeze([
+  'gate_infra_setup',
+  'ssh_unreachable',
+  'remote_repo_missing',
+] as const)
+export type GateHostInfraReason = (typeof GATE_HOST_INFRA_REASONS)[number]
+const isHostInfraReason = (v: unknown): v is GateHostInfraReason =>
+  (GATE_HOST_INFRA_REASONS as readonly unknown[]).includes(v)
+
 export type HealthRow =
+  | {
+      readonly kind: 'gate_infra'
+      readonly at: string
+      readonly node: string
+      readonly reason: GateHostInfraReason
+    }
   | {
       readonly kind: 'gate_run'
       readonly at: string
@@ -82,6 +108,7 @@ const isRow = (v: unknown): v is HealthRow => {
   const r = v as Partial<Record<string, unknown>> | null
   if (!r || typeof r.node !== 'string' || !r.node || typeof r.at !== 'string') return false
   if (r.kind === 'probe') return typeof r.file === 'string' && typeof r.pass === 'boolean'
+  if (r.kind === 'gate_infra') return isHostInfraReason(r.reason)
   return r.kind === 'gate_run' && Array.isArray(r.hostSpecific) && Array.isArray(r.real)
 }
 
@@ -176,6 +203,8 @@ export function computeHealth(rows: readonly HealthRow[]): NodeHealth[] {
         if (r.pass) win.set(r.node, { runs: 0, hit: 0, lastFile: '' })
         else win.set(r.node, w)
         break
+      case 'gate_infra': // a host setup fault ran no test: only the circuit breaker (computeBreaker) reads it
+        break
       case 'gate_run':
         win.set(r.node, {
           runs: w.runs + 1,
@@ -219,6 +248,8 @@ export interface GateNodeLike {
   readonly local?: boolean
   readonly interactive?: boolean
   readonly online?: boolean
+  /** compute-pool.json `gateDisabled` (pool-registry): the node never takes a gate-class job. */
+  readonly gateDisabled?: boolean
 }
 
 export const matchesNode = (n: GateNodeLike, id: string) =>
@@ -252,16 +283,147 @@ const drainLine = (h: NodeHealth) =>
   `(${pct(h.fleetHostSpecific, h.fleetRuns)}) probe=${h.lastFile || '-'}`
 
 /**
- * The ONE merge-gate placement filter: `nodes` minus drained hosts (selectDrained over the gate state ledger), with
- * one GATE_HEALTH_DRAIN line per drained host. Apply to the full probed list, before any pin / exclude filter.
+ * Host circuit breaker (DEVEX-FRICTION-FIX a): a sliding window over the same ledger. A gate event is a `gate_run`
+ * row (failing when it has host-specific files) or a `gate_infra` row (always failing); passing probes are no event.
+ * A host trips when its window holds >= BREAKER_TRIP_FAILURES failing events AND either its trailing failure streak
+ * is that long or they are >= BREAKER_TRIP_RATE of its events. The cooldown is the window itself: a quarantined host
+ * returns at the latest BREAKER_WINDOW_MS after its last failing event.
+ */
+export const BREAKER_WINDOW_MS = 30 * 60_000
+/** Trip floor: three failures (one or two can be a single bad landing retried); also the consecutive-streak trip. */
+const BREAKER_TRIP_FAILURES = 3
+const BREAKER_TRIP_RATE = 0.5
+
+export interface BreakerHealth {
+  readonly node: string
+  /** Gate events in the window. */
+  readonly events: number
+  readonly failures: number
+  /** Trailing run of failing events (newest last). */
+  readonly consecutive: number
+  /** Epoch ms of the newest failing event in the window. */
+  readonly lastFailureAt: number
+  readonly tripped: boolean
+}
+
+/** Per-host breaker state over rows within BREAKER_WINDOW_MS of `now` (rows with an unparseable `at` skipped). Pure. */
+export function computeBreaker(rows: readonly HealthRow[], now: number): BreakerHealth[] {
+  const events = new Map<string, { at: number; failed: boolean }[]>()
+  for (const r of rows) {
+    const at = Date.parse(r.at)
+    if (!Number.isFinite(at) || now - at > BREAKER_WINDOW_MS) continue
+    let failed: boolean
+    switch (r.kind) {
+      case 'probe':
+        continue
+      case 'gate_infra':
+        failed = true
+        break
+      case 'gate_run':
+        failed = r.hostSpecific.length > 0
+        break
+      default:
+        return assertNever(r)
+    }
+    events.set(r.node, [...(events.get(r.node) ?? []), { at, failed }])
+  }
+  return [...events]
+    .map(([node, list]) => {
+      const ordered = list.toSorted((a, b) => a.at - b.at)
+      const fails = ordered.filter(e => e.failed)
+      const lastPass = ordered.findLastIndex(e => !e.failed)
+      const consecutive = ordered.length - 1 - lastPass
+      const tripped =
+        fails.length >= BREAKER_TRIP_FAILURES &&
+        (consecutive >= BREAKER_TRIP_FAILURES ||
+          fails.length / ordered.length >= BREAKER_TRIP_RATE)
+      return {
+        node,
+        events: ordered.length,
+        failures: fails.length,
+        consecutive,
+        lastFailureAt: fails.at(-1)?.at ?? 0,
+        tripped,
+      }
+    })
+    .sort((a, b) => a.node.localeCompare(b.node))
+}
+
+/** Healthier first: lower failure rate, shorter trailing streak, older last failure (nearest its cooldown end). */
+const healthier = (a: BreakerHealth, b: BreakerHealth) =>
+  rateOf(a.failures, a.events) - rateOf(b.failures, b.events) ||
+  a.consecutive - b.consecutive ||
+  a.lastFailureAt - b.lastFailureAt
+
+export interface BreakerVerdict {
+  /** Tripped live headless remotes kept off gate placement. */
+  readonly quarantined: readonly { readonly node: string; readonly health: BreakerHealth }[]
+  /** Every live headless remote tripped: the healthiest stays placeable (fail open); null otherwise. */
+  readonly failOpen: { readonly node: string; readonly health: BreakerHealth } | null
+}
+
+/** Pure: quarantine tripped live headless remotes, never all of them (`local` / interactive nodes never trip). */
+export function selectQuarantined(
+  nodes: readonly GateNodeLike[],
+  breaker: readonly BreakerHealth[],
+): BreakerVerdict {
+  const remotes = nodes.filter(n => !n.local && !n.interactive && n.online !== false)
+  const tripped = remotes.flatMap(n => {
+    const health = breaker.find(b => b.tripped && matchesNode(n, b.node))
+    return health ? [{ node: n.name, health }] : []
+  })
+  if (!tripped.length || tripped.length < remotes.length) return { quarantined: tripped, failOpen: null }
+  const failOpen = tripped.toSorted((a, b) => healthier(a.health, b.health))[0]
+  return { quarantined: tripped.filter(q => q !== failOpen), failOpen }
+}
+
+const breakerFields = (node: string, b: BreakerHealth) =>
+  `node=${node} failures=${b.failures}/${b.events} (${pct(b.failures, b.events)}) ` +
+  `consecutive=${b.consecutive} window_ms=${BREAKER_WINDOW_MS}`
+const quarantineLine = (node: string, b: BreakerHealth) =>
+  `POOL_HOST_QUARANTINED ${breakerFields(node, b)} ` +
+  `cooldown_until=${new Date(b.lastFailureAt + BREAKER_WINDOW_MS).toISOString()}`
+const failOpenLine = (node: string, b: BreakerHealth) =>
+  `POOL_HOST_QUARANTINE_FAIL_OPEN ${breakerFields(node, b)} reason=every_gate_host_tripped kept=healthiest`
+
+/**
+ * The ONE gate-class placement filter (merge gates, static checks: pool-scheduler `pickWithLeases` /
+ * `roleAdmittedNodes`, merge-batch rescue + sharded placement), in order: `gateDisabled` nodes dropped, circuit-breaker
+ * quarantined hosts dropped (one POOL_HOST_QUARANTINED line each; never every live headless remote), then drained hosts
+ * (selectDrained, one GATE_HEALTH_DRAIN line each). Apply to the full probed list, before any pin / exclude filter.
  */
 export function drainUnhealthyGateNodes<N extends GateNodeLike>(
   nodes: readonly N[],
-  { env = process.env, say = stderrSay }: { env?: Env; say?: Say } = {},
+  {
+    env = process.env,
+    say = stderrSay,
+    now = Date.now(),
+  }: { env?: Env; say?: Say; now?: number } = {},
 ): N[] {
-  const drained = selectDrained(nodes, computeHealth(readHealthRows(gateStateDir(env), say)))
+  const rows = readHealthRows(gateStateDir(env), say)
+  const eligible = nodes.filter(n => n.gateDisabled !== true)
+  const breaker = selectQuarantined(eligible, computeBreaker(rows, now))
+  for (const q of breaker.quarantined) say(quarantineLine(q.node, q.health))
+  if (breaker.failOpen) say(failOpenLine(breaker.failOpen.node, breaker.failOpen.health))
+  const open = eligible.filter(n => !breaker.quarantined.some(q => q.node === n.name))
+  const drained = selectDrained(open, computeHealth(rows))
   for (const h of drained) say(drainLine(h))
-  return nodes.filter(n => !drained.some(d => matchesNode(n, d.node)))
+  return open.filter(n => !drained.some(d => matchesNode(n, d.node)))
+}
+
+/**
+ * Record one resolved `remote-gate` no-verdict result against its host (pool-scheduler `main`): a `gate_infra` row
+ * when its reason faults the host (GATE_HOST_INFRA_REASONS), else nothing. Returns whether a row was written.
+ */
+export function recordGateHostFault(
+  res: { readonly fallbackLocal: boolean; readonly reason: string },
+  node: string,
+  { env = process.env, say = stderrSay, now = Date.now() }: { env?: Env; say?: Say; now?: number } = {},
+): boolean {
+  if (!res.fallbackLocal || !isHostInfraReason(res.reason)) return false
+  const row: HealthRow = { kind: 'gate_infra', at: new Date(now).toISOString(), node, reason: res.reason }
+  appendHealthRows(gateStateDir(env), [row], say)
+  return true
 }
 
 /** Probe one drained host: its last host-specific file re-run there at `sha` (a BaseRerun). */

@@ -123,12 +123,15 @@ const SECRET_RES = [
   /\b[A-Za-z0-9+/_-]{48,}={0,2}/g,
 ]
 const SIGNAL_RE =
-  /merge-stream:|merge-batch:|first-failing-test|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
+  /merge-stream:|merge-batch:|first-failing-test|_PHASES=|^\s*\|\s|error TS\d+|not ok|✖|FAIL|fail(?:ed|ure)?\b|ABORTED|KILLED|CONFLICT|conflict|oxfmt|check-[a-z-]+|BLOCKED_|KERNEL_REVIEW|Reviewed-by|R3-05|error:/i
 const FAILED_PHASES_PREFIX = 'worker-gate: FAILED_PHASES='
+/** worker-gate.sh prints these right after FAILED_PHASES= (merge-gate-phases.mts `parseFailedPhases` reads them). */
+const COLLATERAL_PHASES_RE = /^worker-gate: (?:ABORTED|INFRA)_PHASES=/
 
 /**
  * Concise, secret-free failure excerpt of a merge run's output (signal lines first, else the tail). The
- * last `worker-gate: FAILED_PHASES=` line is always kept: `classifyMergeFailure` reads it first.
+ * last `worker-gate: FAILED_PHASES=` line and the ABORTED_PHASES= / INFRA_PHASES= lines right after it are always
+ * kept, in order: `classifyMergeFailure` reads them first.
  */
 export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
   const lines = String(text ?? '')
@@ -147,9 +150,14 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
     seen.add(l)
     out.push(l)
   }
-  const phases = out.filter(l => l.startsWith(FAILED_PHASES_PREFIX)).at(-1)
+  const at = out.findLastIndex(l => l.startsWith(FAILED_PHASES_PREFIX))
+  let end = at + 1
+  while (at >= 0 && end < out.length && COLLATERAL_PHASES_RE.test(out[end])) end += 1
+  const phases = at < 0 ? [] : out.slice(at, end)
   const kept = out.slice(-maxLines)
-  if (phases && !kept.includes(phases)) kept.splice(0, 1, phases) // only a full window can drop it
+  // Only a full window can drop them: the dropped head of the block replaces the oldest kept lines, in order.
+  const dropped = phases.filter(l => !kept.includes(l))
+  if (dropped.length) kept.splice(0, dropped.length, ...dropped)
   return kept.join('\n')
 }
 
