@@ -128,9 +128,10 @@ export function requestSubject(
       }
     }
   }
-  if (minted.size === 0) return unbound('no_minted_subject')
   if (minted.size > 1) return unbound('ambiguous_subject')
-  const [[value, minter]] = [...minted]
+  const sole = [...minted][0]
+  if (sole === undefined) return unbound('no_minted_subject')
+  const [value, minter] = sole
   const handle = victimPrivateObjectHandle(value)
   if (handle.kind !== 'victim_private') return unbound('no_minted_subject')
   const positions = surface.slots.flatMap(s => {
