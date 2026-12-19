@@ -267,6 +267,9 @@ describe('execution tiers', () => {
       '-n',
       '200',
       '--first-parent',
+      // A parentless root commit lists every tracked file (one-root history rewrite): not a change, and its
+      // whole-repo file list overflows the spawn buffer in a merge-gate checkout.
+      '--min-parents=1',
       '-m',
       '--name-only',
       '--format=%x00%H',
