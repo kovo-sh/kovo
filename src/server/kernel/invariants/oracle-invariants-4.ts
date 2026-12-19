@@ -613,7 +613,7 @@ export const PROBE_NONCE_RE = /^[A-Za-z0-9_-]{8,128}$/
 export const HTML_CONTENT_TYPE_RE =
   /^\s*(?:text\/html|application\/xhtml\+xml|image\/svg\+xml)(?:\s*;|$)/i
 
-export { hasNonceInExecutableMarkupContext } from './markup-start-tags.ts'
+export { hasNonceInExecutableMarkupContext } from './markup-exec-context.ts'
 
 export function stepRequestCarriesNonce(step: ImpactStep, nonce: string): boolean {
   const parts: string[] = []

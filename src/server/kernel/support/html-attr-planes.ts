@@ -84,7 +84,8 @@ export function decodeHtmlAttrPlane(text: string): HtmlAttrPlane {
     for (const attribute of token.attributes) {
       const reading = readAttribute(text, attribute)
       if (reading.kind === 'undecidable') return UNDECIDABLE
-      if (reading.kind === 'value') attrs.push({ tag: token.name, name: attribute.name, value: reading.value })
+      if (reading.kind === 'value')
+        attrs.push({ tag: token.name, name: attribute.name, value: reading.value })
     }
   }
   return { kind: 'decoded', attrs }

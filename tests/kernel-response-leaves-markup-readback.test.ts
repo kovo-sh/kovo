@@ -92,11 +92,18 @@ test('@kernel c62 (a) soft-denial markup skeletons project the canonical WHATWG 
     ['<p title="a>b">Request 12345</p>', 'm:<p>\nt:Request #\n</p>'],
   ]
   for (const [body, skeleton] of fixtures)
-    assert.equal(responseTemplate(body, undefined), skeleton, `skeleton drift for ${JSON.stringify(body)}`)
+    assert.equal(
+      responseTemplate(body, undefined),
+      skeleton,
+      `skeleton drift for ${JSON.stringify(body)}`,
+    )
   for (const body of fuzzBodies(400, 0xc62)) {
     const skeleton = responseTemplate(body, undefined)
     assert.equal(responseTemplate(body, undefined), skeleton, 'deterministic')
-    assert.ok(skeleton === null || skeleton.startsWith('m:'), `markup skeleton for ${JSON.stringify(body)}`)
+    assert.ok(
+      skeleton === null || skeleton.startsWith('m:'),
+      `markup skeleton for ${JSON.stringify(body)}`,
+    )
   }
 })
 

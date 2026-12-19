@@ -31,36 +31,54 @@ describe('quoted `>` inside an attribute value', () => {
     assert.equal(leaves.get('/a[0]@title'), 'x>y')
     assert.equal(leaves.get('/a[0]@href'), '/r/1')
     assert.equal(leaves.get('/a[0]/~text[0]'), 'record-1234')
-    assert.ok(![...leaves.values()].some(v => v.includes('y"')), 'no attribute tail leaks into text')
+    assert.ok(
+      ![...leaves.values()].some(v => v.includes('y"')),
+      'no attribute tail leaks into text',
+    )
   })
 
   it('a tail the tokenizer discards (EOF inside a tag) stays visible as opaque content, never as a text leaf', () => {
     const leaves = markup('<p>open</p><a href="x>secret-tail')
     assert.equal(leaves.get('/p[0]/~text[0]'), 'open')
     assert.ok(![...leaves].some(([k, v]) => k.includes('~text') && v.includes('secret-tail')))
-    assert.ok([...leaves.values()].some(v => v.includes('secret-tail')), 'the tail is still response content')
+    assert.ok(
+      [...leaves.values()].some(v => v.includes('secret-tail')),
+      'the tail is still response content',
+    )
   })
 
   it('the attribute plane reads the whole value; markup inside raw-text bodies never yields attributes', () => {
-    assert.deepEqual(decodeHtmlAttrPlane('<a title="x>y" href="/r/1">x</a><script>"<a href=/r/2>"</script>'), {
-      kind: 'decoded',
-      attrs: [
-        { tag: 'a', name: 'title', value: 'x>y' },
-        { tag: 'a', name: 'href', value: '/r/1' },
-      ],
-    })
+    assert.deepEqual(
+      decodeHtmlAttrPlane('<a title="x>y" href="/r/1">x</a><script>"<a href=/r/2>"</script>'),
+      {
+        kind: 'decoded',
+        attrs: [
+          { tag: 'a', name: 'title', value: 'x>y' },
+          { tag: 'a', name: 'href', value: '/r/1' },
+        ],
+      },
+    )
   })
 
   it('the markup execution scanner reads handlers past a quoted `>`', () => {
     const nonce = 'kovoNonce7f3a9c21'
-    assert.equal(hasNonceInExecutableMarkupContext(`<div title="a>b" onclick="${nonce}()">x</div>`, nonce), true)
-    assert.equal(hasNonceInExecutableMarkupContext(`<div title="a>b onclick=${nonce}()">x</div>`, nonce), false)
+    assert.equal(
+      hasNonceInExecutableMarkupContext(`<div title="a>b" onclick="${nonce}()">x</div>`, nonce),
+      true,
+    )
+    assert.equal(
+      hasNonceInExecutableMarkupContext(`<div title="a>b onclick=${nonce}()">x</div>`, nonce),
+      false,
+    )
   })
 })
 
 describe('one canonical character-reference decoder', () => {
   it('`&copy;` decodes (never stripped to an empty string) in response leaves', () => {
-    assert.equal(markup('<p>&copy; 2026 Example&#x2122;</p>').get('/p[0]/~text[0]'), '\u00a9 2026 Example\u2122')
+    assert.equal(
+      markup('<p>&copy; 2026 Example&#x2122;</p>').get('/p[0]/~text[0]'),
+      '\u00a9 2026 Example\u2122',
+    )
     assert.equal(markup('<input value="a&amp;b&copy;">').get('/input[0]@value'), 'a&b\u00a9')
   })
 
@@ -74,7 +92,11 @@ describe('one canonical character-reference decoder', () => {
   it('veto-direction readback decoding widens: a doubly escaped or case-folded canary spelling is preexisting', () => {
     const canary = 'kovo_canary_42'
     const after = { text: `<ul><li>${canary}</li></ul>`, json: undefined, isHtml: true }
-    for (const spelled of ['kovo&LOWBAR;canary_42', '&amp;#107;ovo_canary_42', 'kovo&lowbar;canary&UnderBar;42']) {
+    for (const spelled of [
+      'kovo&LOWBAR;canary_42',
+      '&amp;#107;ovo_canary_42',
+      'kovo&lowbar;canary&UnderBar;42',
+    ]) {
       const before = { text: `<ul><li>${spelled}</li></ul>`, json: undefined, isHtml: true }
       assert.equal(canaryReadbackDelta(before, after, canary), 'canary_preexisting', spelled)
     }
@@ -99,7 +121,9 @@ describe('canonical tokenizer', () => {
     const meta = tokens[0]
     assert.ok(meta?.kind === 'startTag' && meta.repeatedAttribute)
     const script = tokens.find(t => t.kind === 'rawText' && t.name === 'script')
-    assert.ok(script?.kind === 'rawText' && script.selfClosing && script.terminated && script.text === 'x')
+    assert.ok(
+      script?.kind === 'rawText' && script.selfClosing && script.terminated && script.text === 'x',
+    )
     assert.equal(script.textStart, '<meta a=1 a=2><svg><script/>'.length)
     const title = tokens.find(t => t.kind === 'rawText' && t.name === 'title')
     assert.ok(title?.kind === 'rawText' && !title.terminated)

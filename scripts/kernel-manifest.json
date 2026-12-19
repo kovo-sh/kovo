@@ -112,7 +112,6 @@
     "src/server/kernel/invariants/impact-step-custody.ts",
     "src/server/kernel/invariants/index.ts",
     "src/server/kernel/invariants/markup-exec-context.ts",
-    "src/server/kernel/invariants/markup-start-tags.ts",
     "src/server/kernel/invariants/oracle-invariants-1.ts",
     "src/server/kernel/invariants/oracle-invariants-2.ts",
     "src/server/kernel/invariants/oracle-invariants-3.ts",
@@ -2332,18 +2331,6 @@
     },
     {
       "file": "src/server/kernel/invariants/markup-exec-context.ts",
-      "reasons": [
-        "call_graph_reachable"
-      ],
-      "matchedExports": [],
-      "reachableFrom": [
-        "src/server/oracle-invariants.ts::assessImpactEvidence",
-        "src/server/oracle-invariants.ts::assessMarkupImpact",
-        "src/server/proof-receipt.ts::verifyReceipt"
-      ]
-    },
-    {
-      "file": "src/server/kernel/invariants/markup-start-tags.ts",
       "reasons": [
         "call_graph_reachable"
       ],

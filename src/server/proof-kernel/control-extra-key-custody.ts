@@ -171,7 +171,6 @@ function isHostAttachedCookieValue(control: CustodyExchange, value: string): boo
   return [...byName.values()].some(vals => vals.length > 0 && vals.every(v => v === value))
 }
 
-
 /** Standard WHATWG/HTML/SEO/social document metadata `<meta name="...">` tags: never target-issued custody tokens. */
 // @syntactic-regex: wire-grammar
 const META_METADATA_NAMES: ReadonlySet<string> = new Set([
