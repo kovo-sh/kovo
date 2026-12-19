@@ -26,6 +26,8 @@ import {
 import { decodeProtocolRequest } from '../../../src/server/protocol/operation-ir.ts'
 import { nestedArmSeq } from '../query-diff-send-order.ts'
 import { hostVerifiedPremiseForTest } from '../host-verified-premise.ts'
+// WRU-K4c: the kernel keeps no role ladder; the owner > member order rides a pre-probe wire separating pair.
+import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from '../rbac-wire-role-order.ts'
 
 /** Normalized kernel outcome: `reasonCode` is the oracle's own rejection / confirmation code. */
 export interface KernelOutcome {
@@ -368,7 +370,7 @@ const rbac = (
 const ORG = '/api/orgs/org-a/settings'
 const DISMISS = '/api/orgs/org-a/notices/n-9/dismiss'
 const intra = (path: string, after: string, readStatus = 200, rec: object = ORG_REC): Thunk =>
-  k(RB.evaluateIntraTenantRbac, () => rbac(path, after, readStatus, rec))
+  k(evaluateWireOrderedRbac, () => rbac(path, after, readStatus, rec))
 const ownerSame = (path: string, rec: object = ORG_REC) =>
   fact("the owner's readback is byte-identical before/after the member's POST", () => {
     const i = rbac(path, PRIOR, 200, rec)
