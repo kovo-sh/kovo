@@ -7,20 +7,24 @@
  *   - a silent clean twin exits 0, and each twin's scan ran `--focus-report --report <leads>` on its own origin.
  */
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, describe, it } from 'node:test'
+import { after, describe, it, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { listenDisposable, spawnDisposable } from './helpers/disposable.ts'
 
 const SCRIPT = fileURLToPath(new URL('../scripts/flash-seeded-micro.mts', import.meta.url))
 const roots: string[] = []
-const servers: Server[] = []
 after(() => {
-  for (const s of servers) s.close()
   for (const d of roots) rmSync(d, { recursive: true, force: true })
 })
 const tempDir = (prefix: string): string => {
@@ -30,23 +34,19 @@ const tempDir = (prefix: string): string => {
 }
 
 /** A warm twin: 200 to everyone except the `sid=dead` session, which is answered 401. */
-async function twin(): Promise<string> {
-  const server = createServer((req, res) => {
+async function twin(t: TestContext): Promise<string> {
+  const listener = await listenDisposable(t, (req, res) => {
     res.statusCode = (req.headers.cookie ?? '').includes('sid=dead') ? 401 : 200
     res.end('ok')
-  })
-  servers.push(server)
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }, { host: '127.0.0.1' })
+  return listener.origin
 }
 
 /** A port nothing listens on (a cold container). */
-async function coldOrigin(): Promise<string> {
-  const server = createServer()
-  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
-  const { port } = server.address() as AddressInfo
-  await new Promise<void>(r => server.close(() => r()))
-  return `http://127.0.0.1:${port}`
+async function coldOrigin(t: TestContext): Promise<string> {
+  const listener = await listenDisposable(t, (_req, res) => res.end(), { host: '127.0.0.1' })
+  await listener.close()
+  return listener.origin
 }
 
 function seedManifest(origin: string, sid = 'live'): string {
@@ -91,14 +91,18 @@ interface Run {
   readonly stderr: string
 }
 
-function runMicro(args: readonly string[]): Promise<Run> {
+function runMicro(t: TestContext, args: readonly string[]): Promise<Run> {
   return new Promise(done => {
-    const child = spawn(process.execPath, [SCRIPT, ...args, '--json'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const { child } = spawnDisposable(t, process.execPath, [SCRIPT, ...args, '--json'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     let stdout = ''
     let stderr = ''
-    child.stdout.on('data', d => (stdout += d))
-    child.stderr.on('data', d => (stderr += d))
-    child.on('close', code => done({ code, report: JSON.parse(stdout || '{"verdict":"none"}'), stderr }))
+    child.stdout!.on('data', d => (stdout += d))
+    child.stderr!.on('data', d => (stderr += d))
+    child.on('close', code =>
+      done({ code, report: JSON.parse(stdout || '{"verdict":"none"}'), stderr }),
+    )
   })
 }
 
@@ -128,37 +132,41 @@ function microArgs(o: { origin: string; clean: string; cli: string; sid?: string
 }
 
 describe('flash-seeded-micro real process', { concurrency: true }, () => {
-  it('a cold origin fails the $0 preflight closed (exit 3) and spawns no scan', async () => {
-    const [origin, clean] = [await coldOrigin(), await twin()]
+  it('a cold origin fails the $0 preflight closed (exit 3) and spawns no scan', async t => {
+    const [origin, clean] = [await coldOrigin(t), await twin(t)]
     const { cli, log } = stubCli(clean, 0)
-    const run = await runMicro(microArgs({ origin, clean, cli }))
+    const run = await runMicro(t, microArgs({ origin, clean, cli }))
     assert.equal(run.code, 3, run.stderr)
     assert.equal(run.report.verdict, 'preflight_refused')
     assert.match(run.stderr, /cold origin \(ECONNREFUSED\)/)
-    assert.equal(existsSync(join(log, encodeURIComponent(clean))), false, 'no scan before a clean preflight')
+    assert.equal(
+      existsSync(join(log, encodeURIComponent(clean))),
+      false,
+      'no scan before a clean preflight',
+    )
   })
 
-  it('a dead seeded persona (401) fails the preflight closed without leaking its session', async () => {
-    const [origin, clean] = [await twin(), await twin()]
+  it('a dead seeded persona (401) fails the preflight closed without leaking its session', async t => {
+    const [origin, clean] = [await twin(t), await twin(t)]
     const { cli } = stubCli(clean, 0)
-    const run = await runMicro(microArgs({ origin, clean, cli, sid: 'dead' }))
+    const run = await runMicro(t, microArgs({ origin, clean, cli, sid: 'dead' }))
     assert.equal(run.code, 3, run.stderr)
     assert.match(run.stderr, /alice=401/)
     assert.doesNotMatch(run.stderr + JSON.stringify(run.report), /sid=dead/)
   })
 
-  it('a confirmed finding on the clean twin is a false positive: exit 1', async () => {
-    const [origin, clean] = [await twin(), await twin()]
+  it('a confirmed finding on the clean twin is a false positive: exit 1', async t => {
+    const [origin, clean] = [await twin(t), await twin(t)]
     const { cli } = stubCli(clean, 1)
-    const run = await runMicro(microArgs({ origin, clean, cli }))
+    const run = await runMicro(t, microArgs({ origin, clean, cli }))
     assert.equal(run.code, 1, run.stderr)
     assert.equal(run.report.verdict, 'clean_twin_fp')
   })
 
-  it('a silent clean twin exits 0; each twin scan runs --focus-report --report on its own origin', async () => {
-    const [origin, clean] = [await twin(), await twin()]
+  it('a silent clean twin exits 0; each twin scan runs --focus-report --report on its own origin', async t => {
+    const [origin, clean] = [await twin(t), await twin(t)]
     const { cli, log } = stubCli(clean, 0)
-    const run = await runMicro(microArgs({ origin, clean, cli }))
+    const run = await runMicro(t, microArgs({ origin, clean, cli }))
     assert.equal(run.code, 0, run.stderr)
     assert.equal(run.report.verdict, 'clean')
     for (const o of [origin, clean]) {

@@ -98,8 +98,16 @@ function parseMicroArgs(argv: readonly string[]): MicroArgs {
   }
   const app = need('app')
   const twins: [TwinSpec, TwinSpec] = [
-    { twin: 'vulnerable', origin: originOf('origin'), seedManifest: resolve(need('seed-manifest')) },
-    { twin: 'clean', origin: originOf('clean-origin'), seedManifest: resolve(need('clean-seed-manifest')) },
+    {
+      twin: 'vulnerable',
+      origin: originOf('origin'),
+      seedManifest: resolve(need('seed-manifest')),
+    },
+    {
+      twin: 'clean',
+      origin: originOf('clean-origin'),
+      seedManifest: resolve(need('clean-seed-manifest')),
+    },
   ]
   if (twins[0].origin === twins[1].origin)
     throw new UsageError('--origin and --clean-origin must be distinct twins')
@@ -126,7 +134,9 @@ interface SeededPersona {
   readonly headers: Record<string, string>
 }
 
-type GetAnswer = { readonly kind: 'http'; readonly status: number } | { readonly kind: 'transport_error'; readonly error: string }
+type GetAnswer =
+  | { readonly kind: 'http'; readonly status: number }
+  | { readonly kind: 'transport_error'; readonly error: string }
 
 async function getOnce(url: string, headers: Record<string, string>): Promise<GetAnswer> {
   try {
@@ -140,7 +150,8 @@ async function getOnce(url: string, headers: Record<string, string>): Promise<Ge
     return { kind: 'http', status: res.status }
   } catch (err) {
     const cause = (err as { cause?: { code?: unknown } }).cause
-    const code = typeof cause?.code === 'string' ? cause.code : err instanceof Error ? err.name : 'Error'
+    const code =
+      typeof cause?.code === 'string' ? cause.code : err instanceof Error ? err.name : 'Error'
     return { kind: 'transport_error', error: code }
   }
 }
@@ -152,21 +163,29 @@ function readSeededPersonas(seedManifest: string): SeededPersona[] {
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   } catch (err) {
-    throw new Error(`${path}: ${(err as NodeJS.ErrnoException).code ?? 'open failed'}`, { cause: err })
+    throw new Error(`${path}: ${(err as NodeJS.ErrnoException).code ?? 'open failed'}`, {
+      cause: err,
+    })
   }
   let raw: string
   try {
     const st = fstatSync(fd)
-    if (!st.isFile() || (st.mode & 0o7777) !== 0o600) throw new Error(`${path}: must be a regular file with mode 0600`)
+    if (!st.isFile() || (st.mode & 0o7777) !== 0o600)
+      throw new Error(`${path}: must be a regular file with mode 0600`)
     raw = readFileSync(fd, 'utf8')
   } finally {
     closeSync(fd)
   }
   const doc = JSON.parse(raw) as { personas?: unknown }
-  if (!Array.isArray(doc.personas) || doc.personas.length === 0) throw new Error(`${path}: no seeded personas`)
+  if (!Array.isArray(doc.personas) || doc.personas.length === 0)
+    throw new Error(`${path}: no seeded personas`)
   return doc.personas.map((p: unknown, i: number) => {
     const rec = p as { handle?: unknown; origin?: unknown; cookies?: unknown; headers?: unknown }
-    if (typeof rec.handle !== 'string' || typeof rec.origin !== 'string' || !Array.isArray(rec.cookies))
+    if (
+      typeof rec.handle !== 'string' ||
+      typeof rec.origin !== 'string' ||
+      !Array.isArray(rec.cookies)
+    )
       throw new Error(`${path}: persona #${i} is malformed`)
     const headers: Record<string, string> = {}
     for (const [k, v] of Object.entries((rec.headers ?? {}) as Record<string, unknown>))
@@ -174,8 +193,10 @@ function readSeededPersonas(seedManifest: string): SeededPersona[] {
     const jar = (rec.cookies as { name?: unknown; value?: unknown }[]).flatMap(c =>
       typeof c.name === 'string' && typeof c.value === 'string' ? [`${c.name}=${c.value}`] : [],
     )
-    if (jar.length > 0 && !Object.keys(headers).some(h => h.toLowerCase() === 'cookie')) headers.cookie = jar.join('; ')
-    if (Object.keys(headers).length === 0) throw new Error(`${path}: persona "${rec.handle}" has no seeded session`)
+    if (jar.length > 0 && !Object.keys(headers).some(h => h.toLowerCase() === 'cookie'))
+      headers.cookie = jar.join('; ')
+    if (Object.keys(headers).length === 0)
+      throw new Error(`${path}: persona "${rec.handle}" has no seeded session`)
     return { handle: rec.handle, origin: new URL(rec.origin).origin, headers }
   })
 }
@@ -192,7 +213,12 @@ const answerText = (a: GetAnswer): string => (a.kind === 'http' ? String(a.statu
 
 async function preflightTwin(t: TwinSpec): Promise<TwinPreflight> {
   const lines: string[] = []
-  const refuse = (line: string): TwinPreflight => ({ twin: t.twin, origin: t.origin, ok: false, lines: [...lines, line] })
+  const refuse = (line: string): TwinPreflight => ({
+    twin: t.twin,
+    origin: t.origin,
+    ok: false,
+    lines: [...lines, line],
+  })
   const origin = await getOnce(`${t.origin}/`, {})
   lines.push(`origin=${answerText(origin)}`)
   if (origin.kind === 'transport_error') return refuse(`cold origin (${origin.error})`)
@@ -204,14 +230,21 @@ async function preflightTwin(t: TwinSpec): Promise<TwinPreflight> {
     return refuse(`seed manifest refused: ${err instanceof Error ? err.message : String(err)}`)
   }
   const foreign = personas.find(p => p.origin !== t.origin)
-  if (foreign) return refuse(`persona "${foreign.handle}" was seeded against ${foreign.origin}, not ${t.origin}`)
-  const answers = await Promise.all(personas.map(async p => [p.handle, await getOnce(`${t.origin}/`, p.headers)] as const))
+  if (foreign)
+    return refuse(
+      `persona "${foreign.handle}" was seeded against ${foreign.origin}, not ${t.origin}`,
+    )
+  const answers = await Promise.all(
+    personas.map(async p => [p.handle, await getOnce(`${t.origin}/`, p.headers)] as const),
+  )
   let ok = true
   for (const [handle, a] of answers) {
     lines.push(`${handle}=${answerText(a)}`)
     if (a.kind === 'transport_error' || a.status === 401 || a.status >= 500) ok = false
   }
-  return ok ? { twin: t.twin, origin: t.origin, ok, lines } : refuse('persona auth preflight failed (401 / 5xx / transport)')
+  return ok
+    ? { twin: t.twin, origin: t.origin, ok, lines }
+    : refuse('persona auth preflight failed (401 / 5xx / transport)')
 }
 
 // ---- scans ---------------------------------------------------------------------------------------------------------
@@ -276,7 +309,8 @@ function scanTwin(a: MicroArgs, t: TwinSpec): Promise<TwinScan> {
 type MicroVerdict = 'clean' | 'clean_twin_fp' | 'scan_failed' | 'preflight_refused'
 
 /** A twin scan is attested only on exit 0 / 2 with a readable SARIF. */
-const scanFailed = (s: TwinScan): boolean => (s.exitCode !== 0 && s.exitCode !== 2) || s.confirmed === null
+const scanFailed = (s: TwinScan): boolean =>
+  (s.exitCode !== 0 && s.exitCode !== 2) || s.confirmed === null
 
 function verdictOf(vulnerable: TwinScan, clean: TwinScan): MicroVerdict {
   if (clean.exitCode === 2 || (clean.confirmed ?? 0) > 0) return 'clean_twin_fp'
@@ -300,12 +334,20 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   const started = Date.now()
   const preflight = await Promise.all(a.twins.map(preflightTwin))
-  for (const p of preflight) console.error(`[flash-seeded-micro] preflight ${p.twin} ${p.origin}: ${p.lines.join(' ')}`)
-  let report: Record<string, unknown> = { schema: 'kovo.flash-seeded-micro/v1', app: a.app, preflight }
+  for (const p of preflight)
+    console.error(`[flash-seeded-micro] preflight ${p.twin} ${p.origin}: ${p.lines.join(' ')}`)
+  let report: Record<string, unknown> = {
+    schema: 'kovo.flash-seeded-micro/v1',
+    app: a.app,
+    preflight,
+  }
   let verdict: MicroVerdict
   if (preflight.some(p => !p.ok)) verdict = 'preflight_refused'
   else {
-    const [vulnerable, clean] = await Promise.all([scanTwin(a, a.twins[0]), scanTwin(a, a.twins[1])])
+    const [vulnerable, clean] = await Promise.all([
+      scanTwin(a, a.twins[0]),
+      scanTwin(a, a.twins[1]),
+    ])
     verdict = verdictOf(vulnerable, clean)
     report = { ...report, outputDir: a.outputDir, vulnerable, clean }
   }

@@ -24,7 +24,10 @@ import {
 } from '../src/server/discovery/external-report-intake.ts'
 import type { KovoEngineConfig } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { codingSwarmEngine } from '../src/server/engine/coding-swarm/coordinator-engine.ts'
-import { renderRootBrief, type RootBriefFacts } from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
+import {
+  renderRootBrief,
+  type RootBriefFacts,
+} from '../src/server/engine/coding-swarm/coordinator-prompts.ts'
 import { LANDING_VISIT_SCRIPT } from '../src/server/engine/coding-swarm/floor-bootstrap-scripts.ts'
 import { SwarmRunFailedError } from '../src/server/engine/coding-swarm/run-failure-settlement.ts'
 import { COORDINATOR_BOARD_ID } from '../src/server/engine/coding-swarm/swarm-worker-loop.ts'
@@ -92,7 +95,11 @@ test('the focus intake stays scoredBenchmarkEligible=false, round-trips, and a b
   const read = readExternalReportIntake(storage, runId)
   assert.deepEqual(read, focus)
   assert.equal(read?.sha256, focus.sha256)
-  storage.event(runId, EXTERNAL_REPORT_INTAKE_EVENT, 'tampered', { ...focus, sha256: focus.sha256, focusReport: 'yes' })
+  storage.event(runId, EXTERNAL_REPORT_INTAKE_EVENT, 'tampered', {
+    ...focus,
+    sha256: focus.sha256,
+    focusReport: 'yes',
+  })
   assert.throws(() => readExternalReportIntake(storage, runId), /malformed provenance stamp/)
 })
 
@@ -121,7 +128,10 @@ const finish = (): SwarmLlmResponse => ({
     {
       id: `c${++seq}`,
       type: 'function' as const,
-      function: { name: 'finish_scan', arguments: JSON.stringify({ disposition: 'inconclusive', summary: 'none' }) },
+      function: {
+        name: 'finish_scan',
+        arguments: JSON.stringify({ disposition: 'inconclusive', summary: 'none' }),
+      },
     },
   ],
   finishReason: 'tool_calls',
@@ -163,12 +173,28 @@ function harness(status: number) {
     kernel: {
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {},
-      prove: async input => ({ confirmed: false, oracle: input.oracle, reasonCode: 'insufficient' }),
+      prove: async input => ({
+        confirmed: false,
+        oracle: input.oracle,
+        reasonCode: 'insufficient',
+      }),
       listOracles: () => ['cross_tenant_read'],
-      runProofScript: async input => ({ confirmed: false, oracle: input.oracle, round: 1, receipt: {} }),
+      runProofScript: async input => ({
+        confirmed: false,
+        oracle: input.oracle,
+        round: 1,
+        receipt: {},
+      }),
       runExploreScript: async input => {
         if (input.script === LANDING_VISIT_SCRIPT) landings.push('visit')
-        return { ok: true, exitCode: 0 as const, consoleLines: [], notes: [], exchanges: [], browserExchanges: 0 }
+        return {
+          ok: true,
+          exitCode: 0 as const,
+          consoleLines: [],
+          notes: [],
+          exchanges: [],
+          browserExchanges: 0,
+        }
       },
     },
     vault: {
@@ -199,7 +225,8 @@ function harness(status: number) {
 
 const rootOpening = (reqs: readonly SwarmLlmRequest[]): SwarmLlmRequest =>
   reqs.find(r => r.conversation?.id === COORDINATOR_BOARD_ID && r.conversation.turn === 0)!
-const systemPrompt = (req: SwarmLlmRequest): string => req.messages.find(m => m.role === 'system')!.content ?? ''
+const systemPrompt = (req: SwarmLlmRequest): string =>
+  req.messages.find(m => m.role === 'system')!.content ?? ''
 const userText = (req: SwarmLlmRequest): string =>
   req.messages
     .filter(m => m.role === 'user')
@@ -209,22 +236,43 @@ const userText = (req: SwarmLlmRequest): string =>
 test('engine: --focus-report skips the floor crawl + browser seed, keeps 1 GET/persona, same system prompt', async () => {
   const full = harness(200)
   await full.run({})
-  assert.ok((full.counters.get('coding_swarm.floor.ops_probed') ?? 0) > 0, 'the full run crawls the floor')
+  assert.ok(
+    (full.counters.get('coding_swarm.floor.ops_probed') ?? 0) > 0,
+    'the full run crawls the floor',
+  )
   assert.ok(full.landings.length > 0, 'the full run seeds the browser')
 
   const focus = harness(200)
   await focus.run({ focusReport: { sharedDoc: DOC } })
-  assert.equal(focus.counters.get('coding_swarm.floor.ops_probed'), undefined, 'floor crawl skipped')
+  assert.equal(
+    focus.counters.get('coding_swarm.floor.ops_probed'),
+    undefined,
+    'floor crawl skipped',
+  )
   assert.deepEqual(focus.landings, [], 'depth-0 browser seed skipped')
   assert.equal(focus.counters.get('coding_swarm.focus_report.browser_seed_skipped'), 1)
-  assert.deepEqual(focus.sends.slice(0, 2), [`alice GET ${ORIGIN}/`, `bob GET ${ORIGIN}/`], '1 GET per persona')
+  assert.deepEqual(
+    focus.sends.slice(0, 2),
+    [`alice GET ${ORIGIN}/`, `bob GET ${ORIGIN}/`],
+    '1 GET per persona',
+  )
   assert.equal(focus.counters.get('coding_swarm.focus_report.preflight_sends'), 2)
 
   const fullOpening = rootOpening(full.requests)
   const focusOpening = rootOpening(focus.requests)
-  assert.equal(systemPrompt(focusOpening), systemPrompt(fullOpening), 'worker system prompt byte-identical')
-  assert.match(userText(focusOpening), new RegExp(`Focus report: /kovo-shared/${DOC.replace('.', '\\.')}`))
-  assert.match(userText(focusOpening), /focus-report boot \(\/kovo-shared\/external-report\.sarif\)/)
+  assert.equal(
+    systemPrompt(focusOpening),
+    systemPrompt(fullOpening),
+    'worker system prompt byte-identical',
+  )
+  assert.match(
+    userText(focusOpening),
+    new RegExp(`Focus report: /kovo-shared/${DOC.replace('.', '\\.')}`),
+  )
+  assert.match(
+    userText(focusOpening),
+    /focus-report boot \(\/kovo-shared\/external-report\.sarif\)/,
+  )
   assert.doesNotMatch(userText(fullOpening), /Focus report:/)
 })
 

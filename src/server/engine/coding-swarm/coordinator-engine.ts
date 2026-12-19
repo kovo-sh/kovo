@@ -627,11 +627,20 @@ async function runCodingSwarmCoordinator(
   let agentic: AgenticOutcome | null = null
   let seed: Promise<void> = Promise.resolve()
   try {
-    const boot = { rt: srt, personas: swarmFloorPersonasOf(srt.personas), target: cfg.target, ledger }
+    const boot = {
+      rt: srt,
+      personas: swarmFloorPersonasOf(srt.personas),
+      target: cfg.target,
+      ledger,
+    }
     const shouldStop = () => !gate.open()
     let floorSummary: string
     if (cfg.focusReport === undefined) {
-      const floor = await runSwarmDeterministicFloor({ ...boot, shouldStop, counterPrefix: 'coding_swarm' })
+      const floor = await runSwarmDeterministicFloor({
+        ...boot,
+        shouldStop,
+        counterPrefix: 'coding_swarm',
+      })
       boardFloorConfirmations(board, ledger, FLOOR_ID, floor.confirmations, counter)
       floorSummary = floorSummaryFact(floor)
     } else {
