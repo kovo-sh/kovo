@@ -469,7 +469,9 @@ const cookieOnlyCarrier = (
     !!wire &&
     !!names &&
     names.length > 0 &&
-    [...wire.vaultHeaderNames, ...wire.callerAuthHeaderNames].every(n => lowerName(n) === 'cookie') &&
+    [...wire.vaultHeaderNames, ...wire.callerAuthHeaderNames].every(
+      n => lowerName(n) === 'cookie',
+    ) &&
     wire.headerNames.every(allowed) &&
     Object.entries(a.step.requestHeaders ?? {}).every(
       h => isCookie(h) || rules.transportHeader(h) || lowerName(h[0]) === sync,

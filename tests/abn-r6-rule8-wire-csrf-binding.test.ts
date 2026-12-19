@@ -465,10 +465,16 @@ describe('ABN R6 kernel: Rule 8 over a sealed WireCsrfBinding after outbound CSR
   test('clean twin (R3-05 single factor): the sibling mirrors but the witness does not carry that header -> REJECTED', () => {
     // The witness sends only its cookie: control and witness would differ in two factors (cookie values + header).
     const bareW = witness({ requestHeaders: { 'content-type': MP, cookie: ANON_COOKIE } })
-    rejected(verdict({ w: { ...bareW, csrfWireBinding: { ...BINDING, headerName: null, mirroredCookie: null } } }))
+    rejected(
+      verdict({
+        w: { ...bareW, csrfWireBinding: { ...BINDING, headerName: null, mirroredCookie: null } },
+      }),
+    )
     // The witness mirrors the same cookie under another header name.
     const other = { ...BINDING, headerName: 'x-xsrf-token' }
-    const otherW = witness({ requestHeaders: { 'content-type': MP, cookie: ANON_COOKIE, 'x-xsrf-token': SCRUB } })
+    const otherW = witness({
+      requestHeaders: { 'content-type': MP, cookie: ANON_COOKIE, 'x-xsrf-token': SCRUB },
+    })
     rejected(verdict({ w: { ...otherW, csrfWireBinding: other } }))
   })
 
