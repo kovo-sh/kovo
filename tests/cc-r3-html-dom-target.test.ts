@@ -351,16 +351,9 @@ describe('CC-R3 Item 8: opt-in html_dom_text target (@kernel)', () => {
 })
 
 // R3-05 post-merge P0 (`-89fa4e1091bf-fp`): page text names no request target, so a DOM text read binds the probe only
-// through its byte-exact resource key; a write to the entity's comments sub-resource never binds the item page.
-const BINDING_CORPUS = JSON.parse(
-  readFileSync(
-    new URL(
-      './parity/corpus/r305-cc-r3-html-dom-text-subresource-89fa4e1091bf-fp.json',
-      import.meta.url,
-    ),
-    'utf8',
-  ),
-) as {
+// through its byte-exact resource key; a write to the entity's comments sub-resource never binds the item page. The
+// independent review twin (`-sibling-route-fp`) pins the near-miss sibling routes (a trailing slash, an added query pair).
+type BindingCorpus = {
   readonly causalSealerPins: readonly {
     readonly id: string
     readonly side: 'tp' | 'fp'
@@ -368,22 +361,31 @@ const BINDING_CORPUS = JSON.parse(
     readonly request: CausalProofRequest
   }[]
 }
+const bindingCorpus = (id: string): BindingCorpus =>
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as BindingCorpus
 
-describe('CC-R3 html_dom_text binds the probe request target (@kernel)', () => {
-  test('the corpus case pins a same-object TP and the sub-resource twin', () => {
-    const sides = BINDING_CORPUS.causalSealerPins.map(pin => pin.side).sort()
-    assert.deepEqual(sides, ['fp', 'tp'])
-  })
-  for (const pin of BINDING_CORPUS.causalSealerPins)
-    test(`${pin.side}: ${pin.id}`, () => {
-      const r = settle(pin.request)
-      assert.equal(r.confirmed, pin.expected.confirmed)
-      const want = pin.expected.confirmed
-        ? 'confirmed'
-        : `causal_effect_unwitnessed:${pin.expected.reason}`
-      assert.equal(verdictOf(r), want)
+for (const id of [
+  'r305-cc-r3-html-dom-text-subresource-89fa4e1091bf-fp',
+  'r305-cc-r3-html-dom-text-sibling-route-fp',
+])
+  describe(`CC-R3 html_dom_text binds the probe request target: ${id} (@kernel)`, () => {
+    const corpus = bindingCorpus(id)
+    test('the corpus case pins a same-object TP and its unbound twins', () => {
+      const sides = new Set(corpus.causalSealerPins.map(pin => pin.side))
+      assert.deepEqual([...sides].sort(), ['fp', 'tp'])
     })
-})
+    for (const pin of corpus.causalSealerPins)
+      test(`${pin.side}: ${pin.id}`, () => {
+        const r = settle(pin.request)
+        assert.equal(r.confirmed, pin.expected.confirmed)
+        const want = pin.expected.confirmed
+          ? 'confirmed'
+          : `causal_effect_unwitnessed:${pin.expected.reason}`
+        assert.equal(verdictOf(r), want)
+      })
+  })
 
 const textRead = (state: string): Raw => ({
   method: 'GET',
