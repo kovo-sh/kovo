@@ -30,11 +30,18 @@
  * `kovo.browser`, `loginAs`) only to the round holding it (`disposableUserVisible`). FP-2: a pinned (rate-limit) proof's
  * Round 1 user is parked `pinned` at Round 1's end and re-held by that proof's Round 2 (never a fresh account), then
  * retired at Round 2's end; a pinned proof that never reaches Round 2 leaves its user parked, never re-issued.
+ *
+ * RSR P1-A, run-scoped slots: the vault slots are keyed by `runId`, never by host core. A Gate-6 / replay retest builds
+ * a fresh host core under the same `runId` against the same lab volume, so it inherits every slot its run's earlier
+ * cores left held, parked or retired (a mutated pool user is never re-issued) and only `unused` slots stay
+ * allocatable. The slots clear only with the run scope (`registerRunDisposer`), the lifetime of the run's lab
+ * container and volume; an exhausted pool on a retest settles `inconclusive` (`retest-prove-script.ts`).
  */
 import { randomBytes } from 'node:crypto'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PersonaLifecycle } from '../../../domain.ts'
 import { assertNever } from '../../run-status.ts'
+import { registerRunDisposer } from '../../run-disposers.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import type { SecretPlaceholderEntry } from './prove-secret-placeholders.ts'
 
@@ -123,18 +130,35 @@ export interface DisposableRunPool {
   readonly retired: Map<string, SecretPlaceholderEntry>
   /** Proof call scope -> its pinned identity (FP-2): disposed with the proof call, never an unbounded run map. */
   readonly pinned: WeakMap<object, DisposableLease>
-  /** Vault pool persona id -> its slot, in run persona order (bounded by the run's configured persona set). */
+  /** Vault pool persona id -> its slot, in run persona order; shared by every host core of the run (P1-A). */
   readonly vaultUsers: Map<string, VaultDisposableSlot>
 }
 
-/** The run pool over the run's personas: every `round_owned_disposable` one seeds an `unused` vault slot. */
+/**
+ * Run id -> its vault pool slots (module doc, P1-A): shared by every host core of the run, so a fresh core never resets
+ * a retired slot. Only runs with a configured pool persona hold an entry; each is bounded by the run's persona set and
+ * dropped with the run scope.
+ */
+const runVaultSlots = new Map<string, Map<string, VaultDisposableSlot>>()
+registerRunDisposer('coding-prove:vault-disposable-pool', runId => {
+  runVaultSlots.delete(runId)
+})
+
+/**
+ * The run pool over the run's personas: the run's vault slots (inherited from its earlier host cores), plus an `unused`
+ * slot for every `round_owned_disposable` persona the run has not seen yet.
+ */
 export function openDisposableRunPool(
+  runId: string,
   personas: readonly { readonly id: string; readonly lifecycle?: PersonaLifecycle }[],
 ): DisposableRunPool {
   let ordinal = 0
-  const vaultUsers = new Map<string, VaultDisposableSlot>()
-  for (const p of personas)
-    if (p.lifecycle === 'round_owned_disposable') vaultUsers.set(p.id, { kind: 'unused' })
+  const vaultUsers = runVaultSlots.get(runId) ?? new Map<string, VaultDisposableSlot>()
+  for (const p of personas) {
+    if (p.lifecycle !== 'round_owned_disposable' || vaultUsers.has(p.id)) continue
+    vaultUsers.set(p.id, { kind: 'unused' })
+  }
+  if (vaultUsers.size > 0) runVaultSlots.set(runId, vaultUsers)
   return { nextOrdinal: () => ordinal++, retired: new Map(), pinned: new WeakMap(), vaultUsers }
 }
 

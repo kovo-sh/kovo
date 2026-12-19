@@ -9,7 +9,8 @@
  * positive control reproduced (`RetestPositiveControl`). Otherwise the refutation is `retest_stream_horizon_open`.
  * A script / transport / timeout error, a Round-2 divergence after a confirmed Round 1, a premise-gap, glue-class (a
  * non-2xx victim setup included) or unclassified rejection, an unroutable oracle, an invalid artifact, a
- * `redacted_display_only` artifact (custody changed a replay input), or persona-binding drift are all `inconclusive`. The retest's
+ * `redacted_display_only` artifact (custody changed a replay input), persona-binding drift, or a vault disposable pool the
+ * run already exhausted (`retest_disposable_pool_exhausted`) are all `inconclusive`. The retest's
  * fact-log custody, role-denial witnesses, kernel and session disposal are REQUIRED ports: an `unbound` evidence binding
  * settles terminal rounds as glue `fact_log_unbound` (inconclusive), never a refutation (false `fixed`).
  */
@@ -36,6 +37,7 @@ import { RUNTIME_PROVE_WS_BUDGETS } from '../../core/budgets/run-safety-budgets-
 import type { HostFactLog } from '../../host-fact-log.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
+import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
 import { carriesBodyTruncatedMark } from './prove-response-helpers.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
@@ -295,6 +297,13 @@ export async function retestProveScript(
   const allowedOrigins = deps.allowedOrigins ?? [artifact.targetOrigin]
   if (deps.sendWebsocket.kind === 'bound') deps.onCounter?.('retest.prove_script.ws_port_bound')
   const horizon = streamHorizonTap(deps.send, deps.sendWebsocket)
+  // P1-A: the run's vault pool slots outlive this host core; a round that found the pool exhausted (every pool user
+  // held, parked or retired by the run's earlier cores) ran without its fresh account, so the retest is inconclusive.
+  let vaultPoolExhausted = false
+  const onCounter = (name: string, delta?: number): void => {
+    if (name === DISPOSABLE_VAULT_EMPTY_COUNTER) vaultPoolExhausted = true
+    deps.onCounter?.(name, delta)
+  }
   const host = createCodingProveHost({
     runId: deps.runId,
     targetOrigin: artifact.targetOrigin,
@@ -324,7 +333,7 @@ export async function retestProveScript(
     // host temp file the containerized trial build cannot reach (an unreachable sentinel would read as a false `fixed`).
     fsSentinels: { kind: 'unavailable', reason: 'gate6_retest_no_lab_fs_sentinel_mount' },
     credentialVault: { kind: 'unavailable', reason: 'gate6_retest_no_credential_vault' },
-    ...(deps.onCounter ? { onCounter: deps.onCounter } : {}),
+    onCounter,
   })
   if (!host.routesOracle(artifact.oracle)) {
     return settle({ verdict: 'inconclusive', reasonCode: 'oracle_not_routable', settled: null })
@@ -341,6 +350,13 @@ export async function retestProveScript(
     ...(artifact.args ? { args: artifact.args } : {}),
     ...(deps.timeoutMs !== undefined ? { timeoutMs: deps.timeoutMs } : {}),
   })
+  if (vaultPoolExhausted) {
+    return settle({
+      verdict: 'inconclusive',
+      reasonCode: 'retest_disposable_pool_exhausted',
+      settled: outcome,
+    })
+  }
   const verdict = admitRefutation(
     classifySettled(outcome),
     horizon.openHorizons(),

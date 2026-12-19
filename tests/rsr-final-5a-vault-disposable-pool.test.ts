@@ -8,8 +8,11 @@
  *  - Rotation: Round 1 holds pool user 1, Round 2 rotates to pool user 2, a retired user is never re-issued (an empty
  *    pool yields `undefined`), and a pool user another round holds (or a retired one) never reaches the wire.
  *  - `vaultOnlyWire`: the pool user's credential is the vault's (broker-injected on the wire), never script-visible.
- *  - FP-2 (`anti_abuse_parity`, `app_stated_limits`): a `429` on the pool user never rotates it; Round 2 of the same
- *    proof re-holds Round 1's user (the limiter keeps counting the same account), and it retires at Round 2's end.
+ *  - FP-2 (`anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`): a `429` on the pool user never rotates
+ *    it; Round 2 of the same proof re-holds Round 1's user (the limiter keeps counting the same account), and it
+ *    retires at Round 2's end.
+ *  - P1-A: a retest's fresh host core under the same `runId` inherits the run's retired pool users (never re-issued),
+ *    an unheld pool user's `loginAs` is refused with zero hops, and only the run scope's disposal clears the slots.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -44,6 +47,7 @@ import { settleFromRealm } from '../src/server/verify/coding-prove/prove-realm-m
 import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-retest.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
+import { runAllRunDisposers } from '../src/server/run-disposers.ts'
 
 const APP = 'https://app-a.example'
 /** Vault-held bearer token -> account (the closed-registration app's pre-provisioned users). */
@@ -139,11 +143,11 @@ after(async () => {
 })
 
 /** One run over the real loopback wire; the transport injects each persona's vault credential (broker custody). */
-function harness() {
+function harness(runId = `rsr-5a-${randomUUID()}`) {
   const counters: string[] = []
   const core = buildProveHostCore({
     ...proveHostTestPorts(),
-    runId: `rsr-5a-${randomUUID()}`,
+    runId,
     targetOrigin: origin,
     onCounter: name => void counters.push(name),
     personas: attestedPersonas(provePersonasOfGrant({ personas: grant })),
@@ -196,7 +200,7 @@ function harness() {
       releaseRoundQuiesce(core, state.session)
     }
   }
-  return { counters, round }
+  return { counters, round, core }
 }
 
 /** Who the round's pool user is, what the wire attributed its `/api/me` to, and whether `other` was refused. */
@@ -295,7 +299,7 @@ describe('RSR P1 #5a: kovo.users.disposableUser rotates through the vault pool',
     }
   })
 
-  for (const oracle of ['anti_abuse_parity', 'app_stated_limits']) {
+  for (const oracle of ['anti_abuse_parity', 'app_stated_limits', 'xff_ratelimit_bypass']) {
     it(`${oracle}: a 429 never rotates the pool user; Round 2 re-holds Round 1's (FP-2)`, async () => {
       const h = harness()
       const proof = new Set<string>()
@@ -322,4 +326,63 @@ describe('RSR P1 #5a: kovo.users.disposableUser rotates through the vault pool',
       assert.equal(r3['other'], 'refused')
     })
   }
+})
+
+/** A round that tries to sign in as `persona` (an unheld pool user) through every script-reachable handle. */
+const UNHELD_LOGIN = (persona: string) => `
+  const out = { held: kovo.users.disposableUser === undefined ? null : kovo.users.disposableUser.id }
+  try {
+    await kovo.users.anon.loginAs({ id: ${JSON.stringify(persona)} })
+    out.loginAs = 'signed_in'
+  } catch (e) {
+    out.loginAs = 'refused'
+  }
+  try {
+    kovo.user(${JSON.stringify(persona)})
+    out.user = 'resolved'
+  } catch (e) {
+    out.user = 'refused'
+  }
+  return JSON.stringify(out)
+`
+
+describe('RSR P1-A: a retest host core under the same runId never re-issues a retired pool user', () => {
+  it('slots persist across host cores of one run, refuse unheld loginAs and clear only with the run scope', async () => {
+    const runId = `rsr-5a-retest-${randomUUID()}`
+    const confirm = harness(runId)
+    const proof = new Set<string>()
+    assert.equal((await confirm.round(1, proof, ROUND_PROBE('pool-2'), 'tenancy_canary'))['held'], 'pool-1')
+    assert.equal((await confirm.round(2, proof, ROUND_PROBE('pool-1'), 'tenancy_canary'))['held'], 'pool-2')
+
+    // A Gate-6 / replay retest builds a fresh host core under the same runId (`retestProveScript`).
+    const from = hits.length
+    const retest = harness(runId)
+    assert.deepEqual(
+      [...retest.core.disposablePool.vaultUsers].map(([id, slot]) => [id, slot.kind]),
+      [
+        ['pool-1', 'retired'],
+        ['pool-2', 'retired'],
+      ],
+      'the fresh core inherits the run retirements',
+    )
+    const r1 = await retest.round(1, new Set(), ROUND_PROBE('pool-1'), 'tenancy_canary')
+    assert.equal(r1['held'], null, 'a retired (possibly mutated) pool user is never re-issued')
+    assert.equal(r1['other'], 'refused')
+    assert.ok(retest.counters.includes(DISPOSABLE_VAULT_EMPTY_COUNTER), 'exhaustion is observable')
+
+    const refused = await retest.round(1, new Set(), UNHELD_LOGIN('pool-1'), 'tenancy_canary')
+    assert.deepEqual(refused, { held: null, loginAs: 'refused', user: 'refused' })
+    assert.deepEqual(
+      hits.slice(from).map(x => x.account),
+      [],
+      'an unheld pool user never signs in: zero wire hops',
+    )
+
+    // Another run is isolated; only the run scope's disposal (its lab generation) clears the slots.
+    assert.equal((await harness().round(1, new Set(), ROUND_PROBE('pool-2')))['held'], 'pool-1')
+    runAllRunDisposers(runId)
+    const fresh = await harness(runId).round(1, new Set(), ROUND_PROBE('pool-2'))
+    assert.equal(fresh['held'], 'pool-1')
+    runAllRunDisposers(runId)
+  })
 })

@@ -455,7 +455,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
       generationOrdinals.set(persona, ordinal + 1)
       return ordinal
     },
-    disposablePool: openDisposableRunPool(opts.personas),
+    disposablePool: openDisposableRunPool(opts.runId, opts.personas),
   }
 }
 
