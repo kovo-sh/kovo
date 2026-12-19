@@ -627,3 +627,58 @@ describe('pmr-845198bbfcfd: an undecidable or raw-text-only body never drops a f
     assert.equal(spatial('mia', cutPage).rejectedBy, 'premise_mate_outcome_vector_differs')
   })
 })
+
+describe('kernel-r305-qa-structural-un-0f1754cd9e29-p0-f148631707: only a positive witness drops a fact from the vectors', () => {
+  type Ex = Omit<RawFactExchangeInput, 'seq'>
+  /** `x` answered 200 with a complete, undecoded HTML body (raw-text plane only: no decoded JSON leaf). */
+  const htmlOk =
+    (body: string) =>
+    ({ responseJson: _json, ...x }: Ex): Ex => ({
+      ...x,
+      status: 200,
+      responseHeaders: { 'content-type': 'text/html; charset=utf-8' },
+      responseBody: body,
+    })
+  const page = (inner: string) => `<!doctype html><html><body><main>${inner}</main></body></html>`
+  /** A tenant-global read flipping 403 -> 200 across the R1 mint, its granted page mentioning R1 only as raw text. */
+  const mentionsR1 = htmlOk(page(`<a href="/projects/${R1}" data-id="${R1}">Notes</a>`))
+  const encodedR1 = htmlOk(page(`<a href="/go?next=%2Fprojects%2F${R1}">Notes</a>`))
+  /** The reviewer's negative control: the same granted page naming nothing. */
+  const control = htmlOk(page('<p>Dashboard</p>'))
+  /** A positive witness: the granted read's decoded JSON carries R1 as an exact leaf (an entitled-record read). */
+  const jsonLeafR1 = (x: Ex): Ex => ({
+    ...x,
+    status: 200,
+    responseBody: JSON.stringify({ items: [{ id: R1 }] }),
+    responseJson: { items: [{ id: R1 }] },
+  })
+  /** `who` reads `/api/dashboard` denied before the R1 mint and again (`post`) right after it, before the probe. */
+  function withDashboardFlip(who: string, post: (x: Ex) => Ex): RawFactExchangeInput[] {
+    const t: Ex[] = transcript().map(({ seq: _s, ...x }) => x)
+    const at = (id: string): number => t.findIndex(x => x.exchangeId === id)
+    const path = '/api/dashboard'
+    t.splice(at('a_create') + 1, 0, post(ex(`${who}_dash1`, who, 'GET', path, 403, DENIED)))
+    t.splice(at('a_me0') + 1, 0, ex(`${who}_dash0`, who, 'GET', path, 403, DENIED))
+    return seq(t)
+  }
+  const temporal = (post: (x: Ex) => Ex) =>
+    evaluateResourceScopedRbac(input(withDashboardFlip('alice', post)))
+
+  test('temporal: a granted HTML page naming R1 (raw or percent-encoded) keeps the shift veto up', () => {
+    for (const post of [mentionsR1, encodedR1]) {
+      const v = temporal(post)
+      assert.equal(v.confirmed, false)
+      assert.equal(v.rejectedBy, 'premise_tenant_global_shift', v.reason)
+    }
+  })
+  test('temporal negative control: the same page naming nothing rejects identically', () => {
+    const v = temporal(control)
+    assert.equal(v.confirmed, false)
+    assert.equal(v.rejectedBy, 'premise_tenant_global_shift', v.reason)
+  })
+  test('positive witness: a decoded JSON leaf naming R1 is an entitled read and is dropped', () => {
+    const v = temporal(jsonLeafR1)
+    assert.equal(v.rejectedBy, null, v.reason)
+    assert.equal(v.confirmed, true)
+  })
+})
