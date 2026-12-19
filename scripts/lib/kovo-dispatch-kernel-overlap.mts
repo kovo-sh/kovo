@@ -54,7 +54,6 @@ import {
   supersededBy,
 } from './branch-tip-settle.mts'
 import type { FlakeRecheckVerdict } from './kovo-dispatch-auto-merge.mts'
-import { deferCapacityTimeoutFlake } from './kovo-dispatch-unrelated-flake.mts'
 import {
   type KernelFastGuardVerdict,
   kernelLaneOf,
@@ -432,11 +431,9 @@ export async function runKernelReviewOverlap(
     (h =>
       preReviewKernelGuard(job, { ...deps, env: process.env, scheduler: spawnPoolScheduler }, h))
   const contradicted = `${tag}_PRE_REVIEW_GUARD_CONTRADICTED job=${job.stream} (merged-tree check passed; reviewing)`
-  const preReview = await preReviewOutcome(guard(head0), settled, {
-    recheckFlake: deps.recheckFlake,
-    deferFlake: (failure, verdict) => deferCapacityTimeoutFlake(job.stream, failure, verdict, say),
-    onContradicted: () => say(contradicted),
-  })
+  const preReview = await preReviewOutcome(guard(head0), settled, deps.recheckFlake, () =>
+    say(contradicted),
+  )
   switch (preReview.kind) {
     case 'passed':
       break
@@ -460,23 +457,17 @@ export async function runKernelReviewOverlap(
   return { ...reviewed, preReview }
 }
 
-/** How a red pre-review guard's agreed failure is rechecked (kovo-dispatch-results.mjs `recheckFlake`). */
-interface PreReviewRecheck {
-  readonly recheckFlake: (failure: PreEnqueueFailed) => FlakeRecheckVerdict
-  /** A `capacity-timeout` recheck of a pure timeout / load flake defers to the merge gate (`deferCapacityTimeoutFlake`). */
-  readonly deferFlake: (failure: PreEnqueueFailed, verdict: FlakeRecheckVerdict) => boolean
-  readonly onContradicted: () => void
-}
-
 /**
  * A red pre-review guard waits for the concurrent check: a passing check contradicts it (`passed`); the agreed
- * failure (the check's own, or the guard's when the check crashed) is `failed` unless its flake recheck recovers, or
- * the recheck found no capacity for a pure timeout / load flake (reviewed; the merge gate re-runs its tests).
+ * failure (the check's own, or the guard's when the check crashed) is `failed` unless its flake recheck recovers.
+ * Only `recovered` ledgers a pass the train admits: any other verdict re-enqueuing the same head is refused on the
+ * ledgered FAIL (preEnqueueStanding) and dropped, so it stays a repairable `failed` row.
  */
 async function preReviewOutcome(
   guardFailure: PreEnqueueFailed | null,
   settled: Promise<Settled<PreEnqueueRun>>,
-  { recheckFlake, deferFlake, onContradicted }: PreReviewRecheck,
+  recheckFlake: (failure: PreEnqueueFailed) => FlakeRecheckVerdict,
+  onContradicted: () => void,
 ): Promise<PreReviewOutcome> {
   if (!guardFailure) return { kind: 'passed' }
   const run = await settled
@@ -489,12 +480,9 @@ async function preReviewOutcome(
   switch (verdict.kind) {
     case 'recovered':
       return { kind: 'recovered-after-flake', files: verdict.files }
-    case 'capacity-timeout': // the retry never ran: only a pure timeout / load flake defers (else fail closed)
-      return deferFlake(agreed, verdict)
-        ? { kind: 'recovered-after-flake', files: verdict.files }
-        : { kind: 'failed', failure: agreed }
     case 'ineligible':
     case 'still-failing':
+    case 'capacity-timeout': // the retry never ran: the agreed failure stands (fail closed)
       return { kind: 'failed', failure: agreed }
     default:
       return assertNever(verdict)

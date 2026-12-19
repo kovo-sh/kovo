@@ -14,7 +14,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { planAutoSalvage, type LeaseHolders } from '../scripts/lib/kovo-dispatch-repair-brief.mts'
 import { settleAndRepairRows } from '../scripts/lib/kovo-dispatch-repair-claim.mts'
-import { deferCapacityTimeoutFlake } from '../scripts/lib/kovo-dispatch-unrelated-flake.mts'
 
 /** The untyped dispatcher DAG module's auto-repair loop (typed dynamic import: no declaration file). */
 type RunAutoRepair = (row: object, deps: Record<string, unknown>) => Promise<Record<string, any>>
@@ -322,10 +321,11 @@ describe('settleAndRepairRows auto-salvage (real classifier + live-lease reader)
 })
 
 /**
- * Pure timeout / load flakes (zero subprocesses): a pre-enqueue or gate `fast-test` bounce whose every failing file
- * only timed out re-merges unchanged ($0, AUTO_REPAIR_REMERGE_FLAKE, <= MAX_UNRELATED_FLAKE_REMERGES) and a spent
- * flake-recheck capacity wait defers it to the merge gate; any assertion / ENOBUFS / branch-owned / killed-after-a-
- * real-failure shape still reaches the normal worker repair.
+ * Pure timeout / load flakes (zero subprocesses): a merge-gate `fast-test` bounce whose every failing file only timed
+ * out re-merges unchanged ($0, AUTO_REPAIR_REMERGE_FLAKE, <= MAX_UNRELATED_FLAKE_REMERGES); any assertion / ENOBUFS /
+ * branch-owned / killed-after-a-real-failure shape still reaches the normal worker repair. A structured pre-enqueue
+ * bounce always reaches the worker repair: its isolated recheck already ran, and the train refuses a same-head
+ * re-merge on the ledgered FAIL (DROPPED, never repaired).
  */
 type Classify = (merge: object, scope: object, branchFiles: () => object) => { reason: string }
 const results = (await import(
@@ -367,6 +367,12 @@ const preRow = (detail: string, failedFiles?: string[]) => ({
   detail: 'merge-failed',
   merge: results.preEnqueueMerge('s', preFail(detail, failedFiles)),
 })
+const gateMerge = (detail: string) => ({
+  exit: 1,
+  status: 'GATE_FAILED',
+  line: 'merge-train: GATE_FAILED agents/s',
+  summary: `worker-gate: FAILED_PHASES=fast behavioral suites\n${detail}`,
+})
 const OWN = { kind: 'known', files: ['scripts/widget.mts'] } as const
 const classify = (merge: object, files: object = OWN) =>
   results.classifyMergeResult(merge, { touchesKernel: false }, () => files).reason
@@ -398,16 +404,12 @@ async function repairLoop(row: object) {
 }
 
 describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => {
-  it('PRE_ENQUEUE_FAIL timeout: <= 2 AUTO_REPAIR_REMERGE_FLAKE, then AUTO_REPAIR_STOP, 0 redispatch', async () => {
+  it('PRE_ENQUEUE_FAIL timeout stays a repairable fast-test bounce: worker repair, 0 same-head re-merges', async () => {
     const row = preRow(timeoutTail())
-    assert.equal(classify(row.merge), 'unrelated_gate_flake')
+    assert.equal(classify(row.merge), 'fast-test')
     const { log, calls } = await repairLoop(row)
-    assert.deepEqual(calls, { remerge: 2, redispatch: 0 }, log.join('\n'))
-    assert.equal(
-      log.filter(l => l.includes(`AUTO_REPAIR_REMERGE_FLAKE job=s files=${SLOW}`)).length,
-      2,
-    )
-    assert.ok(log.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unrelated_gate_flake')))
+    assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
+    assert.ok(!log.some(l => l.includes('AUTO_REPAIR_REMERGE_FLAKE')))
   })
 
   it('a GATE_FAILED bounce with GATE_FILE_VERDICT timeout + an all-timeout FAIL row re-merges unchanged', async () => {
@@ -419,46 +421,46 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
       summary,
     }
     assert.equal(classify(merge), 'unrelated_gate_flake')
-    const { calls } = await repairLoop({ ...preRow(''), merge })
-    assert.deepEqual(calls, { remerge: 2, redispatch: 0 })
+    const { calls, log } = await repairLoop({ ...preRow(''), merge })
+    assert.deepEqual(calls, { remerge: 2, redispatch: 0 }, log.join('\n'))
+    assert.ok(log.some(l => l.includes('AUTO_REPAIR_STOP job=s reason=unrelated_gate_flake')))
   })
 
   it('a TEST_TIMEOUT whose killed-before cases are all timeouts is still a flake', () => {
     const killed = `TEST_TIMEOUT ${SLOW}: suite still running at the 55s wall cap (killed); 1 case(s) failed before the kill: renders big table`
-    assert.equal(classify(preRow(timeoutTail(killed)).merge), 'unrelated_gate_flake')
+    assert.equal(classify(gateMerge(timeoutTail(killed))), 'unrelated_gate_flake')
   })
 
   const failClosed: Array<[string, () => object, object?]> = [
     [
       'an AssertionError',
-      () => preRow(timeoutTail('      AssertionError [ERR_ASSERTION]: 1 !== 2')).merge,
+      () => gateMerge(timeoutTail('      AssertionError [ERR_ASSERTION]: 1 !== 2')),
     ],
     [
       'a TEST_FAIL line',
-      () => preRow(timeoutTail(`TEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`)).merge,
+      () => gateMerge(timeoutTail(`TEST_FAIL ${SLOW}: 1 of 4 test(s) failed: x`)),
     ],
-    ['ENOBUFS (maxBuffer)', () => preRow(timeoutTail('Error: spawnSync /bin/sh ENOBUFS')).merge],
+    ['ENOBUFS (maxBuffer)', () => gateMerge(timeoutTail('Error: spawnSync /bin/sh ENOBUFS'))],
     [
       'a case that failed before the kill with no timeout of its own',
       () =>
-        preRow(
+        gateMerge(
           `TEST_TIMEOUT ${SLOW}: suite still running at the 55s wall cap (killed); 1 case(s) failed before the kill: keeps ids`,
-        ).merge,
+        ),
     ],
     [
       'a FAIL row listing a non-timeout case',
       () =>
-        preRow(
+        gateMerge(
           timeoutTail().replace("error: 'test timed out after 25000ms'", 'expected 3 rows, got 2'),
-        ).merge,
+        ),
     ],
     [
       'a branch-owned failing test',
-      () => preRow(timeoutTail()).merge,
+      () => gateMerge(timeoutTail()),
       { kind: 'known', files: [SLOW] },
     ],
-    ['unknown branch files', () => preRow(timeoutTail()).merge, { kind: 'unknown' }],
-    ['no failing file named', () => preRow(timeoutTail(), []).merge],
+    ['unknown branch files', () => gateMerge(timeoutTail()), { kind: 'unknown' }],
   ]
   for (const [what, merge, files] of failClosed) {
     it(`fails closed to the worker repair on ${what}`, async () => {
@@ -468,24 +470,4 @@ describe('pure timeout / load flakes re-merge unchanged ($0, no worker)', () => 
       assert.deepEqual(calls, { remerge: 0, redispatch: 1 }, log.join('\n'))
     })
   }
-})
-
-describe('deferCapacityTimeoutFlake (recheck never ran)', () => {
-  const capacity = (touched: string[]) =>
-    ({ kind: 'capacity-timeout', files: [SLOW], detail: 'pool_saturated', touched }) as const
-  it('a pure timeout flake defers to the merge gate; real failures and own tests do not', () => {
-    const said: string[] = []
-    const say = (l: string) => said.push(l)
-    assert.equal(deferCapacityTimeoutFlake('s', preFail(timeoutTail()), capacity([]), say), true)
-    assert.match(said[0], /PRE_ENQUEUE_FLAKE_DEFERRED job=s files=tests\/slow-table\.test\.ts/)
-    const assertion = preFail(timeoutTail('AssertionError: 1 !== 2'))
-    assert.equal(deferCapacityTimeoutFlake('s', assertion, capacity([]), say), false)
-    assert.equal(
-      deferCapacityTimeoutFlake('s', preFail(timeoutTail()), capacity([SLOW]), say),
-      false,
-    )
-    const ran = { kind: 'still-failing', files: [SLOW], detail: 'x' } as const
-    assert.equal(deferCapacityTimeoutFlake('s', preFail(timeoutTail()), ran, say), false)
-    assert.equal(said.length, 1)
-  })
 })
