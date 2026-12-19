@@ -77,6 +77,7 @@ import {
   type NegControl,
   type NegControlKind,
 } from './neg-control.ts'
+import { codecDocumentOf } from './sealed-owner-read.ts'
 import { verifyConfirmedPremise, type PremiseHandoff } from './premise-chain.ts'
 import {
   judgeSameTenantEntitlement,
@@ -95,7 +96,6 @@ import {
 import {
   assertNeverEffect,
   assertNeverEntitlement,
-  codecDocumentOf,
   controlArms,
   victimArm,
   controlQuietWrites,
