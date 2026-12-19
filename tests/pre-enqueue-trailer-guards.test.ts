@@ -31,6 +31,7 @@ test('every pre-enqueue trailer guard script ships and the gate registers it und
 })
 
 test('a retired trailer guard (fix provenance) is not resurrected in pre-enqueue or the gate', () => {
-  assert.ok(!COMMIT_TRAILER_GUARDS.some(g => g.script === 'scripts/check-fix-provenance.ts'))
+  const scripts: readonly string[] = COMMIT_TRAILER_GUARDS.map(g => g.script)
+  assert.ok(!scripts.includes('scripts/check-fix-provenance.ts'))
   assert.doesNotMatch(gate, /check-fix-provenance/)
 })

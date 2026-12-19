@@ -516,7 +516,7 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
 
     // Ship the real graph-lane selector (symlinked: its import closure resolves in the real repo) on main.
     symlinkSync(join(REPO_ROOT, 'scripts/lib/gate-lane-plan.mts'), join(repo, 'scripts/lib/gate-lane-plan.mts'))
-    git('add', 'scripts/lib/gate-lane-plan.mts')
+    await git('add', 'scripts/lib/gate-lane-plan.mts')
     // Arm the unrelated sentinel by committing a marker on main? Instead, put a failing unrelated test on main!
     writeFileSync(
       join(repo, 'tests/unrelated-sentinel.test.ts'),
