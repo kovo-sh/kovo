@@ -1,14 +1,15 @@
 /**
  * @kernel
- * OB R5 (<1s, $0): the live `bracket_span` producer, the kernel's consumption of the sealed ledger's `principals` custody
- * and broker `wireHeaders`, and the live `list_bracket_created` (Primitive 2) / `prober_scope` (Primitive 3) producers.
+ * OB R5 (<1s, $0): the kernel's consumption of the sealed ledger's `principals` custody and the live `prober_scope`
+ * (Primitive 3) producer, plus the pmr-26d5f52a1e25 regression: no hollow `bracket_span` producer chain.
  *
- * Host: `bracketSpanClaims` proposes the tightest owner list bracket `L0 < create < L1` per read plane (`L1` shows the
- * canary, `L0` does not) and `tenancyBindingLedgerOf` seals it beside the owner create. Kernel: a ledger observation
- * names its owner in host custody space, so it crosses into the kernel only through the sealed custody of every exchange
- * it cites (owner, kernel row, credential fingerprint; `L0` / `L1` on one broker-recorded credential); the selector then
- * binds the node through the creation bracket (`list_bracketed`). A probe ancestor slot spelling the prober's own tenant
- * is a `prober_scope` claim; the victim's tenant never is. Every negative here is veto polarity (the leg never applies).
+ * A ledger observation names its owner in host custody space, so it crosses into the kernel only through the sealed
+ * custody of every exchange it cites (owner, kernel row, credential fingerprint). A probe ancestor slot spelling the
+ * prober's own tenant is a `prober_scope` claim; the victim's tenant never is.
+ *
+ * pmr-26d5f52a1e25: the object-binding graph only ever receives a `wire_created` origin, so a `list_bracket_created`
+ * proof the selector built from a sealed `bracket_span` was reduced to a leg label no consumer reads. The host
+ * therefore seals no `bracket_span` claim and the selector names no bracket leg until the graph consumes the proof.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -27,10 +28,6 @@ import {
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
 import { sealedResponseHeaderValues } from '../src/server/kernel/support/object-binding-types.ts'
 import type { BindingExchange } from '../src/server/kernel/support/object-binding-types.ts'
-import {
-  bracketSpanClaims,
-  sealHostBindingLedger,
-} from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import type {
   CodingProvePersonaInfo,
   ProveHostCore,
@@ -113,34 +110,8 @@ const HOST_MINT: Hop = {
 }
 const HOST_L1: Hop = { id: 'l1', method: 'GET', target: '/items', response: L1_PAGE }
 
-describe('host: bracketSpanClaims (live bracket_span producer)', () => {
-  const claimsOf = (hops: readonly Hop[]) => {
-    const xs = hops.map(exchangeOf)
-    return bracketSpanClaims(
-      xs,
-      xs.find(x => x.exchangeId === 'mint')!,
-      CANARY,
-    )
-  }
-
-  it('claims the tightest owner bracket of one read plane around the create', () => {
-    const early: Hop = { ...HOST_L0, id: 'l0-early' }
-    const late: Hop = { ...HOST_L1, id: 'l1-late' }
-    assert.deepEqual(claimsOf([early, HOST_L0, HOST_MINT, HOST_L1, late]), [
-      { kind: 'bracket_span', listBefore: 'l0', create: 'mint', listAfter: 'l1' },
-    ])
-  })
-
-  it('claims nothing without the canary on L1, with it already on L0, or across senders / planes', () => {
-    assert.deepEqual(claimsOf([HOST_L0, HOST_MINT, { ...HOST_L1, response: L0_PAGE }]), [])
-    assert.deepEqual(claimsOf([{ ...HOST_L0, response: L1_PAGE }, HOST_MINT, HOST_L1]), [])
-    assert.deepEqual(claimsOf([{ ...HOST_L0, persona: 'bob' }, HOST_MINT, HOST_L1]), [])
-    assert.deepEqual(claimsOf([HOST_L0, HOST_MINT, { ...HOST_L1, target: '/items?page=2' }]), [])
-    assert.deepEqual(claimsOf([HOST_L0, HOST_MINT, { ...HOST_L1, fp: 'fp-alice-rotated' }]), [])
-    assert.deepEqual(claimsOf([HOST_MINT, HOST_L1]), [])
-  })
-
-  it('tenancyBindingLedgerOf seals the bracket beside the owner create, with every cited exchange custody', () => {
+describe('host: no hollow bracket_span producer (pmr-26d5f52a1e25)', () => {
+  it('tenancyBindingLedgerOf seals the owner create but never a bracket_span over an owner list bracket', () => {
     const exchanges = [
       HOST_L0,
       HOST_MINT,
@@ -158,42 +129,13 @@ describe('host: bracketSpanClaims (live bracket_span producer)', () => {
       beforeRead: undefined,
       afterRead: undefined,
     })
-    const bracket = sealed.entries.find(x => x.observation.kind === 'bracket_span')
-    assert.deepEqual(bracket?.observation, {
-      kind: 'bracket_span',
-      owner: ALICE_HOST,
-      listBefore: 'l0',
-      create: 'mint',
-      listAfter: 'l1',
-    })
-    assert.deepEqual(
-      sealed.principals.map(p => [p.span.exchangeId, p.principal, p.credentialFingerprint]),
-      [
-        ['l0', ALICE_HOST, 'fp-alice'],
-        ['mint', ALICE_HOST, 'fp-alice'],
-        ['l1', ALICE_HOST, 'fp-alice'],
-      ],
+    assert.ok(
+      sealed.entries.some(x => x.observation.kind === 'owner_create'),
+      'the owner create is sealed',
     )
-    assert.deepEqual(sealed.refusals, [])
-  })
-
-  it('the ledger refuses a producer bracket whose create it never recorded (typed refusal, never dropped)', () => {
-    const exchanges = [HOST_L0, HOST_MINT, HOST_L1].map(exchangeOf)
-    const order = new Map(
-      exchanges.map((x, i) => [x.exchangeId, { sentOrder: 2 * i + 1, doneOrder: 2 * i + 2 }]),
-    )
-    const sealed = sealHostBindingLedger({
-      kind: 'live',
-      source: {
-        exchanges,
-        hostOrder: id => order.get(id) ?? { sentOrder: null, doneOrder: null },
-        personas: [personaOf('alice')],
-      },
-      claims: bracketSpanClaims(exchanges, exchanges[1]!, CANARY),
-    })
     assert.deepEqual(
-      sealed.refusals.map(r => r.code),
-      ['create_unrecorded'],
+      sealed.entries.filter(x => x.observation.kind === 'bracket_span'),
+      [],
     )
   })
 })
@@ -273,14 +215,7 @@ function sealed(arms: readonly Arm[]) {
 
 const key = (id: string): AttestedObjectId => objectBindingKey(victimPrivateObjectHandle(id))!
 
-interface Custody {
-  readonly id: string
-  readonly principal?: string
-  readonly credential?: string
-  readonly fp?: string
-}
-
-function bracketLedger(custody: readonly Custody[]): SealedHostBindingLedger {
+function bracketLedger(custody: readonly string[]): SealedHostBindingLedger {
   return {
     entries: [
       {
@@ -295,17 +230,17 @@ function bracketLedger(custody: readonly Custody[]): SealedHostBindingLedger {
       },
     ],
     refusals: [],
-    principals: custody.map((c, i) => ({
-      span: { exchangeId: c.id, sentOrder: 100 * i + 1, doneOrder: 100 * i + 9 },
-      principal: c.principal ?? ALICE_HOST,
+    principals: custody.map((exchangeId, i) => ({
+      span: { exchangeId, sentOrder: 100 * i + 1, doneOrder: 100 * i + 9 },
+      principal: ALICE_HOST,
       roleTier: 'member',
-      wireHeaders: [{ name: 'Authorization', value: c.credential ?? credentialOf('alice') }],
-      credentialFingerprint: c.fp ?? 'alice',
+      wireHeaders: [{ name: 'Authorization', value: credentialOf('alice') }],
+      credentialFingerprint: 'alice',
     })),
   }
 }
 
-const OWNED: readonly Custody[] = [{ id: 'l0' }, { id: 'mint' }, { id: 'l1' }]
+const OWNED: readonly string[] = ['l0', 'mint', 'l1']
 
 const K_L0: Arm = {
   id: 'l0',
@@ -368,49 +303,10 @@ const legOf = (c: ObjectBindingLegsCase) => {
 
 const BRACKET: readonly Arm[] = [K_L0, K_MINT, K_L1, probe('/items/itm3x9')]
 
-describe('kernel: list_bracket_created origin from the sealed bracket_span (Primitive 2)', () => {
-  it('binds the node through the owner list bracket when the sealed custody crosses into the kernel', () => {
-    assert.equal(legOf(caseOf(BRACKET, bracketLedger(OWNED))), 'list_bracketed')
-  })
-
-  it('without a sealed ledger the same wire never names the bracket leg', () => {
+describe('kernel: a sealed bracket_span names no mint leg (pmr-26d5f52a1e25)', () => {
+  it('the owner list bracket with fully crossing custody selects the plain shown_record leg', () => {
+    assert.equal(legOf(caseOf(BRACKET, bracketLedger(OWNED))), 'shown_record')
     assert.equal(legOf(caseOf(BRACKET, null)), 'shown_record')
-  })
-
-  it('custody that does not cross (owner, fingerprint, missing or duplicate record) never names the bracket', () => {
-    const variants: readonly (readonly Custody[])[] = [
-      [{ id: 'l0' }, { id: 'mint', principal: 'bob\u0000tenant-b' }, { id: 'l1' }],
-      [{ id: 'l0' }, { id: 'mint' }, { id: 'l1', fp: 'alice-rotated' }],
-      [{ id: 'l0' }, { id: 'mint' }],
-      [...OWNED, { id: 'l1' }],
-    ]
-    for (const custody of variants)
-      assert.equal(
-        legOf(caseOf(BRACKET, bracketLedger(custody))),
-        'shown_record',
-        JSON.stringify(custody),
-      )
-  })
-
-  it('L0 / L1 on two broker-recorded credentials never bracket (wireHeaders)', () => {
-    const rotated = [
-      { id: 'l0' },
-      { id: 'mint' },
-      { id: 'l1', credential: 'Bearer alice-credential-2' },
-    ]
-    assert.equal(legOf(caseOf(BRACKET, bracketLedger(rotated))), 'shown_record')
-  })
-
-  it('the kernel re-proves the wire: an intruding mutation inside (L0, L1) refutes the sealed bracket', () => {
-    const intruder: Arm = {
-      id: 'other',
-      who: 'alice',
-      method: 'POST',
-      target: '/items',
-      status: 201,
-    }
-    const arms = [K_L0, K_MINT, intruder, K_L1, probe('/items/itm3x9')]
-    assert.equal(legOf(caseOf(arms, bracketLedger(OWNED))), 'shown_record')
   })
 })
 

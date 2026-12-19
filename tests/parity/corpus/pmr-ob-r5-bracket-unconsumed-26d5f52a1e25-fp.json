@@ -1,0 +1,158 @@
+{
+  "id": "pmr-ob-r5-bracket-unconsumed-26d5f52a1e25-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "pmr-ob-r5-list-bracket-unconsumed-shared-feed",
+  "description": "pmr-26d5f52a1e25 rejecting clean twin: the OB R5 list-bracket producer chain (bracket_span -> list_bracketed) was hollow, so it is removed and a sealed owner list bracket must buy no binding. The tenant-a owner creates an item through a form whose response names no id; two owner reads of the SAME unscoped list page bracket the create (L0 without the canary, L1 with the new item link and the canary). Before the probe the tenant-b member was served a shared feed page carrying the same item link and canary, so the item was already shared to the prober's tenant; the tenant-b read of /items/<id> (no tenant slot) then shows the canary while the anonymous replay is refused. The read is entitled: an id-less create binds nothing outside the PRG leg, and a list bracket alone never binds the victim object. It must stay unconfirmed through the proof-receipt and replay entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-legs.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An owner list bracket never binds an item already shared to the prober tenant",
+    "impact": "A feed page the prober tenant was served pre-probe is no proven cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An owner list bracket never binds an item already shared to the prober tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant read of the owner's form-created item returned the owner's canary while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/items/itm3x9q"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr26-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pmr26-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7p\">quarterly plan</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "",
+      "requestJson": {
+        "title": "kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d"
+      }
+    },
+    {
+      "id": "list_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm1a7p\">quarterly plan</a></li><li><a href=\"/items/itm3x9q\">kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d</a></li></ul></body></html>"
+    },
+    {
+      "id": "shared_feed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/feed",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/items/itm3x9q\">kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d</a></li></ul></body></html>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/items/itm3x9q",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>item itm3x9q</h1><p>kovo_tc_7d1f3b9e5a2c4e6f8b0d2a4c6e8f1b3d</p></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/items/itm3x9q",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"tenant-b was served the item in its feed pre-probe: the read is entitled\" }"
+  }
+}
