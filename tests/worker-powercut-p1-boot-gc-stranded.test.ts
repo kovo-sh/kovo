@@ -49,18 +49,28 @@ test('G1: a node that answers with a NEW boot id after a post-start ssh 255 is n
   assert.match(lost.kind === 'node_lost' ? lost.detail : '', /kovo-test-a rebooted \(boot_id /)
   // The same answer on the same boot (the trap removed REMOTE_TMP) leaves the job's own 255 standing.
   const same = async () => ({ code: 0, stdout: identity(BOOT, 'gone', 'gone') })
-  assert.deepEqual(await attributePostStartExit(stream(255), true, NODE, same, BOOT), { kind: 'job_exit' })
+  assert.deepEqual(await attributePostStartExit(stream(255), true, NODE, same, BOOT), {
+    kind: 'job_exit',
+  })
   // Unreachable stays node_lost; a non-255 exit and a not-started run are never probed.
   const down = async () => ({ code: null, stdout: '', error: 'timeout' })
   const unreachable = await attributePostStartExit(stream(255), true, NODE, down, BOOT)
-  assert.match(unreachable.kind === 'node_lost' ? unreachable.detail : '', /unreachable on re-probe \(timeout\)/)
-  assert.deepEqual(await attributePostStartExit(stream(1), true, NODE, rebooted, BOOT), { kind: 'job_exit' })
-  assert.deepEqual(await attributePostStartExit(stream(255), false, NODE, rebooted, BOOT), { kind: 'job_exit' })
+  assert.match(
+    unreachable.kind === 'node_lost' ? unreachable.detail : '',
+    /unreachable on re-probe \(timeout\)/,
+  )
+  assert.deepEqual(await attributePostStartExit(stream(1), true, NODE, rebooted, BOOT), {
+    kind: 'job_exit',
+  })
+  assert.deepEqual(await attributePostStartExit(stream(255), false, NODE, rebooted, BOOT), {
+    kind: 'job_exit',
+  })
   assert.equal(probes, 1)
 })
 
 test('G1: a dead owner without an exit record is node_lost; an exit record or a live owner leaves the job exit', () => {
-  const id = (owner: string, exit: string, boot = BOOT) => parseNodeIdentity(identity(boot, owner, exit))
+  const id = (owner: string, exit: string, boot = BOOT) =>
+    parseNodeIdentity(identity(boot, owner, exit))
   assert.deepEqual(classifyPostStartIdentity(BOOT, id('dead', 'none')), {
     kind: 'node_lost',
     why: 'job owner pid dead with no exit record',
@@ -104,11 +114,20 @@ const poolNode = (name: string, over: Row = {}): Row => ({
 
 test('G5: an offline node is a transient `offline` wait, never a permanent requires_<cap> refusal', () => {
   // A failed probe advertises no capability flags at all.
-  const offline = { name: 'kvm-node', host: 'kvm-node', local: false, online: false, offlineReason: 'timeout' }
+  const offline = {
+    name: 'kvm-node',
+    host: 'kvm-node',
+    local: false,
+    online: false,
+    offlineReason: 'timeout',
+  }
   const d = selectNode([offline], 'coding-worker', {}, { requiredCap: 'kvm' })
   assert.equal(d.action, 'wait', JSON.stringify(d))
   assert.equal(d.reason, 'nodes_unavailable')
-  assert.deepEqual(d.rejected?.map(r => r.reason), ['offline'])
+  assert.deepEqual(
+    d.rejected?.map(r => r.reason),
+    ['offline'],
+  )
   // An online node that truly lacks the capability still refuses permanently.
   const noKvm = poolNode('plain', { hasKvm: false })
   const both = selectNode([offline, noKvm], 'coding-worker', {}, { requiredCap: 'kvm' })
@@ -116,7 +135,10 @@ test('G5: an offline node is a transient `offline` wait, never a permanent requi
   assert.deepEqual(reasons, { plain: 'requires_kvm', 'kvm-node': 'offline' })
   assert.equal(both.reason, 'nodes_unavailable')
   // The capable node places as before once it is back online.
-  assert.equal(selectNode([poolNode('kvm-node'), noKvm], 'coding-worker', {}, { requiredCap: 'kvm' }).action, 'place')
+  assert.equal(
+    selectNode([poolNode('kvm-node'), noKvm], 'coding-worker', {}, { requiredCap: 'kvm' }).action,
+    'place',
+  )
 })
 
 // --- G7 --------------------------------------------------------------------------------------------------------
@@ -165,12 +187,28 @@ test('G7: the ledger keeps unresolved rows, skips a torn append, and only resolv
     return {}
   })
   const said: string[] = []
-  const io = { host: NODE, repoDir: '/repo', localTmp: '/l', sshTimeoutMs: 3000, sshBin: 'ssh', scpBin: 'scp' }
-  assert.equal(await recoverStrandedBundles({ ...io, execCmd: exec, env, say: l => said.push(l) }), 3)
+  const io = {
+    host: NODE,
+    repoDir: '/repo',
+    localTmp: '/l',
+    sshTimeoutMs: 3000,
+    sshBin: 'ssh',
+    scpBin: 'scp',
+  }
+  assert.equal(
+    await recoverStrandedBundles({ ...io, execCmd: exec, env, say: l => said.push(l) }),
+    3,
+  )
   const text = said.join('\n')
   assert.match(text, /unreadable row\(s\) skipped/)
-  assert.match(text, /REMOTE_BUNDLE_RECOVERED host=kovo-test-a run=run-ff0001 .* outcome=fetched ref=refs\/heads\/agents\/p1/)
-  assert.match(text, /REMOTE_BUNDLE_RECOVERED host=kovo-test-a run=run-park01 .* outcome=parked ref=refs\/kovo-stranded\/run-park01/)
+  assert.match(
+    text,
+    /REMOTE_BUNDLE_RECOVERED host=kovo-test-a run=run-ff0001 .* outcome=fetched ref=refs\/heads\/agents\/p1/,
+  )
+  assert.match(
+    text,
+    /REMOTE_BUNDLE_RECOVERED host=kovo-test-a run=run-park01 .* outcome=parked ref=refs\/kovo-stranded\/run-park01/,
+  )
   assert.match(text, /REMOTE_BUNDLE_GONE host=kovo-test-a run=run-gone01/)
   // The fast-forward fetch never forces; only the park ref (its own namespace) is forced.
   const fetches = calls.filter(c => c.cmd === 'git').map(c => c.args)
@@ -178,16 +216,31 @@ test('G7: the ledger keeps unresolved rows, skips a torn append, and only resolv
   assert.ok(!ff.includes('--force'))
   const park = fetches.find(a => String(a.at(-1)).startsWith('+refs/kovo-out/run-park01:')) ?? []
   assert.equal(park.at(-1), '+refs/kovo-out/run-park01:refs/kovo-stranded/run-park01')
-  assert.ok(!calls.some(c => c.args.some(a => a.includes('other1'))), 'another host is never touched')
-  assert.deepEqual(pendingStrandedBundles(env).pending.map(p => p.runId), ['run-other1'])
+  assert.ok(
+    !calls.some(c => c.args.some(a => a.includes('other1'))),
+    'another host is never touched',
+  )
+  assert.deepEqual(
+    pendingStrandedBundles(env).pending.map(p => p.runId),
+    ['run-other1'],
+  )
 })
 
 test('G7: a node that stops answering mid-recovery leaves every remaining row pending', async t => {
   const env = ledgerEnv(t)
   recordStrandedBundle(env, kept('run-a00001'))
   recordStrandedBundle(env, kept('run-b00001'))
-  const { exec, calls } = fakeExec(cmd => (cmd === 'ssh' ? { code: 255, stderr: 'Connection timed out' } : {}))
-  const io = { host: NODE, repoDir: '/repo', localTmp: '/l', sshTimeoutMs: 3000, sshBin: 'ssh', scpBin: 'scp' }
+  const { exec, calls } = fakeExec(cmd =>
+    cmd === 'ssh' ? { code: 255, stderr: 'Connection timed out' } : {},
+  )
+  const io = {
+    host: NODE,
+    repoDir: '/repo',
+    localTmp: '/l',
+    sshTimeoutMs: 3000,
+    sshBin: 'ssh',
+    scpBin: 'scp',
+  }
   assert.equal(await recoverStrandedBundles({ ...io, execCmd: exec, env, say: () => {} }), 0)
   assert.equal(calls.length, 1, 'the first transport failure stops the pass')
   assert.equal(pendingStrandedBundles(env).pending.length, 2)

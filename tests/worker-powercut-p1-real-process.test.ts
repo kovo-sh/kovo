@@ -117,7 +117,18 @@ function sandbox(t: TestContext) {
   }
   delete env.NODE_TEST_CONTEXT
   const run = (cmd: string) => {
-    const argv = ['remote-exec', '--host', NODE, '--node-name', NODE, '--branch', BRANCH, '--cmd', cmd, '--json']
+    const argv = [
+      'remote-exec',
+      '--host',
+      NODE,
+      '--node-name',
+      NODE,
+      '--branch',
+      BRANCH,
+      '--cmd',
+      cmd,
+      '--json',
+    ]
     const r = spawnSync(process.execPath, [join(ROOT, 'scripts/pool-scheduler.mjs'), ...argv], {
       cwd: local,
       env,
@@ -150,14 +161,21 @@ test('G1 real process: a node that rebooted under the job reports node_lost exit
   assert.equal(lost.status, 75, lost.stderr)
   assert.equal(lost.out.exitCode, 75)
   assert.equal(lost.out.reason, 'node_lost')
-  assert.match(lost.stderr, /REMOTE_NODE_LOST host=kovo-test-a exit=75 detail=".*rebooted \(boot_id /)
+  assert.match(
+    lost.stderr,
+    /REMOTE_NODE_LOST host=kovo-test-a exit=75 detail=".*rebooted \(boot_id /,
+  )
 })
 
 test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktrees and keeps every live one', async t => {
   const { remote, kt, run } = sandbox(t)
   mkdirSync(kt)
   const btimeMs = Number(/^btime (\d+)$/m.exec(readFileSync('/proc/stat', 'utf8'))?.[1]) * 1000
-  const make = (name: string, owner: string | null, o: { mtimeMs?: number; bundle?: boolean } = {}) => {
+  const make = (
+    name: string,
+    owner: string | null,
+    o: { mtimeMs?: number; bundle?: boolean } = {},
+  ) => {
     const d = join(kt, `kovo-remote-${name}`)
     mkdirSync(d)
     git(remote, 'worktree', 'add', '-q', '-b', `kovo-job-${name}`, join(d, 'wt'), 'HEAD')
@@ -192,13 +210,23 @@ test('G6 real process: the preflight GC removes dead kovo-remote-* dirs + worktr
   assert.match(report, /^remote-tmp-gc: scanned=\d+ removed=3 .*stranded=1 failed=0 boot=/m)
   assert.match(report, /removed .*kovo-remote-PRIOR1 \(prior boot 00000000-/)
   assert.match(report, /removed .*kovo-remote-DEAD01 \(owner pid \d+ dead\)/)
-  assert.match(report, /removed .*kovo-remote-LEGACY \(no owner record, last modified before this boot\)/)
+  assert.match(
+    report,
+    /removed .*kovo-remote-LEGACY \(no owner record, last modified before this boot\)/,
+  )
   for (const d of Object.values(dead)) assert.equal(existsSync(d), false, `${d} collected`)
-  for (const d of Object.values(kept)) assert.ok(existsSync(join(d, 'wt', 'a.txt')), `${d} kept intact`)
+  for (const d of Object.values(kept))
+    assert.ok(existsSync(join(d, 'wt', 'a.txt')), `${d} kept intact`)
   const list = git(remote, 'worktree', 'list', '--porcelain')
-  for (const name of Object.keys(dead)) assert.ok(!list.includes(`kovo-remote-${name}`), `${name} pruned`)
-  for (const name of Object.keys(kept)) assert.ok(list.includes(`kovo-remote-${name}/wt`), `${name} registered`)
-  assert.equal(readFileSync(join(kt, '.kovo-remote-gc.err'), 'utf8'), '', 'the GC wrote no crash output')
+  for (const name of Object.keys(dead))
+    assert.ok(!list.includes(`kovo-remote-${name}`), `${name} pruned`)
+  for (const name of Object.keys(kept))
+    assert.ok(list.includes(`kovo-remote-${name}/wt`), `${name} registered`)
+  assert.equal(
+    readFileSync(join(kt, '.kovo-remote-gc.err'), 'utf8'),
+    '',
+    'the GC wrote no crash output',
+  )
 })
 
 test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on the node's next preflight", t => {
@@ -212,13 +240,19 @@ test("G7 real process: a REMOTE_BUNDLE_KEPT result is recorded and fetched on th
   assert.equal(row?.kind, 'kept')
   assert.equal(row?.branch, BRANCH)
   assert.ok(existsSync(join(row?.remoteTmp ?? '', 'out.bundle')), 'the only copy stays on the node')
-  assert.equal(spawnSync('git', ['-C', local, 'rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`]).status, 1)
+  assert.equal(
+    spawnSync('git', ['-C', local, 'rev-parse', '-q', '--verify', `refs/heads/${BRANCH}`]).status,
+    1,
+  )
 
   // The node answers again: the next job's preflight collects the stranded result before shipping its own.
   rmSync(join(ctl, 'fail-pull'))
   const second = run('true')
   assert.equal(second.out.reason, 'pass', second.stderr)
-  assert.match(second.stderr, /REMOTE_BUNDLE_RECOVERED host=kovo-test-a .* outcome=fetched ref=refs\/heads\/agents\/p1-job/)
+  assert.match(
+    second.stderr,
+    /REMOTE_BUNDLE_RECOVERED host=kovo-test-a .* outcome=fetched ref=refs\/heads\/agents\/p1-job/,
+  )
   assert.equal(git(local, 'rev-parse', `refs/heads/${BRANCH}`), row?.sha)
   assert.equal(existsSync(row?.remoteTmp ?? ''), false, 'the remote dir is removed after the fetch')
   assert.deepEqual(
