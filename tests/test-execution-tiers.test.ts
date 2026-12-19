@@ -88,6 +88,8 @@ const git = (cwd: string, ...args: string[]): string =>
     {
       cwd,
       encoding: 'utf8',
+      // The 200-commit `--name-only` history replay outgrows Node's 1 MiB default buffer.
+      maxBuffer: 64 * 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   )
