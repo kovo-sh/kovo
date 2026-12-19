@@ -264,7 +264,11 @@ async function settleTenancy(
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
   const bound = { mode, probe, victimCanary, victimMint, victimTenant, victimSetup, baseline }
   const extras = { grantSeed, mutationMint, beforeRead, afterRead }
-  const { input: kernelInput, kernelAnchor, bindingLedger } = tenancyKernelInputOf(core, state, {
+  const {
+    input: kernelInput,
+    kernelAnchor,
+    bindingLedger,
+  } = tenancyKernelInputOf(core, state, {
     ...bound,
     ...extras,
   })
@@ -385,7 +389,10 @@ async function settleSecondaryFk(
   const { probe, fkControl } = plan
   await armPlannedNegControls(core, state, { family: 'secondary_fk', probe, fkControl })
   const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
-  const kernelInput = plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce)
+  const kernelInput = plan.kernelInput(
+    priorRunGrantsOf(core, state.exchanges).priorRunGrants,
+    quiesce,
+  )
   // The plan's bound victim seed / readback hops (their kernel exchanges, resolved back to the round's records).
   const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
   const bindingLedger = tenancyBindingLedgerOf(core, state, {

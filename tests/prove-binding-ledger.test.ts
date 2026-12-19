@@ -523,9 +523,20 @@ describe('sealBindingLedger', () => {
 
 describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', () => {
   const COOKIE = 'sid=7c1e0d4a9b2f4e18a6d3c5b7e9f1a2c4'
-  const create: Hop = { ...CREATE, wireHeaders: { cookie: COOKIE, 'x-trace': 't-1' }, role: 'owner' }
+  const create: Hop = {
+    ...CREATE,
+    wireHeaders: { cookie: COOKIE, 'x-trace': 't-1' },
+    role: 'owner',
+  }
   const read: Hop = { ...READ, wireHeaders: { cookie: COOKIE }, role: 'owner' }
-  const carrier: Hop = { id: 'carrier', sent: 7, done: 8, persona: 'bob', target: '/x/obj-5521', role: null }
+  const carrier: Hop = {
+    id: 'carrier',
+    sent: 7,
+    done: 8,
+    persona: 'bob',
+    target: '/x/obj-5521',
+    role: null,
+  }
   const order = new Map(
     [create, read, carrier].map(h => [h.id, { sentOrder: h.sent, doneOrder: h.done }]),
   )
@@ -586,7 +597,13 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
         p.credentialFingerprint,
       ]),
       [
-        ['create', 'alice\u0000tenant-a', 'owner', { cookie: COOKIE, 'x-trace': 't-1' }, 'fp-alice'],
+        [
+          'create',
+          'alice\u0000tenant-a',
+          'owner',
+          { cookie: COOKIE, 'x-trace': 't-1' },
+          'fp-alice',
+        ],
         ['read', 'alice\u0000tenant-a', 'owner', { cookie: COOKIE }, 'fp-alice'],
         ['carrier', 'bob\u0000tenant-b', null, {}, 'fp-bob'],
       ],
@@ -623,10 +640,17 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     const replayed = parseKernelInputSnapshot(json)
     const [p0, p1] = replayed?.bindingLedger?.principals ?? []
     assert.equal(p0?.roleTier, 'owner')
-    assert.equal(p0?.wireHeaders.cookie, p1?.wireHeaders.cookie, 'one credential stays one principal')
+    assert.equal(
+      p0?.wireHeaders.cookie,
+      p1?.wireHeaders.cookie,
+      'one credential stays one principal',
+    )
     assert.notEqual(p0?.credentialFingerprint, 'fp-alice')
     assert.equal(p0?.credentialFingerprint, p1?.credentialFingerprint)
     const broken = { ...snapshot, bindingLedger: { ...sealed, principals: [{ span: null }] } }
-    assert.equal(parseKernelInputSnapshot(JSON.stringify(inlineKernelInputSnapshot(broken as never))), null)
+    assert.equal(
+      parseKernelInputSnapshot(JSON.stringify(inlineKernelInputSnapshot(broken as never))),
+      null,
+    )
   })
 })

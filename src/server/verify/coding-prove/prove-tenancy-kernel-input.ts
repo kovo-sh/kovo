@@ -160,7 +160,12 @@ export function tenancyKernelInputOf(
     ...originQuiesceInputOf(quiesce),
     ...(peerIsolation ? { peerIsolation: true } : {}),
   }
-  const bindingLedger = tenancyBindingLedgerOf(core, state, { ...facts, victimSetup, beforeRead, afterRead })
+  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+    ...facts,
+    victimSetup,
+    beforeRead,
+    afterRead,
+  })
   return { input, kernelAnchor, bindingLedger }
 }
 
