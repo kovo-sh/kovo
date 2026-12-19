@@ -115,11 +115,10 @@ import {
 import {
   type KernelReviewerRoute,
   clearOpusOutage,
+  dispatchReviewRoute,
   formatKernelReviewRoute,
-  nextKernelReviewRoute,
   recordOpusOutage,
 } from './kernel-review-route.mts'
-import { openAgyNodeStore } from './agy-node-registry.mts'
 import {
   KERNEL_REVIEW_MODEL,
   KERNEL_REVIEW_NEON_MODEL,
@@ -348,20 +347,10 @@ export async function dispatchKernelPostReviews(
         }
       }
       // R305-GEMINI-SPILLOVER: Opus, Neon on a non-coordinator AgY node during an Opus outage, or wait (no row).
-      let route: KernelReviewerRoute = { kind: 'opus' }
-      if (!o.dryRun) {
-        const nodes = () => openAgyNodeStore({ env }).nodes()
-        const stateDir = resolveStateDir(env)
-        const d = nextKernelReviewRoute({ stateDir, reviewId: id, nodes, now: Date.now() })
-        const line = `id=${id} ${formatKernelReviewRoute(d.route)}${d.probe ? ' opus_probe=1' : ''}`
-        if (d.route.kind === 'wait') {
-          out.push({ kind: 'deferred_reviewer_route', id, reason: d.route.reason })
-          say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE_WAIT ${line}`)
-          continue
-        }
-        if (d.route.kind === 'neon' || d.probe)
-          say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE ${line}`)
-        route = d.route
+      const route = o.dryRun ? ({ kind: 'opus' } as const) : dispatchReviewRoute(env, id, say)
+      if (route.kind === 'wait') {
+        out.push({ kind: 'deferred_reviewer_route', id, reason: route.reason })
+        continue
       }
       probing = outage
       claimed.add(id)

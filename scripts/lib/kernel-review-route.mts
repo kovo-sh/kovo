@@ -21,8 +21,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './coord-backlog.mts'
 import { withFileLockSync } from './file-lock.mts'
-import { LOCAL_NODE, type AgyNodeRecord, selectGeminiSpillover } from './agy-node-registry.mts'
-import { ledgerPath, readLedger } from './post-merge-review-ledger.mts'
+import {
+  LOCAL_NODE,
+  type AgyNodeRecord,
+  openAgyNodeStore,
+  selectGeminiSpillover,
+} from './agy-node-registry.mts'
+import { ledgerPath, readLedger, resolveStateDir } from './post-merge-review-ledger.mts'
 import { foldReviewStates } from './post-merge-review-state.mts'
 
 /** R305-GEMINI-SPILLOVER operator threshold: summed remote Gemini quota (percent) that admits a Neon reviewer. */
@@ -223,6 +228,25 @@ export function nextKernelReviewRoute(o: {
     const last = { at, reviewId: o.reviewId, route: formatKernelReviewRoute(decision.route) }
     return { doc: { ...doc, opusOutage, last }, value: decision }
   })
+}
+
+/**
+ * The post-merge dispatcher's decision for review `id` over the production AgY registry and gate state dir, with its
+ * telemetry line (`R305_POST_MERGE_ROUTE_WAIT` for a wait; `R305_POST_MERGE_ROUTE` for neon or an Opus probe).
+ */
+export function dispatchReviewRoute(
+  env: NodeJS.ProcessEnv,
+  id: string,
+  say: (line: string) => void,
+): KernelReviewRoute {
+  const nodes = () => openAgyNodeStore({ env }).nodes()
+  const stateDir = resolveStateDir(env)
+  const d = nextKernelReviewRoute({ stateDir, reviewId: id, nodes, now: Date.now() })
+  const line = `id=${id} ${formatKernelReviewRoute(d.route)}${d.probe ? ' opus_probe=1' : ''}`
+  if (d.route.kind === 'wait') say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE_WAIT ${line}`)
+  else if (d.route.kind === 'neon' || d.probe)
+    say(`[kernel-post-merge-review] R305_POST_MERGE_ROUTE ${line}`)
+  return d.route
 }
 
 /** A reviewer session proved an Opus outage: open it (first) or re-stamp it (the cadence restarts). */
