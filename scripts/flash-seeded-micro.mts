@@ -26,6 +26,14 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
+import {
+  type ChildExit,
+  childVerdict,
+  closeExit,
+  foldInfraVerdict,
+  type InfraVerdict,
+} from './lib/merge-infra-verdict.mts'
+
 const REPO_CLI = fileURLToPath(new URL('./cli.ts', import.meta.url))
 /** Per-GET preflight ceiling: a warm local container answers in milliseconds; a cold one is refused, not waited on. */
 const PREFLIGHT_TIMEOUT_MS = 2_000
@@ -249,12 +257,18 @@ async function preflightTwin(t: TwinSpec): Promise<TwinPreflight> {
 
 // ---- scans ---------------------------------------------------------------------------------------------------------
 
-interface TwinScan {
-  readonly twin: Twin
-  readonly exitCode: number | null
-  readonly signal: string | null
+/** An attested scan: `kovo scan` exited 0 (no finding at `--fail-on`) or 2 (findings), plus its SARIF rows. */
+interface ScanResult {
+  readonly findings: boolean
   /** SARIF result rows (confirmed / static_verified findings); `null` = no readable SARIF. */
   readonly confirmed: number | null
+}
+
+interface TwinScan {
+  readonly twin: Twin
+  readonly exit: ChildExit
+  /** Inconclusive on a spawn failure, signal, or any exit other than 0 / 2: never an attested scan. */
+  readonly result: InfraVerdict<ScanResult>
   readonly sarif: string
 }
 
@@ -296,25 +310,39 @@ function scanTwin(a: MicroArgs, t: TwinSpec): Promise<TwinScan> {
     '--output-dir',
     dir,
   ]
-  return new Promise((done, fail) => {
+  return new Promise(done => {
+    const settle = (exit: ChildExit): void =>
+      done({
+        twin: t.twin,
+        exit,
+        result: childVerdict(exit, `kovo scan (${t.twin})`, code =>
+          code === 0 || code === 2
+            ? { findings: code === 2, confirmed: sarifResultCount(sarif) }
+            : null,
+        ),
+        sarif,
+      })
     // Scan logs go to stderr so `--json` stdout stays one machine-readable document.
     const child = spawn(process.execPath, argv, { stdio: ['ignore', 2, 2] })
-    child.once('error', fail)
-    child.once('close', (exitCode, signal) =>
-      done({ twin: t.twin, exitCode, signal, confirmed: sarifResultCount(sarif), sarif }),
-    )
+    child.once('error', err => settle({ kind: 'spawn_error', message: err.message }))
+    child.once('close', (code, signal) => settle(closeExit(code, signal, '')))
   })
 }
 
 type MicroVerdict = 'clean' | 'clean_twin_fp' | 'scan_failed' | 'preflight_refused'
 
-/** A twin scan is attested only on exit 0 / 2 with a readable SARIF. */
-const scanFailed = (s: TwinScan): boolean =>
-  (s.exitCode !== 0 && s.exitCode !== 2) || s.confirmed === null
+/** The attested scan of a twin, or `null` when it named no verdict (crash / spawn failure / unexpected exit). */
+const attested = (s: TwinScan): ScanResult | null =>
+  foldInfraVerdict<ScanResult, ScanResult | null>(s.result, {
+    conclusive: r => r,
+    inconclusive: () => null,
+  })
 
+/** Any clean-twin finding is a false positive; otherwise both twins need an attested scan with readable SARIF. */
 function verdictOf(vulnerable: TwinScan, clean: TwinScan): MicroVerdict {
-  if (clean.exitCode === 2 || (clean.confirmed ?? 0) > 0) return 'clean_twin_fp'
-  return scanFailed(vulnerable) || scanFailed(clean) ? 'scan_failed' : 'clean'
+  const [v, c] = [attested(vulnerable), attested(clean)]
+  if (c !== null && (c.findings || (c.confirmed ?? 0) > 0)) return 'clean_twin_fp'
+  return v?.confirmed == null || c?.confirmed == null ? 'scan_failed' : 'clean'
 }
 
 const EXIT_OF: Readonly<Record<MicroVerdict, number>> = {
