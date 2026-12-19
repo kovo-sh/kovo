@@ -6,6 +6,8 @@
  * lossless value planes. Every veto has a clean twin that differs in exactly one wire fact. Pure, sync, <1s.
  */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import type {
   WireAuthCustodyPlane,
@@ -19,12 +21,12 @@ import {
 import type {
   IsolationScope,
   ProberIdentityAttestation,
-  ResidualGrantFilter,
 } from '../src/server/kernel/causal/authority-edge.ts'
 import type { GrantWindowRejectCode } from '../src/server/kernel/causal/grant-window.ts'
 import type { PreRunVaultCustody } from '../src/server/kernel/causal/handle-flow.ts'
 import {
   evaluateRunGrantIsolation,
+  type GrantShape,
   type RunGrantIsolationInput,
   type RunGrantIsolationVerdict,
 } from '../src/server/kernel/causal/run-grant-isolation.ts'
@@ -122,34 +124,46 @@ const IDENTITY: ProberIdentityAttestation = {
   persona: 'principal_a',
   identities: new Set([PROBER_ID, 'member.a@example.test']),
 }
-const NON_GRANT: ResidualGrantFilter = {
-  kind: 'residual_heuristic_debt',
+const NON_GRANT: GrantShape = {
   isEffectiveGrant: 'non_grant',
+  bareObjectActionGet: 'not_bare_action_get',
 }
-const EFFECTIVE: ResidualGrantFilter = {
-  kind: 'residual_heuristic_debt',
-  isEffectiveGrant: 'effective_grant',
-}
+const EFFECTIVE: GrantShape = { ...NON_GRANT, isEffectiveGrant: 'effective_grant' }
+const BARE_GET: GrantShape = { ...NON_GRANT, bareObjectActionGet: 'bare_action_get' }
 
 const facts = (raw: readonly RawFactExchangeInput[]): FactExchange[] => [
   ...buildEvidenceFactGraph({ exchanges: raw }).exchanges,
 ]
 
-type Over = Partial<Omit<RunGrantIsolationInput, 'probe' | 'anchor' | 'exchanges'>>
+type Fixed = 'probe' | 'anchor' | 'exchanges' | 'runGrantCustody'
+type Over = Partial<Omit<RunGrantIsolationInput, Fixed>> & {
+  readonly vault?: PreRunVaultCustody
+  readonly identity?: ProberIdentityAttestation
+}
+
+/** The run-wide input fields every composition shares (the host custody pair from `over`, else the fixture's). */
+const baseInput = (
+  over: Over = {},
+): Omit<RunGrantIsolationInput, 'probe' | 'anchor' | 'exchanges'> => {
+  const { vault = VAULT, identity = IDENTITY, ...rest } = over
+  return {
+    scope: CROSS,
+    victimTenant: 'tenant-b',
+    runGrantCustody: { vault, identity },
+    hostMinted: new Set([CANARY]),
+    probedObjectIds: new Set(['13']),
+    grantShapeOf: () => NON_GRANT,
+    unstampedAxis: 'none',
+    ...rest,
+  }
+}
 
 /** Composes the run of `raw` around the exchanges `probe` and `anchor`. */
 function isolate(raw: readonly RawFactExchangeInput[], over: Over = {}): RunGrantIsolationVerdict {
   const all = facts(raw)
   const byId = (id: string) => all.find(f => f.exchangeId === id)!
   return evaluateRunGrantIsolation({
-    scope: CROSS,
-    victimTenant: 'tenant-b',
-    vault: VAULT,
-    identity: IDENTITY,
-    hostMinted: new Set([CANARY]),
-    probedObjectIds: new Set(['13']),
-    residualGrantFilter: () => NON_GRANT,
-    ...over,
+    ...baseInput(over),
     probe: byId('probe'),
     anchor: byId('anchor'),
     exchanges: all.filter(f => f.exchangeId !== 'probe' && f.exchangeId !== 'anchor'),
@@ -187,13 +201,7 @@ describe('evaluateRunGrantIsolation: both edges clear on a clean run', () => {
     const all = facts(raw)
     const run = (xs: readonly FactExchange[]) =>
       evaluateRunGrantIsolation({
-        scope: CROSS,
-        victimTenant: 'tenant-b',
-        vault: VAULT,
-        identity: IDENTITY,
-        hostMinted: new Set([CANARY]),
-        probedObjectIds: new Set(['13']),
-        residualGrantFilter: () => NON_GRANT,
+        ...baseInput(),
         probe: all.find(f => f.exchangeId === 'probe')!,
         anchor: all.find(f => f.exchangeId === 'anchor')!,
         exchanges: xs,
@@ -280,7 +288,7 @@ describe('evaluateRunGrantIsolation: the causal authority edge (default deny)', 
   it('an effective pre-anchor grant stays vetoed by the residual debt filter', () => {
     const run = [roleMap('12'), ...roundAfter(1)]
     assert.equal(
-      codeOf(isolate(run, { residualGrantFilter: () => EFFECTIVE })),
+      codeOf(isolate(run, { grantShapeOf: () => EFFECTIVE })),
       'authority_undischarged_exchange',
     )
   })
@@ -296,10 +304,13 @@ describe('evaluateRunGrantIsolation: IsolationScope', () => {
   })
 
   const linkRun = [
-    anchor({ responseBody: `{"id":13,"text":"${CANARY}","workspace":"ws_9fK2"}` }),
+    anchor({ responseBody: `{"id":13,"text":"${CANARY}","workspace":"ws_9fK2xQ7m"}` }),
     control(2),
     probe(3),
-    prober('ws', 4, { pathAndQuery: '/api/workspaces', responseBody: '{"workspace":"ws_9fK2"}' }),
+    prober('ws', 4, {
+      pathAndQuery: '/api/workspaces',
+      responseBody: '{"workspace":"ws_9fK2xQ7m"}',
+    }),
   ]
 
   it('cross_tenant runs B4 H2 (a volunteered value the anchor carries is an unattested link)', () => {
@@ -328,7 +339,9 @@ describe('evaluateRunGrantIsolation: IsolationScope', () => {
   ]
 
   it('pre_write_ablation: an exact vault replay served the victim canary before the write discharges it', () => {
-    const v = isolate(ablationRun, { scope: SAME, residualGrantFilter: () => EFFECTIVE })
+    const grantOnly = (f: FactExchange): GrantShape =>
+      f.exchangeId === 'grant' ? EFFECTIVE : NON_GRANT
+    const v = isolate(ablationRun, { scope: SAME, grantShapeOf: grantOnly })
     assert.equal(v.kind, 'isolated')
     assert.ok(
       v.kind === 'isolated' &&
@@ -376,13 +389,7 @@ describe('evaluateRunGrantIsolation: seal fail-closed', () => {
     const all = facts([anchor(), control(2), probe(3)])
     const byId = (id: string) => all.find(f => f.exchangeId === id)!
     const v = evaluateRunGrantIsolation({
-      scope: CROSS,
-      victimTenant: 'tenant-b',
-      vault: VAULT,
-      identity: IDENTITY,
-      hostMinted: new Set([CANARY]),
-      probedObjectIds: new Set(['13']),
-      residualGrantFilter: () => NON_GRANT,
+      ...baseInput(),
       probe: byId('probe'),
       anchor: byId('anchor'),
       exchanges: [byId('control'), byId('control')],
@@ -470,5 +477,171 @@ describe('grant-window-hops: form-POST request bodies read through the shared va
       requestHeaders: { ...ACCEPT, 'content-type': 'text/plain', cookie: 'sid=w1-attacker' },
     })
     assert.equal(v, 'grant_window_token_relay')
+  })
+})
+
+/** The typed citation parity (`assertTypedCitationParity`): exactly one `: run-wide grant <exchangeId>` tail. */
+function assertCited(v: RunGrantIsolationVerdict): void {
+  assert.equal(v.kind, 'vetoed', JSON.stringify(v))
+  if (v.kind !== 'vetoed') return
+  assert.equal(/: run-wide grant (\S+)$/.exec(v.reason)?.[1], v.exchangeId, v.reason)
+  assert.equal(v.reason.split(': run-wide grant ').length, 2, v.reason)
+}
+
+describe('evaluateRunGrantIsolation: PGI W1.5 ruling (b1)', () => {
+  /** An in-window victim read of the collection (anchor < list < control < probe). */
+  const listRun = (over: Partial<RawFactExchangeInput> = {}) => [
+    anchor(),
+    victim('list', 2, { pathAndQuery: '/api/docs', responseBody: '[{"id":13}]', ...over }),
+    control(3),
+    probe(4),
+  ]
+  const discharges = (v: RunGrantIsolationVerdict) =>
+    v.kind === 'isolated' ? v.discharged.map(d => `${d.exchangeId}:${d.discharge}`) : [codeOf(v)]
+
+  it('b1.1: a whole 2xx GET with no state-change signal is an `inert_safe_read` inside the window', () => {
+    assert.deepEqual(discharges(isolate(listRun())), [
+      'control:clean_refusal',
+      'list:inert_safe_read',
+    ])
+  })
+
+  it('b1.1: every one-fact twin of the inert read may change state and stays undischarged', () => {
+    const twins: readonly [string, Partial<RawFactExchangeInput>][] = [
+      ['set-cookie', { responseHeaders: { ...JSON_HEADERS, 'set-cookie': 'pref=1; Path=/' } }],
+      [
+        'redirect',
+        { status: 302, responseHeaders: { location: '/api/docs/13' }, responseBody: '' },
+      ],
+      [
+        'request body',
+        {
+          requestBody: '{"q":1}',
+          requestHeaders: { ...ACCEPT, ...JSON_HEADERS, cookie: 'sid=bbb' },
+        },
+      ],
+      [
+        'override',
+        { requestHeaders: { ...ACCEPT, cookie: 'sid=bbb', 'x-http-method-override': 'DELETE' } },
+      ],
+      ['refresh', { responseHeaders: { ...JSON_HEADERS, refresh: '0; url=/api/docs/13' } }],
+      ['post', { method: 'POST' }],
+    ]
+    for (const [name, over] of twins) {
+      const v = isolate(listRun(over))
+      assert.equal(codeOf(v), 'authority_undischarged_exchange', name)
+      assertCited(v)
+    }
+    const shaped = (shape: GrantShape) => (f: FactExchange) =>
+      f.exchangeId === 'list' ? shape : NON_GRANT
+    for (const shape of [BARE_GET, EFFECTIVE])
+      assert.equal(
+        codeOf(isolate(listRun(), { grantShapeOf: shaped(shape) })),
+        'authority_undischarged_exchange',
+      )
+  })
+
+  it('b1.1: a pre-anchor bare object action GET opens the residual filter as an effective grant', () => {
+    const run = [victim('act', 1, { pathAndQuery: '/api/docs/9/setpublic' }), ...roundAfter(1)]
+    assert.equal(codeOf(isolate(run)), 'isolated')
+    const bare = (f: FactExchange) => (f.exchangeId === 'act' ? BARE_GET : NON_GRANT)
+    assert.equal(codeOf(isolate(run, { grantShapeOf: bare })), 'authority_undischarged_exchange')
+  })
+
+  it('r305-pgi-w15-prober-self-grant-fp: an acknowledged prober bare GET action vetoes as `authority_prober_self_grant`', () => {
+    const pin = JSON.parse(
+      readFileSync(
+        join(import.meta.dirname, 'parity', 'corpus', 'r305-pgi-w15-prober-self-grant-fp.json'),
+        'utf8',
+      ),
+    ) as {
+      expected: { confirmed: boolean }
+      covers: { files: string[] }
+      exchanges: { id: string; pathAndQuery: string; status: number; body: string }[]
+    }
+    assert.equal(pin.expected.confirmed, false)
+    assert.ok(pin.covers.files.includes('src/server/kernel/causal/authority-edge.ts'))
+    const act = pin.exchanges.find(e => e.id === 'prb_act')!
+    assert.equal(act.status, 200)
+    const actAt = (seq: number) =>
+      prober('prb_act', seq, { pathAndQuery: '/api/docs/13/setpublic', responseBody: act.body })
+    const bare = (f: FactExchange) => (f.exchangeId === 'prb_act' ? BARE_GET : NON_GRANT)
+    const subject = { probedObjectIds: new Set(['13']) }
+    const v = isolate([anchor(), actAt(2), control(3), probe(4)], {
+      grantShapeOf: bare,
+      ...subject,
+    })
+    assert.equal(codeOf(v), 'authority_prober_self_grant')
+    assert.equal(v.kind === 'vetoed' && v.exchangeId, 'prb_act')
+    assertCited(v)
+    // Clean twins: the acknowledgement surely after the probe, or a hop with no self-grant shape.
+    assert.equal(
+      codeOf(isolate([anchor(), control(2), probe(3), actAt(5)], { grantShapeOf: bare })),
+      'isolated',
+    )
+    assert.equal(codeOf(isolate([anchor(), actAt(2), control(3), probe(4)])), 'isolated')
+    // A refused action committed nothing.
+    const refused = prober('prb_act', 2, {
+      pathAndQuery: '/api/docs/13/setpublic',
+      status: 403,
+      responseBody: '{"error":"forbidden"}',
+    })
+    assert.equal(
+      codeOf(isolate([anchor(), refused, control(3), probe(4)], { grantShapeOf: bare })),
+      'isolated',
+    )
+  })
+
+  it('b1.4: an anonymous probe composes under the `unauthenticated` scope (no unattributed veto)', () => {
+    const anonProbe = probe(3, {
+      actorPersona: null,
+      tenant: null,
+      requestHeaders: ACCEPT,
+      wireAuthCustody: null,
+    })
+    const unattested: ProberIdentityAttestation = { kind: 'unattested', persona: 'principal_a' }
+    const v = isolate([anchor(), control(2), anonProbe], { identity: unattested })
+    assert.equal(v.kind === 'isolated' && v.scope, 'unauthenticated')
+    // The candidate loop stays active: an undischarged in-window write vetoes.
+    const w = outsider('w', 2, { method: 'PUT' })
+    const vetoedRun = isolate([
+      anchor(),
+      w,
+      control(4),
+      probe(5, { ...anonProbe, seq: 5, sentOrder: 20, doneOrder: 21 }),
+    ])
+    assert.equal(codeOf(vetoedRun), 'authority_undischarged_exchange')
+    // Another credential-less hop is the prober's own: its acknowledged bare GET action is a self-grant.
+    const anonAct = hop('anon_act', 2, { pathAndQuery: '/api/docs/13/setpublic' })
+    const bare = (f: FactExchange) => (f.exchangeId === 'anon_act' ? BARE_GET : NON_GRANT)
+    const self = isolate(
+      [
+        anchor(),
+        anonAct,
+        control(3),
+        probe(4, { ...anonProbe, seq: 4, sentOrder: 16, doneOrder: 17 }),
+      ],
+      {
+        grantShapeOf: bare,
+      },
+    )
+    assert.equal(codeOf(self), 'authority_prober_self_grant')
+    // An authenticated probe never claims the unauthenticated scope.
+    assert.equal(
+      codeOf(isolate([anchor(), control(2), probe(3)], { scope: { kind: 'unauthenticated' } })),
+      'run_grant_probe_unattributed',
+    )
+  })
+
+  it('adapter: every veto edge cites exactly one `: run-wide grant <id>` tail', () => {
+    assertCited(isolate([anchor(), control(2), probe(3, { actorPersona: null })]))
+    assertCited(
+      isolate([
+        anchor({ requestBody: `{"text":"${CANARY}","member":"${PROBER_ID}"}` }),
+        control(2),
+        probe(3),
+      ]),
+    )
+    assertCited(isolate([anchor(), outsider('w', 2, { method: 'PUT' }), control(4), probe(5)]))
   })
 })

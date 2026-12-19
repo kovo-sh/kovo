@@ -60,6 +60,9 @@ const plane = (held: readonly string[] | null, readings: readonly string[] = [])
     : { kind: 'read', held: new Set(held), readings: new Set(readings) }
 const set = (vs: readonly string[] | null): ReadonlySet<string> | null =>
   vs === null ? null : new Set(vs)
+/** Request-path slots of a target (slot 0 precedes the leading `/`; an empty segment reads nothing). */
+const pathSlots = (target: string): readonly ReadonlySet<string>[] =>
+  target.split('/').map(seg => new Set(seg === '' ? [] : [seg]))
 
 function stamp<T extends { readonly id: string }>(
   x: T,
@@ -73,7 +76,12 @@ function stamp<T extends { readonly id: string }>(
 const PROBE_REQUEST = { method: 'GET', target: '/api/v1/ledgers/5' } as const
 
 const ANCHOR: AuthorityAnchor = stamp(
-  { id: 'anchor', sent: plane([]), issued: set([OBJ, 'tenant-a', CANARY, 'ws_1']) },
+  {
+    id: 'anchor',
+    sent: plane([]),
+    requestPath: pathSlots('/api/v1/ledgers'),
+    issued: set([OBJ, 'tenant-a', CANARY, 'ws_9fK2xQ7m']),
+  },
   [10, 11],
 )
 const PROBE: AuthorityProbe = stamp(
@@ -82,6 +90,7 @@ const PROBE: AuthorityProbe = stamp(
     persona: PROBER,
     custody: VAULT,
     sent: plane([OBJ]),
+    requestPath: pathSlots('/api/v1/ledgers/5'),
     issued: set([OBJ, 'tenant-a', CANARY]),
   },
   [50, 51],
@@ -99,6 +108,7 @@ interface CandSpec {
   readonly readings?: readonly string[]
   readonly issued?: readonly string[] | null
   readonly grant?: 'effective_grant' | 'non_grant'
+  readonly readSafety?: AuthorityCandidate['readSafety']['kind']
 }
 const cand = (id: string, s: CandSpec): AuthorityCandidate =>
   stamp(
@@ -113,6 +123,7 @@ const cand = (id: string, s: CandSpec): AuthorityCandidate =>
         kind: 'residual_heuristic_debt',
         isEffectiveGrant: s.grant ?? 'non_grant',
       },
+      readSafety: { kind: s.readSafety ?? 'may_change_state' },
     },
     s.span,
     s.epoch,
@@ -124,7 +135,20 @@ const hop = (
   issued: readonly string[] | null,
   sent: readonly string[] = [],
   refusal: AuthorityProberHop['refusal'] = 'may_have_taken_effect',
-): AuthorityProberHop => stamp({ id, refusal, sent: plane(sent), issued: set(issued) }, span)
+  more: Partial<Pick<AuthorityProberHop, 'operation' | 'selfGrant' | 'requestPath'>> = {},
+): AuthorityProberHop =>
+  stamp(
+    {
+      id,
+      refusal,
+      operation: more.operation ?? 'read',
+      selfGrant: more.selfGrant ?? 'no_self_grant',
+      sent: plane(sent),
+      requestPath: more.requestPath ?? [],
+      issued: set(issued),
+    },
+    span,
+  )
 
 interface ReplaySpec {
   readonly span: Span
@@ -250,7 +274,10 @@ describe('authority-edge: window and identity premises', () => {
 
   it('an anchor naming a prober identity vetoes (folded: zero padding, NFKC, case); handle_squat skips it', () => {
     const named = (issued: readonly string[]): AuthorityAnchor =>
-      stamp({ id: `anchor-${issued.join('-')}`, sent: plane([]), issued: set(issued) }, [10, 11])
+      stamp(
+        { id: `anchor-${issued.join('-')}`, sent: plane([]), requestPath: [], issued: set(issued) },
+        [10, 11],
+      )
     vetoed(run({ anchor: named([OBJ, '007']) }), 'authority_prober_identity_in_anchor')
     vetoed(
       run({ anchor: named([OBJ, 'MEMBER.B@EXAMPLE.TEST']) }),
@@ -263,7 +290,10 @@ describe('authority-edge: window and identity premises', () => {
     )
     assert.deepEqual(isolated(run({ scope: SQUAT, anchor: named([OBJ, PROBER_ID]) })), [])
     // A cut anchor response may name one.
-    const cut = stamp({ id: 'anchor-cut', sent: plane([]), issued: null }, [10, 11])
+    const cut = stamp(
+      { id: 'anchor-cut', sent: plane([]), requestPath: [], issued: null },
+      [10, 11],
+    )
     vetoed(run({ anchor: cut }), 'authority_prober_identity_in_anchor')
     // An owner directory read never strips an identity: the tenant handle is the only same_tenant exemption.
     assert.deepEqual(isolated(run({ scope: SAME, anchor: named([OBJ, TENANT]) })), [])
@@ -515,21 +545,24 @@ describe('authority-edge: pre-anchor Residual Heuristic (Debt) and first-sightin
 
 describe('authority-edge: B4 H2 unattested cross-tenant link (cross_tenant only)', () => {
   it('a prober hop volunteered a value the anchor carries: veto in cross_tenant, never in same_tenant / handle_squat', () => {
-    const ws = hop('h-ws', [20, 21], ['ws_1'])
+    const ws = hop('h-ws', [20, 21], ['ws_9fK2xQ7m'])
     vetoed(run({ proberHops: [ws] }), 'authority_unattested_link', 'h-ws')
     assert.equal(run({ scope: SAME, proberHops: [ws] }).kind, 'isolated')
     assert.equal(run({ scope: SQUAT, proberHops: [ws] }).kind, 'isolated')
     // A hop surely after the probe is no exception.
-    vetoed(run({ proberHops: [hop('h-ws-late', [60, 61], ['ws_1'])] }), 'authority_unattested_link')
+    vetoed(
+      run({ proberHops: [hop('h-ws-late', [60, 61], ['ws_9fK2xQ7m'])] }),
+      'authority_unattested_link',
+    )
   })
 
   it('clean twins: the hop sent the value itself, was refused, or got an unrelated value', () => {
     assert.equal(
-      run({ proberHops: [hop('h-echo', [20, 21], ['ws_1'], ['ws_1'])] }).kind,
+      run({ proberHops: [hop('h-echo', [20, 21], ['ws_9fK2xQ7m'], ['ws_9fK2xQ7m'])] }).kind,
       'isolated',
     )
     assert.equal(
-      run({ proberHops: [hop('h-refused', [20, 21], ['ws_1'], [], 'clean_refusal')] }).kind,
+      run({ proberHops: [hop('h-refused', [20, 21], ['ws_9fK2xQ7m'], [], 'clean_refusal')] }).kind,
       'isolated',
     )
     assert.equal(
@@ -547,12 +580,12 @@ describe('authority-edge: B4 H2 unattested cross-tenant link (cross_tenant only)
   })
 
   it('an owner run-wide request carrying a volunteered value is a carrier too', () => {
-    const owner = cand('w-owner-req', { span: [2, 3], sent: ['grp_44'] })
-    const got = hop('h-grp', [20, 21], ['grp_44'])
+    const owner = cand('w-owner-req', { span: [2, 3], sent: ['grp_7Hq2Lm9'] })
+    const got = hop('h-grp', [20, 21], ['grp_7Hq2Lm9'])
     vetoed(run({ candidates: [owner], proberHops: [got] }), 'authority_unattested_link', 'h-grp')
     const outsider = cand('w-out-req', {
       span: [2, 3],
-      sent: ['grp_44'],
+      sent: ['grp_7Hq2Lm9'],
       actor: { grantor: 'outsider', persona: 'principal_c' },
     })
     assert.equal(run({ candidates: [outsider], proberHops: [got] }).kind, 'isolated')
@@ -600,5 +633,185 @@ describe('authority-edge: determinism and the R3-05 corpus pin', () => {
         })
         assert.equal(run({ candidates: [w] }).kind, 'vetoed', w.id)
       }
+  })
+})
+
+describe('authority-edge: PGI W1.5 ruling (b1)', () => {
+  const UNAUTH: IsolationScope = { kind: 'unauthenticated' }
+  const WS = 'ws_9fK2xQ7m'
+
+  it('b1.1: an in-window inert safe read clears as `inert_safe_read`; a may-change-state twin stays undischarged', () => {
+    const inert = cand('w-inert', { span: [20, 21], method: 'GET', readSafety: 'inert_safe_read' })
+    assert.deepEqual(isolated(run({ candidates: [inert] })), [
+      { exchangeId: 'w-inert', discharge: 'inert_safe_read' },
+    ])
+    const twin = cand('w-inert-twin', { span: [20, 21], method: 'GET' })
+    vetoed(run({ candidates: [twin] }), 'authority_undischarged_exchange', 'w-inert-twin')
+  })
+
+  it('b1.1: an inert read still answers the wire (blind plane, named identity, minted value)', () => {
+    const at = { span: [20, 21] as const, method: 'GET', readSafety: 'inert_safe_read' as const }
+    vetoed(run({ candidates: [cand('w-i-blind', { ...at, sent: null })] }), 'authority_blind_plane')
+    vetoed(
+      run({ candidates: [cand('w-i-id', { ...at, sent: [PROBER_EMAIL] })] }),
+      'authority_prober_identity_named',
+    )
+    const probe = stamp(
+      { ...PROBE, id: 'probe-i-mint', sent: plane([OBJ, 'inv_7Hq2Lm9xK']) },
+      [50, 51],
+    )
+    vetoed(
+      run({ probe, candidates: [cand('w-i-mint', { ...at, issued: ['inv_7Hq2Lm9xK'] })] }),
+      'authority_minted_value_redeemed',
+    )
+  })
+
+  it('b1.1 `authority_prober_self_grant`: a prober hop that may have granted itself vetoes unless surely after the probe', () => {
+    const self = hop('h-self', [20, 21], [], [], 'may_have_taken_effect', {
+      selfGrant: 'may_self_grant',
+    })
+    vetoed(run({ proberHops: [self] }), 'authority_prober_self_grant', 'h-self')
+    vetoed(run({ scope: SAME, proberHops: [self] }), 'authority_prober_self_grant')
+    // Pre-anchor and unstamped self-grants are never cleared by order.
+    vetoed(
+      run({
+        proberHops: [
+          hop('h-self-early', [2, 3], [], [], undefined, { selfGrant: 'may_self_grant' }),
+        ],
+      }),
+      'authority_prober_self_grant',
+    )
+    vetoed(
+      run({
+        proberHops: [hop('h-self-uns', null, [], [], undefined, { selfGrant: 'may_self_grant' })],
+      }),
+      'authority_prober_self_grant',
+    )
+    // Clean twins: surely after the probe, or no self-grant shape.
+    const late = hop('h-self-late', [60, 61], [], [], undefined, { selfGrant: 'may_self_grant' })
+    assert.deepEqual(isolated(run({ proberHops: [late] })), [])
+    assert.deepEqual(isolated(run({ proberHops: [hop('h-plain', [20, 21], [])] })), [])
+  })
+
+  it('b1.2: an ancestor id the anchor request path held at the same slot is never a minted redemption', () => {
+    const ORG = 'org_4Tn8Qe2Wd'
+    const anchor = stamp(
+      { ...ANCHOR, id: 'anchor-org', requestPath: pathSlots(`/api/orgs/${ORG}/docs`) },
+      [10, 11],
+    )
+    const probe = stamp(
+      {
+        ...PROBE,
+        id: 'probe-org',
+        sent: plane([OBJ, ORG]),
+        requestPath: pathSlots(`/api/orgs/${ORG}/docs/5`),
+      },
+      [50, 51],
+    )
+    const mint = cand('w-org', { span: [2, 3], issued: [ORG] })
+    assert.deepEqual(isolated(run({ anchor, probe, candidates: [mint] })), [
+      { exchangeId: 'w-org', discharge: 'residual_heuristic_debt' },
+    ])
+    // Twins: anchor issued it only (never its request path), or the probe holds it at another slot.
+    const issuedOnly = stamp(
+      { ...anchor, id: 'anchor-org-issued', requestPath: pathSlots('/api/docs') },
+      [10, 11],
+    )
+    vetoed(
+      run({ anchor: issuedOnly, probe, candidates: [mint] }),
+      'authority_minted_value_redeemed',
+    )
+    const shifted = stamp(
+      { ...probe, id: 'probe-org-shift', requestPath: pathSlots(`/api/v2/orgs/${ORG}/docs/5`) },
+      [50, 51],
+    )
+    vetoed(run({ anchor, probe: shifted, candidates: [mint] }), 'authority_minted_value_redeemed')
+  })
+
+  it('b1.2: a value the candidate request itself sent is not server-minted by it', () => {
+    const probe = stamp(
+      { ...PROBE, id: 'probe-echo', sent: plane([OBJ, 'tag_9Lm2Qx7Kd']) },
+      [50, 51],
+    )
+    const echo = cand('w-echo', {
+      span: [2, 3],
+      sent: ['tag_9Lm2Qx7Kd'],
+      issued: ['tag_9Lm2Qx7Kd'],
+    })
+    assert.deepEqual(isolated(run({ probe, candidates: [echo] })), [
+      { exchangeId: 'w-echo', discharge: 'residual_heuristic_debt' },
+    ])
+    const minted = cand('w-minted', { span: [2, 3], issued: ['tag_9Lm2Qx7Kd'] })
+    vetoed(run({ probe, candidates: [minted] }), 'authority_minted_value_redeemed', 'w-minted')
+  })
+
+  it('b1.3 `sameClaimedLeak`: an earlier read of an owner-minted object re-reads the claimed leak, never a link', () => {
+    const LEAF = 'doc_8Rk3Vn6Tq'
+    const anchor = stamp({ ...ANCHOR, id: 'anchor-leak', issued: set([OBJ, CANARY, WS]) }, [10, 11])
+    const probe = stamp({ ...PROBE, id: 'probe-leak', issued: set([OBJ, CANARY, WS]) }, [50, 51])
+    const create = cand('w-create', { span: [2, 3], issued: [LEAF] })
+    const leakRead = (id: string, more: Parameters<typeof hop>[5] = {}) =>
+      hop(id, [6, 7], [WS], [LEAF], undefined, {
+        requestPath: pathSlots(`/api/docs/${LEAF}`),
+        ...more,
+      })
+    const base = { anchor, probe, candidates: [create] }
+    assert.equal(run({ ...base, proberHops: [leakRead('h-leak')] }).kind, 'isolated')
+    // Twins: a write hop, an owner request that held the value, or a create not before the hop.
+    vetoed(
+      run({ ...base, proberHops: [leakRead('h-leak-w', { operation: 'write' })] }),
+      'authority_unattested_link',
+      'h-leak-w',
+    )
+    const held = cand('w-create-held', { span: [2, 3], issued: [LEAF], sent: [WS] })
+    vetoed(
+      run({ anchor, probe, candidates: [held], proberHops: [leakRead('h-leak-held')] }),
+      'authority_unattested_link',
+    )
+    const late = cand('w-create-late', { span: [8, 9], issued: [LEAF] })
+    vetoed(
+      run({ anchor, probe, candidates: [late], proberHops: [leakRead('h-leak-late')] }),
+      'authority_unattested_link',
+    )
+  })
+
+  it('b1.3 floor: reading 2 skips a volunteered value below the baseline-id floor; reading 1 stays unfiltered', () => {
+    const anchor = stamp(
+      { ...ANCHOR, id: 'anchor-short', issued: set([OBJ, CANARY, 'ws_1']) },
+      [10, 11],
+    )
+    assert.equal(run({ anchor, proberHops: [hop('h-short', [20, 21], ['ws_1'])] }).kind, 'isolated')
+    vetoed(run({ proberHops: [hop('h-long', [20, 21], [WS])] }), 'authority_unattested_link')
+    // Reading 1: a pre-anchor owner directory read listing the short-int prober id still links (no floor).
+    const dir = cand('w-dir', { span: [2, 3], method: 'GET', issued: [PROBER_ID] })
+    vetoed(run({ candidates: [dir] }), 'authority_unattested_link', 'w-dir')
+  })
+
+  it('b1.4 `unauthenticated`: identity rules and H2 are vacuous, the candidate loop stays active', () => {
+    const anon = stamp(
+      { ...PROBE, id: 'probe-anon', persona: null, custody: { kind: 'unattested' as const } },
+      [50, 51],
+    )
+    const unattested: ProberIdentityAttestation = { kind: 'unattested', persona: PROBER }
+    const base = { scope: UNAUTH, probe: anon, identity: unattested }
+    assert.deepEqual(isolated(run(base)), [])
+    // H2 is vacuous: a volunteered anchor value links nothing.
+    assert.equal(run({ ...base, proberHops: [hop('h-anon-ws', [20, 21], [WS])] }).kind, 'isolated')
+    // The candidate loop still vetoes an undischarged in-window owner write.
+    vetoed(
+      run({ ...base, candidates: [cand('w-anon', { span: [20, 21] })] }),
+      'authority_undischarged_exchange',
+    )
+    // A credential-less candidate is the prober's own jar: misrouted.
+    vetoed(
+      run({
+        ...base,
+        candidates: [cand('w-null', { span: [20, 21], actor: { grantor: 'null' } })],
+      }),
+      'authority_prober_exchange_misrouted',
+    )
+    // Scope and probe persona must agree (fail closed both ways).
+    vetoed(run({ scope: UNAUTH }), 'authority_prober_identity_unattested')
+    vetoed(run({ probe: anon }), 'authority_prober_identity_unattested')
   })
 })

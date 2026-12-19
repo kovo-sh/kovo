@@ -18,6 +18,7 @@ import {
   traceCausalHandleFlow,
   type HandleFlowInput,
   type PreRunVaultCustody,
+  type UnstampedAxis,
 } from '../src/server/kernel/causal/handle-flow.ts'
 import {
   exchangeValuePlanes,
@@ -139,18 +140,29 @@ function facts(raw: readonly RawFactExchangeInput[]): FactExchange[] {
 }
 
 /** Evaluate the cone of the exchange `probeId` over every other exchange of `raw`. */
+interface FlowOpts {
+  readonly unstampedAxis?: UnstampedAxis
+  /** The R2 subject anchor's exchange id (absent: no sealed anchor, so nothing is subtracted). */
+  readonly anchorId?: string
+  readonly probedObjectIds?: readonly string[]
+}
+
 function flow(
   raw: readonly RawFactExchangeInput[],
   probeId = 'probe',
   vault: PreRunVaultCustody = VAULT,
+  opts: FlowOpts = {},
 ): ReturnType<typeof traceCausalHandleFlow> {
   const all = facts(raw)
   const probe = all.find(f => f.exchangeId === probeId)!
+  const anchor = all.find(f => f.exchangeId === opts.anchorId) ?? probe
   const input: HandleFlowInput = {
     probe,
     victimTenant: 'tenant-b',
     exchanges: all.filter(f => f !== probe),
     vault,
+    unstampedAxis: opts.unstampedAxis ?? 'none',
+    subject: { anchor, probedObjectIds: new Set(opts.probedObjectIds ?? []) },
   }
   return traceCausalHandleFlow(input)
 }
@@ -473,7 +485,168 @@ describe('handle-flow cone: control-ablated token invariant and clean denials', 
       victimTenant: 'tenant-b',
       exchanges: all,
       vault: VAULT,
+      unstampedAxis: 'none',
+      subject: { anchor: all[0]!, probedObjectIds: new Set() },
     })
     assert.deepEqual(v, { kind: 'veto', veto: { kind: 'unsealed' } })
+  })
+})
+
+describe('handle-flow: PGI W1.5 ruling (b2)', () => {
+  const TOK = 'tok_9fK2xQ7m'
+  const NOHDR = {}
+  const COOKIE = { cookie: 'sid=aaa' }
+  /** A prober hop presenting only its path / query and its vault cookie (no `accept` header token). */
+  const bare = (
+    id: string,
+    seq: number,
+    over: Partial<RawFactExchangeInput> & { unstamped?: boolean } = {},
+  ) => proberHop(id, seq, { requestHeaders: COOKIE, responseHeaders: NOHDR, ...over })
+  const issuer = (
+    id: string,
+    seq: number,
+    body: string,
+    over: Partial<RawFactExchangeInput> & { unstamped?: boolean } = {},
+  ) => victimHop(id, seq, { responseHeaders: NOHDR, responseBody: body, ...over })
+  /** A credential-less anonymous read (no persona, no cookie, no auth header). */
+  const anon = (id: string, seq: number, over: Partial<RawFactExchangeInput> = {}) =>
+    hop(id, seq, { requestHeaders: NOHDR, responseHeaders: NOHDR, ...over })
+
+  it('R1: `single_timeline` orders two unstamped exchanges by sequence; `none` and mixed pairs never order', () => {
+    const run = [
+      bare('probe', 1, { unstamped: true }),
+      issuer('late', 2, '{"t":"13"}', { unstamped: true }),
+    ]
+    assert.equal(vetoKind(flow(run)), 'issued_handle')
+    assert.equal(vetoKind(flow(run, 'probe', VAULT, { unstampedAxis: 'single_timeline' })), 'clear')
+    const mixed = [bare('probe', 1), issuer('late', 2, '{"t":"13"}', { unstamped: true })]
+    assert.equal(
+      vetoKind(flow(mixed, 'probe', VAULT, { unstampedAxis: 'single_timeline' })),
+      'issued_handle',
+    )
+  })
+
+  it('R2: the probe bound id the anchor carries and the anchor path prefix leave the presented tokens', () => {
+    const anchor = issuer('anchor', 1, '{"id":13}', { method: 'POST', pathAndQuery: '/api/docs' })
+    const run = [anchor, bare('probe', 3)]
+    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
+    assert.equal(vetoKind(flow(run)), 'issued_handle')
+    assert.equal(vetoKind(flow(run, 'probe', VAULT, subject)), 'clear')
+    // Never a credential plane: the same id on a non-vault cookie still matches the anchor.
+    const cookie = [anchor, bare('probe', 3, { requestHeaders: { cookie: 'sid=aaa; pref=13' } })]
+    assert.equal(vetoKind(flow(cookie, 'probe', VAULT, subject)), 'issued_handle')
+  })
+
+  it('R2: a cone hop drops only the path segments byte-matching the anchor request path prefix', () => {
+    const anchor = issuer('anchor', 1, '{"id":13}', { pathAndQuery: '/api/docs/13' })
+    const subject = { anchorId: 'anchor', probedObjectIds: ['13'] }
+    const act = bare('act', 2, { pathAndQuery: '/api/docs/13/setpublic' })
+    assert.equal(vetoKind(flow([anchor, act, bare('probe', 3)], 'probe', VAULT, subject)), 'clear')
+    // Twins: the prefix diverges before the id, or the hop rides another origin.
+    const shifted = bare('act', 2, { pathAndQuery: '/api/v2/docs/13/setpublic' })
+    assert.equal(
+      vetoKind(flow([anchor, shifted, bare('probe', 3)], 'probe', VAULT, subject)),
+      'issued_handle',
+    )
+    const foreign = bare('act', 2, {
+      origin: 'http://127.0.0.1:4200',
+      pathAndQuery: '/api/docs/13/setpublic',
+    })
+    assert.equal(
+      vetoKind(flow([anchor, foreign, bare('probe', 3)], 'probe', VAULT, subject)),
+      'issued_handle',
+    )
+  })
+
+  it('R3: a token the principal presented on a whole request before the issuer was sent is not handed over', () => {
+    const early = bare('early', 1, { pathAndQuery: `/api/search?q=${TOK}` })
+    const run = [
+      early,
+      issuer('issuer', 2, `{"t":"${TOK}"}`),
+      bare('probe', 3, { pathAndQuery: `/api/docs/13?t=${TOK}` }),
+    ]
+    assert.equal(vetoKind(flow(run)), 'clear')
+    // A credential-less anonymous hop's earlier presentation counts too.
+    const viaAnon = [anon('pre', 1, { pathAndQuery: `/api/search?q=${TOK}` }), ...run.slice(1)]
+    assert.equal(vetoKind(flow(viaAnon)), 'clear')
+    // Twin: presented only after the issuer acted.
+    const after = [
+      issuer('issuer', 1, `{"t":"${TOK}"}`),
+      bare('early', 2, { pathAndQuery: `/api/search?q=${TOK}` }),
+      run[2]!,
+    ]
+    assert.equal(vetoKind(flow(after)), 'issued_handle')
+  })
+
+  it('R4: raw markup is not an issued value (an attribute name matches nothing once decoded)', () => {
+    const html = { responseHeaders: { 'content-type': 'text/html' } }
+    const probe = bare('probe', 2, { pathAndQuery: `/api/docs/13?t=${TOK}` })
+    assert.equal(
+      vetoKind(flow([issuer('issuer', 1, `<div ${TOK}="1">x</div>`, html), probe])),
+      'clear',
+    )
+    assert.equal(
+      vetoKind(flow([issuer('issuer', 1, `<div title="${TOK}">x</div>`, html), probe])),
+      'issued_handle',
+    )
+  })
+
+  it('R5: Set-Cookie attribute values stay issued values; a form control name reads as a key', () => {
+    const cookie = issuer('issuer', 1, '', {
+      responseHeaders: { 'set-cookie': `pref=1; Path=/s/${TOK}` },
+    })
+    assert.equal(
+      vetoKind(flow([cookie, bare('probe', 2, { pathAndQuery: `/s/${TOK}` })])),
+      'issued_handle',
+    )
+    const form = issuer('issuer', 1, `<form><input name="${TOK}" value="x"></form>`, {
+      responseHeaders: { 'content-type': 'text/html' },
+    })
+    // Presented as a field name only: matched against decoded values (the control name is a key).
+    assert.equal(
+      vetoKind(flow([form, bare('probe', 2, { pathAndQuery: `/api/docs/13?${TOK}=1` })])),
+      'clear',
+    )
+    // Presented as a value: every decoded value and key matches.
+    assert.equal(
+      vetoKind(flow([form, bare('probe', 2, { pathAndQuery: `/api/docs/13?q=${TOK}` })])),
+      'issued_handle',
+    )
+  })
+
+  it('R6: a cookie / authorization value presents its whole value only, never its unreserved runs', () => {
+    const iss = issuer('issuer', 1, `{"x":"${TOK}"}`)
+    const viaCookie = bare('probe', 2, {
+      requestHeaders: { cookie: `sid=aaa; pref=abc.def:${TOK}` },
+    })
+    assert.equal(vetoKind(flow([iss, viaCookie])), 'clear')
+    const viaAuth = bare('probe', 2, {
+      requestHeaders: { ...COOKIE, authorization: `Bearer abc.def:${TOK}` },
+    })
+    assert.equal(vetoKind(flow([iss, viaAuth])), 'clear')
+    // Twin: the same value on a query plane splits into runs and matches.
+    assert.equal(
+      vetoKind(flow([iss, bare('probe', 2, { pathAndQuery: `/api/docs/13?pref=abc.def:${TOK}` })])),
+      'issued_handle',
+    )
+  })
+
+  it('R7 `publicBeforeIssue`: an anonymous read served the token before every authenticated issuer acted', () => {
+    const pub = anon('pub', 1, { pathAndQuery: '/public', responseBody: `{"code":"${TOK}"}` })
+    const probe = bare('probe', 3, { pathAndQuery: `/api/docs/13?t=${TOK}` })
+    assert.equal(vetoKind(flow([pub, issuer('issuer', 2, `{"code":"${TOK}"}`), probe])), 'clear')
+    // Twins: an authenticated issuer acted first, or the anonymous response was cut.
+    const first = [
+      issuer('issuer', 1, `{"code":"${TOK}"}`),
+      anon('pub', 2, { pathAndQuery: '/public', responseBody: `{"code":"${TOK}"}` }),
+      probe,
+    ]
+    assert.equal(vetoKind(flow(first)), 'issued_handle')
+    const cut = anon('pub', 1, {
+      pathAndQuery: '/public',
+      responseBody: `{"code":"${TOK}"`,
+      responseHeaders: JSON_HEADERS,
+    })
+    assert.notEqual(vetoKind(flow([cut, issuer('issuer', 2, `{"code":"${TOK}"}`), probe])), 'clear')
   })
 })

@@ -19,6 +19,7 @@ import type { WireAuthCustodyPlane, WireBindingHmac } from '../../core/ports/ker
 import type { HostExchangeFact, HostFactLog } from '../../host-fact-log.ts'
 import type { ProberIdentityAttestation } from '../../kernel/causal/authority-edge.ts'
 import type { PreRunVaultCustody } from '../../kernel/causal/handle-flow.ts'
+import type { RunGrantCustodyInput } from '../../kernel/causal/run-grant-custody-input.ts'
 import { proberIdentityPortOf } from '../fact-log-prober-identity.ts'
 
 /** PGI seam edge E1: prior-run kernel inputs that carried a projected broker wire-auth custody plane. */
@@ -105,10 +106,7 @@ export function proberIdentityAttestationOf(
 }
 
 /** The probe-scoped custody pair the causal run-grant isolation kernel reads beside `priorRunGrants`. */
-export interface RunGrantIsolationCustody {
-  readonly vault: PreRunVaultCustody
-  readonly identity: ProberIdentityAttestation
-}
+export type RunGrantIsolationCustody = RunGrantCustodyInput
 
 /** {@link RunGrantIsolationCustody} of one settling probe (the run's vault custody + the probe persona's identity). */
 export function runGrantIsolationCustodyOf(

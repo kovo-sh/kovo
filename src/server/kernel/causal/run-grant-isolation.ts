@@ -32,11 +32,18 @@
  *  - victim canary: a whole response body carrying, as an exact value, a host-minted canary the anchor carries.
  *
  * Scope (`IsolationScope`) passes through to the authority edge: B4 H2 runs for `cross_tenant` only, `same_tenant`
- * exempts its shared tenant handle, and `handle_squat` skips the prober-identity-in-anchor rule. The bearer cone is
- * scope-independent: it exempts no value by scope.
+ * exempts its shared tenant handle, and `handle_squat` skips the prober-identity-in-anchor rule. An anonymous probe
+ * (`probe.isAnonymous`) is always the `unauthenticated` scope (W1.5 b1.4): every other credential-less exchange is the
+ * prober's own, identity rules and H2 are vacuous, and the candidate loop and the bearer cone stay active. The bearer
+ * cone is otherwise scope-independent: it exempts no value by scope.
  *
- * A veto cites the intervening exchange with the `: run-wide grant <id>` citation parity
- * (`prove-rejection-detail.ts`). A handle-flow reason names the presented value's plane and key, never the value.
+ * W1.5 (b1.1) wire projections the composer adds: `readSafety` (an in-window candidate's `inert_safe_read` judgment)
+ * and each prober hop's `selfGrant`; the host adapter's per-exchange {@link GrantShape} (the Residual Heuristic (Debt)
+ * `isEffectiveGrant` verdict and the `bareObjectActionGet` acknowledgement read) feeds both, and either one makes a
+ * pre-anchor candidate's residual filter an `effective_grant`.
+ *
+ * A veto cites the intervening exchange through the typed citation adapter
+ * (`./adapters/tenancy-run-grant-adapter.ts`): every reason ends with `: run-wide grant <id>`.
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
  */
@@ -46,27 +53,33 @@ import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { isCleanWireRefusal, type ResponseEnvelope } from '../support/clean-wire-refusal.ts'
+import { isMethodOverridden } from '../support/tenancy-visibility-helpers.ts'
 import { foldStatus, outcomeIsOk } from '../support/typed-outcome.ts'
+import {
+  handleFlowRunGrantVeto,
+  runGrantVeto,
+  type RunGrantVeto,
+} from './adapters/tenancy-run-grant-adapter.ts'
 import {
   evaluateAuthorityEdge,
   type AblationReplay,
   type AuthorityActor,
   type AuthorityCandidate,
   type AuthorityDischargeRecord,
-  type AuthorityEdgeRejectCode,
   type AuthorityProberHop,
   type AuthorityRefusal,
   type IsolationScope,
   type ProbeCustody,
-  type ProberIdentityAttestation,
-  type ResidualGrantFilter,
+  type ReadSafety,
+  type RequestPathSlots,
 } from './authority-edge.ts'
 import type { GrantHopSent } from './grant-window.ts'
 import {
   traceCausalHandleFlow,
-  type HandleFlowVeto,
   type PreRunVaultCustody,
+  type UnstampedAxis,
 } from './handle-flow.ts'
+import type { WithRunGrantCustody } from './run-grant-custody-input.ts'
 import {
   exchangeValuePlanes,
   type ExchangeValuePlanes,
@@ -74,7 +87,17 @@ import {
   type WireSidePlanes,
 } from './wire-value-planes.ts'
 
-export interface RunGrantIsolationInput {
+/**
+ * The host adapter's per-exchange grant reads (never computed here):
+ *  - `isEffectiveGrant`: Residual Heuristic (Debt), the legacy word-based verdict; deletion trigger in `authority-edge.ts`;
+ *  - `bareObjectActionGet`: the `support/bare-object-action-get.ts` acknowledgement read against the probe route.
+ */
+export interface GrantShape {
+  readonly isEffectiveGrant: 'effective_grant' | 'non_grant'
+  readonly bareObjectActionGet: 'bare_action_get' | 'not_bare_action_get'
+}
+
+export type RunGrantIsolationInput = WithRunGrantCustody<{
   readonly scope: IsolationScope
   readonly probe: FactExchange
   /** The victim anchor (owner create / first canary sighting) that opens the window. */
@@ -83,24 +106,18 @@ export interface RunGrantIsolationInput {
   readonly victimTenant: string
   /** Every other exchange of the proof round and of the run (`priorRunGrants`), unfiltered; probe and anchor excluded. */
   readonly exchanges: readonly FactExchange[]
-  readonly vault: PreRunVaultCustody
-  readonly identity: ProberIdentityAttestation
   /** Host-minted run canaries (the mint ledger). */
   readonly hostMinted: ReadonlySet<string>
   /** Leaf target object id(s) the probe directly addresses (its bound slot). */
   readonly probedObjectIds: ReadonlySet<string>
+  /** The host adapter's {@link GrantShape} of a non-probe exchange. */
+  readonly grantShapeOf: (f: FactExchange) => GrantShape
   /**
-   * Residual Heuristic (Debt): the legacy `isEffectiveGrant` verdict on a candidate, computed by the adapter (never
-   * here). The authority edge reads it only for a candidate surely before the anchor; deletion trigger there.
+   * The bearer cone's unstamped order axis (`handle-flow.ts` R1): the host adapter sets `single_timeline` only when
+   * `priorRunGrants` is empty or every exchange carries its host fact-log sequence as `seq`; otherwise `none`.
    */
-  readonly residualGrantFilter: (candidate: FactExchange) => ResidualGrantFilter
-}
-
-export type RunGrantIsolationRejectCode =
-  | 'run_grant_unsealed'
-  | 'run_grant_probe_unattributed'
-  | `handle_flow_${HandleFlowVeto['kind']}`
-  | AuthorityEdgeRejectCode
+  readonly unstampedAxis: UnstampedAxis
+}>
 
 export type RunGrantIsolationVerdict =
   | {
@@ -111,29 +128,18 @@ export type RunGrantIsolationVerdict =
       /** Every candidate the authority edge discharged, with its wire discharge. */
       readonly discharged: readonly AuthorityDischargeRecord[]
     }
-  | {
-      readonly kind: 'vetoed'
-      readonly edge: 'seal' | 'handle_flow' | 'authority_edge'
-      readonly code: RunGrantIsolationRejectCode
-      /** The intervening exchange the veto cites (the probe for a seal veto). */
-      readonly exchangeId: string
-      readonly reason: string
-    }
+  | RunGrantVeto
 
 const CUSTODY_EPOCH = Object.freeze({ id: 'fact-transcript' })
 const BLIND: GrantHopSent = Object.freeze({ kind: 'blind' })
 const UNATTESTED_CUSTODY: ProbeCustody = Object.freeze({ kind: 'unattested' })
+const UNAUTHENTICATED: IsolationScope = Object.freeze({ kind: 'unauthenticated' })
+const INERT: ReadSafety = Object.freeze({ kind: 'inert_safe_read' })
+const MAY_CHANGE: ReadSafety = Object.freeze({ kind: 'may_change_state' })
 
 function unreachable(x: never): never {
   throw new Error(`run-grant-isolation: unhandled variant ${JSON.stringify(x)}`)
 }
-
-const vetoed = (
-  edge: 'seal' | 'handle_flow' | 'authority_edge',
-  code: RunGrantIsolationRejectCode,
-  exchangeId: string,
-  reason: string,
-): RunGrantIsolationVerdict => Object.freeze({ kind: 'vetoed', edge, code, exchangeId, reason })
 
 /** The sealed `ObligationView` over the run (`null`: the seal refused, fail closed). */
 function sealRunView(exchanges: readonly FactExchange[]): EvidenceView | null {
@@ -166,15 +172,48 @@ function envelopeOf(view: FactCustodyView, f: FactExchange): ResponseEnvelope {
   }
 }
 
+const mintsCookie = (f: FactExchange): boolean =>
+  f.wireAuthCustody?.setCookieTransitions.some(t => t.kind === 'minted') ?? false
+
+const responseHeader = (f: FactExchange, name: string): string => f.responseHeaders[name] ?? ''
+
 /** A complete clean denial that set no cookie committed nothing; anything else may have taken effect. */
 function refusalOf(view: FactCustodyView, f: FactExchange): AuthorityRefusal {
-  const minted = f.wireAuthCustody?.setCookieTransitions.some(t => t.kind === 'minted') ?? false
   return isCleanWireRefusal(f, 'denied_or_not_found', envelopeOf(view, f)) &&
-    (f.responseHeaders['set-cookie'] ?? '') === '' &&
-    !minted
+    responseHeader(f, 'set-cookie') === '' &&
+    !mintsCookie(f)
     ? 'clean_refusal'
     : 'may_have_taken_effect'
 }
+
+/** The sealed request carried no body at all (an empty wire body included). */
+function emptyRequestBody(view: FactCustodyView, f: FactExchange): boolean {
+  const body = view.requestPayload(f)
+  return body.kind === 'none' || (body.kind === 'wire' && body.text.length === 0)
+}
+
+/** b1.1: an in-window candidate is `inert_safe_read` only when every wire fact rules a state change out. */
+function readSafetyOf(view: FactCustodyView, f: FactExchange, shape: GrantShape): ReadSafety {
+  const method = f.method.toUpperCase()
+  const inert =
+    (method === 'GET' || method === 'HEAD') &&
+    f.isReadOperation &&
+    !isMethodOverridden(f) &&
+    outcomeIsOk(foldStatus(f.status)) &&
+    envelopeOf(view, f) === 'complete' &&
+    responseHeader(f, 'set-cookie') === '' &&
+    !mintsCookie(f) &&
+    responseHeader(f, 'location') === '' &&
+    responseHeader(f, 'refresh') === '' &&
+    emptyRequestBody(view, f) &&
+    shape.bareObjectActionGet === 'not_bare_action_get' &&
+    shape.isEffectiveGrant === 'non_grant'
+  return inert ? INERT : MAY_CHANGE
+}
+
+/** A bare object action `GET` or an effective grant (either opens a pre-anchor candidate's residual filter). */
+const grantLike = (shape: GrantShape): boolean =>
+  shape.isEffectiveGrant === 'effective_grant' || shape.bareObjectActionGet === 'bare_action_get'
 
 const valuesOf = (vs: readonly WirePlaneValue[], keep: (v: WirePlaneValue) => boolean) =>
   new Set(vs.flatMap(v => (keep(v) ? [v.value] : [])))
@@ -190,6 +229,26 @@ function sentOf(side: WireSidePlanes): GrantHopSent {
         held: valuesOf(side.values, v => v.role === 'value'),
         readings: valuesOf(side.values, v => v.role === 'key'),
       })
+    default:
+      return unreachable(side)
+  }
+}
+
+/** The request-path slot readings of a whole request side (none for a blind one: exemption polarity). */
+function requestPathOf(side: WireSidePlanes): RequestPathSlots {
+  switch (side.kind) {
+    case 'blind':
+      return []
+    case 'complete': {
+      const slots: Set<string>[] = []
+      for (const v of side.values) {
+        if (v.plane !== 'path') continue
+        const k = Number(v.key)
+        for (let i = slots.length; i <= k; i++) slots.push(new Set())
+        slots[k]!.add(v.value)
+      }
+      return slots
+    }
     default:
       return unreachable(side)
   }
@@ -251,20 +310,36 @@ function actorOf(f: FactExchange, victimTenant: string): AuthorityActor {
   return { grantor: outsider ? 'outsider' : 'owner', persona }
 }
 
+/** The probe's principal: an attested persona, the credential-less jar, or unattributed (fail closed). */
+type ProbePrincipal =
+  | { readonly kind: 'persona'; readonly persona: string; readonly scope: IsolationScope }
+  | { readonly kind: 'unauthenticated' }
+  | { readonly kind: 'unattributed' }
+
+function principalOf(probe: FactExchange, scope: IsolationScope): ProbePrincipal {
+  if (probe.isAnonymous) return { kind: 'unauthenticated' }
+  if (probe.actorPersona === null || scope.kind === 'unauthenticated')
+    return { kind: 'unattributed' }
+  return { kind: 'persona', persona: probe.actorPersona, scope }
+}
+
 /**
  * The unified run-grant isolation verdict of `input.probe`: `isolated` when the causal authority edge and the bearer
  * handle-flow cone both clear over one sealed run, else the first veto (seal, then authority edge, then handle flow).
  */
 export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGrantIsolationVerdict {
-  const { probe, anchor, scope, victimTenant } = input
-  const persona = probe.actorPersona
-  if (persona === null)
-    return vetoed(
+  const { probe, anchor, victimTenant } = input
+  const { vault, identity } = input.runGrantCustody
+  const principal = principalOf(probe, input.scope)
+  if (principal.kind === 'unattributed')
+    return runGrantVeto(
       'seal',
       'run_grant_probe_unattributed',
       probe.exchangeId,
       `run_grant_probe_unattributed: probe ${probe.exchangeId} carries no attested persona`,
     )
+  const scope = principal.kind === 'persona' ? principal.scope : UNAUTHENTICATED
+  const persona = principal.kind === 'persona' ? principal.persona : null
   const others = input.exchanges
     .filter(f => f.exchangeId !== probe.exchangeId && f.exchangeId !== anchor.exchangeId)
     .sort(byExchangeId)
@@ -272,7 +347,7 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   const custodyView = sealFactCustodyView(sealed)
   const view = custodyView === null ? null : sealRunView(sealed)
   if (custodyView === null || view === null)
-    return vetoed(
+    return runGrantVeto(
       'seal',
       'run_grant_unsealed',
       probe.exchangeId,
@@ -288,6 +363,7 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   }
   const sentOfF = (f: FactExchange) => sentOf(planes(f).request)
   const issuedOfF = (f: FactExchange) => issuedOf(planes(f).response)
+  const pathOfF = (f: FactExchange) => requestPathOf(planes(f).request)
 
   const anchorSent = sentOfF(anchor)
   const anchorIssued = issuedOfF(anchor)
@@ -306,27 +382,46 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
       : 'absent_or_cut'
   }
 
-  const proberExchanges = others.filter(f => f.actorPersona === persona)
+  // The prober's own exchanges: its persona, or (unauthenticated) every other credential-less exchange.
+  const isProber = (f: FactExchange): boolean =>
+    persona === null ? f.isAnonymous : f.actorPersona === persona
+  const proberExchanges = others.filter(isProber)
   const candidates = others
-    .filter(f => f.actorPersona !== persona)
-    .map((f): AuthorityCandidate => ({
+    .filter(f => !isProber(f))
+    .map((f): AuthorityCandidate => {
+      const shape = input.grantShapeOf(f)
+      return {
+        id: f.exchangeId,
+        method: f.method,
+        actor: actorOf(f, victimTenant),
+        refusal: refusalOf(custodyView, f),
+        sent: sentOfF(f),
+        issued: issuedOfF(f),
+        residualGrantFilter: {
+          kind: 'residual_heuristic_debt',
+          isEffectiveGrant: grantLike(shape) ? 'effective_grant' : 'non_grant',
+        },
+        readSafety: readSafetyOf(custodyView, f, shape),
+      }
+    })
+  const proberHops = proberExchanges.map((f): AuthorityProberHop => {
+    const refusal = refusalOf(custodyView, f)
+    return {
       id: f.exchangeId,
-      method: f.method,
-      actor: actorOf(f, victimTenant),
-      refusal: refusalOf(custodyView, f),
+      refusal,
+      operation: f.isReadOperation ? 'read' : 'write',
+      selfGrant:
+        refusal === 'may_have_taken_effect' && grantLike(input.grantShapeOf(f))
+          ? 'may_self_grant'
+          : 'no_self_grant',
       sent: sentOfF(f),
+      requestPath: pathOfF(f),
       issued: issuedOfF(f),
-      residualGrantFilter: input.residualGrantFilter(f),
-    }))
-  const proberHops = proberExchanges.map((f): AuthorityProberHop => ({
-    id: f.exchangeId,
-    refusal: refusalOf(custodyView, f),
-    sent: sentOfF(f),
-    issued: issuedOfF(f),
-  }))
+    }
+  })
   const ablationReplays = proberExchanges.map((f): AblationReplay => ({
     id: f.exchangeId,
-    custody: custodyOf(input.vault, f),
+    custody: custodyOf(vault, f),
     sent: sentOfF(f),
     outcome: isServed(custodyView, f) ? 'served' : 'not_served',
     victimCanary: canaryOf(f),
@@ -336,13 +431,19 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   const authority = evaluateAuthorityEdge({
     view,
     scope,
-    identity: input.identity,
-    anchor: { id: anchor.exchangeId, sent: anchorSent, issued: anchorIssued },
+    identity,
+    anchor: {
+      id: anchor.exchangeId,
+      sent: anchorSent,
+      requestPath: pathOfF(anchor),
+      issued: anchorIssued,
+    },
     probe: {
       id: probe.exchangeId,
       persona,
-      custody: custodyOf(input.vault, probe),
+      custody: custodyOf(vault, probe),
       sent: sentOfF(probe),
+      requestPath: pathOfF(probe),
       issued: issuedOfF(probe),
     },
     candidates,
@@ -353,7 +454,7 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
   })
   switch (authority.kind) {
     case 'vetoed':
-      return vetoed('authority_edge', authority.code, authority.exchangeId, authority.reason)
+      return runGrantVeto('authority_edge', authority.code, authority.exchangeId, authority.reason)
     case 'isolated':
       break
     default:
@@ -364,11 +465,13 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
     probe,
     victimTenant,
     exchanges: [anchor, ...others],
-    vault: input.vault,
+    vault,
+    unstampedAxis: input.unstampedAxis,
+    subject: { anchor, probedObjectIds: input.probedObjectIds },
   })
   switch (flow.kind) {
     case 'veto':
-      return handleFlowVeto(flow.veto, probe.exchangeId)
+      return handleFlowRunGrantVeto(flow.veto, probe.exchangeId)
     case 'clear':
       return Object.freeze({
         kind: 'isolated',
@@ -378,33 +481,5 @@ export function evaluateRunGrantIsolation(input: RunGrantIsolationInput): RunGra
       })
     default:
       return unreachable(flow)
-  }
-}
-
-/** The handle-flow veto as a cited run-grant veto (plane and key named, the presented value never echoed). */
-function handleFlowVeto(v: HandleFlowVeto, probeId: string): RunGrantIsolationVerdict {
-  const code: RunGrantIsolationRejectCode = `handle_flow_${v.kind}`
-  switch (v.kind) {
-    case 'unsealed':
-      return vetoed('handle_flow', code, probeId, `${code}: the custody seal refused the run`)
-    case 'issued_handle':
-    case 'blind_issuer':
-      return vetoed(
-        'handle_flow',
-        code,
-        v.issuer,
-        `${code}: hop ${v.hop} presents ${v.token.plane}:${v.token.key} that ${v.issuer} may have issued: ` +
-          `run-wide grant ${v.issuer}`,
-      )
-    case 'blind_hop':
-      return vetoed(
-        'handle_flow',
-        code,
-        v.issuer,
-        `${code}: hop ${v.hop} request is not whole and ${v.issuer} may have reached it: ` +
-          `run-wide grant ${v.issuer}`,
-      )
-    default:
-      return unreachable(v)
   }
 }
