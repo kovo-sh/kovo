@@ -9,7 +9,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { findStaleReverts } from '../scripts/lib/stale-revert-guard.mts'
-import { FIXTURE_GIT_DATE, FIXTURE_GIT_IDENTITY, fastImportRepo } from './helpers/git-fixture-template.ts'
+import {
+  FIXTURE_GIT_DATE,
+  FIXTURE_GIT_IDENTITY,
+  fastImportRepo,
+} from './helpers/git-fixture-template.ts'
 
 const BODY = Array.from({ length: 30 }, (_, i) => `export const v${i} = ${i}\n`).join('')
 type Files = Readonly<Record<string, string | null>>
@@ -28,7 +32,9 @@ function history() {
       from === undefined ? '' : `from :${from}\n`,
       merge === undefined ? '' : `merge :${merge}\n`,
       ...Object.entries(files).map(([p, body]) =>
-        body === null ? `D ${JSON.stringify(p)}\n` : `M 100644 inline ${JSON.stringify(p)}\n${data(body)}`,
+        body === null
+          ? `D ${JSON.stringify(p)}\n`
+          : `M 100644 inline ${JSON.stringify(p)}\n${data(body)}`,
       ),
       '\n',
     )
@@ -65,7 +71,10 @@ test('a rename with light edits (above git default similarity) is still a rename
   const h = history()
   h.land('add-parity', { 'src/parity.settle.ts': BODY })
   const edited = `${BODY}export const extra = 1\n`
-  const tip = h.branch('rename-edit', { 'src/parity.settle.ts': null, 'src/parity.variant.ts': edited })
+  const tip = h.branch('rename-edit', {
+    'src/parity.settle.ts': null,
+    'src/parity.variant.ts': edited,
+  })
   assert.deepEqual(h.check(t, tip), [])
 })
 
