@@ -5,7 +5,8 @@
  *   (b) a `scheduled` row whose commit object is gone (gc pruned it) reads as retired: one FULL_SWEEP_ROW_RETIRED line,
  *       one `retired` row, and `merge-queue-daemon.mjs --status` stays readable (real process);
  *   (c) the runner's conclusive row compacts the ledger (real `post-merge-full-sweep.mts run` process) and keeps every
- *       still-owed row.
+ *       still-owed row;
+ *   (d) GATE-CACHE-S2b-2: the swept command runs with `KOVO_GATE_UNIT_CACHE=off` under an ambient `enforce`.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -86,9 +87,9 @@ function fixture(t: TestContext) {
       ledgerFile,
       rows.map(r => `${JSON.stringify({ at: new Date().toISOString(), ...r })}\n`).join(''),
     )
-  const spawn = (args: readonly string[]) =>
-    spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' })
-  return { repo, stateDir, git, commit, ledger, writeLedger, spawn }
+  const spawn = (args: readonly string[], extra: NodeJS.ProcessEnv = {}) =>
+    spawnSync(process.execPath, args, { cwd: repo, env: { ...env, ...extra }, encoding: 'utf8' })
+  return { dir, repo, stateDir, git, commit, ledger, writeLedger, spawn }
 }
 
 test('(a) a prepared landing whose push was rejected owes nothing; the follow stage ledgers a published one', t => {
@@ -187,4 +188,22 @@ test('(c) a conclusive sweep compacts covered + retired rows and keeps every sti
     owedFullSweeps(fx.repo, fx.stateDir).map(r => r.sha),
     [offBase],
   )
+})
+
+test('(d) the backstop sweep never consumes the gate unit cache: an ambient enforce runs the swept cmd with off', t => {
+  const fx = fixture(t)
+  const tip = fx.commit('README.md', '')
+  fx.git('update-ref', 'refs/heads/main', tip)
+  fx.writeLedger([{ sha: tip, event: 'scheduled', base: 'main' }])
+  const seen = join(fx.dir, 'seen-mode')
+  const run = fx.spawn(
+    [RUNNER, 'run', '--repo', fx.repo, '--base', 'main', '--state-dir', fx.stateDir],
+    {
+      KOVO_GATE_UNIT_CACHE: 'enforce',
+      KOVO_POST_MERGE_SWEEP_CMD: `printf '%s' "$KOVO_GATE_UNIT_CACHE" > ${JSON.stringify(seen)}`,
+    },
+  )
+  assert.equal(run.status, 0, run.stderr)
+  assert.match(run.stderr, /POST_MERGE_FULL_SWEEP_DONE outcome=passed/)
+  assert.equal(readFileSync(seen, 'utf8'), 'off')
 })
