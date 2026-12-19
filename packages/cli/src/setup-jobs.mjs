@@ -32,8 +32,9 @@ export const LAB_BOOT = 'kovo lab boot --json'
  * @typedef {import('./background-job.mjs').JobPoll} JobPoll
  * @typedef {import('./background-job.mjs').SpawnJob} SpawnJob
  * @typedef {import('./lab-boot.mjs').LabBootResult} LabBootResult
- * @typedef {(ctx: object, engine: import('./lab-network.mjs').LabEngine, home: string, repo: string)
- *   => Promise<import('./lab-restore.mjs').LabLiveness>} LabLive `labLive` bound to the host's loopback port check
+ * @typedef {(ctx: object, engine: import('./lab-network.mjs').LabEngine, home: string, repo: string, deadline: number)
+ *   => Promise<import('./lab-restore.mjs').LabLiveness>} LabLive `labLive` bound to the host's loopback port check;
+ *   `deadline` bounds its wait by the calling command's budget
  * @typedef {{ kind: 'lab_boot', repo: string, labRoot: string, source: 'host' | 'distro' | 'vm', composeFile: string,
  *   service: string | null,
  *   port: number | null, projectId: string | null }
@@ -232,7 +233,7 @@ export const jobDeps = {
   readContainerSessionToken,
   loadImages,
   /** @type {LabLive} */
-  labLive: (ctx, engine, home, repo) => labLive(ctx, engine, home, repo, loopbackPortOpen),
+  labLive: (ctx, engine, home, repo, deadline) => labLive(ctx, engine, home, repo, loopbackPortOpen, deadline),
   checkHealth,
   ...labVmDeps,
   spawnJob: spawnDetachedJob,
@@ -295,7 +296,7 @@ export function startRevival(poll) {
  */
 export async function reviveLab(local, home, state, deps, deadline, announce) {
   if (!labRecorded(state)) return { kind: 'live' }
-  const live = await deps.labLive(local, deps.labEngine(local, home), home, state.app.path)
+  const live = await deps.labLive(local, deps.labEngine(local, home), home, state.app.path, deadline)
   switch (live.kind) {
     case 'live':
       return { kind: 'live' }

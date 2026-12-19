@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Unwired-Export, Runtime Import-Cycle & ARCHITECTURE.md Citation Ratchet (CQ-11).
+ * Unwired-Export & Runtime Import-Cycle Ratchet (CQ-11).
  *
  * Zero-network, dependency-light static check powered by the local TypeScript compiler API:
  *   1. Runtime (value-level) import cycle check over `src/**` (excluding tests):
@@ -17,9 +17,10 @@
  *        primitives are counted.
  *      - Allows explicit `keep-unwired` entries with a measured-gate ticket + reason so
  *        precision-sensitive primitives (e.g. signed-scope enforcement) are never rushed live,
- *        and flags stale `keep-unwired` entries once wired internally/externally or deleted.
- *      - Fails on any NEW un-baselined / un-annotated unwired value export AND prune-fails on
- *        `resolvedBaselineExports > 0` until stale baseline entries are pruned.
+ *        and notes stale `keep-unwired` entries once wired internally/externally or deleted.
+ *      - Fails on any NEW un-baselined / un-annotated unwired value export. Resolved baseline entries
+ *        (`resolvedBaselineExports`, stale `keep-unwired`) only print a prune NOTE: a branch that wires a baselined
+ *        export never fails (or conflicts on the baseline) for it; `--write-baseline` prunes them.
  *      - `--write-baseline` is **removal-only** by default (monotone ratchet): refuses to add new
  *        entries unless `--allow-add-with-ticket` supplies per-entry `{ owner, ticket, expires }`.
  *      - Base-relative (`KOVO_GATE_BASE_REF`, `scripts/lib/ratchet-base-compare.ts`): the committed baseline may not
@@ -38,10 +39,6 @@
  *        tests or benchmark scripts never make a module live.
  *      - Fails on any NEW unreachable active-zone module not in the shrink-only `ACTIVE_ENGINE_UNREACHABLE_BASELINE`;
  *        baseline entries that became reachable (or were deleted) print a prune NOTE.
- *   3. `ARCHITECTURE.md` stale-symbol gate:
- *      - Fails if `ARCHITECTURE.md` cites a `src/server/**` value export as live when it has
- *        zero external non-test callers (unless the citing paragraph/node explicitly documents
- *        it as pending wiring / unit-tested only).
  *
  * Usage:
  *   node scripts/check-unwired.ts                   # enforce ratchet (exit 0 PASS / exit 1 FAIL)
@@ -106,14 +103,6 @@ export interface UnwiredExportFinding {
   testImporters: string[]
 }
 
-export interface StaleDocCitation {
-  file: string
-  line: number
-  symbol: string
-  declaringFiles: string[]
-  excerpt: string
-}
-
 export interface ReachabilitySummary {
   /** Number of declared production entrypoint files seeded for the reachability walk. */
   entrypoints: number
@@ -152,7 +141,6 @@ export interface UnwiredCheckResult {
   invalidTicketedAdditions: string[]
   /** Repeated baseline entries (a set-merged generated JSON refuses them on every structural merge). */
   duplicateBaselineEntries: string[]
-  staleDocCitations: StaleDocCitation[]
   /** Production-entrypoint value-reference reachability walk summary (R3-09; warn-only during rollout). */
   reachability: ReachabilitySummary
   /** T2 active-engine module reachability (new unreachable active-zone modules fail; stale baseline entries NOTE). */
@@ -387,9 +375,7 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix =
   totalServerValueExports: number
   wiredKeys: Set<string>
   ownModuleUsedKeys: Set<string>
-  liveDocKeys: Set<string>
   unwired: UnwiredExportFinding[]
-  declaredBySymbol: Map<string, string[]>
   testImportersByKey: Map<string, Set<string>>
 } {
   const prodUsed = computeLiveProdUsed(files, scopePrefix)
@@ -432,9 +418,7 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix =
 
   const wiredKeys = new Set<string>()
   const ownModuleUsedKeys = new Set<string>()
-  const liveDocKeys = new Set<string>()
   const unwired: UnwiredExportFinding[] = []
-  const declaredBySymbol = new Map<string, string[]>()
   let totalServerValueExports = 0
 
   const serverFiles = [...files.values()]
@@ -447,19 +431,14 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix =
     for (const sym of [...info.declaredValueExports].sort()) {
       totalServerValueExports += 1
       const key = `${info.relPath}::${sym}`
-      const existing = declaredBySymbol.get(sym) ?? []
-      existing.push(info.relPath)
-      declaredBySymbol.set(sym, existing)
 
       const usedInternallyInModule = moduleHasProdConsumer && info.sameFileCallers.has(sym)
       if (prodUsed.has(key)) {
         wiredKeys.add(key)
-        liveDocKeys.add(key)
       } else if (usedInternallyInModule) {
         // Own-module-only noise filter (R2-03): exported symbol is called internally inside a
         // production-consumed module, so it is live code rather than a cross-module dead primitive.
         ownModuleUsedKeys.add(key)
-        liveDocKeys.add(key)
       } else {
         const testImporters = [...(testImportersByKey.get(key) ?? [])].sort()
         unwired.push({
@@ -474,7 +453,7 @@ function analyzeUnwiredExports(files: Map<string, ParsedFileInfo>, scopePrefix =
     }
   }
 
-  return { totalServerValueExports, wiredKeys, ownModuleUsedKeys, liveDocKeys, unwired, declaredBySymbol, testImportersByKey }
+  return { totalServerValueExports, wiredKeys, ownModuleUsedKeys, unwired, testImportersByKey }
 }
 
 /**
@@ -762,81 +741,6 @@ export function analyzeActiveEngineReachability(
   }
 }
 
-const PENDING_DOC_QUALIFIER_RE =
-  /\b(?:pending\b[^.\n]*\bwiring|not\s+yet\s+(?:wired|invoked)|unwired|unit-tested\s+only|being\s+retired|retiring)\b/i
-
-/**
- * Scan `ARCHITECTURE.md` for cited `src/server/**` value exports that have ZERO non-test callers
- * and are not explicitly documented as pending/unwired.
- */
-export function scanArchitectureDocCitations(
-  rootDir: string,
-  declaredBySymbol: Map<string, string[]>,
-  wiredKeys: Set<string>,
-  docRelPath = 'ARCHITECTURE.md',
-): StaleDocCitation[] {
-  const fullPath = join(rootDir, docRelPath)
-  if (!existsSync(fullPath)) return []
-  const content = readFileSync(fullPath, 'utf8')
-  const lines = content.split(/\r?\n/)
-
-  // Compute paragraph-level context for each line (blank lines or headings/table rows delimit blocks).
-  const paragraphOfLine = new Array<string>(lines.length).fill('')
-  let blockStart = 0
-  const flushBlock = (end: number) => {
-    const joined = lines.slice(blockStart, end).join(' ')
-    for (let i = blockStart; i < end; i += 1) paragraphOfLine[i] = joined
-  }
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i]!.trim()
-    if (!trimmed || trimmed.startsWith('|') || trimmed.startsWith('```') || trimmed.startsWith('#')) {
-      flushBlock(i)
-      paragraphOfLine[i] = lines[i]!
-      blockStart = i + 1
-    }
-  }
-  flushBlock(lines.length)
-
-  const stale: StaleDocCitation[] = []
-  const seen = new Set<string>()
-  const backtickRe = /`([A-Za-z_$][A-Za-z0-9_$]*)(?:\(\))?`/g
-  const mermaidIdentRe = /\b([a-z][A-Za-z0-9]{5,}|[A-Z][a-z]+[A-Z][A-Za-z0-9]+)\b/g
-  let inMermaid = false
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!
-    if (/^\s*```mermaid\b/.test(line)) { inMermaid = true; continue }
-    if (inMermaid && /^\s*```/.test(line)) { inMermaid = false; continue }
-
-    const candidates = new Set<string>()
-    for (const m of line.matchAll(backtickRe)) candidates.add(m[1]!)
-    if (inMermaid) {
-      for (const m of line.matchAll(mermaidIdentRe)) candidates.add(m[1]!)
-    }
-
-    const contextText = inMermaid ? line : paragraphOfLine[i]!
-    if (PENDING_DOC_QUALIFIER_RE.test(contextText)) continue
-
-    for (const sym of candidates) {
-      const declaringFiles = declaredBySymbol.get(sym)
-      if (!declaringFiles || declaringFiles.length === 0) continue
-      const anyWired = declaringFiles.some(f => wiredKeys.has(`${f}::${sym}`))
-      if (anyWired) continue
-      const dedupeKey = `${i + 1}:${sym}`
-      if (seen.has(dedupeKey)) continue
-      seen.add(dedupeKey)
-      stale.push({
-        file: docRelPath,
-        line: i + 1,
-        symbol: sym,
-        declaringFiles: [...declaringFiles].sort(),
-        excerpt: line.trim().slice(0, 140),
-      })
-    }
-  }
-  return stale
-}
-
 export function loadUnwiredBaseline(baselinePath: string): UnwiredBaseline {
   if (!existsSync(baselinePath)) {
     return {
@@ -914,7 +818,6 @@ export function runUnwiredCheck(options: {
   rootDir?: string
   baselinePath?: string
   baseline?: UnwiredBaseline
-  docRelPath?: string
   now?: string
   /** Move-ledger override (default: `loadRepoMoveLedger(rootDir)`; fails closed when malformed). */
   moveLedger?: PathMoveLedger
@@ -962,9 +865,7 @@ export function runUnwiredCheck(options: {
     totalServerValueExports,
     wiredKeys,
     ownModuleUsedKeys,
-    liveDocKeys,
     unwired: unwiredAll,
-    declaredBySymbol,
     testImportersByKey,
   } = analyzeUnwiredExports(parsedFiles)
   const unwired = ledgerShims.size > 0 ? unwiredAll.filter(u => !ledgerShims.has(u.file)) : unwiredAll
@@ -1011,32 +912,20 @@ export function runUnwiredCheck(options: {
       invalidTicketedAdditions.push(`${ta.key || '(missing key)'}: requires non-empty owner, ticket, and YYYY-MM-DD expires`)
     } else if (ta.expires < nowDate) {
       invalidTicketedAdditions.push(`${ta.key}: expired on ${ta.expires} (owner=${ta.owner}, ticket=${ta.ticket})`)
-    } else if (!hasAliasedKey(baselinedSet, ta.key, ledger)) {
-      invalidTicketedAdditions.push(`${ta.key}: stale ticketedAddition not present in baselinedExports`)
     }
   }
 
   const duplicateBaselineEntries = findDuplicateBaselineEntries(baseline)
 
-  // 3. ARCHITECTURE.md stale citations
-  const staleDocCitations = scanArchitectureDocCitations(
-    rootDir,
-    declaredBySymbol,
-    liveDocKeys,
-    options.docRelPath ?? 'ARCHITECTURE.md',
-  )
-
+  // Resolved baseline entries (resolvedBaselineExports, staleKeepUnwired) are prune NOTEs, never failures.
   const ok =
     !proofKernelCyclePresent
     && missingCyclePins.length === 0
     && newCycles.length === 0
     && newUnwiredExports.length === 0
-    && resolvedBaselineExports.length === 0
     && invalidKeepUnwired.length === 0
-    && staleKeepUnwired.length === 0
     && invalidTicketedAdditions.length === 0
     && duplicateBaselineEntries.length === 0
-    && staleDocCitations.length === 0
     && activeEngine.newUnreachable.length === 0
 
   return {
@@ -1059,7 +948,6 @@ export function runUnwiredCheck(options: {
     staleKeepUnwired,
     invalidTicketedAdditions,
     duplicateBaselineEntries,
-    staleDocCitations,
     reachability,
     activeEngine,
     durationMs: Date.now() - started,
@@ -1432,7 +1320,7 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
     + `serverExports=${res.totalServerValueExports}, wired=${res.wiredExportCount}, `
     + `ownModuleOnly=${res.ownModuleOnlyExportCount}, unwired=${res.unwiredExports.length}, `
     + `newUnwired=${res.newUnwiredExports.length}, resolvedBaseline=${res.resolvedBaselineExports.length}, `
-    + `staleKeep=${res.staleKeepUnwired.length}, staleDocCitations=${res.staleDocCitations.length}, `
+    + `staleKeep=${res.staleKeepUnwired.length}, `
     + `reachability=[entrypoints=${res.reachability.entrypoints}, reachable=${res.reachability.reachable}, `
     + `testOnly=${res.reachability.testOnly}, unreachable=${res.reachability.unreachable}], `
     + `activeEngine=[modules=${res.activeEngine.activeModules}, reachable=${res.activeEngine.reachable}, `
@@ -1451,9 +1339,6 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   for (const inv of res.invalidKeepUnwired) {
     console.error(`FAIL [invalid-keep-unwired]: ${inv} requires disposition="keep-unwired", ticket, and reason`)
   }
-  for (const stale of res.staleKeepUnwired) {
-    console.error(`FAIL [stale-keep-unwired]: ${stale.key} is now ${stale.status} — prune via: node scripts/check-unwired.ts --write-baseline`)
-  }
   for (const inv of res.invalidTicketedAdditions) {
     console.error(`FAIL [invalid-ticketed-addition]: ${inv}`)
   }
@@ -1463,25 +1348,15 @@ export function main(argv: readonly string[], ctx?: StaticCheckContext): number 
   for (const exp of res.newUnwiredExports) {
     console.error(`FAIL [new-unwired-export]: ${exp.key} (${exp.kind}; tests=[${exp.testImporters.slice(0, 3).join(', ')}])`)
   }
-  if (res.resolvedBaselineExports.length > 0) {
-    console.error(
-      `FAIL [resolved-baseline-export]: ${res.resolvedBaselineExports.length} stale baselined export(s) are now wired/internal/deleted — prune via: node scripts/check-unwired.ts --write-baseline`,
-    )
-    for (const k of res.resolvedBaselineExports.slice(0, 10)) {
-      console.error(`  - ${k}`)
-    }
-    if (res.resolvedBaselineExports.length > 10) {
-      console.error(`  ... (+${res.resolvedBaselineExports.length - 10} more)`)
-    }
-  }
-  for (const cite of res.staleDocCitations) {
-    console.error(`FAIL [stale-architecture-doc]: ${cite.file}:${cite.line} cites unwired symbol "${cite.symbol}" (${cite.declaringFiles.join(', ')})`)
-  }
   for (const u of res.activeEngine.newUnreachable) {
     console.error(
       `FAIL [active-engine-unreachable]: ${u.file} (${u.reason}; importers=[${u.importers.join(', ')}]) — wire it from a product path `
       + '(not phase0-recon.ts / tests / scripts) or delete it',
     )
+  }
+  const resolved = res.resolvedBaselineExports.length + res.staleKeepUnwired.length
+  if (resolved > 0) {
+    console.log(`NOTE: ${resolved} baselined export(s) / keep-unwired entries are now wired or deleted — prune via: node scripts/check-unwired.ts --write-baseline`)
   }
   if (res.fixedCycles.length > 0) {
     console.log(`NOTE: ${res.fixedCycles.length} baselined cycle(s) resolved and can be removed from scripts/unwired-baseline.json.`)

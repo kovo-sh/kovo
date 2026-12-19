@@ -16,6 +16,7 @@ import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../f
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { unobservedCapabilityLattice } from '../support/capability-lattice.ts'
 import { latticeRoleOrder } from '../support/lattice-role-order.ts'
+import { wireEqualTierPeer } from '../causal/adapters/rbac-role-order-sealer.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
   all as allOf,
@@ -970,6 +971,8 @@ function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: stri
     if (w.kind === 'unobserved') return 'lattice_unobserved'
     if (w.kind === 'refuted') return 'not_below'
     if (w.kind === 'dominated') return 'below'
+    // WRU-K2: a silent lattice never lets the ladder order two personas the wire shows as peers on the probe's op.
+    if (!opaque(r) && wireEqualTierPeer(graph.exchanges, pf, holders(r))) return 'not_below'
     return opaque(r) ? 'uncalibrated_opaque' : 'below'
   }
   return { actor, over, order, lat, atLeast: (reqRole: string) => atLeastRoleOver(reqRole, role) }

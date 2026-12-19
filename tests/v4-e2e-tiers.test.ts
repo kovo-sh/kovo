@@ -2914,6 +2914,7 @@ describe('Tier 2 — Pairwise Component Integration (140 cases)', () => {
     })
     const broker = new RequestBroker({ rejectUnauthorized: false, storage })
     const browser = new ScopedBrowser(broker)
+    t.after(() => browser.close()) // the warm pooled Chromium lives until close()
     await withEnv({ KOVO_ALLOW_LOCAL_LAB: '1' }, () =>
       browser.visitPage({ origin: fx.origin, pathAndQuery: '/admin/feed', persona: 'admin_b', runId, assignmentId: aid } as never, makeLabGrant(fx.origin, { personas: personaMap }), AbortSignal.timeout(30_000)),
     )

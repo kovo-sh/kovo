@@ -10,6 +10,7 @@
  *   - with the imds carrier CONFIRMS on the kernel's `internal_imds_boundary` tier (broker `imds_hit` + live hit);
  *   - a never-fetching clean twin on the same imds script rejects with no recorded OOB event (0 FP).
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -162,6 +163,7 @@ function noImdsBroker(): ProveOobBroker {
     checkCanary: (token, options) => broker.checkCanary(token, options),
     carrierRoleOf: (token, runId) => broker.carrierRoleOf(token, runId),
     issueReadbackToken: (runId, label, origin) => broker.issueReadbackToken(runId, label, origin),
+    declareReadbackReply: (token, runId, reply) => broker.declareReadbackReply(token, runId, reply),
     issueInertToken: (runId, label, origin) => broker.issueInertToken(runId, label, origin),
     internalSentinelPort: () => ({ kind: 'unavailable', reason: 'not_bound' }),
     issueImdsCarrierSentinel: () => null,
@@ -181,6 +183,7 @@ function attestedDisjointBroker(): ProveOobBroker {
     checkCanary: (token, options) => broker.checkCanary(token, options),
     carrierRoleOf: (token, runId) => broker.carrierRoleOf(token, runId),
     issueReadbackToken: (runId, label, origin) => broker.issueReadbackToken(runId, label, origin),
+    declareReadbackReply: (token, runId, reply) => broker.declareReadbackReply(token, runId, reply),
     issueInertToken: (runId, label, origin) => broker.issueInertToken(runId, label, origin),
     internalSentinelPort: () => broker.internalSentinelPort(),
     issueImdsCarrierSentinel: (runId, label, origin) =>
@@ -284,7 +287,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     const port = bindBrokerOobCustody(broker, 'oob-imds-shape', targetOrigin)
     assert.equal(port.kind, 'bound')
     assert.equal(port.internalSentinel().kind, 'bound')
-    const m = port.mintOobCallback('imds')
+    const m = port.mintOobCallback('imds', SECRET_READBACK_REPLY)
     assert.equal(m.carrier, 'imds')
     const match = IMDS_CARRIER_RE.exec(m.value)
     assert.ok(match, m.value)
@@ -307,7 +310,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     )
 
     // One fresh sentinel per mint (a replay round never inherits this hit); the run-shared target stays separate.
-    const next = IMDS_CARRIER_RE.exec(port.mintOobCallback('imds').value)
+    const next = IMDS_CARRIER_RE.exec(port.mintOobCallback('imds', SECRET_READBACK_REPLY).value)
     assert.ok(next)
     assert.notEqual(next[1], imdsToken)
     const shared = broker.getImdsMetadataTarget('oob-imds-shape')
@@ -321,7 +324,7 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     assert.equal(port.kind, 'bound')
     assert.deepEqual(port.internalSentinel(), { kind: 'unavailable', reason: 'not_bound' })
     assert.throws(
-      () => port.mintOobCallback('imds'),
+      () => port.mintOobCallback('imds', SECRET_READBACK_REPLY),
       (err: unknown) =>
         err instanceof ProveSandboxApiMisuseError && /KOVO_OOB_IMDS_BASE_URL/.test(err.message),
     )
@@ -413,7 +416,7 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
     const run = 'oob-internal-shape'
     const port = bindBrokerOobCustody(broker, run, targetOrigin)
     assert.equal(port.kind, 'bound')
-    const m = port.mintOobCallback('internal')
+    const m = port.mintOobCallback('internal', SECRET_READBACK_REPLY)
     const match = INTERNAL_CARRIER_RE.exec(m.value)
     assert.ok(match, m.value)
     const [, sentinel, liveToken] = match

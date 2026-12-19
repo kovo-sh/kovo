@@ -48,7 +48,6 @@
     "src/server/engine/runtime-coverage-binding.ts::coverageFrontierTemplates",
     "src/server/host-fact-log.ts::deriveRecordAuthMeta",
     "src/server/host-fact-log.ts::stepHasRedactedRequestPlane",
-    "src/server/kernel/causal/role-order-witness.ts::judgeRoleOrderWitness",
     "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",
     "src/server/kernel/evidence-view/seal.ts::corroborateClaim",
     "src/server/kernel/evidence-view/seal.ts::foldPlacementForCredit",
@@ -229,12 +228,6 @@
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/causal/role-order-witness.ts::judgeRoleOrderWitness",
-      "owner": "c108-w0-k2-role-order",
-      "ticket": "C108-W1-ROLE-ORDER-WITNESS-WIRING",
-      "expires": "2026-12-30"
     },
     {
       "key": "src/server/kernel/evidence-view/seal.ts::assessViewOwnership",

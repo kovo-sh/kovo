@@ -497,6 +497,22 @@ export function runIncrementalTsc({
   }
 }
 
+/**
+ * The check-tsc-budget verdict of one clean `gate: true` (`--diagnostics`) compiler run: the gate typecheck's second
+ * half, judged identically by worker-gate (this CLI) and pre-enqueue (pre-enqueue-tree-check.mts), so both record the
+ * one gate typecheck memo check (gate-memo.mts GATE_TSC_MEMO). A run without a known checker count fails closed.
+ */
+export function gateTscBudgetVerdict(result: IncrementalTscResult): { ok: boolean; line: string } {
+  if (result.checkerRun instanceof Error)
+    return {
+      ok: false,
+      line: `check-tsc-budget: FAIL — tsc run has no known checker count (${result.checkerRun.message})`,
+    }
+  const diagnostics = parseTscDiagnostics(`${result.stdout}\n${result.stderr}`)
+  const budget = evaluateTscBudget(diagnostics, result.checkerRun)
+  return { ok: budget.ok, line: formatTscBudgetVerdict(budget) }
+}
+
 const invokedAs = process.argv[1]
 if (
   invokedAs &&
@@ -524,18 +540,9 @@ if (
         : (result.status ?? 1)
     // CI's memory/time ceilings, judged on the gate's own (deciding) compiler run: no second typecheck.
     if (gate && process.exitCode === 0) {
-      // A clean compiler run whose identity was unreadable has no known checker count: fail closed.
-      if (result.checkerRun instanceof Error) {
-        process.stderr.write(
-          `check-tsc-budget: FAIL — tsc run has no known checker count (${result.checkerRun.message})\n`,
-        )
-        process.exitCode = 1
-      } else {
-        const diagnostics = parseTscDiagnostics(`${result.stdout}\n${result.stderr}`)
-        const budget = evaluateTscBudget(diagnostics, result.checkerRun)
-        process.stderr.write(`${formatTscBudgetVerdict(budget)}\n`)
-        if (!budget.ok) process.exitCode = 1
-      }
+      const budget = gateTscBudgetVerdict(result)
+      process.stderr.write(`${budget.line}\n`)
+      if (!budget.ok) process.exitCode = 1
     }
   }
 }

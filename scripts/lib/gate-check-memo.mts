@@ -1,43 +1,41 @@
 /**
- * worker-gate.sh shard 1 x the content-addressed check memo (C12; `openGateMemo` in pre-enqueue-tree-attestation.mts).
+ * worker-gate.sh's check-running role x the content-addressed check memo (C12; gate-memo.mts).
  *
- * `hits --base <ref>`: stdin rows are the checks shard 1 is about to launch, one per line:
+ * `hits --base <ref>` / `pass --base <ref>`: stdin rows name gate checks, one per line:
  *   - `tsc`: the gate typecheck, `incremental-tsc.mts --gate` = `tsc --noEmit -p tsconfig.json` + the
- *     check-tsc-budget ceilings;
+ *     check-tsc-budget ceilings (gate-memo.mts `GATE_TSC_MEMO`, the very check pre-enqueue runs and records);
  *   - `unwired<TAB><label><TAB>node<TAB><script><TAB><args...>` / `static<TAB><label><TAB>node<TAB><script>...`.
- * stdout repeats every row whose exact PASS is memoized on this checkout; worker-gate skips exactly those.
+ * `hits` repeats on stdout every row whose exact PASS is memoized; worker-gate skips exactly those. `pass` records
+ * every row (worker-gate feeds only the checks that PASSed this run).
  *
  * Fail closed (every row runs fresh, `GATE_CHECK_MEMO_MISS reason=<why>` on stderr) when:
  *   - the memo is unavailable: `KOVO_GATE_NO_MEMO=1`, an unresolvable ref, or a checkout with tracked changes;
  *   - the diff `<merge-base>...HEAD` touches a confirmation-kernel file, a kernel manifest, a package manifest or
  *     a lockfile, or that diff / the kernel manifest cannot be read.
- * A memo entry matches only its exact key: (repository, HEAD tree, base commit, Node, TypeScript, installed deps, kind).
+ * A memo entry matches only its exact key (gate-memo.mts): (HEAD tree, Node, TypeScript, installed deps, check) for a
+ * tree-scoped check, plus the base commit for a check that reads the base ref (`staticMemoCheck`).
  *
- * What each row needs to hit:
- *   - a static / unwired row: the memo kind pre-enqueue records for that exact argv
- *     (`static:<specId>:<argv digest>`, pre-enqueue-static-ratchets.mts). Pre-enqueue never records
- *     `NEVER_MEMOIZED` checks; they read inputs outside the tree (`build/`, commit trailers, provider secrets),
- *     and this module refuses them even if an entry exists. A row whose argv carries `--base` is refused too: it
- *     walks the base..HEAD commit range, which two commit sets with one tree do not share.
- *   - `tsc`: BOTH pre-enqueue's `tsc` kind (the same project set, `tsconfig.json`) AND `GATE_TSC_BUDGET_KIND`. Only
- *     a gate typecheck PASS records the budget kind (`pass --base <ref>`): pre-enqueue never judges the budget.
+ * Rows that never hit and are never recorded:
+ *   - `NEVER_MEMOIZED` checks read inputs outside the tree (`build/`, commit trailers, provider secrets);
+ *   - a row whose argv carries `--base` walks the base..HEAD commit range (authors, trailers, history), which two
+ *     commit sets with one tree do not share.
  * Strict-scope is no memo row at all: it always runs.
  */
-import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadKernelManifestStrict } from '../kernel-manifest-membership.ts'
+import {
+  GATE_TSC_MEMO,
+  openGateMemo,
+  staticMemoCheck,
+  type GateMemo,
+  type MemoCheck,
+} from './gate-memo.mts'
 import { specId } from './static-check-specs.mts'
-import { openGateMemo, type GateMemo } from './pre-enqueue-tree-attestation.mts'
 
 type Env = NodeJS.ProcessEnv
-/** The tsconfig project set the gate typecheck checks (`incremental-tsc.mts`), the same one as pre-enqueue's `tsc`. */
-const GATE_TSC_PROJECTS = ['tsconfig.json'] as const
-const PRE_ENQUEUE_TSC_KIND = 'tsc'
-/** A gate typecheck PASS: its project set type-checked clean AND within the check-tsc-budget ceilings. */
-const GATE_TSC_BUDGET_KIND = `tsc-budget:${GATE_TSC_PROJECTS.join(',')}`
 /** Registry checks that read inputs outside the tree: never reused from a memo (pre-enqueue skips them too). */
 const NEVER_MEMOIZED: ReadonlySet<string> = new Set([
   'check-prod-deps',
@@ -55,24 +53,14 @@ const MANIFEST_BASENAMES: ReadonlySet<string> = new Set([
   'yarn.lock',
 ])
 
-/** One stdin row: its memo kinds (all must hit), or why it never can. */
+/** One stdin row: its memo check, or why it never has one. */
 type MemoRow =
-  | { readonly kind: 'kinds'; readonly row: string; readonly kinds: readonly string[] }
+  | { readonly kind: 'check'; readonly row: string; readonly check: MemoCheck }
   | { readonly kind: 'never'; readonly row: string; readonly reason: string }
 
-/** The memo kind pre-enqueue records for one registry check (pre-enqueue-static-ratchets.mts `memoKind`). */
-function staticMemoKind(script: string, args: readonly string[]): string {
-  const digest = createHash('sha256')
-    .update(JSON.stringify([script, ...args]))
-    .digest('hex')
-    .slice(0, 12)
-  return `static:${specId({ script })}:${digest}`
-}
-
-/** Classify one `hits` stdin row. */
-function memoRow(row: string): MemoRow {
-  if (row === 'tsc')
-    return { kind: 'kinds', row, kinds: [PRE_ENQUEUE_TSC_KIND, GATE_TSC_BUDGET_KIND] }
+/** Classify one stdin row of checkout `cwd`. */
+function memoRow(cwd: string, row: string): MemoRow {
+  if (row === 'tsc') return { kind: 'check', row, check: GATE_TSC_MEMO }
   const [id, label, cmd, script, ...args] = row.split('\t')
   if ((id !== 'static' && id !== 'unwired') || !label || !script)
     return { kind: 'never', row, reason: 'off_contract_row' }
@@ -82,7 +70,7 @@ function memoRow(row: string): MemoRow {
   // A `--base` check walks the commit range (authors, trailers, history), not only the tree the memo is keyed on.
   if (args.includes('--base'))
     return { kind: 'never', row, reason: `reads_commit_range:${specId({ script })}` }
-  return { kind: 'kinds', row, kinds: [staticMemoKind(script, args)] }
+  return { kind: 'check', row, check: staticMemoCheck(cwd, { script, args }) }
 }
 
 /** Why a memo of checkout `cwd` against `base` may not be consulted (null: it may). */
@@ -113,7 +101,7 @@ function memoRefusal(cwd: string, base: string): string | null {
   return hit ? `${kernel.has(hit) ? 'kernel_file' : 'manifest_or_lockfile'}:${hit}` : null
 }
 
-/** The rows of `rows` whose every memo kind is a fresh exact PASS (stderr: one hit / miss line per decision). */
+/** The rows of `rows` whose memo check is a fresh exact PASS (stderr: one hit / miss line per decision). */
 function memoHits(cwd: string, base: string, rows: readonly string[], env: Env): string[] {
   const log = (line: string) => process.stderr.write(`${line}\n`)
   const refusal = memoRefusal(cwd, base)
@@ -123,40 +111,47 @@ function memoHits(cwd: string, base: string, rows: readonly string[], env: Env):
     return []
   }
   const hits: string[] = []
-  for (const r of rows.map(memoRow)) {
+  for (const r of rows.map(row => memoRow(cwd, row))) {
     const what = r.row.split('\t').slice(0, 2).join(':')
     if (r.kind === 'never') log(`GATE_CHECK_MEMO_MISS check=${what} reason=${r.reason}`)
-    else if (r.kinds.every(k => memo.hit(k))) hits.push(r.row)
-    else log(`GATE_CHECK_MEMO_MISS check=${what} reason=no_exact_pass:${r.kinds.join('+')}`)
+    else if (memo.hit(r.check)) hits.push(r.row)
+    else
+      log(`GATE_CHECK_MEMO_MISS check=${what} reason=no_exact_pass:${r.check.scope}:${r.check.id}`)
   }
   log(`GATE_CHECK_MEMO tree=${memo.tree.slice(0, 12)} hits=${hits.length} rows=${rows.length}`)
   return hits
 }
 
-/** Record a clean gate typecheck (project set + budget) on checkout `cwd` against `base`; false when no memo. */
-function recordGateTscPass(cwd: string, base: string, env: Env): boolean {
+/** Record the PASS of every memoizable row on checkout `cwd` against `base`; the recorded count, or null (no memo). */
+function recordPasses(cwd: string, base: string, rows: readonly string[], env: Env): number | null {
   const memo = openGateMemo(cwd, base, env)
-  if (!memo) return false
-  memo.pass(PRE_ENQUEUE_TSC_KIND)
-  memo.pass(GATE_TSC_BUDGET_KIND)
-  return true
+  if (!memo) return null
+  let recorded = 0
+  for (const r of rows.map(row => memoRow(cwd, row))) {
+    if (r.kind === 'never') continue
+    memo.pass(r.check)
+    recorded++
+  }
+  return recorded
 }
 
-/** `node scripts/lib/gate-check-memo.mts hits|pass-tsc --base <ref>` in the gate checkout (cwd). */
+/** `node scripts/lib/gate-check-memo.mts hits|pass --base <ref>` (rows on stdin) in the gate checkout (cwd). */
 function cli(argv: readonly string[], stdin: string, env: Env = process.env): number {
   const [mode, flag, base] = argv
-  if ((mode !== 'hits' && mode !== 'pass-tsc') || flag !== '--base' || !base || argv.length !== 3) {
-    process.stderr.write(
-      'usage: gate-check-memo.mts hits|pass-tsc --base <ref>  (hits: rows on stdin)\n',
-    )
+  if ((mode !== 'hits' && mode !== 'pass') || flag !== '--base' || !base || argv.length !== 3) {
+    process.stderr.write('usage: gate-check-memo.mts hits|pass --base <ref>  (rows on stdin)\n')
     return 2
   }
-  if (mode === 'pass-tsc') {
-    if (!recordGateTscPass(process.cwd(), base, env))
-      process.stderr.write('GATE_CHECK_MEMO_PASS_NOT_RECORDED check=tsc reason=memo_unavailable\n')
+  const rows = stdin.split('\n').filter(Boolean)
+  if (mode === 'pass') {
+    const recorded = recordPasses(process.cwd(), base, rows, env)
+    process.stderr.write(
+      recorded === null
+        ? `GATE_CHECK_MEMO_PASS_NOT_RECORDED rows=${rows.length} reason=memo_unavailable\n`
+        : `GATE_CHECK_MEMO_PASS recorded=${recorded} rows=${rows.length}\n`,
+    )
     return 0
   }
-  const rows = stdin.split('\n').filter(Boolean)
   for (const row of memoHits(process.cwd(), base, rows, env)) process.stdout.write(`${row}\n`)
   return 0
 }
@@ -164,8 +159,7 @@ function cli(argv: readonly string[], stdin: string, env: Env = process.env): nu
 const entry = process.argv[1]
 if (entry && existsSync(entry) && realpathSync(entry) === fileURLToPath(import.meta.url)) {
   try {
-    const stdin = process.argv[2] === 'hits' ? readFileSync(0, 'utf8') : ''
-    process.exitCode = cli(process.argv.slice(2), stdin)
+    process.exitCode = cli(process.argv.slice(2), readFileSync(0, 'utf8'))
   } catch (err) {
     // No answer is no hit: worker-gate runs every check fresh.
     process.stderr.write(`GATE_CHECK_MEMO_MISS reason=error:${(err as Error)?.message ?? err}\n`)

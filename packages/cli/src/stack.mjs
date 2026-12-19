@@ -23,6 +23,7 @@ import { kvmGroupRoute } from './runtime/linux-session.mjs'
 import { VM_ENGINE } from './runtime/linux-vm-runtime.mjs'
 import { selectedLinuxEngine, setupStatePath } from './setup-state.mjs'
 import { httpRequest } from './http.mjs'
+import { isRemoteSession } from './openrouter-auth.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { CliError, STATE_FILE, isNonTerminalRunStatus, parseIntOption, readState, stackConnection } from './util.mjs'
 import { CLI_VERSION, DEFAULT_IMAGE_TAG, IMAGE_TAG_RE, compareVersions, imagesForTag } from './version.mjs'
@@ -690,6 +691,34 @@ export async function cmdLogs(ctx, flags) {
 }
 
 export async function cmdLogin(ctx, flags) {
+  if (!flags.json) return loginStack(ctx, flags)
+  // `--json`: one `kovo.agent/v1` envelope whose `message` carries the link, like every agent-facing command.
+  const started = ctx.now()
+  const envelope = (status, data, remediation) => ({
+    schemaVersion: AGENT_SCHEMA_VERSION, command: 'login', status, exitCode: AGENT_EXIT_CODES[status], data,
+    warnings: [], remediation, telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
+  })
+  let summary
+  try {
+    summary = await loginStack(ctx, flags)
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error
+    const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
+    const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
+    return emitAgentEnvelope(envelope(status, { message: redactText(error.message) }, fixes), { write: ctx.write })
+  }
+  const remote = isRemoteSession(ctx.env)
+  const port = new URL(summary.url).port || '80'
+  const forward = remote
+    ? ' This is a remote (SSH) session: forward the dashboard port to your computer first ' +
+      `(for example \`ssh -L ${port}:127.0.0.1:${port} <this server>\`).`
+    : ''
+  const message = `Open this one-time sign-in link (it expires in a few minutes): ${summary.pairingUrl}${forward}`
+  return emitAgentEnvelope(envelope('ok', { ...summary, remote, message }, []), { write: ctx.write })
+}
+
+/** `kovo login`: mint a one-time sign-in link; with `--json` the caller wraps the returned summary in an envelope. */
+async function loginStack(ctx, flags) {
   const home = resolveHome(ctx, flags.dir)
   const config = resolveStackConfig(ctx, home, flags)
   const explicitToken = flags.token ?? ctx.env.KOVO_TOKEN
@@ -709,13 +738,10 @@ export async function cmdLogin(ctx, flags) {
     token: explicitToken?.trim(),
     bootstrapFallback: !flags.url,
   })
-  if (flags.json) {
-    ctx.out(JSON.stringify({ url: target.origin, pairingUrl: pairing.url, expiresAt: pairing.expiresAt ?? null, sessionFile }, null, 2))
-  } else {
-    ctx.out(`Open this one-time sign-in link${pairing.ttlSeconds ? ` (expires in ${Math.round(pairing.ttlSeconds / 60)} min)` : ''}:`)
-    ctx.out(`  ${pairing.url}`)
-    if (sessionFile) ctx.err(`[kovo] CLI session saved to ${sessionFile} (mode 0600).`)
-  }
+  if (flags.json) return { url: target.origin, pairingUrl: pairing.url, expiresAt: pairing.expiresAt ?? null, sessionFile }
+  ctx.out(`Open this one-time sign-in link${pairing.ttlSeconds ? ` (expires in ${Math.round(pairing.ttlSeconds / 60)} min)` : ''}:`)
+  ctx.out(`  ${pairing.url}`)
+  if (sessionFile) ctx.err(`[kovo] CLI session saved to ${sessionFile} (mode 0600).`)
   return 0
 }
 

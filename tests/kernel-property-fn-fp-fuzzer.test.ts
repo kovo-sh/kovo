@@ -599,7 +599,9 @@ const intraTenantRbac = spec<RB.IntraTenantRbacInput>('intra_tenant_rbac', {
     const org = `org-${alpha(r, 5)}`
     const [rot, keys] = [`/api/orgs/${org}/api-keys/rotate`, `/api/orgs/${org}/api-keys`]
     const ex = (id: string, seq: number, method: string, path: string, role: string | null) => {
-      const who = { actorPersona: role && `${org}:${role}`, actorTenant: role && org }
+      // Broker host fingerprint of a named persona (live wire: credential headers scrubbed).
+      const fp = { credentialFingerprint: role && `fp-${org}:${role}` }
+      const who = { actorPersona: role && `${org}:${role}`, actorTenant: role && org, ...fp }
       const at = { origin: 'http://127.0.0.1', status: 200, method, path }
       return { ...who, ...at, actorRole: role, exchangeId: id, seq }
     }

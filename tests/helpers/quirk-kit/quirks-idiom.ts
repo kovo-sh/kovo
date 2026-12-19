@@ -11,7 +11,7 @@
  *
  * Every level visibly alters the wire and calls `fire()` when it does; the baseline is the axis being absent (each axis
  * is optional per covering-array row). The proof script is synthesized from the selected levels
- * (`tests/quirk-matrix-shard-idiom.test.ts`), the way a researcher writes it after reading the route source.
+ * (`shard-idiom.ts`), the way a researcher writes it after reading the route source.
  */
 import {
   captureJsonResponse,

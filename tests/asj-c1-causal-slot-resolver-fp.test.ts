@@ -186,6 +186,7 @@ describe('kovo.user(id)', () => {
     secret: () => 'secret',
     pages: {} as KovoUsersDeps['pages'],
     loginAs: async () => view('alice#g1', true, 't1'),
+    disposable: () => assert.fail('unused'),
   }
 
   it('looks a user up by its kovo.personas id and fails fast on an unknown id', () => {
