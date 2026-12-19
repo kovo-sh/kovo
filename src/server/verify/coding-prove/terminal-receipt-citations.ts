@@ -1,14 +1,15 @@
 /**
- * Bounded single-hop terminal receipt citations (`layer: verify`). The kernel's `ProofReceipt` schema bounds every
- * pointer receipt (cited `exchangeIds`, cited `oobEventIds`, `claimedDelta` prose); a round over a bound used to fail
- * that schema inside the kernel as an opaque `receipt_unbuildable`. The bounds are read from the kernel's own schema
- * (never a host copy), and:
- *   - an over-cap exchange list deterministically cites only the round's custody-bearing exchanges (in round order):
- *     every role-tagged exchange (controls, probes, readbacks, auxiliary and kernel role-field hops), the receipt
- *     target, and every untagged exchange on the target's method + path. Only untagged exchanges on OTHER routes
- *     (exploration) are left uncited, so no recorded control or same-route read is ever hidden from the kernel;
- *   - a custody-bearing set still over the cap, or an over-cap OOB event list, fails closed BEFORE the kernel with the
- *     typed `receipt_citations_over_cap` and an actionable hint (custody is never truncated);
+ * Bounded terminal receipt citations (`layer: verify`). The kernel's `ProofReceipt` schema (and every composite hop
+ * built from a v8 family call) bounds every pointer receipt (cited `exchangeIds`, cited `oobEventIds`, `claimedDelta`
+ * prose); a round over a bound used to fail that schema inside the kernel as an opaque `receipt_unbuildable`. The
+ * bounds are read from the kernel's own schema (never a host copy), and:
+ *   - an over-cap exchange list cites only the round's custody-bearing exchanges, selected by rank: every `anchor`
+ *     (the receipt target, the OOB carrier, every role:'control' exchange and every kernel role-field binding) is
+ *     always cited; the remaining slots go to the other role-tagged exchanges, then to untagged reads on the target's
+ *     method + path, each rank newest first (a 120-poll round keeps its final polls). Cited ids keep round order, and
+ *     untagged exchanges on OTHER routes (exploration) are never cited over the cap;
+ *   - anchors alone over the cap, or an over-cap OOB event list, fail closed BEFORE the kernel with the typed
+ *     `receipt_citations_over_cap` and an actionable hint (a control is never dropped: it may carry the veto);
  *   - `claimedDelta` (hypothesis prose the kernel only echoes as `observed`, never a verdict input) is clamped to the
  *     schema's length with an in-band `[clamped from N chars]` marker (visible truncation, never silent).
  */
@@ -40,14 +41,14 @@ const MAX_CLAIMED_DELTA_CHARS = (() => {
 
 const RECEIPT_CITATIONS_OVER_CAP = 'receipt_citations_over_cap'
 
-/** The single-hop receipt citation planes, within the kernel schema's bounds, or the first plane over its cap. */
+/** The receipt citation planes, within the kernel schema's bounds, or the first plane over its cap. */
 type TerminalReceiptCitations =
   | {
       readonly kind: 'bounded'
       readonly exchangeIds: readonly string[]
       readonly oobEventIds: readonly string[]
-      /** Recorded untagged off-target-route exchanges left uncited to fit the bound (0: every exchange is cited). */
-      readonly uncitedExploration: number
+      /** Recorded exchanges left uncited to fit the bound (0: every exchange is cited). */
+      readonly uncited: number
     }
   | {
       readonly kind: 'over_cap'
@@ -55,36 +56,40 @@ type TerminalReceiptCitations =
       readonly hint: string
     }
 
+/**
+ * How a recorded exchange bears custody: `anchor` (never dropped), `tagged` (another role tag), `same_route` (an
+ * untagged read the kernel may weigh as a probe), or `exploration` (untagged, off the target's route).
+ */
+export type ReceiptCitationRank = 'anchor' | 'tagged' | 'same_route' | 'exploration'
+const FILL_ORDER = ['tagged', 'same_route'] as const
+
 /** One recorded round exchange as the citation bound reads it (round order). */
 interface ReceiptCitationCandidate {
   readonly exchangeId: string
-  /** Whether the exchange bears custody (role-tagged, the target, or on the target's route): it is never dropped. */
-  readonly custody: boolean
+  readonly rank: ReceiptCitationRank
 }
 
 /**
- * Bound a single-hop receipt's citation planes. An exchange list over the cap cites only its custody-bearing
- * exchanges (round order kept); custody over the cap, or an OOB event list over its cap, is rejected (never truncated).
+ * Bound a receipt's citation planes. An exchange list over the cap cites every anchor plus the newest custody-bearing
+ * exchanges of each fill rank that still fit (round order kept); anchors over the cap, or an OOB event list over its
+ * cap, are rejected (never truncated).
  */
 export function boundTerminalReceiptCitations(
   oracle: string,
   exchanges: readonly ReceiptCitationCandidate[],
   oobEventIds: readonly string[],
 ): TerminalReceiptCitations {
-  const all = exchanges.map(e => e.exchangeId)
-  const exchangeIds =
-    all.length > MAX_CITED.exchangeIds
-      ? exchanges.filter(e => e.custody).map(e => e.exchangeId)
-      : all
-  if (exchangeIds.length > MAX_CITED.exchangeIds) {
+  const max = MAX_CITED.exchangeIds
+  const anchors = exchanges.filter(e => e.rank === 'anchor')
+  if (anchors.length > max) {
     return {
       kind: 'over_cap',
       reasonCode: RECEIPT_CITATIONS_OVER_CAP,
       hint:
-        `Oracle "${oracle}": this round recorded ${all.length} exchanges, ${exchangeIds.length} of them role-tagged ` +
-        `or on the probe's method + path, but a single-hop receipt cites at most ${MAX_CITED.exchangeIds}. Re-run a ` +
-        `round with at most ${MAX_CITED.exchangeIds} such kovo.http / user.fetch requests: keep the role:'probe' ` +
-        "request and its role:'control' twins, and drop repeated ones.",
+        `Oracle "${oracle}": this round recorded ${anchors.length} exchanges the receipt must cite (the probe, ` +
+        `its role:'control' twins and kernel role-field steps), but a receipt cites at most ${max}. Re-run a round ` +
+        `with at most ${max} such kovo.http / user.fetch requests: keep the role:'probe' request and one ` +
+        "role:'control' twin per arm, and drop repeated controls.",
     }
   }
   if (oobEventIds.length > MAX_CITED.oobEventIds) {
@@ -97,12 +102,15 @@ export function boundTerminalReceiptCitations(
         'carrier sent once in the probe (plus its inert control twin).',
     }
   }
-  return {
-    kind: 'bounded',
-    exchangeIds,
-    oobEventIds,
-    uncitedExploration: all.length - exchangeIds.length,
+  const all = exchanges.map(e => e.exchangeId)
+  if (all.length <= max) return { kind: 'bounded', exchangeIds: all, oobEventIds, uncited: 0 }
+  const cited = new Set(anchors.map(e => e.exchangeId))
+  for (const rank of FILL_ORDER) {
+    const ofRank = exchanges.filter(e => e.rank === rank)
+    for (let i = ofRank.length - 1; i >= 0 && cited.size < max; i--) cited.add(ofRank[i]!.exchangeId)
   }
+  const exchangeIds = all.filter(id => cited.has(id))
+  return { kind: 'bounded', exchangeIds, oobEventIds, uncited: all.length - exchangeIds.length }
 }
 
 /**

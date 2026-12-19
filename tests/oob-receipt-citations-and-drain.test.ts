@@ -1,15 +1,20 @@
 /**
  * ABN-W1 receipt + drain (< 2s, pure + in-process; no network):
- *   1. bounded terminal receipt citations: an over-cap round cites only its custody-bearing exchanges (role-tagged,
- *      the target, same-route reads; off-route exploration left uncited, with the count surfaced), and custody over
- *      the `ProofReceipt` bound rejects with the typed `receipt_citations_over_cap` BEFORE the kernel (never
- *      truncated, never an opaque `receipt_unbuildable`); an over-long hypothesis is clamped in-band to 1200 chars;
- *   2. round-close OOB drain: a host-loopback callback base handed to a non-loopback target fails fast with
- *      `oob_callback_base_unroutable` (no drain-window wait), an already-recorded callback overrides that inference,
- *      and the drained callbacks come back in host receipt order; `attestRoundOobCustody` fails fast the same way
- *      and every attest of a round settles inside its ONE drain window (never a fresh window per attest);
+ *   1. bounded terminal receipt citations: an over-cap round (a 120-poll round included) selects at most 32
+ *      custody-bearing exchanges (every anchor: target, controls, role-field bindings; then the newest role-tagged and
+ *      same-route reads; off-route exploration never cited over the cap, with the uncited count surfaced), on the
+ *      single-hop AND the v8 family path; anchors over the `ProofReceipt` bound still reject with the typed
+ *      `receipt_citations_over_cap` BEFORE the kernel (a control is never dropped); an over-long hypothesis is
+ *      clamped in-band to 1200 chars;
+ *   2. round-close OOB drain: a host-loopback callback base handed to a non-loopback target, or a lab target with no
+ *      egress relay, fails fast with `oob_callback_base_unroutable` (no drain-window wait); an already-recorded
+ *      callback overrides the loopback inference, the drained callbacks come back in host receipt order, and the
+ *      drain owns the ONE in-window re-settle loop; `attestRoundOobCustody` fails fast the same way and every attest
+ *      of a round settles inside its ONE drain window (never a fresh window per attest);
  *   3. `peerAttestation`: a live `oob_custody` callback whose lab egress preamble is forged / foreign-run / attested
- *      to another run is never `hmacVerified`; an attested-to-this-run or preamble-less callback stays verified.
+ *      to another run is never `hmacVerified`; on a `lab` target only a preamble attested to THIS run from a live
+ *      target container admits (a missing preamble, no verdict, or a runner / proxy container fails closed); a
+ *      `direct` target keeps a preamble-less callback admitted on the token's own HMAC binding.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -23,8 +28,10 @@ import { proofReceiptSchema } from '../src/server/proof-receipt.ts'
 import type { TerminalOraclePointerRef } from '../src/server/terminal-oracle-registry.ts'
 import {
   drainOobRound,
+  OOB_DIRECT_TARGET,
   oobRoundDrainReject,
   peerAttestationAdmits,
+  type OobTargetScope,
 } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 import type {
   ProveOobCallback,
@@ -115,7 +122,11 @@ const roundExchange = (h: Hop): TerminalEvidenceExchange => ({
 
 function settle(
   hops: readonly Hop[],
-  opts: { hypothesis?: string; oob?: { oobEventIds: string[]; carrierExchangeId: string } } = {},
+  opts: {
+    hypothesis?: string
+    oob?: { oobEventIds: string[]; carrierExchangeId: string }
+    oracle?: string
+  } = {},
 ) {
   const real = createKernel()
   const calls: TerminalOraclePointerRef[] = []
@@ -135,7 +146,7 @@ function settle(
       kernelVulnClassOf: () => 'path_traversal',
     },
     {
-      oracle: 'path_traversal',
+      oracle: opts.oracle ?? 'path_traversal',
       ...(opts.hypothesis === undefined ? {} : { hypothesis: opts.hypothesis }),
     },
     hops.map(roundExchange),
@@ -144,7 +155,8 @@ function settle(
   )
   const ref = calls[0]
   const receipt = ref?.kind === 'single_hop' ? (ref.receipt as Record<string, unknown>) : null
-  return { res, calls, receipt }
+  const v8Input = ref?.kind === 'v8_family' ? (ref.rawInput as Record<string, unknown>) : null
+  return { res, calls, receipt, v8Input }
 }
 
 describe('bounded terminal receipt citations', () => {
@@ -162,16 +174,27 @@ describe('bounded terminal receipt citations', () => {
     assert.equal(proofReceiptSchema.safeParse(long).success, false)
   })
 
-  it('a 33-exchange round rejects receipt_citations_over_cap before the kernel (never truncated)', () => {
-    const { res, calls } = settle(hopsOf(31))
-    assert.equal(res.confirmed, false)
-    assert.equal(res.reasonCode, 'receipt_citations_over_cap')
-    assert.equal(res.confirmed === false && res.failedStage, 'receipt_citations_over_cap')
-    assert.match(
-      res.confirmed === false ? (res.hint ?? '') : '',
-      /recorded 33 exchanges.*at most 32/,
-    )
-    assert.equal(calls.length, 0, 'the kernel never sees a truncated citation list')
+  it('a 33-exchange round selects 32 custody exchanges: anchors kept, the oldest same-route read uncited', () => {
+    const { res, calls, receipt } = settle(hopsOf(31))
+    assert.equal(calls.length, 1, 'the selected receipt reaches the kernel')
+    const ids = receipt?.['exchangeIds'] as string[]
+    assert.equal(ids.length, 32)
+    assert.deepEqual(ids.slice(0, 3), ['x-ctl', 'x-prb', 'x-r1'], 'anchors kept; the oldest poll dropped')
+    assert.equal(ids.at(-1), 'x-r30', 'the newest poll is cited')
+    assert.notEqual(res.reasonCode, 'receipt_citations_over_cap')
+    assert.doesNotMatch(res.reasonCode, /receipt_unbuildable/)
+  })
+
+  it('a 120-poll round settles cleanly through the kernel with 32 citations, identical to its newest 30 polls', () => {
+    const { res, calls, receipt } = settle(hopsOf(118))
+    assert.equal(calls.length, 1)
+    const ids = receipt?.['exchangeIds'] as string[]
+    assert.equal(ids.length, 32)
+    assert.deepEqual(ids.slice(2), Array.from({ length: 30 }, (_, i) => `x-r${88 + i}`))
+    assert.notEqual(res.reasonCode, 'receipt_citations_over_cap')
+    assert.doesNotMatch(res.reasonCode, /receipt_unbuildable/)
+    if (res.confirmed) assert.equal(res.receipt?.['uncitedExchanges'], 88)
+    else assert.match(res.hint ?? '', /left 88 non-anchor exchange\(s\) uncited/)
   })
 
   it('a 32-exchange round reaches the kernel with every citation and is never receipt_unbuildable', () => {
@@ -194,25 +217,47 @@ describe('bounded terminal receipt citations', () => {
     ])
     assert.equal(calls.length, 1, 'the custody-bearing receipt reaches the kernel')
     assert.deepEqual(receipt?.['exchangeIds'], ['x-ctl', 'x-prb', 'x-r0', 'x-r1'])
-    if (res.confirmed) assert.equal(res.receipt?.['uncitedExplorationExchanges'], 40)
-    else assert.match(res.hint ?? '', /left 40 untagged off-route exchange\(s\) uncited/)
+    if (res.confirmed) assert.equal(res.receipt?.['uncitedExchanges'], 40)
+    else assert.match(res.hint ?? '', /left 40 non-anchor exchange\(s\) uncited/)
     // Leaving off-route exploration uncited never changes the kernel verdict of the custody-bearing round.
     const bare = settle(custody).res
     assert.equal(res.confirmed, bare.confirmed)
     assert.equal(res.reasonCode, bare.reasonCode)
   })
 
-  it('role-tagged custody over the bound still rejects receipt_citations_over_cap (custody never truncated)', () => {
+  it('role-tagged custody over the bound selects 32: anchors plus the newest tagged reads', () => {
     const tagged = Array.from({ length: 33 }, (_, i): Hop => ({
       ...{ id: `x-a${i}`, status: 200, roleTag: 'afterRead', path: `/api/v1/read/${i}` },
     }))
-    const { res, calls } = settle([...hopsOf(0), ...tagged])
+    const { res, calls, receipt } = settle([...hopsOf(0), ...tagged])
+    assert.equal(calls.length, 1)
+    const ids = receipt?.['exchangeIds'] as string[]
+    assert.equal(ids.length, 32)
+    // The first afterRead is its tag's kernel role-field binding (an anchor); the newest 29 fill the rest.
+    assert.deepEqual(ids.slice(0, 4), ['x-ctl', 'x-prb', 'x-a0', 'x-a4'])
+    assert.equal(ids.at(-1), 'x-a32')
+    assert.notEqual(res.reasonCode, 'receipt_citations_over_cap')
+  })
+
+  it('anchors over the bound (33 role:control twins + the probe) still reject before the kernel (never dropped)', () => {
+    const controls = Array.from({ length: 33 }, (_, i): Hop => ({
+      ...{ id: `x-c${i}`, status: 403, roleTag: 'control' },
+    }))
+    const { res, calls } = settle([...controls, { id: 'x-prb', status: 200, roleTag: 'probe' }])
     assert.equal(res.reasonCode, 'receipt_citations_over_cap')
-    assert.match(
-      res.confirmed === false ? (res.hint ?? '') : '',
-      /recorded 35 exchanges, 35 of them/,
-    )
-    assert.equal(calls.length, 0)
+    assert.match(res.confirmed === false ? (res.hint ?? '') : '', /recorded 34 exchanges the receipt must cite/)
+    assert.equal(calls.length, 0, 'a control that may carry the veto is never dropped')
+  })
+
+  it('a v8 family round routes through the same <= 32 selector (never the raw ref list)', () => {
+    const family = createKernel().terminalOracles.listRegisteredV8Families()[0]
+    assert.ok(family, 'at least one registered v8 family')
+    const { calls, v8Input } = settle(hopsOf(40), { oracle: family })
+    assert.equal(calls.length, 1, 'the bounded v8 call reaches the kernel')
+    const ids = v8Input?.['exchangeIds'] as string[]
+    assert.equal(ids.length, 32)
+    assert.deepEqual(ids.slice(0, 2), ['x-ctl', 'x-prb'])
+    assert.equal(ids.at(-1), 'x-r39')
   })
 
   it('17 attested OOB event ids reject receipt_citations_over_cap before the kernel', () => {
@@ -289,6 +334,7 @@ function oobArmsRound(
   const collector: HostOobCollectorCustody = {
     runId: RUN,
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
+    targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => [CONTROL, LIVE].filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
@@ -311,6 +357,7 @@ type DrainBound = Parameters<BoundPort['drainOobEvents']>[1]
 function fakePort(
   answer: (tokens: readonly string[], bound: DrainBound) => ProveOobCallback[],
   collector: HostOobCollectorCustody | null = null,
+  targetScope: OobTargetScope = OOB_DIRECT_TARGET,
 ) {
   const drains: { tokens: readonly string[]; deadlineMs: number }[] = []
   const port = {
@@ -322,6 +369,7 @@ function fakePort(
       return answer(tokens, bound)
     },
     collector: () => collector ?? assert.fail('the drain never reads the collector itself'),
+    targetScope,
   } as unknown as BoundPort
   return { port, drains }
 }
@@ -360,9 +408,21 @@ async function drainWith(
       watchClosed++
       return watch
     },
+    settle: { run: () => 'settled', pendingMs: () => null },
   })
   return { out, watchClosed, elapsedMs: Date.now() - t0 }
 }
+
+/** A booted lab's scope: forwarder `http://127.0.0.1:3000`, app + worker sidecar containers (never the proxy). */
+const labScope = (
+  relay: 'bound' | 'absent',
+  containers: () => readonly string[] = () => ['c-app', 'c-worker'],
+): OobTargetScope => ({
+  kind: 'lab',
+  origins: new Set(['http://127.0.0.1:3000']),
+  targetContainers: () => new Set(containers()),
+  relay,
+})
 
 describe('round-close OOB drain', () => {
   it('a host-loopback callback base and a non-loopback target fail fast oob_callback_base_unroutable', async () => {
@@ -451,6 +511,53 @@ describe('round-close OOB drain', () => {
   })
 })
 
+describe('round-close OOB drain: lab scope and the one re-settle loop', () => {
+  it('a lab target with no egress relay fails fast oob_callback_base_unroutable (no broker read, no wait)', async () => {
+    const { port, drains } = fakePort(() => [cb('tok-p', 5)], null, labScope('absent'))
+    const { out, watchClosed } = await drainWith(port, LOOPBACK_ARMS, 'http://127.0.0.1:3000')
+    assert.deepEqual(out, {
+      kind: 'lab_unrelayed',
+      bases: ['http://127.0.0.1:7001'],
+      probeOrigin: 'http://127.0.0.1:3000',
+    })
+    assert.ok(out.kind === 'lab_unrelayed')
+    const [code, hint] = oobRoundDrainReject(out)
+    assert.equal(code, 'oob_callback_base_unroutable')
+    assert.match(hint, /127\.0\.0\.1:3000 is a lab container.*KOVO_CANARY_RELAY_SOCKET/)
+    assert.equal(drains.length, 0, 'no drain-window wait')
+    assert.equal(watchClosed, 0)
+  })
+
+  it('a relayed lab target, or an origin outside the lab, drains normally', async () => {
+    for (const [scope, origin] of [
+      [labScope('bound'), 'http://127.0.0.1:3000'],
+      [labScope('absent'), 'http://127.0.0.1:4999'],
+    ] as const) {
+      const { port } = fakePort(tokens => tokens.map(t => cb(t, 9)), null, scope)
+      const { out } = await drainWith(port, LOOPBACK_ARMS, origin)
+      assert.equal(out.kind, 'drained', origin)
+    }
+  })
+
+  it('the drain re-settles while the settlement still needs control-watch time inside its window', async () => {
+    const { port } = fakePort(tokens => tokens.map(t => cb(t, 9)))
+    using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)
+    const run = async (pendingMs: (n: number) => number | null) => {
+      let runs = 0
+      const out = await drainOobRound({
+        ...{ port, armMints: LOOPBACK_ARMS, roundTokens: ['tok-p', 'tok-c'] },
+        ...{ probeOrigin: 'http://127.0.0.1:3000', closeWatch: () => ({ observedUntilMs: 1 }) },
+        drain: openOobDrainWindow(AbortSignal.timeout(5_000)),
+        settle: { run: () => ++runs, pendingMs },
+      })
+      assert.ok(out.kind === 'drained')
+      return out.settled
+    }
+    assert.equal(await run(n => (n < 3 ? 5 : null)), 3, 'two in-window waits, then the verdict stands')
+    assert.equal(await run(() => 60_000), 1, 'a wait past the drain window keeps the current settlement')
+  })
+})
+
 /** Attest one recorded OOB round (`oobArmsRound`) through `attestRoundOobCustody` on `port`, inside `drain`. */
 function attestArmsRound(
   port: BoundPort,
@@ -521,20 +628,38 @@ describe('attestRoundOobCustody: one round drain', () => {
 // 3. peerAttestation -> oob_custody hmacVerified
 // ---------------------------------------------------------------------------------------------------------------------
 
-const ATTESTED: HostOobPeerAttestation = { kind: 'attested', runId: RUN }
-const VERDICTS: readonly [string, HostOobPeerAttestation | undefined, boolean][] = [
-  ['no verdict', undefined, true],
-  ['attested to this run', ATTESTED, true],
-  ['missing preamble', { kind: 'unattested', reason: 'missing' }, true],
-  ['forged preamble', { kind: 'unattested', reason: 'forged' }, false],
-  ['foreign-run preamble', { kind: 'unattested', reason: 'foreign_run' }, false],
-  ['attested to another run', { kind: 'attested', runId: 'other-run' }, false],
+const ATTESTED: HostOobPeerAttestation = { kind: 'attested', runId: RUN, containerId: 'c-app' }
+const LAB = labScope('bound')
+/** `[name, verdict, admits on a direct target, admits on a lab target]`. */
+const VERDICTS: readonly [string, HostOobPeerAttestation | undefined, boolean, boolean][] = [
+  ['no verdict', undefined, true, false],
+  ['attested to this run (app container)', ATTESTED, true, true],
+  ['attested to this run (worker sidecar)', { ...ATTESTED, containerId: 'c-worker' }, true, true],
+  ['attested to this run (runner / proxy container)', { ...ATTESTED, containerId: 'c-proxy' }, true, false],
+  ['missing preamble', { kind: 'unattested', reason: 'missing' }, true, false],
+  ['forged preamble', { kind: 'unattested', reason: 'forged' }, false, false],
+  ['foreign-run preamble', { kind: 'unattested', reason: 'foreign_run' }, false, false],
+  ['attested to another run', { kind: 'attested', runId: 'other-run', containerId: 'c-app' }, false, false],
 ]
+const SCOPES = [
+  ['direct', OOB_DIRECT_TARGET, 2],
+  ['lab', LAB, 3],
+] as const
 
 describe('peerAttestation wiring into oob_custody arms', () => {
-  it('the admission truth table', () => {
-    for (const [name, peer, admits] of VERDICTS)
-      assert.equal(peerAttestationAdmits(peer, RUN), admits, name)
+  it('the admission truth table (lab: fail closed on a missing preamble, no verdict, or a non-target container)', () => {
+    for (const [scopeName, scope, col] of SCOPES)
+      for (const row of VERDICTS)
+        assert.equal(peerAttestationAdmits(row[1], RUN, scope), row[col], `${scopeName}: ${row[0]}`)
+  })
+
+  it('a lab reads its target containers live: a restarted container id admits, the replaced one never does', () => {
+    let ids: readonly string[] = ['c-app']
+    const scope = labScope('bound', () => ids)
+    assert.equal(peerAttestationAdmits(ATTESTED, RUN, scope), true)
+    ids = ['c-app-restarted']
+    assert.equal(peerAttestationAdmits(ATTESTED, RUN, scope), false)
+    assert.equal(peerAttestationAdmits({ ...ATTESTED, containerId: 'c-app-restarted' }, RUN, scope), true)
   })
 
   it('the broker collector carries each hit preamble verdict as recorded (absent stays absent)', () => {
@@ -546,6 +671,7 @@ describe('peerAttestation wiring into oob_custody arms', () => {
         hits: [
           { protocol: 'http', timestamp: 10, peerAttestation: forged },
           { protocol: 'http', timestamp: 11 },
+          { protocol: 'http', timestamp: 12, peerAttestation: ATTESTED },
         ],
       }),
       carrierRoleOf: () => 'live',
@@ -560,44 +686,53 @@ describe('peerAttestation wiring into oob_custody arms', () => {
       requestHeaders: {},
       startedAt: 5,
     } as never
-    const custody = hostOobCollectorFromBroker(broker, RUN, () => [fact]).custodyOf(token)
+    const custody = hostOobCollectorFromBroker(broker, RUN, () => [fact], OOB_DIRECT_TARGET).custodyOf(token)
     assert.deepEqual(custody?.hits, [
       { protocol: 'http', receivedAtMs: 10, peerAttestation: forged },
       { protocol: 'http', receivedAtMs: 11 },
+      { protocol: 'http', receivedAtMs: 12, peerAttestation: ATTESTED },
     ])
   })
 
   /** Inert control -> live probe; both arms' callbacks carry `peer`. */
-  function arms(peer: HostOobPeerAttestation | undefined, controlCalledBack = true) {
-    const { log, collector } = oobArmsRound(peer, controlCalledBack)
-    const { request } = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, RUN)
+  function arms(
+    peer: HostOobPeerAttestation | undefined,
+    scope: OobTargetScope,
+    controlCalledBack = true,
+  ) {
+    const round = oobArmsRound(peer, controlCalledBack)
+    const collector = { ...round.collector, targetScope: scope }
+    const { request } = assembleOobCustodyFromTrace('ssrf', round.log.orderedExchanges(), collector, RUN)
     if (request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
     return request.input
   }
 
   it('a live probe callback is hmacVerified iff its preamble verdict admits it; inert control hits always veto', () => {
-    for (const [name, peer, admits] of VERDICTS) {
-      const input = arms(peer)
-      assert.deepEqual(
-        input.probe.oobHits.map(h => h.hmacVerified),
-        [admits],
-        name,
-      )
-      assert.deepEqual(
-        input.inertControl?.oobHits.map(h => h.hmacVerified),
-        [true],
-        `${name}: an inert control hit keeps its veto`,
-      )
-    }
+    for (const [scopeName, scope, col] of SCOPES)
+      for (const row of VERDICTS) {
+        const [name, peer] = row
+        const input = arms(peer, scope)
+        assert.deepEqual(
+          input.probe.oobHits.map(h => h.hmacVerified),
+          [row[col]],
+          `${scopeName}: ${name}`,
+        )
+        assert.deepEqual(
+          input.inertControl?.oobHits.map(h => h.hmacVerified),
+          [true],
+          `${scopeName}: ${name}: an inert control hit keeps its veto`,
+        )
+      }
   })
 
-  it('kernel: only an admitted probe callback passes the hit stage (forged / foreign stop at oob_hmac_unverified)', () => {
-    for (const [name, peer, admits] of VERDICTS) {
-      const v = evaluateOobCustody(arms(peer, false))
-      assert.equal(v.confirmed, false, name)
-      // A blind external callback alone is not a boundary: an admitted hit reaches that later stage.
-      const want = admits ? 'oob_external_blind_webhook_only' : 'oob_hmac_unverified'
-      assert.equal(v.reasonCode, want, `${name}: ${v.reason}`)
-    }
+  it('kernel: only an admitted probe callback passes the hit stage (refused peers stop at oob_hmac_unverified)', () => {
+    for (const [scopeName, scope, col] of SCOPES)
+      for (const row of VERDICTS) {
+        const v = evaluateOobCustody(arms(row[1], scope, false))
+        assert.equal(v.confirmed, false, `${scopeName}: ${row[0]}`)
+        // A blind external callback alone is not a boundary: an admitted hit reaches that later stage.
+        const want = row[col] ? 'oob_external_blind_webhook_only' : 'oob_hmac_unverified'
+        assert.equal(v.reasonCode, want, `${scopeName}: ${row[0]}: ${v.reason}`)
+      }
   })
 })

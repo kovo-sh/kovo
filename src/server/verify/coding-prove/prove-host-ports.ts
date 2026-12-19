@@ -19,6 +19,7 @@ import type { CodingProveHostOptions } from './prove-host.ts'
 import type { ProveWebsocketPort } from './prove-host-core.ts'
 import type { CodingProveWsSend } from './prove-ws-external.ts'
 import type { MINT_CONTRACT } from './prove-mint-contract.ts'
+import type { OobTargetScope } from './oob-round-drain.ts'
 import type {
   HostOobCollectorCustody,
   HostOobPeerAttestation,
@@ -206,6 +207,8 @@ export type ProveOobCustodyPort =
       readonly collector: (
         sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
       ) => HostOobCollectorCustody
+      /** The run's host-attested OOB target scope (lab containers + relay, or direct): routability and admission. */
+      readonly targetScope: OobTargetScope
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

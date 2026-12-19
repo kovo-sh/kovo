@@ -28,6 +28,7 @@ import {
   recordKernelCall,
   replayKernelRecord,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const DRAIN_MS = 1_500
@@ -94,7 +95,7 @@ describe('one OOB drain window per settling round', () => {
 describe('bound broker custody: drain, abort and broker-clock watch close', () => {
   it('returns as soon as the carried live token calls back, with the broker-stamped hit', async () => {
     const runId = 'custody-drain-hit'
-    const port = bindBrokerOobCustody(broker, runId, TARGET, brokerNow)
+    const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     assert.equal(port.kind, 'bound')
     if (port.kind !== 'bound') return
     const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
@@ -113,7 +114,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
 
   it('a cancelled round ends the drain at once and still reads what the broker observed', async () => {
     const runId = 'custody-drain-cancelled'
-    const port = bindBrokerOobCustody(broker, runId, TARGET, brokerNow)
+    const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
     const silent = port.mintOobCallback('live', SECRET_READBACK_REPLY)
     const round = new AbortController()
@@ -128,7 +129,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
 
   it('closes every carrier watch on the broker receipt clock, never the host clock', () => {
     const runId = 'custody-watch-clock'
-    const port = bindBrokerOobCustody(broker, runId, TARGET, brokerNow)
+    const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
     const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
     const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
@@ -142,7 +143,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
 describe('assembled oob_custody kernel input replays losslessly through the KIS codec', () => {
   it('round-trips the host custody bundle and settles to the identical kernel verdict', async () => {
     const runId = 'custody-kis-roundtrip'
-    const port = bindBrokerOobCustody(broker, runId, TARGET, brokerNow)
+    const port = bindBrokerOobCustody(broker, runId, TARGET, OOB_DIRECT_TARGET, brokerNow)
     if (port.kind !== 'bound') assert.fail('expected a bound port')
     const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)
     const live = port.mintOobCallback('json', SECRET_READBACK_REPLY)

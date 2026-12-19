@@ -43,6 +43,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
 import { quietWindowHoldOf } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble'
 
@@ -192,7 +193,7 @@ async function proveEgress(id: string, targetMode: TargetMode, script: string) {
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },
@@ -214,7 +215,7 @@ async function proveEgress(id: string, targetMode: TargetMode, script: string) {
 describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil', () => {
   it('the drain threads the broker hit echo digest + preamble attestation into ProveOobCallback', async () => {
     const id = 'egress-drain-shape'
-    const port = bindBrokerOobCustody(broker, id, targetOrigin)
+    const port = bindBrokerOobCustody(broker, id, targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     const secret = `kovo_vc_${'7'.repeat(24)}`
     const dispose = registerWatchedRunSecret(id, {

@@ -26,6 +26,7 @@ import {
   type ProveOobBroker,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const IMDS_SUGGESTION = "re-run the probe with kovo.mint('oobCanary', { carrier: 'imds' })"
 const SCRIPT = `
@@ -142,7 +143,7 @@ async function proveSilent(runId: string, oobBroker: ProveOobBroker) {
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(oobBroker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(oobBroker, runId, targetOrigin, OOB_DIRECT_TARGET),
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: SCRIPT })
   return { outcome, factLog }

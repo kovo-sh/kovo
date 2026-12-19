@@ -32,6 +32,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const RUN_ID = 'egress-receipt-no-hollow-signature'
 const PERSONAS = [
@@ -176,7 +177,7 @@ async function proveOnClock(clock: HostClock) {
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
       ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
-      oobCustody: bindBrokerOobCustody(broker, RUN_ID, targetOrigin, clock.watchClose),
+      oobCustody: bindBrokerOobCustody(broker, RUN_ID, targetOrigin, OOB_DIRECT_TARGET, clock.watchClose),
       guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
       kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },

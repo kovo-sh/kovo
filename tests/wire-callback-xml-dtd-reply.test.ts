@@ -29,6 +29,7 @@ import {
 import type { CodingProveHostOptions } from '../src/server/verify/coding-prove/prove-host.ts'
 import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type ParserMode = 'two_stage' | 'no_external' | 'readback_echo'
 
@@ -160,7 +161,7 @@ function loopbackSend(
 }
 
 function brokerPort(runId: string, drainMs: number): CodingProveHostOptions['oobCustody'] {
-  const port = bindBrokerOobCustody(broker, runId, targetOrigin)
+  const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)
   if (port.kind !== 'bound') return port
   return {
     ...port,

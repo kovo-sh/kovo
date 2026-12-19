@@ -34,6 +34,7 @@ import {
   oobMintCarrierOf,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type TargetMode = 'vulnerable' | 'blind' | 'blocked' | 'journal'
 
@@ -162,7 +163,7 @@ function loopbackSend(factLog: HostFactLog, runId: string): CodingProveHostOptio
 
 /** The real broker port; `drainMs` narrows the host drain window so a silent twin does not wait it out in full. */
 function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oobCustody'] {
-  const port = bindBrokerOobCustody(broker, runId, targetOrigin)
+  const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)
   if (port.kind !== 'bound' || drainMs === undefined) return port
   return {
     ...port,
@@ -201,7 +202,7 @@ async function proveTwoStep(
 describe('2-step JSON readback OOB custody (afterRead)', () => {
   it("carrier: 'json' mints the live token's broker JSON readback route", async () => {
     assert.equal(oobMintCarrierOf({ carrier: 'json' }), 'json')
-    const port = bindBrokerOobCustody(broker, 'oob-json-shape', targetOrigin)
+    const port = bindBrokerOobCustody(broker, 'oob-json-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     const json = port.mintOobCallback('json', SECRET_READBACK_REPLY)
     assert.match(json.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}\.json$/)

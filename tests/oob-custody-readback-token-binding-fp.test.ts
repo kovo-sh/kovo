@@ -33,6 +33,7 @@ import { bindBrokerOobCustody } from '../src/server/verify/coding-prove/prove-oo
 import { scrubRelayedHex } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-h3-p21-oob-readback-token-fp'
@@ -253,7 +254,7 @@ describe('afterRead readback echoing a secret the round relayed in 16 + 16 hex f
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: SPLIT_RELAY_SCRIPT })
     assert.ok(
