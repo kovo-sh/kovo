@@ -7,7 +7,7 @@
  */
 import { after, describe, it } from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -49,7 +49,11 @@ describe('post-job placement wakes on lease release', () => {
       sleep: ms => void (sleeps.push(ms), (t += ms)),
       mark: () => ({ path: null, offset: picks }),
       wake: (since, ms) => {
-        assert.equal(since.offset, picks - 1, 'the wake cursor is the one taken before the last probe')
+        assert.equal(
+          since.offset,
+          picks - 1,
+          'the wake cursor is the one taken before the last probe',
+        )
         wakes.push(ms)
         t += 1_000
         return 'release'
@@ -72,10 +76,20 @@ describe('post-job placement wakes on lease release', () => {
     const where = withPostJobPlacement(job, POST_JOB_KIND.preEnqueue, deps, p => p.where)
     assert.equal(where, 'remote')
     assert.equal(picks, 2)
-    assert.deepEqual(wakes, [POST_JOB_WAIT_PROBE_MS], 'one wake, bounded only by the safety re-probe')
+    assert.deepEqual(
+      wakes,
+      [POST_JOB_WAIT_PROBE_MS],
+      'one wake, bounded only by the safety re-probe',
+    )
     assert.deepEqual(sleeps, [], 'never a fixed sleep')
-    assert.ok(lines.some(l => l.includes('PLACE_WAKE job=s reason=release slept_ms=1000')), lines.join('\n'))
-    assert.ok(lines.some(l => /POST_JOB_PLACEMENT .*host=kovo-worker-1 .*waited_ms=1000/.test(l)), lines.join('\n'))
+    assert.ok(
+      lines.some(l => l.includes('PLACE_WAKE job=s reason=release slept_ms=1000')),
+      lines.join('\n'),
+    )
+    assert.ok(
+      lines.some(l => /POST_JOB_PLACEMENT .*host=kovo-worker-1 .*waited_ms=1000/.test(l)),
+      lines.join('\n'),
+    )
   })
 
   it('the real watcher wakes on a release another process journals after the mark', () => {
@@ -84,13 +98,10 @@ describe('post-job placement wakes on lease release', () => {
     const env = { KOVO_POOL_EVENTS_PATH: path }
     const mark = wallClock.mark(env)
     assert.deepEqual(mark, { path, offset: PROBE.length })
-    const writer = `setTimeout(() => { const f = require('node:fs'); f.appendFileSync(process.argv[1], process.argv[2]); f.appendFileSync(process.argv[1], process.argv[3]) }, 1000)`
-    const child = spawn(process.execPath, ['-e', writer, path, PROBE, RELEASE], { stdio: 'ignore' })
-    try {
-      assert.equal(wallClock.wake(mark, POST_JOB_WAIT_PROBE_MS), 'release')
-    } finally {
-      child.kill()
-    }
+    // A backgrounded job of a shell that exits at once: another process journals the release 1 s later.
+    const writer = '(sleep 1; printf %s "$1" >> "$2") </dev/null >/dev/null 2>&1 &'
+    spawnSync('sh', ['-c', writer, 'sh', `${PROBE}${RELEASE}`, path], { stdio: 'ignore' })
+    assert.equal(wallClock.wake(mark, POST_JOB_WAIT_PROBE_MS), 'release')
   })
 
   it('a release journaled before the wait began (during the probe) wakes it at once', () => {

@@ -13,11 +13,14 @@ import { spawnSync } from 'node:child_process'
 import { closeSync, openSync, readSync, statSync, watch } from 'node:fs'
 import { basename, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import * as poolEvents from './pool-events.mjs'
 
 type Env = Record<string, string | undefined>
-const { poolEventsDisabled, poolEventsPath } = (await import(
-  new URL('./pool-events.mjs', import.meta.url).href
-)) as { poolEventsDisabled: (env: Env) => boolean; poolEventsPath: (env: Env) => string }
+/** Static (no top-level await: this module sits inside the pool-scheduler import cycle); typed past pool-events.d.mts. */
+const { poolEventsDisabled, poolEventsPath } = poolEvents as unknown as {
+  poolEventsDisabled: (env: Env) => boolean
+  poolEventsPath: (env: Env) => string
+}
 
 /** The release journal position before a probe (`path` null = pool events disabled: no release signal). */
 export interface ReleaseMark {
