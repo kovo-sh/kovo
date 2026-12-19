@@ -92,6 +92,7 @@ import { checkpointBeforeOomRetry, planOomEscalation, resolveWorkerHeap, startDe
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import {
   CYBER_ENV_FILENAME, CYBER_ENV_MISSING_REASON, CYBER_MODELS, CYBER_SHADOWING_ENV, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL,
+  PROXY_MODEL_MISMATCH_REASON,
   cyberEnvFile, cyberEnvPresent, isCyberModel, loadCyberEnv,
 } from './lib/dispatch-cyber-env.mts'
 import {
@@ -222,7 +223,8 @@ Options:
                                        Tier-1.5 cyber proxy; reads KOVO_CYBER_ENV_FILE (default: ${CYBER_ENV_FILENAME} in
                                        the state root; ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN),
                                        KOVO_CYBER_OPUS_MODEL / KOVO_CYBER_FABLE_MODEL pin the model; missing file ->
-                                       ${CYBER_ENV_MISSING_REASON}.
+                                       ${CYBER_ENV_MISSING_REASON}. With --expected-model, a pin naming any other model
+                                       -> ${PROXY_MODEL_MISMATCH_REASON} (exit 1, nothing spawned).
   --mode <implement|review|research>   implement: --permission-mode bypassPermissions;
                                        review: --safe-mode --tools "${REVIEW_TOOLS}"; research: --safe-mode
                                        --tools "${RESEARCH_TOOLS}" (built-in read-only subagents only,
@@ -371,9 +373,8 @@ export function parseArgs(argv) {
     seen.add(key)
     opts[key] = value
   }
-  if (isCyberModel(opts.model) && seen.has('expectedModel')) {
-    throw new DispatchUsageError(`--model ${opts.model} pins its model from the cyber env file (drop --expected-model)`)
-  }
+  // A cyber model pins its model from the custody file; an explicit --expected-model is the pin it must match.
+  if (isCyberModel(opts.model) && seen.has('expectedModel')) opts.requiredModel = opts.expectedModel
   return opts.help ? opts : validateOptions(opts)
 }
 
@@ -1175,6 +1176,11 @@ async function runDispatchOnce(options, deps) {
       if (!cyber.ok) {
         writeLine(stderr, `[dispatch-worker] ${cyber.reason} (${cyber.detail}): ${cyberEnvFile(env)}`)
         return { exitCode: 1, action: CYBER_ENV_MISSING_REASON, reason: cyber.reason }
+      }
+      if (opts.requiredModel !== undefined && cyber.model !== opts.requiredModel) {
+        const pin = JSON.stringify(cyber.model.slice(0, 80))
+        writeLine(stderr, `[dispatch-worker] ${PROXY_MODEL_MISMATCH_REASON}: proxy pins ${pin}, expected model is ${opts.requiredModel}`)
+        return { exitCode: 1, action: PROXY_MODEL_MISMATCH_REASON, reason: PROXY_MODEL_MISMATCH_REASON }
       }
       opts = { ...opts, expectedModel: cyber.model, cyber: { model: cyber.model, authEnv: cyber.authEnv } }
     }

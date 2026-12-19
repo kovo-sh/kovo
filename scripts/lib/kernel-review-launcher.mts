@@ -9,6 +9,9 @@
  *     (`proxyModelRefusal`, `proxy-model-mismatch`) when the custody file pins any model but the attributed reviewer
  *     model: a review never runs on another model under this reviewer's `Reviewed-by:` trailer. A missing custody
  *     file is not a refusal: the node's dispatch-worker refuses `cyber-env-missing`, a recorded Cyber outage.
+ *     That host check reads only this host's custody file; a pool node uses its own, so every reviewer launch also
+ *     passes `--expected-model <reviewer model>` and the node's dispatch-worker refuses `proxy-model-mismatch` when
+ *     its custody file pins another model (kernel-post-review-pool-session.mts records it as a Cyber outage).
  *   - `--reviewer-model` names the `Reviewed-by:` model, so it must be the Opus reviewer ID the session runs
  *     (`KERNEL_REVIEW_MODEL`): a trailer naming any other model would attest a reviewer that never ran.
  *   - Author (fix): unchanged, always the regular Opus dispatch-worker session.
@@ -16,7 +19,11 @@
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { OPUS_CYBER_MODEL, loadCyberEnv } from './dispatch-cyber-env.mts'
+import {
+  OPUS_CYBER_MODEL,
+  PROXY_MODEL_MISMATCH_REASON,
+  loadCyberEnv,
+} from './dispatch-cyber-env.mts'
 import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
 import { sanitizeText } from './kernel-review-verdict.mts'
@@ -53,13 +60,21 @@ export function reviewerLaunch(o: {
 }): SessionLaunch | string {
   if (o.reviewerModel !== KERNEL_REVIEW_MODEL)
     return `--reviewer-model must be the Opus reviewer ${KERNEL_REVIEW_MODEL} (every kernel reviewer session is Opus), got "${o.reviewerModel}"`
+  // The reviewer model rides the session command: the node's dispatch-worker pins it (Opus: its frame check; Cyber:
+  // a custody pin naming another model refuses `proxy-model-mismatch` on the node, a typed Cyber outage).
+  const expect = ['--expected-model', o.reviewerModel]
   if (o.reviewerRoute === undefined)
-    return { route: 'opus', program: DISPATCH_WORKER, flags: OPUS_FLAGS, tail: REVIEW_ARGS }
+    return {
+      route: 'opus',
+      program: DISPATCH_WORKER,
+      flags: [...OPUS_FLAGS, ...expect],
+      tail: REVIEW_ARGS,
+    }
   if (o.reviewerRoute !== 'cyber') return `--reviewer-route must be cyber, got "${o.reviewerRoute}"`
   return {
     route: 'cyber',
     program: DISPATCH_WORKER,
-    flags: [...OPUS_FLAGS, '--model', OPUS_CYBER_MODEL],
+    flags: [...OPUS_FLAGS, '--model', OPUS_CYBER_MODEL, ...expect],
     tail: REVIEW_ARGS,
   }
 }
@@ -77,7 +92,7 @@ export function proxyModelRefusal(
   if (launch.route !== 'cyber') return null
   const custody = loadCyberEnv(OPUS_CYBER_MODEL, env)
   if (!custody.ok || custody.model === reviewerModel) return null
-  return `proxy-model-mismatch: proxy pins ${sanitizeText(custody.model, 80)}, reviewer model is ${reviewerModel}`
+  return `${PROXY_MODEL_MISMATCH_REASON}: proxy pins ${sanitizeText(custody.model, 80)}, reviewer model is ${reviewerModel}`
 }
 
 /** The local command of a launch: the `KOVO_REDBLUE_DISPATCH_BIN` stand-in, else the launch's program under node. */
