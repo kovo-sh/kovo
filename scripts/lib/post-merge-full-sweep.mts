@@ -63,6 +63,7 @@ import { type MergeGraphSelection, selectMergeGateTests } from './gate-graph-sel
 import { SHARD_FILE_RE } from './merge-batch-shard-files.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
+import { latchConsult, sweepCacheOffCmd, sweepCacheOffEnv } from './gate-unit-cache-latch.mts'
 import { readFileTextOrNull } from './file-lock.mts'
 import {
   type ScheduledSweep,
@@ -514,7 +515,8 @@ async function runSweep(
   sha: string,
   logPath: string,
 ): Promise<SweepAttempt> {
-  const cmd = process.env.KOVO_POST_MERGE_SWEEP_CMD || DEFAULT_SWEEP_CMD
+  // The sweep falsifies the gate unit cache: never a consumer of it, locally or on a pool node.
+  const cmd = sweepCacheOffCmd(process.env.KOVO_POST_MERGE_SWEEP_CMD || DEFAULT_SWEEP_CMD)
   const label = `post-merge full sweep @${sha.slice(0, 8)}`
   const parse = (code: number): SweepRun | null => {
     if (code === 0) return { kind: 'clean' }
@@ -560,7 +562,7 @@ async function runSweepLocally(o: {
         cwd: wt,
         stdio: ['ignore', fd, fd],
         env: ensureKovoTmpEnv({
-          ...process.env,
+          ...sweepCacheOffEnv(process.env),
           KOVO_GATE_BASE_REF: sha,
           KOVO_MERGE_STREAM_BASE: base,
         }),
@@ -631,6 +633,7 @@ async function sweepOnce(
           note: red.note,
         })
         say(`POST_MERGE_FULL_SWEEP_RED sha=${sha} tests=${red.tests.join(',')} lock=${lockFile}`)
+        latchConsult(process.env, { reason: 'full_sweep_regression', sha }, say)
         return 'regression'
       }
       if (red.inconclusive) {

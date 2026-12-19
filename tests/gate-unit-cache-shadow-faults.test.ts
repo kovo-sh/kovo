@@ -15,21 +15,19 @@ import { join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES } from '../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
-import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
 import {
-  ENTRY_VERSION,
   gateUnitCustodyDir,
   gateUnitStoreRoot,
   openCoordinatorStore,
 } from '../scripts/lib/gate-unit-cache-store.mts'
 import { openGateUnitSession } from '../scripts/lib/gate-unit-cache.mts'
 import { openRemoteGateUnit, REMOTE_GATE_UNIT_MARKER } from '../scripts/lib/remote-gate-memo.mts'
+import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-faults-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 const repo = join(scratch, 'repo')
-mkdirSync(repo)
-const toolchain = gateToolchain(repo)
+const { sha } = commitCheckout(repo)
 const INDEX = 'b'.repeat(64)
 
 let n = 0
@@ -37,19 +35,9 @@ const envFor = () => {
   const dir = join(scratch, `c-${n++}`)
   return { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
 }
-const body = (runId: string) =>
-  JSON.stringify({
-    v: ENTRY_VERSION,
-    verdict: 'PASS',
-    unit: 'test:tests/a.test.ts',
-    key: 'a'.repeat(64),
-    index: INDEX,
-    toolchain,
-    producer: { kind: 'dispatched', runId, role: 'merge' },
-    reads: [{ kind: 'absent', path: 'x.json' }],
-    cpuMs: 7,
-    recordedAt: '2026-12-19T00:00:00.000Z',
-  })
+const body = (runId: string) => pulledBody(repo, sha, { kind: 'dispatched', runId, role: 'merge' })
+const nonceOf = (seedLines: readonly string[]) =>
+  seedLines.find(l => l.startsWith('GATE_UNIT_NONCE='))!.slice("GATE_UNIT_NONCE='".length, -1)
 
 test('admit: an injected store write fault is one GATE_UNIT_SHADOW_FAULT line, never a throw', () => {
   const env = envFor()
@@ -58,6 +46,7 @@ test('admit: an injected store write fault is one GATE_UNIT_SHADOW_FAULT line, n
     role: 'merge',
     runId: 'run-w',
     repoDir: repo,
+    targetSha: sha,
     env,
     log: l => lines.push(l),
   })
@@ -65,10 +54,11 @@ test('admit: an injected store write fault is one GATE_UNIT_SHADOW_FAULT line, n
   // The index dir is a regular file: mkdir under the store root fails (ENOTDIR / EEXIST).
   mkdirSync(gateUnitStoreRoot(env), { recursive: true })
   writeFileSync(join(gateUnitStoreRoot(env), INDEX), 'not a dir')
-  assert.equal(unit.take(`${REMOTE_GATE_UNIT_MARKER}${body('run-w')}`), true)
+  const framed = Buffer.from(body('run-w')).toString('base64')
+  assert.equal(unit.take(`${REMOTE_GATE_UNIT_MARKER}${nonceOf(unit.seedLines)}:${framed}`), true)
+  assert.match(unit.settle(0), /pulled=0 rejected=\[shadow_fault\]$/)
   assert.equal(lines.length, 1, lines.join('\n'))
   assert.match(lines[0]!, /^GATE_UNIT_SHADOW_FAULT kind=admit detail="[^"]+"$/)
-  assert.match(unit.summary(), /pulled=0 rejected=\[shadow_fault\]$/)
 })
 
 test('admit: a malformed dispatch-ledger file and a malformed pulled line never throw', () => {
@@ -77,12 +67,12 @@ test('admit: a malformed dispatch-ledger file and a malformed pulled line never 
   const store = openCoordinatorStore({ env, repoDir: repo, log: l => lines.push(l) })
   store.recordDispatch('run-l', 'merge')
   writeFileSync(join(gateUnitCustodyDir(env), 'dispatch', 'run-l.json'), '{"role":')
-  assert.equal(store.admit(body('run-l')), 'shadow_fault')
+  assert.equal(store.admit(body('run-l'), sha), 'shadow_fault')
   assert.match(lines.at(-1)!, /^GATE_UNIT_SHADOW_FAULT kind=admit detail="[^"]*JSON[^"]*"$/)
-  assert.equal(store.admit('{"v":'), 'unreadable')
+  assert.equal(store.admit('{"v":', sha), 'unreadable')
   // Negative control: a well-formed ledger still installs.
   store.recordDispatch('run-ok', 'merge')
-  assert.equal(store.admit(body('run-ok')), 'installed')
+  assert.equal(store.admit(body('run-ok'), sha), 'installed')
 })
 
 const session = (env: Record<string, string>, log: (l: string) => void) => {

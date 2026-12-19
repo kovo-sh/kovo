@@ -14,10 +14,16 @@
  * would-hit units) is Slice 2: selecting it fails closed here.
  *
  * Bedrock (never a hit): a read of a kernel-manifest member / `src/server/kernel/**` / `src/server/proof-kernel/**` /
- * `scripts/kernel-manifest.json` (`fresh bedrock:kernel_read:<path>`), a commit-range flag or env
+ * `scripts/kernel-manifest.json` (`fresh bedrock:kernel_read:<path>`; checked again at lookup against this checkout's
+ * manifest for every candidate entry), a kernel / critical test unit (`fresh bedrock:kernel_test:<file>`), a
+ * commit-range flag or env
  * (`fresh bedrock:commit_range:<flag|env>`), a declared always-fresh check (`fresh bedrock:declared_always_fresh:…`).
  * Fail closed: every taint the tracer raises, a missing / torn / unknown trace record, or an unanswered child
  * handshake makes the unit `uncacheable` and no entry is written.
+ *
+ * Keys (S2b-2): every entry carries its producer's checkout tree, the harness key (`gate-unit-cache-tree.mts`: the
+ * untraced runner files + `KOVO_LEAK_DETECT`) and the node runtime the traced root reported in its own handshake; a
+ * coordinator latch (`gate-unit-cache-latch.mts`) turns every consult into `miss reason=consult_latched:<why>`.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -45,6 +51,18 @@ import {
   unitIndexDigest,
   type Producer,
 } from './gate-unit-cache-store.mts'
+import { readConsultLatch } from './gate-unit-cache-latch.mts'
+import {
+  harnessKey,
+  KERNEL_DIRS,
+  KERNEL_MANIFEST,
+  kernelBedrockRead,
+  kernelMembers,
+  kernelTestUnit,
+  treeOf,
+  worktreeReader,
+  type HarnessKey,
+} from './gate-unit-cache-tree.mts'
 import { binVersion, mergeTrace, readIdentity, type HostFacts } from './gate-unit-cache-merge.mts'
 import { envSetDigest, envValueDigest, pathState } from './gate-unit-cache-tracer-hooks.mts'
 import {
@@ -97,9 +115,20 @@ export type Taint =
   | { readonly kind: 'untraced_read'; readonly api: string }
   | { readonly kind: 'trace_write_failed'; readonly detail: string }
 
+/** The node runtime a traced root reported in its own handshake (`binary`: sha256 of its `process.execPath`). */
+export interface Runtime {
+  readonly node: string
+  readonly binary: string
+}
+
 /** A unit's merged trace: every process answered and nothing tainted, or why not. */
 export type Trace =
-  | { readonly kind: 'clean'; readonly reads: readonly Read[]; readonly cpuMs: number }
+  | {
+      readonly kind: 'clean'
+      readonly reads: readonly Read[]
+      readonly cpuMs: number
+      readonly runtime: Runtime
+    }
   | { readonly kind: 'tainted'; readonly taints: readonly Taint[]; readonly cpuMs: number }
 
 /** The gate host's toolchain (`gate-tree-cache.mts` `gateToolchain`, read-only reuse). */
@@ -112,6 +141,8 @@ export interface IndexKey {
   readonly toolchain: Toolchain
   /** sha256 of extra key inputs the unit gets out of band (e.g. a static lane's spec list). */
   readonly inputs: string
+  /** The untraced runner side of the verdict (`gate-unit-cache-tree.mts` `harnessKey`). */
+  readonly harness: HarnessKey
   readonly digest: string
 }
 
@@ -123,8 +154,10 @@ export interface UnitEntry {
   /** The coordinator store index (`gate-unit-cache-store.mts` `unitIndexDigest`: the key minus the toolchain). */
   readonly index: string
   readonly toolchain: Toolchain
-  /** The dispatched gate run that recorded it (only those are admitted into the coordinator store). */
+  /** The gate run (and checkout tree) that recorded it (only dispatched runs are admitted into the coordinator store). */
   readonly producer: Producer
+  readonly harness: HarnessKey
+  readonly runtime: Runtime
   readonly reads: readonly Read[]
   readonly cpuMs: number
   readonly recordedAt: string
@@ -157,8 +190,6 @@ const DECLARED_ALWAYS_FRESH = [
   'check-verdict-flip',
 ]
 const COMMIT_RANGE_ENV = ['KOVO_GATE_BASE_REF', 'KOVO_CONTRACT_BASE', 'KOVO_MERGE_STREAM_BASE']
-const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
-const KERNEL_DIRS = ['src/server/kernel/', 'src/server/proof-kernel/']
 const KERNEL_READ_REASON = 'bedrock:kernel_read:'
 /** Blob-equality counterfactual entries of kernel readers (`<store>/kernel-cf/<key>.json`; never a seed / pull). */
 const KERNEL_CF_DIR = 'kernel-cf'
@@ -188,17 +219,6 @@ export function taintReason(t: Taint): string {
 
 function assertNever(x: never): never {
   throw new Error(`gate-unit-cache: unhandled ${JSON.stringify(x)}`)
-}
-
-function kernelRead(h: HostFacts, reads: readonly Read[]): string | null {
-  for (const r of reads) {
-    if (r.kind === 'env' || r.kind === 'spawn') continue
-    const p = r.path
-    if (p === KERNEL_MANIFEST || h.kernel.has(p) || KERNEL_DIRS.some(d => p.startsWith(d))) return p
-    if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === ''))
-      return p
-  }
-  return null
 }
 
 interface UnitCtx {
@@ -319,15 +339,23 @@ export function openGateUnitSession(o: {
   const log = o.log ?? ((line: string) => process.stderr.write(`${line}\n`))
   const root = resolve(o.root)
   const store = gateUnitStoreRoot(env)
-  const producer = producerOf(env)
+  const producerRun = producerOf(env)
   mkdirSync(store, { recursive: true })
   const manifestPath = join(root, KERNEL_MANIFEST)
-  const kernel = existsSync(manifestPath)
-    ? new Set((JSON.parse(readFileSync(manifestPath, 'utf8')) as { files: string[] }).files)
-    : new Set<string>()
-  const h: HostFacts = { root, kernel, trackedClean: null, versions: new Map() }
+  const kernel = kernelMembers(existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : null)
+  const h: HostFacts = { root, kernel, trackedClean: null, versions: new Map(), binaries: new Map() }
   // The UTC day bucket stays in the toolchain for test units (quarantine expiry) through Slice 3.
   const toolchain = gateToolchain(root)
+  let harness: HarnessKey
+  try {
+    harness = harnessKey(worktreeReader(root), env)
+  } catch (err) {
+    // Shadow telemetry never fails a gate: an unkeyable harness runs the lane without the session.
+    log(shadowFaultLine('harness', err))
+    return null
+  }
+  const producer: Producer = { ...producerRun, tree: treeOf(root, 'HEAD') }
+  const latch = readConsultLatch(env)
   const role = producer.kind === 'dispatched' ? producer.role : 'local'
   const kernelCf = join(store, KERNEL_CF_DIR)
   const samples: Sample[] = []
@@ -345,8 +373,7 @@ export function openGateUnitSession(o: {
   }
   const emit = (id: string, l: Lookup, cpuMs: number, wallMs: number, extra = '') => {
     samples.push({ would: l.would, wallMs })
-    const reason = l.would === 'hit' ? `entry:${l.entry.slice(0, 12)}` : l.reason
-    log(`GATE_UNIT_SHADOW unit=${id} would=${l.would} reason=${reason} cpu_ms=${cpuMs}${extra}`)
+    log(shadowLine(id, l, cpuMs, extra))
   }
   const writeEntry = (dir: string, entry: UnitEntry) => {
     mkdirSync(dir, { recursive: true })
@@ -364,12 +391,19 @@ export function openGateUnitSession(o: {
         const id = `${o.lane}:${norm(spec.name)}` as UnitId
         const argv = spec.argv.map(norm).join('\0')
         const inputs = sha256(spec.inputs.join('\0'))
-        const digest = sha256(JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs]))
-        const key: IndexKey = { unit: id, argv, toolchain, inputs, digest }
+        const digest = sha256(
+          JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs, harness.digest]),
+        )
+        const key: IndexKey = { unit: id, argv, toolchain, inputs, harness, digest }
         const index = unitIndexDigest(id, argv, inputs)
         const ctx: UnitCtx = { env: spec.env, tempRoots: spec.tempRoots }
-        const bedrock = bedrockFresh(spec)
-        const looked = bedrock === null ? lookupEntry(h, store, key, index, ctx, log) : null
+        const bedrock = bedrockFresh(spec, id)
+        const looked =
+          bedrock !== null
+            ? null
+            : latch.kind === 'latched'
+              ? latchedMiss(latch.reason)
+              : lookupEntry(h, store, key, index, ctx, log)
         const pre = bedrock ?? looked!.lookup
         // Blob-equality counterfactual for kernel readers: their own entry, scored but never a verdict.
         const cf = bedrock === null ? scoreEntries(h, ownEntries(kernelCf, key.digest), ctx) : null
@@ -418,6 +452,8 @@ export function openGateUnitSession(o: {
                 index,
                 toolchain,
                 producer,
+                harness,
+                runtime: trace.runtime,
                 reads: trace.reads,
                 cpuMs: trace.cpuMs,
                 recordedAt: new Date().toISOString(),
@@ -527,7 +563,31 @@ function laneHistory(
 
 const isBaseFlag = (a: string): boolean => a === '--base' || a.startsWith('--base=')
 
-function bedrockFresh(spec: GateUnitSpec): Lookup | null {
+const SHADOW_PREFIX = 'GATE_UNIT_SHADOW unit='
+const HIT_MARK = ' would=hit reason=entry:'
+
+/** One `GATE_UNIT_SHADOW` line (`parseShadowHit` reads it back). */
+export function shadowLine(id: string, l: Lookup, cpuMs: number, extra = ''): string {
+  const reason = l.would === 'hit' ? `entry:${l.entry.slice(0, 12)}` : l.reason
+  return `${SHADOW_PREFIX}${id} would=${l.would} reason=${reason} cpu_ms=${cpuMs}${extra}`
+}
+
+/** The unit and entry-key prefix of a `would=hit` shadow line, else null. */
+export function parseShadowHit(line: string): { readonly unit: string; readonly entry: string } | null {
+  if (!line.startsWith(SHADOW_PREFIX)) return null
+  const at = line.lastIndexOf(HIT_MARK)
+  if (at < 0) return null
+  const entry = line.slice(at + HIT_MARK.length).split(' ')[0] ?? ''
+  return /^[0-9a-f]{12}$/.test(entry) ? { unit: line.slice(SHADOW_PREFIX.length, at), entry } : null
+}
+
+function latchedMiss(reason: string): Scored {
+  return { lookup: { would: 'miss', reason: `consult_latched:${reason}` }, matched: null }
+}
+
+function bedrockFresh(spec: GateUnitSpec, id: string): Lookup | null {
+  const kernelTest = kernelTestUnit(id)
+  if (kernelTest) return { would: 'fresh', reason: `bedrock:kernel_test:${kernelTest}` }
   const text = [spec.name, ...spec.argv, ...spec.runs].join('\n')
   const declared = DECLARED_ALWAYS_FRESH.find(d => text.includes(d))
   if (declared) return { would: 'fresh', reason: `bedrock:declared_always_fresh:${declared}` }
@@ -586,10 +646,21 @@ function lookupEntry(
   const own = ownEntries(store, key.digest)
   const candidates = own === 'unrecognized' ? [] : [...own]
   let reason = own === 'unrecognized' ? 'entry_unrecognized' : 'no_entry'
-  const want = { unit: key.unit, key: key.digest, toolchain: key.toolchain }
+  const want = {
+    unit: key.unit,
+    key: key.digest,
+    toolchain: key.toolchain,
+    harness: key.harness.digest,
+  }
   const replica = lookupReplica(join(store, index), want, log)
   if (replica.kind === 'entries') candidates.push(...replica.entries)
   else if (replica.kind === 'skew' && reason === 'no_entry') reason = replica.reason
+  // Lookup-time Bedrock: a candidate reading this checkout's kernel (its manifest as of now) is never a hit.
+  for (const c of candidates) {
+    const kernel = kernelBedrockRead(h.kernel, c.reads)
+    if (kernel !== null)
+      return { lookup: { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel}` }, matched: null }
+  }
   return scoreEntries(h, candidates, ctx, reason)
 }
 
@@ -605,7 +676,7 @@ function classify(h: HostFacts, pre: Lookup, trace: Trace): Lookup {
   if (pre.would === 'fresh' || pre.would === 'hit') return pre
   if (trace.kind === 'tainted')
     return { would: 'uncacheable', reason: taintReason(trace.taints[0]!) }
-  const kernel = kernelRead(h, trace.reads)
+  const kernel = kernelBedrockRead(h.kernel, trace.reads)
   if (kernel !== null) return { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel}` }
   return pre
 }

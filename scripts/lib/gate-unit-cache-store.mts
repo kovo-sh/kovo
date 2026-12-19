@@ -14,7 +14,11 @@
  *             (`reason=unreadable`), the body shape (`reason=unrecognized`) and the filing (`reason=misfiled`).
  *   admit:    a pulled-back node entry is signed and installed ONLY when its `producer.runId` is in the dispatch ledger
  *             and the ledger's role (`pre-enqueue | speculative | merge | sweep`) is the claimed one
- *             (`GATE_UNIT_REJECT reason=producer`); every write is tmp + rename.
+ *             (`GATE_UNIT_REJECT reason=producer`), its handshake runtime matches its toolchain (`reason=runtime`), and
+ *             the coordinator re-derives its claims from the gated `<targetSha>^{tree}` (`gate-unit-cache-tree.mts`:
+ *             `reason=tree|harness|blob|bedrock`); every write is tmp + rename.
+ *   hygiene:  reads race concurrent writers cleanly (a vanished record is skipped), a hit refreshes the record's atime
+ *             (Linux `relatime` never would), and `maintain` (orphan tmp sweep) runs under an owner-checked lockfile.
  *   replica:  a gate node never holds the key: its copy of seeded records (shipped in-band over the authenticated ssh
  *             stdin, `remote-gate-memo.mts`) is shape-checked, not MAC-checked. Shadow (Slice 2) skips nothing, so a
  *             replica hit is measurement only.
@@ -27,19 +31,23 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
   closeSync,
   writeSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, resolve } from 'node:path'
+import { createLockFile, pidSignalable, removeLockIf } from './file-lock.mts'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
 import type { GateToolchain } from './gate-tree-cache.mts'
 import type { UnitEntry } from './gate-unit-cache.mts'
+import { gitTreeReader, isHarnessKey, isTreeId, verifyAgainstTree, type GitTree } from './gate-unit-cache-tree.mts'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
-export const ENTRY_VERSION = 'gate-unit-v2'
+export const ENTRY_VERSION = 'gate-unit-v3'
 
 /** Gate roles whose runs may produce coordinator-signed PASSes. */
 export type GateUnitRole = 'pre-enqueue' | 'speculative' | 'merge' | 'sweep'
@@ -50,10 +58,12 @@ const ROLES: Readonly<Record<GateUnitRole, true>> = {
   sweep: true,
 }
 
-/** Who recorded a PASS: a coordinator-dispatched gate run, or a run nobody dispatched (never signed). */
-export type Producer =
+/** Who ran a gate: a coordinator-dispatched gate run, or a run nobody dispatched (never signed). */
+export type ProducerRun =
   | { readonly kind: 'dispatched'; readonly runId: string; readonly role: GateUnitRole }
   | { readonly kind: 'local' }
+/** Who recorded a PASS, on which checkout tree (`git rev-parse HEAD^{tree}`, `none` without git). */
+export type Producer = ProducerRun & { readonly tree: string }
 
 /** `<role>:<runId>`, exported by the coordinator's gate script (prefix `KOVO_GATE_UNIT_`: never a traced env read). */
 export const GATE_UNIT_PRODUCER_ENV = 'KOVO_GATE_UNIT_PRODUCER'
@@ -95,7 +105,7 @@ export function producerEnvValue(runId: string, role: GateUnitRole): string {
 }
 
 /** This process's producer: `KOVO_GATE_UNIT_PRODUCER` (a malformed value is a config error), else `local`. */
-export function producerOf(env: NodeJS.ProcessEnv): Producer {
+export function producerOf(env: NodeJS.ProcessEnv): ProducerRun {
   const raw = env[GATE_UNIT_PRODUCER_ENV]
   if (raw === undefined || raw === '') return { kind: 'local' }
   const at = raw.indexOf(':')
@@ -133,7 +143,7 @@ function isToolchain(x: unknown): x is GateToolchain {
 
 function isProducer(x: unknown): x is Producer {
   const p = x as Record<string, unknown> | null
-  if (typeof p !== 'object' || p === null) return false
+  if (typeof p !== 'object' || p === null || !isTreeId(p.tree)) return false
   if (p.kind === 'local') return true
   return (
     p.kind === 'dispatched' &&
@@ -160,11 +170,28 @@ export function isUnitBody(x: unknown): x is UnitEntry {
     typeof e.cpuMs === 'number' &&
     typeof e.recordedAt === 'string' &&
     isToolchain(e.toolchain) &&
-    isProducer(e.producer)
+    isProducer(e.producer) &&
+    isHarnessKey(e.harness) &&
+    isRuntime(e.runtime)
   )
 }
 
-export type RejectReason = 'unreadable' | 'unrecognized' | 'mac' | 'misfiled' | 'producer'
+function isRuntime(x: unknown): boolean {
+  const r = x as Record<string, unknown> | null
+  return typeof r === 'object' && r !== null && typeof r.node === 'string' && typeof r.binary === 'string'
+}
+
+export type RejectReason =
+  | 'unreadable'
+  | 'unrecognized'
+  | 'mac'
+  | 'misfiled'
+  | 'producer'
+  | 'runtime'
+  | 'tree'
+  | 'harness'
+  | 'blob'
+  | 'bedrock'
 type Parsed =
   | { readonly kind: 'ok'; readonly body: UnitEntry }
   | { readonly kind: 'reject'; readonly reason: RejectReason }
@@ -199,14 +226,39 @@ function parseRecord(
 const rejectLine = (reason: RejectReason, where: string, detail = ''): string =>
   `GATE_UNIT_REJECT reason=${reason} entry=${where}${detail ? ` ${detail}` : ''}`
 
-/** One index dir's `*.json` records, newest first (mtime). */
+const isEnoent = (err: unknown): boolean => (err as NodeJS.ErrnoException)?.code === 'ENOENT'
+
+/** `f()`, or null when its file vanished under a concurrent writer / maintainer (any other fault throws). */
+function unlessVanished<T>(f: () => T): T | null {
+  try {
+    return f()
+  } catch (err) {
+    if (isEnoent(err)) return null
+    throw err
+  }
+}
+
+/** One index dir's `*.json` records, newest first (mtime); a record removed mid-listing is skipped. */
 function recordsNewestFirst(dir: string): string[] {
-  if (!existsSync(dir)) return []
-  return readdirSync(dir)
+  const names = unlessVanished(() => readdirSync(dir)) ?? []
+  return names
     .filter(f => f.endsWith('.json') && !f.startsWith('.'))
-    .map(f => ({ f, at: statSync(join(dir, f)).mtimeMs }))
+    .flatMap(f => {
+      const st = unlessVanished(() => statSync(join(dir, f)))
+      return st === null ? [] : [{ f, at: st.mtimeMs }]
+    })
     .sort((a, b) => b.at - a.at || (a.f < b.f ? -1 : 1))
     .map(x => join(dir, x.f))
+}
+
+/** A hit: refresh the record's atime (LRU order; `relatime` would not), keep its mtime (newest-first order). */
+function touchHit(path: string, log: (line: string) => void): void {
+  try {
+    const st = statSync(path)
+    utimesSync(path, new Date(), st.mtime)
+  } catch (err) {
+    if (!isEnoent(err)) log(shadowFaultLine('touch', err))
+  }
 }
 
 /** What a node's replica holds for one index. */
@@ -222,20 +274,32 @@ export type ReplicaLookup =
  */
 export function lookupReplica(
   dir: string,
-  want: { readonly unit: string; readonly key: string; readonly toolchain: GateToolchain },
+  want: {
+    readonly unit: string
+    readonly key: string
+    readonly toolchain: GateToolchain
+    readonly harness: string
+  },
   log: (line: string) => void,
 ): ReplicaLookup {
   const entries: UnitEntry[] = []
   let skew: string | null = null
   for (const path of recordsNewestFirst(dir)) {
-    const p = parseRecord(readFileSync(path, 'utf8'), null)
+    const text = unlessVanished(() => readFileSync(path, 'utf8'))
+    if (text === null) continue
+    const p = parseRecord(text, null)
     if (p.kind === 'reject') {
       log(rejectLine(p.reason, path))
       continue
     }
-    const why = toolchainSkew(p.body.toolchain, want.toolchain)
+    const why =
+      toolchainSkew(p.body.toolchain, want.toolchain) ??
+      (p.body.harness.digest === want.harness ? null : 'harness')
     if (why !== null) skew ??= why
-    else if (p.body.key === want.key && p.body.unit === want.unit) entries.push(p.body)
+    else if (p.body.key === want.key && p.body.unit === want.unit) {
+      entries.push(p.body)
+      touchHit(path, log)
+    }
   }
   if (entries.length > 0) return { kind: 'entries', entries }
   if (skew === null) return { kind: 'none' }
@@ -257,11 +321,13 @@ export interface CoordinatorStore {
   /** The newest MAC-valid record of every index (rejected records are logged and skipped). */
   seedRecords(): SeedRecord[]
   /**
-   * Verify, admit (dispatch ledger) and sign one pulled-back node entry: 'installed', the reject reason, or
-   * `shadow_fault` (a ledger read / store write fault, logged as one `GATE_UNIT_SHADOW_FAULT` line). Never throws:
-   * it runs inside the remote gate's stderr listener, and the gate verdict never depends on shadow telemetry.
+   * Verify, admit (dispatch ledger) and sign one pulled-back node entry of the green gate on `targetSha`:
+   * 'installed', the reject reason, or `shadow_fault` (a ledger / git read or store write fault, logged as one
+   * `GATE_UNIT_SHADOW_FAULT` line). Never throws: the gate verdict never depends on shadow telemetry.
    */
-  admit(entryJson: string): 'installed' | RejectReason | 'shadow_fault'
+  admit(entryJson: string, targetSha: string): 'installed' | RejectReason | 'shadow_fault'
+  /** Sweep orphan tmp files of dead writers under the store's maintenance lockfile. Never throws. */
+  maintain(): void
 }
 
 /** The one log line of a shadow-path fault (the caller continues; no gate verdict depends on it). */
@@ -303,10 +369,56 @@ function custodyKey(dir: string): Buffer {
   return Buffer.from(hex, 'hex')
 }
 
+/** tmp (`<name>.<pid>.<hex>.tmp`) + rename; a failed write removes its tmp. */
 function writeAtomic(path: string, text: string, mode: number): void {
   const tmp = `${path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
-  writeFileSync(tmp, text, { mode })
-  renameSync(tmp, path)
+  try {
+    writeFileSync(tmp, text, { mode })
+    renameSync(tmp, path)
+  } catch (err) {
+    rmSync(tmp, { force: true })
+    throw err
+  }
+}
+
+/** The writer pid of a `writeAtomic` tmp name, or null for any other name. */
+function tmpWriter(name: string): number | null {
+  const parts = name.split('.')
+  if (parts.at(-1) !== 'tmp' || parts.length < 4) return null
+  const pid = Number(parts.at(-3))
+  return Number.isInteger(pid) && pid > 0 ? pid : null
+}
+
+/** Remove every dead writer's orphan tmp under `root`'s index dirs, holding `<root>/.maintain.lock`. */
+function maintainStore(root: string, log: (line: string) => void): void {
+  if (!existsSync(root)) return
+  const lock = join(root, '.maintain.lock')
+  const holderDead = (text: string) => {
+    const pid = Number(text)
+    return !(Number.isInteger(pid) && pid > 0 && pidSignalable(pid))
+  }
+  if (!createLockFile(lock, String(process.pid))) {
+    if (removeLockIf(lock, cur => holderDead(cur.text)) === null || !createLockFile(lock, String(process.pid))) {
+      log('GATE_UNIT_MAINTAIN skipped=lock_held')
+      return
+    }
+  }
+  try {
+    let removed = 0
+    for (const index of readdirSync(root).filter(d => HEX64_RE.test(d))) {
+      const dir = join(root, index)
+      if (!unlessVanished(() => statSync(dir))?.isDirectory()) continue
+      for (const name of unlessVanished(() => readdirSync(dir)) ?? []) {
+        const pid = tmpWriter(name)
+        if (pid === null || pidSignalable(pid)) continue
+        rmSync(join(dir, name), { force: true })
+        removed += 1
+      }
+    }
+    if (removed > 0) log(`GATE_UNIT_MAINTAIN orphan_tmp_removed=${removed}`)
+  } finally {
+    removeLockIf(lock, cur => cur.text === String(process.pid))
+  }
 }
 
 /**
@@ -331,12 +443,18 @@ export function openCoordinatorStore(o: {
     return timingSafeEqual(mac(body), Buffer.from(hex, 'hex'))
   }
   const ledgerRole = (runId: string): GateUnitRole | null => {
-    const path = join(ledger, `${runId}.json`)
-    if (!existsSync(path)) return null
-    const role = (JSON.parse(readFileSync(path, 'utf8')) as { role?: unknown }).role
+    const text = unlessVanished(() => readFileSync(join(ledger, `${runId}.json`), 'utf8'))
+    if (text === null) return null
+    const role = (JSON.parse(text) as { role?: unknown }).role
     return isGateUnitRole(role) ? role : null
   }
-  function admitEntry(entryJson: string): 'installed' | RejectReason {
+  const trees = new Map<string, GitTree>()
+  const treeAt = (sha: string): GitTree => {
+    let t = trees.get(sha)
+    if (t === undefined) trees.set(sha, (t = gitTreeReader(o.repoDir, sha)))
+    return t
+  }
+  function admitEntry(entryJson: string, targetSha: string): 'installed' | RejectReason {
     let body: unknown
     try {
       body = JSON.parse(entryJson)
@@ -357,6 +475,16 @@ export function openCoordinatorStore(o: {
           : 'run=local'
       o.log(rejectLine('producer', 'pull', who))
       return 'producer'
+    }
+    // The node version the traced root itself reported must be the toolchain's (`runTracedUnit`: process.execPath).
+    if (body.runtime.node !== body.toolchain.node) {
+      o.log(rejectLine('runtime', 'pull', `handshake=${body.runtime.node} toolchain=${body.toolchain.node}`))
+      return 'runtime'
+    }
+    const bad = verifyAgainstTree(treeAt(targetSha), body)
+    if (bad !== null) {
+      o.log(rejectLine(bad.reason, 'pull', `unit=${body.unit} target=${targetSha} ${bad.detail}`))
+      return bad.reason
     }
     const text = JSON.stringify(body)
     const digest = sha256(text)
@@ -387,9 +515,10 @@ export function openCoordinatorStore(o: {
         .filter(d => HEX64_RE.test(d))
         .sort()) {
         const dir = join(root, index)
-        if (!statSync(dir).isDirectory()) continue
+        if (!unlessVanished(() => statSync(dir))?.isDirectory()) continue
         for (const path of recordsNewestFirst(dir)) {
-          const text = readFileSync(path, 'utf8')
+          const text = unlessVanished(() => readFileSync(path, 'utf8'))
+          if (text === null) continue
           const p = parseRecord(text, verify)
           if (p.kind === 'reject') {
             o.log(rejectLine(p.reason, path))
@@ -401,17 +530,25 @@ export function openCoordinatorStore(o: {
             continue
           }
           out.push({ index, digest, text })
+          touchHit(path, o.log)
           break
         }
       }
       return out
     },
-    admit(entryJson) {
+    admit(entryJson, targetSha) {
       try {
-        return admitEntry(entryJson)
+        return admitEntry(entryJson, targetSha)
       } catch (err) {
         o.log(shadowFaultLine('admit', err))
         return 'shadow_fault'
+      }
+    },
+    maintain() {
+      try {
+        maintainStore(root, o.log)
+      } catch (err) {
+        o.log(shadowFaultLine('maintain', err))
       }
     },
   }

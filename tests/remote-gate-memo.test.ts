@@ -24,6 +24,7 @@ import {
   takeRemoteGateMemoLine,
 } from '../scripts/lib/remote-gate-memo.mts'
 import { writeUnitTracer } from './helpers/gate-unit-tracer-fixture.ts'
+import { commitCheckout } from './helpers/gate-unit-store-fixture.ts'
 
 const root = mkdtempSync(join(resolveKovoTmpDir(), 'remote-gate-memo-'))
 after(() => rmSync(root, { recursive: true, force: true }))
@@ -97,6 +98,7 @@ writeFileSync(
   `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
 )
 writeFileSync(join(unitRepo, 'fixture.json'), '{"a":1}')
+const { sha: unitSha } = commitCheckout(unitRepo)
 const unitGate = join(root, 'unit-gate.mjs')
 writeFileSync(
   unitGate,
@@ -108,13 +110,23 @@ writeFileSync(
     `process.exit(runTracedUnit(u, { ...run, cwd: process.env.WT }).status)\n`,
 )
 
-/** One node's gate script slice under a real `sh`: seed lines, the traced unit gate, pull lines. */
-function runUnitNode(name: string, seed: readonly string[], pull: readonly string[]): string[] {
+/**
+ * One node's gate script slice under a real `sh`: seed lines, the traced unit gate (then `gateTail`, e.g. a unit's
+ * spoofed marker line or a red exit, exactly as `remoteGateRunLines` brackets it), pull lines.
+ */
+function runUnitNode(
+  name: string,
+  seed: readonly string[],
+  pull: readonly string[],
+  gateTail = '',
+  expectStatus = 0,
+): string[] {
   const tmp = join(root, `${name}-tmp`)
   mkdirSync(tmp, { recursive: true })
+  const gate = `(node ${JSON.stringify(unitGate)}${gateTail}) || exit $?`
   const r = spawnSync(
     'sh',
-    ['-c', ['set -eu', ...seed, `node ${JSON.stringify(unitGate)}`, ...pull].join('\n')],
+    ['-c', ['set -eu', ...seed, gate, ...pull].join('\n')],
     {
       env: {
         PATH: process.env.PATH,
@@ -127,7 +139,7 @@ function runUnitNode(name: string, seed: readonly string[], pull: readonly strin
       encoding: 'utf8',
     },
   )
-  assert.equal(r.status, 0, r.stderr)
+  assert.equal(r.status, expectStatus, r.stderr)
   return r.stderr.split('\n').filter(Boolean)
 }
 
@@ -138,7 +150,7 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   }
   const say: string[] = []
   const open = (role: 'merge' | 'pre-enqueue', runId: string) =>
-    openRemoteGateUnit({ role, runId, repoDir: unitRepo, env, log: l => say.push(l) })
+    openRemoteGateUnit({ role, runId, repoDir: unitRepo, targetSha: unitSha, env, log: l => say.push(l) })
   const first = open('merge', 'run-a')
   assert.ok(first, say.join('\n'))
   const a = runUnitNode('node-a', first.seedLines, first.pullLines)
@@ -149,7 +161,7 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   const pulled = a.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER))
   assert.equal(pulled.length, 1, a.join('\n'))
   assert.ok(pulled.every(l => first.take(l)))
-  assert.equal(first.summary(), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')
+  assert.equal(first.settle(0), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')
 
   const second = open('pre-enqueue', 'run-b')
   assert.ok(second)
@@ -166,10 +178,55 @@ test('gate unit seed / pull lines: a node PASS rides back on stderr, signs, and 
   // Only this run's PASSes ride back: node-b's re-record carries run-b, the seeded replica never echoes.
   const back = b.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER))
   assert.equal(back.length, 1)
-  assert.match(back[0]!, /"runId":"run-b","role":"pre-enqueue"/)
+  const json = Buffer.from(back[0]!.split(':')[1]!, 'base64').toString('utf8')
+  assert.match(json, /"runId":"run-b","role":"pre-enqueue"/)
   assert.ok(second.take(back[0]!))
-  assert.match(second.summary(), /shipped=1 pulled=1$/)
+  // The would-hit shadow line stays printed and lands in the consult hit ledger as (tip, unit, entry).
+  const hitLine = b.find(l => / would=hit /.test(l))!
+  assert.equal(second.take(hitLine), false)
+  assert.match(second.settle(0), /shipped=1 pulled=1$/)
   assert.deepEqual(say, [])
+  const ledger = readFileSync(join(env.KOVO_DATA_DIR, 'gate-unit-cache', 'consult-hits.jsonl'), 'utf8')
+  assert.deepEqual(
+    ledger
+      .trim()
+      .split('\n')
+      .map(l => {
+        const { tip, unit, run, role } = JSON.parse(l) as Record<string, string>
+        return { tip, unit, run, role }
+      }),
+    [{ tip: unitSha, unit: 'rt:unit', run: 'run-b', role: 'pre-enqueue' }],
+  )
+})
+
+test('spoofed stderr: a unit-printed marker line (no nonce) is rejected; a red gate signs nothing', () => {
+  const env = {
+    KOVO_DATA_DIR: join(root, 'spoof-data'),
+    KOVO_CACHE_DIR: join(root, 'spoof-coordinator'),
+  }
+  const say: string[] = []
+  const open = (runId: string) =>
+    openRemoteGateUnit({ role: 'merge', runId, repoDir: unitRepo, targetSha: unitSha, env, log: l => say.push(l) })
+  assert.ok(!open('run-s0')!.seedLines.some(l => l.startsWith('export GATE_UNIT_NONCE')), 'nonce never exported')
+  // A unit on the shared stderr forges a PASS line (with and without a guessed nonce) while the gate runs.
+  const forged = Buffer.from('{"v":"gate-unit-v3"}').toString('base64')
+  const spoof = open('run-s1')!
+  const tail = ` && printf '%s\\n' '${REMOTE_GATE_UNIT_MARKER}{"v":1}' '${REMOTE_GATE_UNIT_MARKER}${'0'.repeat(32)}:${forged}' >&2`
+  const lines = runUnitNode('spoof-a', spoof.seedLines, spoof.pullLines, tail)
+  const markers = lines.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER))
+  assert.equal(markers.length, 3, lines.join('\n'))
+  for (const l of markers) spoof.take(l)
+  assert.match(spoof.settle(0), /pulled=1 rejected=\[spoofed,spoofed\]$/)
+  assert.equal(say.filter(l => l.startsWith('GATE_UNIT_REJECT reason=spoofed')).length, 2)
+  // A red gate exits before its pull lines; an entry line buffered before a non-zero exit is dropped, never signed.
+  const red = open('run-s2')!
+  const redLines = runUnitNode('spoof-b', red.seedLines, red.pullLines, ' && exit 3', 3)
+  assert.deepEqual(redLines.filter(l => l.startsWith(REMOTE_GATE_UNIT_MARKER)), [])
+  const late = open('run-s3')!
+  const good = runUnitNode('spoof-c', late.seedLines, late.pullLines)
+  for (const l of good.filter(x => x.startsWith(REMOTE_GATE_UNIT_MARKER))) late.take(l)
+  assert.match(late.settle(1), /pulled=0 dropped=1$/)
+  assert.match(say.at(-1)!, /^GATE_UNIT_PULL_DROPPED run=run-s3 gate_exit=1 lines=1$/)
 })
 
 test('real process: remote-gate refuses an unknown --gate-role; the gate script brackets the gate with seed / pull', async () => {

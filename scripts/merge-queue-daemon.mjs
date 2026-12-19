@@ -1055,6 +1055,7 @@ export async function main(argv) {
     // Lazy: the sweep ledger reader's import graph stays off every non-status daemon start.
     const sweep = await import('./lib/merge-queue-full-sweep-overdue.mts')
     const fullSweep = sweep.readFullSweepOverdue(opts.repo, paths().dir, Date.now()) // owed sweep the hourly timer missed
+    sweep.latchConsultIfOverdue(fullSweep, process.env, (l) => process.stderr.write(`${l}\n`)) // gate unit cache consult off
     const s = { ...collectStatus(opts), fullSweep, fullSweepLine: sweep.fullSweepOverdueLine(fullSweep) }
     if (opts.json) process.stdout.write(`${JSON.stringify(s)}\n`)
     else printStatus(s)
