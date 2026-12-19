@@ -1,18 +1,15 @@
 /**
- * Reviewer route of the async post-merge R3-05 kernel review (`DECISION: R305-GEMINI-SPILLOVER`). There is one decision
- * per dispatched review (`kernel-post-merge-review.mts` `dispatchKernelPostReviews`), down one ladder:
+ * Reviewer route of the async post-merge R3-05 kernel review (`DECISION: R305-OPUS-ONLY`: no Gemini reviews a kernel;
+ * Gemini quota is kept for design, architecture and audit work). There is one decision per dispatched review
+ * (`kernel-post-merge-review.mts` `dispatchKernelPostReviews`), down one ladder:
  *   1. `opus`: the regular Opus reviewer (dispatch-worker standard route, host login). It is the default, and the
  *      route stays here until a reviewer session proves an Opus outage, or this review's Opus session safety-stopped.
- *   2. `cyber`: Opus Cyber (dispatch-worker `--model opus-cyber`, the Tier-1.5 proxy custody route) for a review whose
- *      standard-route session safety-stopped (dispatch-worker exit 42 / handoff), unless Cyber has a recorded outage
+ *   2. `cyber`: Opus Cyber (dispatch-worker `--model opus-cyber`, the Tier-1.5 proxy custody route) while Opus is
+ *      unavailable for the review (a typed Opus outage, `parseOpusQuotaOutage`, never a guess; or this review's
+ *      standard-route session safety-stopped: dispatch-worker exit 42 / handoff), unless Cyber has a recorded outage
  *      (a typed quota error or a missing custody file on the node) or this review's Cyber session safety-stopped too.
- *   3. `neon`: `gemini-4-neon-high` (an admitted R3-05 reviewer, `KERNEL_REVIEW_NEON_MODEL`) on ONE non-coordinator AgY
- *      node. This applies only while Opus is unavailable for the review (a typed Opus outage, `parseOpusQuotaOutage`,
- *      never a guess; or the safety-stop ladder above) and the summed Gemini quota of the distinct qualified
- *      subscriptions on remote nodes is >= R305_GEMINI_SPILLOVER_MIN_SUM_PCT (`selectGeminiSpillover`, the
- *      coordinator's own `local` node excluded from both the sum and the pick).
- *   4. `wait`: no tier available (too little Gemini quota, an unreadable AgY registry, or every tier safety-stopped).
- *      The review is deferred and writes no ledger row, so the next landing re-runs this decision. It never settles.
+ *   3. `wait`: neither Opus tier is available. The review is deferred and writes no ledger row, so the next landing
+ *      re-runs this decision (replayable). It never settles.
  * A reviewer session's end is one `ReviewerSessionEnd` (`classifyReviewerSessionEnd`): verdict, quota outage, safety
  * stop or other fault. A safety stop is never a verdict: the stopped session's `VERDICT:` text is never adopted, the
  * stopped tier is recorded for that review (`safetyStops`, so the next landing does not retry it there) and the review
@@ -22,25 +19,18 @@
  * that reaches a verdict clears the outage. A probe that hits the outage again, or safety-stops, re-stamps it.
  * State: `<gate state>/kernel-review-route.json`, written tmp + rename under a file lock. It holds the outages, the
  * per-review safety stops and the last decision (`--status`). A hand-recorded `opusOutage` (only `since` or
- * `checkedAt`, no `detail`, no `schema`) reads as a normal outage. An unreadable state file routes to `opus`, the probe
- * that rewrites it. Codex never reviews: these four routes are the whole vocabulary.
+ * `checkedAt`, no `detail`, no `schema`) reads as a normal outage. A doc written before R305-OPUS-ONLY still parses:
+ * its retired Gemini tier is dropped from `safetyStops` on read. An unreadable state file routes to `opus`, the probe
+ * that rewrites it. Neither Codex nor Gemini ever reviews: these three routes are the whole vocabulary.
  */
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { writeFileAtomic } from './coord-backlog.mts'
 import { withFileLockSync } from './file-lock.mts'
-import {
-  LOCAL_NODE,
-  type AgyNodeRecord,
-  openAgyNodeStore,
-  selectGeminiSpillover,
-} from './agy-node-registry.mts'
 import { ledgerPath, readLedger, resolveStateDir } from './post-merge-review-ledger.mts'
 import { foldReviewStates } from './post-merge-review-state.mts'
 import { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS } from './opus-quota-outage.mts'
 
-/** R305-GEMINI-SPILLOVER operator threshold: summed remote Gemini quota (percent) that admits a Neon reviewer. */
-export const R305_GEMINI_SPILLOVER_MIN_SUM_PCT = 150
 export { R305_GEMINI_SPILLOVER_OPUS_RETRY_MS, parseOpusQuotaOutage } from './opus-quota-outage.mts'
 export const KERNEL_REVIEW_ROUTE_FILE = 'kernel-review-route.json'
 /** dispatch-worker's handoff exit (worker-registry.mjs HANDOFF_EXIT_CODE): a safety stop / model handoff. */
@@ -58,13 +48,12 @@ const LOCK_OPTS = {
 export type KernelReviewRoute =
   | { readonly kind: 'opus' }
   | { readonly kind: 'cyber' }
-  | { readonly kind: 'neon'; readonly node: string }
   | { readonly kind: 'wait'; readonly reason: string }
 /** A route that runs a reviewer (what the review child and its `review_started` row carry). */
 export type KernelReviewerRoute = Exclude<KernelReviewRoute, { kind: 'wait' }>
 /** A reviewer tier of the ladder. */
 type ReviewerTier = KernelReviewerRoute['kind']
-const LADDER: readonly ReviewerTier[] = ['opus', 'cyber', 'neon']
+const LADDER: readonly ReviewerTier[] = ['opus', 'cyber']
 const isTier = (x: unknown): x is ReviewerTier => LADDER.some(t => t === x)
 
 /**
@@ -114,8 +103,6 @@ export function formatKernelReviewRoute(r: KernelReviewRoute): string {
       return 'reviewer=opus'
     case 'cyber':
       return 'reviewer=cyber'
-    case 'neon':
-      return `reviewer=neon node=${r.node}`
     case 'wait':
       return `reviewer=wait reason=${r.reason}`
     default: {
@@ -125,15 +112,13 @@ export function formatKernelReviewRoute(r: KernelReviewRoute): string {
   }
 }
 
-/** The ledger `tier` of a reviewer route (`opus`, `opus-cyber`, `neon@<node>`). */
+/** The ledger `tier` of a reviewer route (`opus`, `opus-cyber`). */
 export function kernelReviewerTier(r: KernelReviewerRoute): string {
   switch (r.kind) {
     case 'opus':
       return 'opus'
     case 'cyber':
       return 'opus-cyber'
-    case 'neon':
-      return `neon@${r.node}`
     default: {
       const never: never = r
       throw new Error(`unknown kernel reviewer route ${JSON.stringify(never)}`)
@@ -191,7 +176,10 @@ function parseOutage(raw: unknown): OpusOutage | null | 'malformed' {
   return { since, checkedAt, detail }
 }
 
-/** Per-review safety stops; an entry without a known tier is dropped (that review just retries its tier). */
+/**
+ * Per-review safety stops; a retired tier (a pre-R305-OPUS-ONLY `neon`) is dropped, and an entry left without a known
+ * tier is dropped (that review just retries its tier).
+ */
 function parseSafetyStops(raw: unknown): Record<string, SafetyStop> {
   const out: Record<string, SafetyStop> = {}
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
@@ -273,50 +261,46 @@ export function decideKernelReviewRoute(o: {
   readonly outage: OutageState
   readonly cyberOutage: OutageState
   readonly stopped: readonly ReviewerTier[]
-  readonly nodes: () => readonly AgyNodeRecord[]
   readonly now: number
 }): { readonly route: KernelReviewRoute; readonly probe: boolean } {
-  const stopped = new Set(o.stopped)
-  let why = 'opus_outage'
-  if (!stopped.has('opus')) {
-    const opus = tierOpen(o.outage, o.now)
-    if (opus.open) return { route: { kind: 'opus' }, probe: opus.probe }
-  } else if (!stopped.has('cyber')) {
-    const cyber = tierOpen(o.cyberOutage, o.now)
-    if (cyber.open) return { route: { kind: 'cyber' }, probe: cyber.probe }
-    why = 'opus_safety_stop_cyber_outage'
-  } else why = 'opus_cyber_safety_stop'
-  if (stopped.has('neon'))
-    return { route: { kind: 'wait', reason: `safety_stop_on_every_tier` }, probe: false }
-  let remote: AgyNodeRecord[]
-  try {
-    remote = o.nodes().filter(n => n.node !== LOCAL_NODE) // never the coordinator's own node
-  } catch (err) {
-    const msg = (err as Error).message.split('\n', 1)[0]
-    return { route: { kind: 'wait', reason: `agy_registry_unreadable (${msg})` }, probe: false }
+  const why: string[] = []
+  for (const tier of LADDER) {
+    if (o.stopped.includes(tier)) {
+      why.push(`${tier}_safety_stop`)
+      continue
+    }
+    const gate = tierOpen(tier === 'opus' ? o.outage : o.cyberOutage, o.now)
+    if (gate.open) return { route: reviewerRoute(tier), probe: gate.probe }
+    why.push(`${tier}_outage`)
   }
-  const pick = selectGeminiSpillover(remote, {
-    minSumPct: R305_GEMINI_SPILLOVER_MIN_SUM_PCT,
-    now: o.now,
-  })
-  if (pick.useGemini) return { route: { kind: 'neon', node: pick.node }, probe: false }
-  const reason = `${why}_gemini_below_${R305_GEMINI_SPILLOVER_MIN_SUM_PCT}pct:sum=${pick.sumPct}`
-  return { route: { kind: 'wait', reason }, probe: false }
+  return { route: { kind: 'wait', reason: why.join('_') }, probe: false }
+}
+
+const reviewerRoute = (tier: ReviewerTier): KernelReviewerRoute => {
+  switch (tier) {
+    case 'opus':
+      return { kind: 'opus' }
+    case 'cyber':
+      return { kind: 'cyber' }
+    default: {
+      const never: never = tier
+      throw new Error(`unknown reviewer tier ${JSON.stringify(never)}`)
+    }
+  }
 }
 
 /** Decide one review's route, stamp a probe, and record the decision for `--status`. */
 export function nextKernelReviewRoute(o: {
   readonly stateDir: string
   readonly reviewId: string
-  readonly nodes: () => readonly AgyNodeRecord[]
   readonly now: number
 }): { readonly route: KernelReviewRoute; readonly probe: boolean } {
   return mutate(o.stateDir, s => {
     const doc = s.doc
     const stopped = doc.safetyStops[o.reviewId]?.tiers ?? []
     const decision = decideKernelReviewRoute({
-      ...{ outage: s.outage, cyberOutage: s.cyberOutage, stopped },
-      ...{ nodes: o.nodes, now: o.now },
+      ...{ outage: s.outage, cyberOutage: s.cyberOutage },
+      ...{ stopped, now: o.now },
     })
     const at = new Date(o.now).toISOString()
     const stamp = (x: OpusOutage | null, kind: ReviewerTier) =>
@@ -329,17 +313,16 @@ export function nextKernelReviewRoute(o: {
 }
 
 /**
- * The post-merge dispatcher's decision for review `id` over the production AgY registry and gate state dir, with its
- * telemetry line (`R305_POST_MERGE_ROUTE_WAIT` for a wait; `R305_POST_MERGE_ROUTE` for cyber, neon or a probe).
+ * The post-merge dispatcher's decision for review `id` over the gate state dir, with its telemetry line
+ * (`R305_POST_MERGE_ROUTE_WAIT` for a wait; `R305_POST_MERGE_ROUTE` for cyber or a probe).
  */
 export function dispatchReviewRoute(
   env: NodeJS.ProcessEnv,
   id: string,
   say: (line: string) => void,
 ): KernelReviewRoute {
-  const nodes = () => openAgyNodeStore({ env }).nodes()
   const stateDir = resolveStateDir(env)
-  const d = nextKernelReviewRoute({ stateDir, reviewId: id, nodes, now: Date.now() })
+  const d = nextKernelReviewRoute({ stateDir, reviewId: id, now: Date.now() })
   const stops = readDoc(stateDir).doc.safetyStops[id]
   const esc = stops ? ` escalation=safety_stop:${stops.tiers.join(',')}` : ''
   const line = `id=${id} ${formatKernelReviewRoute(d.route)}${d.probe ? ' probe=1' : ''}${esc}`
@@ -356,7 +339,7 @@ const nextTier = (stopped: readonly ReviewerTier[]): ReviewerTier | 'wait' =>
 /**
  * Record how review `reviewId`'s session on `route` ended (the one writer of outages and safety stops):
  *   - verdict: the route's outage (if any) is over, and the review's safety stops are dropped;
- *   - quota_outage: the Opus or Cyber outage opens (first) or is re-stamped (a Neon outage is the AgY registry's);
+ *   - quota_outage: the Opus or Cyber outage opens (first) or is re-stamped;
  *   - safety_stop: the tier is recorded for this review, and a recorded outage of that tier is re-stamped, never
  *     cleared (a safety-stopped hourly probe holds the outage another hour);
  *   - fault: nothing.
@@ -371,24 +354,23 @@ export function recordReviewerSessionEnd(o: {
 }): string {
   const at = new Date(o.now).toISOString()
   const tier = o.route.kind
-  const key = tier === 'opus' ? 'opusOutage' : tier === 'cyber' ? 'cyberOutage' : null
+  const key = tier === 'opus' ? 'opusOutage' : 'cyberOutage'
   switch (o.end.kind) {
     case 'fault':
       return `tier=${kernelReviewerTier(o.route)} fault`
     case 'verdict': {
       const { doc } = readDoc(o.stateDir)
-      if ((key === null || doc[key] === null) && !doc.safetyStops[o.reviewId])
+      if (doc[key] === null && !doc.safetyStops[o.reviewId])
         return `tier=${kernelReviewerTier(o.route)} verdict`
       return mutate(o.stateDir, ({ doc: d }) => {
         const { [o.reviewId]: _dropped, ...safetyStops } = d.safetyStops
-        const cleared = key !== null && d[key] !== null
-        const next = { ...d, safetyStops, ...(key === null ? {} : { [key]: null }) }
+        const cleared = d[key] !== null
+        const next = { ...d, safetyStops, [key]: null }
         const note = `tier=${kernelReviewerTier(o.route)} verdict${cleared ? ` ${tier}_outage_cleared` : ''}`
         return { doc: next, value: note }
       })
     }
     case 'quota_outage': {
-      if (key === null) return `tier=${kernelReviewerTier(o.route)} quota_outage (AgY registry)`
       const detail = o.end.detail
       return mutate(o.stateDir, ({ doc }) => {
         const outage = { since: doc[key]?.since ?? at, checkedAt: at, detail }
@@ -401,8 +383,8 @@ export function recordReviewerSessionEnd(o: {
         const prior = doc.safetyStops[o.reviewId]?.tiers ?? []
         const tiers = LADDER.filter(t => t === tier || prior.includes(t))
         const safetyStops = { ...doc.safetyStops, [o.reviewId]: { tiers, at, detail } }
-        const held =
-          key !== null && doc[key] !== null ? { [key]: { ...doc[key]!, checkedAt: at } } : {}
+        const outage = doc[key]
+        const held = outage !== null ? { [key]: { ...outage, checkedAt: at } } : {}
         const note = `tier=${kernelReviewerTier(o.route)} safety_stop escalate=${nextTier(tiers)}`
         return { doc: { ...doc, ...held, safetyStops }, value: note }
       })
@@ -413,6 +395,10 @@ export function recordReviewerSessionEnd(o: {
     }
   }
 }
+
+/** A `review_started` row's route; a row written before R305-OPUS-ONLY may name a retired tier. */
+const ledgerRouteLabel = (r: { readonly kind: string }): string =>
+  isTier(r.kind) ? formatKernelReviewRoute(reviewerRoute(r.kind)) : `reviewer=${r.kind} (retired)`
 
 const outageLine = (name: string, s: OutageState): string =>
   s.kind === 'unreadable'
@@ -438,7 +424,7 @@ export function kernelReviewRouteStatusLines(stateDir: string): string[] {
   const routes = new Map<string, string>()
   for (const r of records)
     if (r.kind === 'review_started' && r.reviewer !== null)
-      routes.set(r.reviewId, formatKernelReviewRoute(r.reviewer))
+      routes.set(r.reviewId, ledgerRouteLabel(r.reviewer))
   const inFlight = [...foldReviewStates(records).values()]
     .filter(s => s.attempt.kind === 'started' && routes.has(s.reviewId))
     .map(s => `    ${s.reviewId}: ${routes.get(s.reviewId)}`)
