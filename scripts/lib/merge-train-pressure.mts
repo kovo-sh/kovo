@@ -11,6 +11,11 @@
  *   node scripts/lib/merge-train-pressure.mts release --stream <s> [--json]   operator release of a parked run
  *   node scripts/lib/merge-train-pressure.mts status [--json]                 predicted wait, parked runs, last release
  *
+ * Train host: every CLI verb reads / writes train-host state (the queue + landing bus the prediction rests on, the
+ * ledger the train host's admissions write), so it runs only where `<queue dir>/merge-train-host.json` names this host;
+ * elsewhere merge-train-host.mts `routeTrainCli` forwards the exact argv over ssh (stdout / exit code relayed) and a
+ * missing record or an unreachable train host fails closed (exit 1), never an admission judged on a stale local queue.
+ *
  * Predicted wait (min) = work ahead / branches landed in the last 60 min * 60, where (PRESSURE-PREDICTOR a)
  *   - work ahead = `queued` + `in_flight` tickets of `<queue dir>/merge-train-queue.json` + runs in their
  *     `pre-enqueue-check` phase: live `pre-enqueue-check` pool leases (pool-leases.mjs; a post-job cooldown lease is a
@@ -47,6 +52,7 @@ import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { withFileLockSync } from './file-lock.mts'
+import { routeTrainCli } from './merge-train-host.mts'
 import {
   resolveKovoStateDir,
   resolveKovoStatePath,
@@ -596,6 +602,10 @@ export async function status(env: Env) {
 
 class UsageError extends Error {}
 
+const PRESSURE_CLI = 'scripts/lib/merge-train-pressure.mts'
+/** CLI verbs that read / write train-host state: run only on the merge-train host (merge-train-host.mts). */
+const TRAIN_HOST_COMMANDS: ReadonlySet<string | undefined> = new Set(['admit', 'release', 'status'])
+
 function parseMode(raw: string | undefined): RunMode {
   if ((RUN_MODES as readonly unknown[]).includes(raw)) return raw as RunMode
   throw new UsageError(`--mode must be one of ${RUN_MODES.join('|')} (got '${String(raw)}')`)
@@ -659,6 +669,10 @@ async function main(argv: readonly string[]): Promise<number> {
     },
     strict: true,
   })
+  if (TRAIN_HOST_COMMANDS.has(cmd)) {
+    const route = routeTrainCli(PRESSURE_CLI, argv, resolveMergeTrainQueueDir(process.env))
+    if (route.kind === 'forwarded') return route.code
+  }
   const out = (v: unknown, human: string) =>
     process.stdout.write(`${values.json ? JSON.stringify(v) : human}\n`)
   switch (cmd) {
