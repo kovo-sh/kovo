@@ -15,6 +15,12 @@ import type {
   ProveHostCore,
 } from './prove-host-core.ts'
 import type { RoundState } from './prove-round-state.ts'
+import {
+  attributeHostPersonaHop,
+  HOST_PERSONA_FACT_ATTRIBUTED_COUNTER,
+  HOST_PERSONA_FACT_UNATTRIBUTED_COUNTER,
+} from './prove-host-persona-attribution.ts'
+import type { ProveEvidenceBinding } from './prove-host-ports.ts'
 import { headerOf } from './prove-wire-diff.ts'
 
 /**
@@ -211,23 +217,45 @@ function carriedHeaders(
   return out
 }
 
+/** The run fact-log custody the router stamps each host-persona hop's attribution into (RSR-W0 P1 #6). */
+export interface HostPersonaHopCustody {
+  readonly evidence: ProveEvidenceBinding
+  readonly onCounter: (name: string) => void
+}
+
 /**
  * The run core's send: a host-held persona rides its own broker jar (masked); every other persona goes to the
- * transport unchanged. The transport's `byteBodies` capability is preserved.
+ * transport unchanged. Each host-persona hop's recorded fact is attributed to the persona id + incarnation it rode
+ * (`prove-host-persona-attribution.ts`), never left under the transport actor. The transport's `byteBodies` capability
+ * is preserved.
  */
-export function hostPersonaSessionSend(send: ProveSend, sessions: HostPersonaSessions): ProveSend {
-  const routed: ProveSend = async (persona, req, signal, custody) => {
+export function hostPersonaSessionSend(
+  send: ProveSend,
+  sessions: HostPersonaSessions,
+  custody: HostPersonaHopCustody,
+): ProveSend {
+  const routed: ProveSend = async (persona, req, signal, stamper) => {
     const session = sessions.get(persona)
-    if (session === undefined) return send(persona, req, signal, custody)
+    if (session === undefined) return send(persona, req, signal, stamper)
     if (session.kind === 'pending') {
       throw new Error(`host persona ${persona} is still signing in: nothing rides as it yet`)
     }
     if (session.kind === 'tombstone') {
       throw new Error(`host persona ${persona} ended with its round: it is never sendable again`)
     }
+    const attributed = (res: RuntimeHttpResponse): RuntimeHttpResponse => {
+      const hit = attributeHostPersonaHop(custody.evidence, req, res, {
+        persona,
+        incarnation: session.incarnation,
+      })
+      custody.onCounter(
+        hit ? HOST_PERSONA_FACT_ATTRIBUTED_COUNTER : HOST_PERSONA_FACT_UNATTRIBUTED_COUNTER,
+      )
+      return maskedSessionResponse(res, session)
+    }
     if (session.rides.kind === 'vault_persona') {
       const hop = { ...req, session: session.jarKey }
-      return maskedSessionResponse(await send(session.rides.persona, hop, signal, custody), session)
+      return attributed(await send(session.rides.persona, hop, signal, stamper))
     }
     const onOrigin =
       URL.canParse(req.url, session.headerOrigin) &&
@@ -240,8 +268,7 @@ export function hostPersonaSessionSend(send: ProveSend, sessions: HostPersonaSes
       ...(isolated ? { disableAutoReauth: true } : {}),
       session: session.jarKey,
     }
-    const res = await send(ANONYMOUS_PERSONA, hop, signal, custody)
-    return maskedSessionResponse(res, session)
+    return attributed(await send(ANONYMOUS_PERSONA, hop, signal, stamper))
   }
   return send.byteBodies === true ? Object.assign(routed, { byteBodies: true as const }) : routed
 }

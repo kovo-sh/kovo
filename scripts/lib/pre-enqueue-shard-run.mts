@@ -71,6 +71,8 @@ type PreEnqueuePoolLibs = GateLibs & {
     nodes: PoolRow[],
     o: { job: string; minHeadroom: number; leasePid: number },
   ): { decision: Decision; lease: { id: string } | null }
+  /** pool-scheduler: drop the critical board waiter `ownerPid`'s picks of `job` posted (a no-op when none). */
+  dropCriticalWait(job: string, ownerPid: number): void
   /** pool-scheduler: the nodes whose role (GATE-NODE a) admits `job`. */
   roleAdmittedNodes<N extends PoolRow>(nodes: readonly N[], job: string): N[]
   /** merge-gate-placement: the bounded placement wait (capacity waits re-poll every `pollSec`). */
@@ -138,6 +140,22 @@ export function headroomPick(lib: PreEnqueuePoolLibs, nodes: PoolRow[]) {
     minHeadroom: lib.SHARD_GATE_MIN_HEADROOM,
     leasePid: process.pid,
   })
+}
+
+/**
+ * One critical-pick scope of this process: its headroom picks (re)post a `pre-enqueue-check` board waiter while they
+ * wait; however the scope ends (placed, fell through to a floor pick, timed out or threw) the waiter is dropped, so
+ * normal picks on free nodes never yield behind a pick that stopped waiting.
+ */
+export async function withCriticalWaitScope<T>(
+  lib: PreEnqueuePoolLibs,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run()
+  } finally {
+    lib.dropCriticalWait(JOB, process.pid)
+  }
 }
 
 /** One retry placement: a leased place, or why none (a transient `wait`, or a permanent `refuse`: stop retrying). */
@@ -264,12 +282,14 @@ export async function placePreEnqueuePeers(
   const left = () =>
     online.filter(n => !picks.some(p => p.node === n.name || p.host === (n.host ?? n.name)))
   try {
-    while (picks.length < limit && left().length) {
-      const next = headroomPick(lib, left())
-      if (!next.lease) break
-      leased.push(next.lease.id)
-      picks.push(peerPick(next.decision, next.lease.id, 0))
-    }
+    await withCriticalWaitScope(lib, async () => {
+      while (picks.length < limit && left().length) {
+        const next = headroomPick(lib, left())
+        if (!next.lease) break
+        leased.push(next.lease.id)
+        picks.push(peerPick(next.decision, next.lease.id, 0))
+      }
+    })
     while (picks.length < limit && left().length) {
       const holding = [...held, ...picks.map(p => p.node)]
       const pick = floorPick(lib, online, left(), holding, leased, say)

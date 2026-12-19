@@ -16,7 +16,7 @@ import {
   ownerMarkupCustody,
 } from '../support/collection-membership.ts'
 import { repeatsJsonKey } from '../support/json-leaves.ts'
-import { credKey, credParity, exchangeAuthHeaderPredicate } from '../support/request-credentials.ts'
+import { exchangeAuthHeaderPredicate, principalCredParity } from '../support/request-credentials.ts'
 import { responseLeaves } from '../support/response-leaves.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 import {
@@ -76,7 +76,6 @@ export {
   credIdentity,
   credKey,
   credPair,
-  credParity,
   type CredIdentity,
 } from '../support/request-credentials.ts'
 
@@ -269,12 +268,13 @@ export function extractTargetHint(probe: IntraTenantRbacExchange, pf: FactExchan
   const ids = collectSubjectIds(sealedRequestJson(pf)?.json)
   return ids.size === 1 ? [...ids][0]! : null
 }
-/** Fail-closed GraphQL substantive -> all-null deletion check. */
+/** Fail-closed GraphQL substantive -> all-null deletion check (one provable principal session: `sameSession`). */
 export function isGraphqlNullDelete(
   before: IntraTenantRbacExchange,
   bFact: FactExchange,
   after: IntraTenantRbacExchange,
   aFact: FactExchange,
+  sameSession: (f: FactExchange, g: FactExchange) => boolean,
 ): boolean {
   if (
     isAnonExchange(before) ||
@@ -283,8 +283,7 @@ export function isGraphqlNullDelete(
   )
     return false
   if (normStr(bFact.origin) !== normStr(aFact.origin)) return false
-  const sess = credParity(bFact, aFact)
-  if (sess !== 'same' && sess !== 'none') return false
+  if (!sameSession(bFact, aFact)) return false
   return (
     bFact.transport === 'graphql' &&
     aFact.transport === 'graphql' &&
@@ -482,10 +481,8 @@ export const ownerMintedCustody = (
   }
   return out
 }
-const sameCredKey = (a: FactExchange, b: FactExchange): boolean => {
-  const k = credKey(b)
-  return k !== '' && credKey(a) === k
-}
+const sameCredKey = (a: FactExchange, b: FactExchange): boolean =>
+  principalCredParity(a, b) === 'same'
 /**
  * EXP-B4-BINARY-READBACK: the main read-BFLA state parity. A declared non-HTML, non-JSON pair (PDF, CSV, image, octet
  * stream) binds only by exact sealed bytes between distinct principals, disjoint from every unattributed / anonymous
@@ -541,7 +538,7 @@ export function readBflaParityArm(
       ? 'structured'
       : 'mismatch'
   return bin.kind === 'match' &&
-    credParity(privFact, probeFact) !== 'same' &&
+    principalCredParity(privFact, probeFact) === 'distinct' &&
     !(privFact.canonicalActor && privFact.canonicalActor === probeFact.canonicalActor)
     ? 'binary'
     : 'mismatch'

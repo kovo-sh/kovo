@@ -332,7 +332,8 @@ export function openRoundSandbox(
   const callScript = (fn: (...a: unknown[]) => unknown, args: readonly unknown[]) =>
     scope.call(fn, args.map(unboxRealmValue)).then(realmCallValue)
   // Host auth handshakes: their personas ride their own broker jars on every path (the run core's `sendFn`).
-  const handshake = openRoundAuthHandshake(core, state)
+  // The proof call's `usedPlaintexts` ledger is its identity (one per call, shared by its rounds): FP-2 lease pinning.
+  const handshake = openRoundAuthHandshake(core, state, usedPlaintexts)
   // A revocation round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
   const sendCore = scopeRevocationLogins(core, state, plan)
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).

@@ -8,7 +8,7 @@
  * filtered fail-closed against the core `NON_CREDENTIAL_SHAPING_HEADERS` deny-set: a framing, routing, tenant- or role-selector
  * header can never be laundered into a credential, so it always stays a request-shaping difference.
  *
- * C108-W0: also the principal credential identity (`credIdentity` / `credKey` / `credPair` / `credParity`) shared by the
+ * C108-W0: also the principal credential identity (`credIdentity` / `credKey` / `credPair` / `principalCredParity`) shared by the
  * legacy RBAC oracles, the C95 replacements and the host (`verify/replay/kernel-input-snapshot.ts`).
  *
  * Pure and synchronous: no I/O, clocks, randomness, or module-level mutable state.
@@ -361,20 +361,6 @@ export function credKey(f: FactExchange): string {
   return c.kind === 'key' ? c.key : ''
 }
 /**
- * K3 session parity over attested-aware credential identity: `same` / `distinct` need both sides keyed, `none` is
- * both credential-free; a masked or one-sided credential is `unknown` and proves neither sameness nor distinctness.
- */
-export function credParity(
-  a: FactExchange,
-  b: FactExchange,
-): 'same' | 'distinct' | 'none' | 'unknown' {
-  const x = credIdentity(a),
-    y = credIdentity(b)
-  if (x.kind === 'key' && y.kind === 'key') return x.key === y.key ? 'same' : 'distinct'
-  return x.kind === 'none' && y.kind === 'none' ? 'none' : 'unknown'
-}
-
-/**
  * Principal identity that reads sealed broker custody first: when the host projected `wireAuthCustody`, the request
  * header plane is scrubbed and the run-scoped HMAC credential atoms are the identity; otherwise the header plane.
  */
@@ -386,7 +372,11 @@ export function principalCredIdentity(f: FactExchange): CredIdentity {
   return { kind: 'key', key: JSON.stringify(key) }
 }
 
-/** `credParity` over `principalCredIdentity`; one custody-sealed side against one header-plane side is `unknown`. */
+/**
+ * K3 session parity over `principalCredIdentity`: `same` / `distinct` need both sides keyed, `none` is both
+ * credential-free; a masked or one-sided credential, or one custody-sealed side against one header-plane side, is
+ * `unknown` and proves neither sameness nor distinctness.
+ */
 export function principalCredParity(
   a: FactExchange,
   b: FactExchange,

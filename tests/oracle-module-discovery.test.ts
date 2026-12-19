@@ -3,8 +3,10 @@
  * the committed index is fresh, a brand-new `oracles/<id>/{spec,settle}.ts` module auto-registers with zero hand edits
  * and settles through the dispatch table, every ambiguous module layout fails closed, the zero-contention registry check
  * gates index drift, and the merge train regenerates both outputs. A built-in route row `oracles/<canonical>.route.ts`
- * is listed in `GENERATED_ROUTE_SPECS` at its `menuRank` (duplicate / non-literal ranks fail closed). Real-process,
- * hermetic, < 5s.
+ * is listed in `GENERATED_ROUTE_SPECS` at its `menuRank` (duplicate / non-literal ranks fail closed). A flat route
+ * settlement `oracles/<name>.settle.ts` (beside a flat `*.variant.ts` and a companion helper directory) is listed in
+ * `GENERATED_ROUTE_SETTLEMENTS` under its snake_case arm and settles that arm ahead of the built-in handler; invalid
+ * route settlements, key collisions and stray files fail closed. Real-process, hermetic, < 5s.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -15,15 +17,28 @@ import { describe, it, type TestContext } from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { GENERATED_JSON_REGISTRY } from '../scripts/lib/merge-train-regen-registry.mts'
 import { ZERO_CONTENTION_KINDS } from '../scripts/lib/zero-contention-kinds.mts'
+import type { ArmedSettlementTable } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
+import { RESOLVED_ROUTE_ARM_REGISTRY } from '../src/server/verify/coding-prove/auto-armer/registry.ts'
+import type {
+  ResolvedAutoArmerPlan,
+  SettlementArm,
+} from '../src/server/verify/coding-prove/auto-armer/types.ts'
 import type {
   OracleModuleSettle,
   OracleModuleSpec,
+  RouteSettle,
+  RouteSettlementIndex,
 } from '../src/server/verify/coding-prove/oracle-module-contract.ts'
 import {
   compileOracleModuleTable,
   resolveOracleModule,
 } from '../src/server/verify/coding-prove/oracle-module-dispatch.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
+import {
+  armRouteSettlements,
+  resolveRouteSettlement,
+  type BuiltInSettlementArms,
+} from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const GEN = join(REPO, 'scripts', 'gen-oracle-module-index.mts')
@@ -102,7 +117,24 @@ const routeSpecFile = (canonical: string, rank: string): string =>
     '',
   ].join('\n')
 
+const routeSettleFile = (marker: string): string =>
+  [
+    "import type { RouteSettle } from '../oracle-module-contract.ts'",
+    '',
+    `export const settle = (async () => ({ marker: '${marker}' })) as unknown as RouteSettle`,
+    '',
+  ].join('\n')
+
 const read = (root: string, rel: string): string => readFileSync(join(root, rel), 'utf8')
+
+/** Write `files` (oracles-relative path -> text) under a temp root's oracles directory. */
+function writeOracleFiles(root: string, files: Readonly<Record<string, string>>): void {
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(root, ORACLES_REL, rel)
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+}
 
 describe('per-oracle module index', () => {
   it('--check passes on the committed tree', () => {
@@ -178,6 +210,55 @@ describe('per-oracle module index', () => {
     assert.equal(specs.GENERATED_ROUTE_SPECS.fixture_route!.route[0], 'fixture_route')
   })
 
+  it('auto-registers a flat route settlement under its snake_case arm and leaves the spec index untouched', async t => {
+    const root = tempRoot(t)
+    const committedSpecs = read(root, SPECS_REL)
+    writeOracleFiles(root, {
+      'header-contract.settle.ts': routeSettleFile('flat'),
+      'header-contract.variant.ts': 'export const variant = 1\n',
+      'header-contract/claims.obligation.ts': 'export const obligation = 1\n',
+      'header-contract/strict.variant.ts': 'export const variant = 2\n',
+      'header-contract/owner-binding.ts': 'export const binding = 1\n',
+      'header-contract/reject-notes.ts': 'export const notes = 1\n',
+    })
+    const stale = run(GEN, ['--root', root, '--check'])
+    assert.equal(stale.status, 1, stale.stderr)
+    assert.ok(stale.stderr.includes(`${SETTLEMENTS_REL} is stale`), stale.stderr)
+    const wrote = run(GEN, ['--root', root, '--write'])
+    assert.equal(wrote.status, 0, wrote.stderr)
+    assert.ok(wrote.stdout.includes('route settlements: header_contract'), wrote.stdout)
+    assert.equal(run(GEN, ['--root', root, '--check']).status, 0)
+    assert.equal(read(root, SPECS_REL), committedSpecs, 'GENERATED_ORACLE_SPECS stays untouched')
+
+    const settlements = (await import(pathToFileURL(join(root, SETTLEMENTS_REL)).href)) as {
+      GENERATED_ORACLE_SETTLEMENTS: Record<string, OracleModuleSettle>
+      GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex
+    }
+    assert.deepEqual(Object.keys(settlements.GENERATED_ORACLE_SETTLEMENTS), [])
+    const index = settlements.GENERATED_ROUTE_SETTLEMENTS
+    assert.deepEqual(Object.keys(index), ['header_contract'])
+    assert.equal(resolveRouteSettlement('header_contract', index).kind, 'route_module')
+    assert.equal(resolveRouteSettlement('tenancy', index).kind, 'built_in')
+
+    // The flat module settles its arm ahead of the built-in handler; every other arm keeps its built-in handler.
+    const arms = [...new Set([...RESOLVED_ROUTE_ARM_REGISTRY.values()].map(r => r.arm))]
+    const builtIns = Object.fromEntries(
+      [...arms, 'terminal', 'unrouted'].map(a => [a, async () => ({ builtIn: a })]),
+    ) as unknown as BuiltInSettlementArms<Promise<unknown>>
+    const counted: string[] = []
+    const table: ArmedSettlementTable<Promise<unknown>> = armRouteSettlements(
+      index,
+      builtIns,
+      (settle: RouteSettle, plan) =>
+        settle({ plan } as unknown as Parameters<RouteSettle>[0]) as Promise<unknown>,
+      name => counted.push(name),
+    )
+    const plan = (arm: SettlementArm) => ({ route: { arm } }) as unknown as ResolvedAutoArmerPlan
+    assert.deepEqual(await table.header_contract(plan('header_contract')), { marker: 'flat' })
+    assert.deepEqual(await table.tenancy(plan('tenancy')), { builtIn: 'tenancy' })
+    assert.deepEqual(counted, ['coding_prove.route_settlement.dispatched.header_contract'])
+  })
+
   it('fails closed on every ambiguous module layout and never writes the index', t => {
     const root = tempRoot(t)
     const committed = [read(root, SPECS_REL), read(root, SETTLEMENTS_REL)]
@@ -207,6 +288,17 @@ describe('per-oracle module index', () => {
     writeFileSync(join(oracles, 'rank_computed.route.ts'), routeSpecFile('rank_computed', 'RANK'))
     writeFileSync(join(oracles, 'Upper_route.route.ts'), routeSpecFile('Upper_route', '100002'))
     writeFileSync(join(oracles, 'dup_a.route.ts'), routeSpecFile('dup_a', '100003'))
+    writeOracleFiles(root, {
+      'no-const.settle.ts': 'export function settle() {}\n',
+      'dup-a.settle.ts': routeSettleFile('dup'),
+      'twin-key.settle.ts': routeSettleFile('t1'),
+      'twin_key.settle.ts': routeSettleFile('t2'),
+      'Bad-Name.settle.ts': routeSettleFile('b'),
+      '-lead.variant.ts': 'export const v = 1\n',
+      'helped.settle.ts': routeSettleFile('h'),
+      'helped/stray.ts': 'export const x = 1\n',
+      'orphan_helpers/claims.obligation.ts': 'export const o = 1\n',
+    })
     for (const mode of ['--check', '--write']) {
       const r = run(GEN, ['--root', root, mode])
       assert.equal(r.status, 1, mode)
@@ -222,6 +314,13 @@ describe('per-oracle module index', () => {
         `${ORACLES_REL}/rank_computed.route.ts: \`menuRank\` must be a non-negative integer literal`,
         `${ORACLES_REL}/Upper_route.route.ts: route spec is not a file named`,
         "oracle name 'dup_a' is both a route spec and a module name",
+        `${ORACLES_REL}/no-const.settle.ts: expected exactly one top-level \`export const settle\`, found 0`,
+        "route settlement key 'dup_a' (dup-a.settle.ts) duplicates oracle name 'dup_a' of module dup_a",
+        "route settlement key 'twin_key' is claimed by both twin-key.settle.ts and twin_key.settle.ts",
+        `${ORACLES_REL}/Bad-Name.settle.ts: not a file named <lowercase [a-z][a-z0-9_-]* name>.settle.ts`,
+        `${ORACLES_REL}/-lead.variant.ts: not a file named <lowercase [a-z][a-z0-9_-]* name>.variant.ts`,
+        `${ORACLES_REL}/helped/stray.ts: not a helper file`,
+        `${ORACLES_REL}/orphan_helpers: missing spec.ts`,
       ])
         assert.ok(r.stderr.includes(want), `${mode} missing "${want}":\n${r.stderr}`)
     }
@@ -268,6 +367,8 @@ describe('zero-contention wiring', () => {
       'src/server/verify/coding-prove/prove-host-settlement.ts',
       'scripts/legacy-oracle-freeze.json',
       'scripts/gen-oracle-module-index.mts',
+      'scripts/static-invariants/no-script-bloat.mts',
+      'scripts/lib/static-check-spawn-meter.mts',
     ])
     assert.equal(run(ZC_CHECK, ['--root', root]).status, 0)
     writeModule(root, 'fixture_beta', {

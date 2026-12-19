@@ -33,7 +33,6 @@ import {
   bodiesUnobservable,
   CRED_HDRS,
   credAtoms,
-  credKey,
   codesUnwalkable,
   handedCode,
   isInertRead,
@@ -49,6 +48,7 @@ import { leafVisitor, walkJsonBounded } from '../support/bounded-json-walk.ts'
 import { decodeUrlencodedPlane } from '../support/decoded-request-plane.ts'
 import { foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
 import { exchangeRefusal, isRefusedExchange } from '../support/canonical-refusal.ts'
+import { principalCredParity } from '../support/request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
 
 export interface AuthStateMachineClaim {
@@ -215,7 +215,7 @@ const carriesParam = (q: SealedReq, param: string): boolean =>
   (requestSig(q, param, NO_SKIP) !== requestSig(q, '\u0000', NO_SKIP) ||
     hasReflectionInRequest(q.ex, param))
 /** `x` re-sends verbatim each `[name, value]` request-header pair of `of` whose value is `keep` (a pairing veto plane,
- * never a principal binding: credentials bind through `credKey`). */
+ * never a principal binding: credentials bind through `principalCredParity`). */
 const resendsHeaders = (
   x: FactExchange,
   of: FactExchange,
@@ -476,7 +476,7 @@ function deniedCommitReject(
   t: FactExchange,
   r: FactExchange,
 ): string | null {
-  if (credKey(b) !== credKey(r)) return 'denied_commit_credential_rotated'
+  if (principalCredParity(b, r) !== 'same') return 'denied_commit_credential_rotated'
   // R3-05: an async job stub of any actor issued before R (even before B) may land its effect inside M..R.
   if (graph.exchanges.some(x => x !== t && x.isJobStub && !v.before(r, x)))
     return 'denied_commit_intervening_mutation'
@@ -486,7 +486,7 @@ function deniedCommitReject(
       m !== b &&
       m !== r &&
       m.canonicalActor === b.canonicalActor &&
-      credKey(m) === credKey(b) &&
+      principalCredParity(m, b) === 'same' &&
       sameShape(b, m) &&
       sigEq(requestSig(sealedReq(v, m), '\u0000', CRED_SET), sig) &&
       bindEvidence([operationRequirement(b, m)]).bound &&
@@ -701,7 +701,7 @@ export function evaluateAuthStateMachineOracle(
   if (isCleanOk(n) || !isAuthzDenied(n))
     return reject('control_not_denied', 'transition without flawed parameter succeeded', ctx)
   if (
-    credKey(n) !== credKey(t) ||
+    principalCredParity(n, t) !== 'same' ||
     !sigEq(requestSig(nq, param, NO_SKIP), requestSig(tq, param, NO_SKIP)) ||
     !resendsHeaders(n, t, v => heldKind(v, false) !== null)
   ) {
@@ -711,16 +711,18 @@ export function evaluateAuthStateMachineOracle(
       ctx,
     )
   }
-  if (credKey(t) !== credKey(b))
+  if (principalCredParity(t, b) !== 'same')
     return reject('credential_swap_unattested', 'transition not under baseline credential', ctx)
 
   // Credential custody: R under B's credential or a rotated C' minted verbatim by T and never presented to T.
   const rAtoms = credAtoms(r)
   if (!rAtoms.some(a => a.length >= STRONG_ATOM_LEN))
     return reject('credential_weak', 'readback lacks strong credential', ctx)
-  const rotated = credKey(b) !== credKey(r)
+  // Principal parity, sealed custody atoms first: a scrubbed / masked / one-sided plane is neither kept nor rotated.
+  const parity = principalCredParity(b, r),
+    rotated = parity === 'distinct'
   ctx = { ...ctx, rotated }
-  if (rotated && !rotationAttested(graph, t, r)) {
+  if (parity !== 'same' && (!rotated || !rotationAttested(graph, t, r))) {
     return reject(
       'credential_swap_unattested',
       'rotated credential not minted fresh by transition',

@@ -353,7 +353,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          high = council cutover streams, low = background recall / bug-hunt streams.
   --critical-reason <r>  merge-infra|main-red|p0: operator exemption from merge-train backpressure (each new implement
                          job is admitted by scripts/lib/merge-train-pressure.mts before it spawns and parks at $0 with
-                         PRESSURE_PARK while the predicted merge wait is over target; --queue-poll-ms / --queue-max-wait-sec).
+                         PRESSURE_PARK while a queued ticket has waited > 20 min; --queue-poll-ms / --queue-max-wait-sec).
                          Defaults to p0 for a critical job (DAG job field "criticalReason"); critical never parks.
   --drum <id>            value-stream drum the single job's high merge-train ticket feeds (DAG job field "drum";
                          scripts/lib/merge-train-drum.mts). Needs --merge-priority/--priority high; else exit 2.

@@ -87,6 +87,8 @@ import {
 import { openLiveEntryCustody, type LiveEntryCustody } from './scoped-browser-live-page-entry.ts'
 import { CdpNavRequestListener, type CdpNavAttach } from './cdp-nav-request-listener.ts'
 import { LiveExecAttestation } from './scoped-browser-live-attest.ts'
+import { tearDownLivePage } from './scoped-browser-live-page-teardown.ts'
+import { LIVE_PAGE_SEAL_DEADLINE_MS } from '../../core/budgets/run-safety-budgets-witness.ts'
 
 /** Seam counter (run event) of one refused root-page navigation attempt the lease's nav ledger recorded. */
 const LIVE_NAV_ROOT_ATTEMPT_RECORDED = 'coding_prove.live_nav.root_attempt_recorded'
@@ -280,6 +282,7 @@ export async function openIsolatedLivePage(
     helpers: host.helpers,
     scrub,
     signal,
+    sealDeadlineMs: LIVE_PAGE_SEAL_DEADLINE_MS,
   })
   const navRequests = new CdpNavRequestListener()
   const navLedger = new WireTapNavLedger(
@@ -348,18 +351,21 @@ export async function openIsolatedLivePage(
     (teardown ??= (async () => {
       signal.removeEventListener('abort', onAbort)
       unsubscribeRound()
-      await witness.sealBeforeClose()
-      lifetime.abort(new DOMException('live page closed', 'AbortError'))
-      wireVault.clear()
-      try {
-        wsTap.flush()
-      } finally {
-        await context?.close().catch(() => undefined)
-        await proxy.close().catch(() => undefined)
+      await tearDownLivePage({
+        seal: () => witness.sealBeforeClose(),
+        abortLifetime: () => lifetime.abort(new DOMException('live page closed', 'AbortError')),
+        flushState: () => {
+          wireVault.clear()
+          wsTap.flush()
+        },
+        closeContext: async () => context?.close(),
+        closeProxy: () => proxy.close(),
         // After the context is gone, so no in-flight hop can re-mint the arm's jar (a round jar is the round's).
-        if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
-        markClosed()
-      }
+        releaseJar: () => {
+          if (round === null) host.broker.releaseRoundSessionJar(jarRunId, jarSession)
+        },
+        markClosed,
+      })
     })())
   const onAbort = (): void => void close()
   signal.addEventListener('abort', onAbort, { once: true })
