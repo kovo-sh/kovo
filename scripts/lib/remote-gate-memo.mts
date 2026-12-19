@@ -31,10 +31,7 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { installMemoEntry, memoEntriesForTree } from './gate-memo.mts'
-import {
-  GATE_UNIT_CONSULT_ENV,
-  readConsultLatch,
-} from './gate-unit-cache-latch.mts'
+import { GATE_UNIT_CONSULT_ENV, readConsultLatch } from './gate-unit-cache-latch.mts'
 import {
   GATE_UNIT_PRODUCER_ENV,
   openCoordinatorStore,

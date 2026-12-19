@@ -12,13 +12,7 @@
  * Shadow telemetry: every write is fail-safe (one `GATE_UNIT_SHADOW_FAULT` line, never a throw); an unreadable latch
  * file reads as latched (fail closed: the consult stays off).
  */
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { gateUnitCustodyDir, shadowFaultLine } from './gate-unit-cache-store.mts'
 
