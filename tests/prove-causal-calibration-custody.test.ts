@@ -12,7 +12,7 @@ import { describe, it } from 'node:test'
 
 import type { CodecDocument } from '../src/server/kernel/causal/entity-binding.ts'
 import { probeIntentCustodyOf } from '../src/server/verify/coding-prove/prove-causal-calibration-custody.ts'
-import type { SmallDomainFieldTarget } from '../src/server/verify/coding-prove/prove-causal-codec-paths.ts'
+import type { SmallDomainFieldTarget } from '../src/server/verify/coding-prove/prove-transition-target-derivation.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'

@@ -89,10 +89,6 @@ import {
   type GrantSeedBinding,
   unadoptableSeedFactLine,
 } from './prove-grant-seed-binding.ts'
-import {
-  BASELINE_CUSTODY_VETO_COUNTER,
-  baselineCustodyVeto,
-} from './prove-read-sighted-baseline.ts'
 import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { armSmallIntFkControl } from './prove-secondary-fk-int-control.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
@@ -105,7 +101,6 @@ import {
   rejectedSettlement,
   relayCustodyOutcome,
   settleTerminalOracle,
-  withObligationUnsat,
 } from './prove-terminal-evidence.ts'
 import {
   attestRoundOobCustody,
@@ -139,12 +134,10 @@ import {
 } from './prove-round-state.ts'
 import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
-import { settleCanarylessCausalWrite } from './prove-canaryless-write-settlement.ts'
 import {
-  armCausalTenancyDelta,
-  evaluateCausalProofWithKis,
-  type CausalDeltaClaim,
-} from './prove-causal-authz-settlement.ts'
+  dispatchCanarylessRound,
+  vetoConfirmedTenancy,
+} from './prove-canaryless-causal-dispatch.ts'
 import type { FreshReanchorPolicy } from './prove-fresh-object-reanchor.ts'
 import { autoArmTenancyRejection, tenancyAutoArmPorts } from './auto-armer/families/tenancy.ts'
 import { originQuiesceInputOf, roundHopCredentialCustody } from './prove-prior-run-grants.ts'
@@ -349,11 +342,15 @@ async function settleTenancy(
       return rejectProbe(selected)
     const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
     // PGT5-K6: a canary-less write's causal claim settles on the pure causal kernel before the missing-canary exit.
-    const causal =
-      mode === 'write' && selected.kind === 'probe'
-        ? await settleCanarylessCausalWrite(core, state, selected.probe, pathTemplate, missing.hint)
-        : null
-    if (causal?.kind === 'settled') return causal.result
+    const causal = await dispatchCanarylessRound(
+      core,
+      state,
+      mode,
+      selected,
+      pathTemplate,
+      missing.hint,
+    )
+    if (causal.kind === 'settled') return causal.result
     const seedFact = unadoptableSeedFactLine(grantSeedBinding)
     const rejected = rejectedSettlement(
       pathTemplate,
@@ -477,20 +474,11 @@ async function settleTenancy(
           )
         : null
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)
-  // CT-A: a no-mint read baseline confirms only on owner write custody or a third-tenant same-operation denial.
-  const plaintexts = state.canaries.map(c => c.plaintext)
-  const custodyVeto =
-    result.confirmed && baseline && !seedMint && !victimMint
-      ? baselineCustodyVeto(state.exchanges, baseline, probe, plaintexts, pathTemplate)
-      : null
-  if (custodyVeto) core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
-  if (custodyVeto) return custodyVeto
-  // C95-S1D: a confirmed write also settles through the causal kernel; a causal miss vetoes, it never confirms.
-  if (result.confirmed && mode === 'write' && victimSetup && beforeRead && afterRead) {
-    const claim = { probe, create: victimSetup, baseline: beforeRead, readback: afterRead }
-    const veto = await causalDeltaVeto(core, state, claim, pathTemplate)
-    if (veto !== null) return veto
-  }
+  // CT-A no-mint baseline custody + C95-S1D causal write veto: a confirmed verdict is re-judged, it never confirms.
+  const noMintBaseline = seedMint || victimMint ? null : baseline
+  const confirmed = { mode, result, probe, noMintBaseline, victimSetup, beforeRead, afterRead }
+  const veto = await vetoConfirmedTenancy(core, state, confirmed, pathTemplate)
+  if (veto !== null) return veto
   // Host auto-armers (grant-veto re-anchor, B10a third-tenant control): the kernel re-judges; it never confirms itself.
   const rejection = {
     rejectedBy: verdict.rejectedBy,
@@ -538,38 +526,6 @@ async function settleTenancy(
     ? null
     : tenancyRejectFactsOf(state.exchanges, rejection, victimCanary, runWide)
   return withRejectFacts(hinted, facts)
-}
-
-/**
- * C95-S1D: settles an armed cross-tenant typed-state delta (or K6's same-tenant small-domain transition) through
- * `kernel.evaluateCausalProof`. A kernel miss is the veto (its typed UNSAT relayed); a confirmation or an unarmed claim keeps the legacy verdict.
- */
-async function causalDeltaVeto(
-  core: ProveHostCore,
-  state: RoundState,
-  claim: CausalDeltaClaim,
-  pathTemplate: string | undefined,
-): Promise<RoundExecutionResult | null> {
-  const arming = await armCausalTenancyDelta(core, state, claim)
-  if (arming.kind === 'not_applicable') return null
-  if (arming.kind === 'unarmed') {
-    core.onCounter?.(`coding_prove.causal_authz.unarmed.${arming.reason}`)
-    return null
-  }
-  const verdict = evaluateCausalProofWithKis(core, arming.request)
-  if (verdict.ok) {
-    core.onCounter?.('coding_prove.causal_authz.confirmed')
-    return null
-  }
-  core.onCounter?.(`coding_prove.causal_authz.vetoed.${verdict.rejectCode}`)
-  const u = verdict.unsat
-  const miss =
-    'cause' in u
-      ? `obligation:${u.cause.kind}`
-      : `${'primitive' in u ? u.primitive : u.family}:${u.reason}`
-  const hint = `causal ${verdict.rejectCode} (${miss}); next move: ${u.nextMove}`
-  const rejection = rejectedSettlement(pathTemplate, verdict.rejectCode, hint)
-  return 'cause' in u ? withObligationUnsat(rejection, u) : rejection
 }
 
 /**

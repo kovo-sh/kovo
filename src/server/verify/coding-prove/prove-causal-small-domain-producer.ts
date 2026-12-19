@@ -49,7 +49,7 @@ import {
   deriveJsonSmallDomainTarget,
   type SmallDomainFieldTarget,
   type SmallDomainTargetResult,
-} from './prove-causal-codec-paths.ts'
+} from './prove-transition-target-derivation.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
 import { probeIntentCustodyOf } from './prove-causal-calibration-custody.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
