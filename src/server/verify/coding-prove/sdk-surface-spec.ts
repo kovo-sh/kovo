@@ -474,6 +474,9 @@ type KovoResponseHeaders = Readonly<Record<string, string>> & {
  * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`, \`await res.blob()\`.
  * Read HTML with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with
  * \`res.headers.get('location')\` (redirects are never followed: \`redirected\` is false, a 3xx is the response).
+ * \`user.fetch()\` returns this Response-compatible subset plus \`trailers\`, \`bodyTruncated\` and \`exchangeId\`: type a helper
+ * \`(res: KovoResponse)\` (or let TypeScript infer it), never \`(res: Response)\`: DOM \`Response\` has no \`.trailers\` and
+ * \`KovoResponse\` (no \`body\` / \`bodyUsed\` / \`formData\`) is not assignable to it.
  */
 interface KovoResponse {
   readonly status: number; readonly ok: boolean
