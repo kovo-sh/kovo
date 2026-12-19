@@ -4,6 +4,9 @@
  * kernel-lane diff, so it used to report `green` for a replay it never ran: every kernel-lane bounce caused by main
  * was then repaired as the branch's own fault. Drives the real probe child (kovo-dispatch-main-alone-probe.mts) on a
  * scratch git repo whose main carries a loopback replay stub: a failing replay is `red`, a passing one `green`.
+ *
+ * pmr-dbfe1b9f1e20: a replay that named no verdict (the grandchild killed by a signal, e.g. the OOM killer) must be a
+ * never-cached `fault`, not a `red` that main-health-verdict caches per main sha and that defers every auto-repair.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -24,8 +27,11 @@ const git = (cwd: string, ...args: string[]) => {
   assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
 }
 
-/** A repo whose `main` is tsc-clean (fake compiler) and whose replay stub exits `replayExit`. */
-function mainRepo(name: string, replayExit: number): { repo: string; env: NodeJS.ProcessEnv } {
+/** A repo whose `main` is tsc-clean (fake compiler) and whose replay stub exits `replayExit` ('kill' = SIGKILL). */
+function mainRepo(
+  name: string,
+  replayExit: number | 'kill',
+): { repo: string; env: NodeJS.ProcessEnv } {
   const repo = join(root, name)
   const write = (rel: string, text: string) => {
     mkdirSync(dirname(join(repo, rel)), { recursive: true })
@@ -40,7 +46,9 @@ function mainRepo(name: string, replayExit: number): { repo: string; env: NodeJS
   )
   write(
     'scripts/proof-gt-replay.mts',
-    `process.stdout.write('decoy app-a/case-1 CONFIRMED (fpP0=1)\\n'); process.exit(${replayExit})\n`,
+    replayExit === 'kill'
+      ? "process.kill(process.pid, 'SIGKILL')\n"
+      : `process.stdout.write('decoy app-a/case-1 CONFIRMED (fpP0=1)\\n'); process.exit(${replayExit})\n`,
   )
   git(repo, 'init', '-q', '-b', 'main')
   git(repo, 'add', '-A', '-f')
@@ -57,7 +65,7 @@ function mainRepo(name: string, replayExit: number): { repo: string; env: NodeJS
   return { repo, env }
 }
 
-function probe(name: string, replayExit: number): { kind: string; why?: string } {
+function probe(name: string, replayExit: number | 'kill'): { kind: string; why?: string } {
   const { repo, env } = mainRepo(name, replayExit)
   const arg = JSON.stringify({ repoRoot: repo, warmBuildInfo: null })
   const r = spawnSync(process.execPath, [PROBE, '--main-alone-probe-child', arg], {
@@ -81,4 +89,10 @@ test('main alone failing the Proof-GT replay probes red (no diff gates the repla
 
 test('clean twin: main alone passing the replay probes green', () => {
   assert.equal(probe('green', 0).kind, 'green')
+})
+
+test('a signal-killed replay probes a never-cached fault, not red', () => {
+  const v = probe('killed', 'kill')
+  assert.equal(v.kind, 'fault', JSON.stringify(v))
+  assert.match(v.why ?? '', /^inconclusive crash: proof-gt-replay: killed by SIGKILL/)
 })
