@@ -2,7 +2,7 @@
 
 ## Post-compaction & wakeup continuity
 
-Before parking on `swarm_wait` on every compaction resume and wakeup: run `node scripts/pool-scheduler.mjs status` and check `~/.config/kovo/recall-queue.json` (`node scripts/recall-feeder.mjs status`). If headroom `> 25%` and `< 32` streams are active, immediately backfill disjoint streams up to AIMD cap 32 ([`max-throughput/SKILL.md` §3](../../max-throughput/SKILL.md#3-continuous-aimd-feeder--kernel-post-review-lane)). Park silently on `swarm_wait` only when nothing is backfillable.
+Before parking on `swarm_wait` on every compaction resume and wakeup: run `node scripts/pool-scheduler.mjs status` and check `~/.config/kovo/recall-queue.json` (`node scripts/recall-feeder.mjs status`). If headroom is `> 25%`, immediately backfill disjoint streams up to the feeder's adaptive AIMD window (no fixed cap) ([`max-throughput/SKILL.md` §3](../../max-throughput/SKILL.md#3-continuous-aimd-feeder--kernel-post-review-lane)). Park silently on `swarm_wait` only when nothing is backfillable.
 
 ## Parallel pulse (every ~30 minutes)
 
