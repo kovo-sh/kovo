@@ -59,7 +59,7 @@ function fixture() {
   writeFileSync(join(repo, 'work.txt'), 'repaired\n')
   git(repo, ['commit', '-q', '-am', 'repair'])
   const repaired = git(repo, ['rev-parse', 'HEAD'])
-  const env = {
+  const env: Record<string, string | undefined> = {
     ...process.env,
     KOVO_STATE_DIR: seedThisHostTrainRecord(state),
     KOVO_GATE_STATE_DIR: state,

@@ -8,18 +8,18 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { type ForceLandTicket, checkForceLand } from '../scripts/lib/merge-train-force-land.mts'
 import { RETRY_BUDGET } from '../scripts/lib/merge-infra-verdict.mts'
 import { MERGE_STATUS } from '../scripts/lib/merge-status.mts'
-import {
-  applyBatchResults,
-  enqueueBranch,
-  markFailed,
-  readQueue,
-  withQueue,
-} from '../scripts/lib/merge-train-queue.mjs'
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// `withQueue` / `applyBatchResults` are queue internals outside the typed `.d.mts` surface.
+const { applyBatchResults, enqueueBranch, markFailed, readQueue, withQueue } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+)
 
 const BRANCH = 'agents/tool'
 

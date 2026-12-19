@@ -9,10 +9,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { forceLandCli, readForceLandRows } from '../scripts/lib/merge-train-force-land.mts'
-import { QUEUE_LOCK_BUSY, readQueue, trainPush } from '../scripts/lib/merge-train-queue.mjs'
 import { forceLandFixture } from './helpers/force-land-fixture.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+// Full ticket rows (`landedSha`, ...) beyond the typed `.d.mts` surface.
+const { QUEUE_LOCK_BUSY, readQueue, trainPush } = await import(
+  pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href
+)
+const MERGE_BATCH = pathToFileURL(join(ROOT, 'scripts', 'merge-batch.mjs')).href
 
 const BRANCH = 'agents/tool'
 
@@ -54,7 +61,7 @@ test('a busy queue lock at settle time defers the settle; a re-run reconciles it
           })
         },
         push: trainPush,
-        loadBuildTip: async () => (await import('../scripts/merge-batch.mjs')).buildTip,
+        loadBuildTip: async () => (await import(MERGE_BATCH)).buildTip,
       },
     )
   } finally {
