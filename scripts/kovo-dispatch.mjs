@@ -142,6 +142,7 @@ import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from '.
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { TARGET_REF_NOT_FF_DETAIL } from './lib/kovo-dispatch-target-ref.mts'
 import { ALREADY_ON_MAIN_DETAIL } from './lib/no-commits-outcome.mts'
+import { HANDOFF_OVERRIDE_DETAIL, gateOverrideMarkerLine } from './lib/gate-override.mts'
 import { OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields, opsLocalPin } from './lib/dispatch-ops-mode.mjs'
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, isCodexModel } from './lib/dispatch-codex.mjs'
 import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_OPT_IN_KEYS, agyJobPlanFields, formatAgyDone } from './lib/dispatch-agy.mts'
@@ -1524,6 +1525,9 @@ export async function runWorkerExec(argv, deps = {}) {
     }
     if (text) lines.push(`${RESULT_MARKER}${Buffer.from(text, 'utf8').toString('base64')}`)
   }
+  // handoff_override receipt (gate-override.mts): relayed before a remote node tears $WT down (job-done settles it).
+  const gateOverride = o.mode === 'implement' ? gateOverrideMarkerLine(worktree) : null
+  if (gateOverride) lines.push(gateOverride)
   if (exitCode === 0 && o.mode === 'implement' && o.externalRepo) {
     stderr.write(`[kovo-dispatch] PRE_GATE_OXFMT job=${o.stream} fixed=0 reason=external-repo\n`)
   } else if (exitCode === 0 && o.mode === 'implement') {
@@ -1744,9 +1748,11 @@ async function executePlan(plan, opts, deps) {
         worktree: hook?.worktree ?? null, log: bj.logPath, tail: bj.tail ?? '', opusFindings: hook?.merge?.opusFindings ?? null,
         sha: p.branch ? branchStartTip(plan.repoRoot, p.branch, git) : null, // compact summary: branch head
         attestedHead: hook?.attestedHead ?? recoveredHead, // the head every pre-merge lane ran on; landings merge exactly it
+        gateOverride: hook?.gateOverride ?? null, // handoff_override receipt facts (summary row)
       }
       const job = jobCtx[bj.name]
       if (exit !== 0 || !job?.deferMerge || detail === ALREADY_ON_MAIN_DETAIL) return row // already there: no merge
+      if (detail === HANDOFF_OVERRIDE_DETAIL) return row // handoff_override: preserved for review, never enqueued
       if (hook && !hook.mergePending) return { ...row, exit: 1, detail: 'merge-not-deferred' } // no hook = recovered
       const dirty = existsSync(job.localWorktree) ? worktreeDirtyPaths(job.localWorktree, git) : []
       if (dirty === null || dirty.length > 0) { // refuse, never auto-clean; say why in the dispatch log
@@ -1894,6 +1900,7 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
   let changed = false
   for (const row of res.rows) {
     if (row.exit !== 0 || row.mode !== 'implement' || !row.branch || row.detail === ALREADY_ON_MAIN_DETAIL) continue
+    if (row.detail === HANDOFF_OVERRIDE_DETAIL) continue // handoff_override: never landed
     const planJob = plan.jobs.find((j) => j.stream === row.stream)
     const onWait = () => say(`[kovo-dispatch] INT_MERGE_WAIT job=${row.stream} lock=${t.lock}`)
     const isDirty = (wt) => worktreeIsDirty(wt, git)

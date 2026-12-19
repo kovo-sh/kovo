@@ -93,6 +93,10 @@ export const VALIDATION_DISCIPLINE_LINES: readonly string[] = Object.freeze([
   `  - ${NO_IN_SESSION_PREFLIGHT_RULE}`,
   `  - ${NO_POLL_LOOP_RULE}`,
   '  - Warm `tsc` tip: never delete `.kovo/tsc.tsbuildinfo` (a warm incremental typecheck is ~5s, a cold one minutes).',
+  '  - `## Deliverable Check` `exit_commands` (argv-only) run inside the self-check and fail closed on the host before ' +
+    'enqueue; a stale rule takes `node scripts/kovo-gate-override.mts --rule-id <id> --reason ' +
+    '<stale_path|wrong_premise|non_repro|env_unavailable> --evidence "<proof>"` (never commit ' +
+    '`.kovo/gate-override.json`; the job settles `state=handoff_override`, auto-merge bypassed).',
 ])
 
 /**

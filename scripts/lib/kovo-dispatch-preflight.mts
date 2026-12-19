@@ -148,7 +148,8 @@ const FIX_HINTS = {
   LOCAL_POOL_DISABLED: LOCAL_POOL_DISABLED_FIX_HINT,
   DELIVERABLE_SCHEMA_INVALID:
     'Fix the brief\'s "## Deliverable Check" section: exactly one fenced ```json block with only must_exist / ' +
-    'must_not_exist arrays of typed rules (scripts/lib/cutover-manifest-check.mts). Cutover-shaped streams ' +
+    'must_not_exist / exit_commands arrays of typed rules (scripts/lib/cutover-manifest-check.mts); exit_commands ' +
+    'are argv-only and never re-run worker-gate.sh, tsc --noEmit or a whole-repo test run. Cutover-shaped streams ' +
     '(*-cutover*, *-delete-*, *-retire-*) must carry one; this is never waivable.',
 } as const satisfies Record<Exclude<PreflightErrorCode, 'BRIEF_LINT_FAIL'>, string>
 
@@ -156,6 +157,7 @@ const FIX_HINTS = {
 const DELIVERABLE_FINDING_IDS: ReadonlySet<string> = new Set([
   'deliverable-schema-invalid',
   'deliverable-check-required',
+  'deliverable-exit-cmd-duplicate-gate',
 ])
 
 /**

@@ -118,6 +118,7 @@ test('a -cutover repair brief carries a branch-path Deliverable Check the brief 
   assert.deepEqual(parsed.manifest, {
     must_exist: [{ kind: 'file', path: 'src/new.ts' }],
     must_not_exist: [{ kind: 'file', path: 'src/old.ts' }],
+    exit_commands: [],
   })
   const ok = lint(promptFile)
   assert.equal(ok.status, 0, ok.stdout + ok.stderr)

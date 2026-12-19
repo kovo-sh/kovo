@@ -17,10 +17,12 @@
  * Fail closed: a `member` / `call_signature` rule whose anchor (file + container) is gone, or a `call_pattern` glob that
  * matches zero source files, fails as DELIVERABLE_ANCHOR_MISSING — assert a whole-file deletion with `kind: "file"`.
  */
+import { spawnSync } from 'node:child_process'
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, normalize, sep } from 'node:path'
+import { basename, isAbsolute, join, normalize, sep } from 'node:path'
 import type ts from 'typescript-v6'
 import { findProductionCallers } from './deliverable-production-caller.mts'
+import { assertNever } from './merge-infra-verdict.mts'
 
 export const DELIVERABLE_CHECK_HEADING = '## Deliverable Check'
 
@@ -29,6 +31,7 @@ export type DeliverableFailureCode =
   | 'DELIVERABLE_MISSING'
   | 'DELIVERABLE_NOT_DELETED'
   | 'DELIVERABLE_ANCHOR_MISSING'
+  | 'DELIVERABLE_EXIT_COMMAND_FAILED'
 
 export type FileRule = { readonly kind: 'file'; readonly path: string }
 export type ExportRule = { readonly kind: 'export'; readonly file: string; readonly name: string }
@@ -64,9 +67,30 @@ export type MustExistRule = FileRule | ExportRule | MemberRule
 export type ManifestMustExistRule = MustExistRule | ProductionCallerRule
 export type MustNotExistRule = FileRule | MemberRule | CallSignatureRule | CallPatternRule
 
+/** What an `exit_commands` rule asserts about the command's stdout (exhaustive: `assertNever`). */
+export type StdoutAssertion =
+  | { readonly kind: 'any' }
+  | { readonly kind: 'match'; readonly pattern: string }
+  | { readonly kind: 'not_match'; readonly pattern: string }
+  | { readonly kind: 'both'; readonly match: string; readonly notMatch: string }
+
+/**
+ * One `exit_commands` rule: an argv (never a shell string) run in `cwd` (repo-relative) that must exit
+ * `expectExit` and satisfy `stdout`. Wire keys: `id`, `cmd`, optional `expect_exit` (default 0),
+ * `must_match_stdout`, `must_not_match_stdout`, `cwd` (default `.`).
+ */
+export interface ExitCommandRule {
+  readonly id: string
+  readonly cmd: readonly [string, ...string[]]
+  readonly expectExit: number
+  readonly stdout: StdoutAssertion
+  readonly cwd: string
+}
+
 export interface DeliverableManifest {
   readonly must_exist: readonly ManifestMustExistRule[]
   readonly must_not_exist: readonly MustNotExistRule[]
+  readonly exit_commands: readonly ExitCommandRule[]
 }
 
 export type DeliverableParse =
@@ -202,10 +226,18 @@ export function validateDeliverableManifest(value: unknown): string[] {
   const errors: string[] = []
   if (!isRecord(value)) return ['manifest must be a JSON object']
   for (const key of Object.keys(value)) {
-    if (key !== 'must_exist' && key !== 'must_not_exist')
+    if (key !== 'must_exist' && key !== 'must_not_exist' && key !== 'exit_commands')
       errors.push(`unknown top-level key "${key}"`)
   }
   let total = 0
+  const commands = value.exit_commands
+  if (commands !== undefined) {
+    if (!Array.isArray(commands)) errors.push('"exit_commands" must be an array')
+    else {
+      total += commands.length
+      validateExitCommands(commands, errors)
+    }
+  }
   for (const [key, kinds] of [
     ['must_exist', MANIFEST_MUST_EXIST_KINDS],
     ['must_not_exist', MUST_NOT_EXIST_KINDS],
@@ -220,7 +252,7 @@ export function validateDeliverableManifest(value: unknown): string[] {
     list.forEach((rule, i) => validateRule(rule, `${key}[${i}]`, kinds, errors))
   }
   if (total === 0 && errors.length === 0)
-    errors.push('manifest declares no must_exist / must_not_exist rules')
+    errors.push('manifest declares no must_exist / must_not_exist / exit_commands rules')
   return errors
 }
 
@@ -264,6 +296,11 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
     if (!(err instanceof SyntaxError)) throw err
     return { kind: 'invalid', line, errors: [`malformed JSON: ${err.message}`] }
   }
+  return manifestFromValue(value, line)
+}
+
+/** Validate + normalize a parsed manifest JSON value (`line` = the brief line it came from; 0 for --manifest-b64). */
+export function manifestFromValue(value: unknown, line: number): DeliverableParse {
   const errors = validateDeliverableManifest(value)
   if (errors.length) return { kind: 'invalid', line, errors }
   const v = value as {
@@ -272,6 +309,7 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
       | (Omit<ProductionCallerRule, 'callerGlob'> & { callerGlob?: string })
     )[]
     must_not_exist?: MustNotExistRule[]
+    exit_commands?: Record<string, unknown>[]
   }
   const mustExist = (v.must_exist ?? []).map((r): ManifestMustExistRule =>
     r.kind === 'production_caller'
@@ -281,8 +319,251 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
   return {
     kind: 'present',
     line,
-    manifest: { must_exist: mustExist, must_not_exist: v.must_not_exist ?? [] },
+    manifest: {
+      must_exist: mustExist,
+      must_not_exist: v.must_not_exist ?? [],
+      exit_commands: (v.exit_commands ?? []).map(normalizeExitCommand),
+    },
   }
+}
+
+/** The wire JSON of a normalized manifest (`manifestFromValue` round-trips it): the host's `--manifest-b64` payload. */
+export function manifestToWire(m: DeliverableManifest): Record<string, unknown> {
+  return {
+    must_exist: m.must_exist,
+    must_not_exist: m.must_not_exist,
+    exit_commands: m.exit_commands.map(r => ({
+      id: r.id,
+      cmd: r.cmd,
+      expect_exit: r.expectExit,
+      cwd: r.cwd,
+      ...stdoutWire(r.stdout),
+    })),
+  }
+}
+
+function stdoutWire(a: StdoutAssertion): Record<string, string> {
+  switch (a.kind) {
+    case 'any':
+      return {}
+    case 'match':
+      return { must_match_stdout: a.pattern }
+    case 'not_match':
+      return { must_not_match_stdout: a.pattern }
+    case 'both':
+      return { must_match_stdout: a.match, must_not_match_stdout: a.notMatch }
+    default:
+      return assertNever(a)
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// exit_commands (argv-only runtime checks)
+// ---------------------------------------------------------------------------------------------
+
+const EXIT_COMMAND_KEYS = new Set([
+  'id',
+  'cmd',
+  'expect_exit',
+  'must_match_stdout',
+  'must_not_match_stdout',
+  'cwd',
+])
+const EXIT_COMMAND_ID = /^[a-z0-9][a-z0-9._-]*$/
+/** Shell interpreters whose `-c`-style flag would evaluate a string (argv-only rules never reach a shell). */
+const SHELL_BASENAMES = new Set([
+  'sh',
+  'bash',
+  'zsh',
+  'dash',
+  'ksh',
+  'fish',
+  'cmd',
+  'powershell',
+  'pwsh',
+])
+const SHORT_FLAG_CLUSTER = /^-[A-Za-z]+$/
+
+/** True when `cmd` hands a string to a shell for evaluation (`bash -c`, `sh -lc`, `cmd /c`, `pwsh -Command`). */
+function isShellEval(cmd: readonly string[]): boolean {
+  const exe = basename(cmd[0] ?? '')
+    .replace(/\.exe$/i, '')
+    .toLowerCase()
+  if (!SHELL_BASENAMES.has(exe)) return false
+  return cmd.slice(1).some(a => {
+    const lower = a.toLowerCase()
+    if (lower === '/c' || lower === '--command' || lower === '-command') return true
+    return SHORT_FLAG_CLUSTER.test(a) && a.includes('c')
+  })
+}
+
+function regexProblem(pattern: string): string | null {
+  try {
+    new RegExp(pattern)
+    return null
+  } catch (err) {
+    if (err instanceof SyntaxError) return err.message
+    throw err
+  }
+}
+
+function validateExitCommands(list: readonly unknown[], errors: string[]): void {
+  const ids = new Set<string>()
+  list.forEach((raw, i) => {
+    const where = `exit_commands[${i}]`
+    if (!isRecord(raw)) return void errors.push(`${where}: rule must be an object`)
+    for (const key of Object.keys(raw))
+      if (!EXIT_COMMAND_KEYS.has(key)) errors.push(`${where}: unknown key "${key}"`)
+    const id = raw.id
+    if (typeof id !== 'string' || !EXIT_COMMAND_ID.test(id))
+      errors.push(`${where}: "id" must match ${EXIT_COMMAND_ID.source}`)
+    else if (id === 'brief') errors.push(`${where}: "id" "brief" is reserved`)
+    else if (ids.has(id)) errors.push(`${where}: duplicate id "${id}"`)
+    else ids.add(id)
+    const cmd = raw.cmd
+    if (!Array.isArray(cmd) || cmd.length === 0)
+      errors.push(`${where}: "cmd" must be a non-empty argv array`)
+    else if (cmd.some(a => typeof a !== 'string' || a === ''))
+      errors.push(`${where}: "cmd" elements must be non-empty strings`)
+    else if (isShellEval(cmd as string[]))
+      errors.push(
+        `${where}: "cmd" must not evaluate a shell string (${cmd[0]} ${cmd.slice(1).join(' ')})`,
+      )
+    const exit = raw.expect_exit
+    if (
+      exit !== undefined &&
+      !(Number.isInteger(exit) && (exit as number) >= 0 && (exit as number) <= 255)
+    )
+      errors.push(`${where}: "expect_exit" must be an integer 0..255`)
+    for (const key of ['must_match_stdout', 'must_not_match_stdout'] as const) {
+      const v = raw[key]
+      if (v === undefined) continue
+      if (typeof v !== 'string' || v === '') {
+        errors.push(`${where}: "${key}" must be a non-empty string`)
+        continue
+      }
+      const bad = regexProblem(v)
+      if (bad !== null) errors.push(`${where}: "${key}" is not a valid RegExp (${bad})`)
+    }
+    const cwd = raw.cwd
+    if (cwd !== undefined) {
+      if (typeof cwd !== 'string' || !cwd.trim())
+        errors.push(`${where}: "cwd" must be a non-empty string`)
+      else {
+        const p = repoRelativeProblem(cwd)
+        if (p) errors.push(`${where}: "cwd" ${p}`)
+      }
+    }
+  })
+}
+
+/** Wire item -> ADT (input already passed `validateExitCommands`). */
+function normalizeExitCommand(raw: Record<string, unknown>): ExitCommandRule {
+  const match = raw.must_match_stdout as string | undefined
+  const notMatch = raw.must_not_match_stdout as string | undefined
+  const stdout: StdoutAssertion =
+    match !== undefined && notMatch !== undefined
+      ? { kind: 'both', match, notMatch }
+      : match !== undefined
+        ? { kind: 'match', pattern: match }
+        : notMatch !== undefined
+          ? { kind: 'not_match', pattern: notMatch }
+          : { kind: 'any' }
+  return {
+    id: raw.id as string,
+    cmd: raw.cmd as [string, ...string[]],
+    expectExit: (raw.expect_exit as number | undefined) ?? 0,
+    stdout,
+    cwd: (raw.cwd as string | undefined) ?? '.',
+  }
+}
+
+/** The stdout assertion's verdict: null when it holds, else why it failed. */
+function stdoutProblem(a: StdoutAssertion, stdout: string): string | null {
+  switch (a.kind) {
+    case 'any':
+      return null
+    case 'match':
+      return new RegExp(a.pattern).test(stdout) ? null : `stdout does not match /${a.pattern}/`
+    case 'not_match':
+      return new RegExp(a.pattern).test(stdout) ? `stdout matches /${a.pattern}/` : null
+    case 'both':
+      return (
+        stdoutProblem({ kind: 'match', pattern: a.match }, stdout) ??
+        stdoutProblem({ kind: 'not_match', pattern: a.notMatch }, stdout)
+      )
+    default:
+      return assertNever(a)
+  }
+}
+
+/** Physical stdout/stderr capture ceiling of one exit command (spawnSync `maxBuffer`; overflow fails closed). */
+const EXIT_CMD_MAX_BUFFER_BYTES = 64 << 20
+
+/** Runs one exit command in `repo` and returns its failure (null = the rule holds). */
+export type ExitCommandRunner = (rule: ExitCommandRule, repo: string) => DeliverableFailure | null
+
+function describeExitCommand(rule: ExitCommandRule): string {
+  return `exit_command ${rule.id} (${rule.cmd.join(' ')})`
+}
+
+/** The default runner: `spawnSync` without a shell in `<repo>/<cwd>`; fails closed on any doubt. */
+export const localCommandRunner: ExitCommandRunner = (rule, repo) => {
+  const fail = (code: DeliverableFailureCode, detail: string): DeliverableFailure => ({
+    code,
+    rule: describeExitCommand(rule),
+    detail,
+  })
+  const cwd = join(repo, rule.cwd)
+  if (!existsSync(cwd) || !statSync(cwd).isDirectory())
+    return fail('DELIVERABLE_ANCHOR_MISSING', `cwd ${rule.cwd} is not a directory`)
+  const r = spawnSync(rule.cmd[0], rule.cmd.slice(1), {
+    cwd,
+    shell: false,
+    encoding: 'utf8',
+    env: process.env,
+    maxBuffer: EXIT_CMD_MAX_BUFFER_BYTES,
+  })
+  const tail = (s: string | null) => (s ?? '').trim().split('\n').slice(-3).join(' | ')
+  if (r.error) return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `spawn failed: ${r.error.message}`)
+  if (r.signal) return fail('DELIVERABLE_EXIT_COMMAND_FAILED', `killed by ${r.signal}`)
+  if (r.status !== rule.expectExit)
+    return fail(
+      'DELIVERABLE_EXIT_COMMAND_FAILED',
+      `exit ${r.status} (want ${rule.expectExit}); stderr: ${tail(r.stderr) || '-'}; stdout: ${tail(r.stdout) || '-'}`,
+    )
+  const bad = stdoutProblem(rule.stdout, r.stdout ?? '')
+  return bad === null ? null : fail('DELIVERABLE_EXIT_COMMAND_FAILED', bad)
+}
+
+/** Brief-lint verdict: rules re-running a whole-repo gate the pre-enqueue check already runs once. */
+export interface DuplicateGateExitCommand {
+  readonly id: string
+  readonly why: string
+}
+
+const TEST_FILE_ARG = /\.test\.[cm]?[jt]sx?$/
+
+/** `exit_commands` rules duplicating worker-gate.sh, `tsc --noEmit`, or an untargeted whole-repo test run. */
+export function findDuplicateGateExitCommands(
+  rules: readonly ExitCommandRule[],
+): DuplicateGateExitCommand[] {
+  const out: DuplicateGateExitCommand[] = []
+  for (const rule of rules) {
+    const names = rule.cmd.map(a => basename(a))
+    const targeted = rule.cmd.some(a => TEST_FILE_ARG.test(a))
+    const why = names.includes('worker-gate.sh')
+      ? 'runs scripts/worker-gate.sh'
+      : names.some(n => n === 'tsc' || n === 'tsc.js') && rule.cmd.includes('--noEmit')
+        ? 'runs tsc --noEmit'
+        : names.includes('run-fast-tests.sh') && !targeted
+          ? 'runs scripts/run-fast-tests.sh without targeted test files'
+          : names.includes('npm') && rule.cmd.includes('test') && !targeted
+            ? 'runs whole-repo npm test'
+            : null
+    if (why !== null) out.push({ id: rule.id, why })
+  }
+  return out
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -625,6 +906,7 @@ export async function evaluateMustExist(
 export async function evaluateDeliverableCheck(
   manifest: DeliverableManifest,
   repo: string,
+  runCommand: ExitCommandRunner = localCommandRunner,
 ): Promise<DeliverableFailure[]> {
   const api = (await import('typescript-v6')).default
   const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
@@ -669,6 +951,10 @@ export async function evaluateDeliverableCheck(
       fail('DELIVERABLE_NOT_DELETED', rule, 'member declared')
     if (rule.kind === 'call_signature' && c.callSignatures > 0)
       fail('DELIVERABLE_NOT_DELETED', rule, `${c.callSignatures} call signature(s) declared`)
+  }
+  for (const rule of manifest.exit_commands) {
+    const f = runCommand(rule, repo)
+    if (f) failures.push(f)
   }
   return failures
 }
