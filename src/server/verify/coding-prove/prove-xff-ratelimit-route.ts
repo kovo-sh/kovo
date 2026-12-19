@@ -46,18 +46,34 @@ type ArmBinding =
   | { readonly kind: 'bound'; readonly exchange: XffRateLimitExchange }
   | { readonly kind: 'unattested'; readonly why: string }
 
+/** Domain tag of an anonymous cookie-bearing wire identity (distinct from {@link NO_CREDENTIAL_WIRE}). */
+const ANON_COOKIE_WIRE_DOMAIN = 'kovo:anon-cookie-wire'
+
 /**
  * Credential identity of an arm with no principal fingerprint, read from the broker's projected wire-auth custody of its
- * own fact: a projected wire carrying no credential atom (no principal header, `Cookie` pair or custody-valued query
- * parameter) is the attested credential-free wire. Unprojected custody, any atom, or broker provenance claiming an
- * authenticated wire stays `null` (unattested); a credential is never synthesized.
+ * own fact. A projected wire carrying no credential atom (no principal header, `Cookie` pair or custody-valued query
+ * parameter) is the attested credential-free wire. A projected anonymous wire whose only atoms are cookies (an app's
+ * anonymous session or rate-limit cookie) is identified by `sha256(sorted (carrier, name, valueHmac))` over its own
+ * run-keyed atom HMACs: the same jar on every arm seals one identity regardless of atom order, a rotated or dropped
+ * cookie seals another (the kernel's same-credential check then fails closed). Unprojected custody, a persona-vault
+ * binding, a header or query atom, or broker provenance claiming an authenticated wire stays `null` (unattested); a
+ * credential is never synthesized.
  */
-function credentialFreeWireIdentityOf(
+function anonymousWireIdentityOf(
   fact: Pick<HostExchangeFact, 'wireAuthCustody' | 'wireCredentialProvenance'>,
 ): string | null {
   const custody = fact.wireAuthCustody
   if (custody === undefined || fact.wireCredentialProvenance?.authenticated === true) return null
-  return custody.wireCredentialAtoms.length === 0 ? NO_CREDENTIAL_WIRE : null
+  if (custody.hostPersonaBinding.kind !== 'unbound') return null
+  const atoms = custody.wireCredentialAtoms
+  if (atoms.length === 0) return NO_CREDENTIAL_WIRE
+  if (atoms.some(a => a.carrier !== 'cookie')) return null
+  const tuples = atoms
+    .map(a => JSON.stringify([a.carrier, a.name, a.valueHmac]))
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  return createHash('sha256')
+    .update(`${ANON_COOKIE_WIRE_DOMAIN}\n${tuples.join('\n')}`, 'utf8')
+    .digest('hex')
 }
 
 /** One recorded arm -> kernel exchange: every field read from its fact, plus the broker-attested egress + credential. */
@@ -77,7 +93,7 @@ function bindArm(factLog: HostFactLog, arm: RecordedProveExchange): ArmBinding {
       kind: 'unattested',
       why: `${arm.exchangeId} carries no host clock stamp (timestampMs)`,
     }
-  const credentialFingerprint = arm.credentialFingerprint ?? credentialFreeWireIdentityOf(fact)
+  const credentialFingerprint = arm.credentialFingerprint ?? anonymousWireIdentityOf(fact)
   if (credentialFingerprint === null)
     return {
       kind: 'unattested',

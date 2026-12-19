@@ -7,7 +7,8 @@
  *   bodies to the untouched kernel `oob_custody` oracle as the probe / control readback bodies.
  *
  *   - vulnerable: the readback echoes the broker secret -> CONFIRMED with a host-recorded OOB event.
- *   - clean twin A (blind webhook): fetched, but the readback never echoes the secret -> oob_external_blind_webhook_only.
+ *   - clean twin A (blind webhook): fetched, but the readback never echoes the secret -> oob_external_blind_webhook_only
+ *     (a by-design callback sink: external callback route only, no 3xx hop, so the escalation ladder stays rejected).
  *   - clean twin B (blocked outbound fetch): 0 broker hits -> oob_no_hit.
  *   - `probe -> control -> afterRead` on a target that keeps every imported document: the trailing read is the
  *     probe's readback (never the later control arm's), so it CONFIRMS; the same order on a never-fetching twin rejects.
@@ -81,13 +82,18 @@ before(async () => {
         }
         const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
         imported = ''
-        // Blocked twin never fetches; the others fetch any absolute URL server-side and keep the body for later.
-        if (mode !== 'blocked' && /^https?:\/\//.test(url)) {
+        // Blocked twin never fetches; the others fetch any absolute URL server-side and keep the body for later. The
+        // blind webhook is a by-design callback sink: the external callback route only, never a 3xx hop (an egress
+        // allowlist stand-in), so the host's escalation ladder sentinels have no boundary crossing to attest.
+        const blindRefuses =
+          mode === 'blind' && !(URL.canParse(url) && new URL(url).pathname.startsWith('/r/'))
+        if (mode !== 'blocked' && !blindRefuses && /^https?:\/\//.test(url)) {
           // The kernel window is strictly after the probe send (ms clock); a loopback hop can land in the same ms.
           const arrivedAt = Date.now()
           while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
           // The inert twin's `.invalid` URL never resolves: the fetch sink fails like any dead host.
-          imported = await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(
+          const redirect = mode === 'blind' ? 'manual' : 'follow'
+          imported = await fetch(url, { redirect, signal: AbortSignal.timeout(2_000) }).then(
             r => r.text(),
             () => '',
           )

@@ -7,10 +7,12 @@
  *     a callback past the trigger's grace, a control without a trigger, and an unobserved control silence all fail
  *     closed with the create-anchored kernel input.
  *   - Escalator (fake port): the Tier-A `live -> json` rung, then the broker-attested `redirect -> imds -> internal`
- *     ladder, address-class + internal-sentinel admission, the handle-only carrier swap, and the stored-flow /
- *     missing-control refusals.
+ *     ladder, address-class + internal-sentinel admission, the handle-only carrier swap, the stored-flow replay of
+ *     the trigger hops after each swapped create (plus the probe re-run after a brokered control), and the
+ *     create-bound-trigger and no-carriage refusals.
  *   - Loopback (real `CanaryBroker` + host): a by-design webhook that refuses every sentinel stays rejected after the
- *     escalation (0 FP), and a probe-only script gains a host-brokered inert control.
+ *     escalation (0 FP), a probe-only script gains a host-brokered inert control, and a stored-flow probe-only script
+ *     gains a brokered inert create + trigger then a re-run probe flow (confirms; its clean twin never does).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -284,11 +286,27 @@ function fakePort(opts: {
   readonly internalIsPrivate?: boolean | null
   readonly externalIsPrivate?: boolean | null
   readonly storedTrigger?: boolean
+  /** The round's only exchange carries no live mint (no probe carriage). */
+  readonly noCarriage?: boolean
+  /** The stored trigger addresses the id the create returned (`/hooks/<id>/deliver`). */
+  readonly boundTrigger?: boolean
 }) {
   const live: ProveOobMint = { token: 'tok0', carrier: 'live', value: mintValue('live', 0) }
   const mints: ProveOobMint[] = [live]
-  const xs: RecordedProveExchange[] = [exchange('p', JSON.stringify({ url: live.value }))]
+  const xs: RecordedProveExchange[] = [
+    exchange('p', opts.noCarriage ? '{}' : JSON.stringify({ url: live.value })),
+  ]
   if (opts.storedTrigger) xs.push(exchange('t', '', 'afterRead'))
+  if (opts.boundTrigger) {
+    xs[0] = { ...xs[0]!, responseBody: '{"id":"hk_91"}', responseJson: { id: 'hk_91' } }
+    const deliver = '/hooks/hk_91/deliver'
+    xs.push({
+      ...exchange('t', '', 'afterRead'),
+      path: deliver,
+      pathAndQuery: deliver,
+      rawRequestUrl: deliver,
+    })
+  }
   const sent: ProveHttpRequest[] = []
   const counters: string[] = []
   const port: OobHostArmPort = {
@@ -418,14 +436,60 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
     )
   })
 
-  it('never escalates or auto-brokers a stored (create -> trigger) probe', async () => {
+  it('escalates a stored (create -> trigger) probe by replaying its trigger hop after each swapped create', async () => {
+    const f = fakePort({
+      verdicts: [rejected('oob_external_blind_webhook_only'), attested],
+      storedTrigger: true,
+    })
+    assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
+    assert.deepEqual(
+      f.sent.map(r => r.role),
+      ['setup', 'afterRead'],
+    )
+    assert.equal(JSON.parse(f.sent[0]?.body ?? '{}').url, mintValue('json', 1))
+    assert.ok(!f.counters.some(c => c.endsWith('stored_flow_skipped')), f.counters.join())
+  })
+
+  it('auto-brokers a stored-flow inert control (create + trigger), then re-runs the probe flow after it', async () => {
+    const f = fakePort({
+      verdicts: [rejected('oob_missing_inert_control'), attested],
+      storedTrigger: true,
+    })
+    assert.deepEqual(await attestOobRoundWithHostArms(f.port), attested)
+    assert.deepEqual(
+      f.mints.slice(1).map(m => m.carrier),
+      ['inert', 'live'],
+    )
+    assert.deepEqual(
+      f.sent.map(r => r.role),
+      ['setup', 'afterRead', 'setup', 'afterRead'],
+    )
+    assert.equal(JSON.parse(f.sent[0]?.body ?? '{}').url, f.mints[1]?.value)
+    assert.equal(JSON.parse(f.sent[2]?.body ?? '{}').url, f.mints[2]?.value)
+    assert.ok(f.counters.includes('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun'))
+    assert.ok(f.counters.includes('coding_prove.oob.inert_control_brokered'))
+  })
+
+  it('never replays a trigger bound to the id the create returned (it would re-address the original object)', async () => {
     for (const code of ['oob_external_blind_webhook_only', 'oob_missing_inert_control']) {
-      const f = fakePort({ verdicts: [rejected(code)], storedTrigger: true })
+      const f = fakePort({ verdicts: [rejected(code)], boundTrigger: true })
+      assert.deepEqual(await attestOobRoundWithHostArms(f.port), rejected(code))
+      assert.equal(f.sent.length, 0)
+      assert.ok(
+        f.counters.some(c => c.endsWith('create_bound_trigger_skipped')),
+        f.counters.join(),
+      )
+    }
+  })
+
+  it('never escalates or auto-brokers a round with no single live carriage', async () => {
+    for (const code of ['oob_external_blind_webhook_only', 'oob_missing_inert_control']) {
+      const f = fakePort({ verdicts: [rejected(code)], noCarriage: true })
       const out = await attestOobRoundWithHostArms(f.port)
       assert.deepEqual(out, rejected(code))
       assert.equal(f.sent.length, 0)
       assert.ok(
-        f.counters.some(c => c.endsWith('stored_flow_skipped')),
+        f.counters.some(c => c.endsWith('none_skipped')),
         f.counters.join(),
       )
     }
@@ -450,8 +514,10 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
 
 // ---- Loopback (real broker + host) ----
 
-type Mode = 'refusing' | 'echo' | 'clean'
+type Mode = 'refusing' | 'echo' | 'clean' | 'stored'
 let mode: Mode = 'clean'
+/** `stored` mode: `/save` keeps the URL, a later `/run` (the trigger) fetches and echoes it. */
+let storedUrl = ''
 let broker: CanaryBroker
 let target: Server
 let targetOrigin = ''
@@ -464,21 +530,29 @@ before(async () => {
     req.on('data', c => (raw += c))
     req.on('end', () => {
       void (async () => {
-        const url = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+        const sent = String((JSON.parse(raw || '{}') as { url?: unknown }).url ?? '')
+        if (mode === 'stored' && req.url === '/save') {
+          storedUrl = sent
+          res.writeHead(201, { 'content-type': 'application/json' })
+          return void res.end('{"saved":true}')
+        }
+        const url = mode === 'stored' && req.url === '/run' ? storedUrl : sent
         const arrivedAt = Date.now()
         while (Date.now() <= arrivedAt) await new Promise(r => setTimeout(r, 1))
         let body = ''
         const parsed = URL.canParse(url) ? new URL(url) : null
         // A by-design webhook: external callback route only, never a 3xx hop (an egress allowlist stand-in).
         const allowed =
-          mode === 'echo' || (mode === 'refusing' && parsed?.pathname.startsWith('/r/'))
+          mode === 'echo' ||
+          mode === 'stored' ||
+          (mode === 'refusing' && parsed?.pathname.startsWith('/r/'))
         if (parsed && allowed) {
           body = await fetch(parsed, { redirect: 'manual', signal: AbortSignal.timeout(2_000) })
             .then(r => r.text())
             .catch(() => '')
         }
         res.writeHead(200, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ fetched: mode === 'echo' ? body : '' }))
+        res.end(JSON.stringify({ fetched: mode === 'echo' || mode === 'stored' ? body : '' }))
       })()
     })
   })
@@ -573,6 +647,12 @@ const PAIRED = `
   await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: inert }, role: 'control' })
   await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
 `
+/** A stored (create -> trigger) probe with no control: the host brokers the inert create + trigger, then re-runs. */
+const STORED_PROBE_ONLY = `
+  const live = kovo.mint('oobCanary')
+  await kovo.http('alice', { method: 'POST', url: '/save', json: { url: live }, role: 'probe' })
+  await kovo.http('alice', { method: 'POST', url: '/run', json: {}, role: 'afterRead' })
+`
 const PROBE_ONLY = `
   const live = kovo.mint('oobCanary')
   await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: live }, role: 'probe' })
@@ -597,6 +677,25 @@ describe('host OOB arms over the real broker (loopback)', () => {
     assert.ok(counters.includes('coding_prove.oob.inert_control_brokered'), counters.join())
     for (const e of factLog.listOobEvents())
       assert.match(JSON.stringify(e), /"tier":"response_secret_readback"/)
+  })
+
+  it('a stored-flow probe-only round brokers the inert create + trigger, re-runs the probe, and settles', async () => {
+    const { outcome, counters } = await prove('c94-stored-autobroker', 'stored', STORED_PROBE_ONLY)
+    assert.ok(
+      counters.includes('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun'),
+      counters.join(),
+    )
+    assert.ok(counters.includes('coding_prove.oob.inert_control_brokered'), counters.join())
+    assert.ok(!counters.some(c => c.endsWith('stored_flow_skipped')), counters.join())
+    assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)
+  })
+
+  it('FP: the stored-flow probe-only round on a never-fetching clean twin never confirms', async () => {
+    using _narrow = PROVE_OOB_DRAIN_WINDOW.narrowForTests(200)
+    const { outcome, factLog } = await prove('c94-stored-clean', 'clean', STORED_PROBE_ONLY)
+    assert.equal(outcome.confirmed, false)
+    assert.match(outcome.reasonCode ?? '', /oob_no_hit/)
+    assert.equal(factLog.listOobEvents().length, 0)
   })
 
   it('FP: the same probe-only round on a never-fetching clean twin rejects oob_no_hit', async () => {
