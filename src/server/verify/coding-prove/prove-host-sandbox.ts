@@ -219,7 +219,12 @@ function roundSessionPlan(
     case 'session_preserving':
       return { kind: 'round_jar', session: key }
     case 'session_ending':
-      return { kind: 'session_ending', session: upstreamLoginSessionKey(key), roundJar: key, lifecycle }
+      return {
+        kind: 'session_ending',
+        session: upstreamLoginSessionKey(key),
+        roundJar: key,
+        lifecycle,
+      }
     default:
       return assertNever(lifecycle, 'RoundSessionLifecycle')
   }
@@ -258,7 +263,12 @@ function scopeSessionEndingLogins(
     const reauth = sessionEndingAutoReauth(plan.lifecycle, state.exchanges)
     if (reauth.kind === 'disabled') core.onCounter?.(reauth.counter)
     const disable = reauth.kind === 'disabled' ? { disableAutoReauth: true } : {}
-    return core.sendFn(persona, { ...req, ...disable, session: sessionOf(persona) }, signal, custody)
+    return core.sendFn(
+      persona,
+      { ...req, ...disable, session: sessionOf(persona) },
+      signal,
+      custody,
+    )
   }
   const sendFn =
     core.sendFn.byteBodies === true ? Object.assign(send, { byteBodies: true as const }) : send

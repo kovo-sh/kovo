@@ -114,7 +114,9 @@ export function sessionEndingPersonaSession(
     case 'revocationEvent': {
       const kind =
         typeof boundRevocationKind === 'string' ? boundRevocationKind.trim() : boundRevocationKind
-      return isRevocationKind(kind) && !revocationEndsOwnLogin(kind) ? 'round_jar' : 'upstream_login'
+      return isRevocationKind(kind) && !revocationEndsOwnLogin(kind)
+        ? 'round_jar'
+        : 'upstream_login'
     }
     default:
       return assertNever(lifecycle.endingRole, 'SessionEndingRole')
