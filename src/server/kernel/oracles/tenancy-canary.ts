@@ -1711,7 +1711,13 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       antiReflectionPassed: true,
     })
   }
-  const inert = anonStateRefusal(graph, input, mode, isBaseline, anchor, probeFact, pending)
+  const stateInert = anonStateRefusal(graph, input, mode, isBaseline, anchor, probeFact, pending)
+  // P0 (R3-05): like E1, only a replay of the probe's decoded operation on its concrete object is ever inert; a side
+  // action elsewhere on the object (another sub-path / method) may queue a commit the owner repeat cannot see.
+  const inert: typeof stateInert = (a, af) =>
+    sameConcreteObject(af, probeFact, targetIds) &&
+    bindEvidence([operationRequirement(probeFact, af)]).bound &&
+    stateInert(a, af)
   const pubReason = anyPublicVeto(graph, mode, input, anonCtl, probeFact, bind.vetoIds, inert)
   if (pubReason)
     return fail('public_route_or_anon_canary_leak', pubReason, {
