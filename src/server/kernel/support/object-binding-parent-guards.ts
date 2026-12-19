@@ -84,7 +84,8 @@ const ownerIssuers = (c: ParentGuardCase): readonly BindingExchange[] =>
  *     `v`, and every other scalar leaf of that record is one the owner's create request sent;
  *   - clean custody (pre-anchor parent mutation, public settings readback, unseen before): no exchange not surely after
  *     the probe, bar the mint, the node's mint / `shows` exchanges and the probe, carries `v`;
- *   - attested probe records (`probeRecordsAttested`): the probe's own records of `v` declare nothing the owner did not;
+ *   - attested served records (`servedRecordsAttested`): the probe's own records of `v`, and those of every owner 2xx
+ *     exchange surely after it (legacy post-probe public / shared readback veto), declare nothing the owner did not;
  *   - issued probe ids (unissued / shared parent FK): every other probe value slot and query key is one a current owner
  *     exchange surely before the probe sent or was served (token-exact for a decimal value).
  */
@@ -102,7 +103,7 @@ export function roundParentSound(
     placedUnderMint(at, v, mint) &&
     ownCreatedRecord(c, v, mint) &&
     cleanParentCustody(c, v, mint) &&
-    probeRecordsAttested(c, v) &&
+    servedRecordsAttested(c, v, mint) &&
     issuedProbeSlots(c, v, at)
   )
 }
@@ -161,27 +162,46 @@ function jsonPairs(text: string): ReadonlySet<string> | null {
   return walk.kind === 'complete' ? pairs : null
 }
 
-/** The `(key, scalar)` pairs `x` sent in its JSON request body or was served in its JSON response body. */
-function exchangePairs(c: ParentGuardCase, x: BindingExchange): ReadonlySet<string> {
-  const body = responseTextOf(c.view, x)
-  const sent = typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
-  const served = body.kind === 'text' ? jsonPairs(body.text) : null
-  return new Set([...(sent ?? []), ...(served ?? [])])
+/**
+ * The `(key, scalar)` pairs `x` attests for `v` itself: its JSON request body when `x` is the parent mint or its request
+ * addresses `v`, and the direct pairs of its JSON response records holding `v`. A pair `x` sent or was served for some
+ * other object (an unrelated owner read serving a `visibility: public` profile, say) never attests `v`'s audience.
+ */
+function objectPairs(
+  c: ParentGuardCase,
+  x: BindingExchange,
+  v: string,
+  mint: BindingExchange,
+): string[] {
+  const addresses = x.ref === mint.ref || requestCarries(x.request, v) === 'present'
+  const sent = addresses && typeof x.request.body === 'string' ? jsonPairs(x.request.body) : null
+  return [...(sent ?? []), ...(jsonRecordsHolding(c.view, x.ref, v) ?? []).flatMap(directPairs)]
 }
 
 /**
- * Every `(key, scalar)` pair of every record of the probe's JSON response holding `v` was sent or served by a current
- * owner exchange surely before the probe (the `ownCreatedRecord` doctrine on the probe side): a probe record that
- * declares an attribute the owner never wrote or saw (a server-defaulted visibility, say) is an audience the kernel
- * cannot read, so it never promotes. A bodiless probe declares nothing; any other probe body without a complete
- * lossless JSON reading vetoes.
+ * Every `(key, scalar)` pair of every record holding `v` that the probe, or any owner 2xx exchange surely after the
+ * probe, served was attested FOR `v` (`objectPairs`) by a current owner exchange surely before the probe (the
+ * `ownCreatedRecord` doctrine on the probe side and past it): a record that declares an attribute the owner never wrote or saw before the probe (a
+ * server-defaulted visibility, say, first shown by a post-probe owner readback) is an audience the kernel cannot read,
+ * so it never promotes. `cleanParentCustody` already vetoes any exchange not surely after the probe that carries `v`,
+ * and the selector's `foreign_held` veto any non-owner exchange holding it; this closes the owner window past the
+ * probe. A bodiless response declares nothing; any other response carrying `v` without a complete lossless JSON
+ * reading vetoes.
  */
-function probeRecordsAttested(c: ParentGuardCase, v: string): boolean {
-  if (responseTextOf(c.view, c.probe).kind === 'absent') return true
-  const holders = jsonRecordsHolding(c.view, c.probe.ref, v)
-  if (holders === null) return false
-  const attested = new Set(ownerIssuers(c).flatMap(x => [...exchangePairs(c, x)]))
-  return holders.every(r => directPairs(r).every(p => attested.has(p)))
+function servedRecordsAttested(c: ParentGuardCase, v: string, mint: BindingExchange): boolean {
+  const attested = new Set(ownerIssuers(c).flatMap(x => objectPairs(c, x, v, mint)))
+  const later = c.ledger.filter(
+    x =>
+      x.principal === c.owner &&
+      surelyBefore(c.view, c.probe, x) &&
+      isSuccess(statusOf(c.view, x)) &&
+      responseCarries(c.view, x, v) !== 'absent',
+  )
+  return [c.probe, ...later].every(x => {
+    if (responseTextOf(c.view, x).kind === 'absent') return true
+    const holders = jsonRecordsHolding(c.view, x.ref, v)
+    return holders !== null && holders.every(r => directPairs(r).every(p => attested.has(p)))
+  })
 }
 
 /** The direct scalar `(key, value)` pairs of one record. */

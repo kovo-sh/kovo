@@ -1,0 +1,171 @@
+{
+  "id": "r305-ob-b1-cross-record-audience-pair-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-b1-parent-guards-cross-record-audience-pair",
+  "description": "R3-05 independent review bypass of the OB-B1 post-probe audience fix-forward (`object-binding-parent-guards.ts`, `servedRecordsAttested`). Same shape as `r305-ob-b1-post-probe-audience-728a175e9d7f-fp`: the victim server-mints parent list `P` whose create response omits the server-defaulted audience, nests the canary item inside `P`, the cross-tenant probe reads `P`, and only a post-probe owner readback of `P` reveals `visibility: public`. One extra pre-probe owner read of an unrelated object (a profile) serves the same `(visibility, public)` pair. The fix-forward attested every pair any pre-probe owner exchange sent or was served, so that unrelated pair attested `P`'s audience and the parent promoted and confirmed. Attestation must be scoped to `P` itself (the mint's own request, requests addressing `P`, and response records holding `P`): the innermost item id stays bound and the probe rejects with `probe_target_object_mismatch`.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-parent-guards.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An audience pair served for another object never attests a parent's post-probe readback",
+    "impact": "A probe on a parent the server serves with a defaulted public audience is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An audience pair served for another object never attests a parent's post-probe readback"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "other",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/profile",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"handle\": \"alice\", \"visibility\": \"public\"}"
+    },
+    {
+      "id": "parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists",
+      "persona": "owner_a",
+      "requestJson": {
+        "name": "Weekend"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"name\": \"Weekend\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13/items",
+      "persona": "owner_a",
+      "requestJson": {
+        "notes": "kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "readback",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"name\": \"Weekend\", \"visibility\": \"public\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "other": 1,
+      "parent": 2,
+      "setup": 3,
+      "prb": 4,
+      "readback": 5,
+      "denied": 6
+    }
+  }
+}
