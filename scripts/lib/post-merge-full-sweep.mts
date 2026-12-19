@@ -1,7 +1,7 @@
 /**
  * FAST_IMPACT_P0 merge-gate lane + its async full-suite post-merge sweep (SPEED-PROCESS-V2: b).
  *
- * Admission (`admitFastImpactGate`, called by merge-batch-default-gate.mts after a gate-cache / attestation miss):
+ * Admission (`admitFastImpactGate`, called by merge-batch-default-gate.mts for a default-selection gate):
  * a batch whose EVERY member holds a live (`in_flight`) `critical` (p0) merge-train ticket gates on its bounded
  * reverse-import closure instead of the default merge gate. `planFastImpactGate` decides, fail-closed:
  *   - `normal`: any member is not a live p0 ticket (p1/p2/p3, a carry ref, a manual run): the default gate, unchanged.
@@ -14,11 +14,12 @@
  *     `--shard 1/1 --shard-files-from <list>` (merge-batch-shard-files.mts; shard 1 keeps every static check, tsc,
  *     strict scope, unwired, prod-deps).
  * An admitted tip is marked in `refs/notes/fast-impact-p0` BEFORE it gates (an unwritable note fails closed to the
- * default gate), so the landing can never lose its sweep. A FAST_IMPACT_P0 pass is never recorded in the gate cache.
+ * default gate), so the landing can never lose its sweep.
  *
- * Every other merge gate whose PASS ran a non-full fast lane (graph / scripts selection, attested residual, a cache
- * hit) is marked `SCOPED_GATE` in the same notes ref after it passes (`markScopedGatePass`, post-merge-full-sweep-mark.mts;
- * merge-batch-default-gate.mts), so scoped selection always has this full-suite backstop on the base.
+ * Every other merge gate whose PASS ran a non-full fast lane (graph / scripts selection) or skipped a test unit on an
+ * enforced gate unit cache hit is marked `SCOPED_GATE` in the same notes ref after it passes (`markScopedGatePass`, post-merge-full-sweep-mark.mts;
+ * merge-batch-default-gate.mts), so scoped selection always has this full-suite backstop on the base. A failing file the
+ * swept tips' gates skipped on a cache hit latches the gate unit cache consult off (`latchOnSkippedUnitDisagreement`).
  *
  * Sweep (`scheduleFullSweepAfterLanding`, called by merge-batch-landing.mts `fastForward`): a tip carrying that note
  * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended only once the tip
@@ -79,6 +80,7 @@ import {
 import { acquireSweepLock, releaseSweepLock } from './post-merge-full-sweep-lock.mts'
 import {
   FAST_IMPACT_P0_LANE,
+  latchOnSkippedUnitDisagreement,
   readSweepMark,
   writeSweepMark,
 } from './post-merge-full-sweep-mark.mts'
@@ -634,6 +636,21 @@ async function sweepOnce(
       return 'passed'
     case 'failing': {
       const say = (l: string) => void process.stderr.write(`${l}\n`)
+      // GATE-CACHE S3 falsifier: a failing file a swept tip's gate skipped on a cache hit latches every consult off,
+      // whatever the classifier says below (it runs before the conclusive row settles those tips).
+      latchOnSkippedUnitDisagreement({
+        repo,
+        sha,
+        failing: run.files,
+        env: process.env,
+        log: say,
+        tips: () => {
+          const swept = reachableFrom(repo, [sha])
+          return owedFullSweeps(repo, stateDir)
+            .filter(r => swept.has(r.sha))
+            .map(r => r.sha)
+        },
+      })
       const classifier = createMainRedClassifier({
         repo,
         rerunOnBase: rerunTestsOnBase,

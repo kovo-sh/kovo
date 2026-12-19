@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
+import { gateToolchain } from '../scripts/lib/gate-toolchain.mts'
 import {
   ENTRY_VERSION,
   gateUnitCustodyDir,

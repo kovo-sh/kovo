@@ -7,7 +7,7 @@
  * post-merge review ledger and `flaky-tests.jsonl` live at `KOVO_GATE_STATE_DIR || ~/.config/kovo` for every writer
  * (merge-batch, merge-stream.sh, merge-queue-daemon) and reader, so a reader under a sandboxed root still sees the
  * host's red lock and the post-merge backstop never passes open on an empty ledger.
- * `resolveMergeTrainQueueDir` is the merge-train queue dir (queue, tree attestations, the `main-landings.jsonl`
+ * `resolveMergeTrainQueueDir` is the merge-train queue dir (queue, the `main-landings.jsonl`
  * landing bus, the run-fast-tests `flake-ledger.jsonl`): the state root when `KOVO_STATE_DIR` is set, else the `gate`
  * location. Shell scripts resolve both
  * through the print entry point below; an explicit `--state-dir` replaces them and is passed on, never re-derived.

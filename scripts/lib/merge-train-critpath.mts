@@ -9,7 +9,7 @@
  *   merge-queue-daemon-standing.log   `LANDING_TIMING group=… sha=… total=… phases=k:v,… detail=…` (one per landing;
  *                                     lib/merge-batch-landing-timing.mts). Its lines carry no clock, so a landing is
  *                                     placed in the window by the timestamped log that got the same line appended:
- *                                     its gate log `merge-batch-<label>-<epoch ms>.log` or, for a gate-cache hit,
+ *                                     its gate log `merge-batch-<label>-<epoch ms>.log` or, with no gate log,
  *                                     `merge-batch-landing-<sha12>-<epoch ms>.log`.
  *   merge-batch-<label>-<ms>.log      a sharded gate: its `[sharded-gate] FAST_LANE=<lane> selected=N/M (<reason>) …
  *                                     batches:<n>` selection line (the same line the standing log echoes) and the

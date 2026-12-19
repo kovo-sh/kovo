@@ -331,8 +331,8 @@ const outputOf = (r: SpawnSyncReturns<string>) =>
 
 /**
  * Runs the selection through the merge gate's own runner (native `node --test`). There is deliberately no
- * second runtime: a pass here becomes a tree attestation the merge gate trusts instead of re-running the
- * suites, so a file the gate's runtime cannot load must fail here too.
+ * second runtime: a unit PASS here can seed the gate unit cache the merge gate consults instead of re-running the
+ * suite, so a file the gate's runtime cannot load must fail here too.
  */
 export function runPreEnqueueSuites(
   root: string,

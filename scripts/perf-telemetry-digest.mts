@@ -289,10 +289,8 @@ function assembleDigest(s: Sources, layers: PerfTelemetryDigest['layers']): Perf
     implementRun1PassPct: validMetric(worker, 'implementRun1PassPct'),
     r305TtlExpiryPct: validMetric(r305, 'r305TtlExpiryPct'),
     preEnqueueSingleNodeFallbackPct: validMetric(preEnqueue, 'preEnqueueSingleNodeFallbackPct'),
-    gateTreeCacheHitPct: validMetric(mergeTrain, 'gateTreeCacheHitPct'),
     trainTimeoutFlakePct: validMetric(mergeTrain, 'trainTimeoutFlakePct'),
     regenCommitSharePct: validMetric(mergeTrain, 'regenCommitSharePct'),
-    gateDeltaReusePct: validMetric(mergeTrain, 'gateDeltaReusePct'),
     warmFarmReseedSharePct: validMetric(warmFarm, 'warmFarmReseedSharePct'),
   }
   const breaches = evaluateBreaches(metrics)

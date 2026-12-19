@@ -1532,7 +1532,8 @@ export const USAGE = `Usage:
       [--branch <ref>] [--sha <sha>] [--base-sha <sha>] [--base-ref <ref>] [--gate-cmd <cmd>] [--full]
       [--shard-files-from <file>] [--node-name <name>] [--gate-role pre-enqueue|speculative|merge|sweep] [--json]
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
-      (--gate-role: dispatch-ledger the run and shadow the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, seed + pull)
+      (--gate-role: dispatch-ledger the run + the gate unit cache: KOVO_GATE_UNIT_CACHE=shadow, or enforce when this
+       coordinator runs with KOVO_GATE_UNIT_CACHE=enforce; seed + pull)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
       [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]

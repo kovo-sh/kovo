@@ -3,14 +3,20 @@
  * PASS cache for gate units (one fast-test file, one static lane). The gate typecheck is out of scope (S2b-1): the
  * native compiler it runs is untraceable, so it would only ever log `uncacheable` and skew the shadow lift.
  *
- * `KOVO_GATE_UNIT_CACHE=off|shadow|enforce` (default `off`). `shadow` runs EVERY unit exactly as before and, around
- * it: (1) looks the unit up in the local store (`$KOVO_CACHE_DIR/gate-unit-cache/`), (2) traces every input the
+ * `KOVO_GATE_UNIT_CACHE=off|shadow|enforce` (unset: `off` in a bare runner; every role-dispatched gate gets `shadow`
+ * unless the coordinator runs with `enforce`, remote-gate-memo.mts `dispatchedGateUnitMode`). `shadow` runs EVERY unit exactly as before
+ * and, around it: (1) looks the unit up in the local store (`$KOVO_CACHE_DIR/gate-unit-cache/`), (2) traces every input the
  * unit's processes read (`scripts/lib/test-import-trace.mts` unit tracer), (3) logs what an enforcing cache would
  * have done (`GATE_UNIT_SHADOW unit=… would=hit|miss|fresh|uncacheable reason=… cpu_ms=…`), and (4) records a
  * first-attempt PASS whose trace is clean (a retry / fallback re-run is logged, never recorded). A would-hit unit that
  * then fails logs `GATE_UNIT_SHADOW_UNSOUND`; one whose fresh run reads anything its stored trace lacks logs
- * `GATE_UNIT_SHADOW_TRACE_DIVERGENCE` (the trace-diff falsifier). `enforce` (skipping would-hit units) is Slice 2:
- * selecting it fails closed here.
+ * `GATE_UNIT_SHADOW_TRACE_DIVERGENCE` (the trace-diff falsifier).
+ *
+ * `enforce` (Slice 3) skips TEST units only (`startTestUnit`): a first attempt whose lookup hits a coordinator-seeded
+ * replica entry (never this host's own unsigned PASS) is not run and logs `GATE_UNIT test:<file> outcome=hit …`
+ * (post-merge-full-sweep-mark.mts `enforcedHitLine`); the merge gate then marks its tip SCOPED_GATE and records the
+ * skipped files, and a post-merge full sweep that fails one of them latches every consult off. Static lanes keep
+ * calling `begin`, which never skips: they stay shadow under `enforce`.
  *
  * Kernel reads (`GATE-CACHE-KERNEL-READS: a`): a unit reading a kernel-manifest member / `src/server/kernel/**` /
  * `src/server/proof-kernel/**` / `scripts/kernel-manifest.json` is a shadow would-hit only when every kernel read of
@@ -46,7 +52,7 @@ import fs, {
 import { constants, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES } from '../../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
-import { gateToolchain, type GateToolchain } from './gate-tree-cache.mts'
+import { gateToolchain, type GateToolchain } from './gate-toolchain.mts'
 import {
   ENTRY_VERSION,
   gateUnitStoreRoot,
@@ -57,6 +63,7 @@ import {
   type Producer,
 } from './gate-unit-cache-store.mts'
 import { readConsultLatch } from './gate-unit-cache-latch.mts'
+import { enforcedHitLine } from './post-merge-full-sweep-mark.mts'
 import {
   harnessKey,
   KERNEL_DIRS,
@@ -143,7 +150,7 @@ export type Trace =
     }
   | { readonly kind: 'tainted'; readonly taints: readonly Taint[]; readonly cpuMs: number }
 
-/** The gate host's toolchain (`gate-tree-cache.mts` `gateToolchain`, read-only reuse). */
+/** The gate host's toolchain (`gate-toolchain.mts` `gateToolchain`). */
 export type Toolchain = GateToolchain
 
 export interface IndexKey {
@@ -181,17 +188,13 @@ export type Lookup =
   | { readonly would: 'fresh'; readonly reason: string }
   | { readonly would: 'uncacheable'; readonly reason: string }
 
-export type GateUnitCacheMode = 'off' | 'shadow'
+export type GateUnitCacheMode = 'off' | 'shadow' | 'enforce'
 
-/** `KOVO_GATE_UNIT_CACHE`; `enforce` is Slice 2 and every other value is a config error (both throw). */
+/** `KOVO_GATE_UNIT_CACHE` of this runner (unset / empty: `off`); any other value is a config error (throws). */
 export function gateUnitCacheMode(env: NodeJS.ProcessEnv): GateUnitCacheMode {
   const raw = env[GATE_UNIT_CACHE_ENV]
   if (raw === undefined || raw === '' || raw === 'off') return 'off'
-  if (raw === 'shadow') return 'shadow'
-  if (raw === 'enforce')
-    throw new Error(
-      `${GATE_UNIT_CACHE_ENV}=enforce skips units: it lands in GATE-CACHE Slice 2 (use shadow)`,
-    )
+  if (raw === 'shadow' || raw === 'enforce') return raw
   throw new Error(`${GATE_UNIT_CACHE_ENV} must be off|shadow|enforce, got ${JSON.stringify(raw)}`)
 }
 
@@ -311,8 +314,19 @@ export interface ShadowUnit {
   }): Lookup
 }
 
+/** A test unit's start under the session's mode: run it (traced), or skip it on an enforced hit (Slice 3). */
+export type GateUnitStart =
+  | { readonly kind: 'run'; readonly unit: ShadowUnit }
+  | { readonly kind: 'skip'; readonly entry: string }
+
 export interface GateUnitSession {
+  /** A unit that always runs (static lanes, and any lane under `shadow`). */
   begin(spec: GateUnitSpec): ShadowUnit
+  /**
+   * A test unit: under `enforce`, a `first` attempt whose lookup hits a coordinator-seeded replica entry is skipped
+   * (one `GATE_UNIT … outcome=hit` line); every other start runs exactly like `begin`.
+   */
+  startTestUnit(spec: GateUnitSpec, attempt: UnitAttempt): GateUnitStart
   /** The `GATE_UNIT_SHADOW_SUMMARY` line (appends this run to the local p50 history). */
   summary(): string
 }
@@ -345,7 +359,8 @@ export function openGateUnitSession(o: {
   readonly log?: (line: string) => void
 }): GateUnitSession | null {
   const env = o.env ?? process.env
-  if (gateUnitCacheMode(env) === 'off') return null
+  const mode = gateUnitCacheMode(env)
+  if (mode === 'off') return null
   const log = o.log ?? ((line: string) => process.stderr.write(`${line}\n`))
   const root = resolve(o.root)
   const store = gateUnitStoreRoot(env)
@@ -379,6 +394,7 @@ export function openGateUnitSession(o: {
   let overheadMs = 0
   let unsound = 0
   let divergent = 0
+  let skipped = 0
   const kernelStats = { fresh: 0, blobEqHit: 0 }
   const timed = <T,>(f: () => T): T => {
     const t0 = performance.now()
@@ -404,101 +420,117 @@ export function openGateUnitSession(o: {
       log(shadowFaultLine('record', err))
     }
   }
-  return {
-    begin(spec) {
-      return timed(() => {
-        // Each runner-owned temp root under its realpath too (a `/tmp/kt-*` link to a `/dev/shm` run dir).
-        const tempRoots = withRealAliases(realpathSync, spec.tempRoots)
-        const norm = (s: string) =>
-          [...tempRoots]
-            .sort((a, b) => b.length - a.length)
-            .reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
-        const id = `${o.lane}:${norm(spec.name)}` as UnitId
-        const argv = spec.argv.map(norm).join('\0')
-        const inputs = sha256(spec.inputs.join('\0'))
-        const digest = sha256(
-          JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs, harness.digest]),
-        )
-        const key: IndexKey = { unit: id, argv, toolchain, inputs, harness, digest }
-        const index = unitIndexDigest(id, argv, inputs)
-        const ctx: UnitCtx = { env: spec.env, tempRoots }
-        const bedrock = bedrockFresh(spec, id)
-        const looked =
-          bedrock !== null
-            ? null
-            : latch.kind === 'latched'
-              ? latchedMiss(latch.reason)
-              : lookupEntry(h, store, key, index, ctx, log)
-        const pre = bedrock ?? looked!.lookup
-        const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
-        const rootToken = randomUUID()
-        let finished = false
-        return {
-          env: {
-            [UNIT_TRACE_DIR_ENV]: traceDir,
-            [UNIT_ROOT_ENV]: root,
-            [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(tempRoots),
-            [UNIT_TOKEN_ENV]: rootToken,
-            [UNIT_ENV_KEYS_ENV]: JSON.stringify(
-              Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
-            ),
-          },
-          finish({ pass, wallMs, attempt }) {
-            if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)
-            finished = true
-            const t0 = performance.now()
-            const trace = mergeTrace(h, traceDir, rootToken)
-            rmSync(traceDir, { recursive: true, force: true })
-            const traced = classify(h, pre, trace)
-            if (traced.would === 'hit' && !pass) {
-              unsound += 1
-              log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${traced.entry}`)
-            }
-            if (traced.would === 'hit' && looked?.matched)
-              for (const read of traceDivergence(looked.matched.reads, trace)) {
-                divergent += 1
-                log(
-                  `GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=${id} entry=${traced.entry} read=${read}`,
-                )
-              }
-            const l: Lookup =
-              attempt === 'first'
-                ? traced
-                : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
-            if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
-              const entry: UnitEntry = {
-                v: ENTRY_VERSION,
-                verdict: 'PASS',
-                unit: id,
-                key: key.digest,
-                index,
-                toolchain,
-                producer,
-                harness,
-                runtime: trace.runtime,
-                reads: trace.reads,
-                cpuMs: trace.cpuMs,
-                recordedAt: new Date().toISOString(),
-              }
-              // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
-              if (l.would !== 'fresh') writeEntry(entry)
-            }
-            overheadMs += performance.now() - t0
-            let extra = ''
-            if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON))
-              kernelStats.fresh += 1
-            const kernelHit =
-              l.would === 'hit' && looked?.matched
-                ? kernelReads(h.kernel, looked.matched.reads)
-                : null
-            if (kernelHit?.kind === 'blob_eq') {
-              kernelStats.blobEqHit += 1
-              extra = ` kernel_blob_eq=${kernelHit.reads.length}`
-            }
-            emit(id, l, trace.cpuMs, wallMs, extra)
-            return l
-          },
+  /** Key + pre-run lookup of one unit (Bedrock, the latch, or this host's store and seeded replica). */
+  const prepare = (spec: GateUnitSpec) => {
+    // Each runner-owned temp root under its realpath too (a `/tmp/kt-*` link to a `/dev/shm` run dir).
+    const tempRoots = withRealAliases(realpathSync, spec.tempRoots)
+    const norm = (s: string) =>
+      [...tempRoots]
+        .sort((a, b) => b.length - a.length)
+        .reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
+    const id = `${o.lane}:${norm(spec.name)}` as UnitId
+    const argv = spec.argv.map(norm).join('\0')
+    const inputs = sha256(spec.inputs.join('\0'))
+    const digest = sha256(
+      JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs, harness.digest]),
+    )
+    const key: IndexKey = { unit: id, argv, toolchain, inputs, harness, digest }
+    const index = unitIndexDigest(id, argv, inputs)
+    const ctx: UnitCtx = { env: spec.env, tempRoots }
+    const bedrock = bedrockFresh(spec, id)
+    const looked =
+      bedrock !== null
+        ? null
+        : latch.kind === 'latched'
+          ? latchedMiss(latch.reason)
+          : lookupEntry(h, store, key, index, ctx, log)
+    const pre = bedrock ?? looked!.lookup
+    return { spec, tempRoots, id, key, index, ctx, looked, pre }
+  }
+  type Prepared = ReturnType<typeof prepare>
+  const run = ({ spec, tempRoots, id, key, index, looked, pre }: Prepared): ShadowUnit => {
+    const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
+    const rootToken = randomUUID()
+    let finished = false
+    return {
+      env: {
+        [UNIT_TRACE_DIR_ENV]: traceDir,
+        [UNIT_ROOT_ENV]: root,
+        [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(tempRoots),
+        [UNIT_TOKEN_ENV]: rootToken,
+        [UNIT_ENV_KEYS_ENV]: JSON.stringify(
+          Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
+        ),
+      },
+      finish({ pass, wallMs, attempt }) {
+        if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)
+        finished = true
+        const t0 = performance.now()
+        const trace = mergeTrace(h, traceDir, rootToken)
+        rmSync(traceDir, { recursive: true, force: true })
+        const traced = classify(h, pre, trace)
+        if (traced.would === 'hit' && !pass) {
+          unsound += 1
+          log(`GATE_UNIT_SHADOW_UNSOUND unit=${id} entry=${traced.entry}`)
         }
+        if (traced.would === 'hit' && looked?.matched)
+          for (const read of traceDivergence(looked.matched.reads, trace)) {
+            divergent += 1
+            log(`GATE_UNIT_SHADOW_TRACE_DIVERGENCE unit=${id} entry=${traced.entry} read=${read}`)
+          }
+        const l: Lookup =
+          attempt === 'first'
+            ? traced
+            : { would: 'uncacheable', reason: `retry_attempt:${attempt}` }
+        if (pass && trace.kind === 'clean' && l.would !== 'uncacheable') {
+          const entry: UnitEntry = {
+            v: ENTRY_VERSION,
+            verdict: 'PASS',
+            unit: id,
+            key: key.digest,
+            index,
+            toolchain,
+            producer,
+            harness,
+            runtime: trace.runtime,
+            reads: trace.reads,
+            cpuMs: trace.cpuMs,
+            recordedAt: new Date().toISOString(),
+          }
+          // A fresh unit (Bedrock: kernel test, uncommitted kernel read, ...) is never cached.
+          if (l.would !== 'fresh') writeEntry(entry)
+        }
+        overheadMs += performance.now() - t0
+        let extra = ''
+        if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)) kernelStats.fresh += 1
+        const kernelHit =
+          l.would === 'hit' && looked?.matched ? kernelReads(h.kernel, looked.matched.reads) : null
+        if (kernelHit?.kind === 'blob_eq') {
+          kernelStats.blobEqHit += 1
+          extra = ` kernel_blob_eq=${kernelHit.reads.length}`
+        }
+        emit(id, l, trace.cpuMs, wallMs, extra)
+        return l
+      },
+    }
+  }
+  return {
+    begin: spec => timed(() => run(prepare(spec))),
+    startTestUnit(spec, attempt) {
+      return timed((): GateUnitStart => {
+        const p = prepare(spec)
+        const m = p.looked?.matched
+        const producer = m?.producer
+        // Only a coordinator-seeded replica entry of a dispatched gate may skip a unit: this host's own PASS is
+        // unsigned (any local run could have written it), so it stays a shadow would-hit that still runs.
+        const enforced = mode === 'enforce' && attempt === 'first' && p.looked?.seeded === true
+        if (!enforced || p.pre.would !== 'hit' || !m || producer?.kind !== 'dispatched')
+          return { kind: 'run', unit: run(p) }
+        skipped += 1
+        samples.push({ would: 'hit', wallMs: 0 })
+        const by = `${producer.role}/${producer.runId}`
+        log(enforcedHitLine(p.id, { entry: p.pre.entry, producer: by, cpuMsSaved: m.cpuMs }))
+        return { kind: 'skip', entry: p.pre.entry }
       })
     },
     summary() {
@@ -514,6 +546,7 @@ export function openGateUnitSession(o: {
       const hitMs = samples.filter(s => s.would === 'hit').reduce((a, s) => a + s.wallMs, 0)
       return (
         `GATE_UNIT_SHADOW_SUMMARY lane=${o.lane} role=${role} units=${samples.length} hit=${count('hit')} ` +
+        `skipped=${skipped} mode=${mode} ` +
         `miss=${count('miss')} fresh=${count('fresh')} uncacheable=${count('uncacheable')} unsound=${unsound} ` +
         `divergent=${divergent} kernel_fresh=${kernelStats.fresh} ` +
         `kernel_blob_eq_hit=${kernelStats.blobEqHit} hit_wall_ms=${Math.round(hitMs)} ` +
@@ -596,7 +629,11 @@ export function shadowLine(id: string, l: Lookup, cpuMs: number, extra = ''): st
 }
 
 function latchedMiss(reason: string): Scored {
-  return { lookup: { would: 'miss', reason: `consult_latched:${reason}` }, matched: null }
+  return {
+    lookup: { would: 'miss', reason: `consult_latched:${reason}` },
+    matched: null,
+    seeded: false,
+  }
 }
 
 function bedrockFresh(spec: GateUnitSpec, id: string): Lookup | null {
@@ -629,6 +666,8 @@ interface Scored {
   readonly lookup: Lookup
   /** The entry whose reads all re-derived (the trace-diff falsifier compares the fresh run against it). */
   readonly matched: UnitEntry | null
+  /** `matched` is a coordinator-seeded replica record (signed there, shipped in-band), not this host's own PASS. */
+  readonly seeded: boolean
 }
 
 /**
@@ -638,11 +677,12 @@ interface Scored {
 function scoreEntries(
   h: HostFacts,
   candidates: readonly UnitEntry[] | 'unrecognized',
+  seeded: ReadonlySet<UnitEntry>,
   ctx: UnitCtx,
-  none = 'no_entry',
+  none: string,
 ): Scored {
   if (candidates === 'unrecognized')
-    return { lookup: { would: 'miss', reason: 'entry_unrecognized' }, matched: null }
+    return { lookup: { would: 'miss', reason: 'entry_unrecognized' }, matched: null, seeded: false }
   let changedReason: string | null = null
   for (const c of candidates) {
     let changed: string | null = null
@@ -655,10 +695,11 @@ function scoreEntries(
         }
     if (changed === null)
       for (const r of c.reads) if ((changed = readChanged(h, r, ctx)) !== null) break
-    if (changed === null) return { lookup: { would: 'hit', entry: c.key }, matched: c }
+    if (changed === null)
+      return { lookup: { would: 'hit', entry: c.key }, matched: c, seeded: seeded.has(c) }
     changedReason ??= changed
   }
-  return { lookup: { would: 'miss', reason: changedReason ?? none }, matched: null }
+  return { lookup: { would: 'miss', reason: changedReason ?? none }, matched: null, seeded: false }
 }
 
 /**
@@ -693,9 +734,11 @@ function lookupEntry(
       return {
         lookup: { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel.path}` },
         matched: null,
+        seeded: false,
       }
   }
-  return scoreEntries(h, candidates, ctx, reason)
+  const seeded = new Set(replica.kind === 'entries' ? replica.entries : [])
+  return scoreEntries(h, candidates, seeded, ctx, reason)
 }
 
 /** Trace-diff falsifier: every read (or taint) of the fresh run that the would-hit entry's stored trace lacks. */

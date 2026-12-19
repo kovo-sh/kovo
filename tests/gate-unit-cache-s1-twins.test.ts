@@ -102,7 +102,7 @@ test('traced node child: editing a file only the child read is a miss', () => {
   assert.deepEqual(t.run(), { would: 'miss', reason: 'read_changed:only-child.txt' })
 })
 
-test('summary: counts, counterfactuals, overhead and the simulated p50 delta; enforce is Slice 2', () => {
+test('summary: counts, counterfactuals, overhead and the simulated p50 delta; a malformed mode throws', () => {
   const root = join(scratch, 'summary')
   mkdirSync(root, { recursive: true })
   const env = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(scratch, 'summary-cache') }
@@ -113,12 +113,11 @@ test('summary: counts, counterfactuals, overhead and the simulated p50 delta; en
   session.begin(spec).finish({ pass: true, wallMs: 10, attempt: 'first' })
   assert.match(
     session.summary(),
-    /^GATE_UNIT_SHADOW_SUMMARY lane=twin role=local units=1 hit=0 miss=0 fresh=0 uncacheable=1 unsound=0 divergent=0 kernel_fresh=0 kernel_blob_eq_hit=0 hit_wall_ms=0 overhead_ms=\d+ delta_s=[\d.-]+ p50_delta_s=[\d.-]+ runs=1$/,
+    /^GATE_UNIT_SHADOW_SUMMARY lane=twin role=local units=1 hit=0 skipped=0 mode=shadow miss=0 fresh=0 uncacheable=1 unsound=0 divergent=0 kernel_fresh=0 kernel_blob_eq_hit=0 hit_wall_ms=0 overhead_ms=\d+ delta_s=[\d.-]+ p50_delta_s=[\d.-]+ runs=1$/,
   )
   assert.throws(
-    () =>
-      openGateUnitSession({ lane: 'x', root, jobs: 1, env: { KOVO_GATE_UNIT_CACHE: 'enforce' } }),
-    /Slice 2/,
+    () => openGateUnitSession({ lane: 'x', root, jobs: 1, env: { KOVO_GATE_UNIT_CACHE: 'on' } }),
+    /must be off\|shadow\|enforce/,
   )
   assert.equal(openGateUnitSession({ lane: 'x', root, jobs: 1, env: {} }), null)
 })
