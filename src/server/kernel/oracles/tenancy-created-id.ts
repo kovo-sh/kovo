@@ -94,7 +94,12 @@ import {
   sealedRequestBody,
   sightingExchange,
 } from './tenancy-location-id.ts'
-import { pathSegments, sameOwner, sameSegments } from './tenancy-peer-denial-witness.ts'
+import {
+  pathSegments,
+  sameBoundOperation,
+  sameOwner,
+  sameSegments,
+} from './tenancy-peer-denial-witness.ts'
 
 const STATIC_SEGMENT_RE = /^[A-Za-z][A-Za-z0-9_-]*$/
 // FIX-C10V8-TENANCY-PK-ID-KEY: Django/DRF-style `pk` / `<collection>_pk` primary keys.
@@ -589,11 +594,7 @@ const qPorts = (
   canary: string,
   pk: string,
 ): QueryPkPorts<FactExchange> => ({
-  sameOperation: (claim, cited) =>
-    bindEvidence([
-      operationRequirement(claim, cited),
-      { dimension: 'origin', claim: claim.origin, citation: cited.origin },
-    ]).bound,
+  sameOperation: sameBoundOperation,
   queryPairs: sealedQueryPairs,
   before: hostOrder(graph),
   principal: f => {

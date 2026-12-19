@@ -375,7 +375,8 @@ export function pkPorts(c: PrgSealedCase, id: string): CompoundSwapPorts<PkFact>
       canaryFree(f),
     sameTarget: (a, b) =>
       sameOperation(a.x, b.x, true) && a.x.request.target === b.x.request.target,
-    sameSurface: (a, b) => a.x.origin === b.x.origin && a.x.request.method === b.x.request.method,
+    // Read by no swap arm; bound through the evidence-binding layer (operation and origin), never a raw method.
+    sameSurface: (a, b) => sameOperation(a.x, b.x, true),
     anonRefused: f => f.x.principal === null && outcomeIsDeniedOrNotFound(status(f)),
     // Veto polarity: only a 4xx is a cleanly refused mutation (every other status may have committed).
     mayCommit: f => {
