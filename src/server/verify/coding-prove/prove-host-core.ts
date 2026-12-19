@@ -255,6 +255,11 @@ export type ProveOriginQuiescePort =
       readonly snapshot: (leaseToken: string) => OriginQuiesceLeaseSnapshot
       /** C93 M1: read-only revocation deadline of the lease's live exclusive hold (bounds the settlement clock). */
       readonly holdDeadline: (leaseToken: string) => OriginQuiesceHoldDeadline
+      /**
+       * The broker assignment a round's caller sends as: its leases' barrier worker and the assignment its session jar
+       * is keyed under (`kovo.http`, `user.loginAs`), so a round's live page rides that same jar on any admission.
+       */
+      readonly assignmentOf: (caller: RuntimeRoundCaller) => string
     }
   | { readonly kind: 'unavailable'; readonly reason: string }
 

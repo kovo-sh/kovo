@@ -337,7 +337,9 @@ services:
 
 Write the seed as JSON in `.kovo/emulate.config.json`. Kovo checks this file; it has no YAML parser, so a YAML seed is
 refused. In it, **every service sets `"strict_scopes": true`**, a pinned `port` and `"baseUrl": "http://emulate:<port>"`.
-Stripe also needs `api_keys` set to the fake key the app uses. Without `strict_scopes`, Emulate answers an unknown or
+Stripe also needs `api_keys` set to the fake key the app uses. A fake key that only Emulate accepts is not a secret:
+write it in the lab file and the seed directly and keep it out of `.kovo/.env` (`.env` is for real test-mode keys).
+Kovo refuses a lab whose committed files repeat a value from `.kovo/.env`. Without `strict_scopes`, Emulate answers an unknown or
 bogus token as its first seeded user. That fabricates cross-account access, which would be a false finding, so
 `kovo lab boot` refuses such a lab. Seed at least two users per service (two personas), give Stripe objects
 explicit ids, and set OAuth `redirect_uris` to the app's exact `http://app:<port>/...` callbacks. Every value in
@@ -490,8 +492,11 @@ When `kovo setup --json` returns `ok`, check `data.delivered`:
 - `true`: the dashboard is open in the browser, already signed in. Tell the user: "Kovo is installed and your app is
   running in its lab. The dashboard is open."
 - `false`: the browser did not open. Never say the dashboard is open, and never give the bare dashboard URL alone: it
-  needs a one-time sign-in link. Relay `message` in full, run `kovo login --json`, and give the user the one-time
-  sign-in link it returns.
+  needs a one-time sign-in link. `message` and `data.signInUrl` already carry a fresh one: relay `message` in full.
+  If the link expired, run `kovo login --json` and give the user the link in its `message`.
+
+In a remote (SSH) session (`data.remote` is `true`), `message` also says to forward the dashboard port to the user's
+computer (for example `ssh -L 8000:127.0.0.1:8000 <server>`) before opening the link.
 
 Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
 "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their

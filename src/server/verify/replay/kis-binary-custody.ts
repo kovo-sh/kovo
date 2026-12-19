@@ -7,7 +7,7 @@
  * byte and the seal reads the body as cut (fail closed). Clean bytes stay byte-identical. Pure, zero I/O.
  */
 import { inflateRawSync } from 'node:zlib'
-import { parseZipDirectory } from '../../kernel/support/zip-directory.ts'
+import { parseZipDirectory } from '../../core/http/zip-directory.ts'
 import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import { redactKeepingCanaries } from './kis-wire-fidelity.ts'
 

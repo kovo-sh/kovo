@@ -45,3 +45,11 @@ export const DB_PLANT_READ_MAX_COMPOUND_TERMS = 500
  */
 // kovo-cap: physical:DB_PLANT_READ_ARGV (Linux MAX_ARG_STRLEN per argv string)
 export const DB_PLANT_READ_SQL_MAX_BYTES = 127 * KIB
+
+// ---- lab seeding needs (`runtime/lab/seed-symbolic-recorder.ts`) ----
+/**
+ * Byte ceiling on a `declare_need` excerpt. The excerpt is resent to the model every turn and written to
+ * `SEEDING_NEEDS.md`. A longer line (minified bundle, single-line JSON) is clipped and the truncation is stated.
+ */
+// kovo-cap: physical:SEED_NEED_EXCERPT_MAX_BYTES (per-turn context + SEEDING_NEEDS.md size bound)
+export const SEED_NEED_EXCERPT_MAX_BYTES = 1_024

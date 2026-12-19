@@ -809,10 +809,16 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       outboundHeaders,
       s.wireCredentialProvenance.vaultHeaderNames,
     )
-    this.wireEventLogs.logFor(runKey).recordHttpExchangeEvent({
+    const sseOpen = {
+      log: this.wireEventLogs.logFor(runKey),
       exchangeId: randomUUID(),
-      method: req.method,
       url: redact(`${url.origin}${url.pathname}`, effectiveSecrets),
+      status: response.status,
+    }
+    sseOpen.log.recordHttpExchangeEvent({
+      exchangeId: sseOpen.exchangeId,
+      method: req.method,
+      url: sseOpen.url,
       status: response.status,
       personaHandle: personaHandle ?? null,
       credentialFingerprint: principalCredentialFingerprint,
@@ -866,7 +872,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
       observation: obs,
       ...(s.quiesceStamp ? { originQuiesce: s.quiesceStamp } : {}),
       ...(s.evidenceInvalid ? { evidenceInvalid: s.evidenceInvalid } : {}),
-      ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets),
+      ...projectBrokerSseCapture(store, runKey, response.sseCapture, effectiveSecrets, sseOpen),
       ...wire,
       wireAuth,
     }

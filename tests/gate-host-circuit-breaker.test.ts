@@ -1,0 +1,253 @@
+/**
+ * DEVEX-FRICTION-FIX a: `gateDisabled` pool nodes never take a gate-class job (coding workers still land there), and
+ * the sliding-window host circuit breaker (lib/gate-worker-health.mts `computeBreaker` / `selectQuarantined`) keeps a
+ * degraded host off gate picks, failing open to the healthiest host when every one trips. Real-process cases spawn
+ * scripts/pool-scheduler.mjs against a fixed pool probe (KOVO_POOL_PROBE_FIXTURE) and a temp gate ledger; the
+ * `remote-gate` case fails ssh through a `false` binary (KOVO_SSH_BIN) and reads the row it records.
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  BREAKER_WINDOW_MS,
+  computeBreaker,
+  drainUnhealthyGateNodes,
+  gateWorkerHealthPath,
+  selectQuarantined,
+  type HealthRow,
+} from '../scripts/lib/gate-worker-health.mts'
+import { IDLE_PROBE, probeFixture } from './helpers/pool-probe-fixture.ts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const NOW = Date.parse('2026-12-01T12:00:00Z')
+const at = (minutesAgo: number) => new Date(NOW - minutesAgo * 60_000).toISOString()
+const infra = (node: string, minutesAgo: number): HealthRow => ({
+  kind: 'gate_infra',
+  at: at(minutesAgo),
+  node,
+  reason: 'gate_infra_setup',
+})
+const run = (node: string, minutesAgo: number, hostSpecific: string[] = []): HealthRow => ({
+  kind: 'gate_run',
+  at: at(minutesAgo),
+  node,
+  hostSpecific,
+  real: [],
+})
+const remote = (name: string, extra: object = {}) => ({
+  name,
+  host: name,
+  local: false,
+  interactive: false,
+  online: true,
+  ...extra,
+})
+const byNode = (rows: HealthRow[]) =>
+  Object.fromEntries(computeBreaker(rows, NOW).map(b => [b.node, b]))
+
+test('computeBreaker: 3 consecutive infra faults trip; 2 do not; rows outside the window are ignored', () => {
+  const b = byNode([
+    run('a', 20),
+    infra('a', 3),
+    infra('a', 2),
+    infra('a', 1),
+    infra('b', 2),
+    infra('b', 1),
+    infra('c', 40),
+    infra('c', 35),
+    infra('c', 31),
+    run('c', 5),
+  ])
+  assert.deepEqual(
+    { ...b.a, lastFailureAt: undefined },
+    { node: 'a', events: 4, failures: 3, consecutive: 3, lastFailureAt: undefined, tripped: true },
+  )
+  assert.equal(b.a.lastFailureAt, NOW - 60_000)
+  assert.equal(b.b.tripped, false, 'two failures are below the trip floor')
+  assert.equal(b.c.events, 1, `rows older than ${BREAKER_WINDOW_MS}ms age out (the cooldown)`)
+  assert.equal(b.c.tripped, false)
+})
+
+test('computeBreaker: >= 50% host-specific / infra failures trip without a streak; a minority never does', () => {
+  const b = byNode([
+    run('a', 25, ['tests/x.test.ts']),
+    run('a', 20),
+    infra('a', 15),
+    run('a', 10, ['tests/y.test.ts']),
+    run('a', 5),
+    ...[29, 25, 21, 17, 13, 9].map(m => run('b', m)),
+    infra('b', 8),
+    infra('b', 7),
+    infra('b', 6),
+    run('b', 1),
+  ])
+  assert.equal(b.a.failures, 3)
+  assert.equal(b.a.consecutive, 0)
+  assert.equal(b.a.tripped, true, '3/5 failing events')
+  assert.equal(b.b.tripped, false, '3/10 failing events, streak broken by a pass')
+})
+
+test('selectQuarantined: the tripped remote is quarantined; every remote tripped fails open to the healthiest', () => {
+  const tripA = computeBreaker([infra('a', 3), infra('a', 2), infra('a', 1)], NOW)
+  const one = selectQuarantined([remote('a'), remote('b')], tripA)
+  assert.deepEqual(
+    one.quarantined.map(q => q.node),
+    ['a'],
+  )
+  assert.equal(one.failOpen, null)
+  const rows = [
+    ...[4, 3, 2, 1].map(m => infra('a', m)),
+    run('b', 9),
+    infra('b', 3),
+    infra('b', 2),
+    infra('b', 1),
+  ]
+  const all = selectQuarantined(
+    [remote('a'), remote('b'), { name: 'local', local: true }],
+    computeBreaker(rows, NOW),
+  )
+  assert.deepEqual(
+    all.quarantined.map(q => q.node),
+    ['a'],
+  )
+  assert.equal(all.failOpen?.node, 'b', 'b failed 3/4, a 4/4: b is kept placeable')
+})
+
+test('drainUnhealthyGateNodes: drops gateDisabled nodes and quarantined hosts with a POOL_HOST_QUARANTINED line', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-breaker-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const rows = [infra('a', 3), infra('a', 2), infra('a', 1)]
+  writeFileSync(gateWorkerHealthPath(dir), rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  const lines: string[] = []
+  const env = { KOVO_GATE_STATE_DIR: dir }
+  const nodes = [remote('a'), remote('b'), remote('slow', { gateDisabled: true })]
+  const kept = drainUnhealthyGateNodes(nodes, { env, say: l => lines.push(l), now: NOW })
+  assert.deepEqual(
+    kept.map(n => n.name),
+    ['b'],
+  )
+  assert.match(
+    lines.join('\n'),
+    /^POOL_HOST_QUARANTINED node=a failures=3\/3 \(100%\) consecutive=3 window_ms=1800000 /m,
+  )
+  const onlyA = drainUnhealthyGateNodes([remote('a')], { env, say: l => lines.push(l), now: NOW })
+  assert.deepEqual(
+    onlyA.map(n => n.name),
+    ['a'],
+    'the only remote fails open',
+  )
+  assert.match(
+    lines.at(-1) ?? '',
+    /^POOL_HOST_QUARANTINE_FAIL_OPEN node=a .*reason=every_gate_host_tripped/,
+  )
+})
+
+interface Sandbox {
+  readonly dir: string
+  readonly gate: string
+  readonly env: NodeJS.ProcessEnv
+}
+function sandbox(t: { after(fn: () => void): void }, nodes: unknown[]): Sandbox {
+  const dir = mkdtempSync(join(tmpdir(), 'gate-breaker-proc-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const state = join(dir, 'state')
+  const gate = join(dir, 'gate')
+  mkdirSync(state)
+  mkdirSync(gate)
+  const names = nodes.map(n => (typeof n === 'string' ? n : (n as { name: string }).name))
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    HOME: dir,
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: gate,
+    KOVO_TMPDIR: dir,
+    KOVO_POOL_LEASES_PATH: join(dir, 'leases.json'),
+    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: [{ name: 'local', disabled: true }, ...nodes] }),
+    KOVO_POOL_PROBE_FIXTURE: probeFixture({
+      local: null,
+      ...Object.fromEntries(names.map(n => [n, IDLE_PROBE])),
+    }),
+  }
+  delete env.NODE_TEST_CONTEXT
+  return { dir, gate, env }
+}
+const scheduler = (sb: Sandbox, args: string[]) => {
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/pool-scheduler.mjs'), ...args], {
+    cwd: ROOT,
+    env: sb.env,
+    encoding: 'utf8',
+  })
+  const json = r.stdout.trim().split('\n').at(-1) ?? ''
+  return { status: r.status, stderr: r.stderr, out: JSON.parse(json) as Record<string, unknown> }
+}
+const pick = (sb: Sandbox, job: string, extra: string[] = []) =>
+  scheduler(sb, ['pick', '--job', job, '--dry-run', '--json', ...extra])
+
+test('real process: a gateDisabled node takes no gate / pre-enqueue job but still takes coding workers', t => {
+  const sb = sandbox(t, [{ name: 'kovo-test-slow', gateDisabled: true }, 'kovo-test-fast'])
+  for (const job of ['merge-gate', 'worker-gate', 'pre-enqueue-check']) {
+    const r = pick(sb, job)
+    assert.equal(r.out.node, 'kovo-test-fast', `${job} skips the gateDisabled node`)
+    const pinned = pick(sb, job, ['--node-name', 'kovo-test-slow'])
+    assert.equal(pinned.out.action, 'refuse', `${job} pinned to it is refused, not left waiting`)
+    assert.equal(pinned.out.reason, 'node_gate_disabled')
+  }
+  const coding = pick(sb, 'coding-worker', ['--node-name', 'kovo-test-slow'])
+  assert.equal(coding.out.action, 'place')
+  assert.equal(coding.out.node, 'kovo-test-slow')
+})
+
+test('real process: a degraded host is quarantined from gate picks; all hosts degraded fails open', t => {
+  const sb = sandbox(t, ['kovo-test-a', 'kovo-test-b'])
+  const now = Date.now()
+  const rows = (node: string) =>
+    [3, 2, 1].map(m => ({
+      kind: 'gate_infra',
+      at: new Date(now - m * 60_000).toISOString(),
+      node,
+      reason: 'gate_infra_setup',
+    }))
+  const ledger = join(sb.gate, 'gate-worker-health.jsonl')
+  writeFileSync(
+    ledger,
+    rows('kovo-test-a')
+      .map(r => `${JSON.stringify(r)}\n`)
+      .join(''),
+  )
+  for (const job of ['merge-gate', 'pre-enqueue-check']) {
+    const r = pick(sb, job, ['--node-name', 'kovo-test-a'])
+    assert.notEqual(r.out.action, 'place', `${job} never places on the quarantined host`)
+    assert.match(r.stderr, /POOL_HOST_QUARANTINED node=kovo-test-a failures=3\/3/)
+    assert.equal(pick(sb, job).out.node, 'kovo-test-b')
+  }
+  assert.equal(pick(sb, 'coding-worker', ['--node-name', 'kovo-test-a']).out.node, 'kovo-test-a')
+  writeFileSync(
+    ledger,
+    [...rows('kovo-test-a'), ...rows('kovo-test-b')].map(r => `${JSON.stringify(r)}\n`).join(''),
+  )
+  const open = pick(sb, 'merge-gate')
+  assert.equal(open.out.action, 'place', 'never every host quarantined')
+  assert.match(open.stderr, /POOL_HOST_QUARANTINE_FAIL_OPEN node=kovo-test-\w+ /)
+})
+
+test('real process: remote-gate records a host-faulting no-verdict exit as a gate_infra ledger row', t => {
+  const sb = sandbox(t, ['kovo-test-a'])
+  const args = ['remote-gate', '--host', 'kovo-test-a', '--node-name', 'kovo-test-a', '--json']
+  const r = spawnSync(process.execPath, [join(ROOT, 'scripts/pool-scheduler.mjs'), ...args], {
+    cwd: ROOT,
+    env: { ...sb.env, KOVO_SSH_BIN: 'false' },
+    encoding: 'utf8',
+  })
+  assert.equal(r.status, 75, r.stderr)
+  const rows = readFileSync(join(sb.gate, 'gate-worker-health.jsonl'), 'utf8').trim().split('\n')
+  assert.equal(rows.length, 1)
+  const row = JSON.parse(rows[0]!) as Record<string, string>
+  assert.deepEqual(
+    { kind: row.kind, node: row.node, reason: row.reason },
+    { kind: 'gate_infra', node: 'kovo-test-a', reason: 'ssh_unreachable' },
+  )
+})

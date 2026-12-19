@@ -28,7 +28,7 @@
  * speculation that threw, e.g. queue lock busy / tip build failure: its claims are released, the head pass goes on).
  *
  * Critical lane (merge-train-critical-lane.mts): a head pass without a critical ticket runs the lane from its first
- * gate until it settles; an EMERGENCY critical ticket (merge-train-critical-scope.mts: open P0, main-red) is then gated
+ * gate until it settles; an EMERGENCY critical ticket (merge-train-critical-scope.mts: main-red only) is then gated
  * STACKED on the head's candidate (the same candidate gate as
  * a speculative batch, `CRITICAL_LANE stacked on=<C_N> tip=<sha>`), never claimed into a speculative batch, and its
  * own pass lands it right after the head: `CRITICAL_LANE reuse ...` for the exact base + tree verdict, else

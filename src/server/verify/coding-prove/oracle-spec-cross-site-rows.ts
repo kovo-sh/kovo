@@ -1,6 +1,6 @@
 /**
- * Cross-site browser oracle routes (`layer: verify`): the route rows `oracle-spec-registry.ts` places in its routing
- * table for the Mode 2 real-Chromium oracles. `browser_csrf` settles through the terminal arm's per-oracle handler
+ * Cross-site browser oracle routes (`layer: verify`): the route rows the auto-discovered `oracles/<canonical>.route.ts`
+ * files rank into the routing table for the Mode 2 real-Chromium oracles. `browser_csrf` settles through the terminal arm's per-oracle handler
  * (`prove-cross-site-settlement.ts`), never a new settlement arm.
  */
 import type { AuthzRouteRow } from './oracle-spec-authz-rows.ts'

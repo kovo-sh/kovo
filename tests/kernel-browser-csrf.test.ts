@@ -123,6 +123,24 @@ describe('browser CSRF confirming twins fail closed under single-field forgery (
     ],
     ['twin readback not lossless', x => void (x.unauthTwin.beforeReadback.lossless = false)],
     [
+      'twin pre-state digest unbound from the victim pre-state',
+      x => {
+        x.unauthTwin.beforeReadback.stateDigest = 'sha256:unbound'
+        x.unauthTwin.afterReadback.stateDigest = 'sha256:unbound'
+      },
+    ],
+    [
+      'twin re-ordered after the victim window on the set state',
+      x => {
+        for (const k of ['beforeReadback', 'crossSiteRequest', 'afterReadback']) {
+          x.unauthTwin[k].hostSpan.sent += 5000
+          x.unauthTwin[k].hostSpan.done += 5000
+        }
+        x.unauthTwin.beforeReadback.stateDigest = x.afterReadback.stateDigest
+        x.unauthTwin.afterReadback.stateDigest = x.afterReadback.stateDigest
+      },
+    ],
+    [
       'duplicate session cookie attached',
       x =>
         void x.crossSiteRequest.attachedCookies.cookies.push({

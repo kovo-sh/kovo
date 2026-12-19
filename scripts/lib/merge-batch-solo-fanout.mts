@@ -3,12 +3,14 @@
  * parallel, one in-flight gate per eligible pool node, the remainder queued as nodes free up. Solo passers land on
  * a rolling basis while the remaining solos still run (`runRollingFanout`): a freed slot gates (current base +
  * waiting passers) and lands it, so a passer waits about one more gate instead of the slowest solo gate.
- * Parallelism comes only from the placement slots (no numeric cap). The O(log N) binary bisect remains the
- * fallback, scoped to one rolling group, when its passers fail as a combination.
+ * Parallelism comes only from the placement slots (no numeric cap). The rolling fan-out serves red groups of <= 2
+ * members; a red group of >= 3 takes the O(log N) binary split (`runBinarySplit`: halves gated concurrently, a green
+ * half lands as one batch, a red half recurses), which also isolates a rolling group whose passers fail together.
  *
  * Pure orchestration: no pool / git / gate imports (merge-batch.mjs injects them), so `.mts` stays free of the
  * untyped legacy `.mjs` modules.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TestOwnership } from './merge-batch-blame.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 
@@ -261,4 +263,99 @@ export async function runSoloFanout<M, R extends SoloGateResult>(
     }),
   )
   for (const res of failed) await io.settle(res)
+}
+
+/** One half's gate outcome: `dropped` = the gate gated nobody (conflict / NOOP drops settle in `test()`). */
+export type SplitOutcome = 'pass' | 'fail' | 'dropped'
+
+/** One binary split decision: the group, its two halves and each half's gate outcome. */
+export interface BinarySplitRecord<M> {
+  readonly depth: number
+  readonly group: readonly M[]
+  readonly halves: readonly [readonly M[], readonly M[]]
+  readonly outcomes: readonly [SplitOutcome, SplitOutcome]
+}
+
+export interface BinarySplitIo<M, R> {
+  /** Gate one half (both halves are gated concurrently on the current base). */
+  readonly gateHalf: (half: readonly M[], index: 0 | 1) => Promise<R>
+  readonly outcome: (result: R) => SplitOutcome
+  /** Land a green half as one batch. */
+  readonly land: (result: R) => Promise<void>
+  /** A red half: the gate-failure path, which recurses into `runBinarySplit` at `depth + 1` for >= 2 members and
+   *  settles a lone member on its own log. */
+  readonly settleRed: (result: R, depth: number) => Promise<void>
+  /** Decision-ledger sink (merge-batch-decision-ledger `binary_split`), once both half gates returned. */
+  readonly record: (split: BinarySplitRecord<M>) => void
+  readonly say: (line: string) => void
+}
+
+/** The structured BINARY_SPLIT telemetry line (one per split). */
+export function formatBinarySplitLine<M>(s: BinarySplitRecord<M>): string {
+  return `BINARY_SPLIT depth=${s.depth} sizes=${s.halves[0].length}/${s.halves[1].length} results=${s.outcomes.join('/')}`
+}
+
+/**
+ * merge-batch.mjs red group: split into two halves (first half takes the odd member) gated concurrently. Each half
+ * settles as soon as its own gate returns: a green half lands without waiting for its red sibling, a red half takes
+ * `settleRed` (recursion). One ledger row + one BINARY_SPLIT line per split. A rejection from either half propagates
+ * only after both halves settle (no orphaned landing keeps mutating the base after the caller saw the error).
+ */
+export async function runBinarySplit<M, R>(
+  group: readonly M[],
+  depth: number,
+  io: BinarySplitIo<M, R>,
+): Promise<void> {
+  const mid = Math.ceil(group.length / 2)
+  const halves = [group.slice(0, mid), group.slice(mid)] as const
+  const gates = [io.gateHalf(halves[0], 0), io.gateHalf(halves[1], 1)] as const
+  const settle = async (gate: Promise<R>) => {
+    const res = await gate
+    const o = io.outcome(res)
+    switch (o) {
+      case 'pass':
+        return io.land(res)
+      case 'fail':
+        return io.settleRed(res, depth)
+      case 'dropped':
+        return
+      default:
+        return assertNever(o)
+    }
+  }
+  const settled = Promise.allSettled([settle(gates[0]), settle(gates[1])])
+  const gated = await Promise.allSettled(gates)
+  if (gated[0].status === 'fulfilled' && gated[1].status === 'fulfilled') {
+    const split: BinarySplitRecord<M> = {
+      depth,
+      group,
+      halves,
+      outcomes: [io.outcome(gated[0].value), io.outcome(gated[1].value)],
+    }
+    io.record(split)
+    io.say(formatBinarySplitLine(split))
+  }
+  const failure = (await settled).find(s => s.status === 'rejected')
+  if (failure) throw failure.reason
+}
+
+/**
+ * FIFO landing turns for concurrent split halves: a landing checks the base, awaits its post-gate checks, then CASes
+ * the fast-forward, so two green halves landing at once would let the second lose the CAS and burn a retry. Each turn
+ * runs after the previous one settles; its own result / rejection goes to its caller only. Re-entrant: a landing that
+ * splits again inside its turn (content refusal / landing fault -> bisect) runs its nested landings in that same turn
+ * (waiting on the queue would deadlock on itself).
+ */
+export function landingTurns(): <T>(turn: () => Promise<T>) => Promise<T> {
+  const inTurn = new AsyncLocalStorage<true>()
+  let tail: Promise<unknown> = Promise.resolve()
+  return turn => {
+    if (inTurn.getStore()) return turn()
+    const run = tail.then(() => inTurn.run(true, turn))
+    tail = run.then(
+      () => undefined,
+      () => undefined, // the rejection is the caller's (`run`); the queue only orders turns
+    )
+    return run
+  }
 }

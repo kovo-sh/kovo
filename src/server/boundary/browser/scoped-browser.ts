@@ -26,9 +26,10 @@ import {
   mintExecutionAttestationNonce,
   type PriorNonceLookup,
 } from './scoped-browser-attestor.ts'
-import { isBrowserConnectPortAllowed } from './scoped-browser-launch-guards.ts'
+import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-launch-guards.ts'
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
+import { PooledChromium } from './scoped-browser-chromium-pool.ts'
 import { runCrossSiteRead, runCrossSiteWsProbe } from './cross-site-browser-session.ts'
 import { runCrossSiteCsrf } from './cross-site-csrf.ts'
 import type { CrossSiteCsrfOutcome, CrossSiteCsrfRequest, CrossSiteReadback } from './cross-site-csrf.ts'
@@ -158,11 +159,14 @@ function visitHelpersFor(priorNonces: PriorNonceLookup): ScopedBrowserVisitHelpe
   return Object.freeze(helpers)
 }
 
-/** Broker-proxied browser: every visit is one-shot isolated (dedicated Chromium + context, torn down after). */
+/**
+ * Broker-proxied browser: every visit / live page is isolated in its own brand-new hardened context (own loopback proxy,
+ * WireTap, jar), torn down after, on ONE warm pooled Chromium per instance (`PooledChromium`, closed by `close()`).
+ */
 export class ScopedBrowser {
   private readonly broker: RequestBroker
   private readonly options: ScopedBrowserOptions
-  /** In-flight isolated visits (each owns a Chromium + loopback proxy); entries leave the set when the visit settles. */
+  /** In-flight isolated visits (each owns a context + loopback proxy); entries leave the set when the visit settles. */
   private readonly inFlight = new Map<AbortController, Promise<unknown>>()
   /** Every armed attestation nonce per run: armed while a visit carrying it runs, settled when the last one ends. */
   private readonly nonces = new SettledNonceLedger()
@@ -174,10 +178,13 @@ export class ScopedBrowser {
   private readonly grantRuns = new WeakMap<Grant, string>()
   private grantRunSeq = 0
   private closed = false
+  /** The run's one warm Chromium process, launched on first use; every visit / live page opens a fresh context on it. */
+  private readonly chromium: PooledChromium
 
   constructor(broker: RequestBroker, options: ScopedBrowserOptions = {}) {
     this.broker = broker
     this.options = options
+    this.chromium = new PooledChromium(options.launchBrowser ?? (() => launchChromium()))
   }
 
   private assetScopeFor(req: Pick<BrowserVisitRequest, 'assetOrigins'>): AssetOriginScope | undefined {
@@ -260,10 +267,11 @@ export class ScopedBrowser {
       helpers: visitHelpersFor(priorNonces),
       assetScopeFor: req => this.assetScopeFor(req),
       createVisitLoopbackProxy: params => this.createVisitLoopbackProxy(params),
+      newContext: options => this.chromium.newContext(options),
     }
   }
 
-  /** One-shot isolated visit: dedicated Chromium + context behind a per-visit loopback proxy, torn down after. */
+  /** One-shot isolated visit: a fresh pooled-Chromium context behind a per-visit loopback proxy, torn down after. */
   async visitPage(req: BrowserVisitRequest, grant: Grant, signal: AbortSignal): Promise<BrowserVisitResult> {
     const run = this.ledgerRunOf(grant)
     const armed = this.nonces.arm(run, req.attestationNonce)
@@ -314,7 +322,7 @@ export class ScopedBrowser {
   }
 
   /**
-   * Long-lived persona page lease (own Chromium + loopback proxy + WireTap) under owner teardown: `close()` aborts it and
+   * Long-lived persona page lease (own context + loopback proxy + WireTap) under owner teardown: `close()` aborts it and
    * waits for its teardown, exactly like an in-flight visit; it leaves the in-flight set once torn down.
    */
   async openLivePage(req: LivePageRequest, grant: Grant, signal: AbortSignal): Promise<LivePageSession> {
@@ -344,7 +352,7 @@ export class ScopedBrowser {
 
   /**
    * Owner teardown (`Execution.stop()`): rejects new visits, aborts every in-flight visit (its abort handler closes
-   * that visit's Chromium + loopback proxy) and waits for them to settle. Idempotent.
+   * that visit's context + loopback proxy), waits for them to settle, then closes the pooled Chromium. Idempotent.
    */
   async close(): Promise<void> {
     this.closed = true
@@ -353,5 +361,6 @@ export class ScopedBrowser {
     for (const [owner] of visits) owner.abort(new Error('ScopedBrowser was closed during an in-flight visit.'))
     await Promise.allSettled(visits.map(([, visit]) => visit))
     this.nonces.clear()
+    await this.chromium.close()
   }
 }

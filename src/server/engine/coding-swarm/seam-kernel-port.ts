@@ -106,6 +106,7 @@ import {
   roundCancelOf,
   roundHopAdmission,
   type RoundLeaseAttribution as RoundLeases,
+  workerAssignmentIdOf,
 } from './seam-worker-identity.ts'
 
 /**
@@ -335,6 +336,8 @@ export function createSeamRoundCustody(
       }
     },
     holdDeadline: leaseToken => broker.quiesceHoldDeadline(st.runId, leaseToken),
+    // The same mint `kovo.http` (live-egress) and `user.loginAs` (credential vault) key the round jar under.
+    assignmentOf: caller => workerAssignmentIdOf(workerId, caller),
   }
   const endSession: ProveSessionEnd = session => {
     const jars = broker.releaseRoundSessionJar(st.runId, roundSessionBrokerHandle(session))

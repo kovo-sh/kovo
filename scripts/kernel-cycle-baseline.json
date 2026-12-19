@@ -223,8 +223,7 @@
         "value:src/server/kernel/oracles/tenancy-visibility.ts"
       ],
       "src/server/kernel/oracles/file-boundary.ts": [
-        "value:src/server/kernel/oracles/file-boundary-async.ts",
-        "value:src/server/kernel/oracles/zip-boundary-parse.ts"
+        "value:src/server/kernel/oracles/file-boundary-async.ts"
       ],
       "src/server/kernel/oracles/header-contract.ts": [
         "typeOnly:src/server/kernel/oracles/universal-impact.ts",

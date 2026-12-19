@@ -562,12 +562,14 @@ function plantedSmallDomainRowOf(
 
 /**
  * Arms the causal request of a served cross-tenant write that carries exactly one host delta mint. The third-tenant
- * control is armed last (it may send one replay), after every side-effect-free producer held.
+ * control is armed last (it may send one replay), after every side-effect-free producer held. `canaryCustody` is the
+ * caller's own custody: `owner_canary_veto` re-judges a legacy canary confirmation, `standalone` confirms alone.
  */
 export async function armCausalTenancyDelta(
   core: ProveHostCore,
   state: RoundState,
   claim: CausalDeltaClaim,
+  canaryCustody: CrossTenantDeltaRequest['canaryCustody'],
 ): Promise<CausalTenancyDelta> {
   const mint = probeDeltaMint(state.deltaMints.values(), claim.probe)
   // K6: a write with no 128-bit mint may still be a small-domain (boolean / enum / small-integer) transition.
@@ -636,6 +638,7 @@ export async function armCausalTenancyDelta(
       priorRunExchanges: run.kind === 'run_window' ? run.priorRunExchanges : [],
       freshTenant: FRESH_TENANTS_UNATTESTED,
     },
+    canaryCustody,
     ...(actorTenant === null
       ? {}
       : entityTenantOf(claim, docOf(claim.create), ownerTenantId, actorTenant)),

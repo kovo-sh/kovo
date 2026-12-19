@@ -37,7 +37,9 @@ import {
   SETUP_STEPS,
   statusData,
 } from './setup-state.mjs'
+import { assertSameApp, probeRunningApp, registerRunningApp } from './setup-app.mjs'
 import { acquireSetupLock, activeSetupRun } from './setup-lock.mjs'
+import { readyReport } from './setup-ready.mjs'
 import { chooseLinuxRuntime, runtimeChoiceDeps, runtimeFlag, withNote } from './setup-runtime.mjs'
 import { appendSetupLog } from './setup-log.mjs'
 import { restartStatusWithSignIn, settleSkippedSignIn } from './signin-failure.mjs'
@@ -274,6 +276,17 @@ async function pickApp(ctx, flags, deps, interactive) {
       fixes,
       candidates,
     }
+  if (result.app.kind === 'url') {
+    const probe = await deps.probeRunningApp(ctx, result.app.origin)
+    if (probe.kind === 'unreachable')
+      return {
+        kind: 'needs_human',
+        reason: `Kovo could not reach ${result.app.origin} from this computer (${probe.reason}). Start the app, or ` +
+          'check the URL, then run setup again with the same --app-url.',
+        fixes,
+        candidates,
+      }
+  }
   const app =
     result.app.kind === 'url'
       ? { kind: 'url', url: result.app.origin }
@@ -310,6 +323,8 @@ const setupDeps = {
   stopSignInListener,
   recordListenerFailure,
   pickApp,
+  probeRunningApp,
+  registerRunningApp,
   startImagePrefetch,
   notify: (ctx, title, body, url) => windows.notify(runtimeCommandContext(ctx), title, body, url),
   openDashboard: (ctx, url) => windows.openDashboard(runtimeCommandContext(ctx), url),
@@ -414,6 +429,9 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   const chosen = await chooseLinuxRuntime(ctx, flags, deps, home, state)
   state = chosen.state
   const emit = withNote(recordEmit, chosen.note)
+  const requestedApp = explicitApp(flags)
+  if (requestedApp !== undefined && isPassed(state.steps.app) && state.app !== null)
+    await assertSameApp(ctx, requestedApp, state.app, deps.gitTopLevel)
   if ((flags['restart-now'] || flags['restart-later']) && !state.restartPending) {
     throw new CliError('Kovo is not waiting for a Windows restart.', { exitCode: 8 })
   }
@@ -432,19 +450,12 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
   if (live.kind !== 'live') return emitStart(emit, state, 'start', live)
   state = (await recheckModelCredit(ctx, home, state, deps.testModel)).state
   const lab = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce)
-  if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
-  if (lab.kind === 'failed') {
-    const data = { ...statusData(state), ...labData(lab.result), restored: false }
-    const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
-    return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
-      remediation('Boot the lab again', LAB_BOOT),
-    ])
-  }
+  if (lab.kind !== 'live') return emitLabRevival(emit, state, lab)
   const finishSkipped = flags['model-key'] || flags['key-stdin']
   // A skipped key, or a saved one without credit (a new sign-in can pick a higher per-key limit).
   if (finishSkipped && (state.steps.model_key.status === 'skipped' || creditWarning(state) !== null)) {
     show('model_key', true)
-    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(home, ctx.now()))
+    const outcome = modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
     // A redo only records success: the skipped record keeps later steps valid until the key is saved.
     if (outcome.kind !== 'done')
       return emit(
@@ -509,7 +520,7 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       case 'model_key': {
         outcome = flags['skip-model-key']
           ? { kind: 'skipped', reason: 'Skipped. Add an OpenRouter key later in the dashboard.' }
-          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(home, ctx.now()))
+          : modelOutcome(await connectModel(ctx, home, flags, deps), liveSignInUrl(ctx, home, flags))
         break
       }
       case 'app': {
@@ -528,7 +539,11 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       }
       case 'lab_boot': {
         if (state.app.kind === 'url') {
-          outcome = completed({ kind: 'skipped', url: state.app.url })
+          const project = await deps.registerRunningApp(ctx, localConnection(local, home), state.app.url)
+          outcome =
+            project.kind === 'registered'
+              ? completed({ kind: 'skipped', url: state.app.url, projectId: project.projectId })
+              : failed(project.reason, [remediation('Retry registering the app', STEP_COMMAND_RESUME)])
           break
         }
         const source = await labSource(ctx, deps, runtime, state.app.path)
@@ -585,28 +600,38 @@ async function runSetup(ctx, flags, deps, home, interactive, show, recordEmit) {
       outcome.fixes ?? outcome.remediation ?? [remediation(outcome.action)],
     )
   }
+  // The steps this call ran (e.g. `start` after an engine switch) may have left a booted lab down: never report ready
+  // before the lab answers again.
+  if (!revivedOnly) {
+    const after = await reviveOrRebootLab(ctx, local, home, state, deps, runtime, deadline, announce)
+    if (after.kind !== 'live') return emitLabRevival(emit, state, after)
+  }
   // A revive that ends ready records a fresh `ready`: the window a failed revive left open closes on that signal.
   if (revivedOnly) state = advance(home, 'ready', completed(state.steps.ready.details), ctx.now())
   const ready = state.steps.ready.details
-  const fixes = [
-    ...(ready.delivered ? [] : [remediation('Get a fresh one-time sign-in link', 'kovo login --json')]),
+  const report = await readyReport(ctx, ready, () => deps.mintPairingLink(ctx, localConnection(ctx, home)))
+  return emit('ok', report.message, { ...statusData(state), ...ready, ...report.data }, [
+    ...report.fixes,
     ...skippedFixes(state),
-  ]
-  return emit(
-    'ok',
-    ready.delivered
-      ? `Kovo is ready. Dashboard ${ready.dashboardUrl}`
-      : `Kovo is ready, but the browser did not open, so the dashboard is not open. ${ready.dashboardUrl} alone ` +
-          'needs a one-time sign-in link: run `kovo login --json` and open its link.',
-    { ...statusData(state), ...ready },
-    fixes,
-  )
+  ])
+}
+
+/** A lab revival that did not end live. @param {Exclude<import('./setup-jobs.mjs').LabRevival, { kind: 'live' | 'unrecorded' }>} lab */
+function emitLabRevival(emit, state, lab) {
+  if (lab.kind === 'running') return emitRunning(emit, state, 'lab_boot', lab.poll)
+  if (lab.kind !== 'failed') throw new CliError('Unexpected lab revival result.')
+  const data = { ...statusData(state), ...labData(lab.result), restored: false }
+  const hint = lab.result.kind === 'failed' ? lab.result.hint : 'reason' in lab.result ? lab.result.reason : ''
+  return emit('lab_boot_failed', `The lab stopped (for example after a restart) and Kovo could not restore it. ${hint}`, data, [
+    remediation('Boot the lab again', LAB_BOOT),
+  ])
 }
 
 /** True when setup booted a lab that no longer answers from Kovo's network, or that Kovo has no record of. */
 async function labIsDown(ctx, home, state, deps) {
   if (!isPassed(state.steps.lab_boot) || !state.app || state.app.kind === 'url') return false
-  return (await deps.labLive(ctx, deps.labEngine(ctx, home), home, state.app.path)).kind !== 'live'
+  const deadline = ctx.now() + JOB_WAIT_MS
+  return (await deps.labLive(ctx, deps.labEngine(ctx, home), home, state.app.path, deadline)).kind !== 'live'
 }
 
 /**
