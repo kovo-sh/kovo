@@ -57,7 +57,12 @@ export interface SqliteAutoRun {
 }
 
 /** Runs the real CLI once against a fresh lab DB seeded by `seedSql` (exec'd on an empty SQLite file). */
-export async function runSqliteAuto(t: TestContext, root: string, seedSql: string, run: SqliteAutoRun) {
+export async function runSqliteAuto(
+  t: TestContext,
+  root: string,
+  seedSql: string,
+  run: SqliteAutoRun,
+) {
   const dir = mkdtempSync(join(root, 'cli-'))
   const dbFile = join(dir, 'lab.sqlite')
   const db = new DatabaseSync(dbFile)

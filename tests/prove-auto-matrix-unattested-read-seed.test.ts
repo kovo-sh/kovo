@@ -97,7 +97,11 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'fix
   return { origin: listener.origin, hits }
 }
 
-async function proveHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'fixed', alice: PersonaSeeds) {
+async function proveHost(
+  t: Pick<TestContext, 'after'>,
+  twin: 'vulnerable' | 'fixed',
+  alice: PersonaSeeds,
+) {
   const app = await startApp(t, twin)
   const origin = app.origin
   const grant: Grant = {
@@ -226,7 +230,10 @@ describe('kovo-db-plant --adopt-bundle-markers -> explore auto-matrix -> untouch
     const out = await explore(`await kovo.http('alice', '/api/notes/7301')`)
     const [row] = out.autoMatrix ?? []
     assert.equal(row?.verdict.kind, 'rejected', JSON.stringify(row))
-    assert.equal(row?.verdict.kind === 'rejected' && row.verdict.reasonCode, 'auto_matrix_no_wire_leak')
+    assert.equal(
+      row?.verdict.kind === 'rejected' && row.verdict.reasonCode,
+      'auto_matrix_no_wire_leak',
+    )
     assert.ok(probesOn(app.hits, '/api/notes/7301') > 0, 'the sweep ran (non-vacuous)')
   })
 })
@@ -248,7 +255,11 @@ describe('5) notePlantedAnchors counts sealed db_plant_custody markers only', ()
       markers: [ALICE_MARKER, STAFF_MARKER],
       rows: [],
     })
-    const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: PROBE_ONLY })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: PROBE_ONLY,
+    })
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.equal(counter('auto_matrix.planted_anchor_hint'), 0)
     assert.ok(!String(out.hint ?? '').includes('planted_owners='), String(out.hint))
@@ -259,7 +270,11 @@ describe('5) notePlantedAnchors counts sealed db_plant_custody markers only', ()
       markers: [ALICE_MARKER, STAFF_MARKER],
       rows: [SEALED_ROW],
     })
-    const out = await host.runProofScript({ oracle: 'tenancy_canary', mode: 'read', script: PROBE_ONLY })
+    const out = await host.runProofScript({
+      oracle: 'tenancy_canary',
+      mode: 'read',
+      script: PROBE_ONLY,
+    })
     assert.equal(out.reasonCode, 'missing_host_victim_canary', JSON.stringify(out))
     assert.equal(counter('auto_matrix.planted_anchor_hint'), 1)
     const hint = String(out.hint ?? '')

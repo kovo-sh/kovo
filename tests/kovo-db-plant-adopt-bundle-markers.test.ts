@@ -113,7 +113,10 @@ describe('kovo-db-plant --adopt-bundle-markers (real process)', () => {
       handles: HANDLES,
     })
     assert.equal(partial.res.status, ADOPTION_PARTIAL_EXIT_CODE, partial.res.stdout)
-    assert.match(partial.res.stderr, /--adopt-markers: not every marker .* \(partial: 1 adopted, 1 not\)/u)
+    assert.match(
+      partial.res.stderr,
+      /--adopt-markers: not every marker .* \(partial: 1 adopted, 1 not\)/u,
+    )
   })
 
   test('4) an explicit marker refused alone exits 1 (failed), the bundle-derived row is still written', async t => {
@@ -151,8 +154,14 @@ describe('bundleAdoptMarkers / adoptionExitOf (pure)', () => {
     const explicit = [{ persona: 'alice', plaintext: BOB_MARKER, ownerReadback: '/notes/{pk}' }]
     const derived = bundleAdoptMarkers(
       [
-        { ...entry('alice', [ALICE_MARKER, ALICE_MARKER, BOB_MARKER, 'seed-note-1', STAFF_MARKER]) },
-        { handle: 'bob', canaryMarkers: [STAFF_MARKER], plantedRows: [{ ...ALICE_ROW, plaintext: STAFF_MARKER }] },
+        {
+          ...entry('alice', [ALICE_MARKER, ALICE_MARKER, BOB_MARKER, 'seed-note-1', STAFF_MARKER]),
+        },
+        {
+          handle: 'bob',
+          canaryMarkers: [STAFF_MARKER],
+          plantedRows: [{ ...ALICE_ROW, plaintext: STAFF_MARKER }],
+        },
       ] as never,
       explicit,
     )
@@ -163,15 +172,24 @@ describe('bundleAdoptMarkers / adoptionExitOf (pure)', () => {
   })
 
   test('bundle-only: an engine failure exits 1, any other skip continues', () => {
-    assert.deepEqual(adoptionExitOf({ kind: 'skipped', reason: 'engine_unavailable', detail: 'x' }, 0), {
-      kind: 'exit',
-      code: 1,
-      diagnostic: 'kovo-db-plant: --adopt-bundle-markers: engine_unavailable\n',
-    })
     assert.deepEqual(
-      adoptionExitOf({ kind: 'skipped', reason: 'outside_lab_provenance', detail: 'x' } as never, 0),
+      adoptionExitOf({ kind: 'skipped', reason: 'engine_unavailable', detail: 'x' }, 0),
+      {
+        kind: 'exit',
+        code: 1,
+        diagnostic: 'kovo-db-plant: --adopt-bundle-markers: engine_unavailable\n',
+      },
+    )
+    assert.deepEqual(
+      adoptionExitOf(
+        { kind: 'skipped', reason: 'outside_lab_provenance', detail: 'x' } as never,
+        0,
+      ),
       { kind: 'continue' },
     )
-    assert.equal(adoptionExitOf({ kind: 'skipped', reason: 'engine_unavailable', detail: 'x' }, 1).kind, 'exit')
+    assert.equal(
+      adoptionExitOf({ kind: 'skipped', reason: 'engine_unavailable', detail: 'x' }, 1).kind,
+      'exit',
+    )
   })
 })
