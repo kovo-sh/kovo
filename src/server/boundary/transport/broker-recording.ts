@@ -51,6 +51,7 @@ import {
 import { runScopeKey } from './broker-jar-scope.ts'
 import type { WebsocketTransport } from './broker-ws.ts'
 import { BrokerWireAuthCustody } from './wire-auth-atoms.ts'
+import { RedeemedTokenAllowlist } from './broker-redeemed-tokens.ts'
 import { WsConversationCustody } from './broker-ws-plane1-custody.ts'
 import { RunWireEventLogs } from '../../host-wire-event-log.ts'
 import type { BrokerOptions, Grant, RequestBroker, Transport } from './broker.ts'
@@ -137,6 +138,8 @@ export abstract class BrokerRecordingBase {
   protected readonly authCustody = new PersonaAuthCustody()
   /** C92 M1/M4: run-scoped wire-auth HMAC keys + host JWS derivation ledger (released on `disposeRun`). */
   protected readonly wireAuthCustody = new BrokerWireAuthCustody()
+  /** `(run, round, origin)` allowlist of captured non-vault token digests an anonymous caller may redeem. */
+  protected readonly redeemedTokens = new RedeemedTokenAllowlist()
   /** C100 M2: each run's ONE sealed wire-event log, shared by HTTP exchanges and WS conversations (`disposeRun`). */
   protected readonly wireEventLogs = new RunWireEventLogs()
   /** C91 M1/M3: WS Plane-1 credential custody, recording on the run's shared wire-event log. */

@@ -206,6 +206,9 @@ export abstract class BrokerHttpBase extends BrokerAdmissionBase {
           ...(admissionReq.isLedgerDerivedJws
             ? { isLedgerDerivedJws: admissionReq.isLedgerDerivedJws }
             : {}),
+          ...(admissionReq.isRedeemedToken
+            ? { isRedeemedToken: admissionReq.isRedeemedToken }
+            : {}),
         })),
     }
     const ephemeralObservedAuth = Boolean(decision.ephemeralObservedAuth)

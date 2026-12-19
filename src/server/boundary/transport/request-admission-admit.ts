@@ -572,6 +572,9 @@ function admitCallerHeaders(
       ...(kind !== 'websocket' && request.isLedgerDerivedJws
         ? { isLedgerDerivedJws: request.isLedgerDerivedJws }
         : {}),
+      ...(kind !== 'websocket' && request.isRedeemedToken
+        ? { isRedeemedToken: request.isRedeemedToken }
+        : {}),
     })
     if (!hdrCheck.ok) {
       return build(

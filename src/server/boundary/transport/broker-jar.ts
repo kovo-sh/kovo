@@ -287,6 +287,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       this.tearDownSessionJar(key, 'round_released')
       released += 1
     }
+    this.redeemedTokens.releaseRound(runKey, session)
     return released
   }
 
@@ -311,9 +312,11 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
       case 'all_runs_shutdown':
         for (const key of [...this.sessionJars.keys()]) this.tearDownSessionJar(key, 'run_purged')
         this.ephemeralTokenDigestsByRun.clear()
+        this.redeemedTokens.clear()
         return
       case 'run':
         this.ephemeralTokenDigestsByRun.delete(scope.runId)
+        this.redeemedTokens.disposeRun(scope.runId)
         for (const [key, jar] of [...this.sessionJars.entries()]) {
           if (jar.runId === scope.runId) this.tearDownSessionJar(key, 'run_purged')
         }
@@ -327,6 +330,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
   }
 
   private purgeRunOriginCustody(runId: RunScopeKey, origin: string): RunOriginPurgeTally {
+    this.redeemedTokens.purgeRunOrigin(runId, origin)
     const tokens = this.ephemeralTokenDigestsByRun.get(runId)
     if (tokens) {
       for (const [digest, meta] of tokens.entries())

@@ -230,7 +230,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     return jar && url ? syncObservedJarCsrf(this.jarCaptureHost(), jar, url, token, source) : null
   }
 
-  private collectVaultSecretDigests(req: BrokerHttpRequest, grant: Grant): Set<string> {
+  protected collectVaultSecretDigests(req: BrokerHttpRequest, grant: Grant): Set<string> {
     const digests = new Set<string>()
     for (const s of this.collectRequestSecrets(req, grant)) addVaultSecretDigests(digests, s.value)
     for (const s of this.getRegisteredSecrets(this.resolveScopeRunKey(req, grant)))

@@ -103,6 +103,8 @@ export function isSyntheticInvalidBearerHeader(
  *   broker custody); any other signed token is denied, so a leaked or copied real credential can never ride the caller
  *   plane as a forgery;
  * - `observed_ephemeral`: an H-8 provenance-bound token observed in an in-scope response of this run;
+ * - `redeemed_artifact`: a captured non-vault artifact token registered for this request's `(run, round, origin)`
+ *   (wire provenance `ephemeral_observed`: an in-run captured value, never a caller self-minted forgery);
  * - `denied`.
  */
 type CallerAuthAdmission =
@@ -110,6 +112,7 @@ type CallerAuthAdmission =
   | { readonly kind: 'unsecured_jws' }
   | { readonly kind: 'ledger_derived_jws' }
   | { readonly kind: 'observed_ephemeral' }
+  | { readonly kind: 'redeemed_artifact' }
   | { readonly kind: 'denied' }
 
 function classifyCallerAuthorization(
@@ -135,6 +138,8 @@ function classifyCallerAuthorization(
   }
   if (bearer && options.isAuthorizedEphemeralBearer?.(bearer.sha256) === true)
     return { kind: 'observed_ephemeral' }
+  if (bearer && options.isRedeemedToken?.(bearer.sha256) === true)
+    return { kind: 'redeemed_artifact' }
   return { kind: 'denied' }
 }
 
@@ -197,6 +202,7 @@ export function validateCallerHeaders(
         case 'ledger_derived_jws':
           break
         case 'observed_ephemeral':
+        case 'redeemed_artifact':
           ephemeralObservedAuth = true
           break
         case 'denied':

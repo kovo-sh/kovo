@@ -77,6 +77,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
   protected abstract isLedgerDerivedJwsAdmitted(
     ...args: Parameters<RequestBroker['isLedgerDerivedJwsAdmitted']>
   ): ReturnType<RequestBroker['isLedgerDerivedJwsAdmitted']>
+  protected abstract isRedeemedTokenAdmitted(
+    ...args: Parameters<RequestBroker['isRedeemedTokenAdmitted']>
+  ): ReturnType<RequestBroker['isRedeemedTokenAdmitted']>
 
   /**
    * Admission lease wrapper. Callers arm the per-request wire deadline only AFTER this returns, so Retry-After / token /
@@ -483,6 +486,9 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
     const isLedgerDerivedJws = grant
       ? (digest: string) => this.isLedgerDerivedJwsAdmitted(runKey, digest, req, grant)
       : undefined
+    const isRedeemedToken = grant
+      ? (digest: string) => this.isRedeemedTokenAdmitted(runKey, digest, req, grant)
+      : undefined
     const personaHandle = req.persona ?? req.personaHandle ?? null
     const isolatedPersonaSession =
       resolveIsolatedSessionKey(req, {
@@ -506,6 +512,7 @@ export abstract class BrokerAdmissionBase extends BrokerCircuitBase {
       stripPseudoHeaders,
       ...(isAuthorizedEphemeralBearer ? { isAuthorizedEphemeralBearer } : {}),
       ...(isLedgerDerivedJws ? { isLedgerDerivedJws } : {}),
+      ...(isRedeemedToken ? { isRedeemedToken } : {}),
       isRaceBurst: opts.raceBurst === true,
       runId: req.runId,
       assignmentId: req.assignmentId,
