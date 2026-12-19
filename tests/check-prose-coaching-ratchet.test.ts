@@ -72,7 +72,7 @@ test('the current tree passes and both gate entry points use the new checker', (
     false,
   )
   // The baseline's derived data route traces it through its reader (the checker, naming it by path), which this
-  // suite imports; the real-graph selection is pinned once in tests/scripts-json-selector-coverage.test.ts.
+  // suite imports.
   assert.equal(dataFileRoute(BASELINE)?.mode, 'referrers')
   assert.ok(readFileSync(join(ROOT, SCRIPT), 'utf8').includes(`'${BASELINE}'`))
   // A ratchet baseline routes through its readers only, never escalating the train to a full run.
