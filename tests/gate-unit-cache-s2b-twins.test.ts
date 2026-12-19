@@ -203,12 +203,36 @@ test('kernel latch twin: a latched consult never reuses a byte-identical kernel 
   const t = kernelTwin('kernel-latch')
   assert.deepEqual(t.run(), { would: 'miss', reason: 'no_entry' })
   assert.equal(t.run().would, 'hit')
-  const latched = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: t.cache, KOVO_GATE_UNIT_CONSULT: 'latched' }
-  const s = openGateUnitSession({ lane: 'twin', root: t.root, jobs: 1, env: latched, log: () => {} })
+  const latched = {
+    KOVO_GATE_UNIT_CACHE: 'shadow',
+    KOVO_CACHE_DIR: t.cache,
+    KOVO_GATE_UNIT_CONSULT: 'latched',
+  }
+  const s = openGateUnitSession({
+    lane: 'twin',
+    root: t.root,
+    jobs: 1,
+    env: latched,
+    log: () => {},
+  })
   assert.ok(s)
   const env = { PATH }
-  const unit = s.begin({ name: 'unit', argv: ['unit.mjs'], env, tempRoots: [], inputs: [], runs: [] })
-  const r = runTracedUnit(unit, { tracer: t.tracer, execArgv: [], script: 'unit.mjs', args: [], cwd: t.root, env })
+  const unit = s.begin({
+    name: 'unit',
+    argv: ['unit.mjs'],
+    env,
+    tempRoots: [],
+    inputs: [],
+    runs: [],
+  })
+  const r = runTracedUnit(unit, {
+    tracer: t.tracer,
+    execArgv: [],
+    script: 'unit.mjs',
+    args: [],
+    cwd: t.root,
+    env,
+  })
   assert.equal(r.status, 0)
   assert.deepEqual(r.lookup, { would: 'miss', reason: 'consult_latched:coordinator' })
 })

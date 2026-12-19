@@ -485,8 +485,12 @@ export function openGateUnitSession(o: {
             }
             overheadMs += performance.now() - t0
             let extra = ''
-            if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON)) kernelStats.fresh += 1
-            const kernelHit = l.would === 'hit' && looked?.matched ? kernelReads(h.kernel, looked.matched.reads) : null
+            if (l.would === 'fresh' && l.reason.startsWith(KERNEL_READ_REASON))
+              kernelStats.fresh += 1
+            const kernelHit =
+              l.would === 'hit' && looked?.matched
+                ? kernelReads(h.kernel, looked.matched.reads)
+                : null
             if (kernelHit?.kind === 'blob_eq') {
               kernelStats.blobEqHit += 1
               extra = ` kernel_blob_eq=${kernelHit.reads.length}`
@@ -719,7 +723,8 @@ function classify(h: HostFacts, pre: Lookup, trace: Trace): Lookup {
   if (trace.kind === 'tainted')
     return { would: 'uncacheable', reason: taintReason(trace.taints[0]!) }
   const kernel = kernelReads(h.kernel, trace.reads)
-  if (kernel.kind === 'bedrock') return { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel.path}` }
+  if (kernel.kind === 'bedrock')
+    return { would: 'fresh', reason: `${KERNEL_READ_REASON}${kernel.path}` }
   return pre
 }
 
