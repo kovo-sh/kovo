@@ -17,7 +17,9 @@
  * read) a principal of ANOTHER tenant sent (host persona custody) arms the `cross_tenant` boundary instead:
  * `victim_tenancy` on the victim arm under a `peer_denied` control, the shared third-tenant broker's denial of the
  * exposure's exact request (`armThirdTenantDenialControl`: recorded after the victim arm, else replayed once; a served
- * third tenant voids it). Whether the victim arm owns the disclosed target is the kernel's call alone: a privileged
+ * third tenant voids it); CC-R4 Item 3: that peer's served same-operation twin before the victim arm upgrades it to the
+ * capability-witnessed `canonical_op_denied` (`thirdTenantControlOf`, the write side's planner). Whether the victim
+ * arm owns the disclosed target is the kernel's call alone: a privileged
  * reader of a projection need not own the entity it reads, so the kernel refuses a cross-tenant projection
  * (`victim_not_target_owner`); the host never pre-judges it.
  * The host never judges a status, a body or a leaf: the kernel seals the ledger, mints every arm and decides. Each
@@ -31,6 +33,7 @@ import { visibilityDenialArms, type SensitiveDisclosureCausalRequest } from '../
 import { armThirdTenantDenialControl } from './auto-armer/families/auth-and-controls.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { derivePersonaTenancy, type ForeignPeerControlOutcome } from './prove-causal-arm-broker.ts'
+import { thirdTenantControlOf } from './prove-cross-tenant-control-planner.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -309,10 +312,17 @@ async function crossTenantBoundary(
     recorded: state.exchanges,
   })
   if (!peer.ok) return unarmed({ kind: 'third_tenant_control_missing', reason: peer.reason })
+  // CC-R4 Item 3 (read side): the denied peer's served same-operation twin before the victim arm cites
+  // `canonical_op_denied`, exactly as the write-side small-domain outsider; any other shape keeps `peer_denied`.
+  const third = thirdTenantControlOf(state.exchanges, { create: victim, probe }, peer)
+  const { exchangeId: ctrl, tenancy } = third
   return {
     dimension: 'cross_tenant',
     probe: probe.exchangeId,
-    control: { kind: 'peer_denied', ctrl: peer.exchangeId, tenancy: peer.tenancy },
+    control:
+      third.kind === 'canonical_op_denied'
+        ? { kind: 'canonical_op_denied', ctrl, peerOwn: third.peerOwn, tenancy }
+        : { kind: 'peer_denied', ctrl, tenancy },
     entitlement: { kind: 'victim_tenancy', victim: victim.exchangeId, tenancy: 'cross_tenant' },
   }
 }
@@ -331,9 +341,13 @@ function withheldPairOf(
   return { served: at(pair.served).exchangeId, withheld: at(pair.withheld).exchangeId }
 }
 
-/** The arms the boundary's custody cites (the third-tenant denial, the peer, or the served / withheld pair). */
+/** The arms the boundary's custody cites (the third-tenant denial and twin, the peer, or the served / withheld pair). */
 function custodyIds(b: SensitiveDisclosureBinding['boundary']): readonly string[] {
-  if (b.dimension === 'cross_tenant') return [b.control.ctrl, b.entitlement.victim]
+  if (b.dimension === 'cross_tenant') {
+    const c = b.control
+    const twin = c.kind === 'canonical_op_denied' ? [c.peerOwn] : []
+    return [c.ctrl, ...twin, b.entitlement.victim]
+  }
   const c = b.control
   return c.kind === 'same_request_withheld'
     ? [c.served, c.withheld, b.entitlement.victim]

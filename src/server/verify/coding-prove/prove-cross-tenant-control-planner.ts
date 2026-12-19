@@ -160,7 +160,7 @@ export type ThirdTenantControlPlan =
  */
 export function thirdTenantControlOf(
   exchanges: readonly RecordedProveExchange[],
-  claim: ControlClaim,
+  claim: Pick<ControlClaim, 'create' | 'probe'>,
   outsider: Extract<ForeignPeerControlOutcome, { readonly ok: true }>,
 ): ThirdTenantControlPlan {
   const { probe } = claim
