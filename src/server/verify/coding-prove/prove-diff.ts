@@ -206,14 +206,16 @@ function attributedExchange(label: DiffArmLabel, run: DiffPhaseRun): RecordedPro
     throw misuse(`${label} returned a page response that is not its attributed request`)
   }
   if (resolved.kind === 'resolved') return resolved.exchange
-  throw misuse(`${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`)
+  throw misuse(
+    `${causalSlotRefusalMessage(label, resolved.refusal)}${pageHintOf(resolved.refusal)}`,
+  )
 }
 
 /** The browser half of a refusal's fix: where a page's requests belong, and how a noisy page names its request. */
 function pageHintOf(refusal: CausalSlotRefusal): string {
   switch (refusal.kind) {
     case 'no_exchange':
-      return ' (a page\'s requests belong to the phase that opened it: call user.newPage() inside the phase)'
+      return " (a page's requests belong to the phase that opened it: call user.newPage() inside the phase)"
     case 'ambiguous_reads':
       return ', else the page response it returns (`return await page.waitForResponse(...)`)'
     case 'mixed_jar_lineage':
@@ -241,7 +243,9 @@ async function runDiffPhase(phase: DiffPhase, fn: () => Promise<unknown>): Promi
   return {
     value: unboxRealmValue(ran.value),
     // One causal axis: the round's commit `seq` interleaves the phase's script hops and its page hops.
-    recorded: [...ran.recorded, ...arm.pageHops.map(h => h.recorded)].toSorted((a, b) => a.seq - b.seq),
+    recorded: [...ran.recorded, ...arm.pageHops.map(h => h.recorded)].toSorted(
+      (a, b) => a.seq - b.seq,
+    ),
     redirects,
     unrecordedPageHops: arm.unrecordedPageHops,
   }
