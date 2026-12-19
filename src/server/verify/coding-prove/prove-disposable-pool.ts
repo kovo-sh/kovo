@@ -138,11 +138,24 @@ export interface DisposableRunPool {
  * a retired slot. Only runs with a configured pool persona hold an entry; each is bounded by the run's persona set and
  * dropped with the run scope ({@link disposeRunVaultPoolSlots}, registered by the run composition root).
  */
-const runVaultSlots = new Map<string, Map<string, VaultDisposableSlot>>()
+class RunVaultSlots {
+  private readonly byRun = new Map<string, Map<string, VaultDisposableSlot>>()
+  /** The run's slots (a fresh map when the run has none yet; kept only once it holds a pool persona). */
+  slotsOf(runId: string): Map<string, VaultDisposableSlot> {
+    return this.byRun.get(runId) ?? new Map<string, VaultDisposableSlot>()
+  }
+  keep(runId: string, slots: Map<string, VaultDisposableSlot>): void {
+    if (slots.size > 0) this.byRun.set(runId, slots)
+  }
+  disposeRun(runId: string): void {
+    this.byRun.delete(runId)
+  }
+}
+const runVaultSlots = new RunVaultSlots()
 
 /** Run-scope disposer: the run's lab container and volume are gone, so its pool users start a fresh generation. */
 export function disposeRunVaultPoolSlots(runId: string): void {
-  runVaultSlots.delete(runId)
+  runVaultSlots.disposeRun(runId)
 }
 
 /**
@@ -154,12 +167,12 @@ export function openDisposableRunPool(
   personas: readonly { readonly id: string; readonly lifecycle?: PersonaLifecycle }[],
 ): DisposableRunPool {
   let ordinal = 0
-  const vaultUsers = runVaultSlots.get(runId) ?? new Map<string, VaultDisposableSlot>()
+  const vaultUsers = runVaultSlots.slotsOf(runId)
   for (const p of personas) {
     if (p.lifecycle !== 'round_owned_disposable' || vaultUsers.has(p.id)) continue
     vaultUsers.set(p.id, { kind: 'unused' })
   }
-  if (vaultUsers.size > 0) runVaultSlots.set(runId, vaultUsers)
+  runVaultSlots.keep(runId, vaultUsers)
   return { nextOrdinal: () => ordinal++, retired: new Map(), pinned: new WeakMap(), vaultUsers }
 }
 
