@@ -54,7 +54,6 @@ const LOCK_OPTS = {
   busyCode: 'KERNEL_REVIEW_ROUTE_BUSY',
 } as const
 
-
 /** The one reviewer-route decision of a post-merge kernel review. */
 export type KernelReviewRoute =
   | { readonly kind: 'opus' }
@@ -166,7 +165,6 @@ export function classifyReviewerSessionEnd(r: {
   return { kind: 'fault', transport: false, detail: `redblue status=${r.status} exit=${r.exit}` }
 }
 
-
 /**
  * The typed Opus outage in a reviewer session's output, else null. Claude reports a failed API call as
  * `API Error: <http status> <error JSON>`. The outage is HTTP 429 (quota) or 503 (the gateway's pinned account
@@ -221,7 +219,6 @@ function* stringLeaves(v: unknown): Generator<string> {
   else if (v && typeof v === 'object') for (const x of Object.values(v)) yield* stringLeaves(x)
 }
 
-
 const routePath = (stateDir: string) => join(stateDir, KERNEL_REVIEW_ROUTE_FILE)
 const EMPTY: RouteDoc = {
   schema: SCHEMA,
@@ -254,7 +251,9 @@ function parseSafetyStops(raw: unknown): Record<string, SafetyStop> {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) return out
   for (const [id, v] of Object.entries(raw as Record<string, unknown>)) {
     const e = (v ?? {}) as Record<string, unknown>
-    const tiers = Array.isArray(e.tiers) ? LADDER.filter(t => (e.tiers as unknown[]).includes(t)) : []
+    const tiers = Array.isArray(e.tiers)
+      ? LADDER.filter(t => (e.tiers as unknown[]).includes(t))
+      : []
     if (tiers.length === 0) continue
     out[id] = {
       tiers,
@@ -275,7 +274,8 @@ function readDoc(stateDir: string): ReadState {
     cyberOutage: { kind: 'none' },
   })
   const file = routePath(stateDir)
-  if (!existsSync(file)) return { doc: EMPTY, outage: { kind: 'none' }, cyberOutage: { kind: 'none' } }
+  if (!existsSync(file))
+    return { doc: EMPTY, outage: { kind: 'none' }, cyberOutage: { kind: 'none' } }
   let d: Record<string, unknown>
   try {
     d = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
@@ -455,7 +455,8 @@ export function recordReviewerSessionEnd(o: {
         const prior = doc.safetyStops[o.reviewId]?.tiers ?? []
         const tiers = LADDER.filter(t => t === tier || prior.includes(t))
         const safetyStops = { ...doc.safetyStops, [o.reviewId]: { tiers, at, detail } }
-        const held = key !== null && doc[key] !== null ? { [key]: { ...doc[key]!, checkedAt: at } } : {}
+        const held =
+          key !== null && doc[key] !== null ? { [key]: { ...doc[key]!, checkedAt: at } } : {}
         const note = `tier=${kernelReviewerTier(o.route)} safety_stop escalate=${nextTier(tiers)}`
         return { doc: { ...doc, ...held, safetyStops }, value: note }
       })
@@ -499,5 +500,9 @@ export function kernelReviewRouteStatusLines(stateDir: string): string[] {
     ([id, s]) =>
       `    ${id}: safety_stop tiers=${s.tiers.join(',')} escalate=${nextTier(s.tiers)} at=${s.at} (${s.detail})`,
   )
-  return [`  kernel_review_route: ${outageLine('opus', outage)}${cyber}${last}`, ...inFlight, ...stops]
+  return [
+    `  kernel_review_route: ${outageLine('opus', outage)}${cyber}${last}`,
+    ...inFlight,
+    ...stops,
+  ]
 }

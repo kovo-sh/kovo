@@ -555,8 +555,16 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
   // never settled. A safety-stopped session's VERDICT text is never read: the review re-runs on the next tier.
   if (end.kind === 'quota_outage' || end.kind === 'safety_stop') {
     const at = Date.now()
-    const note = recordReviewerSessionEnd({ stateDir: resolveStateDir(o.env), reviewId: o.id, route: o.route, end, now: at })
-    o.say(`[kernel-post-merge-review] R305_POST_MERGE_REVIEWER_${end.kind.toUpperCase()} id=${o.id} ${note} ${end.detail}`)
+    const note = recordReviewerSessionEnd({
+      stateDir: resolveStateDir(o.env),
+      reviewId: o.id,
+      route: o.route,
+      end,
+      now: at,
+    })
+    o.say(
+      `[kernel-post-merge-review] R305_POST_MERGE_REVIEWER_${end.kind.toUpperCase()} id=${o.id} ${note} ${end.detail}`,
+    )
     const what = end.kind === 'safety_stop' ? 'reviewer safety stop' : 'reviewer outage'
     const reason = `${what}: ${end.detail}; ${note} (log ${logDir})`
     return { kind: 'error', reason, errorClass: 'transport_failed', gateFailures: [] }
@@ -662,8 +670,17 @@ async function runKernelPostMergeReview(
     const healthy = { kind: 'model', reviewId: rid, now: nowIso() } as const
     if (recordReviewerHealthy(stateDir, healthy, o.say) === 'recovered') await drainAfterRecovery(o)
     // A verdict ends its tier's outage (an hourly probe that got through) and drops the review's safety stops.
-    const verdict = { kind: 'verdict', status: result.kind === 'approved' ? 'approved' : 'exhausted' } as const
-    const note = recordReviewerSessionEnd({ stateDir, reviewId: o.id, route: o.route, end: verdict, now: Date.now() })
+    const verdict = {
+      kind: 'verdict',
+      status: result.kind === 'approved' ? 'approved' : 'exhausted',
+    } as const
+    const note = recordReviewerSessionEnd({
+      stateDir,
+      reviewId: o.id,
+      route: o.route,
+      end: verdict,
+      now: Date.now(),
+    })
     if (note.includes('_outage_cleared'))
       say('R305_POST_MERGE_OPUS_RECOVERED', `${note} (the R305-GEMINI-SPILLOVER outage is over)`)
     const late = `(settled by a concurrent run: ${result.kind} verdict not filed)`

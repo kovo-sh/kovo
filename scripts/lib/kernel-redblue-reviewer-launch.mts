@@ -60,7 +60,8 @@ export function reviewerLaunch(o: {
   readonly reviewerRoute: string | undefined
 }): SessionLaunch | string {
   if (o.reviewerRoute !== undefined) {
-    if (o.reviewerRoute !== 'cyber') return `--reviewer-route must be cyber, got "${o.reviewerRoute}"`
+    if (o.reviewerRoute !== 'cyber')
+      return `--reviewer-route must be cyber, got "${o.reviewerRoute}"`
     if (o.reviewerModel === KERNEL_REVIEW_NEON_MODEL || o.reviewerNode !== undefined)
       return '--reviewer-route cyber is an Opus reviewer: no Neon --reviewer-model or --reviewer-node'
     return {

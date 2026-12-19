@@ -230,7 +230,9 @@ function sessionOutage(route: SessionLaunch['route'], frame: SessionFrame): stri
   const text = `${frame.stdout}\n${frame.dispatchLog ?? ''}`
   const typed = parseOpusQuotaOutage(text)
   if (typed !== null || route === 'opus') return typed
-  return text.includes(`[dispatch-worker] ${CYBER_ENV_MISSING_REASON} `) ? CYBER_ENV_MISSING_REASON : null
+  return text.includes(`[dispatch-worker] ${CYBER_ENV_MISSING_REASON} `)
+    ? CYBER_ENV_MISSING_REASON
+    : null
 }
 
 /** The loop's dispatch placed on a pool node (see the module doc); faults are pushed to `faults`. */
@@ -343,7 +345,13 @@ export async function runPooledRedblue(o: {
 }> {
   const loop = (await import(LOOP)) as LoopModule
   const [faults, opusOutages, safetyStops]: [string[], string[], string[]] = [[], [], []]
-  const dispatch = poolRedblueDispatch({ pool: o.pool, faults, opusOutages, safetyStops, say: o.say })
+  const dispatch = poolRedblueDispatch({
+    pool: o.pool,
+    faults,
+    opusOutages,
+    safetyStops,
+    say: o.say,
+  })
   const res = await loop.runRedBlueLoop(o.argv, { env: o.env, dispatch })
   const transportFault = faults[0] ?? null
   return {

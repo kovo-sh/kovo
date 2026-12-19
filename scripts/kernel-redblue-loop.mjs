@@ -157,7 +157,8 @@ export function parseArgs(argv) {
     worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
     maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
     dispatchTimeoutMs: DEFAULT_DISPATCH_TIMEOUT_MS, stepTimeoutMs: DEFAULT_STEP_TIMEOUT_MS, fuzzAttested: undefined,
-    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined, reviewerNode: undefined, reviewerRoute: undefined,
+    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined, reviewerNode: undefined,
+    reviewerRoute: undefined,
     dryRun: false, help: false,
   }
   for (let i = 0; i < argv.length; i++) {

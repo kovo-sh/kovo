@@ -84,7 +84,13 @@ test('parseOpusQuotaOutage reads the typed 429/503 API error, also inside a stre
 test('no outage: Opus, without reading the AgY registry', () => {
   const nodes = () => assert.fail('registry read without an outage')
   const none = { kind: 'none' } as const
-  const d = decideKernelReviewRoute({ outage: none, cyberOutage: none, stopped: [], nodes, now: T0 })
+  const d = decideKernelReviewRoute({
+    outage: none,
+    cyberOutage: none,
+    stopped: [],
+    nodes,
+    now: T0,
+  })
   assert.deepEqual(d, { route: { kind: 'opus' }, probe: false })
 })
 

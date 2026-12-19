@@ -50,8 +50,13 @@ const stateDir = (t: TestContext) => {
   return dir
 }
 const STOP: ReviewerSessionEnd = { kind: 'safety_stop', detail: 'reviewer=opus exit=42' }
-const end = (dir: string, reviewId: string, route: KernelReviewerRoute, e: ReviewerSessionEnd, now: number) =>
-  recordReviewerSessionEnd({ stateDir: dir, reviewId, route, end: e, now })
+const end = (
+  dir: string,
+  reviewId: string,
+  route: KernelReviewerRoute,
+  e: ReviewerSessionEnd,
+  now: number,
+) => recordReviewerSessionEnd({ stateDir: dir, reviewId, route, end: e, now })
 const decide = (dir: string, reviewId: string, nodes: () => AgyNodeRecord[], now: number) =>
   nextKernelReviewRoute({ stateDir: dir, reviewId, nodes, now })
 const doc = (dir: string) => JSON.parse(readFileSync(join(dir, KERNEL_REVIEW_ROUTE_FILE), 'utf8'))
@@ -83,7 +88,10 @@ test('a Cyber safety stop on top escalates to neon, a Neon stop waits, and a ver
   const dir = stateDir(t)
   end(dir, 'k1', { kind: 'opus' }, STOP, T0)
   const cyberStop = { kind: 'safety_stop', detail: 'reviewer=cyber exit=42' } as const
-  assert.equal(end(dir, 'k1', { kind: 'cyber' }, cyberStop, T0 + 1), 'tier=opus-cyber safety_stop escalate=neon')
+  assert.equal(
+    end(dir, 'k1', { kind: 'cyber' }, cyberStop, T0 + 1),
+    'tier=opus-cyber safety_stop escalate=neon',
+  )
   assert.deepEqual(decide(dir, 'k1', at160, T0 + 2).route, { kind: 'neon', node: 'node-b' })
   assert.deepEqual(decide(dir, 'k1', at140, T0 + 3).route, {
     kind: 'wait',
@@ -106,7 +114,11 @@ test('a stopped session is never a verdict: the real loop reviewer printed APPRO
   const gitEnv = {
     ...process.env,
     ...{ GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@example.invalid', GIT_COMMITTER_NAME: 't' },
-    ...{ GIT_COMMITTER_EMAIL: 't@example.invalid', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' },
+    ...{
+      GIT_COMMITTER_EMAIL: 't@example.invalid',
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_NOSYSTEM: '1',
+    },
   }
   const git = (...args: string[]) => {
     const r = spawnSync('git', args, { cwd: wt, encoding: 'utf8', env: gitEnv })
@@ -160,21 +172,35 @@ process.exitCode = 42
   const e = classifyReviewerSessionEnd(res)
   assert.equal(e.kind, 'safety_stop')
   // Even a loop that reported a verdict status alongside the stop stays a safety stop.
-  assert.equal(classifyReviewerSessionEnd({ ...res, status: 'approved', exit: 0 }).kind, 'safety_stop')
+  assert.equal(
+    classifyReviewerSessionEnd({ ...res, status: 'approved', exit: 0 }).kind,
+    'safety_stop',
+  )
   const state = stateDir(t)
   assert.equal(end(state, 'k1', { kind: 'opus' }, e, T0), 'tier=opus safety_stop escalate=cyber')
   assert.equal(existsSync(ledgerPath(state)), false, 'no verdict row')
   assert.doesNotMatch(readFileSync(join(state, KERNEL_REVIEW_ROUTE_FILE), 'utf8'), /APPROVED/)
   // The real loop CLI plans the next tier as Opus Cyber (dispatch-worker --model opus-cyber, reviewer-only args).
-  const plan = spawnSync(process.execPath, [LOOP, ...argv, '--reviewer-route', 'cyber', '--dry-run'], {
-    cwd: wt,
-    encoding: 'utf8',
-    env,
-  })
+  const plan = spawnSync(
+    process.execPath,
+    [LOOP, ...argv, '--reviewer-route', 'cyber', '--dry-run'],
+    {
+      cwd: wt,
+      encoding: 'utf8',
+      env,
+    },
+  )
   assert.equal(plan.status, 0, plan.stderr)
   const p = JSON.parse(plan.stdout)
   assert.deepEqual(p.dispatchRoute, { kind: 'cyber', placement: { kind: 'pool' } })
-  assert.deepEqual(p.reviewer.args.slice(1, 7), ['--tier', 'standard', '--mode', 'implement', '--model', 'opus-cyber'])
+  assert.deepEqual(p.reviewer.args.slice(1, 7), [
+    '--tier',
+    'standard',
+    '--mode',
+    'implement',
+    '--model',
+    'opus-cyber',
+  ])
   assert.equal(p.author.args.includes('opus-cyber'), false)
 })
 
@@ -189,7 +215,10 @@ test('the hourly probe that safety-stops re-stamps the Opus outage and never cle
   assert.equal(o.checkedAt, new Date(probeAt + 5000).toISOString())
   assert.equal(o.detail, 'http=503 type=x')
   // Held another hour: no review goes to Opus; the stopped probe review climbs to Cyber.
-  assert.deepEqual(decide(dir, 'k3', at160, probeAt + 60_000).route, { kind: 'neon', node: 'node-b' })
+  assert.deepEqual(decide(dir, 'k3', at160, probeAt + 60_000).route, {
+    kind: 'neon',
+    node: 'node-b',
+  })
   assert.deepEqual(decide(dir, 'k2', at160, probeAt + 61_000).route, { kind: 'cyber' })
 })
 
@@ -198,7 +227,11 @@ test('the hand-recorded opusOutage stopgap parses as a normal outage', t => {
     { opusOutage: { since: '2026-12-19T17:58:00Z', note: 'merge-ops: safety_stops' } },
     {
       schema: 'kovo.kernel-review-route.v1',
-      opusOutage: { since: '2026-12-19T17:58:00Z', checkedAt: '2026-12-19T17:58:00Z', detail: 'merge-ops stopgap' },
+      opusOutage: {
+        since: '2026-12-19T17:58:00Z',
+        checkedAt: '2026-12-19T17:58:00Z',
+        detail: 'merge-ops stopgap',
+      },
       last: null,
     },
   ]) {
