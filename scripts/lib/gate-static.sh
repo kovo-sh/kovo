@@ -11,13 +11,6 @@
 
 STATIC_LANE_OF=()
 
-# Lane k (1-based) of n owns the contiguous TSV block [start, end) of m node checks. The same integer formula as
-# staticCheckShardRange() in scripts/run-static-checks.ts (parity pinned by tests/gate-static-lanes-and-slot-cache).
-static_lane_range() {
-  local m="$1" k="$2" n="$3"
-  echo "$(( (k - 1) * m / n )) $(( k * m / n ))"
-}
-
 # Put node entries first so the runner's TSV indices also index STATIC_LABELS/STATIC_SPECS.
 static_lanes_order() {
   local i
@@ -37,65 +30,29 @@ static_lanes_order() {
   STATIC_SPECS=("${node_specs[@]}" "${other_specs[@]}")
 }
 
-# Pack longest-first into the least-loaded lane with a free TSV slot. Equal weights keep registry order,
-# and equal lane loads favor the lower lane number. The runner's shard ranges fix each lane's slot count.
-static_lanes_pack() {
-  local m="$1" n="$2" i k lane start end script weight_ms ranked
-  local -a spec weighted=() lane_load_ms=() lane_next=() lane_end=() labels=() specs=()
-  for (( k = 1; k <= n; k++ )); do
-    read -r start end < <(static_lane_range "$m" "$k" "$n")
-    lane_next[k]=$start
-    lane_end[k]=$end
-    lane_load_ms[k]=0
-  done
-
-  # Approximate wall times from the TS7 AST audit. Each unmeasured check gets the same positive weight.
-  for (( i = 0; i < m; i++ )); do
-    IFS=$'\t' read -r -a spec <<<"${STATIC_SPECS[i]}"
-    script="${spec[2]:-}"
-    case "${script##*/}" in
-      check-lossless-binding-firewall.ts) weight_ms=4000 ;;
-      check-test-signal.ts|check-no-arbitrary-caps.ts) weight_ms=2000 ;;
-      check-kernel-evidence-firewall.ts) weight_ms=1500 ;;
-      check-no-semantic-regex.ts|check-seam-reachability.ts) weight_ms=1250 ;;
-      *) weight_ms=500 ;;
-    esac
-    weighted+=("$weight_ms $i")
-  done
-  ranked=$(printf '%s\n' "${weighted[@]}" | LC_ALL=C sort -k1,1nr -k2,2n) || return 2
-
-  while read -r weight_ms i; do
-    lane=0
-    for (( k = 1; k <= n; k++ )); do
-      (( lane_next[k] < lane_end[k] )) || continue
-      if (( lane == 0 || lane_load_ms[k] < lane_load_ms[lane] )); then lane=$k; fi
-    done
-    labels[lane_next[lane]]="${STATIC_LABELS[i]}"
-    specs[lane_next[lane]]="${STATIC_SPECS[i]}"
-    lane_next[lane]=$(( lane_next[lane] + 1 ))
-    lane_load_ms[lane]=$(( lane_load_ms[lane] + weight_ms ))
-  done <<<"$ranked"
-  STATIC_LABELS=("${labels[@]}" "${STATIC_LABELS[@]:m}")
-  STATIC_SPECS=("${specs[@]}" "${STATIC_SPECS[@]:m}")
-}
-
+# Lane k of n runs `run-static-checks.ts --shard k/n`: the runner's longest-first partitioner
+# (scripts/lib/static-check-lanes.mts, shared with pre-enqueue) owns the split; `--print-lanes n` is its plan, one
+# lane per TSV row, so each check's watcher follows the lane that writes its rc.
 static_lanes_launch() {
-  local i k n m start end tsv="$GATE_LOG_DIR/static-lanes.tsv"
+  local i k n m plan tsv="$GATE_LOG_DIR/static-lanes.tsv"
   static_lanes_order
   m="$STATIC_NODE_COUNT"
   n="${KOVO_GATE_STATIC_LANES:-4}"
   [[ "$n" =~ ^[1-9][0-9]*$ ]] || { echo "worker-gate: KOVO_GATE_STATIC_LANES must be a positive integer (got '$n')" >&2; exit 2; }
   (( n <= ${GATE_CPUS:-$n} )) || n="$GATE_CPUS"
   (( n <= m )) || n="$m"
-  (( n == 0 )) || static_lanes_pack "$m" "$n" || exit 2
   : >"$tsv"
   for (( i = 0; i < m; i++ )); do printf '%s\n' "${STATIC_SPECS[$i]}" >>"$tsv"; done
+  if (( n > 0 )); then
+    plan=$(node scripts/run-static-checks.ts --specs "$tsv" --print-lanes "$n") || exit 2
+    mapfile -t STATIC_LANE_OF <<<"$plan"
+    (( ${#STATIC_LANE_OF[@]} == m )) || { echo "worker-gate: --print-lanes planned ${#STATIC_LANE_OF[@]} of $m checks" >&2; exit 2; }
+  fi
   for (( k = 1; k <= n; k++ )); do
-    read -r start end < <(static_lane_range "$m" "$k" "$n")
     bg_launch "$GATE_LOG_DIR/static-lane-$k.log" "$GATE_LOG_DIR/static-lane-$k.rc" \
       node scripts/run-static-checks.ts --specs "$tsv" --shard "$k/$n" --log-dir "$GATE_LOG_DIR"
-    for (( i = start; i < end; i++ )); do
-      STATIC_LANE_OF[i]="$k"
+    for (( i = 0; i < m; i++ )); do
+      [[ "${STATIC_LANE_OF[i]}" == "$k" ]] || continue
       watch_check "static-$i" "${STATIC_LABELS[$i]}" "$BG_LAST_PID" "$GATE_LOG_DIR/static-$i.rc"
     done
   done

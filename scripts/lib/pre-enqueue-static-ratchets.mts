@@ -1,10 +1,12 @@
 /**
  * The merge gate's static ratchets on the pre-enqueue merged tree, in parallel with its typecheck. The check list is
  * worker-gate.sh's own registry (`--print-static-checks --with-unwired`, the same specs the gate launches), so the
- * two cannot drift. One background `scripts/run-static-checks.ts` process runs them all on one shared per-tree
- * program cache, beside one parse of the branch's changed scripts through the node-local gate daemon
- * (`gate-daemon-client.mts`: warm blob ASTs, its own cold fallback on liveness timeout / checker skew). A parse
- * diagnostic is a static failure. `settle` blocks on a FIFO the two launches signal on exit (bounded, no polling).
+ * two cannot drift. Like the gate (`scripts/lib/gate-static.sh`), DEFAULT_STATIC_LANES parallel
+ * `scripts/run-static-checks.ts --shard k/n` lanes run them, each on its own shared per-tree program cache, split by the
+ * runner's one longest-first partitioner (`static-check-lanes.mts`), beside one parse of the branch's changed scripts
+ * through the node-local gate daemon (`gate-daemon-client.mts`: warm blob ASTs, its own cold fallback on liveness
+ * timeout / checker skew). A parse diagnostic is a static failure. `settle` blocks on a FIFO every launch signals on
+ * exit (bounded, no polling).
  *
  * A failing check is a verdict on the branch, carrying the check's own output. A crash, a timeout, a group that
  * names no per-check result, or an unreadable registry is `inconclusive` (merge-infra-verdict.mts): the merge gate
@@ -49,6 +51,7 @@ import {
   specId,
   type StaticCheckSpec,
 } from './static-check-specs.mts'
+import { DEFAULT_STATIC_LANES, staticCheckLanes } from './static-check-lanes.mts'
 
 type Env = NodeJS.ProcessEnv
 type Run = (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>
@@ -68,7 +71,7 @@ const PRE_ENQUEUE_STATIC_SKIP: ReadonlySet<string> = new Set([
   'check-contract-change',
   'check-verdict-flip',
 ])
-/** Wall clock of the whole static phase (one shared-program runner beside the gate-daemon parse). */
+/** Wall clock of the whole static phase (the parallel runner lanes beside the gate-daemon parse). */
 const PRE_ENQUEUE_STATIC_TIMEOUT_MS = 180_000
 /** Per-check wall clock inside the runner (run-static-checks `--check-timeout-ms`). */
 const CHECK_TIMEOUT_MS = 60_000
@@ -93,7 +96,7 @@ interface Launch {
 }
 
 interface StaticRatchetRun {
-  /** Wait for both launches; failures in registry order. Always disposes the run. */
+  /** Wait for every launch; failures in registry order. Always disposes the run. */
   settle: () => InfraVerdict<StaticRatchetFailure | null>
   /** Kill every launch and remove its scratch directory (the typecheck already failed). */
   cancel: () => void
@@ -324,7 +327,7 @@ function daemonParseRequest(
 }
 
 /**
- * Launch the static ratchets of the checkout `wt`: one shared-program runner, plus the gate-daemon parse of the
+ * Launch the static ratchets of the checkout `wt`: the `--shard k/n` runner lanes, plus the gate-daemon parse of the
  * changed scripts. Returns null when there is nothing to run: operator opt-out, a tree without worker-gate.sh
  * (test-only repos; the real gate cannot run there either), an empty registry, or every check memoized on the tree.
  */
@@ -367,15 +370,19 @@ export function startPreEnqueueStaticRatchets(
   }
   // Held read-write until settled: a launch's exit byte survives even when it lands before `settle` reads it.
   signal = openSync(fifo, 'r+')
-  const runnerDir = join(root, 'g0')
-  mkdirSync(runnerDir)
   const tsv = specs.map(s => [s.label, 'node', s.script, ...s.args].join('\t')).join('\n')
-  writeFileSync(join(runnerDir, 'specs.tsv'), `${tsv}\n`)
-  const runnerArgs = ['--specs', join(runnerDir, 'specs.tsv'), '--log-dir', join(runnerDir, 'logs')]
+  writeFileSync(join(root, 'specs.tsv'), `${tsv}\n`)
+  // Sibling lanes share one log dir: each check's files carry its registry index (`static-<i>.rc`).
+  const logs = join(root, 'logs')
+  const n = Math.min(DEFAULT_STATIC_LANES, specs.length)
+  const laneOf = staticCheckLanes(specs, n)
+  const lanes = Array.from({ length: n }, (_, k) => ({ k: k + 1, dir: join(root, `lane-${k + 1}`) }))
+  const runnerArgs = ['--specs', join(root, 'specs.tsv'), '--log-dir', logs]
   const timeout = ['--check-timeout-ms', String(CHECK_TIMEOUT_MS)]
-  const steps: Array<{ dir: string; argv: string[] }> = [
-    { dir: runnerDir, argv: [process.execPath, RUNNER, ...runnerArgs, ...timeout] },
-  ]
+  const steps: Array<{ dir: string; argv: string[] }> = lanes.map(({ k, dir }) => ({
+    dir,
+    argv: [process.execPath, RUNNER, ...runnerArgs, '--shard', `${k}/${n}`, ...timeout],
+  }))
   if (request) {
     const paths = request.paths.flatMap(p => ['--path', p])
     const argv = [process.execPath, DAEMON_CLIENT, '--repo', wt, '--tree', request.tree, ...paths]
@@ -396,7 +403,7 @@ export function startPreEnqueueStaticRatchets(
     settle: () => {
       try {
         const settled = settleLaunches(signal!, launches.length, deadline, () => [
-          settleRunner(runnerDir, specs),
+          settleLanes(lanes, logs, specs, laneOf),
           request ? settleDaemonParse(join(root, 'daemon'), request) : conclusive([]),
         ])
         // Only a clean PASS of the whole run is memoized (a failing or inconclusive run records nothing).
@@ -472,26 +479,49 @@ function settleLaunches(
   return conclusive(failed.length ? staticFailure(failed) : null)
 }
 
-/** The runner's failing checks; its exit and per-check rc files must agree, or the run named no verdict. */
+/** Every lane's failing checks, in registry order; the first inconclusive lane names the run's fault. */
+function settleLanes(
+  lanes: ReadonlyArray<{ k: number; dir: string }>,
+  logDir: string,
+  specs: readonly StaticCheckSpec[],
+  laneOf: readonly number[],
+): InfraVerdict<CheckFailure[]> {
+  const failed: Array<CheckFailure & { index: number }> = []
+  for (const { k, dir } of lanes) {
+    const lane = settleRunner(dir, logDir, { k, n: lanes.length }, specs, laneOf)
+    if (lane.kind === 'inconclusive') return lane
+    failed.push(...lane.value)
+  }
+  return conclusive(failed.sort((a, b) => a.index - b.index).map(({ spec, output }) => ({ spec, output })))
+}
+
+/**
+ * Lane `k`'s failing checks (the registry indices `laneOf` gives it): its exit and its per-check rc files must agree,
+ * or the lane named no verdict.
+ */
 function settleRunner(
   dir: string,
+  logDir: string,
+  { k, n }: { k: number; n: number },
   specs: readonly StaticCheckSpec[],
-): InfraVerdict<CheckFailure[]> {
-  const logs = ['out.log', 'err.log'].map(f => readText(join(dir, f)) ?? '').join('\n')
-  const out = tail(logs).slice(-3).join(' | ')
-  const label = `static ratchets group 0 (${out || 'no output'})`
+  laneOf: readonly number[],
+): InfraVerdict<Array<CheckFailure & { index: number }>> {
+  const output = ['out.log', 'err.log'].map(f => readText(join(dir, f)) ?? '').join('\n')
+  const out = tail(output).slice(-3).join(' | ')
+  const label = `static ratchets lane ${k}/${n} (${out || 'no output'})`
   const rc = readRc(join(dir, 'rc'))
   if (rc === null) return inconclusive('no_verdict', `${label}: unreadable exit status`)
   const status = gateVerdict(rc, label, code => (code === 0 || code === 1 ? code : null))
   if (status.kind === 'inconclusive') return status
-  const failed: CheckFailure[] = []
+  const failed: Array<CheckFailure & { index: number }> = []
   for (const [i, spec] of specs.entries()) {
-    const checkRc = readRc(join(dir, 'logs', `static-${i}.rc`))
+    if (laneOf[i] !== k) continue
+    const checkRc = readRc(join(logDir, `static-${i}.rc`))
     if (checkRc === null) return inconclusive('no_verdict', `static check ${spec.label}: no result`)
     const verdict = gateVerdict(checkRc, `static check ${spec.label}`, code => code)
     if (verdict.kind === 'inconclusive') return verdict
     if (verdict.value !== 0)
-      failed.push({ spec, output: readText(join(dir, 'logs', `static-${i}.log`)) ?? '' })
+      failed.push({ index: i, spec, output: readText(join(logDir, `static-${i}.log`)) ?? '' })
   }
   if (failed.length > 0 !== (status.value === 1))
     return inconclusive('no_verdict', `${label}: exit ${rc} disagrees with its per-check results`)
