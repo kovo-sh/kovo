@@ -417,7 +417,8 @@ function nonEchoingCreatedBinding(
       anchored === null ? null : { id: anchored, holds: () => false, collection: false }
     return ownerReadbackBinding(graph, mf, pf, w) ?? viaAnchor
   }
-  const prgWrite = !peer && w.mode === 'write' && viaLocation ? prgBinding(graph, mintKey, w, true) : null
+  const prgWrite =
+    !peer && w.mode === 'write' && viaLocation ? prgBinding(graph, mintKey, w, true) : null
   if (prgWrite?.kind === 'bound') return prgWrite.binding
   if (prgWrite?.kind === 'refused') return null
   const prgDelete =

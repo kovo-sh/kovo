@@ -578,7 +578,9 @@ export function prgNodeBinding(
   })
   if (hits.length === 1) return hits[0]!
   if (hits.length > 1) return { kind: 'refused', detail: `${hits.length} PRG nodes bind` }
-  return refusals.length > 0 ? { kind: 'refused', detail: refusals.join(', ') } : { kind: 'not_prg' }
+  return refusals.length > 0
+    ? { kind: 'refused', detail: refusals.join(', ') }
+    : { kind: 'not_prg' }
 }
 
 /** The graph's refutation of the bound node replayed at `replay`, or `null` (never a credit). */
