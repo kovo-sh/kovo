@@ -6,8 +6,9 @@
  * current-user readback (`--whoami-path`) the app answered `2xx` before the plant presents its credential again
  * (`readPersonaWhoami`, the same request). A persona the app answered `2xx` before but no longer does (non-`2xx`,
  * redirect, transport error) lost its session to the plant: every planted row of the run is deleted again
- * (`DbPlant.deletePlantedRows`: by primary key, only while its marker cell still holds its exact canary, children
- * before parents, then read back as gone), the bundle is written unchanged and the run fails closed (exit 1).
+ * (`DbPlant.deletePlantedRows`: by primary key, only while its marker cell still holds one of the run's canaries for
+ * that key, children before parents, then read back with the key gone), the bundle is written unchanged and the run
+ * fails closed (exit 1).
  *
  * Bedrock: only a persona with a pre-plant `2xx` baseline can be judged (a login persona or a run without
  * `--whoami-path` has no declared authenticated readback, and is reported `unchecked`, never guessed). Raised
@@ -85,21 +86,32 @@ export async function rollbackPlant(
   outcome: Extract<LabDbPlantStartupOutcome, { kind: 'planted' }>,
   signal: AbortSignal,
 ): Promise<PlantRollback> {
-  const plaintextOf = new Map<string, string>()
+  // Custody handles carry no database: a `[table, pk]` can repeat across the run's databases (one sequence floor base
+  // per run, same-schema databases), each with its own canary. Every planted row is offered EVERY canary the run minted
+  // for its key; canaries are unique, so a delete still removes only a row this run planted, and the read-back proves
+  // the key gone (`deletePlantedRows`), never trusting one database's canary for another's row.
+  const plaintextsOf = new Map<string, Set<string>>()
   for (const rows of outcome.plantedRowsByPersona.values())
-    for (const r of rows as readonly PersonaPlantedRow[])
-      plaintextOf.set(JSON.stringify([r.table, r.pk]), r.plaintext)
+    for (const r of rows as readonly PersonaPlantedRow[]) {
+      const key = JSON.stringify([r.table, r.pk])
+      plaintextsOf.set(key, (plaintextsOf.get(key) ?? new Set()).add(r.plaintext))
+    }
   try {
     const found = await labDbConnections(exec, scope, signal)
     if (found.kind === 'skipped') return { kind: 'rollback_failed', detail: found.detail }
     let deleted = 0
     for (const db of outcome.databases) {
-      const rows: DbPlantedRowRef[] = db.rows.flatMap(r => {
-        if (r.status !== 'planted') return []
-        const plaintext = plaintextOf.get(JSON.stringify([r.table, r.pkValue]))
-        if (plaintext === undefined)
+      const planted = db.rows.filter(r => r.status === 'planted')
+      const rows: DbPlantedRowRef[] = planted.flatMap(r => {
+        const plaintexts = plaintextsOf.get(JSON.stringify([r.table, r.pkValue]))
+        if (plaintexts === undefined)
           throw new Error(`${r.table}: planted row has no custody handle`)
-        return [{ table: r.table, pk: r.pkValue, column: r.col, plaintext }]
+        return [...plaintexts].map(plaintext => ({
+          table: r.table,
+          pk: r.pkValue,
+          column: r.col,
+          plaintext,
+        }))
       })
       if (rows.length === 0) continue
       const server = found.conns.find(
@@ -115,7 +127,7 @@ export async function rollbackPlant(
       if (conn === undefined)
         throw new Error(`${db.engine}@${db.container.slice(0, 12)}: no longer discovered`)
       await createDbPlant(conn, exec).deletePlantedRows(rows.reverse(), signal)
-      deleted += rows.length
+      deleted += planted.length
     }
     return { kind: 'rolled_back', rows: deleted }
   } catch (error) {

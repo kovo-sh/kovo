@@ -693,8 +693,10 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
         }),
         signal,
       )
+      // Fail closed unless the primary key itself is gone: a row whose marker no longer holds the canary (the delete
+      // matched nothing) is a survivor too, never a silent success.
       const left = await read(specs, signal)
-      const kept = rows.filter((_, at) => left[at]!.some(([v]) => v === rows[at]!.plaintext))
+      const kept = rows.filter((_, at) => left[at]!.length > 0)
       if (kept.length > 0)
         throw new DbPlantProtocolError(
           `rollback: ${kept.length} planted row(s) survived the delete`,
