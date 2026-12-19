@@ -760,9 +760,11 @@ export function assessRowRemovalSlotDelta(
     normStr(x.actorPersona) === normStr(before.actorPersona) &&
     !x.isAnonymous &&
     credParity(x, before) === 'same'
-  // R3-05 P0: one named non-prober custody session reads (a prober-only view proves a hide, never a delete).
-  const custody = [before.canonicalActor, probe.origin === before.origin].every(Boolean) &&
-    before.canonicalActor !== probe.canonicalActor && credParity(probe, before) === 'distinct'
+  const custody = // R3-05 P0: a non-prober custody session (a prober-only view proves a hide, never a delete)
+    before.canonicalActor !== null &&
+    before.canonicalActor !== probe.canonicalActor &&
+    before.origin === probe.origin &&
+    credParity(probe, before) === 'distinct'
   if (!targetId || !custody || !bc || !ac || !reader(after) || !ports.sameObject(before, after))
     return refuted('slot_delta_readback_unbound')
   const quiet = (open: FactExchange, close: FactExchange, own: FactExchange | null): boolean =>
