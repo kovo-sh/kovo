@@ -51,6 +51,7 @@ import {
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
@@ -222,6 +223,7 @@ async function proveOob(
     evidence: recording.evidence,
     kernel: createProveHostKernel(),
     endSession: NO_SESSION_JARS,
+    redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: brokerPort(runId, drainMs),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
@@ -438,6 +440,7 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
       evidence: recording.evidence,
       kernel: createProveHostKernel(),
       endSession: NO_SESSION_JARS,
+      redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: brokerPort(runId, 150),
       guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },

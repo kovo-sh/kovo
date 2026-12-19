@@ -17,6 +17,7 @@ import {
   type ProofScriptInput,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { HostMintedOracle } from '../../proof-receipt.ts'
+import { registerRoundRedeemedTokens } from './prove-redeemed-token-custody.ts'
 import {
   applyProveBindCall,
   effectiveProveArgs,
@@ -503,6 +504,11 @@ export function openRoundSandbox(
         ? undefined
         : sandboxPersonaViewOf(handshake.disposableUser),
   })
+  // `kovo.bind` (direct or via `kovo.diff`); a bound `credential_redemption` redeem arm registers its minted bearer.
+  const bindRound = (raw: unknown): void => {
+    applyProveBindCall(state.bindings, state.exchanges, raw)
+    registerRoundRedeemedTokens(core.wire.redeemedTokens, state, (n, d) => core.onCounter?.(n, d))
+  }
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -520,7 +526,7 @@ export function openRoundSandbox(
     user: kovoUserApi(users),
     diff: kovoDiffApi({
       ...choreography,
-      bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),
+      bind: slots => bindRound(slots),
       view,
       isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
       record: c => diffCalls.push(c),
@@ -554,7 +560,7 @@ export function openRoundSandbox(
     }),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
-    bind: (raw: unknown) => applyProveBindCall(state.bindings, state.exchanges, raw),
+    bind: (raw: unknown) => bindRound(raw),
     chain: (...args: unknown[]) =>
       declareRoundChain(state, args, (name, delta) => core.onCounter?.(name, delta)),
     hop: (ex: unknown) => appendChainHop(state, ex),

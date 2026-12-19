@@ -14,9 +14,10 @@
  *    Credential rotation, account teardown and principal-addressed revocation stay shielded for the whole run.
  *  - `unbound_declared`: admission saw no persona; it holds no host custody, so the exchange stage re-judges every hop.
  *  - `round_owned_rotatable`: granted ON THE WIRE only, per hop: the hop rides no persona and none of its carriers
- *    holds any host-custody credential value, so whatever it authenticates was minted on the wire inside the round
- *    (never a scan persona's account): it may end, rotate and tear down freely
- *    (`broker.session_guard.round_owned_admitted`).
+ *    holds any host-custody credential value by exact value (`session-end-carrier-values.ts`), so whatever it
+ *    authenticates was minted on the wire inside the round (never a scan persona's account): it may end, rotate and
+ *    tear down freely (`broker.session_guard.round_owned_admitted`), unless its target names a shared persona's
+ *    attested own principal id (`SharedPrincipalAddress` `addressed`: refused).
  */
 import { credentialBareForms } from '../../core/http/auth-credentials.ts'
 import { isPrincipalCredentialHeader } from '../../core/http/credential-headers.ts'
@@ -27,32 +28,31 @@ import type { NamedSecret } from '../../redact.ts'
 export type AccountCustody =
   | { readonly kind: 'shared_immutable' }
   | { readonly kind: 'unbound_declared' }
-  | { readonly kind: 'round_owned_rotatable' }
+  | { readonly kind: 'round_owned_rotatable'; readonly sharedPrincipal: SharedPrincipalAddress }
+
+/**
+ * Whether a round-owned hop's target names a shared scan persona's differentially attested own principal id
+ * (`PersonaSelfPrincipalLedger.sharedPrincipalAddressedBy`): `addressed` hops (`DELETE /users/<sharedId>/sessions`)
+ * reach that persona's account without carrying its credential, so the shield refuses every destructive effect there.
+ */
+export type SharedPrincipalAddress =
+  | { readonly kind: 'unaddressed' }
+  | { readonly kind: 'addressed'; readonly handle: string }
+
+export const UNADDRESSED_SHARED_PRINCIPAL: SharedPrincipalAddress = Object.freeze({
+  kind: 'unaddressed',
+})
 
 export const SHARED_IMMUTABLE_ACCOUNT: AccountCustody = Object.freeze({ kind: 'shared_immutable' })
 export const UNBOUND_DECLARED_ACCOUNT: AccountCustody = Object.freeze({ kind: 'unbound_declared' })
-const ROUND_OWNED_ROTATABLE_ACCOUNT: AccountCustody = Object.freeze({
-  kind: 'round_owned_rotatable',
-})
+
+/** The on-wire `round_owned_rotatable` account of a hop holding no host custody (`unboundRequestAccountCustody`). */
+export function roundOwnedRotatableAccount(sharedPrincipal: SharedPrincipalAddress): AccountCustody {
+  return Object.freeze({ kind: 'round_owned_rotatable', sharedPrincipal })
+}
 
 /** Storage event of a destructive hop admitted because it rides a round-owned (wire-minted) account. */
 export const ROUND_OWNED_ADMITTED_EVENT = 'broker.session_guard.round_owned_admitted'
-
-/**
- * Per-hop account custody of a hop that rides NO persona: `shared_immutable` when any carried text holds a host-custody
- * credential value (a scan persona's / sibling session's custody smuggled into an unbound hop), else
- * `round_owned_rotatable`.
- */
-export function unboundHopAccountCustody(
-  carriedTexts: readonly string[],
-  hostCustody: readonly NamedSecret[],
-): AccountCustody {
-  const carriesCustody = hostCustody.some(({ value }) => {
-    const needle = value.trim()
-    return needle.length > 0 && carriedTexts.some(text => text.includes(needle))
-  })
-  return carriesCustody ? SHARED_IMMUTABLE_ACCOUNT : ROUND_OWNED_ROTATABLE_ACCOUNT
-}
 
 /** Login ordinal of one isolated session key (`G0` first login, `G1` its first re-login, ...). */
 export type SessionGenerationLabel = `G${number}`

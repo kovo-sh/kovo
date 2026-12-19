@@ -44,6 +44,7 @@ import {
 import { quietWindowHoldOf } from '../src/server/verify/coding-prove/prove-quiet-window.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble'
 
@@ -194,6 +195,7 @@ async function proveEgress(id: string, targetMode: TargetMode, script: string) {
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
+    redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },

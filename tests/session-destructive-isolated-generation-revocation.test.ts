@@ -13,8 +13,9 @@ import type { Grant, PublicAddress } from '../src/server/boundary/transport/brok
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import { BrokerDenied } from '../src/server/boundary/transport/broker-types.ts'
 import {
+  roundOwnedRotatableAccount,
   SHARED_IMMUTABLE_ACCOUNT,
-  unboundHopAccountCustody,
+  UNADDRESSED_SHARED_PRINCIPAL,
 } from '../src/server/boundary/transport/broker-session-generations.ts'
 import {
   ISOLATED_GENERATION_ADMITTED_EVENT,
@@ -26,6 +27,7 @@ import {
   isolatedGenerationId,
   SHARED_SESSION_END_CUSTODY,
   UNHELD_ISOLATED_REVOCATION,
+  unboundRequestAccountCustody,
 } from '../src/server/boundary/transport/session-end-carriers.ts'
 import {
   IsolatedSessionCache,
@@ -61,9 +63,8 @@ describe('sessionGuardOutcome: isolated-generation revocation custody', () => {
       { placeholder: '[redacted:g0]', value: GEN_TOKEN },
       { placeholder: '[redacted:g1]', value: SIBLING_TOKEN },
     ]
-    const texts = [path, request.body.text]
     return sessionGuardOutcome({
-      account: unboundHopAccountCustody(texts, custody),
+      account: unboundRequestAccountCustody(request, custody, UNADDRESSED_SHARED_PRINCIPAL),
       request,
       method: 'POST',
       allowSessionDestructive: false,
@@ -94,7 +95,7 @@ describe('sessionGuardOutcome: isolated-generation revocation custody', () => {
 
   test('a generation value on an otherwise round-owned hop is never round-owned admitted', () => {
     const outcome = sessionGuardOutcome({
-      account: unboundHopAccountCustody(['/account/change-password'], []),
+      account: roundOwnedRotatableAccount(UNADDRESSED_SHARED_PRINCIPAL),
       request: {
         pathAndQuery: '/account/change-password',
         body: { kind: 'json', text: JSON.stringify({ token: GEN_TOKEN }) },

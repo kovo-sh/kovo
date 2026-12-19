@@ -22,11 +22,12 @@ import {
   SHARED_IMMUTABLE_ACCOUNT,
   sessionOwnSecrets,
   UNBOUND_DECLARED_ACCOUNT,
-  unboundHopAccountCustody,
+  UNADDRESSED_SHARED_PRINCIPAL,
 } from '../src/server/boundary/transport/broker-session-generations.ts'
 import { sessionGuardOutcome } from '../src/server/boundary/transport/session-destructive-path.ts'
 import {
   NO_SESSION_END_BODY,
+  unboundRequestAccountCustody,
   SHARED_SESSION_END_CUSTODY,
   UNHELD_ISOLATED_REVOCATION,
 } from '../src/server/boundary/transport/session-end-carriers.ts'
@@ -38,6 +39,12 @@ import {
 
 const values = (headers: Record<string, string>): string[] =>
   sessionOwnSecrets('t', headers).map(secret => secret.value)
+
+const jsonHop = (text: string) => ({
+  pathAndQuery: '/account/change-password',
+  body: { kind: 'json' as const, text },
+  callerHeaders: {},
+})
 
 describe('provenance-masked own credential values', () => {
   test('every minted credential-capable header is own custody, whatever its name', () => {
@@ -151,7 +158,11 @@ describe('account-custody partition of the shield', () => {
       assert.equal(verdict(SHARED_IMMUTABLE_ACCOUNT, path).kind, 'blocked', path)
   })
   test('round_owned_rotatable rotates freely; unbound_declared defers to the wire', () => {
-    const rotatable = unboundHopAccountCustody(['/account/change-password'], [])
+    const rotatable = unboundRequestAccountCustody(
+      { pathAndQuery: '/account/change-password', body: NO_SESSION_END_BODY, callerHeaders: {} },
+      [],
+      UNADDRESSED_SHARED_PRINCIPAL,
+    )
     assert.deepEqual(verdict(rotatable, '/account/change-password'), {
       kind: 'round_owned_admitted',
       effect: 'account_wide_teardown',
@@ -170,11 +181,11 @@ describe('account-custody partition of the shield', () => {
   test('clean twin: an unbound hop carrying a host-custody value is shared_immutable', () => {
     const custody = [{ placeholder: '[redacted:p]', value: 'vault-secret-123' }]
     assert.equal(
-      unboundHopAccountCustody(['{"token":"vault-secret-123"}'], custody).kind,
+      unboundRequestAccountCustody(jsonHop('{"token":"vault-secret-123"}'), custody, UNADDRESSED_SHARED_PRINCIPAL).kind,
       'shared_immutable',
     )
     assert.equal(
-      unboundHopAccountCustody(['{"token":"wire-minted-9"}'], custody).kind,
+      unboundRequestAccountCustody(jsonHop('{"token":"wire-minted-9"}'), custody, UNADDRESSED_SHARED_PRINCIPAL).kind,
       'round_owned_rotatable',
     )
   })

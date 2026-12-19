@@ -15,6 +15,7 @@
  * A principal id is never admitted as a member, even the persona's own: the isolated session shares its principal with
  * the shared persona session, so a principal-addressed end can reach the shared session too.
  */
+import { createHash } from 'node:crypto'
 import { assertNever } from '../../../shared/run-status.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import {
@@ -26,9 +27,17 @@ import { HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
 import type { NamedSecret } from '../../redact.ts'
 import {
   type AccountCustody,
+  roundOwnedRotatableAccount,
+  SHARED_IMMUTABLE_ACCOUNT,
+  type SharedPrincipalAddress,
   sessionOwnSecrets,
-  unboundHopAccountCustody,
 } from './broker-session-generations.ts'
+import {
+  type CarrierBody,
+  type CarrierRequest,
+  carriedValues,
+  carriesAnyValue,
+} from './session-end-carrier-values.ts'
 import { sessionEndPathCarriers } from './session-destructive-vocabulary.ts'
 
 /**
@@ -55,14 +64,15 @@ export type SessionEndCustody =
 /**
  * The principal a minted session-end custody admits on caller credential headers, by host-typed identity:
  *  - `isolated_session`: the run-isolated session the request rides; a caller header is its own only when it is
- *    exactly what that host-minted session sends itself under that name (`ownHeaders`, host custody);
+ *    exactly what that host-minted session sends itself under that name (`ownHeaderDigests`: the SHA-256 of each
+ *    minted header value, so the custody never holds a credential value beyond `ownValues`);
  *  - `round_owned_generation`: one round-owned isolated login generation a cross-principal revocation targets (C104a
  *    E4). Its minted headers are not replayed, so a caller principal-credential header is attributed to it only by
  *    provenance (the header carries one of that generation's own minted values); the caller's own raw header values
  *    are never compared against themselves.
  */
 export type SessionEndPrincipal =
-  | { readonly kind: 'isolated_session'; readonly ownHeaders: ReadonlyMap<string, string> }
+  | { readonly kind: 'isolated_session'; readonly ownHeaderDigests: ReadonlyMap<string, string> }
   | { readonly kind: 'round_owned_generation'; readonly generation: GenerationId }
 
 export const SHARED_SESSION_END_CUSTODY: SessionEndCustody = { kind: 'shared' }
@@ -87,26 +97,27 @@ export function mintedSessionEndCustody(input: {
     const trimmed = value.trim()
     if (trimmed.length > 0 && !ownValues.has(trimmed)) foreign.add(trimmed)
   }
-  const ownHeaders = new Map(
+  const ownHeaderDigests = new Map(
     Object.entries(input.sessionHeaders ?? {}).map(([name, value]) => [
       name.toLowerCase(),
-      value.trim(),
+      headerValueDigest(value),
     ]),
   )
   return {
     kind: 'isolated_minted',
     ownValues,
-    principal: { kind: 'isolated_session', ownHeaders },
+    principal: { kind: 'isolated_session', ownHeaderDigests },
     foreignValues: [...foreign],
   }
 }
 
+/** SHA-256 hex of one trimmed header value (minted-header identity without holding the value). */
+function headerValueDigest(value: string): string {
+  return createHash('sha256').update(value.trim(), 'utf8').digest('hex')
+}
+
 /** A request body as the exemption judges it: absent, text under a decodable wire codec, or opaque (never proven). */
-export type SessionEndBody =
-  | { readonly kind: 'none' }
-  | { readonly kind: 'json'; readonly text: string }
-  | { readonly kind: 'form'; readonly text: string }
-  | { readonly kind: 'opaque'; readonly text: string }
+export type SessionEndBody = CarrierBody
 
 export const NO_SESSION_END_BODY: SessionEndBody = { kind: 'none' }
 
@@ -136,13 +147,11 @@ export function sessionEndBodyOf(
   return { kind: 'opaque', text }
 }
 
-/** One session-end request as the exemption judges it: every carrier the caller controls. */
-export interface SessionEndRequest {
-  readonly pathAndQuery: string
-  readonly body: SessionEndBody
-  /** Caller-supplied headers (never the host-injected persona credential headers). */
-  readonly callerHeaders: HeaderBag
-}
+/**
+ * One session-end request as the exemption judges it: every carrier the caller controls (`callerHeaders` are the
+ * caller-supplied headers, never the host-injected persona credential headers).
+ */
+export type SessionEndRequest = CarrierRequest
 
 /**
  * RFC transport framing a caller header may carry without naming a target: hop-by-hop framing, representation /
@@ -215,27 +224,22 @@ function bodyValues(body: SessionEndBody): string[] | null {
   }
 }
 
-/** Every raw text the request carries, for the foreign host-custody value sweep. */
-function carriedTexts(request: SessionEndRequest): string[] {
-  const texts = [request.pathAndQuery, ...Object.values(request.callerHeaders ?? {})]
-  try {
-    texts.push(decodeURIComponent(request.pathAndQuery))
-  } catch {
-    // Malformed percent-encoding: the raw target was already collected above.
-  }
-  if (request.body.kind !== 'none') texts.push(request.body.text)
-  return texts
-}
-
 /**
- * Per-hop account custody of a session-end request that rides NO persona (`broker-session-generations.ts`): every raw
- * carrier (path, decoded path, caller headers, body) is swept for any host-custody credential value.
+ * Per-hop account custody of a session-end request that rides NO persona (`broker-session-generations.ts`):
+ * `shared_immutable` when any carrier holds a host-custody credential value by EXACT value (`carriedValues`; an opaque
+ * body may hold one, so it fails closed), else `round_owned_rotatable` carrying whether its target names a shared
+ * scan persona's attested own principal (`sharedPrincipal`, `persona-self-principal.ts`).
  */
 export function unboundRequestAccountCustody(
   request: SessionEndRequest,
   hostCustody: readonly NamedSecret[],
+  sharedPrincipal: SharedPrincipalAddress,
 ): AccountCustody {
-  return unboundHopAccountCustody(carriedTexts(request), hostCustody)
+  const carriesCustody = carriesAnyValue(
+    carriedValues(request),
+    hostCustody.map(secret => secret.value),
+  )
+  return carriesCustody ? SHARED_IMMUTABLE_ACCOUNT : roundOwnedRotatableAccount(sharedPrincipal)
 }
 
 /** A dynamic id shape (UUID / numeric / long hex) per the shared route-shape normalizer. */
@@ -252,8 +256,7 @@ export function sessionEndCarriersAreOwn(
   custody: Extract<SessionEndCustody, { kind: 'isolated_minted' }>,
 ): boolean {
   const isOwn = (value: string): boolean => value.length > 0 && custody.ownValues.has(value)
-  const texts = carriedTexts(request)
-  if (custody.foreignValues.some(value => texts.some(text => text.includes(value)))) return false
+  if (carriesAnyValue(carriedValues(request), custody.foreignValues)) return false
   for (const { position, value } of sessionEndPathCarriers(request.pathAndQuery)) {
     if (isOwn(value)) continue
     if (position === 'member' || isDynamicIdShape(value)) return false
@@ -283,11 +286,11 @@ function headerPresentsPrincipal(
   const { principal } = custody
   switch (principal.kind) {
     case 'isolated_session':
-      return principal.ownHeaders.get(name) === value
+      return principal.ownHeaderDigests.get(name) === headerValueDigest(value)
     case 'round_owned_generation':
       return (
         isPrincipalCredentialHeader(name, NO_ATTESTED_HEADER_NAMES) &&
-        carriesAny([value], custody.ownValues)
+        headerCarriesAny(value, custody.ownValues)
       )
     default:
       return assertNever(principal, 'SessionEndPrincipal')
@@ -329,19 +332,23 @@ export const UNHELD_ISOLATED_REVOCATION: IsolatedRevocationCustody = Object.free
   kind: 'unheld',
 })
 
-/** True when any carrier of `request` holds any credential value of a round-owned generation. */
+/** True when any carrier of `request` holds any credential value of a round-owned generation (exact value). */
 export function carriesRoundOwnedGeneration(
   request: SessionEndRequest,
   generations: RoundOwnedGenerations,
 ): boolean {
-  const texts = carriedTexts(request)
-  return [...generations.values()].some(values => carriesAny(texts, values))
+  const carried = carriedValues(request)
+  return [...generations.values()].some(values => carriesAnyValue(carried, values))
 }
 
-function carriesAny(texts: readonly string[], values: ReadonlySet<string>): boolean {
-  for (const value of values)
-    if (value.length > 0 && texts.some(t => t.includes(value))) return true
-  return false
+/** True when one caller header value holds any of `values` by exact value under the header wire grammar. */
+function headerCarriesAny(value: string, values: ReadonlySet<string>): boolean {
+  const header = carriedValues({
+    pathAndQuery: '',
+    body: NO_SESSION_END_BODY,
+    callerHeaders: { value },
+  })
+  return carriesAnyValue(header, values)
 }
 
 /**
@@ -355,8 +362,10 @@ export function isolatedRevocationTarget(
   request: SessionEndRequest,
   held: Extract<IsolatedRevocationCustody, { kind: 'held' }>,
 ): GenerationId | null {
-  const texts = carriedTexts(request)
-  const targets = [...held.roundOwnedGenerations].filter(([, values]) => carriesAny(texts, values))
+  const carried = carriedValues(request)
+  const targets = [...held.roundOwnedGenerations].filter(([, values]) =>
+    carriesAnyValue(carried, values),
+  )
   const [target] = targets
   if (targets.length !== 1 || target === undefined) return null
   const [targetGen, ownValues] = target

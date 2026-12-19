@@ -52,6 +52,7 @@ import { runScopeKey } from './broker-jar-scope.ts'
 import type { WebsocketTransport } from './broker-ws.ts'
 import { BrokerWireAuthCustody } from './wire-auth-atoms.ts'
 import { RedeemedTokenAllowlist } from './broker-redeemed-tokens.ts'
+import { RetiredCredentialDigests, runCustodyExclusionDigests } from './broker-retired-credentials.ts'
 import { WsConversationCustody } from './broker-ws-plane1-custody.ts'
 import { RunWireEventLogs } from '../../host-wire-event-log.ts'
 import type { BrokerOptions, Grant, RequestBroker, Transport } from './broker.ts'
@@ -140,6 +141,8 @@ export abstract class BrokerRecordingBase {
   protected readonly wireAuthCustody = new BrokerWireAuthCustody()
   /** `(run, round, origin)` allowlist of captured non-vault token digests an anonymous caller may redeem. */
   protected readonly redeemedTokens = new RedeemedTokenAllowlist()
+  /** Digests of jar credential values that left the run's redaction table (redeemed-token exclusion, `disposeRun`). */
+  protected readonly retiredCredentials = new RetiredCredentialDigests()
   /** C100 M2: each run's ONE sealed wire-event log, shared by HTTP exchanges and WS conversations (`disposeRun`). */
   protected readonly wireEventLogs = new RunWireEventLogs()
   /** C91 M1/M3: WS Plane-1 credential custody, recording on the run's shared wire-event log. */
@@ -525,6 +528,7 @@ export abstract class BrokerRecordingBase {
     if (ref.jarRefs === 0 && !ref.pinned) {
       runRefs.delete(value)
       runSecrets.delete(value)
+      this.retiredCredentials.record(runKey, value, this.options.storage)
       if (runSecrets.size === 0) {
         this.redactedSecretsByRun.delete(runKey)
         this.redactedSecretRefsByRun.delete(runKey)
@@ -638,6 +642,7 @@ export abstract class BrokerRecordingBase {
   disposeRun(runId: string): void {
     const key = normalizeRunKey(runId)
     this.purgeSessionJars({ kind: 'run', runId: runScopeKey(key) }, this.options.storage)
+    this.retiredCredentials.disposeRun(key)
     this.latestScopeRevisionByRun.delete(key)
     this.personaSessionOwnersByRun.delete(key)
     this.personaScopeMismatchesByRun.delete(key)
@@ -652,6 +657,12 @@ export abstract class BrokerRecordingBase {
     this.wireAuthCustody.disposeRun(key)
     this.wireEventLogs.disposeRun(key, this.options.storage)
     this.disposeAggregateBuckets(key, this.now())
+  }
+
+  /** Run custody exclusion digests (`broker-retired-credentials.ts`): registered, principal, generations, retired. */
+  protected runCustodyDigests(runKey: string): Set<string> {
+    const live = [...this.getRegisteredSecrets(runKey), ...this.isolatedSessions.generationCustody(runKey)]
+    return runCustodyExclusionDigests(runKey, live, this.retiredCredentials)
   }
 
   protected now(): number {

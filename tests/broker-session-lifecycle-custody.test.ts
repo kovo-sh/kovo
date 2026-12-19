@@ -8,7 +8,7 @@
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { unboundHopAccountCustody } from '../src/server/boundary/transport/broker-session-generations.ts'
+import { UNADDRESSED_SHARED_PRINCIPAL } from '../src/server/boundary/transport/broker-session-generations.ts'
 import { preferredPinnedAddress } from '../src/server/boundary/transport/broker-helpers.ts'
 import { BrokerDenied, type PublicAddress } from '../src/server/boundary/transport/broker-types.ts'
 import { sessionGuardOutcome } from '../src/server/boundary/transport/session-destructive-path.ts'
@@ -18,6 +18,7 @@ import {
   isolatedRevocationTarget,
   SHARED_SESSION_END_CUSTODY,
   type SessionEndRequest,
+  unboundRequestAccountCustody,
 } from '../src/server/boundary/transport/session-end-carriers.ts'
 import type { ProtocolReadArm } from '../src/server/kernel/oracles/protocol-state.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
@@ -85,7 +86,7 @@ describe('sessionGuardOutcome: round_owned_account vs round_owned_generation', (
       callerHeaders: { authorization: 'Bearer wire_minted_round_account_tok' },
     }
     return sessionGuardOutcome({
-      account: unboundHopAccountCustody([path, JSON.stringify(body)], held.hostCustody),
+      account: unboundRequestAccountCustody(request, held.hostCustody, UNADDRESSED_SHARED_PRINCIPAL),
       request,
       method: 'POST',
       allowSessionDestructive: false,

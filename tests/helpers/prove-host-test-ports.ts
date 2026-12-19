@@ -23,6 +23,7 @@ import {
   type ProveRoleWitnessPort,
   type ProveRoleWitnesses,
 } from '../../src/server/verify/coding-prove/prove-host-ports.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 import type {
   HostOrderFields,
   WitnessDispatchOrder,
@@ -53,6 +54,7 @@ export function proveHostTestPorts(
   | 'evidence'
   | 'kernel'
   | 'endSession'
+  | 'redeemedTokens'
   | 'oobCustody'
   | 'guardAnchors'
   | 'sourceRepo'
@@ -68,6 +70,7 @@ export function proveHostTestPorts(
     evidence,
     kernel: createKernel(),
     endSession: NO_SESSION_JARS,
+    redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },

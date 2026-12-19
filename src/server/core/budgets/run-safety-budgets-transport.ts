@@ -37,6 +37,17 @@ export const RUNTIME_PROVE_WS_BUDGETS = Object.freeze({
 } as const)
 
 /**
+ * Retired jar credential digests (`boundary/transport/broker-retired-credentials.ts`): SHA-256 digests of every jar
+ * cookie / CSRF value that left the run's redaction table (superseded, evicted or released), excluded from the
+ * redeemed-token channel for the rest of the run. `maxDigestsPerRun` bounds the per-run set; a run that reaches it is
+ * `saturated` (`broker.retired_credentials.saturated`) and its redeemed-token channel refuses every digest (fail closed).
+ */
+// kovo-cap: physical:RETIRED_CREDENTIAL_DIGEST_BUDGETS (per-run retired jar digests; saturation fails closed)
+export const RETIRED_CREDENTIAL_DIGEST_BUDGETS = Object.freeze({
+  maxDigestsPerRun: 8_192,
+} as const)
+
+/**
  * H-8 ephemeral caller-channel response scan (`boundary/transport/broker-ephemeral-tokens.ts`, retained run-scoped in
  * `broker.ts`): every scalar leaf of an in-scope response (each response header value, each JSON string leaf, each
  * compact JWS of a linear text scan) is a candidate — no key-name or header-name list. `maxJsonParseBytes` /

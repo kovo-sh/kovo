@@ -25,6 +25,7 @@ import {
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { classifyKernelRejectCode } from '../src/server/verify/leads/reject-lattice.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 const ORIGIN = 'http://127.0.0.1:9'
 const PERSONAS = [
@@ -172,6 +173,7 @@ describe('only recorded exchange ids become terminal evidence', () => {
       evidence: recording.evidence,
       kernel,
       endSession: NO_SESSION_JARS,
+      redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: { kind: 'unavailable', reason: 'test_no_oob_broker' },
       guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
       sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
