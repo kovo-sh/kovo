@@ -15,7 +15,7 @@
 // and the lab's `.kovo/.env` (secrets, never copied or committed) as `--env-file`s, so `${VAR}` in the lab file can
 // never pull a host secret into the app. Before validating, `lab-repo-config.mjs` keeps `.kovo/.env` gitignored and
 // refuses a committable `.kovo/` file holding one of its values; every failure is scrubbed of those values.
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   existsSync,
   readFileSync,
@@ -26,7 +26,9 @@ import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from
 import { writeFileDurable } from './durable-write.mjs'
 import { redactText } from './fix-prompt.mjs'
 import { chooseLabEntry, labComposeViolations } from './lab-compose-policy.mjs'
+import { existingLabVolumes, probeFailureHint, reusedVolumesNote, silentEntryHint } from './lab-boot-diagnostics.mjs'
 import { emulateSeedViolations } from './lab-emulate.mjs'
+import { aliasesOverride, entryTargets, settleEntry } from './lab-entry.mjs'
 import {
   boundedLogTail,
   consentedKovoContainer,
@@ -40,6 +42,7 @@ import {
   probeOrigin,
   PROJECT_LABEL,
 } from './lab-network.mjs'
+import { isProjectId, registerLabProject } from './lab-register.mjs'
 import { prepareLabRepo, scrubLabSecrets } from './lab-repo-config.mjs'
 import { listRepoFiles, repoTar } from './lab-repo-copy.mjs'
 import { RpcError, rpcCall } from './rpc.mjs'
@@ -234,8 +237,6 @@ function engineJoin(root, segments) {
   return (/^[A-Za-z]:[\\/]/.test(root) ? win32 : posix).join(root, ...segments)
 }
 
-/** Project ids become a path under the server data volume: never anything but one plain path segment. */
-const isProjectId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(id)
 const labsDir = home => join(home, 'labs')
 const recordPath = (home, project) => join(labsDir(home), `${project}.json`)
 
@@ -278,15 +279,6 @@ export function recordLabHostPorts(home, project, hostPorts) {
 /** @param {string} home @param {string} project @param {LabRecord} record */
 function writeLabRecord(home, project, record) {
   writeFileDurable(recordPath(home, project), `${JSON.stringify(record, null, 2)}\n`, 0o600)
-}
-
-/**
- * Compose override (JSON is YAML) giving the entry service the lab-unique alias on its lab network, fed to
- * `docker compose -f -` on stdin so it needs no file the engine (e.g. inside the WSL distro) would have to see.
- * @param {string} service @param {string} networkKey compose network key (e.g. `default`) @param {string} alias
- */
-export function aliasOverride(service, networkKey, alias) {
-  return JSON.stringify({ services: { [service]: { networks: { [networkKey]: { aliases: [alias] } } } } })
 }
 
 /**
@@ -420,15 +412,16 @@ async function bootLab(ctx, input, secrets) {
   const entry = chooseLabEntry(model, { service: input.service, port: input.port })
   if (entry.kind === 'ambiguous')
     return { kind: 'needs_human', reason: entry.reason, candidates: entry.candidates }
-  const network = entryNetwork(model, entry.service)
-  if (network === null) {
+  const reachable = entryTargets(model, entry.kind === 'entry' ? [entry] : entry.candidates, s => labAlias(project, s))
+  if (reachable.kind === 'unreachable') {
     return failed(
       'validate',
       'compose_file',
       [],
-      `Service ${entry.service} is on no lab network, so Kovo cannot reach it. Remove its network_mode / networks override in ${shown}.`,
+      `Service ${reachable.service} is on no lab network, so Kovo cannot reach it. Remove its network_mode / networks override in ${shown}.`,
     )
   }
+  const { targets } = reachable
 
   const builds = Object.keys(model.services)
     .sort()
@@ -450,8 +443,8 @@ async function bootLab(ctx, input, secrets) {
   }
 
   stage('starting the lab')
-  const alias = labAlias(project, entry.service)
-  const override = aliasOverride(entry.service, network.key, alias)
+  const override = aliasesOverride(targets)
+  const volumes = await existingLabVolumes(engine, project)
   const deadline = ctx.now() + LAB_BOOT_WAIT_MS
   const up = await lab(['-f', '-', ...LAB_UP_ARGS, '--remove-orphans'], {
     input: Buffer.from(override),
@@ -464,49 +457,60 @@ async function bootLab(ctx, input, secrets) {
       unhealthy ? 'health' : 'start',
       'compose_file',
       services,
-      `The lab did not ${unhealthy ? 'become healthy' : 'start'}: ${lastLine(up)}. Fix ${shown} using the log tails, then retry.`,
+      `The lab did not ${unhealthy ? 'become healthy' : 'start'}: ${lastLine(up)}. Fix ${shown} using the log tails, then retry.` +
+        reusedVolumesNote(volumes),
     )
   }
 
   stage('connecting Kovo to the lab')
   const kovo = await consentedKovoContainer(engine, input.enableLocalLab)
   if (kovo.kind === 'failed') return failed('register', 'kovo', [], kovo.reason)
-  const joined = await joinNetwork(engine, kovo.id, network.name, alias)
-  if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
+  for (const t of new Map(targets.map(t => [t.network.name, t])).values()) {
+    const joined = await joinNetwork(engine, kovo.id, t.network.name, t.alias)
+    if (joined.kind === 'failed') return failed('register', 'kovo', [], joined.reason)
+  }
 
   stage('waiting for the app to answer')
-  const origin = `http://${alias}:${entry.port}`
-  const watch = { kind: 'service', project, service: entry.service }
-  const probe = await probeOrigin(ctx, engine, kovo.id, origin, deadline, watch)
-  if (probe.kind === 'failed') {
-    const where = { kovoId: kovo.id, project, service: entry.service, network: network.name, alias }
-    const reach = await diagnoseReach(engine, where)
-    const logs = await lab([
-      'logs',
-      '--tail',
-      String(LAB_BOOT_LOG_TAIL_LINES),
-      '--no-color',
-      entry.service,
-    ])
-    const { fixBy, hint } = unreachableHint(reach, {
+  const logTail = async service =>
+    boundedLogTail(output(await lab(['logs', '--tail', String(LAB_BOOT_LOG_TAIL_LINES), '--no-color', service])))
+  const settled = targets.length === 1 ? null : await settleEntry(ctx, engine, kovo.id, project, targets, deadline)
+  if (settled?.kind === 'ambiguous')
+    return { kind: 'needs_human', reason: settled.reason, candidates: settled.candidates }
+  if (settled?.kind === 'silent') {
+    const services = [...new Set(settled.candidates.map(c => c.service))]
+    const tails = new Map()
+    for (const service of services) tails.set(service, await logTail(service))
+    const hint = silentEntryHint(await serviceStates(lab), tails, settled.candidates) + reusedVolumesNote(volumes)
+    const failedList = services.map(name => ({ name, healthy: false, logTail: tails.get(name) }))
+    return failed('health', 'compose_file', failedList, hint)
+  }
+  const { service, port, network, alias, origin } = settled === null ? targets[0] : settled.target
+  const probe =
+    settled === null
+      ? await probeOrigin(ctx, engine, kovo.id, origin, deadline, { kind: 'service', project, service })
+      : null
+  if (probe?.kind === 'failed') {
+    const reach = await diagnoseReach(engine, { kovoId: kovo.id, project, service, network: network.name, alias })
+    const unreachable = unreachableHint(reach, {
       origin,
-      service: entry.service,
-      port: entry.port,
+      service,
+      port,
       reason: probe.reason,
       retry: 'run `kovo lab down --json`, then `kovo lab boot --json`',
     })
-    const logTail = boundedLogTail(output(logs))
-    return failed('health', fixBy, [{ name: entry.service, healthy: false, logTail }], hint)
+    const tail = await logTail(service)
+    const state = (await serviceStates(lab)).find(s => s.service === service)
+    const { fixBy, hint } = probeFailureHint(state, tail, { service, origin }, unreachable)
+    return failed('health', fixBy, [{ name: service, healthy: false, logTail: tail }], hint + reusedVolumesNote(volumes))
   }
 
   stage('registering the lab with Kovo')
-  // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write).
-  const known =
-    input.knownProjectId === null ? null : { projectId: input.knownProjectId, origin: '', restore: null, hostPorts: [] }
-  const prior = readLabRecord(input.home, project) ?? known
-  const registered = await registerProject(input.rpc, prior, origin, basename(repoDir))
+  // The lab record, else the project setup registered (the record is gone after `kovo lab down` or a lost write), else
+  // the server's project already seeded with this origin.
+  const knownId = readLabRecord(input.home, project)?.projectId ?? input.knownProjectId
+  const registered = await registerLabProject(input.rpc, knownId, origin, basename(repoDir))
   if (registered.kind === 'failed') return failed('register', 'kovo', [], registered.reason)
-  const restore = { args: base, override, service: entry.service, network: network.name, alias }
+  const restore = { args: base, override, service, network: network.name, alias }
   writeLabRecord(input.home, project, { projectId: registered.projectId, origin, restore, hostPorts: [] })
   const copied = await copyRepo(ctx, engine, kovo.id, repoDir, registered.projectId)
   if (copied.kind === 'failed') return failed('register', 'kovo', [], copied.reason)
@@ -521,18 +525,6 @@ export function readyServices(states) {
     name: s.service,
     healthy: s.state === 'running' && (s.health === '' || s.health === 'healthy'),
   }))
-}
-
-/**
- * The network the entry service answers on (its `default` network first): compose key and engine name.
- * @returns {{ key: string, name: string } | null}
- */
-function entryNetwork(model, service) {
-  const nets = model.services[service]?.networks
-  const keys = nets && typeof nets === 'object' ? Object.keys(nets) : []
-  const key = keys.includes('default') ? 'default' : keys.sort()[0]
-  const name = key === undefined ? undefined : model.networks?.[key]?.name
-  return typeof name === 'string' ? { key, name } : null
 }
 
 /** @returns {Promise<ReturnType<typeof parseComposePs>>} */
@@ -564,50 +556,6 @@ async function failedServices(lab, model, states, up) {
     })
   }
   return services
-}
-
-/**
- * Reuse the project a previous boot registered (adding the origin as an approved first-party asset when it changed),
- * else create a local-lab project seeded with the origin (seeds are approved in its default scope).
- * @returns {Promise<{ kind: 'registered', projectId: string } | { kind: 'failed', reason: string }>}
- */
-async function registerProject(rpc, record, origin, repoName) {
-  try {
-    if (record !== null) {
-      const ws = await rpc('workspaceData', undefined)
-      if ((ws?.projects ?? []).some(p => p?.id === record.projectId)) {
-        const detail = await rpc('projectData', { projectId: record.projectId })
-        if (!(detail?.assets ?? []).some(a => a?.origin === origin)) {
-          await rpc('addProjectAsset', {
-            requestId: randomUUID(),
-            projectId: record.projectId,
-            origin,
-            source: 'kovo lab boot',
-            thirdParty: false,
-          })
-        }
-        return { kind: 'registered', projectId: record.projectId }
-      }
-    }
-    const project = await rpc('createProject', {
-      requestId: randomUUID(),
-      name: `Lab · ${repoName}`.slice(0, 160),
-      seeds: [origin],
-      environment: 'local-lab',
-    })
-    if (!isProjectId(project?.id))
-      return { kind: 'failed', reason: 'The Kovo server returned no usable project id.' }
-    return { kind: 'registered', projectId: project.id }
-  } catch (error) {
-    const line =
-      String(error?.message ?? error)
-        .split(/\r?\n/)
-        .find(l => l.trim() !== '') ?? 'unknown error'
-    return {
-      kind: 'failed',
-      reason: `The Kovo server refused the lab project: ${redactText(line.trim(), { max: 300 })}`,
-    }
-  }
 }
 
 /**

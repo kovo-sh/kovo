@@ -184,7 +184,7 @@ export async function probeOrigin(ctx, engine, id, origin, deadline, watch) {
  * Running containers of one lab service; `unknown` when the engine could not be asked (keep waiting, never guess).
  * @returns {Promise<{ kind: 'running', ids: string[] } | { kind: 'gone' } | { kind: 'unknown', reason: string }>}
  */
-async function serviceRunning(engine, project, service) {
+export async function serviceRunning(engine, project, service) {
   const res = await engine.docker([
     'ps',
     '-q',
