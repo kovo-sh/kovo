@@ -48,6 +48,7 @@
     "src/server/kernel/causal/anon-create-entitlement.ts",
     "src/server/kernel/causal/anon-mutation-entitlement.ts",
     "src/server/kernel/causal/anon-read-entitlement.ts",
+    "src/server/kernel/causal/authority-edge.ts",
     "src/server/kernel/causal/calibrated-probe-intent.ts",
     "src/server/kernel/causal/calibrated-submitter-custody.ts",
     "src/server/kernel/causal/count-dose.ts",
@@ -1330,6 +1331,14 @@
       "reachableFrom": [
         "src/server/proof-receipt.ts::verifyReceipt"
       ]
+    },
+    {
+      "file": "src/server/kernel/causal/authority-edge.ts",
+      "reasons": [
+        "kernel_directory"
+      ],
+      "matchedExports": [],
+      "reachableFrom": []
     },
     {
       "file": "src/server/kernel/causal/calibrated-probe-intent.ts",

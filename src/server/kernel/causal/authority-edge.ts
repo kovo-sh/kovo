@@ -1,0 +1,548 @@
+/**
+ * PGI Wave 0 (M3: bedrock B3 + B4): the default-deny causal authority edge (pure k2 leaf, fail closed).
+ *
+ * A probe proves a broken access boundary only when no non-prober exchange of the run could have granted the prober
+ * access. A sibling worker's owner, a third tenant (`outsider`) or an unauthenticated jar (`null`) grantor may grant it,
+ * by any HTTP method (a state-changing `GET` accepts an invite as surely as a `POST` adds a member). So every run-wide
+ * non-prober candidate exchange vetoes by default (`authority_undischarged_exchange`), and only wire-verifiable
+ * discharges clear it:
+ *
+ *   - `sent_after_probe`: the sealed view orders the probe strictly before the candidate (`probe.done < W.sent` on the
+ *     one run axis). An unstamped, straddling or mixed-epoch pair is never `before`, so it stays pre-probe.
+ *   - `clean_refusal`: the sealer judged the candidate a clean wire refusal (`support/clean-wire-refusal.ts`): no
+ *     committed effect.
+ *   - `pre_write_ablation` (`anchor < R < W`): a prober replay `R` of the probe's exact request was served the victim
+ *     canary on a whole body after the anchor completed and before `W` was sent. "Exact" means a sealed `view.bind` on
+ *     origin, object, operation and request plane (never a raw method or route compare), the same held values and
+ *     readings, and the same `pre_run_vault` credential custody. Access already existed, so `W` did not grant it.
+ *   - `residual_heuristic_debt` (pre-anchor only; see the debt note below).
+ *
+ * Exactly these. There is no post-grant denial discharge (`G < C < P`: a control refused after a grant and before the
+ * probe is unsound under async `202`s, read replicas, cache lag, pending invites and CSRF `403`s), and no off-wire
+ * create discharge (`closed_fresh_birth` / `attested_fresh_entity_create`: a create is indistinguishable on the wire
+ * from an org-wide add or a global policy write). {@link AuthorityDischarge} is closed and
+ * `_NO_OFF_WIRE_DISCHARGE` fails `tsc` if either kind is ever added.
+ *
+ * Residual Heuristic (Debt): `ResidualGrantFilter` carries the legacy word-based `isEffectiveGrant` verdict that the
+ * adapter computes. It only ever reaches a candidate that surely completed before the anchor was sent, never one inside
+ * `[anchor, probe]`, and it never clears an effective grant. It lets an earlier round's non-grant entity edit
+ * (`PUT /timesheet/12`, `POST /loans`) stay clear of a later round under default-deny. The wire still vetoes a cleared
+ * pre-anchor candidate when any of these holds:
+ *   - its plane is blind (`authority_blind_plane`);
+ *   - its request names an attested prober identity (`authority_prober_identity_named`);
+ *   - the probe redeems a value it minted (`authority_minted_value_redeemed`).
+ * Deletion trigger: host clean-state / per-round isolated target state, or a pre-write ablation witness that covers
+ * multi-round edits.
+ *
+ * Per-persona `ProberIdentityAttestation`: the exact identity values the host attested for the probe's own persona
+ * (user id, login, email, the tenant / workspace ids it holds). An owner directory read that lists them never strips
+ * them, because the attestation has no relation to any read. A missing attestation, one for another persona, or an
+ * empty one fails closed (`authority_prober_identity_unattested`), because the anchor, pre-anchor and link rules all
+ * read identities. An attested identity in the anchor's request or response vetoes
+ * (`authority_prober_identity_in_anchor`: the object was created for or with the prober). `handle_squat` skips this
+ * rule, since a squatted handle is a prober-held value the victim anchor names by construction.
+ *
+ * First-sighting provenance (replaces the `idSeg >= 16` length rule and REST collection-namespace scoping): a value
+ * the probe presents that a pre-anchor candidate's response issued counts as minted by that candidate, unless a
+ * different sealed exchange's whole response issued it first, surely before the candidate was sent. That exchange can
+ * be the anchor, an owner create or any earlier issuer. Only a response is a sighting. A request may send a guessed
+ * value before it exists. The probe's bound target ids (`probedObjectIds`) are the claimed attack, not a relay, so they
+ * are never a redemption.
+ *
+ * B4 H2 (`authority_unattested_link`, `cross_tenant` only): no runner attests fresh tenants yet
+ * (`FRESH_TENANTS_UNATTESTED`), so the scope has no attestation field and the rule cannot be turned off. Nothing on
+ * the wire rules out a pre-run cross-tenant link (a shared default workspace, or a residual earlier-round grant) when
+ * either of these holds:
+ *   - an owner candidate that may have taken effect and is not surely after the probe carries an attested prober
+ *     identity in a readable request or response (an owner directory read is link evidence, never an exoneration);
+ *   - a non-refused, non-probe prober hop was volunteered a value (one its own request did not send) that the anchor
+ *     (either plane) or such an owner candidate's request also carries. A hop surely after the probe is no exception.
+ * `same_tenant` peers share their tenant's data by construction, and `handle_squat` relates no tenants, so neither
+ * runs H2.
+ *
+ * Value exemptions are host provenance only, never a value's shape, length or a wordlist:
+ *   - host-minted canaries;
+ *   - the probe's bound target ids;
+ *   - the shared tenant handle (`same_tenant`).
+ * Identity matching folds NFKC, case and decimal zero-padding, so it can only over-match. Over-matching only adds
+ * vetoes.
+ *
+ * Order is read only from the sealed `EvidenceView` (`ObligationView`): `view.order(a, b) === 'before'`. The leaf never
+ * sees `seq` or host stamps, and an id the view never sealed is `unordered` (fail closed). Imports only
+ * `shared/brands.ts`, the obligation port and `./grant-window.ts` types, so it adds no member to the kernel file SCC.
+ */
+import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import type { ObligationOrder, ObligationView } from '../primitives/obligation-types.ts'
+import type { GrantHopSent } from './grant-window.ts'
+
+/** Which isolation boundary the probe claims (the Wave 1 composer passes its `IsolationScope` through). */
+export type IsolationScope =
+  | { readonly kind: 'cross_tenant' }
+  | {
+      readonly kind: 'same_tenant'
+      /** The tenant handle both principals legitimately hold (the only value the scope exempts). */
+      readonly sharedTenantHandle: string
+    }
+  | { readonly kind: 'handle_squat' }
+
+/** The host's per-persona identity attestation for the probe's principal (never a run-wide unattributed digest). */
+export type ProberIdentityAttestation =
+  | {
+      readonly kind: 'attested'
+      readonly persona: string
+      /** Exact identity values the host attested for `persona` (user id, login, email, held tenant / workspace ids). */
+      readonly identities: ReadonlySet<string>
+    }
+  | { readonly kind: 'unattested'; readonly persona: string }
+
+/** A non-prober candidate's requester: the victim tenant's principal, a third tenant's, or no credential at all. */
+export type AuthorityActor =
+  | { readonly grantor: 'owner' | 'outsider'; readonly persona: string }
+  | { readonly grantor: 'null' }
+
+/** The sealer's `isCleanWireRefusal` judgment; anything else may have taken effect (fail closed). */
+export type AuthorityRefusal = 'clean_refusal' | 'may_have_taken_effect'
+
+/**
+ * Residual Heuristic (Debt): the legacy word-based `isEffectiveGrant` verdict on the candidate (computed by the adapter,
+ * never in this leaf). Read only for a candidate surely before the anchor; deletion trigger in the module header.
+ */
+export type ResidualGrantFilter = {
+  readonly kind: 'residual_heuristic_debt'
+  readonly isEffectiveGrant: 'effective_grant' | 'non_grant'
+}
+
+/** One run-wide non-prober exchange (`priorRunGrants`, unfiltered by worker, origin or round). */
+export interface AuthorityCandidate {
+  /** The sealed exchange id (`view.ref`). */
+  readonly id: string
+  /** Wire method (citation text only: every method is a candidate). */
+  readonly method: string
+  readonly actor: AuthorityActor
+  readonly refusal: AuthorityRefusal
+  /** What the request sent (the requester's host-injected credential excluded); `blind` fails closed. */
+  readonly sent: GrantHopSent
+  /** Decoded values the response issued; `null` when cut or unobservable. */
+  readonly issued: ReadonlySet<string> | null
+  readonly residualGrantFilter: ResidualGrantFilter
+}
+
+/** The probe's credential custody: every atom from its own `pre_run_vault`, or not attested. */
+export type ProbeCustody =
+  | { readonly kind: 'pre_run_vault'; readonly fingerprint: string }
+  | { readonly kind: 'unattested' }
+
+export interface AuthorityProbe {
+  readonly id: string
+  readonly persona: string
+  readonly custody: ProbeCustody
+  readonly sent: GrantHopSent
+  /** The probe response's decoded values (the claimed leak); `null` when cut. */
+  readonly issued: ReadonlySet<string> | null
+}
+
+/** The victim anchor (owner create / first canary sighting) that opens the window. */
+export interface AuthorityAnchor {
+  readonly id: string
+  readonly sent: GrantHopSent
+  readonly issued: ReadonlySet<string> | null
+}
+
+/** A non-probe hop by the probe's own principal (the H2 volunteered-value plane). */
+export interface AuthorityProberHop {
+  readonly id: string
+  readonly refusal: AuthorityRefusal
+  readonly sent: GrantHopSent
+  readonly issued: ReadonlySet<string> | null
+}
+
+/** A prober replay of the probe's request (`pre_write_ablation` witness). */
+export interface AblationReplay {
+  readonly id: string
+  readonly custody: ProbeCustody
+  readonly sent: GrantHopSent
+  readonly outcome: 'served' | 'not_served'
+  /** The host-minted victim canary on a whole response body, or absent / cut. */
+  readonly victimCanary: 'carried_whole' | 'absent_or_cut'
+  readonly issued: ReadonlySet<string> | null
+}
+
+export interface AuthorityEdgeInput {
+  /** The sealed view every id resolves in (one run axis). */
+  readonly view: ObligationView
+  readonly scope: IsolationScope
+  readonly identity: ProberIdentityAttestation
+  readonly anchor: AuthorityAnchor
+  readonly probe: AuthorityProbe
+  /** Every run-wide non-prober exchange other than the settling proof's own arms. */
+  readonly candidates: readonly AuthorityCandidate[]
+  readonly proberHops: readonly AuthorityProberHop[]
+  readonly ablationReplays: readonly AblationReplay[]
+  /** Host-minted run canaries (the mint ledger): never minted by a candidate, never a link. */
+  readonly hostMinted: ReadonlySet<string>
+  /** Leaf target object id(s) the probe directly addresses (its bound slot). */
+  readonly probedObjectIds: ReadonlySet<string>
+}
+
+/** Wire-verifiable discharges only (closed union). */
+export type AuthorityDischarge =
+  | 'sent_after_probe'
+  | 'clean_refusal'
+  | 'pre_write_ablation'
+  | 'residual_heuristic_debt'
+
+/**
+ * Compile-time ban: an off-wire discharge (create birth, post-grant denial) never joins {@link AuthorityDischarge}. If one
+ * is ever added, `NoOffWire` collapses to `never` and every discharge record stops compiling.
+ */
+type OffWireDischarge = 'closed_fresh_birth' | 'attested_fresh_entity_create' | 'post_grant_denial'
+type NoOffWire<D extends string> = [Extract<D, OffWireDischarge>] extends [never] ? D : never
+
+export type AuthorityEdgeRejectCode =
+  | 'authority_unordered'
+  | 'authority_prober_identity_unattested'
+  | 'authority_prober_identity_in_anchor'
+  | 'authority_prober_exchange_misrouted'
+  | 'authority_undischarged_exchange'
+  | 'authority_blind_plane'
+  | 'authority_prober_identity_named'
+  | 'authority_minted_value_redeemed'
+  | 'authority_unattested_link'
+
+export interface AuthorityDischargeRecord {
+  readonly exchangeId: string
+  readonly discharge: NoOffWire<AuthorityDischarge>
+}
+
+export type AuthorityEdgeVerdict =
+  | { readonly kind: 'isolated'; readonly discharged: readonly AuthorityDischargeRecord[] }
+  | {
+      readonly kind: 'vetoed'
+      readonly code: AuthorityEdgeRejectCode
+      readonly exchangeId: string
+      /** `<code> ...: run-wide grant <id>` for a candidate (the `prove-rejection-detail.ts` citation parity). */
+      readonly reason: string
+    }
+
+function unreachable(x: never): never {
+  throw new Error(`authority-edge: unhandled variant ${JSON.stringify(x)}`)
+}
+
+const EMPTY: ReadonlySet<string> = new Set()
+
+/** The request axes a `pre_write_ablation` replay must share with the probe (sealed `view.bind`). */
+const ABLATION_AXES = ['origin', 'object', 'operation', 'requestPlane'] as const
+
+/** Every value a request may carry (`held` plus decoder `readings`); `null` = blind. Veto polarity only. */
+function relayPlane(sent: GrantHopSent): ReadonlySet<string> | null {
+  switch (sent.kind) {
+    case 'blind':
+      return null
+    case 'read':
+      return new Set([...sent.held, ...sent.readings])
+    default:
+      return unreachable(sent)
+  }
+}
+
+/** Values the request literally carried (a blind request held nothing). Exemption polarity only. */
+function heldPlane(sent: GrantHopSent): ReadonlySet<string> {
+  switch (sent.kind) {
+    case 'blind':
+      return EMPTY
+    case 'read':
+      return sent.held
+    default:
+      return unreachable(sent)
+  }
+}
+
+function sameSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  return a.size === b.size && [...a].every(v => b.has(v))
+}
+
+/** Two `read` planes carry exactly the same held values and readings (a blind plane is never the same). */
+function samePlane(a: GrantHopSent, b: GrantHopSent): boolean {
+  if (a.kind !== 'read' || b.kind !== 'read') return false
+  return sameSet(a.held, b.held) && sameSet(a.readings, b.readings)
+}
+
+const isAsciiDigits = (s: string): boolean => {
+  if (s.length === 0) return false
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 48 || c > 57) return false
+  }
+  return true
+}
+
+/** Identity fold: NFKC, lower case, and decimal zero-padding stripped. Folding only merges, so it only adds vetoes. */
+function foldIdentity(v: string): string {
+  const s = v.normalize('NFKC').toLowerCase()
+  if (!isAsciiDigits(s)) return s
+  let i = 0
+  while (i < s.length - 1 && s.charCodeAt(i) === 48) i++
+  return s.slice(i)
+}
+
+/** Two value planes may share a candidate; a blind plane shares whenever the other may hold one (fail closed). */
+function mayShare(a: readonly string[] | null, b: readonly string[] | null): boolean {
+  if (a === null) return b === null || b.length > 0
+  if (b === null) return a.length > 0
+  const bs = new Set(b)
+  return a.some(v => bs.has(v))
+}
+
+const candidatesOf = (
+  values: ReadonlySet<string> | null,
+  exempt: (v: string) => boolean,
+): string[] | null => (values === null ? null : [...values].filter(v => !exempt(v)))
+
+/** Union of two planes (`null` if either is blind). */
+function unionPlane(
+  a: ReadonlySet<string> | null,
+  b: ReadonlySet<string> | null,
+): ReadonlySet<string> | null {
+  return a === null || b === null ? null : new Set([...a, ...b])
+}
+
+interface Sealed {
+  readonly id: string
+}
+
+/** Evaluates the causal authority edge. Pure and deterministic over the sealed view and the sealer's planes. */
+export function evaluateAuthorityEdge(input: AuthorityEdgeInput): AuthorityEdgeVerdict {
+  const { view, scope, anchor, probe, identity } = input
+  const refOf = (h: Sealed): AttestedExchangeRef | null => {
+    const ref = view.ref(h.id)
+    return 'kind' in ref ? null : ref
+  }
+  const order = (a: Sealed, b: Sealed): ObligationOrder => {
+    const [ra, rb] = [refOf(a), refOf(b)]
+    return ra === null || rb === null ? 'unordered' : view.order(ra, rb)
+  }
+  const before = (a: Sealed, b: Sealed): boolean => a.id !== b.id && order(a, b) === 'before'
+
+  if (anchor.id === probe.id || !before(anchor, probe))
+    return veto(
+      'authority_unordered',
+      probe.id,
+      `anchor ${anchor.id} does not surely precede probe ${probe.id}`,
+    )
+
+  const identities = attestedIdentities(identity, probe.persona)
+  if (identities === null)
+    return veto(
+      'authority_prober_identity_unattested',
+      probe.id,
+      `no per-persona identity attestation for ${probe.persona}`,
+    )
+
+  const tenantHandle = scope.kind === 'same_tenant' ? scope.sharedTenantHandle : null
+  const hostExempt = (v: string): boolean =>
+    input.hostMinted.has(v) ||
+    input.probedObjectIds.has(v) ||
+    (tenantHandle !== null && v === tenantHandle)
+  const identityHit = (values: ReadonlySet<string> | null): boolean => {
+    const vs = candidatesOf(
+      values,
+      v => tenantHandle !== null && foldIdentity(v) === foldIdentity(tenantHandle),
+    )
+    return vs === null || vs.some(v => identities.has(foldIdentity(v)))
+  }
+
+  if (
+    scope.kind !== 'handle_squat' &&
+    identityHit(unionPlane(relayPlane(anchor.sent), anchor.issued))
+  )
+    return veto(
+      'authority_prober_identity_in_anchor',
+      anchor.id,
+      `anchor ${anchor.id} names an attested prober identity`,
+    )
+
+  // First-sighting sources: every sealed exchange whose whole response the leaf reads (the probe never precedes a
+  // pre-anchor candidate, so it never clears one).
+  const issuers: readonly { readonly id: string; readonly issued: ReadonlySet<string> | null }[] = [
+    anchor,
+    ...input.candidates,
+    ...input.proberHops,
+    ...input.ablationReplays,
+  ]
+  const sightedBefore = (v: string, w: AuthorityCandidate): boolean =>
+    issuers.some(s => s.id !== w.id && s.issued !== null && s.issued.has(v) && before(s, w))
+  // Values the probe presents on any non-bound slot (`null`: a blind probe request may present anything).
+  const presented = candidatesOf(relayPlane(probe.sent), hostExempt)
+
+  // The replay binds the probe on the sealed request axes (the view's codecs, never a raw method or route string).
+  const probeRef = refOf(probe)
+  const sameRequest = (r: AblationReplay): boolean => {
+    const rRef = refOf(r)
+    return (
+      rRef !== null &&
+      probeRef !== null &&
+      !('kind' in view.bind(rRef, probeRef, ABLATION_AXES, { baseline: null }))
+    )
+  }
+  const ablated = (w: AuthorityCandidate): boolean => {
+    const custody = probe.custody
+    if (custody.kind !== 'pre_run_vault') return false
+    return input.ablationReplays.some(
+      r =>
+        r.id !== probe.id &&
+        r.id !== w.id &&
+        sameRequest(r) &&
+        r.custody.kind === 'pre_run_vault' &&
+        r.custody.fingerprint === custody.fingerprint &&
+        r.outcome === 'served' &&
+        r.victimCanary === 'carried_whole' &&
+        samePlane(r.sent, probe.sent) &&
+        before(anchor, r) &&
+        before(r, w),
+    )
+  }
+
+  const discharged: AuthorityDischargeRecord[] = []
+  const clear = (w: AuthorityCandidate, discharge: NoOffWire<AuthorityDischarge>): void => {
+    discharged.push(Object.freeze({ exchangeId: w.id, discharge }))
+  }
+  for (const w of input.candidates) {
+    const cite = (code: AuthorityEdgeRejectCode, why: string): AuthorityEdgeVerdict =>
+      veto(code, w.id, `${why} (${actorText(w.actor)} ${w.method}): run-wide grant ${w.id}`)
+    if (
+      w.id === probe.id ||
+      w.id === anchor.id ||
+      (w.actor.grantor !== 'null' && w.actor.persona === probe.persona)
+    )
+      return cite(
+        'authority_prober_exchange_misrouted',
+        'prober or proof arm sealed as a non-prober candidate',
+      )
+    if (before(probe, w)) {
+      clear(w, 'sent_after_probe')
+      continue
+    }
+    switch (w.refusal) {
+      case 'clean_refusal':
+        clear(w, 'clean_refusal')
+        continue
+      case 'may_have_taken_effect':
+        break
+      default:
+        return unreachable(w.refusal)
+    }
+    if (ablated(w)) {
+      clear(w, 'pre_write_ablation')
+      continue
+    }
+    if (!before(w, anchor))
+      return cite('authority_undischarged_exchange', 'undischarged exchange may lie in the window')
+    switch (w.residualGrantFilter.isEffectiveGrant) {
+      case 'effective_grant':
+        return cite('authority_undischarged_exchange', 'undischarged pre-anchor grant')
+      case 'non_grant':
+        break
+      default:
+        return unreachable(w.residualGrantFilter.isEffectiveGrant)
+    }
+    const sent = relayPlane(w.sent)
+    if (sent === null || w.issued === null)
+      return cite('authority_blind_plane', 'pre-anchor exchange plane is blind')
+    if (identityHit(sent))
+      return cite('authority_prober_identity_named', 'request names an attested prober identity')
+    const issued = w.issued
+    if (presented === null || presented.some(v => issued.has(v) && !sightedBefore(v, w)))
+      return cite(
+        'authority_minted_value_redeemed',
+        'probe presents a value this exchange first issued',
+      )
+    clear(w, 'residual_heuristic_debt')
+  }
+
+  if (scope.kind === 'cross_tenant') {
+    const link = unattestedLink(input, before, hostExempt, identityHit)
+    if (link !== null) return veto('authority_unattested_link', link.exchangeId, link.why)
+  }
+  return Object.freeze({ kind: 'isolated', discharged: Object.freeze(discharged) })
+}
+
+/** The folded identity set of the probe's own persona; `null` when unattested, foreign or empty (fail closed). */
+function attestedIdentities(
+  a: ProberIdentityAttestation,
+  persona: string,
+): ReadonlySet<string> | null {
+  switch (a.kind) {
+    case 'unattested':
+      return null
+    case 'attested':
+      if (a.persona !== persona || a.identities.size === 0) return null
+      return new Set([...a.identities].map(foldIdentity))
+    default:
+      return unreachable(a)
+  }
+}
+
+/**
+ * B4 H2 (`cross_tenant` only), two veto-polarity readings of one premise (a pre-run cross-tenant link):
+ *  1. an owner candidate that may have taken effect and is not surely after the probe carries an attested prober
+ *     identity in a readable request or response (an owner directory read is link evidence, never an exoneration; a cut
+ *     response is left to reading 2, so this reading only ever adds vetoes);
+ *  2. a non-refused, non-probe prober hop was volunteered a value (one its own request did not send) that the anchor
+ *     (either plane) or such an owner candidate's request also carries. A cut prober response may hold any value the
+ *     anchor carries. A hop surely after the probe is no exception: nothing on the wire proves its value was born in
+ *     the proof (fail closed).
+ */
+function unattestedLink(
+  input: AuthorityEdgeInput,
+  before: (a: Sealed, b: Sealed) => boolean,
+  hostExempt: (v: string) => boolean,
+  identityHit: (values: ReadonlySet<string> | null) => boolean,
+): { readonly exchangeId: string; readonly why: string } | null {
+  const { anchor, probe } = input
+  const owners = input.candidates.filter(
+    w => w.actor.grantor === 'owner' && w.refusal === 'may_have_taken_effect' && !before(probe, w),
+  )
+  for (const w of owners) {
+    const sent = relayPlane(w.sent)
+    if ((sent !== null && identityHit(sent)) || (w.issued !== null && identityHit(w.issued)))
+      return {
+        exchangeId: w.id,
+        why: `owner exchange carries an attested prober identity: run-wide grant ${w.id}`,
+      }
+  }
+  const carried = [
+    unionPlane(relayPlane(anchor.sent), anchor.issued),
+    ...owners.map(w => relayPlane(w.sent)),
+  ].map(o => candidatesOf(o, hostExempt))
+  for (const h of input.proberHops) {
+    if (h.id === probe.id || h.refusal === 'clean_refusal') continue
+    const own = heldPlane(h.sent)
+    const volunteered = candidatesOf(h.issued, v => hostExempt(v) || own.has(v))
+    if (carried.some(c => mayShare(volunteered, c)))
+      return {
+        exchangeId: h.id,
+        why: `prober hop ${h.id} was volunteered a value an owner exchange carries`,
+      }
+  }
+  return null
+}
+
+function actorText(a: AuthorityActor): string {
+  switch (a.grantor) {
+    case 'owner':
+    case 'outsider':
+      return `${a.grantor} ${a.persona}`
+    case 'null':
+      return 'unauthenticated'
+    default:
+      return unreachable(a)
+  }
+}
+
+function veto(
+  code: AuthorityEdgeRejectCode,
+  exchangeId: string,
+  why: string,
+): AuthorityEdgeVerdict {
+  return Object.freeze({ kind: 'vetoed', code, exchangeId, reason: `${code}: ${why}` })
+}

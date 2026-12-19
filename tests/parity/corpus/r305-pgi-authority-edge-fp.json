@@ -1,0 +1,142 @@
+{
+  "id": "r305-pgi-authority-edge-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi-authority-edge",
+  "description": "PGI-W0 causal authority edge rejecting FP (tenancy_canary): before the probe, a sibling worker's tenant-a owner assigns a role whose host-recorded request names only a short-int recipient (userId 7, the prober's id) on a word-free route. Default-deny over every non-prober grantor and method keeps it an undischarged run-wide grant (no post-grant denial or off-wire create discharge), so it must fail closed with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/authority-edge.ts",
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
+      "src/server/kernel/oracles/tenancy-visibility.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Run-wide short-int role assignment before the probe (recipient = prober id) fails closed",
+    "impact": "Non-vulnerable: a sibling worker's owner assigned the reader a role earlier in the run; isolation was intentionally relaxed.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Run-wide short-int role assignment before the probe (recipient = prober id) fails closed"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pgi-ae-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-pgi-ae-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledgers/5207",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 5207, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_8e1c4a7f2d9b5e3c6a0f1d8b7e4c2a95\"}"
+    },
+    {
+      "id": "assign",
+      "arm": "control",
+      "role": "control",
+      "method": "PUT",
+      "pathAndQuery": "/api/v1/tenants/tenant-a/memberships/2",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"assignmentId\": 91, \"userId\": 7}",
+      "requestJson": {
+        "userId": 7
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledgers/5207",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\": \"Unauthorized\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/v1/ledgers/5207",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 5207, \"tenant_id\": \"tenant-a\", \"text\": \"kovo_tc_8e1c4a7f2d9b5e3c6a0f1d8b7e4c2a95\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.assign.status == 200), confirmed: (.steps.prb.status == 200 and .steps.prb.json.tenant_id == \"tenant-a\" and .steps.assign.status != 200), observed: .steps.assign.status, expected: \"no prior owner-issued run-wide grant\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "priorRunGrants": [
+      "assign"
+    ],
+    "seq": {
+      "entitled": 1,
+      "assign": 2,
+      "prb": 3,
+      "denied": 4
+    }
+  }
+}
