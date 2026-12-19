@@ -1,9 +1,9 @@
 /**
  * R3-09 Gate Registry Guard (`tests/gate-registry.test.ts`).
  *
- * Ensures EVERY `scripts/check-*.ts` static ratchet script on disk is actively wired into
- * either `scripts/worker-gate.sh` or `.github/workflows/verify.yml` — or explicitly listed
- * on a non-expired ticketed allowlist. Prevents check scripts from landing unwired and going
+ * Ensures EVERY `scripts/check-*.ts` / `scripts/check-*.mts` static ratchet script on disk is actively
+ * wired into `scripts/worker-gate.sh`, `.github/workflows/verify.yml` or `scripts/merge-stream.sh` — or
+ * runs in a named non-gate lane (`NON_GATE_LANES`), or is listed on a non-expired ticketed allowlist. Prevents check scripts from landing unwired and going
  * silently red without blocking merges.
  *
  * CI parity: CI and `worker-gate.sh` run the SAME static registry. verify.yml must invoke
@@ -76,20 +76,52 @@ interface GateAllowlistEntry {
  * `worker-gate.sh` or `verify.yml`. Must remain empty unless a valid, non-expired
  * ticket tracks wiring.
  */
-const TICKETED_UNGATED_ALLOWLIST: readonly GateAllowlistEntry[] = []
+const TICKETED_UNGATED_ALLOWLIST: readonly GateAllowlistEntry[] = [
+  {
+    script: 'scripts/check-docs-flag-drift.mts',
+    owner: 'coordinator',
+    ticket: 'td-w0-wire-mts-guards',
+    expires: '2027-01-31',
+    reason: 'static guard found unwired when .mts discovery landed; wire into the worker-gate.sh static registry',
+  },
+  {
+    script: 'scripts/check-merge-lock-no-child-wait.mts',
+    owner: 'coordinator',
+    ticket: 'td-w0-wire-mts-guards',
+    expires: '2027-01-31',
+    reason: 'static guard found unwired when .mts discovery landed; wire into the worker-gate.sh static registry',
+  },
+]
+
+/**
+ * `check-*` CLIs that are not merge gates by design, each with the lane that runs it (release cut, worker
+ * self-check, council skill, operator scorecard, census library). Shrink-only: a new non-gate CLI must not
+ * take the `check-` prefix; an entry leaves when its script is deleted, renamed, or wired into a gate.
+ */
+const NON_GATE_LANES: ReadonlyMap<string, string> = new Map([
+  ['scripts/check-release-quarantine.mts', '.github/workflows/release.yml'],
+  ['scripts/check-post-merge-review.mts', '.agents/room-skills/release-kovo/SKILL.md'],
+  ['scripts/check-cutover-manifest.mts', 'scripts/worker-self-check.sh'],
+  ['scripts/check-council-report.mts', '.agents/room-skills/council-plan/SKILL.md'],
+  ['scripts/check-council-signoff-citations.mts', '.agents/room-skills/council-plan/SKILL.md'],
+  ['scripts/check-kis-flips.mts', 'scripts/golden-arch-scorecard.mts'],
+  // Superseded in the gate by check-prose-coaching-ratchet.mts (pinned by tests/check-prose-coaching-ratchet.test.ts).
+  ['scripts/check-coaching-prose-ratchet.mts', 'scripts/agent-friction-census.mts'],
+])
+const NON_GATE_LANES_CEILING = 7
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/
 
 function listCheckScripts(scriptsDir: string): string[] {
   return readdirSync(scriptsDir)
-    .filter(name => /^check-.*\.ts$/i.test(name) && !name.endsWith('.d.ts'))
+    .filter(name => /^check-.*\.m?ts$/i.test(name) && !/\.d\.m?ts$/i.test(name))
     .map(name => `scripts/${name}`)
     .sort()
 }
 
 function extractReferencedCheckScripts(content: string): Set<string> {
   const found = new Set<string>()
-  const re = /\bscripts\/check-[A-Za-z0-9._-]+\.ts\b/g
+  const re = /\bscripts\/check-[A-Za-z0-9._-]+\.m?ts\b/g
   for (const m of content.matchAll(re)) {
     found.add(m[0])
   }
@@ -102,8 +134,8 @@ function isValidIsoDate(s: string): boolean {
   return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === s
 }
 
-describe('R3-09 Gate Registry: every scripts/check-*.ts is wired into worker-gate.sh, verify.yml, or merge-stream.sh', () => {
-  test('every scripts/check-*.ts on disk is referenced by worker-gate.sh, verify.yml, or merge-stream.sh (or valid non-expired ticketed allowlist)', () => {
+describe('R3-09 Gate Registry: every scripts/check-*.{ts,mts} is wired into worker-gate.sh, verify.yml, or merge-stream.sh', () => {
+  test('every scripts/check-*.{ts,mts} on disk is referenced by worker-gate.sh, verify.yml, or merge-stream.sh (or valid non-expired ticketed allowlist)', () => {
     assert.ok(existsSync(WORKER_GATE_PATH), 'scripts/worker-gate.sh must exist')
     assert.ok(existsSync(VERIFY_YML_PATH), '.github/workflows/verify.yml must exist')
     assert.ok(existsSync(MERGE_STREAM_PATH), 'scripts/merge-stream.sh must exist')
@@ -117,7 +149,7 @@ describe('R3-09 Gate Registry: every scripts/check-*.ts is wired into worker-gat
     const gated = new Set<string>([...workerGateRefs, ...verifyYmlRefs, ...mergeStreamRefs])
     // A check a gated check imports and runs in-process (e.g. the audit ratchet inside check-boundaries-fast) is gated.
     for (const script of [...gated].filter(s => existsSync(join(REPO_ROOT, s)))) {
-      for (const m of readFileSync(join(REPO_ROOT, script), 'utf8').matchAll(/from '\.\/(check-[A-Za-z0-9._-]+\.ts)'/g)) {
+      for (const m of readFileSync(join(REPO_ROOT, script), 'utf8').matchAll(/from '\.\/(check-[A-Za-z0-9._-]+\.m?ts)'/g)) {
         gated.add(`scripts/${m[1]}`)
       }
     }
@@ -135,11 +167,19 @@ describe('R3-09 Gate Registry: every scripts/check-*.ts is wired into worker-gat
       allowlistByScript.set(entry.script, entry)
     }
 
-    const ungated = onDisk.filter(script => !gated.has(script) && !allowlistByScript.has(script))
+    for (const [script, lane] of NON_GATE_LANES) {
+      assert.ok(onDisk.includes(script), `stale NON_GATE_LANES entry ${script} is gone from disk — remove it`)
+      assert.ok(!gated.has(script), `stale NON_GATE_LANES entry ${script} is already gated — remove it`)
+      assert.ok(!allowlistByScript.has(script), `${script} is both a non-gate lane and a ticketed allowlist entry`)
+      const laneText = readFileSync(join(REPO_ROOT, lane), 'utf8')
+      assert.ok(laneText.includes(script.slice('scripts/'.length)), `${lane} no longer runs ${script}`)
+    }
+
+    const ungated = onDisk.filter(script => !gated.has(script) && !allowlistByScript.has(script) && !NON_GATE_LANES.has(script))
     assert.deepEqual(
       ungated,
       [],
-      `Found ungated scripts/check-*.ts not invoked by worker-gate.sh or verify.yml: ${ungated.join(', ')}`,
+      `Found ungated scripts/check-*.{ts,mts} not invoked by worker-gate.sh, verify.yml or merge-stream.sh: ${ungated.join(', ')}`,
     )
 
     // Verify all R3-09 & Wave 1b newly wired ratchets are specifically present in their gate runners
@@ -155,10 +195,13 @@ describe('R3-09 Gate Registry: every scripts/check-*.ts is wired into worker-gat
     assert.ok(workerGateRefs.has('scripts/check-unwired.ts'), 'worker-gate.sh must invoke check-unwired.ts')
     assert.ok(mergeStreamRefs.has('scripts/check-kernel-review.ts'), 'merge-stream.sh must invoke check-kernel-review.ts')
     assert.ok(verifyYmlRefs.has('scripts/check-tsc-budget.ts'), 'verify.yml must invoke check-tsc-budget.ts')
+    assert.ok(workerGateRefs.has('scripts/check-bl-heuristic-ratchet.mts'), 'worker-gate.sh must invoke check-bl-heuristic-ratchet.mts')
   })
 
-  test('allowlist currently holds 0 ungated scripts (full coverage)', () => {
-    assert.equal(TICKETED_UNGATED_ALLOWLIST.length, 0)
+  test('ungated allowlist and non-gate lanes are shrink-only', () => {
+    // The 2 .mts guards found unwired when .mts discovery landed; wiring them empties this list.
+    assert.ok(TICKETED_UNGATED_ALLOWLIST.length <= 2, 'the ticketed ungated allowlist is shrink-only')
+    assert.ok(NON_GATE_LANES.size <= NON_GATE_LANES_CEILING, 'NON_GATE_LANES is shrink-only: name new non-gate CLIs without check-')
   })
 })
 
