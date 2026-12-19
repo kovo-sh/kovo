@@ -186,7 +186,11 @@ const diffScript = (canary: boolean, probeUser: 'peer' | 'outsider', probe: stri
 describe('kovo.diff drives the pre-send brokers over the production seam (loopback, zero { role })', () => {
   it('tenancy delete: the probe arm gets its anonymous control strictly before it', async () => {
     const { app, rt } = await harness()
-    const script = diffScript(true, 'outsider', "'/api/notes/' + id + '/delete', { method: 'POST', json: {} }")
+    const script = diffScript(
+      true,
+      'outsider',
+      "'/api/notes/' + id + '/delete', { method: 'POST', json: {} }",
+    )
     assert.doesNotMatch(script, /\brole\b/)
     await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'delete', script })
     const posts = app.seen.filter(s => s.method === 'POST' && s.path.endsWith('/delete'))
@@ -218,7 +222,11 @@ describe('kovo.diff drives the pre-send brokers over the production seam (loopba
 
   it('canary-less tenancy write: the observe beforeRead arms CONTROL_FIRST before the probe arm', async () => {
     const { app, rt } = await harness()
-    const script = diffScript(false, 'outsider', "'/api/notes/' + id + '/delete', { method: 'POST', json: {} }")
+    const script = diffScript(
+      false,
+      'outsider',
+      "'/api/notes/' + id + '/delete', { method: 'POST', json: {} }",
+    )
     await rt.kernel.runProofScript({ oracle: 'tenancy_canary', mode: 'write', script })
     assert.ok(
       (rt.counters()['coding_prove.control_first.armed'] ?? 0) > 0,
