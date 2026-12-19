@@ -95,16 +95,25 @@ describe('repair-owned waiter probe is read-only', () => {
     writeFileSync(`${lock}.holder`, `pid=${deadPid()}\n`)
     // The owner: a real flock(1) holder whose process group the helper kills in `t.after`.
     let exited = false
-    void spawnAsync(t, 'flock', ['-n', lock, process.execPath, '-e', 'setInterval(() => {}, 1000)'], {
-      cwd: root,
-      signal: t.signal,
-    }).then(() => (exited = true))
+    void spawnAsync(
+      t,
+      'flock',
+      ['-n', lock, process.execPath, '-e', 'setInterval(() => {}, 1000)'],
+      {
+        cwd: root,
+        signal: t.signal,
+      },
+    ).then(() => (exited = true))
     while (!flockVisible(lock)) {
       assert.equal(exited, false, 'flock holder exited early')
       await delay(10)
     }
     const lines: string[] = []
-    const r = await awaitRepairOwnedLanding('n2', { stream, branch: 'agents/probe-held' }, waitDeps(env, root, lines))
+    const r = await awaitRepairOwnedLanding(
+      'n2',
+      { stream, branch: 'agents/probe-held' },
+      waitDeps(env, root, lines),
+    )
     assert.equal(r.status, 'failed')
     assert.notEqual(r.detail, REPAIR_NO_LANDING_DETAIL, 'a held claim is never "owner ended"')
     // The waiter's probes never took the claim: the live owner still holds it, so this process is refused.

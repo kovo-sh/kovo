@@ -666,7 +666,12 @@ export async function runJobDone(argv, deps = {}) {
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
   if (branchMissing) {
-    const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env, inLease: fileInLease }
+    const ncDeps = {
+      repoRoot: ctx.repoRoot,
+      git: deps.git ?? defaultGit,
+      env,
+      inLease: fileInLease,
+    }
     const outcome = await classifyNoCommits(
       { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
       markers.resultText,

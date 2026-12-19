@@ -64,7 +64,12 @@ export function noCommitsFixture(): NoCommitsFixture {
     root,
     repo,
     base,
-    deps: { repoRoot: repo, git, env: { KOVO_TMPDIR: join(root, 'kovo-tmp') }, inLease: fileInLease },
+    deps: {
+      repoRoot: repo,
+      git,
+      env: { KOVO_TMPDIR: join(root, 'kovo-tmp') },
+      inLease: fileInLease,
+    },
     brief(manifest) {
       const p = join(root, `brief-${(n += 1)}.md`)
       const block = manifest
