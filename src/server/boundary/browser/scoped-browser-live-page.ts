@@ -384,9 +384,13 @@ export async function openIsolatedLivePage(
           return liveResponse(await latch.run(() => page.waitForResponse(native, options)), g)
         },
         waitForEvent: async (event, options) => {
+          if (event === 'close') {
+            if (!page.isClosed()) await latch.run(() => page.waitForEvent('close', options))
+            return scoped
+          }
           if (event !== 'popup')
             throw new TypeError(
-              `live page waitForEvent supports 'popup' only, got ${String(event)}`,
+              `live page waitForEvent supports 'popup' and 'close' only, got ${String(event)}`,
             )
           return wrap(await latch.run(() => page.waitForEvent('popup', options)), false)
         },

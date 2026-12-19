@@ -31,6 +31,8 @@ export interface ScopedLiveResponse {
   headers(): Record<string, string>
   text(): Promise<string>
   json(): Promise<unknown>
+  /** The request this response answered (Playwright `response.request()`, scrubbed like the response). */
+  request(): ScopedLiveRequest
 }
 
 /** The read-only projection of an intercepted browser request. */
@@ -124,7 +126,8 @@ export interface ScopedLivePage extends ScopedLiveLocatorFactory {
     matcher: LiveResponseMatcher,
     options?: LiveTimeoutOptions,
   ): Promise<ScopedLiveResponse>
-  waitForEvent(event: 'popup', options?: LiveTimeoutOptions): Promise<ScopedLivePage>
+  /** `'popup'`: the next page this page opens; `'close'`: this page, once it has closed (at once if it already has). */
+  waitForEvent(event: 'popup' | 'close', options?: LiveTimeoutOptions): Promise<ScopedLivePage>
   keyboardPress(key: string): Promise<void>
   route(url: string | RegExp, handler: ScopedLiveRouteHandler): Promise<void>
   /** Script dialog listener; it runs after the host's passive observer recorded the dialog, never racing it. */
