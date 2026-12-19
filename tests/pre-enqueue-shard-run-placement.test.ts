@@ -45,6 +45,7 @@ function fakeLib(state: { gateDemand: unknown; leases: { node: string; jobKind: 
     roleAdmittedNodes: (nodes: Row[]) => nodes,
     // The headroom pass refuses every node (busy pool): only floor picks can place.
     pickWithLeases: () => ({ decision: { action: 'wait', reason: 'headroom' }, lease: null }),
+    dropCriticalWait: () => {},
     shardFloorStragglerCheck: (n: { name: string }) => ({
       node: n.name,
       containers: null,
