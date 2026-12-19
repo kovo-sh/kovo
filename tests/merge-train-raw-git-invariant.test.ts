@@ -28,10 +28,24 @@ function check(t: { after: (fn: () => void) => void }, files: FixtureFiles) {
   return invariant.check(createRepoContext(root))
 }
 
-test('a raw spawnSync of git in a resolver is a violation naming the file and line', t => {
+test('a raw spawnSync of git in a merge-train module is a violation naming the file and line', t => {
   const v = check(t, invariant.fixtures.violating)
   assert.equal(v.length, 1)
-  assert.match(v[0]!, /^scripts\/lib\/merge-train-conflict-stages\.mts:3: raw `spawnSync\('git'/)
+  assert.match(v[0]!, /^scripts\/lib\/merge-train-sibling-rebase\.mts:3: raw `spawnSync\('git'/)
+})
+
+test('every scripts/lib/merge-train-*.mts is guarded (a new module too); other files are not', t => {
+  const raw = "spawnSync('git', ['status'])\n"
+  const v = check(t, {
+    'scripts/lib/merge-train-brand-new.mts': raw,
+    'scripts/lib/merge-train-queue.mjs': raw,
+    'scripts/lib/merge-batch.mts': raw,
+    'scripts/merge-train-cli.mts': raw,
+  })
+  assert.deepEqual(
+    v.map(x => x.split(':')[0]),
+    ['scripts/lib/merge-train-brand-new.mts'],
+  )
 })
 
 test('the runner and a non-git spawn pass', t => {

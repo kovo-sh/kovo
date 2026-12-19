@@ -44,7 +44,6 @@
  * no verdict: it is ledgered `INTERRUPTED` (the shared classifier's transient `no_verdict`) and re-attempted.
  */
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadState, writeFileAtomic } from './ci-heal-state.mts'
@@ -62,12 +61,7 @@ import {
 } from './merge-batch-main-red.mts'
 import { makeRemoteRerunOnBase, type RunRemoteJob } from './merge-batch-remote-rerun.mts'
 import { mergeLockWaitSec } from './merge-batch-build-cache.mts'
-import {
-  type ChildExit,
-  childVerdict,
-  closeExit,
-  foldInfraVerdict,
-} from './merge-infra-verdict.mts'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { type LandingRow, landRevertBranch } from './merge-train-red-revert-landing.mts'
 import { splitFastForwardPending } from './merge-train-red-revert-ff-split.mts'
 import {
@@ -196,31 +190,27 @@ export interface RedRevertDeps {
 
 const short = (sha: string) => sha.slice(0, 8)
 
-/** A git porcelain call; a spawn failure / kill is inconclusive (fail closed), never a "not ok" answer. */
-function git(repo: string, args: readonly string[]) {
-  const r = spawnSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 })
-  const exit: ChildExit = r.error
-    ? { kind: 'spawn_error', message: r.error.message }
-    : closeExit(r.status, r.signal, '')
-  const out = (r.stdout ?? '').trim()
-  const err = (r.stderr ?? '').trim()
-  const v = childVerdict(exit, `git ${args[0] ?? ''}`, code => ({ ok: code === 0, code, out, err }))
-  return foldInfraVerdict(v, {
-    conclusive: res => res,
-    inconclusive: (fault, detail) => {
-      throw new FailClosed('inconclusive', `${fault}: ${detail}`)
-    },
-  })
+/**
+ * A git call through the train runner (merge-infra-git.mts) whose exit is one of `codes` (the verdict codes git
+ * documents for that command); a spawn failure / kill or any other exit is inconclusive (fail closed), never an answer.
+ */
+function git(repo: string, args: readonly string[], codes: readonly number[]) {
+  const r = gitVerdict(trainGit(repo, args, process.env), `git ${args[0] ?? ''}`, codes)
+  if (r.kind !== 'verdict') throw new FailClosed('inconclusive', `${r.fault}: ${r.detail}`)
+  return { code: r.code, out: r.stdout.trim(), err: r.stderr.trim() }
 }
 
-function mustGit(repo: string, args: readonly string[]): string {
-  const r = git(repo, args)
-  if (!r.ok) throw new Error(`git ${args.join(' ')} failed (rc=${r.code}): ${r.err.slice(0, 400)}`)
-  return r.out
+const mustGit = (repo: string, args: readonly string[]): string => git(repo, args, [0]).out
+
+/** `rev:path` names an object (`ls-tree` exited 0 with an entry for it: git's own answer, never a 128 exit). */
+function tracked(repo: string, rev: string, path: string): boolean {
+  const listed = git(repo, ['ls-tree', '-z', rev, '--', path], [0]).out
+  return listed.split('\0').some(e => e.slice(e.indexOf('\t') + 1) === path)
 }
 
+/** `ref`'s commit; null only when git says there is none (rev-parse --verify --quiet exit 1). */
 const resolveSha = (repo: string, ref: string) =>
-  git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).out || null
+  git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], [0, 1]).out || null
 
 /** The last attempted lock's record (null when none / unreadable: --status shows `-`). */
 export function readRedRevertRecord(stateDir: string): RedRevertRecord | null {
@@ -353,7 +343,7 @@ interface Landing {
 type Step = Landing | { readonly kind: 'direct'; readonly pre: string; readonly post: string }
 
 const isAncestor = (d: RedRevertDeps, a: string, b: string) =>
-  git(d.repo, ['merge-base', '--is-ancestor', a, b]).ok
+  git(d.repo, ['merge-base', '--is-ancestor', a, b], [0, 1]).code === 0
 
 /** Landed tickets with a landing record, by head sha (a head two tickets share maps to neither: fail closed). */
 function landedByHead(d: RedRevertDeps): Map<string, QueueTicket | null> {
@@ -484,7 +474,7 @@ function kernelFiles(d: RedRevertDeps, revs: readonly string[], changed: string[
   const rel = kernelReview.KERNEL_MANIFEST_REL
   const manifest = new Set<string>()
   for (const rev of revs) {
-    if (!git(d.repo, ['cat-file', '-e', `${rev}:${rel}`]).ok) continue
+    if (!tracked(d.repo, rev, rel)) continue
     for (const f of kernelReview.parseKernelManifest(mustGit(d.repo, ['show', `${rev}:${rel}`])))
       manifest.add(f)
   }
@@ -494,12 +484,13 @@ function kernelFiles(d: RedRevertDeps, revs: readonly string[], changed: string[
 /** Commit the tree-level revert of `pre..post` onto `head` as `agents/revert-<post8>` (never forced). */
 function buildRevert(d: RedRevertDeps, landing: Landing, head: string, why: string) {
   const { pre, post: culprit } = landing
-  const merged = git(d.repo, ['merge-tree', '--write-tree', `--merge-base=${culprit}`, head, pre])
-  if (!merged.ok) {
-    const what = merged.code === 1 ? 'conflict' : `merge-tree rc=${merged.code}`
+  const mergeArgs = ['merge-tree', '--write-tree', `--merge-base=${culprit}`, head, pre]
+  // merge-tree --write-tree: 0 clean, 1 conflicts; any other end is inconclusive (thrown by `git`).
+  const merged = git(d.repo, mergeArgs, [0, 1])
+  if (merged.code === 1) {
     throw new FailClosed(
       'revert_conflict',
-      `${what}: ${merged.out.split('\n').slice(1).join(' ').slice(0, 300)}`,
+      `conflict: ${merged.out.split('\n').slice(1).join(' ').slice(0, 300)}`,
       culprit,
     )
   }
@@ -711,7 +702,7 @@ async function placedBaseRerun(
     pickHosts: opts.remoteGate === 'local' ? async () => null : defaultSoloFanoutHosts,
     runRemoteJob,
     local: rerunTestsOnBase,
-    exists: (repo, sha, file) => git(repo, ['cat-file', '-e', `${sha}:${file}`]).ok,
+    exists: (repo, sha, file) => tracked(repo, sha, file),
     say: io.log,
     observe: () => {},
   })

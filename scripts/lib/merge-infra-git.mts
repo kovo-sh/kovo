@@ -1,6 +1,6 @@
 /**
- * The ONE git runner of the merge-train resolvers (merge-train-conflict-stages, -manifest-conflict, -plans-append,
- * -generated-reset; guarded by scripts/static-invariants/merge-train-raw-git.mts). A git run either `exited` by itself
+ * The ONE git runner of every scripts/lib/merge-train-*.mts module (guarded by
+ * scripts/static-invariants/merge-train-raw-git.mts). A git run either `exited` by itself
  * with a code, or is a `fault` (spawn error, ENOBUFS, signal, timeout: merge-infra-verdict `spawnSyncExit`). Each
  * caller maps only the exit codes git documents as a verdict for that command; every other exit is an infra fault
  * (retried, never blame). "A stage / path is absent" is read only from a listing that exited 0 (`ls-files -u`,
@@ -50,8 +50,16 @@ export function gitExitVerdict(
   return stderr ? inconclusive(v.fault, `${v.detail}: ${stderr}`) : v
 }
 
-/** Run git in `cwd` with the train git env (rerere off) overlaid on `env`; never throws. */
-export function trainGit(cwd: string, args: readonly string[], env: Env): GitRun {
+/**
+ * Run git in `cwd` with the train git env (rerere off) overlaid on `env`; never throws. `timeoutMs` is a caller's own
+ * registered bound (e.g. merge-batch-publish `LANDING_GIT_TIMEOUT_MS`); a run it kills is a `fault`.
+ */
+export function trainGit(
+  cwd: string,
+  args: readonly string[],
+  env: Env,
+  timeoutMs?: number,
+): GitRun {
   let childEnv: NodeJS.ProcessEnv
   try {
     childEnv = ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) })
@@ -62,7 +70,13 @@ export function trainGit(cwd: string, args: readonly string[], env: Env): GitRun
       detail: `${label(args)}: ${(err as Error)?.message ?? err}`,
     }
   }
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: childEnv, maxBuffer: 64 << 20 })
+  const r = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: childEnv,
+    maxBuffer: 64 << 20,
+    ...(timeoutMs === undefined ? {} : { timeout: timeoutMs }),
+  })
   const exit = spawnSyncExit(r)
   const stdout = r.stdout || ''
   const stderr = r.stderr || ''
@@ -80,6 +94,32 @@ export function gitStepFault(run: GitRun, what: string): GitFault | null {
   if (run.kind === 'fault')
     return { kind: 'infra_fault', fault: run.fault, detail: `${what}: ${run.detail}` }
   if (run.code === 0) return null
+  const detail = `${what}: exited ${run.code}: ${firstLine(run.stderr)}`
+  return { kind: 'infra_fault', fault: 'no_verdict', detail }
+}
+
+/** A run that exited with one of the command's documented verdict codes (its own output kept). */
+export type GitCode = {
+  readonly kind: 'verdict'
+  readonly code: number
+  readonly stdout: string
+  readonly stderr: string
+}
+
+/**
+ * One run -> its exit code when it is one of `codes` (the verdict codes git documents for that command, e.g. `[0, 1]`
+ * for `merge-base --is-ancestor` / `rev-parse --verify --quiet` / `merge-tree --write-tree`), else its infra fault: a
+ * run with no exit status of its own or any other exit (128: missing object, stale index.lock, ENOSPC) names no verdict.
+ */
+export function gitVerdict(
+  run: GitRun,
+  what: string,
+  codes: readonly number[],
+): GitCode | GitFault {
+  if (run.kind === 'fault')
+    return { kind: 'infra_fault', fault: run.fault, detail: `${what}: ${run.detail}` }
+  if (codes.includes(run.code))
+    return { kind: 'verdict', code: run.code, stdout: run.stdout, stderr: run.stderr }
   const detail = `${what}: exited ${run.code}: ${firstLine(run.stderr)}`
   return { kind: 'infra_fault', fault: 'no_verdict', detail }
 }

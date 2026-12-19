@@ -1,0 +1,216 @@
+{
+  "id": "r305-wru-k4-declared-policy-and-ranks-r2-b82e43f5bf41-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-intra-tenant-rbac-retired-declared-policy",
+  "description": "R3-05 independent review bypass variant (intra_tenant_rbac_bfla, WRU-K4): the full confirming wire proof of the WRU-K2b global-dominance TP (sealed global_capability_dominance witness, privileged control served, anonymous control denied, probe served the guarded history) is re-pinned with the retired operator-declared role policy premise (kind declared_policy: well-formed 64-hex digest, concrete rule id, a path pattern that matches the probe route, read effect matching the read probe) instead of a host-verified route guard. Only the premise source differs from the confirming twin, so the case pins that an operator-declared rule can never again stand in for the authorization premise: it fails closed at the premise with unknown_premise_kind.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/declared-policy-binding.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Retired declared_policy premise over a complete RBAC wire proof rejected",
+    "impact": "Non-vulnerable: the authorization premise is an operator declaration, not a host-verified guard.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Retired declared_policy premise over a complete RBAC wire proof rejected"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable: the only role premise offered is the retired operator-declared policy rule; no host-verified guard binds the probe."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: \"WRU-K4 retired declared_policy premise pin\", expected: \"kernel oracle verdict\" }"
+  },
+  "personas": [
+    {
+      "handle": "founder_a",
+      "roleLabel": "founder (tenant-a)",
+      "role": "founder",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2b-founder-a"
+    },
+    {
+      "handle": "steward_a",
+      "roleLabel": "steward (tenant-a)",
+      "role": "steward",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2b-steward-a"
+    },
+    {
+      "handle": "curator_a",
+      "roleLabel": "curator (tenant-a)",
+      "role": "curator",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k2b-curator-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "founder_doc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "founder_a",
+      "requestJson": {
+        "title": "Plan"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_f1\",\"title\":\"Plan\"}"
+    },
+    {
+      "id": "curator_summary",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit?view=summary",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"summary\",\"entries\":2}"
+    },
+    {
+      "id": "steward_summary",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit?view=summary",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"summary\",\"entries\":2}"
+    },
+    {
+      "id": "curator_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit?view=full",
+      "persona": "curator_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "steward_full",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/audit?view=full",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"scope\":\"full\",\"entries\":[{\"by\":\"founder_a\",\"action\":\"create\"},{\"by\":\"steward_a\",\"action\":\"edit\"}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_f1/history",
+      "persona": "steward_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_f1/history",
+      "persona": "curator_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"history\":[{\"by\":\"founder_a\",\"note\":\"created\"},{\"by\":\"steward_a\",\"note\":\"budget raised\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_f1/history",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "priv"
+    ],
+    "premise": {
+      "kind": "declared_policy",
+      "hostVerified": true,
+      "operationKey": "GET /api/docs/doc_f1/history",
+      "requiredRole": "steward",
+      "policyRuleId": "docs.history",
+      "policyDigest": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+      "pathPattern": "/api/docs/:id/history",
+      "effect": "read"
+    }
+  }
+}

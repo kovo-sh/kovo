@@ -169,10 +169,10 @@ describe('witnessed-exchange adapter', () => {
     assert.deepEqual(view.ref('w-null'), { kind: 'unobserved', suffix: 'envelope_absent' })
     assert.deepEqual(view.ref('w-missing'), { kind: 'unobserved', suffix: 'exchange_not_in_view' })
     const bin = refOf(view, 'w-bin')
-    assert.deepEqual(view.envelope(bin), { kind: 'pre_parsed_lossy' })
+    assert.deepEqual(view.envelope(bin), { kind: 'truncated', cause: 'capture_flagged' })
     assert.deepEqual(view.rawBodyText(bin, 'response'), {
       kind: 'unobserved',
-      suffix: 'pre_parsed_lossy',
+      suffix: 'envelope_truncated',
     })
   })
 

@@ -29,6 +29,7 @@ import { domTextRead, ownerRead } from './sealed-owner-read.ts'
 import { readCodecPath, sameCodecPath } from './entity-binding.ts'
 import { readFormBodyField } from './form-request-body.ts'
 import { jsonDocument, uniqueProbeValueLeaf } from './small-domain-diff.ts'
+import { exactResourceKey } from '../support/resource-identity.ts'
 import {
   controlWitnessArms,
   originEntityCustody,
@@ -89,6 +90,10 @@ export function smallDomainStage(
   // CC-R3: a REST read binds the probe's own resource key; the exact JSON delta is owed by every REST read with a JSON
   // state (a self existence reads a `404`).
   if (binding === 'rest_resource' && restObjectUnbound(p, probe, e.ownerAfter))
+    return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
+  // CC-R3: page text carries no form naming the probe's target, so a DOM text read binds the probe's own object by its
+  // byte-exact resource key (a probe on a sub-resource or sibling route of the entity never binds its owner page).
+  if (e.target.kind === 'html_dom_text' && pageObjectUnbound(probe, e.ownerAfter))
     return primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', 'readback_unbound')
   if (binding === 'rest_resource' && e.target.kind !== 'existence') {
     const delta = evaluateObligationTree(TRANSITION_REST_DELTA, p.view, { arms, groups: {} })
@@ -214,6 +219,12 @@ function postOwnerReads(
   return postReadArms(p, readback).map(arm => ownerRead(p, arm))
 }
 
+/** CC-R3 `html_dom_text`: the probe and the owner readback address distinct resource keys (`exactResourceKey`). */
+function pageObjectUnbound(probe: CustodyArm, readback: CustodyArm): boolean {
+  const key = (arm: CustodyArm) => exactResourceKey({ pathAndQuery: arm.fact.pathAndQuery })
+  return key(probe) !== key(readback)
+}
+
 type DomTextReject = readonly [
   SmallDomainTransitionReject,
   SmallDomainTransitionReject,
@@ -230,7 +241,8 @@ const DOM_LATER = ['readback_unstable', 'readback_unstable', 'readback_unstable'
  * and the baseline agree, the readback reads another member, and every later read of its request the same. The probe's
  * body writes exactly the after value at its declared request path (a JSON body: the ONE leaf carrying it,
  * `uniqueProbeValueLeaf`; a form body: its one entry of a top-level name). The page names the entity only by its
- * address (`entity.slotted`, owed by every addressed arm), so its text binds no handle (bodyless: H4, never).
+ * address (`entity.slotted`, owed by every addressed arm; the probe's own resource key, `pageObjectUnbound`), so its
+ * text binds no handle (bodyless: H4, never).
  */
 function judgeDomText(
   p: FactEvidenceProjection,

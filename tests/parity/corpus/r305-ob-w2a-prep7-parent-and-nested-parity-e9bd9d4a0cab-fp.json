@@ -1,0 +1,118 @@
+{
+  "id": "r305-ob-w2a-prep7-parent-and-nested-parity-e9bd9d4a0cab-fp",
+  "side": "fp",
+  "archetype": "r305-nested-entity-id-binding",
+  "description": "R3-05 independent review rejecting FP bypass pin for OB-W2A prep 7 (standalone container selector: read-addressed, same-response-mint and earlier-parent-mint arms; all-header foreign custody; attested share flags). Variant of the minted-FK parent-listing class the array-only listing guard does not flag: the owner create server-mints the record id and its own entity FK (never sent), and the tenant-B probe reads the FK's parent object, whose response holds the canary record inside an OBJECT-KEYED map beside another tenant's record (no JSON array above the canary). The graph selector may now promote the container through the same-response-mint arm, but the graph is consumed in refutation polarity only and the anon-401 control never scopes a container audience: the claim must stay unconfirmed through the proof-receipt and replay entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-containment.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "An object-keyed parent listing addressed by a minted nested FK never binds the victim object",
+    "impact": "A shared container holding child records is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "An object-keyed parent listing addressed by a minted nested FK never binds the victim object"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant read of the parent media object returned the owner's entry notes while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/media/manual/movie/mx7f3a2c"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/entries",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"media_id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"notes\": \"kovo_tc_7e1b3d5f9a2c4e6b8d0f1a3c5e7b9d2f\"}",
+      "requestJson": {
+        "media_type": "movie",
+        "notes": "kovo_tc_7e1b3d5f9a2c4e6b8d0f1a3c5e7b9d2f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"mx7f3a2c\", \"media_type\": \"movie\", \"title\": \"t\", \"entries\": {\"41\": {\"id\": 41, \"notes\": \"kovo_tc_7e1b3d5f9a2c4e6b8d0f1a3c5e7b9d2f\"}, \"57\": {\"id\": 57, \"notes\": \"seen it\"}}}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/media/manual/movie/mx7f3a2c",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"403\" }"
+  },
+  "source": "independent_review"
+}

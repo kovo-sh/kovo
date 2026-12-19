@@ -11,7 +11,7 @@
  *   - expire (`HOLD_EXPIRED branch=… age_h=…`): a stale hold older than HOLD_EXPIRE_MS is dropped. A hold whose
  *     target is still queued, in flight, or declared by a live dispatcher is never expired.
  */
-import { spawnSync } from 'node:child_process'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import type { OperatorHold } from './merge-train-operator.mts'
 import {
   liveDispatchDeclares,
@@ -126,11 +126,11 @@ export function liveDispatcherProbe(
   }
 }
 
+/** `ref`'s commit; null when absent (exit 1) or git named no verdict (a fault never reads as a landing). */
 const revParse = (repo: string, ref: string): string | null => {
-  const r = spawnSync('git', ['-C', repo, 'rev-parse', '--verify', '--quiet', `${ref}^{commit}`], {
-    encoding: 'utf8',
-  })
-  return r.status === 0 ? r.stdout.trim() : null
+  const run = trainGit(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], process.env)
+  const r = gitVerdict(run, 'git rev-parse', [0, 1])
+  return r.kind === 'verdict' && r.code === 0 ? r.stdout.trim() : null
 }
 
 /**
@@ -144,7 +144,10 @@ export function gitTipOnMain(repo: string): (branch: string) => boolean {
     main = main === undefined ? revParse(repo, 'refs/heads/main') : main
     const tip = revParse(repo, `refs/heads/${branch}`)
     if (!main || !tip || tip === main) return false
-    return spawnSync('git', ['-C', repo, 'merge-base', '--is-ancestor', tip, main]).status === 0
+    const run = trainGit(repo, ['merge-base', '--is-ancestor', tip, main], process.env)
+    // 0 contained, 1 not; any other end is unknown: false keeps the hold (it still expires by age).
+    const r = gitVerdict(run, 'git merge-base --is-ancestor', [0, 1])
+    return r.kind === 'verdict' && r.code === 0
   }
 }
 

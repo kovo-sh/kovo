@@ -28,6 +28,7 @@ import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-bud
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
 import type { BrokerHttpRequest } from './broker-types.ts'
+import { IsolatedSelfPrincipalLedger } from './isolated-self-principal.ts'
 import {
   type AdoptablePersonaCarrier,
   adoptableCarrier,
@@ -189,6 +190,8 @@ export class PersonaAuthCustody {
   readonly bindings = new Map<string, RunPersonaCustodyBinding>()
   /** Differentially attested own principal ids of each shared persona (self-credential rotation shield). */
   readonly selfPrincipals = new PersonaSelfPrincipalLedger()
+  /** Own principal ids attested on round-isolated login generations, never mixed into the shared ledger. */
+  readonly isolatedPrincipals = new IsolatedSelfPrincipalLedger()
   /** Per-persona `authenticated | degraded` state machine (generation, credential clock, pre-wire fence). */
   private readonly lifecycle = new PersonaAuthLifecycle()
   private readonly attribution = new PersonaDeathAttribution()
@@ -253,7 +256,8 @@ export class PersonaAuthCustody {
     const own =
       optIn || req.authMutation
         ? null
-        : this.selfPrincipals.ownPrincipalMutationDenial(runKey, handle, method, hop.pathname)
+        : (this.selfPrincipals.ownPrincipalMutationDenial(runKey, handle, method, hop.pathname) ??
+          this.isolatedPrincipals.ownPrincipalMutationDenial(runKey, handle, method, hop.pathname))
     if (own) return { message: own, reasonCode: 'broker_denied' }
     const fenced = this.degradedDenial(runKey, handle, req, now)
     return fenced ? { message: fenced, reasonCode: PERSONA_DEGRADED_REASON } : null
@@ -290,7 +294,7 @@ export class PersonaAuthCustody {
     )
   }
 
-  /** Isolated-session exchange: the account authenticated + caller-relative own principal ids (no shared custody). */
+  /** Isolated-session exchange: the account authenticated + round-scoped own principal ids (no shared custody). */
   observeIsolated(
     x: CustodyExchange,
     response: { headers: Record<string, string>; body: string; mediaType: string },
@@ -302,7 +306,7 @@ export class PersonaAuthCustody {
       this.lifecycle.noteAuthenticated(x)
       this.healIsolatedDegrade(x, 'liveness_success', host)
     }
-    this.selfPrincipals.observe(x, response, host)
+    this.isolatedPrincipals.observe(x, response, host)
   }
 
   /**
@@ -809,6 +813,7 @@ export class PersonaAuthCustody {
   disposeRun(runKey: string): void {
     this.bindings.delete(runKey)
     this.selfPrincipals.disposeRun(runKey)
+    this.isolatedPrincipals.disposeRun(runKey)
     this.lifecycle.disposeRun(runKey)
     this.principalTargets.disposeRun(runKey)
     this.attribution.disposeRun(runKey)

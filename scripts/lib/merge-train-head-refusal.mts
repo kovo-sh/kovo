@@ -14,8 +14,8 @@
  * again). Timing flakes are never refused. The refusal lifts when main changed a
  * failing test since the failure (the fix may have landed there); a new head always passes through.
  */
-import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { gitVerdict, trainGit } from './merge-infra-git.mts'
 import { gateFailFile } from './merge-train-red-lock.mts'
 
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g
@@ -70,7 +70,7 @@ export interface FailedTicketView {
 export interface HeadRefusalIo {
   /** The gate log's text, null when it cannot be read. */
   readonly readLog: (path: string) => string | null
-  /** Did main change any of `files` since `fromSha`? (false when unknown) */
+  /** Did main change any of `files` since `fromSha`? (true when git cannot tell: a fault never refuses a head) */
   readonly mainTouched: (fromSha: string, files: readonly string[]) => boolean
 }
 
@@ -80,9 +80,10 @@ export function repoRefusalIo(repo: string): HeadRefusalIo {
     // A pruned log names no test: the gate decides again.
     readLog: path => (existsSync(path) ? readFileSync(path, 'utf8') : null),
     mainTouched: (fromSha, files) => {
-      const args = ['-C', repo, 'diff', '--name-only', fromSha, 'refs/heads/main', '--', ...files]
-      const r = spawnSync('git', args, { encoding: 'utf8' })
-      return r.status === 0 && r.stdout.trim() !== ''
+      const args = ['diff', '--name-only', fromSha, 'refs/heads/main', '--', ...files]
+      // `git diff` (no --exit-code) documents exit 0 only; any other end is no verdict: the gate decides again.
+      const r = gitVerdict(trainGit(repo, args, process.env), 'git diff', [0])
+      return r.kind !== 'verdict' || r.stdout.trim() !== ''
     },
   }
 }

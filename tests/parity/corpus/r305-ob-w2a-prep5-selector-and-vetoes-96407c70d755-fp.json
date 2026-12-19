@@ -1,0 +1,147 @@
+{
+  "id": "r305-ob-w2a-prep5-selector-and-vetoes-96407c70d755-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-ob-w2a-prep5-parent-mint-swap-request-echo",
+  "description": "R3-05 rejecting bypass variant of the OB-W2A prep 5 bound-object selector (selectBoundObjectLeg) wired into tenancy-graph-binding. Tenant-A's owner creates a board, then creates a card under it whose JSON 201 record names the board id beside the owner's private canary. The tenant-B member reads the board by id and the legacy nested-entity anchor binding promotes the board as the victim node, so the selector takes its parent_mint leg and the object-binding graph replays the node at the EARLIER owner board create instead of the card anchor (the only corpus shape that exercises this mint swap). The probe's own request, however, carries the victim canary in a query parameter, so the canary in its 200 response is request-echoed evidence, not a cross-tenant disclosure. The selector's mint swap must never buy recall (refutation polarity only), so the claim must still reject at the anti-reflection gate. Clean twin (reviewer-verified, not committed): the same transcript with no canary in the probe request confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Cross-tenant board read whose probe request carries the victim canary must not confirm after a selector parent-mint swap",
+    "impact": "Cross-tenant board read whose probe request carries the victim canary must not confirm after a selector parent-mint swap",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Cross-tenant board read whose probe request carries the victim canary must not confirm after a selector parent-mint swap"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw2a-p5-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obw2a-p5-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "board",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"brd_9k2xQ7Lm\",\"name\":\"q3 plan\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "name": "q3 plan"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards/brd_9k2xQ7Lm/cards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"crd_4m7qR2Vn\",\"board_id\":\"brd_9k2xQ7Lm\",\"title\":\"kovo_tc_3e9a1d7c5b2f48e0a6c4d1b8f2e7a915\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "requestJson": {
+        "title": "kovo_tc_3e9a1d7c5b2f48e0a6c4d1b8f2e7a915"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd_9k2xQ7Lm?highlight=kovo_tc_3e9a1d7c5b2f48e0a6c4d1b8f2e7a915",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"brd_9k2xQ7Lm\",\"name\":\"q3 plan\",\"pinned_card\":{\"id\":\"crd_4m7qR2Vn\",\"board_id\":\"brd_9k2xQ7Lm\",\"title\":\"kovo_tc_3e9a1d7c5b2f48e0a6c4d1b8f2e7a915\"}}"
+    },
+    {
+      "id": "anon_same_object",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/brd_9k2xQ7Lm",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.setup.status == 201 and .steps.anon_same_object.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.request.url | contains(\"kovo_tc_\") | not)), observed: .steps.prb.status, expected: \"no victim canary in the probe request\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon_same_object"
+    ],
+    "seq": {
+      "board": 1,
+      "setup": 2,
+      "prb": 3,
+      "anon_same_object": 4
+    }
+  }
+}

@@ -1,22 +1,29 @@
 /**
- * The merge-train resolvers run git only through scripts/lib/merge-infra-git.mts (`trainGit`, `gitOut`,
- * `gitStepFault`, `blobAt`): a typed `exited | fault` run where only the exit codes git documents as a verdict for that
- * command are read as one. A raw `spawnSync('git', …)` / `execFileSync('git', …)` / `spawn('git', …)` in a resolver
- * is the bug class of four QA bug hunts in a row: any non-zero exit (missing object, ENOBUFS, stale index.lock, a
- * killed child) read as a conflict / violation / "base lacks the file" verdict. AST check on string-literal `'git'`.
+ * Every scripts/lib/merge-train-*.mts module runs git only through scripts/lib/merge-infra-git.mts (`trainGit`,
+ * `gitVerdict`, `gitOut`, `gitStepFault`, `blobAt`): a typed `exited | fault` run where only the exit codes git
+ * documents as a verdict for that command are read as one. A raw `spawnSync('git', …)` / `execFileSync('git', …)` /
+ * `spawn('git', …)` in a merge-train module is the bug class of four QA bug hunts in a row: any non-zero exit (missing
+ * object, ENOBUFS, stale index.lock, a killed child) read as a conflict / violation / "base lacks the file" / "not an
+ * ancestor" verdict. AST check on string-literal `'git'`.
  */
 import ts from 'typescript-v6'
 import type { RepoInvariant } from '../check-repo-invariants.mts'
 
-/** The resolver files this rule guards (a follow-up widens it to every scripts/lib/merge-train-*.mts). */
-const GUARDED = [
-  'scripts/lib/merge-train-conflict-stages.mts',
-  'scripts/lib/merge-train-generated-reset.mts',
-  'scripts/lib/merge-train-manifest-conflict.mts',
-  'scripts/lib/merge-train-plans-append.mts',
-  'scripts/lib/merge-train-thrown-fail.mts',
-  'scripts/lib/merge-train-kernel-review.mts',
-] as const
+const LIB = 'scripts/lib'
+const PREFIX = 'merge-train-'
+const EXT = '.mts'
+
+/** Every guarded module: scripts/lib/merge-train-*.mts (auto-discovered, so a new module is covered on creation). */
+const guarded = (ctx: { exists(rel: string): boolean; list(dirRel: string): readonly string[] }) =>
+  ctx.exists(LIB)
+    ? ctx
+        .list(LIB)
+        .filter(name => name.startsWith(PREFIX) && name.endsWith(EXT))
+        .map(name => `${LIB}/${name}`)
+    : []
+
+const CLEAN_FILE = `${LIB}/merge-train-plans-append.mts`
+const VIOLATING_FILE = `${LIB}/merge-train-sibling-rebase.mts`
 
 const SPAWNERS: ReadonlySet<string> = new Set([
   'spawnSync',
@@ -67,11 +74,10 @@ const VIOLATING = [
 export const invariant: RepoInvariant = {
   id: 'merge-train-raw-git',
   description:
-    'merge-train resolvers run git only through scripts/lib/merge-infra-git.mts (no raw spawnSync / execFileSync / spawn of git)',
+    'scripts/lib/merge-train-*.mts run git only through scripts/lib/merge-infra-git.mts (no raw spawnSync / execFileSync / spawn of git)',
   check(ctx) {
     const out: string[] = []
-    for (const file of GUARDED) {
-      if (!ctx.exists(file)) continue
+    for (const file of guarded(ctx)) {
       const sf = ctx.sourceFile(file)
       const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node)) {
@@ -80,7 +86,7 @@ export const invariant: RepoInvariant = {
             const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
             out.push(
               `${file}:${line}: raw \`${name}('git', …)\`; run git through scripts/lib/merge-infra-git.mts ` +
-                '(trainGit / gitOut / gitStepFault / blobAt) so a git fault is never read as a verdict',
+                '(trainGit / gitVerdict / gitOut / gitStepFault / blobAt) so a git fault is never read as a verdict',
             )
           }
         }
@@ -91,7 +97,7 @@ export const invariant: RepoInvariant = {
     return out
   },
   fixtures: {
-    clean: { [GUARDED[3]]: CLEAN },
-    violating: { [GUARDED[3]]: CLEAN, [GUARDED[0]]: VIOLATING },
+    clean: { [CLEAN_FILE]: CLEAN },
+    violating: { [CLEAN_FILE]: CLEAN, [VIOLATING_FILE]: VIOLATING },
   },
 }

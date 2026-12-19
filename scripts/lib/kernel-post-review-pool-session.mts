@@ -27,8 +27,9 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SESSION_FRAME } from './kernel-post-review-node-session.mts'
-import type { SessionPlacement } from './kernel-redblue-reviewer-launch.mts'
-import { parseOpusQuotaOutage } from './kernel-review-route.mts'
+import { CYBER_ENV_MISSING_REASON } from './dispatch-cyber-env.mts'
+import type { SessionLaunch, SessionPlacement } from './kernel-redblue-reviewer-launch.mts'
+import { REVIEWER_SAFETY_STOP_EXIT, parseOpusQuotaOutage } from './kernel-review-route.mts'
 import { REMOTE_PATH_PREFIX } from './kovo-paths.mts'
 import {
   type ChildExit,
@@ -66,7 +67,7 @@ interface RedblueDispatchSpec {
   readonly prefix: readonly string[]
   /** The repo-relative program the node runs (dispatch-worker, or the AgY review CLI of a Neon reviewer). */
   readonly program: string
-  readonly route: 'opus' | 'neon'
+  readonly route: SessionLaunch['route']
   /** Any remote pool node, or exactly the Neon reviewer's AgY node. */
   readonly placement: SessionPlacement
   /** Program flags before `--worktree` (tier, mode / the AgY review CLI's model pin). */
@@ -220,12 +221,28 @@ function shippedTarball(promptFile: string): string | { fault: string } {
   )
 }
 
+/**
+ * The tier outage a failed Opus / Cyber session proved: a typed 429/503 API error, or (Cyber) the node has no cyber
+ * custody file (dispatch-worker's own `cyber-env-missing` refusal). A Neon session's quota is the AgY registry's.
+ */
+function sessionOutage(route: SessionLaunch['route'], frame: SessionFrame): string | null {
+  if (route === 'neon') return null
+  const text = `${frame.stdout}\n${frame.dispatchLog ?? ''}`
+  const typed = parseOpusQuotaOutage(text)
+  if (typed !== null || route === 'opus') return typed
+  return text.includes(`[dispatch-worker] ${CYBER_ENV_MISSING_REASON} `)
+    ? CYBER_ENV_MISSING_REASON
+    : null
+}
+
 /** The loop's dispatch placed on a pool node (see the module doc); faults are pushed to `faults`. */
 function poolRedblueDispatch(o: {
   readonly pool: VerifierPool
   readonly faults: string[]
-  /** Typed Opus outages (`parseOpusQuotaOutage`) an Opus reviewer session hit. */
+  /** Typed Opus outages (`parseOpusQuotaOutage`, or Cyber's missing custody file) an Opus / Cyber reviewer hit. */
   readonly opusOutages: string[]
+  /** Reviewer sessions that exited 42 (dispatch-worker safety stop / model handoff). */
+  readonly safetyStops: string[]
   readonly say: (line: string) => void
 }): RedblueDispatch {
   return async spec => {
@@ -263,15 +280,17 @@ function poolRedblueDispatch(o: {
     if (typeof frame === 'string') return fault(`${frame} from ${run.node}`)
     appendFileSync(spec.stdoutLog, frame.stdout)
     if (frame.dispatchLog !== null) writeFileSync(spec.dispatchLog, frame.dispatchLog)
-    const outage =
-      spec.route === 'opus' && frame.code !== 0
-        ? parseOpusQuotaOutage(`${frame.stdout}\n${frame.dispatchLog ?? ''}`)
-        : null
+    const outage = frame.code === 0 ? null : sessionOutage(spec.route, frame)
     if (outage !== null) {
       o.opusOutages.push(outage)
       o.say(
-        `[kernel-post-review] R305_OPUS_REVIEWER_OUTAGE role=${role} node=${run.node} ${outage}`,
+        `[kernel-post-review] R305_OPUS_REVIEWER_OUTAGE role=${role} node=${run.node} ${outage} reviewer=${spec.route}`,
       )
+    }
+    if (role === 'reviewer' && frame.code === REVIEWER_SAFETY_STOP_EXIT) {
+      const stop = `reviewer=${spec.route} node=${run.node} exit=${REVIEWER_SAFETY_STOP_EXIT} ended=${frame.ended}`
+      o.safetyStops.push(stop)
+      o.say(`[kernel-post-review] R305_REVIEWER_SAFETY_STOP ${stop}`)
     }
     // Pool wait shortened its clock: a timeout is the placement's fault, never the review's (no verdict, no pull-back).
     if (frame.timedOut && grantedMs < spec.timeoutMs)
@@ -309,7 +328,8 @@ interface LoopModule {
 
 /**
  * One redblue loop run (in process) whose sessions are pool-placed: `transportFault` = the first placement fault,
- * `opusOutage` = the first typed Opus outage an Opus reviewer session hit (kernel-review-route.mts records it).
+ * `opusOutage` = the first typed Opus / Cyber outage a reviewer session hit, `safetyStop` = the first reviewer
+ * session exit 42 (kernel-review-route.mts `classifyReviewerSessionEnd` / `recordReviewerSessionEnd`).
  */
 export async function runPooledRedblue(o: {
   readonly argv: readonly string[]
@@ -321,10 +341,17 @@ export async function runPooledRedblue(o: {
   exit: number
   transportFault: string | null
   opusOutage: string | null
+  safetyStop: string | null
 }> {
   const loop = (await import(LOOP)) as LoopModule
-  const [faults, opusOutages]: [string[], string[]] = [[], []]
-  const dispatch = poolRedblueDispatch({ pool: o.pool, faults, opusOutages, say: o.say })
+  const [faults, opusOutages, safetyStops]: [string[], string[], string[]] = [[], [], []]
+  const dispatch = poolRedblueDispatch({
+    pool: o.pool,
+    faults,
+    opusOutages,
+    safetyStops,
+    say: o.say,
+  })
   const res = await loop.runRedBlueLoop(o.argv, { env: o.env, dispatch })
   const transportFault = faults[0] ?? null
   return {
@@ -332,6 +359,7 @@ export async function runPooledRedblue(o: {
     exit: res.exitCode,
     transportFault,
     opusOutage: opusOutages[0] ?? null,
+    safetyStop: safetyStops[0] ?? null,
   }
 }
 
