@@ -293,3 +293,69 @@ test('custody port: saturated / unavailable custody and foreign-role exchanges r
   )
   assert.deepEqual(unavailable.counters, { 'coding_prove.redeemed_token.unavailable': 1 })
 })
+
+// ===== a malformed / absent credentialPath is counted, never a silent skip =====
+
+test('custody port: a malformed credentialPath is counted once and registers nothing', () => {
+  const calls: string[] = []
+  const port: ProveRedeemedTokenPort = {
+    kind: 'bound',
+    register: (_s, origin) => (
+      calls.push(origin),
+      { kind: 'registered', registered: 1, refused: 0, clipped: 0 }
+    ),
+  }
+  for (const credentialPath of ['', 42, ['access_token', '']]) {
+    const sink = countersSink()
+    const bindings = newProveRoundBindings({ credentialPath })
+    const exchanges = [anonExchange('x1', ORIGIN, MINTED)]
+    const round = { session: 'r1:1', bindings, exchanges }
+    registerRoundRedeemedTokens(port, round, sink.count)
+    registerRoundRedeemedTokens(port, round, sink.count)
+    assert.deepEqual(
+      sink.counters,
+      { 'coding_prove.redeemed_token.path_malformed': 1 },
+      JSON.stringify(credentialPath),
+    )
+  }
+  assert.deepEqual(calls, [])
+})
+
+test('custody port: a dotted --args credentialPath string registers (the shared parseProveJsonPath grammar)', () => {
+  const sink = countersSink()
+  const port: ProveRedeemedTokenPort = {
+    kind: 'bound',
+    register: () => ({ kind: 'registered', registered: 1, refused: 0, clipped: 0 }),
+  }
+  const bindings = newProveRoundBindings({ credentialPath: 'access_token' })
+  registerRoundRedeemedTokens(
+    port,
+    { session: 'r1:1', bindings, exchanges: [anonExchange('x1', ORIGIN, MINTED)] },
+    sink.count,
+  )
+  assert.deepEqual(sink.counters, { [REGISTERED]: 1 })
+})
+
+test('custody port: a bound redeem arm with no credentialPath is counted; a plain round stays quiet', () => {
+  const port: ProveRedeemedTokenPort = { kind: 'unavailable', reason: 'test' }
+  const redeemArm = {
+    ...anonExchange('x1', ORIGIN, MINTED),
+    roleTag: 'redeem',
+  } as RecordedProveExchange
+  const bound = countersSink()
+  const round = { session: 'r1:1', bindings: newProveRoundBindings(), exchanges: [redeemArm] }
+  registerRoundRedeemedTokens(port, round, bound.count)
+  registerRoundRedeemedTokens(port, round, bound.count)
+  assert.deepEqual(bound.counters, { 'coding_prove.redeemed_token.path_absent': 1 })
+  const plain = countersSink()
+  registerRoundRedeemedTokens(
+    port,
+    {
+      session: 'r2:1',
+      bindings: newProveRoundBindings(),
+      exchanges: [anonExchange('x1', ORIGIN, MINTED)],
+    },
+    plain.count,
+  )
+  assert.deepEqual(plain.counters, {})
+})
