@@ -182,6 +182,40 @@ test('Tier 2 Judged persists a git-pinned verdict and exports it under policy_co
   assert.deepEqual(events.at(-1)!.detail.outcomes, { 'abstain.span_unverified': 1 })
 })
 
+test('an abstained lead emits policy.tier2_judged.lead_abstained with its full detail and writes 0 findings', async t => {
+  const { storage, runId, session, events } = await fixture(t)
+  const findingsBefore = storage.queryFindings(runId).length
+  const citations = [{ path: 'src/keys.js', startLine: 3, endLine: 3 }]
+  const port: AttorneyPort = {
+    argue: async () => ({
+      kind: 'submitted',
+      args: { steelmanDefense: 'Rotation may be open to members.', label: 'INSUFFICIENT_EVIDENCE', citations },
+    }),
+  }
+  await startTier2JudgedPass(session, () => ({
+    kind: 'bound',
+    port,
+    close: async () => undefined,
+    spendUsd: () => 0,
+  }))
+  const abstained = events.filter(e => e.kind === 'policy.tier2_judged.lead_abstained')
+  assert.equal(abstained.length, 1)
+  const d = abstained[0]!.detail
+  assert.equal(d.reason, 'label_insufficient_evidence')
+  assert.equal(d.detail, 'INSUFFICIENT_EVIDENCE')
+  assert.equal(d.label, 'INSUFFICIENT_EVIDENCE')
+  assert.equal(d.steelmanDefense, 'Rotation may be open to members.')
+  assert.deepEqual(d.citations, citations)
+  assert.match(String(d.packetSha256), /^[0-9a-f]{64}$/)
+  assert.equal(d.ciExitPolicy, 0)
+  assert.equal(typeof d.leadId, 'string')
+  const settled = events.find(e => e.kind === 'policy.tier2_judged.settled')!
+  assert.deepEqual(settled.detail.outcomes, { 'abstain.label_insufficient_evidence': 1 })
+  assert.equal('abstentions' in settled.detail, false, 'the pass end event carries counts only')
+  assert.equal(storage.queryFindings(runId).length, findingsBefore)
+  assert.equal(storage.listPolicyCorroboratedAssessmentsForRun(runId).length, 0)
+})
+
 test('skips are recorded synchronously; the live binder never binds without LLM, sandbox, or profile', async t => {
   const { session, events } = await fixture(t)
   assert.equal(startTier2JudgedPass({ ...session, repoDir: null }, stub([])), null)

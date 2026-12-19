@@ -17,7 +17,8 @@
  * is hard-stopped at the pass wall, so no provider wait can outlive `maxWallMs`. Each lead settles on its own: a lead
  * still arguing at the wall never erases a sibling's persisted verdict.
  * The model is operator-configurable (`KOVO_TIER2_ATTORNEY_PROFILE`, any provider family). Every citation is
- * resolved at the run's pinned intake commit; ONLY a `judged` verdict is persisted (`policy_corroborated_assessments`).
+ * resolved at the run's pinned intake commit; ONLY a `judged` verdict is persisted (`policy_corroborated_assessments`);
+ * each `abstain` is one advisory `policy.tier2_judged.lead_abstained` run event (reason, detail, reply, packet hash).
  * A fault is recorded as `policy.tier2_judged.failed` and swallowed here: Tier 2 never changes the CLI exit code.
  */
 import type { ResolvedModelProfile } from '../runtime/llm/model-settings.ts'
@@ -53,6 +54,7 @@ import {
   type AttorneyBrief,
   type AttorneyInvocation,
   type AttorneyPort,
+  type LeadAbstention,
 } from '../verify/policy-corroboration/attorney-runner.ts'
 import type { RepoIntakePin } from '../verify/policy-corroboration/span-attestor.ts'
 import {
@@ -121,6 +123,7 @@ export const TIER2_JUDGED_EVENT = {
   settled: 'policy.tier2_judged.settled',
   failed: 'policy.tier2_judged.failed',
   skipped: 'policy.tier2_judged.skipped',
+  leadAbstained: 'policy.tier2_judged.lead_abstained',
 } as const
 
 /** Durable run event; a closed store is reported as one process warning (never silently dropped). */
@@ -154,6 +157,32 @@ function snapshotsOf(session: Tier2JudgedSession): Map<string, KernelInputSnapsh
 }
 
 type PassSummary = Awaited<ReturnType<typeof runTier2JudgedPass>>
+
+/**
+ * One `policy.tier2_judged.lead_abstained` event per abstained lead (advisory telemetry: never a finding, CI exit `0`).
+ * Returns the summary without `abstentions`, so the pass end event carries counts only.
+ */
+function recordAbstentions(
+  session: Tier2JudgedSession,
+  summary: PassSummary,
+): Omit<PassSummary, 'abstentions'> {
+  const { abstentions, ...counts } = summary
+  for (const a of abstentions)
+    judgedEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Tier 2 Judged lead abstained.', abstainDetailOf(a))
+  return counts
+}
+
+const abstainDetailOf = ({ lead, assessment, reply }: LeadAbstention): Record<string, unknown> => ({
+  leadId: lead.id,
+  operation: assessment.operation,
+  reason: assessment.reason,
+  detail: assessment.detail,
+  packetSha256: assessment.packetSha256,
+  label: reply?.label ?? null,
+  steelmanDefense: reply?.steelmanDefense ?? null,
+  citations: reply?.citations ?? null,
+  ciExitPolicy: assessment.ciExitPolicy,
+})
 
 type PassEnd =
   | { readonly kind: 'settled'; readonly summary: PassSummary }
@@ -285,7 +314,7 @@ export function startTier2JudgedPass(
     switch (end.kind) {
       case 'settled':
         judgedEvent(session, TIER2_JUDGED_EVENT.settled, 'Tier 2 Judged pass settled.', {
-          ...end.summary,
+          ...recordAbstentions(session, end.summary),
           ...common,
         })
         break
@@ -298,14 +327,14 @@ export function startTier2JudgedPass(
       case 'lead_faulted':
         judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged lead settlement failed.', {
           errorName: 'Tier2JudgedLeadFault',
-          ...end.summary,
+          ...recordAbstentions(session, end.summary),
           ...common,
         })
         break
       case 'wall_exhausted':
         judgedEvent(session, TIER2_JUDGED_EVENT.failed, 'Tier 2 Judged pass hit its wall budget.', {
           errorName: 'Tier2JudgedWallBudgetExhausted',
-          ...end.summary,
+          ...recordAbstentions(session, end.summary),
           ...common,
         })
         break
