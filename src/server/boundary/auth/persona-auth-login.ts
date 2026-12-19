@@ -55,6 +55,27 @@ async function isRenderedInput(
 }
 
 /**
+ * Exact `name` attribute match for an operator-declared login field (`config.emailField` / `passwordField`).
+ * The value is a CSS double-quoted string, so only `\` and `"` need escaping; bracketed form names such as
+ * `person[login_identity]` match verbatim.
+ */
+function declaredFieldSelector(name: string): string {
+  const escaped = name.replaceAll('\\', '\\\\').replaceAll('"', '\\"')
+  return `input[name="${escaped}"]`
+}
+
+/** A declared field resolves to its exact selector (no affordance fallback); an undeclared one to the catalog. */
+type LoginFieldSelector =
+  | { readonly kind: 'declared'; readonly name: string; readonly selector: string }
+  | { readonly kind: 'affordance'; readonly selector: string }
+
+function loginFieldSelector(declared: string | undefined, affordance: string): LoginFieldSelector {
+  return declared
+    ? { kind: 'declared', name: declared, selector: declaredFieldSelector(declared) }
+    : { kind: 'affordance', selector: affordance }
+}
+
+/**
  * Universal browser credential login through the persona's existing origin allowlist (the `authOrigins`
  * contract), with optional TOTP generation. Every navigation/subresource is origin-guarded and DNS-pinned.
  * Without a configured `loginUrl` the login page is `<targetOrigin>/login` (the historical default).
@@ -174,8 +195,22 @@ export async function browserLoginStrategy(
     if (egressDenial) throw new PersonaAuthError('AUTH_FAILED', egressDenial)
     await page.waitForTimeout(400)
 
-    const emailSelector = LOGIN_AFFORDANCES.identifier
-    const passwordSelector = LOGIN_AFFORDANCES.password
+    const emailField = loginFieldSelector(config.emailField, LOGIN_AFFORDANCES.identifier)
+    const passwordField = loginFieldSelector(config.passwordField, LOGIN_AFFORDANCES.password)
+    const emailSelector = emailField.selector
+    const passwordSelector = passwordField.selector
+    // A declared field the page does not render fails closed (never a fallback guess or an empty credential).
+    const assertDeclaredFieldRendered = async (
+      field: LoginFieldSelector,
+      label: 'emailField' | 'passwordField',
+    ): Promise<void> => {
+      if (field.kind !== 'declared') return
+      if (await isRenderedInput(page!.locator(field.selector).first())) return
+      throw new PersonaAuthError(
+        'AUTH_FAILED',
+        `Declared login ${label} "${field.name}" was not found on ${page!.url()}; refusing to submit credentials.`,
+      )
+    }
     const hasCredentialInput = async (): Promise<boolean> =>
       (await page!.locator(emailSelector).first().count()) > 0 ||
       (await page!.locator(passwordSelector).first().count()) > 0
@@ -189,6 +224,7 @@ export async function browserLoginStrategy(
         await page.waitForTimeout(600)
       }
     }
+    await assertDeclaredFieldRendered(emailField, 'emailField')
     if (!(await hasCredentialInput())) {
       throw new PersonaAuthError(
         'AUTH_FAILED',
@@ -202,12 +238,21 @@ export async function browserLoginStrategy(
       // Identifier-first IdPs reveal the password step only after submitting the identifier; a single-page
       // form already renders it, so both fields are filled and submitted once (never an empty password).
       if (!(await isRenderedInput(page.locator(passwordSelector).first()))) {
+        // A rendered password input is a single-page form, not an identifier-first step: a declared password
+        // field it lacks fails closed here, before any submit could send an empty password.
+        if (
+          passwordField.kind === 'declared' &&
+          (await isRenderedInput(page.locator(LOGIN_AFFORDANCES.password).first()))
+        ) {
+          await assertDeclaredFieldRendered(passwordField, 'passwordField')
+        }
         await submit(page, emailSelector)
         await page.waitForTimeout(800)
       }
     }
 
-    let passwordInput = page.locator(passwordSelector).first()
+    await assertDeclaredFieldRendered(passwordField, 'passwordField')
+    const passwordInput = page.locator(passwordSelector).first()
     if ((await passwordInput.count()) > 0) {
       await passwordInput.fill(password, { timeout: 5_000 })
       await submit(page, passwordSelector)
