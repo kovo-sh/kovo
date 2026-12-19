@@ -61,6 +61,7 @@ import {
   type ProbeIntentCustody,
 } from './prove-causal-calibration-custody.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import { deriveRehomeTarget, type RehomeTarget } from './prove-causal-rehome-producer.ts'
 import { assertNever } from '../../run-status.ts'
 import { settlementPersonaOrder } from './prove-rbac-premise-query.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -81,7 +82,8 @@ export interface SmallDomainClaim {
 /** The side-effect-free host custody of one small-domain round (the controls are armed after it holds). */
 export interface SmallDomainPlan {
   readonly claim: SmallDomainClaim
-  readonly target: SmallDomainFieldTarget
+  /** The K6 field, or (Canary-less R3) the W1c rehome move `prove-causal-rehome-producer.ts` derived when none flipped. */
+  readonly target: SmallDomainFieldTarget | RehomeTarget
   /** Where the probe's body carries the intended value (the target's own path, or a JSON body's unique value leaf). */
   readonly probeField: SmallDomainTransitionRequest['effect']['probeField']
   readonly reRead: RecordedProveExchange
@@ -106,6 +108,8 @@ export type SmallDomainPlanResult =
 /** Live counter: an HTML action-button probe's owner calibration custody held (cited to the kernel bridge). */
 const CALIBRATED_SUBMITTER_CUSTODY_COUNTER =
   'coding_prove.small_domain.calibrated_submitter_custody'
+/** Live counter: a round with no K6 field flip planned a W1c rehome target (`prove-causal-rehome-producer.ts`). */
+const REHOME_TARGET_COUNTER = 'coding_prove.small_domain.rehome_target'
 
 const unarmed = (reason: string): SmallDomainPlanResult => ({ kind: 'unarmed', reason })
 
@@ -166,12 +170,8 @@ export function planSmallDomainTransition(
   )
   if (reRead === undefined) return unarmed('stability_re_read_missing')
   const readback = decode(claim.readback)
-  const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(reRead))
-  if (!derived.ok) return unarmed(`target_${derived.reason}`)
-  // Move 6: an HTML action-button probe cites the owner's calibration cycle (`calibratedProbeFieldOf`); the kernel's
-  // `probeIntent` builds `calibrated_form_submitter` from those arms and judges the whole cycle.
-  const intent = probeIntentCustodyOf(exchanges, claim, derived.target, decode)
-  if (intent.kind === 'refused') return unarmed(intent.reason)
+  const planned = plannedTargetOf(exchanges, { ...claim, reRead }, decode, readback)
+  if (planned.kind === 'unarmed') return unarmed(planned.reason)
   let custody: SmallDomainPlan['custody'] = { kind: 'cross_tenant' }
   if (peer !== undefined) {
     const scopeTwin = latestRecorded(
@@ -186,11 +186,54 @@ export function planSmallDomainTransition(
     if (scopeTwin === undefined) return unarmed('actor_scope_twin_missing')
     custody = { kind: 'outranked_peer', peer, scopeTwin }
   }
-  const probeField = probeFieldOf(core, claim, derived.target, readback, intent)
+  if (planned.kind === 'rehome') core.onCounter?.(REHOME_TARGET_COUNTER)
+  // A rehome move binds no body field (the kernel's `judgeRehomeMove` reads the probe's own request line and body).
+  const probeField: SmallDomainPlan['probeField'] =
+    planned.kind === 'rehome'
+      ? { kind: 'none' }
+      : probeFieldOf(core, claim, planned.target, readback, planned.intent)
   return {
     kind: 'planned',
-    plan: { claim, target: derived.target, probeField, reRead, ownerTenantId: tenant, custody },
+    plan: { claim, target: planned.target, probeField, reRead, ownerTenantId: tenant, custody },
   }
+}
+
+/** The planned target: the K6 field (with its probe intent custody), else a W1c rehome move, else the field miss. */
+type PlannedTarget =
+  | {
+      readonly kind: 'field'
+      readonly target: SmallDomainFieldTarget
+      readonly intent: Exclude<ProbeIntentCustody, { readonly kind: 'refused' }>
+    }
+  | { readonly kind: 'rehome'; readonly target: RehomeTarget }
+  | { readonly kind: 'unarmed'; readonly reason: string }
+
+function plannedTargetOf(
+  exchanges: readonly RecordedProveExchange[],
+  claim: SmallDomainClaim & { readonly reRead: RecordedProveExchange },
+  decode: (exchange: RecordedProveExchange) => CodecDocument,
+  readback: CodecDocument,
+): PlannedTarget {
+  const derived = smallDomainTargetOf(decode(claim.baseline), readback, decode(claim.reRead))
+  if (!derived.ok) {
+    // Canary-less R3: no K6 field flipped; a re-home of the entity (attach / collection removal) may still be the claim.
+    const rehome = deriveRehomeTarget(exchanges, claim, decode)
+    switch (rehome.kind) {
+      case 'derived':
+        return { kind: 'rehome', target: rehome.target }
+      case 'unarmed':
+        return { kind: 'unarmed', reason: `rehome_${rehome.reason}` }
+      case 'not_applicable':
+        return { kind: 'unarmed', reason: `target_${derived.reason}` }
+      default:
+        return assertNever(rehome, 'RehomeTargetResult')
+    }
+  }
+  // Move 6: an HTML action-button probe cites the owner's calibration cycle (`calibratedProbeFieldOf`); the kernel's
+  // `probeIntent` builds `calibrated_form_submitter` from those arms and judges the whole cycle.
+  const intent = probeIntentCustodyOf(exchanges, claim, derived.target, decode)
+  if (intent.kind === 'refused') return { kind: 'unarmed', reason: intent.reason }
+  return { kind: 'field', target: derived.target, intent }
 }
 
 /**
