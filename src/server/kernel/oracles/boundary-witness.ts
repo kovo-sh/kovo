@@ -15,6 +15,7 @@ import {
 } from '../primitives/index.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import { canaryByteView, carriesCanaryBytes } from '../support/canary-bytes.ts'
+import { admitsSeedCanary } from '../support/formatted-canary-custody.ts'
 import {
   credentialHeaderEntries,
   nonCredHeadersMatch,
@@ -551,6 +552,7 @@ export type ConservationGap =
   | 'missing_anon_replay'
   | 'unsealed_round'
   | 'unobservable_request'
+  | 'formatted_seed_uncredited'
 export type ConservationVerdict =
   | {
       readonly kind: 'conserved'
@@ -634,7 +636,8 @@ const conclusiveAnswer = (f: FactExchange): boolean =>
 /**
  * Universal canary conservation witness (pure, sync, fail-closed). A host-minted victim canary is conserved inside the
  * owner's audience iff all of:
- *  (a) the canary is a host-minted high-entropy `victim_seed` (adopted / low-entropy ids are never primary) and the
+ *  (a) the canary is a host-minted high-entropy prefixed `victim_seed` (adopted / low-entropy ids are never primary;
+ *      a host-attested formatted seed `admitsSeedCanary` admits is swept by `audienceLeak`, never credited) and the
  *      probe's data view (error envelopes stripped) carries it, on a probe addressing the exact object;
  *  (b) no request other than the victim anchor carries it in any encoding (`carriesCanaryBytes`), the probe included
  *      (no reflection, untainted provenance);
@@ -663,7 +666,7 @@ export function conservationWitness(q: ConservationQuery): ConservationVerdict {
   if (
     !q.crossTenantExactRead ||
     q.mint.purpose !== 'victim_seed' ||
-    !isHighEntropyTenancyCanary(canary) ||
+    !admitsSeedCanary(canary, q.mint) ||
     !pf ||
     !af ||
     pf === af
@@ -688,7 +691,11 @@ export function conservationWitness(q: ConservationQuery): ConservationVerdict {
       v: sealFactTranscript(round),
       cv: sealFactCustodyView(round),
     },
-    res = conserve(r)
+    // pmr-19c6dba1dc: every seed `canaryCore` admits is swept for audience leaks; conservation credit stays on the
+    // prefixed grammar (a formatted seed is swept, never credited).
+    res: ConservationVerdict = isHighEntropyTenancyCanary(canary)
+      ? conserve(r)
+      : { kind: 'inconclusive', gap: 'formatted_seed_uncredited' }
   // The audience leak sweep runs on every non-refuted outcome, inconclusive included (fail closed).
   return res.kind === 'refuted' ? res : (audienceLeak(r) ?? res)
 }
