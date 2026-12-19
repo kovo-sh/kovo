@@ -38,7 +38,7 @@ import { collectSubjectIds, isNullDataPayload } from '../support/rbac-wire-premi
 import { containsToken, sealedRequestJson } from '../support/rbac-role-rank.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
-import { principalsProvablyDistinct } from '../support/rbac-markup-readback.ts'
+import { principalsProvablyDistinct, type PrincipalRelation } from '../support/rbac-markup-readback.ts'
 import { sameDecodedOperation } from '../support/rbac-wire-readback.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import { isAnonExchange, normStr, type TenantActor } from '../support/tenant-identity.ts'
@@ -220,11 +220,6 @@ function principalsProvablySame(
     parity = principalCredParity(f, g)
   if ((xfp && yfp && xfp !== yfp) || parity === 'distinct') return false
   return (xfp !== '' && xfp === yfp) || parity === 'same'
-}
-/** Proven principal sameness / distinctness between two sealed facts (never defaulted from an absent plane). */
-export interface PrincipalRelation {
-  readonly same: (f: FactExchange, g: FactExchange) => boolean
-  readonly distinct: (f: FactExchange, g: FactExchange) => boolean
 }
 /**
  * The principal relation over `graph`'s facts: each fact's recorded broker fingerprint comes from the transcript
