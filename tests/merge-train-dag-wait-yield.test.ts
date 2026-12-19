@@ -36,7 +36,7 @@ function run(sweepStatus: string, timeoutMs: number) {
     lockPollMs: POLL_MS,
     backoffCapMs: CAP_MS,
   }
-  return waitForTicket('agents/x', SHA, deps).then((status) => ({ status, kicks, sleeps }))
+  return waitForTicket('agents/x', SHA, deps).then(status => ({ status, kicks, sleeps }))
 }
 
 test('YIELD_FAST_LANE sweeps grow the backoff like LOCK_BUSY (not one re-kick per poll)', async () => {
@@ -52,7 +52,7 @@ test('YIELD_FAST_LANE sweeps grow the backoff like LOCK_BUSY (not one re-kick pe
 
 test('unknown sweep statuses pause one poll; DRAINED (progress) re-kicks without sleeping', async () => {
   const unknown = await run('SOMETHING_NEW', 1_000)
-  assert.ok(unknown.sleeps.length > 0 && unknown.sleeps.every((ms) => ms === POLL_MS))
+  assert.ok(unknown.sleeps.length > 0 && unknown.sleeps.every(ms => ms === POLL_MS))
   const drained = await run('DRAINED', 10)
   assert.deepEqual(drained.sleeps, [])
   assert.ok(drained.kicks >= 10)

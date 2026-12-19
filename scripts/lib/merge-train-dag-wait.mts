@@ -48,7 +48,8 @@ const SWEEP_STATUSES = [
   'DRAINED',
 ] as const
 type SweepStatus = (typeof SWEEP_STATUSES)[number]
-const isSweepStatus = (s: string): s is SweepStatus => (SWEEP_STATUSES as readonly string[]).includes(s)
+const isSweepStatus = (s: string): s is SweepStatus =>
+  (SWEEP_STATUSES as readonly string[]).includes(s)
 
 /**
  * How the no-driver waiter paces after a kicked sweep: `backoff` = the kick was redundant (another holder owns the
