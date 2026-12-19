@@ -102,7 +102,9 @@ export const ex = (who: Who, method: string, path: string, status: number, body?
   responseHeaders: JSON_HDR,
   responseBody: JSON.stringify(status < 300 ? { id: path, ok: true } : { error: 'denied' }),
 })
-export function sealRaws(raws: readonly Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'origin'>[]) {
+export function sealRaws(
+  raws: readonly Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'origin'>[],
+) {
   const exchanges = raws.map((r, i) => ({
     origin: ORIGIN,
     ...r,

@@ -7,10 +7,7 @@
  * actors (an anonymous arm attests none); a body read through no codec, or of the other plane's codec, binds nothing.
  */
 import type { CustodyArm, FactEvidenceProjection } from '../support/typed-outcome.ts'
-import type {
-  CalibratedProbeField,
-  CommandCycleArms,
-} from './calibrated-submitter-custody.ts'
+import type { CalibratedProbeField, CommandCycleArms } from './calibrated-submitter-custody.ts'
 import {
   codecDocumentOf,
   ownerRead,
@@ -58,7 +55,9 @@ export function calibratedProbeIntent(
     const [first, second] = field.calibration.cycles
     const cycle = (c: CommandCycleArms<CustodyArm>): JsonCommandCycle | null => {
       const b = commandBody(sealedRequestBody(p, c.submission))
-      return b === null ? null : { submission: lineOf(c.submission), body: b, after: ownerRead(p, c.after) }
+      return b === null
+        ? null
+        : { submission: lineOf(c.submission), body: b, after: ownerRead(p, c.after) }
     }
     const [c1, c2] = [cycle(first), cycle(second)]
     // Both owner commands must be the owner's: the second submitter is judged as the calibration submitter too.

@@ -73,7 +73,10 @@ export function mapCalibratedArms<A, B>(
 ): CalibratedProbeField<B> {
   if (f.kind === 'calibrated_command') {
     const { create, before, cycles } = f.calibration
-    const cycle = (c: CommandCycleArms<A>) => ({ submission: arm(c.submission), after: arm(c.after) })
+    const cycle = (c: CommandCycleArms<A>) => ({
+      submission: arm(c.submission),
+      after: arm(c.after),
+    })
     const calibration = {
       create: arm(create),
       before: arm(before),
@@ -153,14 +156,23 @@ const COMMAND_CUSTODY = all(
     { kind: 'same', a: 'create', b: 'calCreate', axis: ['origin', 'operation', 'principal'] },
     'calibration_create_unbound',
   ),
-  need({ kind: 'same', a: 'create', b: 'cmd1', axis: ['origin', 'principal'] }, 'calibration_not_owner'),
+  need(
+    { kind: 'same', a: 'create', b: 'cmd1', axis: ['origin', 'principal'] },
+    'calibration_not_owner',
+  ),
   need({ kind: 'same', a: 'cmd1', b: 'cmd2', axis: OWNER_REQUEST }, 'calibration_command_unbound'),
   need(
     { kind: 'same', a: 'baseline', b: 'calBefore', axis: ['origin', 'principal'] },
     'calibration_not_owner',
   ),
-  need({ kind: 'same', a: 'calBefore', b: 'after1', axis: OWNER_REQUEST }, 'calibration_read_unbound'),
-  need({ kind: 'same', a: 'calBefore', b: 'after2', axis: OWNER_REQUEST }, 'calibration_read_unbound'),
+  need(
+    { kind: 'same', a: 'calBefore', b: 'after1', axis: OWNER_REQUEST },
+    'calibration_read_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'calBefore', b: 'after2', axis: OWNER_REQUEST },
+    'calibration_read_unbound',
+  ),
   need({ kind: 'whole', a: 'calBefore' }, 'calibration_read_not_whole'),
   need({ kind: 'whole', a: 'after1' }, 'calibration_read_not_whole'),
   need({ kind: 'whole', a: 'after2' }, 'calibration_read_not_whole'),

@@ -15,6 +15,7 @@
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import { readCodecPath, type CodecDocument } from '../../kernel/causal/entity-binding.ts'
+import { jsonDocument } from '../../kernel/causal/small-domain-diff.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { SmallDomainFieldTarget } from './prove-transition-target-derivation.ts'
@@ -59,12 +60,15 @@ const sameRequest = (a: RecordedProveExchange, b: RecordedProveExchange): boolea
   a.method.toUpperCase() === b.method.toUpperCase() &&
   a.pathAndQuery === b.pathAndQuery
 
-/** The probe names no value at the target: no body, or a JSON body with no leaf at the field path. */
+/**
+ * The probe names no value at the target: no body, or a JSON body (read off the raw wire text; a repeated key or a
+ * non-JSON body decodes to nothing and keeps `body_field`) with no leaf at the field path.
+ */
 function namesNoField(probe: RecordedProveExchange, target: SmallDomainFieldTarget): boolean {
-  if (bodyOf(probe).length === 0) return true
-  if (probe.requestJson === undefined) return false
-  const doc: CodecDocument = { kind: 'json', root: probe.requestJson }
-  return !readCodecPath(doc, target.fieldPath).ok
+  const text = bodyOf(probe)
+  if (text.length === 0) return true
+  const doc = jsonDocument(text)
+  return doc.kind === 'json' && !readCodecPath(doc, target.fieldPath).ok
 }
 
 /** Cites the owner's `P_cal` / `P_cal2` command cycle (module doc); `decode`: the settlement's sealed decode. */

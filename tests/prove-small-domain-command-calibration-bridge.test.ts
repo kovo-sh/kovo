@@ -186,7 +186,9 @@ function exchangesOf(r: Round): RecordedProveExchange[] {
     get('after', 'owner', '/api/items/it-1', item('it-1', after)),
     get('after-again', 'owner', '/api/items/it-1', item('it-1', after)),
     // Gap 2A H1: each control principal's own served write (`session_capability` custody).
-    ...['outsider', 'admin'].map(who => archive(`zz-own-${who}`, who, 'peer-own-1', 200, item('peer-own-1'))),
+    ...['outsider', 'admin'].map(who =>
+      archive(`zz-own-${who}`, who, 'peer-own-1', 200, item('peer-own-1')),
+    ),
   ]
   return steps.map((s, i) => recorded(s, i + 1))
 }
@@ -276,7 +278,11 @@ describe('CC-R3 P_cal / P_cal2 host -> kernel bridge: planSmallDomainTransition 
     assert.equal(s.result?.family, 'small_domain_transition')
   })
 
-  const rejecting: readonly { readonly id: string; readonly round: Round; readonly want: string }[] = [
+  const rejecting: readonly {
+    readonly id: string
+    readonly round: Round
+    readonly want: string
+  }[] = [
     {
       id: "clean twin: the owner's calibration command changed nothing",
       round: { cal: [false, false, false] },
@@ -304,9 +310,7 @@ describe('CC-R3 P_cal / P_cal2 host -> kernel bridge: planSmallDomainTransition 
       assert.notEqual(want, 'confirmed')
     })
 
-  const tampered = (
-    edit: (f: Record<string, unknown>) => Record<string, unknown>,
-  ): string => {
+  const tampered = (edit: (f: Record<string, unknown>) => Record<string, unknown>): string => {
     const s = settle({})
     assert.ok(s.request && 'effect' in s.request)
     const effect = s.request.effect as unknown as Record<string, unknown>
