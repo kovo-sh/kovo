@@ -35,7 +35,10 @@ describe('carriedValues: every carrier by its wire grammar', () => {
 
   test('a custody value merely contained in a longer carrier value is not carried', () => {
     assert.equal(carries({ pathAndQuery: `/sessions/x${SECRET}y` }), false)
-    assert.equal(carries({ body: { kind: 'json', text: JSON.stringify({ note: `id ${SECRET}!` }) } }), false)
+    assert.equal(
+      carries({ body: { kind: 'json', text: JSON.stringify({ note: `id ${SECRET}!` }) } }),
+      false,
+    )
     assert.equal(carries({ callerHeaders: { 'x-trace': `${SECRET}-suffix` } }), false)
   })
 

@@ -81,7 +81,10 @@ type LogoutEffect = 'hint_revokes_victim' | 'hint_ignored' | 'revokes_everyone'
  * `/rp/hint` ends the hinted persona's NEWEST session per `effect`: its latest upstream login (`login`, a per-round
  * re-mint of a session-ending round), else its static vault token.
  */
-function fsiTarget(effect: LogoutEffect): { readonly handler: Handler; readonly login: (p: string) => string } {
+function fsiTarget(effect: LogoutEffect): {
+  readonly handler: Handler
+  readonly login: (p: string) => string
+} {
   const live = new Set(Object.values(FSI_TOKENS))
   const newest = new Map<string, string>(Object.entries(FSI_TOKENS))
   let minted = 0
@@ -248,7 +251,10 @@ test('credential_redemption over 127.0.0.1: the minted bearer rides the round-sc
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
   // Both rounds registered their own redeem + ownRedeem credentials for exactly their round and origin.
-  assert.ok((rt.counters()['coding_prove.redeemed_token.registered'] ?? 0) >= 2, JSON.stringify(rt.counters()))
+  assert.ok(
+    (rt.counters()['coding_prove.redeemed_token.registered'] ?? 0) >= 2,
+    JSON.stringify(rt.counters()),
+  )
 })
 
 /** An anonymous probe replaying a bearer this round never redeemed (another round's / run's captured credential). */
@@ -281,13 +287,22 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
   const [ORIGIN, OTHER] = ['https://app-a.redeem.example', 'https://app-b.redeem.example']
   const broker = new RequestBroker({
     resolve: async () => [{ address: '93.184.216.34', family: 4 }],
-    transport: async () => ({ status: 200, headers: { 'content-type': 'application/json' }, body: '{}' }),
+    transport: async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
   })
   t.after(() => broker.closeTransport())
-  const seam = { v9ProveRoundBroker: { workerId: 'w-redeem', broker } } as unknown as V9Option7ExecutionSeam
-  const rounds = createSeamRoundCustody({ runId: 'run-a', seam, bump: () => undefined }, async () => {
-    throw new Error('no prove send in this test')
-  })
+  const seam = {
+    v9ProveRoundBroker: { workerId: 'w-redeem', broker },
+  } as unknown as V9Option7ExecutionSeam
+  const rounds = createSeamRoundCustody(
+    { runId: 'run-a', seam, bump: () => undefined },
+    async () => {
+      throw new Error('no prove send in this test')
+    },
+  )
   assert.equal(rounds.redeemedTokens.kind, 'bound')
   if (rounds.redeemedTokens.kind !== 'bound') return
   const token = MINTED.owner
@@ -320,10 +335,15 @@ test('production seam binding: the redeemed bearer is admitted on its round + or
       grant,
       AbortSignal.timeout(5_000),
     )
-  const forbidden = (err: unknown) => err instanceof BrokerDenied && err.reasonCode === 'forbidden_header'
+  const forbidden = (err: unknown) =>
+    err instanceof BrokerDenied && err.reasonCode === 'forbidden_header'
   assert.equal((await send({})).status, 200)
   await assert.rejects(send({ origin: OTHER }), forbidden, 'cross-origin')
-  await assert.rejects(send({ session: roundSessionBrokerHandle('r2:1') }), forbidden, 'cross-round')
+  await assert.rejects(
+    send({ session: roundSessionBrokerHandle('r2:1') }),
+    forbidden,
+    'cross-round',
+  )
   await assert.rejects(send({ runId: 'run-b' }), forbidden, 'cross-run')
   rounds.endSession('r1:1')
   await assert.rejects(send({}), forbidden, 'released with its round')

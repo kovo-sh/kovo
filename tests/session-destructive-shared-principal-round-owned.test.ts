@@ -37,7 +37,14 @@ describe('PersonaSelfPrincipalLedger.sharedPrincipalAddressedBy', () => {
     const host = { event: () => undefined }
     for (const handle of ['alice', 'bob'] as const)
       ledger.observe(
-        { runKey: 'run-a', handle, origin: ORIGIN, pathAndQuery: '/api/me', method: 'GET', status: 200 },
+        {
+          runKey: 'run-a',
+          handle,
+          origin: ORIGIN,
+          pathAndQuery: '/api/me',
+          method: 'GET',
+          status: 200,
+        },
         { body: JSON.stringify({ id: IDS[handle] }), mediaType: 'application/json' },
         host,
       )
@@ -70,10 +77,16 @@ describe('sessionGuardOutcome: a round-owned hop addressing a shared principal',
 
   test('DELETE /users/<sharedId>/sessions is refused; another principal keeps the round-owned grant', () => {
     const path = `/users/${IDS.alice}/sessions`
-    assert.deepEqual(judge(roundOwnedRotatableAccount({ kind: 'addressed', handle: 'alice' }), path), {
-      kind: 'blocked',
-    })
-    assert.equal(judge(roundOwnedRotatableAccount(UNADDRESSED_SHARED_PRINCIPAL), path).kind, 'round_owned_admitted')
+    assert.deepEqual(
+      judge(roundOwnedRotatableAccount({ kind: 'addressed', handle: 'alice' }), path),
+      {
+        kind: 'blocked',
+      },
+    )
+    assert.equal(
+      judge(roundOwnedRotatableAccount(UNADDRESSED_SHARED_PRINCIPAL), path).kind,
+      'round_owned_admitted',
+    )
   })
 })
 
@@ -88,7 +101,11 @@ describe('broker end to end', () => {
     const runId = `run-${randomUUID()}`
     const grant: Grant = {
       ...{ origin: ORIGIN, tier: 3, allowLocalLab: false, maxRpsPerOrigin: 50 },
-      ...{ canRead: (o: string) => o === ORIGIN, audit: () => {}, isStateChangeApproved: () => true },
+      ...{
+        canRead: (o: string) => o === ORIGIN,
+        audit: () => {},
+        isStateChangeApproved: () => true,
+      },
       personas: new Map([
         ['alice', personaOf('alice')],
         ['bob', personaOf('bob')],
@@ -101,15 +118,28 @@ describe('broker end to end', () => {
       storage: { event: (_run: string | null, kind: string) => void events.push(kind) } as never,
       transport: async (url, _addr, _signal, req) => {
         wire.push(`${req?.method ?? 'GET'} ${url.pathname}`)
-        const auth = Object.entries(req?.headers ?? {}).find(([k]) => k.toLowerCase() === 'authorization')?.[1]
+        const auth = Object.entries(req?.headers ?? {}).find(
+          ([k]) => k.toLowerCase() === 'authorization',
+        )?.[1]
         const who = (['alice', 'bob'] as const).find(h => auth === `Bearer ${TOKENS[h]}`)
         const body = url.pathname === '/api/me' && who ? { id: IDS[who] } : { ok: true }
-        return { status: 200, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }
+        return {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        }
       },
     })
     const send = (method: 'GET' | 'DELETE', pathAndQuery: string, persona?: string) =>
       broker.executeHttp(
-        { origin: ORIGIN, runId, assignmentId: 'a1', method, pathAndQuery, ...(persona ? { persona } : {}) },
+        {
+          origin: ORIGIN,
+          runId,
+          assignmentId: 'a1',
+          method,
+          pathAndQuery,
+          ...(persona ? { persona } : {}),
+        },
         grant,
         AbortSignal.timeout(2_000),
       )
@@ -122,7 +152,10 @@ describe('broker end to end', () => {
     // Differential attestation: two personas read the same caller-relative path and get different ids.
     await h.send('GET', '/api/me', 'alice')
     await h.send('GET', '/api/me', 'bob')
-    await assert.rejects(h.send('DELETE', `/users/${IDS.alice}/sessions`), err => err instanceof BrokerDenied)
+    await assert.rejects(
+      h.send('DELETE', `/users/${IDS.alice}/sessions`),
+      err => err instanceof BrokerDenied,
+    )
     assert.ok(!h.wire.includes(`DELETE /users/${IDS.alice}/sessions`), h.wire.join(', '))
     assert.equal(h.events.filter(e => e === ROUND_OWNED_ADMITTED_EVENT).length, 0)
     // Clean twin: a wire-minted round account's principal keeps the round-owned grant.

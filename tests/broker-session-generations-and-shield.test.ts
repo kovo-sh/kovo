@@ -181,11 +181,19 @@ describe('account-custody partition of the shield', () => {
   test('clean twin: an unbound hop carrying a host-custody value is shared_immutable', () => {
     const custody = [{ placeholder: '[redacted:p]', value: 'vault-secret-123' }]
     assert.equal(
-      unboundRequestAccountCustody(jsonHop('{"token":"vault-secret-123"}'), custody, UNADDRESSED_SHARED_PRINCIPAL).kind,
+      unboundRequestAccountCustody(
+        jsonHop('{"token":"vault-secret-123"}'),
+        custody,
+        UNADDRESSED_SHARED_PRINCIPAL,
+      ).kind,
       'shared_immutable',
     )
     assert.equal(
-      unboundRequestAccountCustody(jsonHop('{"token":"wire-minted-9"}'), custody, UNADDRESSED_SHARED_PRINCIPAL).kind,
+      unboundRequestAccountCustody(
+        jsonHop('{"token":"wire-minted-9"}'),
+        custody,
+        UNADDRESSED_SHARED_PRINCIPAL,
+      ).kind,
       'round_owned_rotatable',
     )
   })

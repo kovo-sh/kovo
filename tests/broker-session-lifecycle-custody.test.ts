@@ -86,7 +86,11 @@ describe('sessionGuardOutcome: round_owned_account vs round_owned_generation', (
       callerHeaders: { authorization: 'Bearer wire_minted_round_account_tok' },
     }
     return sessionGuardOutcome({
-      account: unboundRequestAccountCustody(request, held.hostCustody, UNADDRESSED_SHARED_PRINCIPAL),
+      account: unboundRequestAccountCustody(
+        request,
+        held.hostCustody,
+        UNADDRESSED_SHARED_PRINCIPAL,
+      ),
       request,
       method: 'POST',
       allowSessionDestructive: false,

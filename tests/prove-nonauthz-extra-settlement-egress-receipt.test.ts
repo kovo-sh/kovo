@@ -179,7 +179,7 @@ async function proveOnClock(clock: HostClock) {
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
       ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
-    redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
+      redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: bindBrokerOobCustody(
         broker,
         RUN_ID,

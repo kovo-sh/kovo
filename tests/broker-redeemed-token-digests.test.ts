@@ -101,10 +101,9 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
   test('a registered captured digest is redeemed on its exact run, round and origin', async t => {
     const { broker, events, seen, send } = harness()
     t.after(() => broker.closeTransport())
-    const reg = broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
-      [sha256(CAPTURED)],
-    )
+    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      sha256(CAPTURED),
+    ])
     assert.deepEqual(reg, { kind: 'registered', registered: 1, refused: 0, clipped: 0 })
     const res = await send(CAPTURED)
     assert.equal(res.status, 200)
@@ -118,10 +117,9 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
   test('unregistered token, other round, other origin, other run and persona arm fail closed', async t => {
     const { broker, send } = harness()
     t.after(() => broker.closeTransport())
-    broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
-      [sha256(CAPTURED)],
-    )
+    broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      sha256(CAPTURED),
+    ])
     await assert.rejects(send('unregistered-artifact-token-00000000'), forbidden)
     await assert.rejects(send(CAPTURED, { session: 'round-b' }), forbidden)
     await assert.rejects(send(CAPTURED, { session: undefined }), forbidden)
@@ -134,10 +132,10 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     const { broker, grant, send } = harness()
     t.after(() => broker.closeTransport())
     // The persona lives only in this grant (no run custody holds it): registration cannot see it, admission does.
-    const reg = broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
-      [sha256(VAULT_TOKEN), 'not-a-digest'],
-    )
+    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      sha256(VAULT_TOKEN),
+      'not-a-digest',
+    ])
     assert.deepEqual(reg, { kind: 'registered', registered: 1, refused: 1, clipped: 0 })
     await assert.rejects(send(VAULT_TOKEN), forbidden)
     // Same registration, admitted only while no vault custodies the token.
@@ -192,10 +190,9 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     const { broker, send } = harness()
     t.after(() => broker.closeTransport())
     const register = () =>
-      broker.registerRedeemedTokenDigests(
-        { runId: RUN, round: ROUND, origin: ORIGIN },
-        [sha256(CAPTURED)],
-      )
+      broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+        sha256(CAPTURED),
+      ])
     register()
     assert.equal((await send(CAPTURED)).status, 200)
     broker.releaseRoundSessionJar(RUN, ROUND)
