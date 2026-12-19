@@ -214,7 +214,9 @@ const sha256 = (b: string | Buffer): string => createHash('sha256').update(b).di
 function dirDigest(raw: RawFs, abs: string, deep: boolean): string {
   const lines: string[] = []
   const walk = (dir: string, prefix: string): void => {
-    for (const e of raw.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+    for (const e of raw
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const rel = `${prefix}${e.name}`
       const type = e.isDirectory() ? 'd' : e.isFile() ? 'f' : e.isSymbolicLink() ? 'l' : 'o'
       if (!deep) lines.push(`${type} ${rel}`)
@@ -246,12 +248,15 @@ export function pathState(raw: RawFs, root: string, rel: string, deep: boolean):
 /** An env value with every unit temp root rewritten, so per-run sandbox paths key identically. */
 export function normalizeEnvValue(value: string, tempRoots: readonly string[]): string {
   let out = value
-  for (const r of [...tempRoots].sort((a, b) => b.length - a.length)) out = out.split(r).join('<unit-tmp>')
+  for (const r of [...tempRoots].sort((a, b) => b.length - a.length))
+    out = out.split(r).join('<unit-tmp>')
   return out
 }
 
-export const envValueDigest = (v: string | undefined, tempRoots: readonly string[]): string | null =>
-  v === undefined ? null : sha256(normalizeEnvValue(v, tempRoots))
+export const envValueDigest = (
+  v: string | undefined,
+  tempRoots: readonly string[],
+): string | null => (v === undefined ? null : sha256(normalizeEnvValue(v, tempRoots)))
 
 /** Digest of a whole environment (enumeration read), tracer plumbing excluded. */
 export function envSetDigest(env: NodeJS.ProcessEnv, tempRoots: readonly string[]): string {
@@ -263,8 +268,12 @@ export function envSetDigest(env: NodeJS.ProcessEnv, tempRoots: readonly string[
 }
 
 const isLoopback = (host: string): boolean =>
-  host === 'localhost' || host === '::1' || host.startsWith('127.') || host.startsWith('::ffff:127.')
-const isNodeBin = (file: string): boolean => file === process.execPath || /^node(js)?$/.test(basename(file))
+  host === 'localhost' ||
+  host === '::1' ||
+  host.startsWith('127.') ||
+  host.startsWith('::ffff:127.')
+const isNodeBin = (file: string): boolean =>
+  file === process.execPath || /^node(js)?$/.test(basename(file))
 
 interface UnitState {
   token: string | null
@@ -285,7 +294,10 @@ const under = (abs: string, dirs: readonly string[]): boolean =>
   dirs.some(d => abs === d || abs.startsWith(d.endsWith(sep) ? d : d + sep))
 /** Case-variant spellings of a root (a filesystem case-sensitivity probe, e.g. a swapped-case `__filename`). */
 const underFolded = (abs: string, dirs: readonly string[]): boolean =>
-  under(abs.toLowerCase(), dirs.map(d => d.toLowerCase()))
+  under(
+    abs.toLowerCase(),
+    dirs.map(d => d.toLowerCase()),
+  )
 
 function taint(st: UnitState, t: Taint): void {
   st.taints.set(JSON.stringify(t), t)
@@ -319,7 +331,10 @@ function noteRead(st: UnitState, raw: RawFs, p: unknown, deep: boolean): void {
   if (hit === undefined) return taint(st, { kind: 'outside_tree', path: abs })
   if (hit.kind !== 'tree') return
   const treeRoot = hit.dir
-  const rel = abs.slice(treeRoot.length + 1).split(sep).join('/')
+  const rel = abs
+    .slice(treeRoot.length + 1)
+    .split(sep)
+    .join('/')
   const key = `${deep ? 'deep' : 'path'}:${rel}`
   if (st.reads.has(key)) return
   // fs internals call patched exports (`readFileSync` -> `fs.openSync`): the digest's own reads are not unit reads.
@@ -327,7 +342,10 @@ function noteRead(st: UnitState, raw: RawFs, p: unknown, deep: boolean): void {
   try {
     st.reads.set(key, pathState(raw, treeRoot, rel, deep))
   } catch (err) {
-    taint(st, { kind: 'trace_write_failed', detail: `read:${(err as NodeJS.ErrnoException).code ?? 'error'}:${rel}` })
+    taint(st, {
+      kind: 'trace_write_failed',
+      detail: `read:${(err as NodeJS.ErrnoException).code ?? 'error'}:${rel}`,
+    })
   } finally {
     noting = false
   }
@@ -346,20 +364,33 @@ function wrap(obj: object, name: string, before: (args: unknown[]) => unknown[] 
 }
 
 function patchFs(st: UnitState, raw: RawFs): void {
-  const read = (deep: (args: unknown[]) => boolean) => (args: unknown[]) => noteRead(st, raw, args[0], deep(args))
+  const read = (deep: (args: unknown[]) => boolean) => (args: unknown[]) =>
+    noteRead(st, raw, args[0], deep(args))
   const shallow = read(() => false)
   const recursive = (args: unknown[]) => {
     const o = args[1]
     return typeof o === 'object' && o !== null && (o as { recursive?: unknown }).recursive === true
   }
   const opensForRead = (flags: unknown) =>
-    flags === undefined || flags === null || typeof flags === 'function' ||
+    flags === undefined ||
+    flags === null ||
+    typeof flags === 'function' ||
     (typeof flags === 'string' && (flags.startsWith('r') || flags.includes('+'))) ||
     (typeof flags === 'number' && (flags & 3) !== fs.constants.O_WRONLY)
   const open = (args: unknown[]) => {
     if (opensForRead(args[1])) shallow(args)
   }
-  const plain = ['readFile', 'stat', 'lstat', 'access', 'exists', 'realpath', 'readlink', 'opendir', 'copyFile']
+  const plain = [
+    'readFile',
+    'stat',
+    'lstat',
+    'access',
+    'exists',
+    'realpath',
+    'readlink',
+    'opendir',
+    'copyFile',
+  ]
   for (const n of plain) {
     wrap(fs, `${n}Sync`, shallow)
     wrap(fs, n, shallow)
@@ -370,19 +401,33 @@ function patchFs(st: UnitState, raw: RawFs): void {
   wrap(fs, 'createReadStream', shallow)
   for (const n of ['readdir', 'readdirSync']) wrap(fs, n, read(recursive))
   wrap(fs.promises, 'readdir', read(recursive))
-  for (const n of ['cp', 'cpSync']) wrap(fs, n, read(() => true))
-  wrap(fs.promises, 'cp', read(() => true))
+  for (const n of ['cp', 'cpSync'])
+    wrap(
+      fs,
+      n,
+      read(() => true),
+    )
+  wrap(
+    fs.promises,
+    'cp',
+    read(() => true),
+  )
   // A glob's inputs are every directory it walked: not traced, so the unit is uncacheable.
-  for (const n of ['glob', 'globSync']) wrap(fs, n, () => taint(st, { kind: 'untraced_read', api: `fs.${n}` }))
+  for (const n of ['glob', 'globSync'])
+    wrap(fs, n, () => taint(st, { kind: 'untraced_read', api: `fs.${n}` }))
   wrap(fs.promises, 'glob', () => taint(st, { kind: 'untraced_read', api: 'fs.promises.glob' }))
   const ownDir = (ret: unknown) => {
     if (typeof ret === 'string') st.ownDirs.push(resolvePath(ret))
     return ret
   }
   const mkdtempSyncOrig = fs.mkdtempSync
-  Reflect.set(fs, 'mkdtempSync', (...a: Parameters<typeof fs.mkdtempSync>) => ownDir(mkdtempSyncOrig(...a)))
+  Reflect.set(fs, 'mkdtempSync', (...a: Parameters<typeof fs.mkdtempSync>) =>
+    ownDir(mkdtempSyncOrig(...a)),
+  )
   const mkdtempPromise = fs.promises.mkdtemp
-  Reflect.set(fs.promises, 'mkdtemp', async (...a: Parameters<typeof fs.promises.mkdtemp>) => ownDir(await mkdtempPromise(...a)))
+  Reflect.set(fs.promises, 'mkdtemp', async (...a: Parameters<typeof fs.promises.mkdtemp>) =>
+    ownDir(await mkdtempPromise(...a)),
+  )
   wrap(fs, 'mkdtemp', args => {
     const cb = args.findLast(a => typeof a === 'function') as AnyFn | undefined
     if (!cb) return
@@ -391,16 +436,28 @@ function patchFs(st: UnitState, raw: RawFs): void {
 }
 
 /** A child the unit spawns: node children get the tracer + a fresh token, sandboxed git passes, all else taints. */
-function admitChild(st: UnitState, file: string, args: string[], cwd: string, shell: unknown): string[] {
+function admitChild(
+  st: UnitState,
+  file: string,
+  args: string[],
+  cwd: string,
+  shell: unknown,
+): string[] {
   if (shell) {
-    taint(st, { kind: 'untraced_child', bin: basename(typeof shell === 'string' ? shell : '/bin/sh') })
+    taint(st, {
+      kind: 'untraced_child',
+      bin: basename(typeof shell === 'string' ? shell : '/bin/sh'),
+    })
     return args
   }
   if (isNodeBin(file)) {
     const token = randomUUID()
     st.spawned.push(token)
     if (file !== process.execPath) st.reads.set(`spawn:${file}`, { kind: 'spawn', bin: file })
-    const q = new URLSearchParams({ [TOKEN_PARAM]: token, [OWN_DIRS_PARAM]: JSON.stringify(st.ownDirs) })
+    const q = new URLSearchParams({
+      [TOKEN_PARAM]: token,
+      [OWN_DIRS_PARAM]: JSON.stringify(st.ownDirs),
+    })
     return [args[0] ?? file, `--import=${UNIT_TRACER_HREF}?${q}`, ...args.slice(1)]
   }
   const bin = basename(file)
@@ -408,7 +465,11 @@ function admitChild(st: UnitState, file: string, args: string[], cwd: string, sh
   const sandboxed =
     bin === 'git' &&
     under(resolvePath(cwd), own) &&
-    args.slice(1).every(a => !a.includes('..') && !a.split('=').some(part => isAbsolute(part) && !under(part, own)))
+    args
+      .slice(1)
+      .every(
+        a => !a.includes('..') && !a.split('=').some(part => isAbsolute(part) && !under(part, own)),
+      )
   if (sandboxed) st.reads.set('spawn:git', { kind: 'spawn', bin: 'git' })
   else taint(st, { kind: 'untraced_child', bin })
   return args
@@ -433,7 +494,10 @@ function patchChildren(st: UnitState): void {
   wrap(childProcess, 'execFileSync', sync)
   wrap(childProcess, 'execSync', args => {
     const shell = (args[1] as SpawnOpts)?.shell
-    taint(st, { kind: 'untraced_child', bin: basename(typeof shell === 'string' ? shell : '/bin/sh') })
+    taint(st, {
+      kind: 'untraced_child',
+      bin: basename(typeof shell === 'string' ? shell : '/bin/sh'),
+    })
   })
   const Base = workerThreads.Worker
   class TracedWorker extends Base {
@@ -462,7 +526,8 @@ function patchNetwork(st: UnitState): void {
     ) as { port?: unknown; host?: unknown; path?: unknown }
     if (typeof o.path === 'string') {
       const abs = resolvePath(o.path)
-      if (!under(abs, [...st.ownDirs, ...st.tempRoots])) taint(st, { kind: 'network', addr: `unix:${abs}` })
+      if (!under(abs, [...st.ownDirs, ...st.tempRoots]))
+        taint(st, { kind: 'network', addr: `unix:${abs}` })
       return
     }
     const host = typeof o.host === 'string' ? o.host : 'localhost'
@@ -483,20 +548,32 @@ function patchNetwork(st: UnitState): void {
   }
   wrap(dns, 'lookup', lookup)
   wrap(dns.promises, 'lookup', lookup)
-  for (const n of ['send', 'connect']) wrap(dgram.Socket.prototype, n, () => taint(st, { kind: 'network', addr: 'udp' }))
+  for (const n of ['send', 'connect'])
+    wrap(dgram.Socket.prototype, n, () => taint(st, { kind: 'network', addr: 'udp' }))
 }
 
 /** Every env read of the ROOT process, against its initial env (a value the unit wrote itself is not an input). */
 function proxyEnv(st: UnitState): void {
   const real = process.env
   const keysJson = real[UNIT_ENV_KEYS_ENV]
-  if (keysJson === undefined) taint(st, { kind: 'trace_write_failed', detail: `no_${UNIT_ENV_KEYS_ENV}` })
+  if (keysJson === undefined)
+    taint(st, { kind: 'trace_write_failed', detail: `no_${UNIT_ENV_KEYS_ENV}` })
   const given = new Set(JSON.parse(keysJson ?? '[]') as string[])
   const initial = Object.fromEntries(Object.entries(real).filter(([k]) => given.has(k)))
   const written = new Set<string>()
   const noteEnv = (k: string | symbol) => {
-    if (typeof k !== 'string' || k.startsWith(UNIT_ENV_PREFIX) || written.has(k) || st.reads.has(`env:${k}`)) return
-    st.reads.set(`env:${k}`, { kind: 'env', name: k, digest: envValueDigest(initial[k], st.tempRoots) })
+    if (
+      typeof k !== 'string' ||
+      k.startsWith(UNIT_ENV_PREFIX) ||
+      written.has(k) ||
+      st.reads.has(`env:${k}`)
+    )
+      return
+    st.reads.set(`env:${k}`, {
+      kind: 'env',
+      name: k,
+      digest: envValueDigest(initial[k], st.tempRoots),
+    })
   }
   const mark = (k: string | symbol) => typeof k === 'string' && written.add(k)
   let current: NodeJS.ProcessEnv = new Proxy(real, {
@@ -509,7 +586,11 @@ function proxyEnv(st: UnitState): void {
     // An enumeration after unit writes sees initial env + those writes: the initial env is the input.
     ownKeys: t => {
       if (!st.reads.has('env:*'))
-        st.reads.set('env:*', { kind: 'env', name: '*', digest: envSetDigest(initial, st.tempRoots) })
+        st.reads.set('env:*', {
+          kind: 'env',
+          name: '*',
+          digest: envSetDigest(initial, st.tempRoots),
+        })
       return Reflect.ownKeys(t)
     },
   })
@@ -546,8 +627,14 @@ export function installUnitTrace(outDir: string): void {
     token: envToken ?? urlToken,
     root,
     treeRoots: [...new Set(real(root))],
-    depsRoots: [...new Set([...real(join(root, 'node_modules')), ...real(join(root, 'worker', 'node_modules'))])],
-    ownDirs: JSON.parse(q.get(OWN_DIRS_PARAM) ?? '[]') as string[],
+    depsRoots: [
+      ...new Set([
+        ...real(join(root, 'node_modules')),
+        ...real(join(root, 'worker', 'node_modules')),
+      ]),
+    ],
+    // A URL's own dirs belong to the unit that injected it: a new unit root (env token) starts with none.
+    ownDirs: envToken === null ? (JSON.parse(q.get(OWN_DIRS_PARAM) ?? '[]') as string[]) : [],
     tempRoots: JSON.parse(process.env[UNIT_TEMP_ROOTS_ENV] ?? '[]') as string[],
     reads: new Map(),
     taints: new Map(),
@@ -556,7 +643,11 @@ export function installUnitTrace(outDir: string): void {
     connects: new Set(),
   }
   g[UNIT_STATE] = st
-  const raw: RawFs = { statSync: fs.statSync, readFileSync: fs.readFileSync, readdirSync: fs.readdirSync }
+  const raw: RawFs = {
+    statSync: fs.statSync,
+    readFileSync: fs.readFileSync,
+    readdirSync: fs.readdirSync,
+  }
   const writeRaw = fs.writeFileSync
   const renameRaw = fs.renameSync
   // The tracer and its preload host load before the resolve hook exists: they are inputs too. An injected tracer
@@ -564,7 +655,12 @@ export function installUnitTrace(outDir: string): void {
   // the injected file is the OUTER unit's plumbing, whose unanswered handshake fails the outer unit closed).
   if (urlToken === null) noteRead(st, raw, fileURLToPath(UNIT_TRACER_HREF), false)
   process.execArgv.forEach((a, i) => {
-    const spec = a === '--import' ? process.execArgv[i + 1] : a.startsWith('--import=') ? a.slice(9) : undefined
+    const spec =
+      a === '--import'
+        ? process.execArgv[i + 1]
+        : a.startsWith('--import=')
+          ? a.slice(9)
+          : undefined
     if (spec && !spec.startsWith(UNIT_TRACER_HREF)) noteRead(st, raw, spec, false)
   })
   if (envToken !== null) proxyEnv(st)
@@ -579,7 +675,10 @@ export function installUnitTrace(outDir: string): void {
         const file = fileURLToPath(out.url.replace(/[?#].*$/, ''))
         noteRead(st, raw, file, false)
         // Extension / index probing: a planted file at the literal path would change the resolution.
-        if ((specifier.startsWith('.') || specifier.startsWith('/')) && context.parentURL?.startsWith('file:')) {
+        if (
+          (specifier.startsWith('.') || specifier.startsWith('/')) &&
+          context.parentURL?.startsWith('file:')
+        ) {
           const literal = resolvePath(fileURLToPath(new URL('.', context.parentURL)), specifier)
           if (literal !== file) noteRead(st, raw, literal, false)
         }

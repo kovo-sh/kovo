@@ -65,7 +65,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
-import { gateUnitCacheMode, runGateUnitShadowed } from './lib/gate-unit-cache.mts'
+import { gateUnitCacheMode, shadowThisLane } from './lib/gate-unit-cache.mts'
 import { INFRA_FAULT_EXIT, closeExit, exitStatus, gateVerdict } from './lib/merge-infra-verdict.mts'
 import type * as StaticProgramCache from './lib/static-program-cache.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
@@ -762,7 +762,7 @@ function gateUnitShadow(argv: readonly string[]): number | null {
   if (opts.printLanes !== undefined || opts.resolveCiBase !== undefined) return null
   const inputs = opts.specsPath === undefined ? [] : [readFileSync(opts.specsPath, 'utf8')]
   const tempRoots = [opts.logDir, opts.specsPath].filter((p): p is string => p !== undefined)
-  return runGateUnitShadowed({ lane: 'static', inputs, tempRoots })
+  return shadowThisLane('static', inputs, tempRoots)
 }
 
 if (invokedAsCli(process.argv[1])) {

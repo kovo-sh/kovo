@@ -115,11 +115,18 @@ export function gateUnitCacheMode(env: NodeJS.ProcessEnv): GateUnitCacheMode {
   if (raw === undefined || raw === '' || raw === 'off') return 'off'
   if (raw === 'shadow') return 'shadow'
   if (raw === 'enforce')
-    throw new Error(`${GATE_UNIT_CACHE_ENV}=enforce skips units: it lands in GATE-CACHE Slice 2 (use shadow)`)
+    throw new Error(
+      `${GATE_UNIT_CACHE_ENV}=enforce skips units: it lands in GATE-CACHE Slice 2 (use shadow)`,
+    )
   throw new Error(`${GATE_UNIT_CACHE_ENV} must be off|shadow|enforce, got ${JSON.stringify(raw)}`)
 }
 
-const DECLARED_ALWAYS_FRESH = ['check-prod-deps', 'check-provider-secrets', 'check-contract-change', 'check-verdict-flip']
+const DECLARED_ALWAYS_FRESH = [
+  'check-prod-deps',
+  'check-provider-secrets',
+  'check-contract-change',
+  'check-verdict-flip',
+]
 const COMMIT_RANGE_ENV = ['KOVO_GATE_BASE_REF', 'KOVO_CONTRACT_BASE', 'KOVO_MERGE_STREAM_BASE']
 const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
 const KERNEL_DIRS = ['src/server/kernel/', 'src/server/proof-kernel/']
@@ -166,11 +173,14 @@ function isRecord(x: unknown): x is UnitTraceRecord {
   if (typeof x !== 'object' || x === null) return false
   const r = x as Record<string, unknown>
   const arr = (k: string) => Array.isArray(r[k])
-  if (r.v !== UNIT_TRACE_VERSION || typeof r.pid !== 'number' || typeof r.cpuMs !== 'number') return false
+  if (r.v !== UNIT_TRACE_VERSION || typeof r.pid !== 'number' || typeof r.cpuMs !== 'number')
+    return false
   if (!(r.token === null || typeof r.token === 'string')) return false
   if (!['reads', 'taints', 'spawned', 'listens', 'connects'].every(arr)) return false
   const kinds = (k: string, known: Set<string>) =>
-    (r[k] as unknown[]).every(e => typeof e === 'object' && e !== null && known.has((e as { kind: string }).kind))
+    (r[k] as unknown[]).every(
+      e => typeof e === 'object' && e !== null && known.has((e as { kind: string }).kind),
+    )
   return kinds('reads', TRACED_READ_KINDS) && kinds('taints', TAINT_KINDS)
 }
 
@@ -192,7 +202,10 @@ function binVersion(h: HostFacts, bin: string): string | null {
 
 function trackedPaths(h: HostFacts): ReadonlySet<string> {
   if (h.tracked === null) {
-    const r = spawnSync('git', ['-C', h.root, 'ls-files', '-z'], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    const r = spawnSync('git', ['-C', h.root, 'ls-files', '-z'], {
+      encoding: 'utf8',
+      maxBuffer: 256 * 1024 * 1024,
+    })
     // Not a git checkout: every file is `untracked` (the label only; both kinds re-hash on lookup).
     h.tracked = new Set(r.status === 0 ? r.stdout.split('\0').filter(Boolean) : [])
   }
@@ -221,7 +234,8 @@ function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace {
   }
   const answered = new Set(records.map(r => r.token))
   if (!answered.has(rootToken)) add({ kind: 'trace_write_failed', detail: 'no_root_record' })
-  if (records.some(r => r.spawned.some(t => !answered.has(t)))) add({ kind: 'worker_or_child_no_handshake' })
+  if (records.some(r => r.spawned.some(t => !answered.has(t))))
+    add({ kind: 'worker_or_child_no_handshake' })
   const listens = new Set(records.flatMap(r => r.listens))
   for (const port of new Set(records.flatMap(r => r.connects)))
     if (!listens.has(port)) add({ kind: 'network', addr: `loopback-unbound:${port}` })
@@ -230,7 +244,11 @@ function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace {
   const reads = new Map<string, Read>()
   for (const tr of records.flatMap(r => r.reads)) {
     const read = toRead(h, tr)
-    if (read === null) add({ kind: 'trace_write_failed', detail: `spawn_identity:${tr.kind === 'spawn' ? tr.bin : ''}` })
+    if (read === null)
+      add({
+        kind: 'trace_write_failed',
+        detail: `spawn_identity:${tr.kind === 'spawn' ? tr.bin : ''}`,
+      })
     else reads.set(JSON.stringify(read), read)
   }
   if (taints.size > 0) return { kind: 'tainted', taints: [...taints.values()], cpuMs }
@@ -240,7 +258,11 @@ function mergeTrace(h: HostFacts, dir: string, rootToken: string): Trace {
 function toRead(h: HostFacts, r: TracedRead): Read | null {
   switch (r.kind) {
     case 'file':
-      return { kind: trackedPaths(h).has(r.path) ? 'blob' : 'untracked', path: r.path, digest: r.digest }
+      return {
+        kind: trackedPaths(h).has(r.path) ? 'blob' : 'untracked',
+        path: r.path,
+        digest: r.digest,
+      }
     case 'spawn': {
       const version = binVersion(h, r.bin)
       return version === null ? null : { kind: 'spawn', bin: r.bin, version }
@@ -259,7 +281,8 @@ function kernelRead(h: HostFacts, reads: readonly Read[]): string | null {
     if (r.kind === 'env' || r.kind === 'spawn') continue
     const p = r.path
     if (p === KERNEL_MANIFEST || h.kernel.has(p) || KERNEL_DIRS.some(d => p.startsWith(d))) return p
-    if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === '')) return p
+    if (r.kind === 'dir' && r.deep && KERNEL_DIRS.some(d => d.startsWith(`${p}/`) || p === ''))
+      return p
   }
   return null
 }
@@ -277,14 +300,18 @@ function readChanged(h: HostFacts, r: Read, ctx: UnitCtx): string | null {
       return cur.kind === 'file' && cur.digest === r.digest ? null : `read_changed:${r.path}`
     }
     case 'absent':
-      return pathState(fs, h.root, r.path, false).kind === 'absent' ? null : `read_changed:${r.path}`
+      return pathState(fs, h.root, r.path, false).kind === 'absent'
+        ? null
+        : `read_changed:${r.path}`
     case 'dir': {
       const cur = pathState(fs, h.root, r.path, r.deep)
       return cur.kind === 'dir' && cur.digest === r.digest ? null : `read_changed:dir:${r.path}`
     }
     case 'env': {
       const cur =
-        r.name === '*' ? envSetDigest(ctx.env, ctx.tempRoots) : envValueDigest(ctx.env[r.name], ctx.tempRoots)
+        r.name === '*'
+          ? envSetDigest(ctx.env, ctx.tempRoots)
+          : envValueDigest(ctx.env[r.name], ctx.tempRoots)
       return cur === r.digest ? null : `read_changed:env:${r.name}`
     }
     case 'spawn':
@@ -340,7 +367,9 @@ function simulatedDeltaS(samples: readonly Sample[], overheadMs: number, jobs: n
 function median(xs: readonly number[]): number {
   const s = [...xs].sort((a, b) => a - b)
   const m = Math.floor(s.length / 2)
-  return Math.round((s.length === 0 ? 0 : s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2) * 1000) / 1000
+  return (
+    Math.round((s.length === 0 ? 0 : s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2) * 1000) / 1000
+  )
 }
 
 /** A shadow session for one gate lane, or `null` when `KOVO_GATE_UNIT_CACHE` is off. */
@@ -383,14 +412,17 @@ export function openGateUnitSession(o: {
     begin(spec) {
       return timed(() => {
         const norm = (s: string) =>
-          [...spec.tempRoots].sort((a, b) => b.length - a.length).reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
+          [...spec.tempRoots]
+            .sort((a, b) => b.length - a.length)
+            .reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
         const id = `${o.lane}:${norm(spec.name)}` as UnitId
         const argv = spec.argv.map(norm).join('\0')
         const inputs = sha256(spec.inputs.join('\0'))
         const digest = sha256(JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs]))
         const key: IndexKey = { unit: id, argv, toolchain, inputs, digest }
         const ctx: UnitCtx = { env: spec.env, tempRoots: spec.tempRoots }
-        const pre = bedrockFresh(spec) ?? lookupEntry(h, join(store, `${key.digest}.json`), key.digest, ctx)
+        const pre =
+          bedrockFresh(spec) ?? lookupEntry(h, join(store, `${key.digest}.json`), key.digest, ctx)
         const traceDir = mkdtempSync(join(env.KOVO_TMPDIR || tmpdir(), 'kovo-unit-'))
         const rootToken = randomUUID()
         let finished = false
@@ -400,7 +432,9 @@ export function openGateUnitSession(o: {
             [UNIT_ROOT_ENV]: root,
             [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(spec.tempRoots),
             [UNIT_TOKEN_ENV]: rootToken,
-            [UNIT_ENV_KEYS_ENV]: JSON.stringify(Object.keys(spec.env).filter(k => spec.env[k] !== undefined)),
+            [UNIT_ENV_KEYS_ENV]: JSON.stringify(
+              Object.keys(spec.env).filter(k => spec.env[k] !== undefined),
+            ),
           },
           finish({ pass, wallMs }) {
             if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)
@@ -441,7 +475,10 @@ export function openGateUnitSession(o: {
       const count = (w: Lookup['would']) => samples.filter(s => s.would === w).length
       const deltaS = simulatedDeltaS(samples, overheadMs, o.jobs)
       const history = join(store, 'shadow-runs.jsonl')
-      appendFileSync(history, `${JSON.stringify({ lane: o.lane, deltaS, at: new Date().toISOString() })}\n`)
+      appendFileSync(
+        history,
+        `${JSON.stringify({ lane: o.lane, deltaS, at: new Date().toISOString() })}\n`,
+      )
       const runs = readFileSync(history, 'utf8')
         .split('\n')
         .filter(Boolean)
@@ -483,42 +520,75 @@ function lookupEntry(h: HostFacts, path: string, key: string, ctx: UnitCtx): Loo
 /** Pre-run bedrock > would-hit > the run's own trace (taint / kernel read) > the lookup's miss. */
 function classify(h: HostFacts, pre: Lookup, trace: Trace): Lookup {
   if (pre.would === 'fresh' || pre.would === 'hit') return pre
-  if (trace.kind === 'tainted') return { would: 'uncacheable', reason: taintReason(trace.taints[0]!) }
+  if (trace.kind === 'tainted')
+    return { would: 'uncacheable', reason: taintReason(trace.taints[0]!) }
   const kernel = kernelRead(h, trace.reads)
   if (kernel !== null) return { would: 'fresh', reason: `bedrock:kernel_read:${kernel}` }
   return pre
 }
 
+/** One unit root process: `node --import=<tracer> [execArgv] <script> [args]` (stdio inherited). */
+export interface TracedCommand {
+  readonly tracer: string
+  readonly execArgv: readonly string[]
+  readonly script: string
+  readonly args: readonly string[]
+  readonly cwd: string
+  readonly env: NodeJS.ProcessEnv
+}
+
+/** Run `cmd` as the traced root of `unit`, then classify / log / record it; its exit status is the unit verdict. */
+export function runTracedUnit(unit: ShadowUnit, cmd: TracedCommand): { readonly status: number; readonly lookup: Lookup } {
+  const t0 = performance.now()
+  const r = spawnSync(process.execPath, [`--import=${cmd.tracer}`, ...cmd.execArgv, cmd.script, ...cmd.args], {
+    cwd: cmd.cwd,
+    stdio: 'inherit',
+    env: { ...cmd.env, ...unit.env },
+  })
+  if (r.error) process.stderr.write(`gate-unit-cache: unit spawn failed: ${r.error.message}\n`)
+  const status = r.error ? 1 : r.signal ? 128 + constants.signals[r.signal] : (r.status ?? 1)
+  return { status, lookup: unit.finish({ pass: status === 0, wallMs: performance.now() - t0 }) }
+}
+
 /**
- * In-process gate lanes (`run-static-checks.ts`, `incremental-tsc.mts --gate`): under `shadow`, re-run this very
- * command as one traced unit (`--import` the unit tracer) and return its exit status; `null` when the cache is off or
- * this process already is a traced unit (the caller then runs normally).
+ * In-process gate lanes (`run-static-checks.ts`, `incremental-tsc.mts --gate`): under `shadow`, re-run `script args`
+ * (this very command) as one traced unit and return its exit status; `null` when the cache is off or `env` already
+ * belongs to a traced unit (the caller then runs normally).
  */
 export function runGateUnitShadowed(o: {
   readonly lane: string
+  readonly script: string
+  readonly args: readonly string[]
+  readonly env: NodeJS.ProcessEnv
   readonly inputs: readonly string[]
   readonly tempRoots: readonly string[]
+  readonly log: (line: string) => void
 }): number | null {
-  if (process.env[UNIT_TRACE_DIR_ENV]) return null
-  const session = openGateUnitSession({ lane: o.lane, root: process.cwd(), jobs: 1 })
+  if (o.env[UNIT_TRACE_DIR_ENV]) return null
+  const session = openGateUnitSession({ lane: o.lane, root: process.cwd(), jobs: 1, env: o.env, log: o.log })
   if (session === null) return null
-  const args = process.argv.slice(2)
-  const unit = session.begin({
-    name: args.join(' ') || '-',
-    argv: args,
-    env: process.env,
-    tempRoots: o.tempRoots.map(r => resolve(r)),
-    inputs: o.inputs,
+  const tempRoots = o.tempRoots.map(r => resolve(r))
+  const unit = session.begin({ name: o.args.join(' ') || '-', argv: o.args, env: o.env, tempRoots, inputs: o.inputs })
+  const { status } = runTracedUnit(unit, {
+    tracer: UNIT_TRACER_HREF,
+    execArgv: process.execArgv,
+    script: o.script,
+    args: o.args,
+    cwd: process.cwd(),
+    env: o.env,
   })
-  const t0 = performance.now()
-  const r = spawnSync(
-    process.execPath,
-    [`--import=${UNIT_TRACER_HREF}`, ...process.execArgv, process.argv[1]!, ...args],
-    { stdio: 'inherit', env: { ...process.env, ...unit.env } },
-  )
-  const status = r.error ? 1 : r.signal ? 128 + constants.signals[r.signal] : (r.status ?? 1)
-  if (r.error) process.stderr.write(`gate-unit-cache: ${o.lane} unit spawn failed: ${r.error.message}\n`)
-  unit.finish({ pass: status === 0, wallMs: performance.now() - t0 })
-  process.stderr.write(`${session.summary()}\n`)
+  o.log(session.summary())
   return status
 }
+
+/** `runGateUnitShadowed` for this process's own CLI invocation (stderr log). */
+export const shadowThisLane = (lane: string, inputs: readonly string[], tempRoots: readonly string[]): number | null =>
+  runGateUnitShadowed({
+    lane,
+    script: process.argv[1]!,
+    args: process.argv.slice(2),
+    env: process.env,
+    inputs,
+    tempRoots,
+    log: line => process.stderr.write(`${line}\n`),
+  })
