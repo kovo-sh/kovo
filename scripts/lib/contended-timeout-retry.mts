@@ -26,7 +26,7 @@
  *   - `sharded_gate` (a merge-batch shard child, `KOVO_GATE_SHARD_CHILD=1` from remote-sharded-gate.mts
  *     shardGateCmd): no same-node retry (the node would starve it again). The files stay FAILs here (`cross_host`,
  *     one `CONTENDED_RETRY_CROSS_HOST` line each) and the coordinator re-runs them on another pool node, whose result
- *     decides the gate (sharded-gate-cross-host-retry.mts `overload_cleared`);
+ *     decides the gate (sharded-gate-cross-host-retry.mts `host_cleared`);
  *   - `none` (unsharded callers: worker gate, pre-enqueue checks, a local run): one `CONTENDED_RETRY_OVERLOADED_RERUN`
  *     line each, then the same one-at-a-time concurrency=1 re-run on this node as a contended host.
  */
