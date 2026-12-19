@@ -12,7 +12,11 @@
  * the victim's secrets, so a forgery that forwards one proves nothing.
  */
 import type { CrossSiteCsrfRecord } from '../../boundary/browser/cross-site-csrf.ts'
-import { countPrimitiveCall, primitiveOptions, type ChoreographyDeps } from './prove-exchange-scope.ts'
+import {
+  countPrimitiveCall,
+  primitiveOptions,
+  type ChoreographyDeps,
+} from './prove-exchange-scope.ts'
 import type { ProveCrossSitePort } from './prove-host-core.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { judgeCrossSiteCsrf, type CrossSiteRoundRecord } from './prove-cross-site-settlement.ts'
