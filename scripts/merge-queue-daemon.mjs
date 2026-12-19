@@ -33,8 +33,6 @@
  *   node scripts/merge-queue-daemon.mjs --daemon [--interval 60] [--push|--no-push] [--json]
  *   node scripts/merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
  *   node scripts/merge-queue-daemon.mjs --status [--json]
- *   node scripts/merge-queue-daemon.mjs --flaky-sweep   (one auto-quarantine owner sweep; `--daemon` runs it on a
- *             timer: lib/flaky-quarantine-sweep.mts)
  *   node scripts/merge-queue-daemon.mjs --fast-lane b1,b2 [--push]   (operator: land b1, b2 in order under the
  *             consumer flock; lib/merge-train-stall.mts. --status also reports a `stall` / TRAIN_STALL line and the
  *             last merge-train-liveness.mts watchdog tick as `merge_train_liveness`.)
@@ -84,7 +82,6 @@ import { pidAlive } from './lib/pid-claim.mts'
 import { readFileTextOrNull } from './lib/file-lock.mts'
 import { startAutoReplay } from './lib/post-merge-review.mts'
 import { collectFlakyStatus, flakyStatusLines } from './lib/flaky-test-ledger.mts'
-import { defaultQuarantineSweepDeps, runQuarantineSweep, startQuarantineSweepTimer } from './lib/flaky-quarantine-sweep.mts'
 import { landingPushIncidentStatusLine, readLandingPushIncident } from './lib/merge-batch-push-incident.mts'
 import { heldBranches } from './lib/merge-train-operator.mts'
 import { collectTrainStall, defaultFastLaneDeps, parseFastLaneBranches, runFastLane, trainStallLine } from './lib/merge-train-stall.mts'
@@ -115,7 +112,6 @@ const USAGE = `usage:
   merge-queue-daemon.mjs --daemon [--interval 60] [--push|--no-push] [--json]   (standing queued-only consumer)
   merge-queue-daemon.mjs --once [--queued-only] [--push] [--cleanup-worktrees] [--json] [--branches b1,b2]
   merge-queue-daemon.mjs --status [--json]
-  merge-queue-daemon.mjs --flaky-sweep   (one auto-quarantine owner sweep)
   merge-queue-daemon.mjs --fast-lane b1,b2 [--push]   (land in order under the consumer flock)
 options: --base <ref> --repo <dir> --merge-cmd <cmd> --coalesce-ms <ms>
          --remote-gate auto|local|<host> (default: auto, env KOVO_MERGE_REMOTE_GATE)`
@@ -150,7 +146,6 @@ export function parseArgs(argv) {
       case '--queued-only': opts.queuedOnly = true; break
       case '--daemon': setMode('daemon'); break
       case '--status': setMode('status'); break
-      case '--flaky-sweep': setMode('flaky-sweep'); break
       case '--drain': setMode('drain'); break
       case '--fast-lane': setMode('fast-lane'); opts.branches = parseFastLaneBranches(need(i, a)); i++; break
       case '--push': opts.push = true; break
@@ -966,7 +961,7 @@ export function collectStatus(opts) {
       ...(state.last_pass.kind === 'fast_lane' ? { fast_lane: state.last_pass } : {}) } : null,
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
     p0Retry: p0RetryRows(p.dir, { now: Date.now(), isAlive: pidAlive, env: process.env }), // unowned P0 backoff
-    flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, quarantine, fix owner
+    flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, fix owner
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
     superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
@@ -1068,8 +1063,6 @@ export async function main(argv) {
     return 0
   }
   const p = paths()
-  const sweepDeps = () => defaultQuarantineSweepDeps({ repo: opts.repo, stateDir: p.dir, baseRef: opts.base, say: log })
-  if (opts.mode === 'flaky-sweep') return (await runQuarantineSweep(sweepDeps()), 0)
   if (opts.mode === 'fast-lane') {
     const persist = (record) => persistState(opts, readJson(p.state) || {}, { last_pass: record })
     const io = { lockPath: p.queueLock, redLock: p.redLock, stateDir: p.dir, acquireQueueLock, log, persist }
@@ -1086,9 +1079,7 @@ export async function main(argv) {
     const p0Retry = startP0UnownedRetryTimer({ repo: opts.repo, stateDir: p.dir, log, env: process.env })
     // Infra-errored post-merge reviews are re-dispatched once the reviewer preflight passes (landings do the same).
     startAutoReplay({ repo: opts.repo, stateDir: p.dir }, 'consumer_start', spawn, log)
-    // Auto-quarantined flaky tests keep a live fix owner until expiry (lib/flaky-quarantine-sweep.mts).
-    const sweep = startQuarantineSweepTimer(sweepDeps(), process.env)
-    try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop(); sweep.stop() }
+    try { return await runQueuedDaemon(opts, daemonDeps) } finally { p0Retry.stop() }
   }
   // Queue consumers never discover branches: tickets come only from enqueueBranch producers.
   const rolling = { lockPath: p.queueLock, redLock: p.redLock }

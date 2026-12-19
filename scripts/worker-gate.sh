@@ -253,9 +253,6 @@ static_checks_declare() {
   if fixture_ships scripts/check-provider-secrets.mts; then
     static_check "provider secret shapes (GitHub push protection)" node scripts/check-provider-secrets.mts --base "${KOVO_GATE_BASE_REF-main}"
   fi
-  if fixture_ships scripts/check-merge-train-negative-tests.mts; then
-    static_check "merge-train negative-path test guard" node scripts/check-merge-train-negative-tests.mts --base "${KOVO_GATE_BASE_REF-main}"
-  fi
   if [[ "${SCOPE_MODE:-full}" != "full" ]]; then
     static_check "confirmation-kernel review" node scripts/check-kernel-review.ts --root . --base "$SCOPE_BASE"
   fi

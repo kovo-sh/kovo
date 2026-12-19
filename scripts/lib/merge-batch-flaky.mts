@@ -2,11 +2,8 @@
  * merge-batch FLAKY lane (FLAKY-TESTS rules a/b/c), one tracker per batch run:
  *
  *   note(hits)          FLAKY hits from the MAIN_RED classifier (scripts/lib/merge-batch-main-red.mts), deduped by
- *                       test + base; each gets its flaky ledger id up front (the quarantine entry's ledgerRef).
- *   quarantineOnto(tip) before a landing: commit every still-pending hit's auto-quarantine entries on top of the
- *                       landing tip (scripts/lib/flaky-auto-quarantine.mts); merge-batch lands the returned commit.
- *   confirmLanded(tip)  the landing of `tip` was published: its entries are quarantined at that sha. A landing that
- *                       never publishes leaves its hits pending for the next landing of this run.
+ *                       test + base; each gets its flaky ledger id up front. A hit is never quarantined
+ *                       (tests/QUARANTINE.json `maxQuarantinedCases: 0`): its de-flake owner gets it in finish.
  *   attributeUnreachable(res)  a failed gate whose every failing test is an open-FLAKY test no member reaches
  *                       (merge-batch-flake-attribution.mts): one `FLAKY_UNREACHABLE` line + a ledger hit per test
  *                       (never quarantined; its de-flake owner gets it in finish) and the landing note; null keeps
@@ -19,14 +16,7 @@
  */
 import { type FlakyHit } from './merge-batch-main-red.mts'
 import {
-  type AutoQuarantineHit,
-  commitAutoQuarantine,
-  planAutoQuarantine,
-  readQuarantineAt,
-} from './flaky-auto-quarantine.mts'
-import {
   type FlakyTestRow,
-  FLAKY_LEDGER_FILE,
   appendFlakyRows,
   flakyStream,
   recordFlakyFixLandings,
@@ -49,8 +39,8 @@ import {
 interface Tracked {
   readonly hit: FlakyHit
   readonly id: string
-  /** `pending` until a landing carries (or skips) its entries. */
-  quarantine: string
+  /** The ledger row's quarantine outcome: always a skip (quarantine is capped at zero cases). */
+  readonly quarantine: string
 }
 
 export function createFlakyTracker(opts: {
@@ -59,14 +49,12 @@ export function createFlakyTracker(opts: {
   /** Merge-train queue dir holding the run-fast-tests flake ledger (lib/kovo-state-dir.mts `resolveMergeTrainQueueDir`). */
   readonly queueDir: string
   readonly dryRun: boolean
-  readonly identityEnv: NodeJS.ProcessEnv
   readonly isKernelTest: (file: string) => boolean
   readonly now: () => number
   readonly say: (line: string) => void
   readonly dispatch: FlakyDispatchDeps
 }) {
   const tracked = new Map<string, Tracked>()
-  const inFlight = new Map<string, Tracked[]>() // quarantine commit -> hits it carries
   const slug = (test: string) => flakyStream(test).replace(/^fix-flaky-/, '')
 
   function note(hits: readonly FlakyHit[]): void {
@@ -74,7 +62,11 @@ export function createFlakyTracker(opts: {
       const key = `${hit.test}\0${hit.baseSha}`
       if (tracked.has(key)) continue
       const id = `flaky-${slug(hit.test)}-${hit.baseSha.slice(0, 8)}-${opts.now()}`
-      tracked.set(key, { hit, id, quarantine: opts.dryRun ? 'skipped:dry-run' : 'pending' })
+      tracked.set(key, {
+        hit,
+        id,
+        quarantine: opts.dryRun ? 'skipped:dry-run' : 'skipped:cap_zero',
+      })
       opts.say(
         `FLAKY test=${hit.test} base=${hit.baseSha.slice(0, 8)} fails=${hit.fails}/${hit.runs} id=${id}`,
       )
@@ -107,49 +99,13 @@ export function createFlakyTracker(opts: {
     for (const { test, cases } of v.tests) {
       opts.say(formatFlakyUnreachableLine(test, batch))
       const key = `${test}\0${res.baseSha}`
-      if (tracked.has(key)) continue // already a base-flaky hit of this run: its own quarantine path stands
+      if (tracked.has(key)) continue // already a base-flaky hit of this run: its own ledger row stands
       const id = `flaky-${slug(test)}-${res.baseSha.slice(0, 8)}-${opts.now()}`
-      // fails/runs 1/1: the gate's own failing run (base never reproduced it); never auto-quarantined.
+      // fails/runs 1/1: the gate's own failing run (base never reproduced it).
       const hit = { test, cases, baseSha: res.baseSha, fails: 1, runs: 1, logPath: res.logPath }
       tracked.set(key, { hit, id, quarantine: FLAKY_UNREACHABLE_QUARANTINE })
     }
     return `${v.tests.length} failing test(s) attributed away: FLAKY_UNREACHABLE ${v.tests.map(t => t.test).join(',')}`
-  }
-
-  function quarantineOnto(tip: string): string {
-    const pending = [...tracked.values()].filter(t => t.quarantine === 'pending')
-    if (!pending.length) return tip
-    const hits: AutoQuarantineHit[] = pending.map(t => ({
-      ...t.hit,
-      ownerStream: flakyStream(t.hit.test),
-      ledgerRef: `${FLAKY_LEDGER_FILE}#${t.id}`,
-    }))
-    const plan = planAutoQuarantine(readQuarantineAt(opts.repo, tip), hits, {
-      nowMs: opts.now(),
-      isKernelTest: opts.isKernelTest,
-    })
-    for (const s of plan.skipped)
-      for (const t of pending) if (t.hit.test === s.test) t.quarantine = `skipped:${s.reason}`
-    const carried = pending.filter(t => t.quarantine === 'pending')
-    if (!plan.added.length) return tip
-    const names = [...new Set(plan.added.map(e => e.file))].join(',')
-    const next = commitAutoQuarantine(
-      opts.repo,
-      tip,
-      plan.doc,
-      `test: auto-quarantine FLAKY ${names} (24h)\n\nmerge-batch FLAKY-TESTS rule c; ledger ${carried.map(t => t.id).join(', ')}`,
-      opts.identityEnv,
-    )
-    inFlight.set(next, carried)
-    opts.say(
-      `merge-batch: auto-quarantine ${plan.added.length} case(s) of ${names} rides landing ${next.slice(0, 8)}`,
-    )
-    return next
-  }
-
-  function confirmLanded(tip: string): void {
-    for (const t of inFlight.get(tip) ?? []) t.quarantine = `quarantined@${tip.slice(0, 12)}`
-    inFlight.delete(tip)
   }
 
   async function finish(landed: {
@@ -177,7 +133,7 @@ export function createFlakyTracker(opts: {
       fails: t.hit.fails,
       runs: t.hit.runs,
       log: t.hit.logPath,
-      quarantine: t.quarantine === 'pending' ? 'not-landed' : t.quarantine,
+      quarantine: t.quarantine,
       ts,
     }))
     appendFlakyRows(opts.stateDir, rows)
@@ -195,5 +151,5 @@ export function createFlakyTracker(opts: {
     )
   }
 
-  return { note, attributeUnreachable, quarantineOnto, confirmLanded, finish }
+  return { note, attributeUnreachable, finish }
 }
