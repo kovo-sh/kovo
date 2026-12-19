@@ -44,7 +44,7 @@
  *        state dir                    main-red.lock + merge-logs: --state-dir, else lib/kovo-state-dir.mts `gate`
  *        KOVO_GATE_CACHE_BYPASS=1     ignore the tree-SHA refs/notes/gate-cache PASS cache (forced fresh gate run)
  *        KOVO_TSC_CACHE_DIR / KOVO_TSC_CACHE_FILE  host incremental-tsc seed a green local gate promotes its buildinfo to
- *                                     (default ~/.cache/kovo/main.tsbuildinfo; scripts/lib/tsc-seed.mts promoteMainSeed)
+ *                                     (default ~/.cache/kovo/main.tsbuildinfo; scripts/lib/tsc-seed.mts promoteCheckoutSeeds)
  *        KOVO_MERGE_LOCK_WAIT_SEC / KOVO_MERGE_LOCK_DIR  bounded wait (default 3600) / path of the repo-wide
  *                                     kovo-dispatch-merge.lock held across gate + landing (scripts/lib/merge-batch-build-cache.mts)
  * Exit:  0 all candidates landed (or already in base), 1 anything left behind, 2 usage error.
@@ -77,7 +77,6 @@ import { createTipChecks, withSpecChecks } from './lib/merge-batch-spec-checks.m
 import { entryPriority } from './lib/merge-train-priority.mts'
 import { mainLandingPathsIn } from './lib/main-landing-bus.mts'
 import { buildReusable, createBuildCache, lockUnavailableSummary, withBatchMergeLock } from './lib/merge-batch-build-cache.mts'
-import { promoteMainSeed } from './lib/tsc-seed.mts'
 import { plannedShardedGate } from './lib/merge-tip-plan.mts'
 import { MAIN_RED_UNKNOWN, createMainRedClassifier, openFlakyTests, rerunTestsOnBase, writeMainRedLock, rerunChecksOnBase }
   from './lib/merge-batch-main-red.mts'

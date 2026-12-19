@@ -1585,15 +1585,15 @@ acquire_landing_locks() {
   return 0
 }
 
-# Atomically update host incremental `tsc` seed cache (+ `.origin.json`, `.sha` = landed tip) AFTER PASS +
-# fast-forward via scripts/lib/tsc-seed.mts promote-main (same contract as merge-batch.mjs): a degenerate stub
-# (e.g. a warm-slot test fixture) is never promoted, and only a `main` base (or explicit KOVO_TSC_CACHE_FILE) is.
+# Atomically update BOTH host incremental `tsc` seeds (main + strict, each + `.origin.json`, `.sha` = landed tip)
+# AFTER PASS + fast-forward via scripts/lib/tsc-seed.mts promote (same contract as merge-batch.mjs): a degenerate stub
+# or another TypeScript version's buildinfo is never promoted, and only a `main` base (or explicit
+# KOVO_TSC_CACHE_FILE) is. A refusal is printed on stderr (never fails the merge).
 refresh_tsc_seed() {
   [[ -s "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" ]] || return 0
   local tip
   tip="$(git -C "$WORKTREE_DIR" rev-parse --verify HEAD 2>/dev/null)" || return 0
-  node "${SCRIPT_DIR}/lib/tsc-seed.mts" promote-main --root "$WORKTREE_DIR" \
-    --from "${WORKTREE_DIR}/.kovo/tsc.tsbuildinfo" --sha "$tip" --base "$BASE_REF" >/dev/null || true
+  node "${SCRIPT_DIR}/lib/tsc-seed.mts" promote --root "$WORKTREE_DIR" --sha "$tip" --base "$BASE_REF" >/dev/null || true
   return 0
 }
 
