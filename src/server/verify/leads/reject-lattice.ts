@@ -85,6 +85,7 @@ export type ProveSandboxMisuseCode =
   | 'route_fulfill_forbidden'
   | 'live_page_timeout'
   | 'live_page_round_ended'
+  | 'secret_foreign_origin'
 
 /**
  * Exhaustive misuse table: `script_error` (the worker's own call shape / scope / input defect: a malformed-input hard
@@ -129,6 +130,8 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   route_fulfill_forbidden: 'script_error',
   live_page_timeout: 'script_error',
   live_page_round_ended: 'script_error',
+  // `owner.secret(...)` in a live page carrier other than a top-level fill on the persona's login origin.
+  secret_foreign_origin: 'script_error',
 } satisfies Record<ProveSandboxMisuseCode, 'script_error' | 'environment'>)
 
 const MISUSE_KIND_CLASS = { script_error: I, environment: G } as const

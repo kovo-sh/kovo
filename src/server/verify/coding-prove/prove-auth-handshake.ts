@@ -48,6 +48,7 @@ import type { WireBindingHmac } from '../../boundary/transport/wire-auth-atoms.t
 import { jarCookieRidesToOrigin, selectEligibleJarCookies } from '../../broker-session-isolation.ts'
 import { type NamedSecret, redactExactValues } from '../../redact.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { holdsSecretPlaceholder, resolveSecretPlaceholders } from './prove-secret-placeholders.ts'
 import { headerOf } from './prove-wire-diff.ts'
 import type { AuthHandshakeFailureReason } from './sdk-surface-spec.ts'
 
@@ -489,20 +490,12 @@ type Substitution =
 function substituteSecrets(session: AuthHandshakeSession, req: RuntimeHttpRequest): Substitution {
   const origin = new URL(req.url).origin
   const used: NamedSecret[] = []
-  for (const [placeholder] of session.placeholders) {
-    if (req.url.includes(placeholder)) return { kind: 'refused', reason: 'secret_in_url' }
-  }
+  if (holdsSecretPlaceholder(session, req.url)) return { kind: 'refused', reason: 'secret_in_url' }
   const replace = (text: string): string | null => {
-    let out = text
-    for (const [placeholder, { persona, slot }] of session.placeholders) {
-      if (!out.includes(placeholder)) continue
-      if (!session.port.personaLoginOrigins(persona).has(origin)) return null
-      const value = session.port.vaultSecret(persona, slot)
-      if (value === null) return null
-      used.push({ placeholder: `[redacted:kovo.secret:${persona}:${slot}]`, value })
-      out = out.split(placeholder).join(value)
-    }
-    return out
+    const resolved = resolveSecretPlaceholders(session, text, origin)
+    if (resolved.kind === 'refused') return null
+    used.push(...resolved.used)
+    return resolved.text
   }
   const headers: Record<string, string> = {}
   for (const [name, value] of Object.entries(req.headers ?? {})) {
