@@ -12,9 +12,11 @@
  *    host seed's own create of the entity the probe addresses (`seededCreateOf`): no attested seed create is
  *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
  *    single pre-probe owner read never credits (the stability re-read is a SECOND owner read before the probe);
- *  - the anonymous replay of the probe (the CONTROL_FIRST pre-probe one, else `ensureAnonControl` after the probe), the
- *    third-tenant peer control (CONTROL_FIRST pre-probe, adopted by the peer replay port) and the owner's before / after readbacks
- *    (`selectOwnerReadbacks` + the `completeTenancyCausalArms` broker) are the legacy settlement's own producers.
+ *  - the anonymous replay of the probe (the CONTROL_FIRST pre-probe one; a safe-method probe only may fall back to
+ *    `ensureAnonControl` after it), the third-tenant peer control (CONTROL_FIRST pre-probe, adopted by the peer replay
+ *    port) and the owner's before / after readbacks (`selectOwnerReadbacks` + the `completeTenancyCausalArms` broker)
+ *    are the legacy settlement's own producers. The request is `standalone` canary custody: the kernel refuses an
+ *    unsafe control after the probe, so an unsafe probe with no pre-probe anonymous control is `control_first_anon_missing`.
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`); a host
  * producer miss is `causal_write_unarmed` naming the missing arm (with the legacy canary guidance appended).
  * A pre-seeded entity with NO attested seed create (a lab `DbPlant` row, or a seed row `kovo-db-plant --adopt-markers`
@@ -29,7 +31,7 @@
  * principal tenancy alone cannot rule out an entry the owner filed into the actor's tenant, and the kernel keeps that
  * veto optional on the typed-delta arm (it was veto-only). Unbound: `causal_write_unarmed` (`entity_tenant_unbound`).
  */
-import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
+import { isBodilessReadMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { toAuthenticatedPersona } from './persona-aliases.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import {
@@ -97,9 +99,13 @@ export async function settleCanarylessCausalWrite(
   const owner = toAuthenticatedPersona(create.actorPersona)
   if (owner === null) return unarmed('victim_setup_unauthenticated')
   // CONTROL_FIRST (`prove-control-first-arms.ts`): a pre-probe anonymous control is the cited one, never re-sent after.
+  // Gap 2A Blocker 2: this claim confirms alone, so an unsafe probe's post-probe anonymous replay (one that may itself
+  // commit) controls nothing (`control_after_probe`): no pre-probe one is a named miss, never a post-probe send.
   const cited = anonControlOf(state, probe, create.seq)
-  if (cited === undefined || cited.seq > probe.seq)
+  if (cited === undefined || cited.seq > probe.seq) {
+    if (isStateChangingMethod(probe.method)) return unarmed('control_first_anon_missing')
     await ensureAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets: [] })
+  }
   const reads = selectOwnerReadbacks(
     state.exchanges,
     probe,
@@ -117,7 +123,8 @@ export async function settleCanarylessCausalWrite(
   if (baseline === undefined || readback === undefined) return unarmed('owner_readback_missing')
   if (planted && baseline.exchangeId === create.exchangeId)
     return unarmed('planted_row_reread_missing')
-  const arming = await armCausalTenancyDelta(core, state, { probe, create, baseline, readback })
+  const claim = { probe, create, baseline, readback }
+  const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind === 'armed' && arming.request.entityTenant === undefined)
     return unarmed('entity_tenant_unbound')
   switch (arming.kind) {

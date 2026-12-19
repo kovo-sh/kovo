@@ -1,8 +1,8 @@
 /**
- * A P0 fix-forward is admitted to the critical lane by its commit trailers, never its branch or stream name:
- * merge-train-queue.mjs `branchLaneFacts` reads every `Fixes-post-merge:` / `Closes-post-review:` id of the real
- * `main..head` commits (`claimedP0s`, stored on the ticket) and `admitTicketLane` raises the first open, non-deferred
- * P0 among them. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
+ * A P0 fix-forward is floored to the `high` lane by its commit trailers, never its branch or stream name
+ * (STRICT-CRITICAL: a post-merge P0 is not critical): merge-train-queue.mjs `branchLaneFacts` reads every
+ * `Fixes-post-merge:` / `Closes-post-review:` id of the real `main..head` commits (`claimedP0s`, stored on the ticket)
+ * and `admitTicketLane` floors the first open, non-deferred P0 among them to `high`. Real process: the queue CLI over a temp git repo (relaunched-branch case: a `-nr1` name carrying no
  * P0 id). Hermetic: temp state dir / queue file / repo.
  */
 import assert from 'node:assert/strict'
@@ -96,7 +96,7 @@ function setup(t: TestContext) {
       ticket: JSON.parse(r.stdout) as {
         priority: string
         claimedP0s: string[]
-        laneAdmission: { kind: string; via?: { kind: string; id?: string } }
+        laneAdmission: { kind: string; id?: string; via?: { kind: string; id?: string } }
       },
       stderr: r.stderr,
     }
@@ -107,15 +107,16 @@ function setup(t: TestContext) {
 const trailers = (...lines: string[]) =>
   `fix\n\nbody\n\n${lines.join('\n')}\nCo-Authored-By: t <t@t>`
 
-describe('critical lane admission from commit trailers', () => {
-  test('a branch named without a P0 id whose commit Closes-post-review an open P0 rides critical', t => {
+describe('P0 lane admission from commit trailers', () => {
+  test('a branch named without a P0 id whose commit Closes-post-review an open P0 is capped to high', t => {
     const s = setup(t)
     s.branchWith(BRANCH, trailers(`Closes-post-review: ${OPEN_ID}`))
     const { ticket, stderr } = s.enqueue(BRANCH, 'critical')
-    assert.equal(ticket.priority, 'critical')
+    assert.equal(ticket.priority, 'high')
     assert.deepEqual(ticket.claimedP0s, [OPEN_ID])
-    assert.deepEqual(ticket.laneAdmission.via, { kind: 'open_p0', id: OPEN_ID })
-    assert.doesNotMatch(stderr, /PRIORITY_CAPPED/)
+    assert.equal(ticket.laneAdmission.kind, 'p0_floor')
+    assert.equal(ticket.laneAdmission.id, OPEN_ID)
+    assert.match(stderr, /PRIORITY_CAPPED branch=\S+ from=critical to=high reason=open_p0 /)
   })
 
   test('the first OPEN claim wins over closed / deferred ones (Fixes-post-merge too)', t => {
@@ -125,12 +126,12 @@ describe('critical lane admission from commit trailers', () => {
       trailers(`Fixes-post-merge: ${CLOSED_ID}`, `Closes-post-review: ${OPEN_ID}`),
     )
     const { ticket, stderr } = s.enqueue('agents/multi', 'normal')
-    assert.equal(ticket.priority, 'critical')
-    assert.deepEqual(ticket.laneAdmission.via, { kind: 'open_p0', id: OPEN_ID })
+    assert.equal(ticket.priority, 'high')
+    assert.equal(ticket.laneAdmission.id, OPEN_ID)
     assert.match(
       stderr,
       new RegExp(
-        `PRIORITY_FLOOR branch=agents/multi from=normal to=critical reason=open_p0 id=${OPEN_ID}`,
+        `PRIORITY_FLOOR branch=agents/multi from=normal to=high reason=open_p0 id=${OPEN_ID}`,
       ),
     )
   })

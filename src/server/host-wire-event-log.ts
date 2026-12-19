@@ -15,7 +15,7 @@
  */
 import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { WsCredentialAttestation } from './boundary/transport/broker-ws-plane1-custody.ts'
-import type { HostTick, StreamHorizon } from './boundary/egress/gateway-sse.ts'
+import type { HostTick, StreamHorizon } from './core/http/stream-horizon.ts'
 import {
   mintWireEventSigningKey,
   requireWireEventSigningKey,

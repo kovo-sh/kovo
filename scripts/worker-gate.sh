@@ -297,8 +297,8 @@ static_checks_declare() {
   # CUTOVER-CLOSEOUT-GATES a (<1s): closed-world kovo.* allowlist + shrink-only pending v1 / v2-users ratchet.
   fixture_ships scripts/check-sdk-surface-allowlist.ts src/server/verify/coding-prove/sdk-surface-spec.ts &&
     static_check "SDK surface allowlist ratchet" node scripts/check-sdk-surface-allowlist.ts --base "${KOVO_GATE_BASE_REF-main}"
-  fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts &&
-    static_check "zero-contention registries shrink-only ratchet" node scripts/check-zero-contention-registries.ts
+  fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts scripts/lib/zero-contention-kinds.mts &&
+    static_check "zero-contention registries ratchet + generated per-item indexes" node scripts/check-zero-contention-registries.ts
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
   static_check "handle-teardown 0-growth AST ratchet" node scripts/check-handle-teardown.ts
   static_check "exhaustive union switch lint" node scripts/check-exhaustive.ts

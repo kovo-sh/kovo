@@ -1,6 +1,6 @@
 import type { OracleRejectCodes } from './types.ts'
 
-/** `file_boundary` oracle reject codes (`kernel/oracles/file-boundary*.ts`, `zip-boundary-parse.ts`). */
+/** `file_boundary` oracle reject codes (`kernel/oracles/file-boundary*.ts`, `kernel/wire-archive-leaves.ts`). */
 export const FILE_BOUNDARY_REJECT_CODES: OracleRejectCodes = {
   registry: 'file-boundary',
   kernel: {

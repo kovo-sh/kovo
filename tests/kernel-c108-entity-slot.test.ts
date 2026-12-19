@@ -288,7 +288,12 @@ function evaluateRound(
     {
       claim: { dimension: 'cross_tenant', probe },
       control: { kind: 'peer_denied', ctrl: control, tenancy: 'cross_tenant' },
-      entitlement: { kind: 'victim_tenancy', victim: create, tenancy: 'cross_tenant' },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: create,
+        tenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
       effect,
       premises: [],
     },

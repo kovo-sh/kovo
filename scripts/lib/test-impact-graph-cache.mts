@@ -1,0 +1,317 @@
+/**
+ * Tree-keyed on-disk cache of the test-impact session's whole-tree derivations (consumer: `test-impact-session.ts`):
+ * the folded import graph, the repo-guard scan, and the gate-machinery closure. Each is a pure function of the
+ * analysed tree's bytes, the selector checkout's code (the graph / guard analysers), the parser version, and its
+ * arguments, so a warm plan over an unchanged tree reads it back instead of re-scanning ~6k files.
+ *
+ * Tree identity (fail closed: any doubt is a `bypass`, which recomputes exactly as without the cache):
+ *   - the directory is its own git checkout root (`rev-parse --show-toplevel`), read with every `GIT_*` env stripped;
+ *   - `git status --untracked-files=all` is empty and every index entry is a plain tracked file (`ls-files -v` tag
+ *     `H`: no assume-unchanged / skip-worktree entry can hide an edit), so the bytes are exactly `HEAD^{tree}`;
+ *   - every git-ignored entry is a `node_modules` path or below an `IGNORED_TOP_DIRS` entry (the graph never resolves
+ *     into those); their names join the key (a literal may still name the directory itself). Any other ignored
+ *     content (a local `.env`, a stray build output) could change a path edge without changing the tree: bypass.
+ * A dirty checkout (a worker mid-edit, a fixture tree outside git) therefore always recomputes.
+ *
+ * Store: one file per key, `${KOVO_CACHE_DIR:-$HOME/.cache/kovo}/test-impact-graph-cache/<sha256>.json`, published
+ * by same-directory rename (`atomicWriteJsonSync`), so concurrent gates never read a torn entry and sibling worktrees
+ * of one tree share it. A hit refreshes mtime; after a write only the newest `GRAPH_CACHE_RETAINED` entries stay (the
+ * `git-bundle-cache.mts` retention rule). Every lookup emits one `test-impact: graph_cache` stderr line; the
+ * selection itself stays byte-identical cold vs warm.
+ */
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  utimesSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import ts from 'typescript-v6'
+import { atomicWriteJsonSync } from './atomic-json.mts'
+import { IGNORED_TOP_DIRS, type ImportGraph } from './test-impact-graph.ts'
+import type { RepoGuardScan } from './test-impact-repo-guards.mts'
+
+/** Bumped whenever an encoding below changes shape. */
+const SCHEMA = 1
+const CACHE_DIR = 'test-impact-graph-cache'
+/** Retained entries: a few trees' graph + guard + machinery slots (one graph entry is ~1-2 MB). */
+const GRAPH_CACHE_RETAINED = 24
+
+type Env = Readonly<Record<string, string | undefined>>
+type TreeIdentity =
+  | { readonly kind: 'clean'; readonly id: string }
+  | { readonly kind: 'bypass'; readonly reason: string }
+
+const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+
+/** The cache identity of the checkout at `dir` (see the module doc), or why it cannot be cached. */
+function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
+  const gitEnv = Object.fromEntries(Object.entries(env).filter(([k]) => !k.startsWith('GIT_')))
+  const git = (...args: string[]): { ok: boolean; out: string } => {
+    const r = spawnSync('git', ['-c', 'core.quotepath=false', '-C', dir, ...args], {
+      encoding: 'utf8',
+      env: gitEnv,
+      maxBuffer: Number.POSITIVE_INFINITY,
+    })
+    return { ok: r.status === 0, out: r.stdout ?? '' }
+  }
+  const bypass = (reason: string): TreeIdentity => ({ kind: 'bypass', reason })
+  const head = git('rev-parse', '--show-toplevel', 'HEAD^{tree}')
+  if (!head.ok) return bypass('not a git checkout with a HEAD tree')
+  const [top, tree] = head.out.trim().split('\n')
+  if (!top || !tree || realpathSync(top) !== realpathSync(dir))
+    return bypass('not the root of its git checkout')
+  const status = git(
+    'status',
+    '--porcelain=v1',
+    '-z',
+    '--untracked-files=all',
+    '--ignore-submodules=none',
+  )
+  if (!status.ok) return bypass('git status failed')
+  if (status.out !== '') return bypass('dirty working tree')
+  const index = git('ls-files', '-v', '-z')
+  if (!index.ok) return bypass('git ls-files failed')
+  const flagged = index.out.split('\0').find(e => e !== '' && !e.startsWith('H '))
+  if (flagged !== undefined) return bypass(`index entry is not a plain tracked file: ${flagged}`)
+  const ignored = git(
+    'ls-files',
+    '-z',
+    '--others',
+    '--ignored',
+    '--exclude-standard',
+    '--directory',
+  )
+  if (!ignored.ok) return bypass('git ls-files --ignored failed')
+  const tolerated: string[] = []
+  for (const raw of ignored.out.split('\0').filter(Boolean)) {
+    const rel = raw.replace(/\/+$/, '')
+    const segments = rel.split('/')
+    if (!IGNORED_TOP_DIRS.has(segments[0]!) && !segments.includes('node_modules'))
+      return bypass(`git-ignored content the graph may resolve: ${rel}`)
+    tolerated.push(rel)
+  }
+  return { kind: 'clean', id: sha(JSON.stringify([tree, tolerated.sort()])) }
+}
+
+interface Codec<T> {
+  readonly encode: (value: T) => unknown
+  readonly decode: (raw: unknown) => T
+  /** Whether a computed value is a pure function of the key (e.g. a guard scan without fresh derivations). */
+  readonly cacheable: (value: T) => boolean
+}
+
+type Encoded = {
+  readonly files: string[]
+  readonly forward: Array<[number, number[]]>
+  readonly preciseDirRefs: Array<[number, number[]]>
+  readonly dirRefs: Array<[number, number[]]>
+  readonly runtimeDirRefs: Array<[number, number[]]>
+  readonly opaque: number[]
+  readonly dynamicFiles: number[]
+  readonly lazyImports: Array<[number, number[]]>
+  readonly urlResolvedEdges: number
+  readonly nameOnly: Array<[number, number[]]>
+}
+
+/** Interned, insertion-order-preserving encoding: the decoded graph iterates exactly like `buildImportGraph`'s. */
+const GRAPH_CODEC: Codec<ImportGraph> = {
+  encode: g => {
+    const ids = new Map<string, number>()
+    const files: string[] = []
+    const id = (f: string): number => {
+      let i = ids.get(f)
+      if (i === undefined) ids.set(f, (i = files.push(f) - 1))
+      return i
+    }
+    const sets = (m: ReadonlyMap<string, ReadonlySet<string>>): Array<[number, number[]]> =>
+      [...m].map(([k, v]) => [id(k), [...v].map(id)])
+    // Kinds ride as the sign: `import` targets are stored as `-(id + 1)`.
+    const forward: Encoded['forward'] = [...g.forward].map(([from, tos]) => [
+      id(from),
+      [...tos].map(([to, kind]) => (kind === 'import' ? -(id(to) + 1) : id(to))),
+    ])
+    const out: Omit<Encoded, 'files'> = {
+      forward,
+      preciseDirRefs: sets(g.preciseDirRefs),
+      dirRefs: sets(g.dirRefs),
+      runtimeDirRefs: sets(g.runtimeDirRefs),
+      opaque: [...g.opaque].map(id),
+      dynamicFiles: [...g.dynamicFiles].map(id),
+      lazyImports: sets(g.lazyImports),
+      urlResolvedEdges: g.urlResolvedEdges,
+      nameOnly: sets(g.nameOnly),
+    }
+    return { files, ...out } satisfies Encoded
+  },
+  decode: raw => {
+    const e = raw as Encoded
+    const f = (i: number): string => {
+      const name = e.files[i]
+      if (name === undefined) throw new Error(`graph cache entry: file id ${i} out of range`)
+      return name
+    }
+    const sets = (pairs: Encoded['dirRefs']): Map<string, Set<string>> =>
+      new Map(pairs.map(([k, v]) => [f(k), new Set(v.map(f))]))
+    return {
+      forward: new Map(
+        e.forward.map(([from, tos]) => [
+          f(from),
+          new Map(tos.map(t => (t < 0 ? [f(-t - 1), 'import' as const] : [f(t), 'path' as const]))),
+        ]),
+      ),
+      dirRefs: sets(e.dirRefs),
+      preciseDirRefs: sets(e.preciseDirRefs),
+      runtimeDirRefs: sets(e.runtimeDirRefs),
+      opaque: new Set(e.opaque.map(f)),
+      dynamicFiles: new Set(e.dynamicFiles.map(f)),
+      lazyImports: sets(e.lazyImports),
+      urlResolvedEdges: e.urlResolvedEdges,
+      nameOnly: sets(e.nameOnly),
+    }
+  },
+  cacheable: () => true,
+}
+
+type EncodedGuards = Omit<RepoGuardScan, 'edges'> & {
+  readonly edges: Array<
+    [string, RepoGuardScan['edges'] extends ReadonlyMap<string, infer V> ? V : never]
+  >
+}
+
+/** A scan is cached only when every test came from the content-hash cache: no fresh (possibly failed) derivation. */
+const GUARD_CODEC: Codec<RepoGuardScan> = {
+  encode: s => ({ ...s, edges: [...s.edges] }) satisfies EncodedGuards,
+  decode: raw => {
+    const e = raw as EncodedGuards
+    return { ...e, edges: new Map(e.edges) }
+  },
+  cacheable: s => s.cache.misses === 0,
+}
+
+const MACHINERY_CODEC: Codec<ReadonlySet<string>> = {
+  encode: s => [...s],
+  decode: raw => new Set(raw as string[]),
+  cacheable: () => true,
+}
+
+/** The session's disk tier: `graph` / `guards` per analysed tree (and the selector), `machinery` per selector. */
+export interface TreeGraphCache {
+  readonly graph: (root: string, args: unknown, build: () => ImportGraph) => ImportGraph
+  readonly guards: (root: string, scan: () => RepoGuardScan) => RepoGuardScan
+  readonly machinery: (scan: () => ReadonlySet<string>) => ReadonlySet<string>
+}
+
+/** `selectorRoot`: the checkout whose analyser code runs (test-impact-routes.mts `SELECTOR_ROOT`). */
+export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
+  const base = env.KOVO_CACHE_DIR?.trim() || join(env.HOME?.trim() || homedir(), '.cache', 'kovo')
+  const dir = resolve(base, CACHE_DIR)
+  // The session contract: the tree does not change while the session is held, so its identity is read once.
+  const identities = new Map<string, TreeIdentity>()
+  const identity = (root: string): TreeIdentity => {
+    const abs = resolve(root)
+    let id = identities.get(abs)
+    if (!id) identities.set(abs, (id = treeIdentity(abs, env)))
+    return id
+  }
+  const say = (line: string): void =>
+    void process.stderr.write(`test-impact: graph_cache ${line}\n`)
+
+  function cached<T>(
+    slot: string,
+    trees: readonly string[],
+    args: unknown,
+    codec: Codec<T>,
+    compute: () => T,
+  ): T {
+    const ids: string[] = []
+    for (const tree of trees) {
+      const id = identity(tree)
+      if (id.kind === 'bypass') {
+        say(`slot=${slot} outcome=bypass reason=${JSON.stringify(`${tree}: ${id.reason}`)}`)
+        return compute()
+      }
+      ids.push(id.id)
+    }
+    const key = sha(JSON.stringify([SCHEMA, ts.version, slot, ids, args]))
+    const path = join(dir, `${key}.json`)
+    const t0 = performance.now()
+    if (existsSync(path)) {
+      let value: T | undefined
+      try {
+        const entry = JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown> | null
+        if (entry?.schema === SCHEMA && entry.key === key) value = codec.decode(entry.value)
+      } catch (err) {
+        say(
+          `slot=${slot} outcome=corrupt key=${key.slice(0, 12)} error=${JSON.stringify(String(err))}`,
+        )
+      }
+      if (value !== undefined) {
+        touch(path)
+        say(
+          `slot=${slot} outcome=hit key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)}`,
+        )
+        return value
+      }
+    }
+    const value = compute()
+    if (!codec.cacheable(value)) {
+      say(`slot=${slot} outcome=uncacheable key=${key.slice(0, 12)}`)
+      return value
+    }
+    try {
+      mkdirSync(dir, { recursive: true })
+      atomicWriteJsonSync(path, { schema: SCHEMA, key, value: codec.encode(value) }, 0)
+      prune(dir, path)
+      say(
+        `slot=${slot} outcome=miss key=${key.slice(0, 12)} ms=${Math.round(performance.now() - t0)}`,
+      )
+    } catch (err) {
+      // The computed value stands (it never depended on the store); only the next call's warm start is lost.
+      say(
+        `slot=${slot} outcome=write_failed key=${key.slice(0, 12)} error=${JSON.stringify(String(err))}`,
+      )
+    }
+    return value
+  }
+
+  return {
+    graph: (root, args, build) => cached('graph', [root, selectorRoot], args, GRAPH_CODEC, build),
+    guards: (root, scan) => cached('guards', [root, selectorRoot], null, GUARD_CODEC, scan),
+    machinery: scan => cached('machinery', [selectorRoot], null, MACHINERY_CODEC, scan),
+  }
+}
+
+/** Refresh a hit's mtime (the prune order); a concurrent prune may already have removed it (ENOENT). */
+function touch(path: string): void {
+  const now = new Date()
+  try {
+    utimesSync(path, now, now)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
+}
+
+/** Keep the newest `GRAPH_CACHE_RETAINED` entries by mtime (never `keep`); a concurrent prune may race us: ENOENT. */
+function prune(dir: string, keep: string): void {
+  const entries: Array<{ path: string; mtimeMs: number }> = []
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith('.json')) continue
+    const path = join(dir, name)
+    if (path === keep) continue
+    try {
+      entries.push({ path, mtimeMs: statSync(path).mtimeMs })
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+    }
+  }
+  entries.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  for (const { path } of entries.slice(GRAPH_CACHE_RETAINED - 1)) rmSync(path, { force: true })
+}
