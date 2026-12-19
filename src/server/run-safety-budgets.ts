@@ -508,7 +508,11 @@ export function resolveLabColdBootDiscoveryMs(operatorTimeoutMs: number | null):
 }
 
 // ---- Merge-gate hang ceilings (`core/budgets/run-safety-budgets-merge-gate.ts`; the gate scripts import that leaf) ----
-export { MERGE_GATE_HANG_BUDGETS, resolveMergeGateHangBudget } from './core/budgets/run-safety-budgets-merge-gate.ts'
+export {
+  GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES,
+  MERGE_GATE_HANG_BUDGETS,
+  resolveMergeGateHangBudget,
+} from './core/budgets/run-safety-budgets-merge-gate.ts'
 
 // ---- Progress-aware sliding worker deadline (`core/budgets/run-safety-budgets-worker-progress.ts`; run-batch imports it) ----
 export { WORKER_PROGRESS_DEADLINE_BUDGETS } from './core/budgets/run-safety-budgets-worker-progress.ts'
