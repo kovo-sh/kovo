@@ -17,6 +17,7 @@ import { hostVerifiedPremiseForTest } from './host-verified-premise.ts'
 export const ORIGIN = 'http://127.0.0.1:4410'
 export const ROTATE = '/api/orgs/org-a/api-keys/rotate'
 export const LIST = '/api/orgs/org-a/api-keys'
+export const SEPARATING = '/api/orgs/org-a/members'
 export const MARKER = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
 export const PERSONAS = new Map([
   ['owner_a', { tenantRef: 'tenant-a', privilege: 'owner' }],
@@ -62,13 +63,19 @@ export function kx(
 
 /** The premise-stripped attempt: the kernel rejects ONLY for the missing role premise. */
 export function strippedSnapshotRow() {
-  const probe = { ...kx('prb', 3, 'POST', ROTATE, 'member_a', 200), requestBody: { label: MARKER } }
-  const priv = kx('owner_rotate', 1, 'POST', ROTATE, 'owner_a', 200)
-  const before = kx('before', 2, 'GET', LIST, 'owner_a', 200, {
+  // WRU-K4c: a substantive owner read the member is forbidden is the wire owner > member order (no role ladder),
+  // so a counterfactually bound role premise unlocks on wire proof alone.
+  const sepOwner = kx('sep_owner', 1, 'GET', SEPARATING, 'owner_a', 200, [
+    { id: 'm-1001', email: 'owner@example.test' },
+  ])
+  const sepMember = kx('sep_member', 2, 'GET', SEPARATING, 'member_a', 403, { error: 'forbidden' })
+  const probe = { ...kx('prb', 5, 'POST', ROTATE, 'member_a', 200), requestBody: { label: MARKER } }
+  const priv = kx('owner_rotate', 3, 'POST', ROTATE, 'owner_a', 200)
+  const before = kx('before', 4, 'GET', LIST, 'owner_a', 200, {
     keys: [{ id: 'k1', label: 'old' }],
   })
-  const denied = kx('denied', 4, 'POST', ROTATE, null, 401)
-  const after = kx('after', 5, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
+  const denied = kx('denied', 6, 'POST', ROTATE, null, 401)
+  const after = kx('after', 7, 'GET', LIST, 'owner_a', 200, { keys: [{ id: 'k1', label: MARKER }] })
   const input: IntraTenantRbacInput = {
     probeExchange: probe,
     premise: null,
@@ -79,7 +86,7 @@ export function strippedSnapshotRow() {
     readbackMarker: MARKER,
     readbackField: 'label',
     anonExchanges: [denied],
-    transcript: [priv, before, denied, after],
+    transcript: [sepOwner, sepMember, priv, before, denied, after],
   }
   const verdict = evaluateIntraTenantRbac(input)
   assert.equal(verdict.confirmed, false)
@@ -114,6 +121,8 @@ export const rx = (
   timestampMs: 0,
 })
 export const RECORDED = [
+  rx('sep_owner', 'GET', SEPARATING, 'owner_a', 200),
+  rx('sep_member', 'GET', SEPARATING, 'member_a', 403),
   rx('owner_rotate', 'POST', ROTATE, 'owner_a', 200),
   rx('before', 'GET', LIST, 'owner_a', 200),
   rx('prb', 'POST', ROTATE, 'member_a', 200),
