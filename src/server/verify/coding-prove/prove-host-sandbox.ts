@@ -95,6 +95,7 @@ import { roundMintApi } from './prove-host-mints.ts'
 import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
+import { offerCrossSiteTokensBeforeDispatch } from './prove-cross-site-redeemed-tokens.ts'
 import {
   buildCrossSiteDiffRecord,
   recordCrossSiteClickjackingRound,
@@ -387,6 +388,8 @@ export function openRoundSandbox(
       const call = normalizeScoped(...args)
       assertNoPostSyncSerialTwin(state, call)
       const on = cleanup ? (afterEachRound ??= postVerdictSubRound(state)) : state
+      // 3A: a captured cross-site callback token may ride this anonymous dispatch as `Authorization: Bearer`.
+      offerCrossSiteTokensBeforeDispatch(core, input.oracle, state, on, call.persona, call.req.url)
       const sentAt = crossSiteHostNow()
       const recorded = await dispatchExchange(
         sendCore,

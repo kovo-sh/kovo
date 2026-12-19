@@ -163,6 +163,11 @@ export function recordCrossSitePage(state: RoundState, page: CrossSitePageRecord
   state.deferred.push(() => roundPages.delete(state))
 }
 
+/** The round's `xs.newPage(...)` pages recorded so far (`[]` before the first). */
+export function roundCrossSitePagesOf(state: RoundState): readonly CrossSitePageRecord[] {
+  return roundPages.get(state) ?? []
+}
+
 /** Keep one `kovo.diff` cross-site recording for round settlement (dropped on round teardown). */
 export function recordCrossSiteRound(state: RoundState, entry: CrossSiteRoundRecord): void {
   const known = roundRecords.get(state)
