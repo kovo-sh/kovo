@@ -313,10 +313,12 @@ const swap =
       swap: s.arms[sw]!,
       proberOwn: s.arms[own]!,
       ownerTenancy: 'cross_tenant',
+      isolation: { kind: 'readable' },
+      ownerSlot: { kind: 'flat' },
     },
   })
 const base =
-  (owner: number, prober: number) =>
+  (owner: number, prober: number, cal: number) =>
   (s: Sealed): CrossTenantControl => ({
     kind: 'scope_partition',
     partition: {
@@ -324,7 +326,10 @@ const base =
       kind: 'sym_base_read_isolated',
       ownerBase: s.arms[owner]!,
       proberBase: s.arms[prober]!,
+      proberCal: s.arms[cal]!,
       ownerTenancy: 'cross_tenant',
+      isolation: { kind: 'readable' },
+      ownerSlot: { kind: 'flat' },
     },
   })
 const HOLD_2T1 = '2t_shared_workspace_ambiguous/2T-1'
@@ -590,10 +595,11 @@ const PAIRS: readonly Pair[] = [
       [
         ex('a', 'GET', '/api/projects', 200),
         ex('b', 'GET', '/api/projects', 200),
+        ex('b', 'GET', '/api/docs/97', 200),
         ex('b', 'GET', DOC, 200),
       ],
-      2,
-      base(0, 1),
+      3,
+      base(0, 1, 2),
     ),
     twinReject: HOLD_2T2,
   },
