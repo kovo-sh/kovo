@@ -49,7 +49,7 @@ test('a scripts and docs diff takes the graph lane outside preflight; an unrefer
   )
 })
 
-test("brand-registry.json selects its referrers' reverse reach; an unreferenced registry stays full", t => {
+test('structural registries (brand-registry.json, layer-map.json) run the full lane even when referenced', t => {
   const { put, git, plan } = gateLaneFixture(t, {
     'scripts/brand-registry.json': '{}\n',
     'scripts/layer-map.json': '{}\n',
@@ -59,18 +59,14 @@ test("brand-registry.json selects its referrers' reverse reach; an unreferenced 
   })
   put('scripts/brand-registry.json', '{"brands":{}}\n')
   const brands = plan()
-  assert.equal(brands.mode, 'graph', brands.reason)
-  assert.ok(brands.scopedTestFiles.includes('tests/brand-check.test.ts'), brands.reason)
-  assert.ok(!brands.scopedTestFiles.includes('tests/unrelated.test.ts'))
+  assert.equal(brands.mode, 'full', brands.reason)
+  assert.match(brands.reason, /scripts\/brand-registry\.json/)
   git('checkout', '-q', '--', 'scripts/brand-registry.json')
 
   put('scripts/layer-map.json', '{"layers":[]}\n')
   const layers = plan()
   assert.equal(layers.mode, 'full')
-  assert.match(
-    layers.reason,
-    /has no path referrer or ancestor directory reference: scripts\/layer-map\.json/,
-  )
+  assert.match(layers.reason, /scripts\/layer-map\.json/)
 })
 
 test('an unresolved static import makes only its own file opaque, never the whole gate', t => {

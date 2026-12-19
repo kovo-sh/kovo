@@ -4,11 +4,12 @@
  * `worker-gate.sh` plans every non-preflight gate's non-docs diff (merge gates and standalone gates alike) through
  * `gate-lane-plan.mts`, which calls this selector (also the trusted base-tree selector of a selector diff) and takes
  * the kernel-core lane itself for a kernel file or a modified kernel test. Selection is `scripts/lib/test-impact.ts` in
- * its `pre-enqueue-closure` scope (so a flat `scripts/*.json` is routed by `SCRIPTS_JSON_TEST_ROUTING`, the one
- * routing table; an unregistered or `full`-routed JSON returns FULL): the tests reachable from the changed files, the
- * six-suite invariant spine, every opaque-dependency suite (non-literal imports the URL/barrel folder cannot resolve,
- * or a static import the graph cannot resolve), and the whole kernel/parity suite for any kernel dependency (a file
- * the kernel closure observes). There is no closure-share fallback: a large closure still runs only its closure
+ * its `pre-enqueue-closure` scope (so a `scripts/*.json` is routed by `dataFileRoute`, the one derived data route:
+ * traced through its readers; a structural `full`-routed JSON, or one nothing reads, returns FULL): the tests
+ * reachable from the changed files, the always-on invariant spine, every opaque-dependency suite (non-literal imports
+ * the URL/barrel folder cannot resolve, or a static import the graph cannot resolve), and the whole kernel/parity
+ * suite for any kernel dependency (a file the kernel closure observes). There is no closure-share fallback: a large
+ * closure still runs only its closure
  * (post-merge CI, `.github/workflows/verify.yml` on every `main` push, runs the full fast suite). The reason carries
  * `test_impact.url_resolved_edges` / `test_impact.opaque_script_sources`.
  * FULL (fail-closed) for:
@@ -35,8 +36,8 @@ import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import type { ChangeBase } from './test-impact-barrel-symbols.mts'
 import {
   computeImpactedTests,
+  dataFileRoute,
   type ImpactOptions,
-  SCRIPTS_JSON_TEST_ROUTING,
 } from './test-impact.ts'
 
 /** test-impact's `selectorCode`: the selector's own code FULL (default) or traced (the base ∪ tip lane plan only). */
@@ -230,8 +231,8 @@ export function selectGraphTests(
     })
     if (impact.mode !== 'scoped')
       return { kind: 'full', reason: `graph selector: ${impact.reason}` }
-    // Telemetry (`FAST_LANE=` / `mode=` reason): name every JSON whose route supplied guard suites.
-    const routed = changedFiles.filter(f => Object.hasOwn(SCRIPTS_JSON_TEST_ROUTING, f))
+    // Telemetry (`FAST_LANE=` / `mode=` reason): name every scripts JSON the data route scoped.
+    const routed = changedFiles.filter(f => f.startsWith('scripts/') && dataFileRoute(f) !== undefined)
     const unselected = newKernelTests.filter(f => !impact.selectedTests.includes(f))
     if (unselected.length)
       return {

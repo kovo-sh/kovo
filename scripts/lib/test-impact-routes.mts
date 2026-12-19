@@ -18,155 +18,56 @@ import { PARITY_DATA_PATTERN_ROUTES } from './test-impact-parity-routes.ts'
 import { buildImportGraph, isCodeFile } from './test-impact-graph.ts'
 
 export const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
-/**
- * Shared pre-enqueue, preflight, and merge-gate routing for flat `scripts/*.json` files.
- * `kernel-metadata` traces kernel/parity suites, manifest readers, and file readers.
- * `scoped` traces data readers and guard tests. `referrers` (structural registries every reader consults in full) is
- * traced like any data file: the full reverse reach of its path / directory referrers, plus its guard suites.
- * `full` runs the whole fast inventory.
- * A scoped route with a pre-enqueue checker also pins its guards when either the checker or its data file changes.
- * Unclassified files fail closed to FULL and fail `tests/scripts-json-selector-coverage.test.ts`.
- */
 type GuardSuites = readonly [string, ...string[]]
+/**
+ * Route of a checked-in DATA file, shared by pre-enqueue, the worker preflight selector, the merge-gate graph lane,
+ * and `worker-gate.sh`'s hard-protected set. Derived from the path (no per-file table to register a new JSON in):
+ *   - `kernel-metadata`: the kernel manifest and the parity corpus / pin signatures (kernel/parity suite + readers);
+ *   - `scoped`: a flat TP scenario record (its scenario gate suites only);
+ *   - `full`: structural config every module's placement depends on (`STRUCTURAL_CONFIG_JSON`);
+ *   - `referrers`: every other `scripts/*.json` or `scripts/<name>.d/*.json` drop-in (generated baselines, pending
+ *     ledgers, move ledgers): its readers (files naming it by path; a drop-in's directory / sibling-ledger readers)
+ *     and the suites one reverse edge from a reader run beside the always-on spine; the static checkers run
+ *     unconditionally in every gate. A JSON with no reader outside `tests/` fails closed to FULL in the selector.
+ */
 export type ScriptsJsonRoute =
   | { readonly mode: 'kernel-metadata'; readonly tests: GuardSuites }
-  | {
-      readonly mode: 'scoped'
-      readonly tests: GuardSuites
-      readonly preEnqueueChecker: string | null
-    }
-  | { readonly mode: 'referrers'; readonly tests: GuardSuites; readonly reason: string }
+  | { readonly mode: 'scoped'; readonly tests: GuardSuites }
+  | { readonly mode: 'referrers' }
   | { readonly mode: 'full'; readonly reason: string }
-const scoped = (...tests: GuardSuites): ScriptsJsonRoute => ({
-  mode: 'scoped',
-  tests,
-  preEnqueueChecker: null,
-})
-const kernelMeta = (...tests: [string, ...string[]]): ScriptsJsonRoute => ({
+/** Structural config: a layer / brand-owner change re-places modules no import edge names, so it runs everything. */
+const STRUCTURAL_CONFIG_JSON: ReadonlyMap<string, string> = new Map([
+  ['scripts/brand-registry.json', 'brand owner registry: which file may mint each brand'],
+  ['scripts/layer-map.json', 'architecture layer DAG assigning every module its layer'],
+])
+/** Nested build inputs and dotfiles: they configure whole trees, so no data route ever scopes one. */
+export const NESTED_BUILD_INPUT_RE =
+  /(?:^|\/)(?:package(?:-lock)?\.json|tsconfig[^/]*\.json|Dockerfile[^/]*|\.[^/]+|[^/]+\.(?:sh|bash))$/
+/** A flat `scripts/*.json` or a JSON drop-in of a `scripts/<name>.d/` directory. */
+const SCRIPTS_DATA_JSON_RE = /^scripts\/(?:[^/]+\.d\/)?[^/]+\.json$/
+const PARITY_PIN_DATA_RE = /^tests\/parity\/(?:corpus|pin-signatures)\/[^/]+\.json$/
+const KERNEL_MANIFEST_ROUTE: ScriptsJsonRoute = {
   mode: 'kernel-metadata',
-  tests,
-})
-/** Move-ledger readers (`scripts/lib/path-aliases.ts` merges `path-moves.json` + every `path-moves.d/*.json` drop-in). */
-const MOVE_LEDGER_ROUTE = scoped(
-  'tests/arch-suite-bench-scoring-and-move-ledgers.test.ts',
-  'tests/arch-w4d-closeout.test.ts',
-  'tests/conserved-mass-live-shim-split.test.ts',
-  'tests/conserved-mass-baseline-pooling.test.ts',
-)
-export const SCRIPTS_JSON_TEST_ROUTING: Readonly<Record<string, ScriptsJsonRoute>> = {
-  'scripts/adt-primitive-debt-baseline.json': scoped('tests/check-adt-primitive-debt.test.ts'),
-  'scripts/arbitrary-caps-baseline.json': scoped('tests/check-no-arbitrary-caps.test.ts'),
-  'scripts/architecture-ratchets-baseline.json': scoped(
-    'tests/ratchet-base-and-egress-gateway-imports.test.ts',
-  ),
-  'scripts/audit-code-regex-baseline.json': scoped('tests/check-audit-code-regex.test.ts'),
-  'scripts/bl-heuristic-baseline.json': scoped(
-    'tests/bl-factory-ranker-and-ratchet.test.ts',
-    'tests/bl-ledger-baseline-identity.test.ts',
-    'tests/bl-definition-vs-reference-inventory.test.ts',
-  ),
-  'scripts/brand-casts-baseline.json': scoped('tests/brand-casts-gate.test.ts'),
-  'scripts/brand-registry.json': {
-    mode: 'referrers',
-    tests: ['tests/brand-casts-gate.test.ts', 'tests/brands-registry-custody.test.ts'],
-    reason: 'brand owner registry: which file may mint each brand',
-  },
-  'scripts/clone-baseline.json': scoped('tests/suite-governance-ratchets.test.ts'),
-  'scripts/coaching-prose-baseline.json': scoped('tests/coaching-prose-ratchet.test.ts'),
-  'scripts/evidence-binding-baseline.json': kernelMeta(
-    'tests/kernel-evidence-binding-coverage.test.ts',
-  ),
-  'scripts/evidence-view-pending.json': kernelMeta('tests/kernel-evidence-view-firewall.test.ts'),
-  // Advisory shard weights (no suite's behavior depends on them): never a full-suite trigger.
-  'scripts/fast-test-timings.json': scoped(
-    'tests/fast-test-timings-coverage.test.ts',
-    'tests/fast-test-timings-refresh.test.ts',
-    'tests/preflight-test-select.test.ts',
-  ),
-  'scripts/fixture-contamination-baseline.json': scoped(
-    'tests/arch-suite-bench-scoring-and-move-ledgers.test.ts',
-  ),
-  'scripts/handle-leak-baseline.json': scoped('tests/leak-detector-preload.test.ts'),
-  'scripts/handle-teardown-baseline.json': scoped('tests/check-handle-teardown.test.ts'),
-  'scripts/host-control-plane.json': scoped('tests/sync-host-control-plane.test.ts'),
-  'scripts/host-order-window-baseline.json': kernelMeta(
-    'tests/kernel-host-order-window-guard.test.ts',
-  ),
-  'scripts/kernel-cycle-baseline.json': scoped('tests/file-scc-and-layer-gate.test.ts'),
-  'scripts/kernel-identity-primitives-baseline.json': scoped(
-    'tests/check-kernel-identity-primitives.test.ts',
-  ),
-  [KERNEL_MANIFEST]: kernelMeta(
-    'tests/kernel-parity-pin.test.ts',
-    'tests/kernel-split-manifest-scc-planner.test.ts',
-    'tests/layering-and-static-analysis-architecture.test.ts',
-  ),
-  'scripts/kernel-seq-window-baseline.json': kernelMeta('tests/kernel-seq-window-guard.test.ts'),
-  'scripts/layer-baseline.json': scoped('tests/architecture-anti-entropy-guards.test.ts'),
-  'scripts/layer-map.json': {
-    mode: 'referrers',
-    tests: [
-      'tests/layering-and-static-analysis-architecture.test.ts',
-      'tests/file-scc-and-layer-gate.test.ts',
-    ],
-    reason: 'architecture layer DAG assigning every module its layer',
-  },
-  'scripts/legacy-oracle-freeze.json': scoped(
-    'tests/check-zero-contention-registries.test.ts',
-    'tests/zero-contention-registries-gate.test.ts',
-  ),
-  'scripts/lossless-binding-firewall-pending.json': scoped(
-    'tests/lossless-binding-json-parse-rule.test.ts',
-  ),
-  'scripts/lossless-binding-identity-keys-pending.json': scoped(
-    'tests/check-lossless-binding-firewall-identity-keys.test.ts',
-  ),
-  'scripts/lossless-binding-pending.json': scoped('tests/check-lossless-binding-firewall.test.ts'),
-  'scripts/mjs-legacy-baseline.json': scoped('tests/scripts-mts-guard-and-contracts.test.ts'),
-  'scripts/obligation-ir-pending.json': scoped('tests/check-kernel-obligation-ir.test.ts'),
-  'scripts/path-moves.json': MOVE_LEDGER_ROUTE,
-  'scripts/pipeline-flags-baseline.json': scoped('tests/check-seam-reachability.test.ts'),
-  'scripts/plain-object-wire-keys-baseline.json': scoped('tests/plain-object-wire-keys.test.ts'),
-  'scripts/port-optionality-baseline.json': scoped('tests/check-port-optionality.test.ts'),
-  'scripts/prose-coaching-baseline.json': {
-    mode: 'scoped',
-    tests: ['tests/check-prose-coaching-ratchet.test.ts'],
-    preEnqueueChecker: 'scripts/check-prose-coaching-ratchet.mts',
-  },
-  'scripts/scripts-scope-baseline.json': scoped('tests/scripts-mts-guard-and-contracts.test.ts'),
-  'scripts/security-optional-baseline.json': scoped('tests/security-entry-guards.test.ts'),
-  'scripts/semantic-regex-ratchet.json': scoped('tests/check-no-semantic-regex.test.ts'),
-  'scripts/size-baseline.json': scoped('tests/suite-governance-ratchets.test.ts'),
-  'scripts/state-dir-reads-baseline.json': scoped('tests/check-state-dir-reads.test.ts'),
-  'scripts/status-literals-baseline.json': scoped('tests/kernel-guards.test.ts'),
-  'scripts/strict-scope-baseline.json': scoped('tests/check-strict-scope.test.ts'),
-  'scripts/test-live-state-baseline.json': scoped('tests/check-test-live-state.test.ts'),
-  'scripts/tp-invariance-baseline.json': scoped('tests/kernel-tp-invariance-fuzzer.test.ts'),
-  'scripts/unwired-baseline.json': scoped('tests/ratchet-base-ref-baseline-gates.test.ts'),
+  tests: ['tests/kernel-parity-pin.test.ts'],
 }
-/** Nested data-file families: parity corpus/pin JSONs and `scripts/path-moves.d/*.json` move-ledger drop-ins. */
-const DATA_PATTERN_ROUTES: ReadonlyArray<readonly [RegExp, ScriptsJsonRoute]> = [
-  [
-    /^tests\/parity\/(?:corpus|pin-signatures)\/[^/]+\.json$/,
-    kernelMeta(
-      'tests/kernel-parity-pin.test.ts',
-      'tests/kernel-parity-pin-per-file-directory.test.ts',
-      'tests/check-contract-change-history.test.ts',
-    ),
+const PARITY_PIN_ROUTE: ScriptsJsonRoute = {
+  mode: 'kernel-metadata',
+  tests: [
+    'tests/kernel-parity-pin.test.ts',
+    'tests/kernel-parity-pin-per-file-directory.test.ts',
+    'tests/check-contract-change-history.test.ts',
   ],
-  [/^scripts\/path-moves\.d\/[^/]+\.json$/, MOVE_LEDGER_ROUTE],
-  ...PARITY_DATA_PATTERN_ROUTES,
-]
-/**
- * The one routing lookup for checked-in DATA files (flat `scripts/*.json` + DATA_PATTERN_ROUTES) shared by the
- * pre-enqueue/merge-gate graph selector, the worker preflight selector, and `worker-gate.sh`'s hard-protected set.
- * `undefined`: not routed data (a flat `scripts/*.json` without a row fails closed to FULL in the graph selector).
- */
+}
+const REFERRERS: ScriptsJsonRoute = Object.freeze({ mode: 'referrers' })
+
+/** The one data-file route lookup (see `ScriptsJsonRoute`); `undefined`: not routed data (graph-classified as is). */
 export function dataFileRoute(file: string): ScriptsJsonRoute | undefined {
-  for (const [re, route] of DATA_PATTERN_ROUTES) if (re.test(file)) return route
-  return Object.hasOwn(SCRIPTS_JSON_TEST_ROUTING, file)
-    ? SCRIPTS_JSON_TEST_ROUTING[file]
-    : undefined
+  if (file === KERNEL_MANIFEST) return KERNEL_MANIFEST_ROUTE
+  if (PARITY_PIN_DATA_RE.test(file)) return PARITY_PIN_ROUTE
+  for (const [re, route] of PARITY_DATA_PATTERN_ROUTES) if (re.test(file)) return route
+  const structural = STRUCTURAL_CONFIG_JSON.get(file)
+  if (structural !== undefined) return { mode: 'full', reason: structural }
+  return SCRIPTS_DATA_JSON_RE.test(file) && !NESTED_BUILD_INPUT_RE.test(file) ? REFERRERS : undefined
 }
 
 /**
@@ -199,7 +100,7 @@ export function gateRunnerFiles(): Set<string> {
 }
 
 /** The checkout this selector runs from (the gate's own tree; a fixture's symlinked selector resolves to its source). */
-const SELECTOR_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
+export const SELECTOR_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
 
 /**
  * The selector class: GATE_SELECTOR_ROOTS plus their forward import closure under `scripts/`, minus runner files,

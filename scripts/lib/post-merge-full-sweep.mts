@@ -93,10 +93,9 @@ const LEDGER_FILE = 'post-merge-full-sweep.jsonl'
 const LOCK_FILE = 'post-merge-full-sweep.lock'
 const DEFAULT_SWEEP_CMD =
   'bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json'
-/** Contract / parity / merge-infra guards every FAST_IMPACT_P0 gate runs beside its closure. */
+/** Contract / parity guards every FAST_IMPACT_P0 gate runs beside its closure. */
 const FAST_IMPACT_GUARD_SUITES = [
   'tests/kernel-parity-pin.test.ts',
-  'tests/merge-infra-verdict-guard.test.ts',
   'tests/sys-contract-canary.test.ts',
 ] as const
 /**

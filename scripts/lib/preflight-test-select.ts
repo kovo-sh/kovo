@@ -215,7 +215,7 @@ function dataObservers(graph: Graph, changed: readonly string[]): string[] {
   const out: string[] = []
   for (const f of changed) {
     const route = dataFileRoute(f)
-    if (route && route.mode !== 'full') out.push(...route.tests)
+    if (route?.mode === 'scoped' || route?.mode === 'kernel-metadata') out.push(...route.tests)
   }
   for (const [dir, loaders] of graph.runtimeDirRefs)
     if (changed.some(f => !isCodeFile(f) && f.startsWith(`${dir}/`))) out.push(...loaders)

@@ -11,8 +11,9 @@
  *     reaches, imports or names by path), a file below a directory the scan says it walks (its precise `directory`
  *     edges, by containment), or its baseline (`dataFileRoute`), or the guard / its `tests/` helpers; a guard whose
  *     walk root the scan could not resolve (`unresolvedWalks`) has unknown reach, so any branch change matches it;
- *   - main side: the guard itself (its file, a `tests/` helper it reaches) or its baseline changed on main since the
- *     branch's fork point: a ratchet tightened after the branch forked runs against the branch's files only here.
+ *   - main side: the guard itself (its file, a `tests/` helper it reaches) or its baseline (a routed data-file subject,
+ *     `dataFileRoute`) changed on main since the branch's fork point: a ratchet tightened after the branch forked runs
+ *     against the branch's files only here.
  * A guard already in `selected` is never re-matched, so the import graph is only walked from guards the selection
  * missed (none in a FULL selection, the route-only guards in a scoped one, every guard when tests are opted out).
  * The repo-guard scan and the import graph come from the plan's shared `graphs` session: the impacted selection's
@@ -23,7 +24,6 @@ import { join } from 'node:path'
 import {
   dataFileRoute,
   listFastTests,
-  SCRIPTS_JSON_TEST_ROUTING,
   type ImportGraph,
   type ImportGraphSession,
 } from './test-impact.ts'
@@ -41,11 +41,11 @@ export interface MatchedGuards {
   readonly why: string
 }
 
-/** Guard suites a checked-in data file routes to (none for unrouted / FULL-routed files). */
+/** Guard suites a checked-in data file routes to (none for unrouted, referrer-traced, or FULL-routed files). */
 const routedGuards = (files: readonly string[]): string[] =>
   files.flatMap(f => {
     const route = dataFileRoute(f)
-    return route && route.mode !== 'full' ? [...route.tests] : []
+    return route?.mode === 'scoped' || route?.mode === 'kernel-metadata' ? [...route.tests] : []
   })
 
 /** `guard` plus every `tests/` module it imports (its helpers), and the non-`tests/` files those name (its subjects). */
@@ -79,9 +79,6 @@ export function matchedGuardTests(
   if (diff.changed.length + diff.mainChanged.length === 0) return { tests: [], why: '' }
   const universe = new Set(listFastTests(root).universe)
   const open = (t: string) => universe.has(t) && !selected.has(t)
-  const routed = Object.values(SCRIPTS_JSON_TEST_ROUTING).flatMap(r =>
-    r.mode === 'full' ? [] : [...r.tests],
-  )
   const scan = graphs.guards(root)
   // An edge guard reads (or spawns) a repository file beyond `tests/`, or walks a directory anywhere (`tests/` and
   // its fixture trees included: containment below decides); an exact `tests/` fixture read reaches no subject.
@@ -90,7 +87,7 @@ export function matchedGuardTests(
       edges.some(([target, kind]) => kind === 'directory' || !target.startsWith('tests/')),
     )
     .map(([test]) => test)
-  const candidates = [...new Set([...scan.tests, ...edgeGuards, ...routed])].filter(open).sort()
+  const candidates = [...new Set([...scan.tests, ...edgeGuards])].filter(open).sort()
   const branch = new Set(routedGuards(diff.changed).filter(open))
   const main = new Set(routedGuards(diff.mainChanged).filter(open))
   if (candidates.length > 0) {
@@ -113,7 +110,8 @@ export function matchedGuardTests(
         [...own, ...subjects].some(f => changed.has(f))
       )
         branch.add(guard)
-      if ([...own].some(f => mainChanged.has(f))) main.add(guard)
+      const baselineOnMain = [...subjects].some(f => mainChanged.has(f) && dataFileRoute(f) !== undefined)
+      if ([...own].some(f => mainChanged.has(f)) || baselineOnMain) main.add(guard)
     }
   }
   const tests = [...new Set([...branch, ...main])].sort()
