@@ -12,8 +12,8 @@
  * - Host span: host clock (`performance`, sub-ms) at `requestWillBeSent` receipt and at `loadingFinished` receipt.
  *
  * Custody: cookie values never leave this module (each becomes `HMAC-SHA256(sessionKey, value)`; the `Cookie` /
- * `Set-Cookie` lines keep names, values replaced by their HMACs). The proxy hop's own `Proxy-Authorization` /
- * `Proxy-Connection` lines never reach the target and are not recorded. Each redirect hop (CDP reuses its `requestId`)
+ * `Set-Cookie` lines keep names, values replaced by their HMACs). The proxy hop's own `Proxy-*` lines
+ * (`Proxy-Authorization`, `Proxy-Connection`) never reach the target and are not recorded. Each redirect hop (CDP reuses its `requestId`)
  * becomes its own record, its response read off `redirectResponse`. An unfinished, failed, over-ceiling, duplicated or
  * ExtraInfo-less request is never sealed.
  */
@@ -84,7 +84,6 @@ export const crossSiteCookieHmac = (sessionKey: Buffer, value: string): string =
 /** Host clock (ms): one monotonic axis shared with every host readback stamp of the same process. */
 export const crossSiteHostNow = (): number => performance.timeOrigin + performance.now()
 
-const PROXY_HOP_HEADERS = new Set(['proxy-authorization', 'proxy-connection'])
 
 interface MutableRecord {
   url: string | null
@@ -138,7 +137,8 @@ function headerLines(raw: unknown, hmac: (v: string) => string): CrossSiteHeader
   const out: CrossSiteHeaderLine[] = []
   for (const [name, value] of Object.entries(obj(raw))) {
     const lower = name.toLowerCase()
-    if (PROXY_HOP_HEADERS.has(lower) || typeof value !== 'string') continue
+    // RFC 9110 `Proxy-*` fields ride only the hop to the loopback proxy, never the target's wire.
+    if (lower.startsWith('proxy-') || typeof value !== 'string') continue
     for (const line of value.split('\n')) {
       const credential = lower === 'cookie' || lower === 'set-cookie'
       out.push({
