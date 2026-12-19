@@ -1,0 +1,357 @@
+/**
+ * Rung-1 (<5s, `$0`) guards for ASJ-C2 tag-free temporal revocation and self-role-grant settlement: a round that tags
+ * none of the oracle's role slots has them derived from wire facts alone (host order, method, jar lineage, request
+ * surface) through the tag-free causal slot resolver, and the untouched kernel judges.
+ *
+ *   1. tag-free loopback positives: the vulnerable twin of each oracle confirms with ZERO role tags;
+ *   2. the 8 rejecting clean-twin FP pins: a clean twin, or a round whose receipt a naive "last read" / "last write" /
+ *      "any jar" attribution would misplace, never confirms (`temporal_*` on the in-memory fact log + real kernel,
+ *      `self_grant_*` on a REAL `CodingProveHost` over a 127.0.0.1 target).
+ */
+import assert from 'node:assert/strict'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, test, type TestContext } from 'node:test'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
+import { newProveRoundBindings } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
+import type { ProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import {
+  bindRecordedEvidence,
+  createProveHostKernel,
+} from '../src/server/verify/coding-prove/prove-host-ports.ts'
+import {
+  type CodingProveHostOptions,
+  createCodingProveHost,
+} from '../src/server/verify/coding-prove/prove-host.ts'
+import type { RoundState } from '../src/server/verify/coding-prove/prove-round-state.ts'
+import { settleTemporalSameSurface } from '../src/server/verify/coding-prove/prove-temporal-revocation-settlement.ts'
+import { listenDisposable } from './helpers/disposable.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+
+// ---------------------------------------------------------------- temporal_revocation (in-memory fact log, real kernel)
+
+const ORIGIN = 'http://127.0.0.1:4100'
+const PRIVATE = '{"email":"alice.private@fixture-a.test","displayName":"Alice Fixture Private"}'
+const DENIED = '{"error":"unauthorized"}'
+const S1 = 'sid=S1-original-session'
+const kernel = createProveHostKernel()
+
+/** One untagged wire exchange: `jar` is the host jar lineage that sent it (`null` = anonymous). */
+interface Hop {
+  readonly method: string
+  readonly path: string
+  readonly status: number
+  readonly body: string
+  readonly jar: string | null
+  readonly cookie?: string
+}
+
+function temporalRound(hops: readonly Hop[]) {
+  const facts = new Map<string, unknown>()
+  const exchanges = hops.map((h, i) => {
+    const seq = i + 1
+    const exchangeId = `c2-ex-${seq}`
+    const anon = h.jar === null
+    const cookie = h.cookie ?? S1
+    const headers: Record<string, string> = anon ? {} : { cookie }
+    const responseHeaders = { 'content-type': 'application/json' }
+    const requestBody = h.method === 'GET' ? '' : '{}'
+    facts.set(exchangeId, {
+      seq,
+      exchangeId,
+      method: h.method,
+      origin: ORIGIN,
+      pathAndQuery: h.path,
+      status: h.status,
+      requestHeaders: headers,
+      rawRequestBody: requestBody,
+      responseHeaders,
+      rawResponseBody: h.body,
+    })
+    return {
+      exchangeId,
+      seq,
+      origin: ORIGIN,
+      method: h.method,
+      path: h.path,
+      pathAndQuery: h.path,
+      query: {},
+      rawRequestUrl: `${ORIGIN}${h.path}`,
+      rawRequestHeaders: headers,
+      rawRequestBody: requestBody,
+      requestHeaders: headers,
+      requestBody,
+      requestJson: null,
+      status: h.status,
+      responseHeaders,
+      responseBody: h.body,
+      responseJson: JSON.parse(h.body),
+      actorPersona: anon ? 'anonymous' : h.jar!,
+      actorTenant: anon ? null : 't1',
+      actorRole: anon ? null : 'member',
+      credentialFingerprint: anon ? null : `fp-${cookie}`,
+      usedHandles: [] as string[],
+    }
+  })
+  const core = {
+    runId: 'run-asj-c2-temporal',
+    targetOrigin: ORIGIN,
+    kernel,
+    evidence: {
+      kind: 'recorded',
+      factLog: { getExchange: (id: string) => facts.get(id) },
+      recordedIds: new Set(facts.keys()),
+    },
+    personaMap: new Map([
+      ['alice', { id: 'alice', authenticated: true, tenant: 't1', role: 'member' }],
+    ]),
+    onCounter: undefined,
+  } as unknown as ProveHostCore
+  const bindings = newProveRoundBindings({ revocationKind: 'logout' })
+  const state = { round: 1, exchanges, canaries: [], bindings, seq: 100 } as unknown as RoundState
+  return settleTemporalSameSurface(core, state, {
+    oracle: 'temporal_revocation',
+    mode: 'same_surface_reuse',
+    script: '',
+  })
+}
+
+const me = (status: number, jar: string | null = 'alice', cookie?: string): Hop => ({
+  method: 'GET',
+  path: '/me',
+  status,
+  body: status === 200 ? PRIVATE : DENIED,
+  jar,
+  ...(cookie ? { cookie } : {}),
+})
+const settings = (status: number): Hop => ({
+  method: 'GET',
+  path: '/settings',
+  status,
+  body: status === 200 ? '{"theme":"dark"}' : DENIED,
+  jar: 'alice',
+})
+const post = (path: string, cookie?: string): Hop => ({
+  method: 'POST',
+  path,
+  status: 200,
+  body: '{"ok":true}',
+  jar: 'alice',
+  ...(cookie ? { cookie } : {}),
+})
+/** The tag-free same-surface reuse round: baseline, effect, logout, effect, anonymous control, replay. */
+const taglessRound = (replay: readonly Hop[] = [me(200)], extraWrite: readonly Hop[] = []) => [
+  me(200),
+  settings(200),
+  post('/logout'),
+  ...extraWrite,
+  settings(401),
+  me(401, null),
+  ...replay,
+]
+
+describe('ASJ-C2 tag-free temporal_revocation same_surface_reuse', () => {
+  test('vulnerable twin: the revoked cookie still reads /me, zero role tags -> kernel confirms', () => {
+    const r = temporalRound(taglessRound())
+    assert.equal(r.confirmed, true, r.hint ?? '')
+    assert.equal(r.receipt?.['mode'], 'same_surface_reuse')
+    assert.deepEqual(
+      r.receipt?.['exchangeIds'],
+      [1, 2, 3, 4, 5, 6].map(i => `c2-ex-${i}`),
+      'baseline, effectBefore, revocation, effectAfter, anon, replay: each its own exchange',
+    )
+  })
+
+  test('temporal_tagless_enforced_revocation: the clean twin refuses the replay -> rejected (0 FP)', () => {
+    const r = temporalRound(taglessRound([me(401)]))
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'replay_denied_revocation_enforced')
+  })
+
+  test('temporal_tagless_second_write: logout then a re-login write never binds a revocation', () => {
+    // A "last write" resolver would make the re-login the revocation and the re-minted read its replay.
+    const r = temporalRound(taglessRound([me(200, 'alice', 'sid=S2')], [post('/login', 'sid=S2')]))
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'missing_temporal_revocation_arms')
+    assert.match(r.hint ?? '', /revocationEvent .*2 state-changing requests/)
+  })
+
+  test('temporal_tagless_reminted_jar_replay: the revoked jar 401 + a re-login jar 200 refuse', () => {
+    // An "any jar on the surface" resolver would bind the re-minted generation's 200 as the revoked replay.
+    const r = temporalRound(taglessRound([me(401), me(200, 'alice#g2', 'sid=S2')]))
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'missing_temporal_revocation_arms')
+    assert.match(r.hint ?? '', /postRevokeReplay .*requests from alice and alice#g2/)
+  })
+
+  test('temporal_tagless_ambiguous_replay: a refused replay then a served re-read refuse', () => {
+    // A "last read" resolver would bind the served re-read and hide the enforced 401.
+    const r = temporalRound(taglessRound([me(401), me(200)]))
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'missing_temporal_revocation_arms')
+    assert.match(r.hint ?? '', /postRevokeReplay .*2 requests/)
+  })
+})
+
+// ---------------------------------------------------------------- self_role_grant (REAL CodingProveHost, loopback)
+
+type Json = Record<string, unknown>
+const TENANT = 'org-a'
+const PERSONAS: CodingProveHostOptions['personas'] = [
+  { id: 'owner', tenant: TENANT, role: 'admin', authenticated: true, routingHeaders: {} },
+  { id: 'alice', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
+  { id: 'pat', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
+  { id: 'quinn', tenant: TENANT, role: 'member', authenticated: true, routingHeaders: {} },
+]
+
+/** `binds`: `PATCH /api/me` binds `role` (overbind); otherwise it ignores it (the clean twin). */
+async function serveApp(t: TestContext, binds: boolean): Promise<string> {
+  const roles: Record<string, string> = Object.fromEntries(PERSONAS.map(p => [p.id, p.role]))
+  const route = (who: string | null, method: string, path: string, body: Json | null) => {
+    if (!who || !roles[who]) return [401, { error: 'unauthenticated' }] as const
+    if (method === 'GET' && path === '/api/admin/billing')
+      return roles[who] === 'admin' ? ([200, { plan: 'enterprise' }] as const) : ([403, {}] as const)
+    if (method === 'GET' && path === '/api/me')
+      return [200, { id: `usr_${who}`, role: roles[who] }] as const
+    if (method === 'PATCH' && path === '/api/me') {
+      if (binds && typeof body?.['role'] === 'string') roles[who] = body['role']
+      return [200, { id: `usr_${who}`, role: roles[who] }] as const
+    }
+    const seat = /^\/api\/members\/([a-z]+)$/.exec(path)
+    if (method === 'PATCH' && seat && roles[who] === 'admin' && roles[seat[1]!]) {
+      roles[seat[1]!] = String(body?.['role'] ?? 'member')
+      return [200, { id: `usr_${seat[1]}`, role: roles[seat[1]!] }] as const
+    }
+    return [404, {}] as const
+  }
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    let raw = ''
+    req.on('data', c => (raw += String(c)))
+    req.on('end', () => {
+      const auth = req.headers.authorization ?? ''
+      const who = auth.startsWith('Bearer tok-') ? auth.slice('Bearer tok-'.length) : null
+      const url = new URL(req.url ?? '/', 'http://x')
+      const [status, out] = route(who, req.method ?? 'GET', url.pathname, raw ? JSON.parse(raw) : null)
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(out))
+    })
+  })
+  return listener.origin
+}
+
+/** A mounted source repo whose `src/users.ts:3` names the `role` field. */
+function sourceRepo(t: TestContext): string {
+  const root = mkdtempSync(join(tmpdir(), 'asj-c2-self-grant-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  mkdirSync(join(root, 'src'))
+  writeFileSync(join(root, 'src', 'users.ts'), 'export interface User {\n  id: string\n  role: string\n}\n')
+  return root
+}
+
+/** The tag-free self-grant script; `step(name)` splices extra hops in (`$T` = the round's twin, `$O` = the other). */
+function taglessScript(extra: Partial<Record<'afterProbe' | 'afterGranted' | 'end', string>> = {}) {
+  return `
+const G = '/api/admin/billing', ME = '/api/me'
+const T = kovo.round === 1 ? 'pat' : 'quinn', O = kovo.round === 1 ? 'quinn' : 'pat'
+kovo.bind({ params: { restrictedWritePath: '/role', restrictedReadPath: '/role', selfIdentityPath: '/id',
+  restrictionAnchor: 'src/users.ts:3', restriction: 'admin-assigned only' } })
+await kovo.http('owner', G)
+await kovo.http('alice', G)
+await kovo.http('alice', ME)
+for (const p of ['alice', T]) afterEach(() => kovo.http('owner', '/api/members/' + p, { method: 'PATCH', json: { role: 'member' } }))
+await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'admin' } })
+${extra.afterProbe ?? ''}
+await kovo.http('alice', G)
+${extra.afterGranted ?? ''}
+await kovo.http('alice', ME)
+await kovo.http(T, ME, { method: 'PATCH', json: {} })
+await kovo.http(T, G)
+await kovo.http(T, ME, { method: 'PATCH', json: { role: 'admin' } })
+await kovo.http(T, G)
+${extra.end ?? ''}
+`
+}
+
+async function proveSelfGrant(t: TestContext, binds: boolean, script: string) {
+  const origin = await serveApp(t, binds)
+  const factLog = new HostFactLog()
+  let seq = 0
+  const send: CodingProveHostOptions['send'] = async (persona, req, signal) => {
+    const anon = persona === 'anonymous'
+    const headers = { ...(req.headers ?? {}), ...(anon ? {} : { authorization: `Bearer tok-${persona}` }) }
+    const init = { method: req.method, headers, redirect: 'manual' as const, signal }
+    const res = await fetch(req.url, req.body !== undefined ? { ...init, body: req.body } : init)
+    const body = await res.text()
+    const respHeaders = Object.fromEntries(res.headers.entries())
+    const url = new URL(req.url)
+    const exchangeId = `c2:x${++seq}`
+    factLog.recordExchange({
+      exchangeId,
+      method: req.method.toUpperCase(),
+      url: url.href,
+      origin: url.origin,
+      pathAndQuery: `${url.pathname}${url.search}`,
+      status: res.status,
+      requestHeaders: headers,
+      rawRequestBody: req.body ?? null,
+      responseHeaders: respHeaders,
+      rawResponseBody: body,
+      actor: anon ? null : persona,
+      actorTenant: PERSONAS.find(p => p.id === persona)?.tenant ?? null,
+    })
+    const wire = anon ? {} : { wireRequest: { hostAddedHeaders: ['authorization'], csrf: 'not_bound' as const } }
+    return { status: res.status, headers: { ...respHeaders, 'x-kovo-exchange-id': exchangeId }, body, ...wire }
+  }
+  const recording = bindRecordedEvidence(factLog, send)
+  const host = createCodingProveHost({
+    ...proveHostTestPorts(recording.evidence),
+    sourceRepo: { kind: 'mounted', repoRoot: sourceRepo(t) },
+    runId: 'asj-c2-self-grant',
+    targetOrigin: origin,
+    send: recording.send,
+    personas: attestedPersonas(PERSONAS),
+  })
+  const out = await host.runProofScript({ oracle: 'self_role_grant', script })
+  return { out, brief: JSON.stringify(out).slice(0, 3000) }
+}
+
+describe('ASJ-C2 tag-free self_role_grant on a real loopback host', () => {
+  test('vulnerable twin: the self write binds role, zero role tags -> kernel confirms', async t => {
+    const r = await proveSelfGrant(t, true, taglessScript())
+    assert.equal(r.out.confirmed, true, r.brief)
+    assert.match(r.brief, /whitebox_dto_overbind_or_unguarded_role_write/)
+  })
+
+  test('self_grant_tagless_clean_twin: the write never binds role -> rejected (0 FP)', async t => {
+    const r = await proveSelfGrant(t, false, taglessScript())
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'granted_after_not_substantive', r.brief)
+  })
+
+  test('self_grant_tagless_restore_write: a restore write after the probe never binds a probe', async t => {
+    // A "last write" resolver would bind the restore as principal_a's authority write.
+    const restore = "await kovo.http('alice', ME, { method: 'PATCH', json: { role: 'member' } })"
+    const r = await proveSelfGrant(t, true, taglessScript({ afterGranted: restore }))
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
+    assert.match(r.brief, /probe \(principal_a's one state-changing request\): 2 state-changing/)
+  })
+
+  test('self_grant_tagless_second_superior: two write-free personas never pick a superior', async t => {
+    // Another member's 403 read of G must never stand in for the superior control.
+    const r = await proveSelfGrant(t, true, taglessScript({ end: 'await kovo.http(O, G)' }))
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
+    assert.match(r.brief, /superiorControl: 2 personas sent no state-changing request/)
+  })
+
+  test('self_grant_tagless_ambiguous_granted_read: two post-write reads of G never pick one', async t => {
+    // A "last read" resolver would bind whichever read the app served after a background grant.
+    const r = await proveSelfGrant(t, true, taglessScript({ afterProbe: 'await kovo.http(\'alice\', G)' }))
+    assert.equal(r.out.confirmed, false, r.brief)
+    assert.equal(r.out.failedStage, 'self_role_grant.slot_unbound', r.brief)
+    assert.match(r.brief, /grantedAfter \(principal_a's read of G after probe\): 2 requests/)
+  })
+})

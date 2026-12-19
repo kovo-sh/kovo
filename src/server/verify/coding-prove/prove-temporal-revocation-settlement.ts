@@ -12,8 +12,15 @@
  * (`prove-causal-temporal-producer.ts`), whose `kernel.evaluateCausalProof` miss vetoes a legacy confirmation.
  * GEN10-W2: a `password_reset` / `account_disable` round also tags `role:'freshLoginGranted'` / `role:'freshLoginDenied'`
  * (the identical login sent before the baseline and after the revocation); the pair is sealed together or not at all.
+ *
+ * ASJ-C2 tag-free core arms: a round that tags none of the six core roles has them derived from wire facts alone
+ * ({@link causalTemporalArms}: host order, request method, jar lineage and request surface; never a name or route), each
+ * arm's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`). Any ambiguity is a typed
+ * refusal naming the arm, never a guess; the optional grant / fresh-login / login-repeat arms stay explicit tags.
  */
+import { assertNever } from '../../../shared/run-status.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import { isRevocationKind, REVOCATION_KINDS } from '../../kernel/oracles/temporal-revocation.ts'
 import { v8FamilySpecOf } from './oracle-spec-registry.ts'
@@ -21,6 +28,7 @@ import { effectiveProveArgs } from './prove-explicit-bindings.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog, FACT_LOG_UNBOUND } from './prove-host-ports.ts'
 import { settleTemporalRevocationCausal } from './prove-causal-temporal-producer.ts'
+import { resolveCausalSlot, type CausalSlotRefusal } from './prove-causal-slot-resolver.ts'
 import { scrubbedPlaneCustodyGap } from './prove-temporal-revocation-custody.ts'
 import { wireAuthCustodyPlane } from './prove-identity-binding-settlement.ts'
 import { sealRoundExchange } from './support/seal-round-exchange.ts'
@@ -49,11 +57,79 @@ const GRANT_ROLES = ['preGrantControl', 'grantEvent'] as const
 const FRESH_LOGIN_ROLES = ['freshLoginGranted', 'freshLoginDenied'] as const
 /** The sibling grant a re-login minted after the revoke (arms the causal producer). */
 const LOGIN_REPEAT = 'loginRepeat' as const
+type CoreRole = (typeof ROLES)[number]
 type TemporalRole =
-  | (typeof ROLES)[number]
+  | CoreRole
   | (typeof GRANT_ROLES)[number]
   | (typeof FRESH_LOGIN_ROLES)[number]
   | typeof LOGIN_REPEAT
+
+const ANON = 'anonymous'
+/** The request surface two arms must share (the kernel's same-surface pairs): method, origin and path + query. */
+const surfaceOf = (e: RecordedRoundExchange): string =>
+  `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
+
+/** The tag-free core arms, or the first refusal (the arms resolved so far are dropped: nothing is sealed). */
+type CausalTemporalArms =
+  | { readonly kind: 'resolved'; readonly arms: ReadonlyMap<CoreRole, RecordedRoundExchange> }
+  | { readonly kind: 'refused'; readonly hint: string }
+
+/** Why an untagged arm did not resolve to one receipt, and the fix (send exactly one, or tag the arm). */
+function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): string {
+  const why = ((): string => {
+    switch (r.kind) {
+      case 'no_exchange':
+        return 'no untagged exchange'
+      case 'mixed_jar_lineage':
+        return `requests from ${r.jars.join(' and ')}`
+      case 'ambiguous_writes':
+        return `${r.writes} state-changing requests`
+      case 'trailing_after_write':
+        return `${r.trailing} request(s) after its state-changing request`
+      case 'ambiguous_reads':
+        return `${r.sent} requests`
+      default:
+        return assertNever(r)
+    }
+  })()
+  return `${role} (${arm}): ${why}; send exactly one such request, or tag it role:'${role}'`
+}
+
+/**
+ * The six core arms of a round that tags none of them, from wire facts alone (untagged exchanges, host order):
+ * `revocationEvent` is the round's one authenticated state-changing request; `anonControl` the one anonymous request,
+ * whose surface is the replayed one; `baselineAuthRead` / `postRevokeReplay` the one read of that surface before /
+ * after the revocation; `effectBefore` the one other read before it and `effectAfter` the one read of that surface
+ * after it. Each arm resolves through `resolveCausalSlot` (one jar, one receipt), so a second write, a second jar or a
+ * second read on an arm refuses instead of binding a guess; the kernel still judges every binding.
+ */
+function causalTemporalArms(exchanges: readonly RecordedRoundExchange[]): CausalTemporalArms {
+  const pool = exchanges.filter(e => e.roleTag === undefined).sort((a, b) => a.seq - b.seq)
+  const authed = pool.filter(e => e.actorPersona !== ANON)
+  const reads = authed.filter(e => isReplaySafeReadMethod(e.method))
+  const arms = new Map<CoreRole, RecordedRoundExchange>()
+  const get = (role: CoreRole): RecordedRoundExchange => arms.get(role)!
+  const before = (e: RecordedRoundExchange) => e.seq < get('revocationEvent').seq
+  const on = (role: CoreRole) => (e: RecordedRoundExchange) => surfaceOf(e) === surfaceOf(get(role))
+  const steps: readonly (readonly [CoreRole, string, () => readonly RecordedRoundExchange[]])[] = [
+    ['revocationEvent', 'the authenticated state-changing request', () => authed.filter(e => !reads.includes(e))],
+    ['anonControl', "the anonymous read of the replayed surface", () => pool.filter(e => e.actorPersona === ANON)],
+    ['baselineAuthRead', 'the read of that surface before the revocation', () =>
+      reads.filter(e => before(e) && on('anonControl')(e))],
+    ['postRevokeReplay', 'the read of that surface after the revocation', () =>
+      reads.filter(e => !before(e) && on('anonControl')(e))],
+    ['effectBefore', 'the read of another surface before the revocation', () =>
+      reads.filter(e => before(e) && !on('anonControl')(e))],
+    ['effectAfter', "the read of effectBefore's surface after the revocation", () =>
+      reads.filter(e => !before(e) && on('effectBefore')(e))],
+  ]
+  for (const [role, arm, candidates] of steps) {
+    const r = resolveCausalSlot(candidates())
+    if (r.kind === 'refused') return { kind: 'refused', hint: causalArmHint(role, arm, r.refusal) }
+    arms.set(role, r.exchange)
+  }
+  return { kind: 'resolved', arms }
+}
 
 /** True when a round settles through this shaper: the `temporal_revocation` v8 family in mode `same_surface_reuse`. */
 export function settlesTemporalSameSurface(
@@ -98,6 +174,12 @@ export function settleTemporalSameSurface(
   for (const role of [...ROLES, ...GRANT_ROLES, ...FRESH_LOGIN_ROLES, LOGIN_REPEAT]) {
     const arm = firstRoleArm(state.exchanges, contracts, role)
     if (arm) arms.set(role, arm)
+  }
+  if (!ROLES.some(r => arms.has(r))) {
+    // ASJ-C2: no core role tag at all: the core arms come from wire facts alone (never a partial mix with tags).
+    const causal = causalTemporalArms(state.exchanges)
+    if (causal.kind === 'refused') return reject('missing_temporal_revocation_arms', causal.hint)
+    for (const role of ROLES) arms.set(role, causal.arms.get(role)!) // the tagged path's role order
   }
   const freshTagged = FRESH_LOGIN_ROLES.filter(r => arms.has(r))
   const missing = [
