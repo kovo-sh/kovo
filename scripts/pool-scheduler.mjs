@@ -145,6 +145,8 @@ import {
 import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
 import { remoteJobEndExit } from './lib/merge-infra-verdict.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, armRemoteGateCeiling, remoteGateRunLines } from './lib/remote-gate-ceiling.mts'
+import { ATTACH_FLAG, ATTACHMENTS_DIR_ENV, shipAttachments } from './lib/dispatch-attachments.mts'
+import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 export { SSH_KILL_GRACE_MS, shellQuote } from './lib/pool-remote-run.mts'
 export { HEAVY_KIND_CORES, HEAVY_PS_ARGS, HEAVY_RAMP_MS, REMOTE_HEAVY_PROC_AWK, classifyHeavyArgs } from './lib/pool-heavy-procs.mjs'
 export { countHeavyProcesses, heavyGroupCores, parseHeavyField } from './lib/pool-heavy-procs.mjs'
@@ -1230,6 +1232,7 @@ export async function runRemoteJob({
   branch,
   baseRef = 'HEAD',
   extraRefs = [],
+  attach = [],
   jobName = 'remote-job',
   jobKind = DEFAULT_JOB_KIND,
   nodeName,
@@ -1338,6 +1341,14 @@ export async function runRemoteJob({
       }
     }
     stderr?.write?.(bundleCacheLine(host, shipped))
+    // --attach: read-only input files land in $REMOTE_TMP/attachments (removed with REMOTE_TMP by the cleanup trap).
+    const attached = attach.length
+      ? await shipAttachments({ host, remoteTmp: preflight.remoteTmp, files: attach, connectSec, sshBin, scpBin, env, execCmd })
+      : null
+    if (attached && !attached.ok) {
+      const res = { ok: false, exitCode: REMOTE_UNREACHABLE_EXIT_CODE, host, baseSha, remoteRepoDir: targetRepoDir }
+      return { ...res, fallbackLocal: true, reason: 'scp_failed', error: attached.detail }
+    }
 
     const poolEnv = {
       KOVO_POOL_NODE: target.nodeName,
@@ -1346,6 +1357,7 @@ export async function runRemoteJob({
       ...runTagEnv(env), // a babysitter's tag-scoped remote abort sweep must match this run's remote cells
       // `<ref>=<sha>` per --extra-ref: the commits are in the remote repo; the local ref names are not.
       ...(extra.length ? { KOVO_EXTRA_REFS: extra.map((x) => `${x.ref}=${x.sha}`).join(' ') } : {}),
+      ...(attached ? { [ATTACHMENTS_DIR_ENV]: attached.dir } : {}), // worker-exec lists the shipped paths
     }
     const jobScript = buildRemoteJobScript({
       remoteRepoDir: targetRepoDir,
@@ -1474,7 +1486,7 @@ export const USAGE = `Usage:
       [--shard-files-from <file>] [--node-name <name>] [--json]
       (--shard-files-from: scp the test list into the remote temp dir; the gate runs --shard 1/1 over it)
   node scripts/pool-scheduler.mjs remote-exec --host <host> (--cmd <cmd> | --cmd-file <file>) [--repo <dir>] [--remote-repo <dir>]
-      [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--job-name <name>] [--job-kind <kind>]
+      [--branch <ref>] [--base-ref <ref>] [--extra-ref <ref>]... [--attach <file>]... [--job-name <name>] [--job-kind <kind>]
       [--node-name <name>] [--json]
 
 Load-aware placement across the compute pool (KOVO_COMPUTE_POOL, else
@@ -1507,6 +1519,7 @@ export function parseCliArgs(argv) {
     baseSha: undefined,
     baseRef: undefined,
     extraRefs: [],
+    attach: [],
     gateCmd: undefined,
     shardFilesFrom: undefined,
     forceFullGate: false,
@@ -1551,6 +1564,7 @@ export function parseCliArgs(argv) {
     else if (flag === '--base-sha') opts.baseSha = take()
     else if (flag === '--base-ref') opts.baseRef = take()
     else if (flag === '--extra-ref') opts.extraRefs.push(...normalizeExtraRefs(take()))
+    else if (flag === ATTACH_FLAG) opts.attach.push(resolve(take()))
     else if (flag === '--gate-cmd') opts.gateCmd = take()
     else if (flag === '--shard-files-from') opts.shardFilesFrom = take()
     else if (flag === '--cmd') opts.execCmd = take()
@@ -1599,6 +1613,7 @@ export function parseCliArgs(argv) {
     if (opts.branch) validateBranchName(opts.branch)
     if (opts.jobKind) resolveProfile(opts.jobKind)
   } else if (opts.extraRefs.length) throw new PoolConfigError('--extra-ref applies to remote-exec only')
+  if (opts.attach.length && opts.cmd !== 'remote-exec') throw new PoolConfigError(`${ATTACH_FLAG} applies to remote-exec only`)
   return opts
 }
 
@@ -1831,6 +1846,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       branch: opts.branch,
       baseRef: opts.baseRef,
       extraRefs: opts.extraRefs,
+      attach: opts.attach,
       jobName: opts.jobName,
       jobKind: opts.jobKind,
       nodeName: opts.nodeName,
@@ -1892,6 +1908,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  installHangupAsTerm() // remote-exec: SIGHUP runs the SIGTERM remote rescue instead of dying mid-job
   main(process.argv.slice(2)).then((code) => { process.exitCode = code }, (err) => {
     process.stderr.write(`[pool-scheduler] fatal: ${err?.stack ?? err} (no verdict; exit ${INFRA_FAULT_EXIT})\n`)
     process.exitCode = INFRA_FAULT_EXIT

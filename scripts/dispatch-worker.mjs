@@ -135,6 +135,7 @@ import {
 } from './lib/dispatch-outcome.mts'
 import { AUTH_MISSING, AUTH_MISSING_EXIT_CODE, claudeAuthWarning, isClaudeAuthMissing } from './lib/dispatch-claude-auth.mts'
 import { createFrameInspector as inspectorFor, createStreamParser as parserFor, isExpectedModel, SUBAGENT_MODEL_RE } from './lib/dispatch-frame-inspector.mts'
+import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 export { isExpectedModel, SUBAGENT_MODEL_RE }
 export { createSubagentInvocationCounter }
 export { buildVelocityPreamble, computePromptHeadroom, countSourceLines, formatHeadroomLine } from './lib/dispatch-velocity-preamble.mts'
@@ -1531,6 +1532,7 @@ async function main() {
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
+  installHangupAsTerm() // SIGHUP aborts like SIGTERM: the claude child is terminated, never left running detached
   main().catch((err) => {
     process.stderr.write(`[dispatch-worker] fatal: ${err?.stack ?? err}\n`)
     process.exitCode = 1
