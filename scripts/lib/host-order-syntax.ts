@@ -117,7 +117,12 @@ export const hasExport = (n: ts.Node): boolean =>
  * What a raw comparison of the field orders by; each kind names its own failure detail. `host-tick`: a sealed unit's
  * `tick` or a capture's own `streamTick` (a per-capture dispatch axis): order goes through the host-order primitives.
  */
-export type OrderKind = 'completion-order' | 'completion-rank' | 'timestamp' | 'host-span' | 'host-tick'
+export type OrderKind =
+  | 'completion-order'
+  | 'completion-rank'
+  | 'timestamp'
+  | 'host-span'
+  | 'host-tick'
 const ORDER_FIELDS: ReadonlyMap<string, OrderKind> = new Map([
   ['seq', 'completion-order'],
   ['factLogSeq', 'completion-order'],

@@ -18,7 +18,11 @@ import {
   type HostTick,
   type StreamHorizon,
 } from '../src/server/core/http/stream-horizon.ts'
-import { MAX_WIRE_LEAVES, decodeWireBody, newSink } from '../src/server/kernel/wire-body-dispatch.ts'
+import {
+  MAX_WIRE_LEAVES,
+  decodeWireBody,
+  newSink,
+} from '../src/server/kernel/wire-body-dispatch.ts'
 import { extractWireLeafSet } from '../src/server/kernel/wire-leaves.ts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -37,10 +41,11 @@ describe('kernel NDJSON body decoder (declared only)', () => {
     assert.equal(r.format, 'ndjson')
     assert.equal(r.sink.truncated, false)
     const leaf = r.sink.leaves.find(l => l.value === CANARY)
-    assert.deepEqual(
-      leaf && { path: leaf.path, format: leaf.format, key: leaf.key },
-      { path: 'ndjson:1:$.owner.secret', format: 'ndjson', key: 'secret' },
-    )
+    assert.deepEqual(leaf && { path: leaf.path, format: leaf.format, key: leaf.key }, {
+      path: 'ndjson:1:$.owner.secret',
+      format: 'ndjson',
+      key: 'secret',
+    })
     assert.ok(r.values.includes('pub'))
   })
 
@@ -77,7 +82,10 @@ describe('kernel NDJSON body decoder (declared only)', () => {
 
   test('a full sink stops the walk and marks the set truncated (existing leaf budget, no new cap)', () => {
     const sink = newSink(2)
-    assert.equal(decodeWireBody('{"a":"1","b":"2"}\n{"c":"3"}\n', 'application/x-ndjson', sink), 'ndjson')
+    assert.equal(
+      decodeWireBody('{"a":"1","b":"2"}\n{"c":"3"}\n', 'application/x-ndjson', sink),
+      'ndjson',
+    )
     assert.deepEqual([sink.leaves.length, sink.truncated], [2, true])
   })
 
@@ -118,7 +126,7 @@ describe('canonical stream horizon vocabulary', () => {
   })
 
   test('FP: a forged kind or a non-boolean trailing fragment never attests absence', () => {
-    assert.equal(streamKindAttestsAbsence(('truncated' as string) as StreamHorizon['kind']), false)
+    assert.equal(streamKindAttestsAbsence('truncated' as string as StreamHorizon['kind']), false)
     const forged = { kind: 'complete_eof', linksTruncated: false, settledTick: tick(5) }
     assert.equal(streamHorizonAttestsAbsence(forged as unknown as StreamHorizon), false)
   })
