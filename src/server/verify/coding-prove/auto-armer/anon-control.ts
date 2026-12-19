@@ -178,7 +178,9 @@ export async function runIsolatedAnonControl(
     ? {}
     : anonReplayBodyOf(replayProveWireBody(probe), probe.requestBody, t => swapped(blank(t)), count)
   if (swap !== null && leaves !== 1) {
-    count(`coding_prove.anon_control.write_canary_swap_refused.${leaves === 0 ? 'leaf_absent' : 'leaf_repeated'}`)
+    count(
+      `coding_prove.anon_control.write_canary_swap_refused.${leaves === 0 ? 'leaf_absent' : 'leaf_repeated'}`,
+    )
     return
   }
   if (swap !== null) count('coding_prove.anon_control.write_canary_swapped')

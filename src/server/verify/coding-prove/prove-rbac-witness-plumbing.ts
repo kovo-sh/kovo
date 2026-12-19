@@ -107,7 +107,8 @@ export function replayableReadOf(m: ReplayableRequest): ReplayableRead {
 
 /** A recorded response's denial kind: a wire 403, a 2xx whose protocol envelope is a forbidden denial, else none. */
 function denialOf(
-  m: ReplayableRequest & Pick<RecordedRequestExchange, 'status' | 'responseHeaders' | 'responseBody' | 'responseJson'>,
+  m: ReplayableRequest &
+    Pick<RecordedRequestExchange, 'status' | 'responseHeaders' | 'responseBody' | 'responseJson'>,
   body: string | null,
 ): DenialReplay['denial'] | null {
   if (m.status === 403) return 'wire_403'
@@ -256,9 +257,7 @@ function separatingSuperiorOf(
     ownerRead.kind === 'replayable' &&
     ownerRead.body === body
   const served = isOk2xx(owner.status) && denialOf(owner, body) === null
-  return same && served && persona !== '' && persona.toLowerCase() !== self
-    ? persona
-    : null
+  return same && served && persona !== '' && persona.toLowerCase() !== self ? persona : null
 }
 
 /**

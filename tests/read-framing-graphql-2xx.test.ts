@@ -431,7 +431,9 @@ describe('host re-deny replay of a GraphQL POST read: 200 structured denial + Ro
   test('an owner hop that was itself denied, or sent another body, names no separating superior', async () => {
     const replays = await planned([
       ledgerWitness('ownDenied', forbidden200(), forbidden200()),
-      ledgerWitness('ownOther', forbidden200(gql('48')), { requestBody: JSON.stringify(gql('49')) }),
+      ledgerWitness('ownOther', forbidden200(gql('48')), {
+        requestBody: JSON.stringify(gql('49')),
+      }),
     ])
     assert.deepEqual(
       replays.map(r => r.separatingSuperior),

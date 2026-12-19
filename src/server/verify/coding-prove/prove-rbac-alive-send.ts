@@ -138,7 +138,8 @@ export function memberAliveProbeOf(core: ProveHostCore, state: RoundState): Rbac
       }
       const arms = probe === null ? [] : [{ exchangeId: alive.exchangeId, hop: aliveHop }, probe]
       const mirrors = planRoleOrderMirrors(req.credKey, replays, arms)
-      if (mirrors.length > 0) core.onCounter?.(`${WITNESS_BROKER}.role_order_mirror`, mirrors.length)
+      if (mirrors.length > 0)
+        core.onCounter?.(`${WITNESS_BROKER}.role_order_mirror`, mirrors.length)
       for (const mirror of mirrors) {
         signal.throwIfAborted()
         await brokeredRead(core, state, { ...req, credKey: mirror.superiorCredKey }, mirror.hop)
