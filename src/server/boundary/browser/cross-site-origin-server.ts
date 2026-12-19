@@ -1,7 +1,7 @@
 /**
  * Mode 2 virtual cross-site origin route server (`layer: boundary`): serves script-configured static routes on a
  * host-owned `.invalid` virtual origin (`kovo-xs-<hex>.invalid`) reached by Chromium ONLY through the authenticated
- * exact-origin loopback proxy (`createCrossSiteLoopbackProxy`).
+ * exact-origin loopback proxy, built on the shared `openCrossSiteOrigin` primitive (`cross-site-proxy.ts`).
  *
  * - Default `200 OK` capture: every request matching the virtual host is recorded (method, URL, path, query, headers,
  *   bounded body, host timestamp) and served from the configured route table or, when no route matches, answered
@@ -11,24 +11,19 @@
  *   clipped with `bodyTruncated: true` and an explicit warning; requests past `CROSS_SITE_CDP_MAX_RECORDS` are counted
  *   and warned, never retained unboundedly.
  */
-import { createServer as createHttpServer } from 'node:http'
-import type { IncomingMessage, Server, ServerResponse } from 'node:http'
-import { createServer as createHttpsServer } from 'node:https'
-import type { AddressInfo } from 'node:net'
-import { createHash, randomUUID, X509Certificate } from 'node:crypto'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { randomUUID } from 'node:crypto'
 import { redact } from '../../redact.ts'
 import type { PersonaCookieRecord } from '../custody/vault-bundle.ts'
 import { personaSecrets } from '../custody/vault.ts'
-import { createCrossSiteLoopbackProxy } from '../egress/exact-origin-proxy.ts'
 import type { EgressLoopbackProxy } from '../egress/gateway-types.ts'
-import { virtualUpstreamKey } from '../egress/gateway-virtual-upstream.ts'
-import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { BrokerDenied, type Grant } from '../transport/broker.ts'
 import { attachCrossSiteCdpWitness, CROSS_SITE_CDP_MAX_RECORDS } from './cross-site-cdp-witness.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import {
-  mintCrossSiteCertificates,
-  type CrossSiteSpkiPin,
+  openCrossSiteOrigin,
+  type CrossSiteOriginOptions,
+  type CrossSiteOriginRequestHandler,
   type CrossSiteTls,
 } from './cross-site-proxy.ts'
 import {
@@ -89,11 +84,6 @@ export interface CrossSiteCapturedRequest {
   readonly receivedAt: number
 }
 
-export interface CrossSiteOriginServerOptions {
-  readonly scheme: 'https:' | 'http:'
-  readonly extraUpstreams: VirtualUpstreamMap
-}
-
 export interface CrossSiteOriginServer {
   /** Canonical virtual origin (`http(s)://kovo-xs-<hex>.invalid`). */
   readonly origin: string
@@ -103,17 +93,6 @@ export interface CrossSiteOriginServer {
   requests(): readonly CrossSiteCapturedRequest[]
   onRequest(listener: (req: CrossSiteCapturedRequest) => void): () => void
   close(): Promise<void>
-}
-
-function certificatePem(der: Buffer): string {
-  return new X509Certificate(der).toString()
-}
-
-function spkiPinOf(spki: Buffer): CrossSiteSpkiPin {
-  return {
-    kind: 'cross_site_ca_spki',
-    spkiSha256Base64: createHash('sha256').update(spki).digest('base64'),
-  }
 }
 
 function normalizeHeaderEntries(raw: IncomingMessage['headers']): (readonly [string, string])[] {
@@ -162,28 +141,6 @@ function readBoundedBody(
   })
 }
 
-async function listenLoopback(server: Server): Promise<number> {
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject)
-      resolve()
-    })
-  })
-  return (server.address() as AddressInfo).port
-}
-
-function closeServer(server: Server): Promise<void> {
-  server.closeAllConnections()
-  return new Promise(resolve => server.close(() => resolve()))
-}
-
-async function closeBoth(proxy: EgressLoopbackProxy, server: Server): Promise<void> {
-  const [proxyClosed, serverClosed] = await Promise.allSettled([proxy.close(), closeServer(server)])
-  if (proxyClosed.status === 'rejected') throw proxyClosed.reason
-  if (serverClosed.status === 'rejected') throw serverClosed.reason
-}
-
 function hasHeaderCI(entries: readonly (readonly [string, string])[], name: string): boolean {
   const want = name.toLowerCase()
   return entries.some(([k]) => k.toLowerCase() === want)
@@ -209,118 +166,75 @@ function responseHeadersFor(
 }
 
 /**
- * Open a virtual cross-site origin route server + exact-origin loopback proxy for `target`.
- * Every matching-Host request is captured and answered via the installed routes or a default `200 OK` HTML page.
+ * Open a virtual cross-site origin route server + exact-origin loopback proxy for `target` on the shared
+ * {@link openCrossSiteOrigin} primitive: every matching-Host request is captured and answered via the installed routes
+ * or a default `200 OK` HTML page.
  */
 export async function openCrossSiteOriginServer(
   target: URL,
   virtualHost: string,
-  opts: CrossSiteOriginServerOptions,
+  opts: CrossSiteOriginOptions,
   signal: AbortSignal,
 ): Promise<CrossSiteOriginServer> {
-  const host = virtualHost.toLowerCase()
-  if (!host.endsWith('.invalid') || host.includes(':') || host === target.hostname.toLowerCase())
-    throw new Error(`cross_site_virtual_host_invalid: ${virtualHost}`)
-  for (const key of opts.extraUpstreams.keys()) {
-    const upstream = new URL(key).hostname.toLowerCase()
-    if (upstream === host || upstream === target.hostname.toLowerCase())
-      throw new Error(`cross_site_extra_upstream_collides: ${key}`)
-  }
-  const { scheme } = opts
-  const origin = `${scheme}//${host}`
   let routes: ReadonlyMap<string, CrossSiteServedRoute> = new Map()
   const captured: CrossSiteCapturedRequest[] = []
   const listeners = new Set<(req: CrossSiteCapturedRequest) => void>()
   let omitted = 0
 
-  const handler = (req: IncomingMessage, res: ServerResponse): void => {
-    if (req.headers.host?.toLowerCase() !== host) return void res.writeHead(421).end()
-    void readBoundedBody(req)
-      .then(({ body, truncated }) => {
-        const parsed = new URL(req.url ?? '/', origin)
-        const capturedBody: CrossSiteCapturedBody = truncated
-          ? { kind: 'truncated', text: body }
-          : { kind: 'complete', text: body }
-        const record: CrossSiteCapturedRequest = Object.freeze({
-          method: (req.method ?? 'GET').toUpperCase(),
-          url: parsed.href,
-          path: parsed.pathname,
-          searchParams: Object.freeze(
-            [...parsed.searchParams.entries()].map(([k, v]) => Object.freeze([k, v] as const)),
-          ),
-          headerEntries: Object.freeze(
-            normalizeHeaderEntries(req.headers).map(([k, v]) => Object.freeze([k, v] as const)),
-          ),
-          capturedBody,
-          receivedAt: crossSiteHostNow(),
-        })
-        if (captured.length < CROSS_SITE_CDP_MAX_RECORDS) {
-          captured.push(record)
-        } else {
-          omitted += 1
-          if (omitted === 1) {
-            process.emitWarning(
-              `cross-site origin captured request ceiling (${CROSS_SITE_CDP_MAX_RECORDS}) reached; surplus omitted`,
-              { code: 'KOVO_CROSS_SITE_REQUEST_CAP' },
-            )
+  const serveRoutes: CrossSiteOriginRequestHandler = host => {
+    const origin = `${opts.scheme}//${host}`
+    return (req: IncomingMessage, res: ServerResponse): void => {
+      if (req.headers.host?.toLowerCase() !== host) return void res.writeHead(421).end()
+      void readBoundedBody(req)
+        .then(({ body, truncated }) => {
+          const parsed = new URL(req.url ?? '/', origin)
+          const capturedBody: CrossSiteCapturedBody = truncated
+            ? { kind: 'truncated', text: body }
+            : { kind: 'complete', text: body }
+          const record: CrossSiteCapturedRequest = Object.freeze({
+            method: (req.method ?? 'GET').toUpperCase(),
+            url: parsed.href,
+            path: parsed.pathname,
+            searchParams: Object.freeze(
+              [...parsed.searchParams.entries()].map(([k, v]) => Object.freeze([k, v] as const)),
+            ),
+            headerEntries: Object.freeze(
+              normalizeHeaderEntries(req.headers).map(([k, v]) => Object.freeze([k, v] as const)),
+            ),
+            capturedBody,
+            receivedAt: crossSiteHostNow(),
+          })
+          if (captured.length < CROSS_SITE_CDP_MAX_RECORDS) {
+            captured.push(record)
+          } else {
+            omitted += 1
+            if (omitted === 1) {
+              process.emitWarning(
+                `cross-site origin captured request ceiling (${CROSS_SITE_CDP_MAX_RECORDS}) reached; surplus omitted`,
+                { code: 'KOVO_CROSS_SITE_REQUEST_CAP' },
+              )
+            }
           }
-        }
-        for (const listener of [...listeners]) listener(record)
-        const route = routes.get(parsed.pathname)
-        const status = route?.status ?? 200
-        const noBody = record.method === 'HEAD' || status === 204 || status === 304
-        const responseBody = route !== undefined ? route.body : DEFAULT_DOCUMENT
-        const bytes = noBody ? 0 : Buffer.byteLength(responseBody)
-        res.writeHead(status, responseHeadersFor(route, bytes))
-        res.end(noBody ? undefined : responseBody)
-      })
-      .catch(() => {
-        if (!res.headersSent) res.writeHead(500).end()
-      })
+          for (const listener of [...listeners]) listener(record)
+          const route = routes.get(parsed.pathname)
+          const status = route?.status ?? 200
+          const noBody = record.method === 'HEAD' || status === 204 || status === 304
+          const responseBody = route !== undefined ? route.body : DEFAULT_DOCUMENT
+          const bytes = noBody ? 0 : Buffer.byteLength(responseBody)
+          res.writeHead(status, responseHeadersFor(route, bytes))
+          res.end(noBody ? undefined : responseBody)
+        })
+        .catch(() => {
+          if (!res.headersSent) res.writeHead(500).end()
+        })
+    }
   }
 
-  let server: Server
-  let tls: CrossSiteTls
-  if (scheme === 'https:') {
-    const { ca, leaf } = mintCrossSiteCertificates(host)
-    server = createHttpsServer(
-      {
-        key: leaf.key.export({ type: 'pkcs8', format: 'pem' }),
-        cert: certificatePem(leaf.der) + certificatePem(ca.der),
-      },
-      handler,
-    )
-    tls = { scheme, pin: spkiPinOf(ca.spki) }
-  } else {
-    server = createHttpServer(handler)
-    tls = { scheme }
-  }
-  const port = await listenLoopback(server)
-  const canonicalPort = scheme === 'https:' ? 443 : 80
-  const upstreams = new Map([
-    ...opts.extraUpstreams,
-    [
-      virtualUpstreamKey(scheme, host, canonicalPort),
-      { host: '127.0.0.1' as const, port, allowConnect: scheme === 'https:' },
-    ],
-  ])
-  let proxy: EgressLoopbackProxy
-  try {
-    // Handed to the returned origin's `close()`; an abort mid-open disposes the late proxy (the server closes below).
-    proxy = await acquireUnderSignal(signal, {
-      acquire: () => createCrossSiteLoopbackProxy(target, upstreams),
-      adopt: () => undefined,
-      dispose: opened => opened.close(),
-    })
-  } catch (err) {
-    await closeServer(server)
-    throw err
-  }
-  let closing: Promise<void> | null = null
+  const opened = await openCrossSiteOrigin(target, virtualHost, opts, serveRoutes, signal)
   return {
-    origin,
-    tls,
-    proxy,
+    origin: opened.origin,
+    tls: opened.tls,
+    proxy: opened.proxy,
     setRoutes: next => {
       routes = next
     },
@@ -333,7 +247,7 @@ export async function openCrossSiteOriginServer(
     },
     close: () => {
       listeners.clear()
-      return (closing ??= closeBoth(proxy, server))
+      return opened.close()
     },
   }
 }
