@@ -8,6 +8,8 @@
 #   gate_memo_drop_static   (static_checks_launch, after the registry is declared) drops the hit static specs.
 #   gate_memo_record        every check that PASSed this run (tsc + check-tsc-budget, unwired, each static spec)
 #                           records its exact PASS, so the next gate / pre-enqueue run on the same tree skips it.
+# Untracked, non-ignored files (`git ls-files --others --exclude-standard`) skip the memo on both paths: a PASS may
+# depend on a file HEAD^{tree} lacks (helper logs `GATE_MEMO_SKIPPED reason=untracked n=<count>`).
 # No answer (helper missing / crashed, KOVO_GATE_NO_MEMO=1, forced full gate, test-shard role) = no hit: every check
 # runs (a forced full gate still records its PASSes).
 # strict-scope and prod-deps are never rows here: they always run when the plan asks for them.

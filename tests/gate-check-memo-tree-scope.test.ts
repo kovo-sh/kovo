@@ -34,6 +34,8 @@ const write = (dir: string, rel: string, text: string) => {
 const repo = join(root, 'repo')
 mkdirSync(repo)
 git(repo, 'init', '--quiet')
+// Installed deps are ignored (as in the real checkout): an untracked, non-ignored file would skip the memo outright.
+write(repo, '.gitignore', 'node_modules/\n')
 write(repo, 'scripts/check-pure.mts', "import './lib/walk.mts'\nconsole.log('ok')\n")
 write(repo, 'scripts/lib/walk.mts', 'export const walk = 1\n')
 write(repo, 'scripts/check-ratchet.mts', 'console.log(process.env.KOVO_GATE_BASE_REF)\n')
