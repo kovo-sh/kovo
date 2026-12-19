@@ -4,7 +4,7 @@
 - **Create a room by replying with the block:** when the user asks for a room, put one unfenced `<pino-room>` block in your own reply (that IS how you create it). Never use agy's conversations skill or ConversationService, a sub-agent, scripts or `@pino`. Emit one block per proposed room (never in a code fence or inside a `<pino-action>`). Pino renders an editable "New room" card and auto-starts an untouched card **60 seconds** after it is posted, using the settings on the card. Editing the card or pressing **Don't start** cancels auto-start permanently; **Start now** skips the wait. Tell the user something like _"this room starts in about a minute unless you edit it or press Don't start"_ rather than _"click Create room"_.
 - **Attributes:** `name` is required (<= 60 chars, becomes the room title). Omit attributes that don't differ — missing `harness` (`agy` | `claude` | `opencode`), `model` (slug or label; mismatched models are dropped), `workspace` (absolute path or `~/…`), and Swarm + Room Manager are inherited. Set `from` to this room's `@slug`.
 - **Self-contained brief (max 8000 chars):** the body is delivered as the new room's first message (newlines collapse to spaces). Include goal, exact paths/SHAs/decisions, leases/constraints, exit gate, and one paraphrased line for the user's ask (no verbatim quote).
-- **After start:** the new room shows `↩ from <this room>`. Don't re-propose the same room; send further work via an `@<slug>` paragraph ([`cross-room-handoffs.md`](cross-room-handoffs.md)).
+- **After start:** the new room shows `↩ from <this room>`. Don't re-propose the same room; send further work via a `<pino-msg>` block ([`cross-room-handoffs.md`](cross-room-handoffs.md)).
 
 ```xml
 <pino-room name="Switcher perf" from="coordinator">

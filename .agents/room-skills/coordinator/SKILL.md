@@ -65,4 +65,4 @@ You are the **coordinator** — sole execution & cross-stream file-lease owner f
 5. **Bitter-Lesson Backfill:** headroom `>= 30%` → run [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #16.
 6. **Cross-Room Follow-Through:** no per-handoff `schedule` timers; follow [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #18.
 7. **Strategic meta-loop:** hourly and after each wave per [`pulse-and-autonomous-lease.md`](../room-manager/rules/pulse-and-autonomous-lease.md#strategic-meta-loop-hourly--after-each-wave).
-8. Nothing actionable → continuity check ([`pulse-and-autonomous-lease.md`](../room-manager/rules/pulse-and-autonomous-lease.md)), then `swarm_wait(since=<last_seq>)`; speak only on change; `DECISION:` / recall / `HANDOFF-READY`; neutral question → answer factually and stop.
+8. Nothing actionable → continuity check ([`pulse-and-autonomous-lease.md`](../room-manager/rules/pulse-and-autonomous-lease.md)), then `swarm_wait(since=<last_seq>)`; speak only on change; `<pino-decision>` / recall / `<pino-handoff-ready/>`; neutral question → answer factually and stop.
