@@ -30,7 +30,6 @@ import {
   contentBody,
   decodeRawWireJson,
   frameResponseWireBody,
-  utf8ByteLength,
   type ResponseFrame,
 } from '../src/server/kernel/evidence-view/wire-completeness.ts'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
@@ -189,8 +188,8 @@ describe('bodiless framing: HEAD and 204', () => {
   })
 })
 
-describe('zero-alloc UTF-8 byte counter', () => {
-  test('matches Buffer.byteLength on ASCII, multi-byte, paired and lone surrogates', () => {
+describe('raw-wire framing byte count', () => {
+  test('wireBytes is the UTF-8 length on ASCII, multi-byte, paired and lone surrogates', () => {
     const samples = [
       '',
       'plain',
@@ -205,8 +204,14 @@ describe('zero-alloc UTF-8 byte counter', () => {
       '\uD83D😀',
       OWNER_BODY,
     ]
-    for (const s of samples)
-      assert.equal(utf8ByteLength(s), Buffer.byteLength(s, 'utf8'), JSON.stringify(s))
+    for (const s of samples) {
+      const body = frameResponseWireBody(s, null, frame('GET', 200), false)
+      assert.equal(
+        body.kind === 'raw_wire' && body.wireBytes,
+        Buffer.byteLength(s, 'utf8'),
+        JSON.stringify(s),
+      )
+    }
   })
 })
 

@@ -27,6 +27,7 @@ import {
   syncHeaderRecordLength,
   syncWireHeadersLength,
 } from './kis-wire-fidelity.ts'
+import { sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -221,8 +222,9 @@ function sanitizeWireHeaders(
 
 /**
  * `header_contract` capsule sanitization: credential headers -> scheme / cookie-name preserving fingerprints, the host
- * credential fingerprint -> its equality-preserving digest, every other header / target / body (binary custody
- * included, re-encoded canonical base64) through `redact()` with the host-minted canary origin shielded. Idempotent.
+ * credential fingerprint -> its equality-preserving digest, every other header / target / text body through `redact()`
+ * with the host-minted canary origin shielded; binary custody stays byte-exact or is withheld (`kis-binary-custody.ts`).
+ * Idempotent.
  */
 function sanitizeHeaderContractInput(h: KisHeaderContractInput): KisHeaderContractInput {
   const wire = (e: KisWireExchange) => sanitizeWireExchange(e, [h.canaryOrigin])
@@ -243,12 +245,7 @@ function sanitizeWireExchange(e: KisWireExchange, keep: readonly string[]): KisW
     ...(typeof e.requestBody === 'string' ? { requestBody: str(e.requestBody) } : {}),
     ...(typeof e.responseBody === 'string' ? { responseBody: str(e.responseBody) } : {}),
     ...(typeof e.responseBodyBase64 === 'string'
-      ? {
-          responseBodyBase64: Buffer.from(
-            str(Buffer.from(e.responseBodyBase64, 'base64').toString('latin1')),
-            'latin1',
-          ).toString('base64'),
-        }
+      ? sanitizeKisBinaryCustody(e.responseBodyBase64, e.responseBodyTruncated, keep)
       : {}),
   }
   return {

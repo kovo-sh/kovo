@@ -90,17 +90,10 @@ export const frozenData = (v: unknown, depth: number): boolean =>
         d => !d.get && !d.set && frozenData(d.value, depth - 1),
       )
 
-/** Binary custody, when present, is canonical base64 (lenient decoders skip junk) + a mandatory boolean truncation flag. */
-const binaryCustodyMalformed = (e: WitnessedWireExchange): boolean =>
-  (e.responseBodyBase64 !== undefined &&
-    (typeof e.responseBodyBase64 !== 'string' ||
-      Buffer.from(e.responseBodyBase64, 'base64').toString('base64') !== e.responseBodyBase64)) ||
-  (e.responseBodyTruncated !== undefined && typeof e.responseBodyTruncated !== 'boolean') ||
-  (e.responseBodyTruncated === undefined) !== (e.responseBodyBase64 === undefined)
-
 /**
  * Envelope-shape checks of a witnessed exchange after its custody checks (witness, seal, sequence) passed in the seal:
- * origin, method token, path, status range, principal and binary custody, in that order; a reason code or `null`.
+ * origin, method token, path, status range and principal, in that order; a reason code or `null`. Body custody
+ * (`*_invalid_binary_custody`) is checked next by the seal, the one reader of the raw body fields.
  */
 export function witnessedEnvelopeError(e: WitnessedWireExchange, label: string): string | null {
   if (normalizeWireOrigin(e.origin) === null) return `${label}_invalid_origin`
@@ -111,6 +104,5 @@ export function witnessedEnvelopeError(e: WitnessedWireExchange, label: string):
   if (e.status !== null && (!Number.isInteger(e.status) || e.status < 100 || e.status > 599))
     return `${label}_invalid_status`
   if (typeof e.principal !== 'string') return `${label}_invalid_principal`
-  if (binaryCustodyMalformed(e)) return `${label}_invalid_binary_custody`
   return null
 }
