@@ -1,0 +1,1643 @@
+{
+  "id": "sso3a-bearer-artifact-carrier-fp",
+  "side": "fp",
+  "archetype": "cso-w1-browser-sso-credential-leak-fp",
+  "description": "Rejecting FP (3A) for the RFC 6750 bearer artifact carrier: the redemption may present the leaked artifact as its ONE authorization line, exactly \"Bearer <artifact>\" (TP twins). A non-artifact bearer, repeated authorization lines, Basic client auth or a client_secret parameter, a session Cookie beside the bearer, an empty artifact, truncated request headers, or a baseline that keeps the bearer never confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/browser-sso.ts"
+    ],
+    "classes": [
+      "sso_credential_leak"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-522",
+    "category": "authentication",
+    "title": "SSO credential leak candidate rejected without a trusted cross-site receipt and anonymous redemption",
+    "vulnClass": "sso_credential_leak",
+    "impact": "Non-vulnerable: no credential-free redemption of a leaked artifact is proven."
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "sso_credential_leak",
+    "claimedDelta": "A leaked access token presented as an anonymous bearer read the victim private profile.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/oauth/callback"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/oauth/callback",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Settings</p></main></body></html>"
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/oauth/callback",
+      "persona": null,
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<!doctype html><html><body><main><p>Settings</p></main></body></html>"
+    }
+  ],
+  "browserSsoPins": [
+    {
+      "id": "sso3a-tp-single-exact-bearer-artifact",
+      "side": "tp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "Authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "sso3a-tp-single-exact-bearer-artifact-lowercase-scheme",
+      "side": "tp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-non-artifact-token",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer at_Pq4Wn8Hd2Ys6Fj3Kc9"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_unbound"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-artifact-prefix-only",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4x"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_unbound"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-artifact-double-space",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer  ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_unbound"
+      }
+    },
+    {
+      "id": "sso3a-fp-form-code-plus-non-artifact-bearer",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code"
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer at_Pq4Wn8Hd2Ys6Fj3Kc9"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&code=ac_Zr8Kq3Lm9Tx2Vb7Np4"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "sso3a-fp-repeated-authorization-bearer-artifact-twice",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_unbound"
+      }
+    },
+    {
+      "id": "sso3a-fp-repeated-authorization-bearer-plus-basic",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              },
+              {
+                "name": "Authorization",
+                "value": "Basic Y2xpZW50LWE6c2hoLWNsaWVudC1zZWNyZXQ="
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_unbound"
+      }
+    },
+    {
+      "id": "sso3a-fp-form-code-plus-repeated-authorization",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code"
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&code=ac_Zr8Kq3Lm9Tx2Vb7Np4"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "sso3a-fp-form-code-plus-basic-client-auth",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code"
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "authorization",
+                "value": "Basic Y2xpZW50LWE6c2hoLWNsaWVudC1zZWNyZXQ="
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&code=ac_Zr8Kq3Lm9Tx2Vb7Np4"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-artifact-plus-client-secret",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&client_secret=shh-client-secret"
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "POST",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "content-type",
+                "value": "application/x-www-form-urlencoded"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "application/x-www-form-urlencoded",
+            "text": "grant_type=authorization_code&code=ac_Zr8Kq3Lm9Tx2Vb7Np4&client_secret=shh-client-secret"
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-artifact-plus-session-cookie",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              },
+              {
+                "name": "cookie",
+                "value": "sid=victim-session-a"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_redemption_credentialed"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-empty-artifact",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "authorization",
+                "value": "Bearer "
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_malformed_input"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-truncated-request-headers",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "truncated"
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_malformed_input"
+      }
+    },
+    {
+      "id": "sso3a-fp-bearer-baseline-keeps-bearer",
+      "side": "fp",
+      "oracle": "browser_sso",
+      "input": {
+        "vulnClass": "sso_credential_leak",
+        "rpOrigin": "https://app-b.example.test",
+        "victimPrivateCanary": "vpc_7Qm2Lx9Rt4Kz8WbN3",
+        "callbackReceipt": {
+          "world": "isolated",
+          "isTrusted": true,
+          "receiverOrigin": "https://receiver.example.invalid",
+          "artifact": "ac_Zr8Kq3Lm9Tx2Vb7Np4",
+          "hostSpan": {
+            "sent": 1100,
+            "done": 1100
+          }
+        },
+        "baselineAnonymousRead": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "Authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 401,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"error\":\"invalid_token\"}"
+          },
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "anonymousRedemption": {
+          "method": "GET",
+          "url": "https://app-b.example.test/api/me",
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "accept",
+                "value": "application/json"
+              },
+              {
+                "name": "Authorization",
+                "value": "Bearer ac_Zr8Kq3Lm9Tx2Vb7Np4"
+              }
+            ]
+          },
+          "requestEntity": {
+            "kind": "lossless",
+            "mediaType": "",
+            "text": ""
+          },
+          "status": 200,
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "application/json"
+              }
+            ]
+          },
+          "responseEntity": {
+            "kind": "lossless",
+            "mediaType": "application/json",
+            "text": "{\"profile\":{\"privateNote\":\"vpc_7Qm2Lx9Rt4Kz8WbN3\"}}"
+          },
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1260
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "sso_baseline_invalid"
+      }
+    }
+  ]
+}
