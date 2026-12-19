@@ -9,7 +9,9 @@
  *   3. the card's repair is pure SDK v2 code (`kovo.users` / `user.fetch` / `kovo.bind` / `kovo.diff`): no v1
  *      `kovo.http`, no `role:` tag, no `adoptRecordedValue`;
  *   4. the rendered card teaches Pattern A (`L0 -> victimSetup -> L1` + unissued-int refusal), Pattern B (container /
- *      query-slot baseline + named outsider denial) and guards `if (!owner || !outsider || !anon)` before any send.
+ *      query-slot baseline + named outsider denial) and guards `if (!owner || !outsider)` before any send;
+ *   5. the cards of host-controlled rounds (tenancy `grant_veto` / `object_binding_gap`, RBAC `role_premise_gap`) never
+ *      coach a hand-coded anonymous control: the host synthesizes it, so no `anon` user and no `control:` diff arm.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -18,7 +20,9 @@ import { after, describe, it } from 'node:test'
 import type { ProofScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { KovoRunRecipeCards } from '../src/server/engine/coding-swarm/kovo-run-prove-render.ts'
 import { renderProveRun } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { GRANT_VETO_CARD } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/grant-veto.ts'
 import { OBJECT_BINDING_GAP_CARD } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/object-binding-gap.ts'
+import { ROLE_PREMISE_GAP_CARD } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/role-premise-gap.ts'
 import { KOVO_SDK_ERROR_DOCS } from '../src/server/verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import { proveReq } from './helpers/prove-render-req.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
@@ -145,7 +149,7 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
       assert.ok(example.includes(v2), `card example uses ${v2}`)
   })
 
-  it('the rendered card teaches Pattern A, Pattern B and the explicit owner / outsider / anon guard', () => {
+  it('the rendered card teaches Pattern A, Pattern B and the explicit owner / outsider guard', () => {
     const card = KOVO_SDK_ERROR_DOCS['errors/object_binding_gap.md']!()
     for (const lesson of [
       'Pattern A',
@@ -154,8 +158,18 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
       'Pattern B',
       'query slot',
       'attackerBaseline: await outsider.fetch(scoped)',
-      'if (!owner || !outsider || !anon) throw',
+      'if (!owner || !outsider) throw',
     ])
       assert.ok(card.includes(lesson), `rendered card teaches ${lesson}`)
+  })
+
+  it('host-controlled round cards leave the anonymous control to the host (no hand-coded anon arm)', () => {
+    for (const card of [GRANT_VETO_CARD, OBJECT_BINDING_GAP_CARD, ROLE_PREMISE_GAP_CARD]) {
+      const { example } = card
+      assert.doesNotMatch(example, /\banon\b|'anonymous'/, `${card.kind}: no hand-coded anonymous user`)
+      assert.doesNotMatch(example, /\bcontrol\s*:/, `${card.kind}: no scripted control arm in kovo.diff`)
+      assert.match(example, /kovo\.diff\(\{[^]*\bprobe: \(\) =>/, `${card.kind}: the probe runs inside kovo.diff`)
+      assert.ok(example.includes('the host'), `${card.kind}: names the host-sent anonymous control`)
+    }
   })
 })

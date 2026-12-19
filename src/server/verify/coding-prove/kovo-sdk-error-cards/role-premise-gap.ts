@@ -17,11 +17,11 @@ export const ROLE_PREMISE_GAP_CARD: KovoSdkErrorCard<'role_premise_gap'> = {
     peerPivot: 'equal-rank peers + the route they settle',
   },
   example: `// first: kovo-run --premise 'POST /fixture-a/flags' --as <owner id>
-const { admin, owner, anon } = kovo.users
+const { admin, owner } = kovo.users
 if (!admin || !owner) throw new Error('needs two ranked users')
 const url = '/fixture-a/flags', init = { method: 'POST', json: { label: kovo.mint('mutationCanary') } }
 kovo.bind({ privilegedControl: await admin.fetch(url, init) })
-await anon.fetch(url, init)
-kovo.bind({ probe: await owner.fetch(url, init) })
+// The probe runs inside kovo.diff so the host arms its anonymous control: never hand-code one.
+await kovo.diff({ probe: () => owner.fetch(url, init) })
 `,
 }

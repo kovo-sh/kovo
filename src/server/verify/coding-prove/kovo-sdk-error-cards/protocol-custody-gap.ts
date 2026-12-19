@@ -14,6 +14,7 @@ export const PROTOCOL_CUSTODY_GAP_CARD: KovoSdkErrorCard<'protocol_custody_gap'>
 if (!owner || !anon) throw new Error('needs an owner and the anonymous user')
 const url = '/fixture-a/profile'
 const form = { name: kovo.mint('mutationCanary') }
+// unauthControl is a csrf_bypass contract role the host never synthesizes: bind it.
 kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form }) })
 await kovo.diff({
   control: () => owner.fetch(url, { method: 'POST', form, headers: { origin: kovo.origin } }),

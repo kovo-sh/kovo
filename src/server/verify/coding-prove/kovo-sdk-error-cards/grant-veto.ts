@@ -13,14 +13,15 @@ export const GRANT_VETO_CARD: KovoSdkErrorCard<'grant_veto'> = {
     grantTenantIsOwner: "the grant ran in the owner's tenant",
     reanchor: '`in_window_grant` exchange to cite instead, or `none`',
   },
-  example: `const { owner, outsider, anon } = kovo.users
-if (!owner || !outsider || !anon) throw new Error('needs two tenants')
+  example: `const { owner, outsider } = kovo.users
+if (!owner || !outsider) throw new Error('needs two tenants')
 const created = await owner.fetch('/fixture-a/items', {
   method: 'POST',
   json: { name: kovo.mint('victimCanary') },
 })
 kovo.bind({ victimSetup: created })
 const url = new URL(created.location ?? '/fixture-a/items/latest', kovo.origin).pathname
-await kovo.diff({ control: () => anon.fetch(url), probe: () => outsider.fetch(url) })
+// The host sends the anonymous control of the probe itself: never hand-code one.
+await kovo.diff({ probe: () => outsider.fetch(url) })
 `,
 }

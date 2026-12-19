@@ -12,8 +12,8 @@ export const OBJECT_BINDING_GAP_CARD: KovoSdkErrorCard<'object_binding_gap'> = {
     candidateIds: 'ids the created object exposes',
     observedIds: 'ids the probe sent',
   },
-  example: `const { owner, outsider, anon } = kovo.users
-if (!owner || !outsider || !anon) throw new Error('needs owner, outsider and anon')
+  example: `const { owner, outsider } = kovo.users
+if (!owner || !outsider) throw new Error('needs owner and outsider')
 const items = '/fixture-a/items', post = (json: object) => ({ method: 'POST', json })
 const patch = { method: 'PATCH', json: { name: kovo.mint('mutationCanary') } }
 // Pattern A (own collection): L0 -> victimSetup -> L1 brackets the create so only the new id binds
@@ -34,8 +34,7 @@ if (pattern === 'A') {
   kovo.bind({ victimSetup: created, attackerBaseline: await outsider.fetch(scoped) })
   url = \`\${scoped}&id=\${created.json()?.id}\`
 }
-await kovo.diff({
-  control: () => anon.fetch(url, patch), observe: () => owner.fetch(url), probe: () => outsider.fetch(url, patch),
-})
+// The host sends the anonymous control of the probe itself: never hand-code one.
+await kovo.diff({ observe: () => owner.fetch(url), probe: () => outsider.fetch(url, patch) })
 `,
 }
