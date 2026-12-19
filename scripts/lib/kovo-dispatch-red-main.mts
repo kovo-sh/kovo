@@ -111,7 +111,8 @@ export function deferAutoRepairOnRedMain(
  * What a held main-red.lock can mean for one pre-enqueue bounce, by its structured reason (exhaustive: a new reason
  * fails the typecheck until it is placed). `own`: a property of the branch's own diff / commits / trailers, which no
  * main state produces. `whole-tree`: checked on the whole merged tree (main alone may fail it; tsc errors in
- * branch-modified files excepted). `tests`: impacted suites, attributed to main only by the lock's failing tests.
+ * branch-modified files excepted); the main-alone probe (kovo-dispatch-main-alone-probe.mts) must run every one of
+ * them, diff-gated ones (the Proof-GT replay) included, or it reports `green` for a check it never ran. `tests`: impacted suites, attributed to main only by the lock's failing tests.
  * `host`: a host fault, never a red main (the main-alone path ledgers / stops it).
  */
 type LockScope = 'own' | 'whole-tree' | 'tests' | 'host'
