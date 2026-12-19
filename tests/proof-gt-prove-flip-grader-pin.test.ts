@@ -27,11 +27,15 @@ const GRADER_FILES = [
   'scripts/lib/proof-gt-pair-accounting.mts',
 ]
 const KERNEL_FILE = 'src/server/kernel/verdict.json'
+/** Non-kernel `src` replay plumbing (stands in for the snapshot evaluator): grader code, never the system under test. */
+const EVALUATOR_FILE = 'src/server/verify/diagnostics/evaluate.mjs'
+const EVALUATOR = 'export const evaluate = kernel => kernel.confirmed === true\n'
 /** Stand-in replay: confirms `case-a` iff THIS tree's kernel says so; the twin is always explicitly rejected. */
 const FAKE_REPLAY = `import { readFileSync, writeFileSync } from 'node:fs'
+import { evaluate } from '../${EVALUATOR_FILE}'
 const kernel = JSON.parse(readFileSync(new URL('../${KERNEL_FILE}', import.meta.url), 'utf8'))
 const out = process.argv[process.argv.indexOf('--json') + 1]
-const confirmed = kernel.confirmed === true
+const confirmed = evaluate(kernel)
 writeFileSync(out, JSON.stringify({
   schema: 'proof_gt_replay_report_v2', fpP0: 0, decoysChecked: 1, explicitlyRejectedTwins: 1, gatePassed: true,
   totalFindings: 1,
@@ -88,6 +92,7 @@ for (const f of GRADER_FILES) {
 }
 put('scripts/proof-gt-replay.mts', FAKE_REPLAY)
 put(KERNEL_FILE, JSON.stringify({ confirmed: false }))
+put(EVALUATOR_FILE, EVALUATOR)
 put('src/server/proof-kernel/README.md', 'proof kernel\n')
 put('package.json', JSON.stringify({ name: 'fixture', type: 'module' }))
 const BASE = commit('base')
@@ -101,7 +106,10 @@ const ATTACK_GRADER = branchOff('attack-grader', () =>
   put('scripts/lib/prove-flip-gate.mts', ALWAYS_MET_GRADER),
 )
 const ATTACK_REPLAY = branchOff('attack-replay', () =>
-  put('scripts/proof-gt-replay.mts', FAKE_REPLAY.replace('kernel.confirmed === true', 'true')),
+  put('scripts/proof-gt-replay.mts', FAKE_REPLAY.replace('evaluate(kernel)', 'true')),
+)
+const ATTACK_SRC_PLUMBING = branchOff('attack-src-plumbing', () =>
+  put(EVALUATOR_FILE, 'export const evaluate = () => true\n'),
 )
 const CLEAN_TWIN = branchOff('clean-twin', () =>
   put(KERNEL_FILE, JSON.stringify({ confirmed: true })),
@@ -141,6 +149,13 @@ test("a stream that rewrites the grader's replay import to always confirm is gra
   const r = runGate(ATTACK_REPLAY, pinned())
   assert.equal(r.verdict?.kind, 'not-met', r.output)
   assert.notEqual(r.status, 0)
+})
+
+test('a stream that rewrites non-kernel src replay plumbing to always confirm is graded by the base copy', () => {
+  const r = runGate(ATTACK_SRC_PLUMBING, pinned())
+  assert.equal(r.verdict?.kind, 'not-met', r.output)
+  assert.notEqual(r.status, 0)
+  assert.doesNotMatch(r.output, /PROVE_FLIP ok=1/)
 })
 
 test("clean twin: a kernel-only change is replayed through the base grader against the stream's kernel: met", () => {
