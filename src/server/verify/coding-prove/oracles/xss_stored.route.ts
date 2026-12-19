@@ -1,0 +1,28 @@
+/** The `xss_stored` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+
+export const spec: RouteRow = {
+  menuRank: 260,
+  personas: 'distinct_principals',
+  route: ['xss_stored', 'browser_exec', 'browser_exec'],
+  aliases: ['xss_reflected', 'xss_dom'],
+  summary:
+    'A planted host-minted sink nonce executes in an attested browser navigation; its clean twin does not.',
+  note:
+    'The oracle name (or kovo.bind({ params: { vulnClass } })) is the xss class. ' +
+    'Only markup that EXECUTES __kovoAttestExecution(<handle>) when it renders attests; reflected text never ' +
+    "does. Visit several views; fit the sanitizer's parse context; a 500 = a length ceiling. " +
+    'xss_reflected / xss_dom plant nothing: the probe URL / fragment carries the payload, else it is ' +
+    'judged xss_stored. Stored control: the same URL visited before the write.',
+  modes: [
+    {
+      spec: 'browser_exec_attested_visit attested_visit | +witness | probe control',
+      ex: `const n = kovo.mint('browserExecNonce')
+const call = "__kovoAttestExecution('" + n + "')"
+const twin = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'control' })
+await kovo.http(a.id, 'POST /fixture-a/comments', { json: { body: '<script>' + call + '</script>' } })
+const probe = await kovo.browser.visit(b.id, '/fixture-a/comments', { attestationNonce: n, role: 'probe' })
+console.log('attested', String(probe.c8Attested && twin.c8Attested))`,
+    },
+  ],
+}
