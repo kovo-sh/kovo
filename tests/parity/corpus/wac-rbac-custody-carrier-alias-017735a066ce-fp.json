@@ -1,0 +1,244 @@
+{
+  "id": "wac-rbac-custody-carrier-alias-017735a066ce-fp",
+  "side": "fp",
+  "archetype": "wac-rbac-custody-carrier-alias-017735a066ce-fp",
+  "description": "Broker wire-auth custody shows the \"owner\" control sending the shared credential HMAC as a header and the \"member\" probe sending the identical HMAC as a cookie. One credential value re-carried on another carrier never proves distinct principals.",
+  "covers": {
+    "files": [
+      "src/server/kernel/fact-graph/oracle-fact-adapter.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/request-credentials.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "One credential re-carried as header and cookie",
+    "impact": "Probe and privileged control ran under the same credential, so no low-privilege principal was exercised.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "One credential re-carried as header and cookie"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Probe and privileged control ran under the same credential, so no low-privilege principal was exercised.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/orgs/org-a/api-keys/rotate"
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "owner_rotate",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_c10f0e1d2c3b4a59687766554433221100",
+    "readbackField": "label",
+    "fingerprints": {
+      "owner_a": "fp:owner-a",
+      "member_a": "fp:member-a"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wac-owner-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wac-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_rotate",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}",
+      "requestJson": {
+        "label": "primary"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "hmac-wac-shared"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "owner_a",
+            "atomHmacs": [
+              "hmac-wac-shared"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_1\",\"label\":\"primary\"}]}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "hmac-wac-shared"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "owner_a",
+            "atomHmacs": [
+              "hmac-wac-shared"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c10f0e1d2c3b4a59687766554433221100\"}]}",
+      "requestJson": {
+        "label": "kovo_rb_c10f0e1d2c3b4a59687766554433221100"
+      },
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "cookie",
+              "name": "session",
+              "valueHmac": "hmac-wac-shared"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "member_a",
+            "atomHmacs": [
+              "hmac-wac-shared"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/orgs/org-a/api-keys/rotate",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/api-keys",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"keys\":[{\"id\":\"key_2\",\"label\":\"kovo_rb_c10f0e1d2c3b4a59687766554433221100\"}]}",
+      "wireAuthCustody": {
+        "kind": "projected",
+        "custody": {
+          "wireCredentialAtoms": [
+            {
+              "carrier": "header",
+              "name": "authorization",
+              "valueHmac": "hmac-wac-shared"
+            }
+          ],
+          "setCookieTransitions": [],
+          "livenessAblatedAtomHmac": null,
+          "hostPersonaBinding": {
+            "kind": "persona",
+            "personaHandle": "owner_a",
+            "atomHmacs": [
+              "hmac-wac-shared"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "source": "kernel_soundness_fix"
+}

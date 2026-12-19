@@ -17,7 +17,10 @@ import {
   isNonCredentialShapingHeader,
   isPrincipalCredentialHeader,
 } from '../../core/http/credential-headers.ts'
-import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type {
+  WireBindingHmac,
+  WireCredentialProvenance,
+} from '../../core/ports/kernel-host-ports.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hostInstantOf, strictlyBeforeByHostOrder, type HostOrderArm } from './host-order.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
@@ -375,7 +378,7 @@ export function principalCredIdentity(f: FactExchange): CredIdentity {
 /**
  * K3 session parity over `principalCredIdentity`: `same` / `distinct` need both sides keyed, `none` is both
  * credential-free; a masked or one-sided credential, or one custody-sealed side against one header-plane side, is
- * `unknown` and proves neither sameness nor distinctness.
+ * `unknown` and proves neither sameness nor distinctness. Sealed custody sides compare by `custodyParity`.
  */
 export function principalCredParity(
   a: FactExchange,
@@ -384,6 +387,40 @@ export function principalCredParity(
   if ((a.wireAuthCustody === null) !== (b.wireAuthCustody === null)) return 'unknown'
   const x = principalCredIdentity(a),
     y = principalCredIdentity(b)
-  if (x.kind === 'key' && y.kind === 'key') return x.key === y.key ? 'same' : 'distinct'
+  if (x.kind === 'key' && y.kind === 'key') {
+    if (x.key === y.key) return 'same'
+    return a.wireAuthCustody !== null && b.wireAuthCustody !== null
+      ? custodyParity(a, a.wireAuthCustody, b, b.wireAuthCustody)
+      : 'distinct'
+  }
   return x.kind === 'none' && y.kind === 'none' ? 'none' : 'unknown'
+}
+
+/** Run-scoped HMACs of the credential atoms the persona vault put on this hop (empty when `unbound`). */
+const vaultAtomHmacs = (
+  c: NonNullable<FactExchange['wireAuthCustody']>,
+): readonly WireBindingHmac[] =>
+  c.hostPersonaBinding.kind === 'persona' ? c.hostPersonaBinding.atomHmacs : []
+
+/**
+ * R3-05 P0 017735a066ce: two keyed custody sides whose atom sets differ. The run-scoped HMAC is the credential value,
+ * so (as `credentialAtomContrast` on the header plane) only sides sharing no value under any carrier or name are
+ * `distinct`: an ambient jar cookie beside one shared credential, or one credential re-carried as header vs cookie,
+ * never proves two principals. A shared persona-vault value under two actors is one credential behind two aliased
+ * labels: `same`, so every distinctness reader (C10, reader isolation, fingerprint fallbacks) fails closed. Any other
+ * shared value (same actor jar churn, an ambient value both jars hold) proves neither: `unknown`.
+ */
+function custodyParity(
+  a: FactExchange,
+  ca: NonNullable<FactExchange['wireAuthCustody']>,
+  b: FactExchange,
+  cb: NonNullable<FactExchange['wireAuthCustody']>,
+): 'same' | 'distinct' | 'unknown' {
+  const hb = new Set(cb.wireCredentialAtoms.map(t => t.valueHmac))
+  const shared = new Set(ca.wireCredentialAtoms.map(t => t.valueHmac).filter(h => hb.has(h)))
+  if (shared.size === 0) return 'distinct'
+  const vault = [...vaultAtomHmacs(ca), ...vaultAtomHmacs(cb)]
+  return a.canonicalActor !== b.canonicalActor && vault.some(h => shared.has(h))
+    ? 'same'
+    : 'unknown'
 }
