@@ -2,13 +2,16 @@
  * `kovo.http` carriers of realm form / binary values (`layer: verify`): the ONE place a realm `FormData`, `Blob` /
  * `File` or `URLSearchParams` at a request carrier key becomes wire data, read from host-owned snapshots only.
  *   - Handle admission (`HTTP_CARRIER_HANDLES`): a value at `args[i].body` / `.query` / `.form` crosses the membrane by
- *     reference only when a host registry resolves it (trap-free); everything else is a plain own-data copy.
+ *     reference only when a host registry resolves it, or it is a non-plain realm shim the carrier then refuses by name
+ *     (trap-free); everything else is a plain own-data copy.
  *   - `{ body: fd }` is the `multipart` carrier and `{ body: blob }` a byte `body` (`realmBodyCarrierOf`).
  *   - An empty file control (what `new FormData(form)` holds for an unfilled `<input type=file>`: an empty, unnamed
  *     `File`) means "no file chosen" and is skipped by every carrier.
  *   - `{ form: fd }`, `{ query: fd }` and `new URLSearchParams(fd)` share one url-encoded projection
  *     (`formUrlencodedPairsOf`): text entries verbatim, any non-empty `File` refused (no url-encoded form).
  *   - A realm `Blob` / `File` at `form` / `query` is refused, never the silent empty body a plain copy would send.
+ *   - Any other non-plain realm shim at a carrier key (a realm `URL` / `TextEncoder`), or a host non-plain copy (a
+ *     `Date`), is refused as `sandbox_api_misuse` by name, never flattened to its (empty) own data.
  * The browser's `<input type=file>` carrier (`browserInputFilesOf`: in-memory upload records) lives here too.
  */
 import { isUtf8 } from 'node:buffer'
@@ -22,7 +25,11 @@ import {
   RequestCarrierError,
 } from '../../protocol/request-body-encoder.ts'
 import { ProveHttpBodyError, type ProveMultipartPart } from './prove-http-body.ts'
-import { realmShimHandles, type RealmSnapshotKey } from './prove-realm-snapshot.ts'
+import {
+  realmShimHandles,
+  scriptFreeDataOf,
+  type RealmSnapshotKey,
+} from './prove-realm-snapshot.ts'
 import {
   isRealmBinaryShim,
   realmBinarySnapshotOf,
@@ -100,6 +107,14 @@ export function carrierSearchParamsOf(v: unknown): URLSearchParams | undefined {
   const host = hostSearchParamsOf(v)
   if (host !== undefined) return host
   const snap = v !== null && typeof v === 'object' ? realmBinarySnapshotOf(v) : undefined
+  if (snap === undefined && v !== null && typeof v === 'object' && !isPlainData(v)) {
+    const ctor = scriptFreeDataOf(Reflect.getPrototypeOf(v), 'constructor')
+    const name = scriptFreeDataOf(ctor, 'name')
+    throw new RequestCarrierError(
+      `a ${typeof name === 'string' && name !== '' ? name : 'non-plain'} object is not a request carrier; pass ` +
+        'a plain object, URLSearchParams or FormData (a <form> element: new FormData(form))',
+    )
+  }
   if (snap === undefined) return undefined
   switch (snap.kind) {
     case 'form':
@@ -125,39 +140,47 @@ function hasProxyFreeChain(v: object): boolean {
   return true
 }
 
-/** How the membrane treats a value at a request-object path: a handle a host registry resolves, or a plain copy. */
+/** Plain data on a Proxy-free chain: an array, or an object whose prototype is `null` or a realm's root prototype
+ *  (`Object.prototype` of the host or the proof realm). Trap-free: `isProxy` gates every prototype step. */
+function isPlainData(v: object): boolean {
+  if (!hasProxyFreeChain(v) || Array.isArray(v)) return true
+  const proto = Reflect.getPrototypeOf(v)
+  return proto === null || Reflect.getPrototypeOf(proto) === null
+}
+
+/** How the membrane treats a value at a request-object path: a handle a host registry resolves, a non-plain object no
+ *  registry resolves (kept by identity so `carrierSearchParamsOf` refuses it by name), or a plain copy. */
 type CarrierHandle =
   | { readonly kind: 'search_params' }
   | { readonly kind: 'realm_binary' }
-  | { readonly kind: 'copy'; readonly why: 'not_a_carrier' | 'unregistered' | 'proxy_in_chain' }
+  | { readonly kind: 'unresolved_object' }
+  | { readonly kind: 'copy'; readonly why: 'not_a_carrier' | 'plain_data' | 'proxy_in_chain' }
 
 /** A request-object key whose value may name a realm handle (`args[i].body` / `.query` / `.form`). */
 const isCarrierPath = (path: readonly RealmSnapshotKey[]): boolean =>
   path.length === 2 && (path[1] === 'body' || path[1] === 'query' || path[1] === 'form')
 
-/** The one handle-admission decision, in trap-free order: the carrier key, then registry membership (`hostSearchParamsOf`
- *  / a `WeakMap` lookup never runs script code), then a Proxy-free prototype chain (the snapshot policy and host
- *  encoders walk it next). A realm `Blob` / `FormData` crosses at every carrier key so `carrierSearchParamsOf` /
- *  `realmBodyCarrierOf` project or refuse it by name; no script code runs on the host queue for any value. */
+/** The one handle-admission decision, trap-free: the carrier key, a Proxy-free prototype chain (the snapshot policy
+ *  and host encoders walk it next), then registry membership (`hostSearchParamsOf` / a `WeakMap` lookup never runs
+ *  script code). A realm `Blob` / `FormData` crosses at every carrier key so `carrierSearchParamsOf` /
+ *  `realmBodyCarrierOf` project or refuse it by name, as does any other non-plain realm shim (refused); no script
+ *  code runs on the host queue for any value. */
 function carrierHandleOf(v: object, path: readonly RealmSnapshotKey[]): CarrierHandle {
   if (!isCarrierPath(path)) return { kind: 'copy', why: 'not_a_carrier' }
-  const resolved: CarrierHandle =
-    hostSearchParamsOf(v) !== undefined
-      ? { kind: 'search_params' }
-      : isRealmBinaryShim(v)
-        ? { kind: 'realm_binary' }
-        : { kind: 'copy', why: 'unregistered' }
-  if (resolved.kind !== 'copy' && !hasProxyFreeChain(v))
-    return { kind: 'copy', why: 'proxy_in_chain' }
-  return resolved
+  if (!hasProxyFreeChain(v)) return { kind: 'copy', why: 'proxy_in_chain' }
+  if (hostSearchParamsOf(v) !== undefined) return { kind: 'search_params' }
+  if (isRealmBinaryShim(v)) return { kind: 'realm_binary' }
+  return isPlainData(v) ? { kind: 'copy', why: 'plain_data' } : { kind: 'unresolved_object' }
 }
 
-/** Only a carrier's host registry admits a handle by reference; every other value becomes a plain copy. */
+/** A carrier's host registry (or a non-plain shim the carrier refuses) admits a handle by reference; every other
+ *  value becomes a plain copy. */
 export const HTTP_CARRIER_HANDLES = realmShimHandles((v, path) => {
   const handle = carrierHandleOf(v, path)
   switch (handle.kind) {
     case 'search_params':
     case 'realm_binary':
+    case 'unresolved_object':
       return true
     case 'copy':
       return false
