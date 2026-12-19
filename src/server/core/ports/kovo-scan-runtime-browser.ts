@@ -1,0 +1,232 @@
+/** KovoScanRuntime port shapes: rendered-browser steps, attestation, visit results, and source leads (re-exported by `kovo-scan-runtime.ts`). */
+import type { PageBundleArchive, RuntimeSharedPlaneBinding } from './kovo-scan-runtime-proof.ts'
+
+/** One interactive step of a rendered browser session (selectors are CSS; values never leave the browser). */
+export type RuntimeBrowserStep =
+  | { readonly kind: 'click'; readonly selector: string }
+  /** Pointer hover over the element (tooltip / mouseover-rendered DOM). */
+  | { readonly kind: 'hover'; readonly selector: string }
+  | { readonly kind: 'fill'; readonly selector: string; readonly value: string }
+  | { readonly kind: 'waitForSelector'; readonly selector: string; readonly timeoutMs?: number }
+  | { readonly kind: 'selectOption'; readonly selector: string; readonly value: string }
+  | { readonly kind: 'waitForXhr'; readonly urlPattern?: string; readonly timeoutMs?: number }
+  /** Same-page navigation to an absolute in-scope URL. */
+  | { readonly kind: 'navigate'; readonly url: string }
+  /** Full rendered DOM written to the visit's scratch dir (requires {@link RuntimeBrowserVisitOptions.scratch}). */
+  | { readonly kind: 'domSnapshot' }
+  /** In-memory screened upload into one `<input type="file">` (never a host path); see {@link RuntimeBrowserInputFile}. */
+  | {
+      readonly kind: 'setInputFiles'
+      readonly selector: string
+      readonly files: readonly RuntimeBrowserInputFile[]
+    }
+
+/** One in-memory upload file: basename-only name, RFC 6838 media type, and UTF-8 text or canonical base64 bytes. */
+export interface RuntimeBrowserInputFile {
+  readonly name: string
+  readonly mimeType: string
+  readonly content: string
+  readonly encoding: 'utf8' | 'base64'
+}
+
+/** Host scratch dir a visit persists its HAR JSONL / DOM snapshots into, plus the container-visible twin. */
+export interface RuntimeBrowserScratch {
+  readonly dir: string
+  readonly containerDir: string
+  /** Run-shared plane every captured frame's request template is appended to (`<shared>/wire-index.jsonl`). */
+  readonly shared: RuntimeSharedPlaneBinding
+  /** The round's run-shared bundle archive: every in-scope script chunk the visit loads is persisted into it. */
+  readonly bundles: PageBundleArchive
+  readonly onCounter?: ((name: string, delta?: number) => void) | undefined
+}
+
+export interface RuntimeBrowserVisitOptions {
+  /** Wall-clock bound of the whole visit; the lease is torn down when it fires. */
+  readonly timeoutMs?: number
+  /** Request host-minted isolated-world execution attestation (C-8) for this visit. */
+  readonly attest?: boolean
+  /** Caller cancellation (e.g. the proof round); aborting tears the browser lease down. */
+  readonly signal?: AbortSignal
+  /** Persist every captured wire frame (`<visitId>.jsonl`) and DOM snapshot under this scratch dir. */
+  readonly scratch?: RuntimeBrowserScratch
+}
+
+/**
+ * Scrubbed request-body template of one wire-tapped browser request: the value-free decoded argument `shape` and the
+ * exact-scrubbed + key-redacted body `preview` (bounded by the WireTap's frame capture budget; `truncated` when cut).
+ */
+export interface RuntimeBrowserRequestBody {
+  readonly mediaType: string
+  readonly shape: string | null
+  readonly preview: string
+  readonly truncated: boolean
+}
+
+/**
+ * A same-origin XHR/fetch exchange the rendered page issued (wire-tap), secret-scrubbed. When the visit captured wire
+ * frames (bound scratch) it also carries the request template: the codec-decoded `operationKey`
+ * (`METHOD path[#<protocol opId>]`) + `transport`, every request header NAME with only allowlisted protocol header
+ * values (all other values, and every credential-bearing one, are `[redacted]`), and the scrubbed `requestBody`.
+ */
+export interface RuntimeBrowserExchange {
+  readonly method: string
+  readonly url: string
+  readonly status: number | null
+  readonly mediaType?: string
+  readonly bodyPreview?: string
+  readonly operationKey?: string
+  readonly transport?: string
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly requestBody?: RuntimeBrowserRequestBody
+}
+
+export interface RuntimeBrowserStepOutcome {
+  /** The requested step's canonical camelCase `kind`, echoed verbatim. */
+  readonly kind: RuntimeBrowserStep['kind']
+  readonly ok: boolean
+  readonly detail?: string
+  /** Container-visible scratch path of a `domSnapshot` step's rendered DOM. */
+  readonly path?: string
+}
+
+/** Host C-8 attestor snapshot of one armed visit (`BrowserExecutionAttestation` minus the nonce + sink tags). */
+export interface RuntimeBrowserAttestation {
+  readonly verified: boolean
+  readonly callbackCount: number
+  readonly rejectedAttempts: number
+  /** Origin of the frame that presented the nonce; `null` when none did. */
+  readonly frameOrigin: string | null
+  /** Host clock of the callback `frameOrigin` came from (else the first verified one); `null` when none arrived. */
+  readonly attestedAtMs: number | null
+  /**
+   * Every verified callback's scrubbed `(frameUrl, runtimeOrigin)` tuple in arrival order, up to the attestor's sink
+   * ceiling (`callbackCount > callbacks.length` marks the overflow).
+   */
+  readonly callbacks: readonly RuntimeBrowserAttestedCallback[]
+  /** Host outcome of the visit's C-8 short alias (its post-navigation collision check). */
+  readonly shortAlias: RuntimeBrowserShortAlias
+  /** Calls presenting another armed nonce of the run (never counted in `rejectedAttempts`), by ledger standing. */
+  readonly priorNonceCalls: RuntimeBrowserPriorNonceCalls
+}
+
+/**
+ * Settled-nonce ledger tally of one visit's calls that presented ANOTHER armed nonce of the same run (a prior round's
+ * stored payload): `settled` ones carry the latest ledger settle clock among them; `unsettled` = that nonce's visit
+ * was still in flight when the call arrived (concurrent custody: a clean twin then fails closed as a quiesce breach).
+ */
+export interface RuntimeBrowserPriorNonceCalls {
+  readonly settled: number
+  readonly unsettled: number
+  readonly latestSettledAtMs: number | null
+}
+
+/** Binding a verified C-8 callback came through: the long binding or the run's collision-checked 2-char alias. */
+export type RuntimeBrowserBindingChannel = 'isolated_binding' | 'isolated_short_binding'
+
+/**
+ * C-8 short-alias outcome: `pending` until the post-navigation window check, then `intact` or `collided` (a page
+ * global shadows the alias, or the check was unreadable). `voidedCalls` = alias calls that carried the armed nonce
+ * from an admitted frame yet were voided by the collision (also counted in `rejectedAttempts`): the payload executed.
+ */
+export type RuntimeBrowserShortAlias =
+  | { readonly status: 'unattached' | 'pending' | 'intact' }
+  | { readonly status: 'collided'; readonly voidedCalls: number }
+
+/** One verified C-8 callback: invoking frame URL + the executing context's host-read `self.origin`. */
+export interface RuntimeBrowserAttestedCallback {
+  readonly frameUrl: string
+  /** `null` only when the binding source exposed no frame to read (never for a real Playwright frame). */
+  readonly runtimeOrigin: string | null
+  readonly attestedAtMs: number
+  readonly channel: RuntimeBrowserBindingChannel
+}
+
+/** One brokered WireTap document hop of the visit's top-level navigation. */
+export interface RuntimeBrowserDocumentHop {
+  readonly url: string
+  readonly status: number
+}
+
+/**
+ * Host facts of a visit's document-referenced passive subresource gate: the first brokered document's byte size, every
+ * origin a subrequest was refused to (with its count), and each third-party `<script src>` / stylesheet the gate served
+ * with the SHA-256 of its pinned bytes (identical across a round's probe and control visits).
+ */
+export interface RuntimeBrowserSubresources {
+  readonly documentBytes: number | null
+  readonly denied: readonly { readonly origin: string; readonly count: number }[]
+  readonly pinned: readonly { readonly href: string; readonly sha256: string }[]
+  /**
+   * Best-effort CDP `Network.requestWillBeSent` initiator split (`parser` / `script` / `other`) of the requests Chromium
+   * issued to each refused origin; measurement only (gates nothing), absent when the page exposed no CDP channel.
+   */
+  readonly deniedInitiators?: readonly {
+    readonly origin: string
+    readonly parser: number
+    readonly script: number
+    readonly other: number
+  }[]
+}
+
+/**
+ * The visit's top-level document load as the WireTap brokered it: the requested URL, each native 3xx hop Chromium
+ * followed (documents keep their redirects), and the final document's URL + status. Secret-scrubbed.
+ */
+export interface RuntimeBrowserDocumentLoad {
+  readonly url: string
+  readonly finalUrl: string
+  readonly status: number
+  /** Every hop in order: the requested URL first, the rendered (non-3xx or unfollowed) document last. */
+  readonly hops: readonly RuntimeBrowserDocumentHop[]
+}
+
+/** Rendered (post-JS) page state from a real broker-proxied browser visit; zero credential material. */
+export interface RuntimeBrowserVisitResult {
+  readonly status: number | null
+  readonly finalUrl: string
+  readonly title: string
+  /** Redacted rendered DOM HTML; `domText` is the same value under its legacy name. */
+  readonly domText: string
+  readonly domHtml: string
+  /** True when the registered DOM snapshot ceiling clipped `domHtml` (the rendered page is longer). */
+  readonly domHtmlTruncated: boolean
+  /** XHR records the script does not see: report-window overflow plus records outside the approved origins. */
+  readonly exchangesOmitted: number
+  readonly exchanges: readonly RuntimeBrowserExchange[]
+  readonly console: readonly { readonly type: 'error' | 'warning'; readonly text: string }[]
+  readonly steps: readonly RuntimeBrowserStepOutcome[]
+  /** True ONLY when the host attestation binding received the visit's exact host-minted nonce. */
+  readonly c8Attested: boolean
+  /**
+   * Host attestor counters of an attestation-armed visit (relayed verbatim from the binding, never synthesised from
+   * `c8Attested`); `null` when the visit armed no attestation.
+   */
+  readonly c8Attestation: RuntimeBrowserAttestation | null
+  /** WireTap-brokered top-level document load; absent when no brokered exchange matched the requested URL. */
+  readonly documentLoad?: RuntimeBrowserDocumentLoad
+  /** Passive subresource gate facts; absent when the port drove no isolated scoped-browser visit. */
+  readonly subresources?: RuntimeBrowserSubresources
+  /**
+   * Lossless redacted wire frames of the visit (one JSONL record per frame), when a scratch dir was bound, plus the
+   * run-shared append-only wire index (`/kovo-shared/wire-index.jsonl`) every frame's request template joined.
+   */
+  readonly har?: { readonly path: string; readonly frames: number; readonly wireIndex: string }
+}
+
+/**
+ * One coding-swarm source lead (a worker's `kovo-board lead` post or a child's final text reply) handed to the host's
+ * durable run board at emission time, so it outlives the in-memory `SwarmBoard` / worker pool teardown.
+ */
+export interface RuntimeSourceLead {
+  readonly workerId: string
+  /** The emitting session's role mode (`audit` / `verify` child, or `root`). */
+  readonly mode: string
+  /** The emitting worker's leased area. */
+  readonly area: string
+  /** The `kovo-board lead` hand-off area; `null` for a final reply. */
+  readonly targetArea: string | null
+  readonly text: string
+  /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
+  readonly source: 'board_lead' | 'final_reply' | 'wire_fact'
+}
+
