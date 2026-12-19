@@ -17,6 +17,7 @@ import type {
   WireCsrfBinding,
 } from '../src/server/core/ports/kernel-host-ports.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
+import type { HydratableEntry } from '../src/server/kernel/ir/transcript-entry.ts'
 import type {
   IntraTenantRbacInput,
   IntraTenantRbacVerdict,
@@ -46,7 +47,11 @@ const CUSTODY: HostWireAuthCustody = {
   hostPersonaBinding: { kind: 'persona', personaHandle: 'alice', atomHmacs: [hmac('a')] },
 } as HostWireAuthCustody
 
-const REQUEST: KernelBrokerRequestPort = { origin: ORIGIN, method: 'POST', pathAndQuery: '/api/notes' }
+const REQUEST: KernelBrokerRequestPort = {
+  origin: ORIGIN,
+  method: 'POST',
+  pathAndQuery: '/api/notes',
+}
 const EXCHANGE: KernelBrokerExchangePort & { readonly bodyTruncated: boolean } = {
   method: 'POST',
   origin: ORIGIN,
@@ -145,7 +150,9 @@ describe('ABN R7: HostFactLog broker ingest + stored-replay hydration', () => {
     assert.deepEqual(fact?.csrfWireBinding, CSRF)
     assert.deepEqual(fact?.wireAuthCustody, CUSTODY)
     // The rebuilt log projects the same receipt entry the missing-auth settlement reads.
-    const entry = rebuilt.toReceiptTranscript().entries.find(e => e.exchangeId === rec.exchangeId)
+    const entry = (rebuilt.toReceiptTranscript().entries ?? []).find(
+      e => e.exchangeId === rec.exchangeId,
+    ) as Pick<HydratableEntry, 'csrfWireBinding' | 'wireAuthCustody'> | undefined
     assert.deepEqual(entry?.csrfWireBinding, CSRF)
     assert.deepEqual(entry?.wireAuthCustody, CUSTODY)
   })

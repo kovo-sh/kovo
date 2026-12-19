@@ -477,7 +477,6 @@ const TRANSCRIPT_PASSTHROUGH_KEYS = [
 ] as const
 
 const STORE_HOST_ENTRY_KEYS = [
-  ...HOST_WIRE_BINDING_KEYS, // ABN R7: a stored replay hydrates the broker wire custody its host entry sealed
   'binaryUploadCanariesCarried',
   'armProvenance',
   'observedResponseDigests',
@@ -1895,6 +1894,11 @@ export class HostFactLog {
       log.recordExchange(
         omitUndefined({
           ...pickKeys(hostEntry, STORE_HOST_ENTRY_KEYS),
+          // ABN R7: a stored replay hydrates the broker wire custody its host entry sealed.
+          ...pickKeys(
+            hostEntry as Pick<HydratableEntry, HostWireBindingKey> | undefined,
+            HOST_WIRE_BINDING_KEYS,
+          ),
           seq: record.seq,
           exchangeId: record.exchangeId,
           op: record.op,
