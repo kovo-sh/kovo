@@ -52,7 +52,9 @@ function run(name: string, changed: string[], opts: { bundle: boolean; exit: num
   const env = { ...process.env, KOVO_PROOF_GT_CASSETTES_DIR: dir, STUB_EXIT: String(opts.exit) }
   const lines: string[] = []
   const fail = proofGtReplayFailure(wt, changed, { env, log: l => lines.push(l) })
-  const argv = existsSync(argvFile) ? (JSON.parse(readFileSync(argvFile, 'utf8')) as string[]) : null
+  const argv = existsSync(argvFile)
+    ? (JSON.parse(readFileSync(argvFile, 'utf8')) as string[])
+    : null
   return { fail, lines, argv, bundle: join(dir, 'latest.jsonl.gz'), wt, env }
 }
 
@@ -64,8 +66,15 @@ test('a non-kernel diff skips the replay cleanly (no spawn, no line)', () => {
 })
 
 test('a kernel diff with the bundle runs proof-gt-replay --fail-on-fp and passes on exit 0', () => {
-  for (const changed of [[KERNEL_FILE], ['src/server/kernel/x.ts'], ['scripts/kernel-manifest.json']]) {
-    const r = run(`kernel-pass-${changed[0]!.replace(/\W/g, '_')}`, changed, { bundle: true, exit: 0 })
+  for (const changed of [
+    [KERNEL_FILE],
+    ['src/server/kernel/x.ts'],
+    ['scripts/kernel-manifest.json'],
+  ]) {
+    const r = run(`kernel-pass-${changed[0]!.replace(/\W/g, '_')}`, changed, {
+      bundle: true,
+      exit: 0,
+    })
     assert.equal(r.fail, null)
     assert.deepEqual(r.argv, ['--cassettes', r.bundle, '--fail-on-fp'])
     assert.equal(r.lines.length, 1)
@@ -86,7 +95,10 @@ test('a kernel diff fails closed with reason proof-gt-replay on a non-zero exit'
     assert.ok(verdict?.kind === 'conclusive' && !verdict.value.ok)
     const result: PreEnqueueResult = verdict.value
     assert.deepEqual(parseTreeResult(JSON.stringify(result)), result)
-    assert.match(formatPreEnqueueLine('job=x', result), /^PRE_ENQUEUE_FAIL job=x reason=proof-gt-replay /)
+    assert.match(
+      formatPreEnqueueLine('job=x', result),
+      /^PRE_ENQUEUE_FAIL job=x reason=proof-gt-replay /,
+    )
   }
 })
 
