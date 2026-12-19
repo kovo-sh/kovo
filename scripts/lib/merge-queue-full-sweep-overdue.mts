@@ -4,11 +4,12 @@
  * `kovo-merge-hourly-sweep.timer` (scripts/install-merge-hourly-sweep-timer.sh) runs it. A lost / never-installed
  * timer would leave owed sweeps unrun with no signal, so status reports the oldest still-owed row once it is older
  * than FULL_SWEEP_OVERDUE_MS (one missed hourly tick + its 60s jitter + a sweep's wall clock). The obligation is read
- * through post-merge-full-sweep.mts `owedFullSweeps` (the runner's own reader); a ledger / git fault is reported as
- * FULL_SWEEP_STATUS_UNREADABLE, never as "nothing owed".
+ * through post-merge-full-sweep.mts `landedOwedFullSweeps` (owed rows reachable from their base; a --push tip origin
+ * rejected never landed, so it owes nothing); a ledger / git fault is reported as FULL_SWEEP_STATUS_UNREADABLE,
+ * never as "nothing owed".
  */
 import { assertNever } from './merge-infra-verdict.mts'
-import { owedFullSweeps } from './post-merge-full-sweep.mts'
+import { landedOwedFullSweeps } from './post-merge-full-sweep.mts'
 
 /** An owed sweep older than this means the hourly timer missed a tick (60 min cadence + jitter + sweep runtime). */
 const FULL_SWEEP_OVERDUE_MS = 90 * 60_000
@@ -28,9 +29,9 @@ export function readFullSweepOverdue(
   stateDir: string,
   nowMs: number,
 ): FullSweepOverdue {
-  let owed: ReturnType<typeof owedFullSweeps>
+  let owed: ReturnType<typeof landedOwedFullSweeps>
   try {
-    owed = owedFullSweeps(repo, stateDir)
+    owed = landedOwedFullSweeps(repo, stateDir)
   } catch (err) {
     return { kind: 'unreadable', detail: (err as Error)?.message ?? String(err) }
   }
