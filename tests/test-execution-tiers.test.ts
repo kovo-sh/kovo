@@ -89,6 +89,8 @@ const git = (cwd: string, ...args: string[]): string =>
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
+      // 200-commit `--name-only` replay includes bulk merges (>17k paths); 1 MiB default overflows (ENOBUFS).
+      maxBuffer: 256 * 1024 * 1024,
     },
   )
 
