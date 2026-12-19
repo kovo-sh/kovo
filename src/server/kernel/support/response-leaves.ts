@@ -9,7 +9,8 @@
  * host binary custody (or a text body that round-trips to bytes losslessly), project to text leaves under the archive
  * member paths of `wire-archive-leaves.ts` (`!zip:"<entry>"`, `!gzip`, `!tar:"<entry>"`) / `!pdf`. Archive members
  * decode through the shared `core/http` codecs under one 32 MiB decoded budget; an archive nested past the depth ceiling
- * is `undecodable`, binary (non-UTF-8) members carry no leaves, and credit from export bytes alone
+ * is `undecodable`, an archive with any binary (non-UTF-8) member projects as `truncated` (its opaque bytes may hide a
+ * token, so no absence check ever reads it as clean), and credit from export bytes alone
  * ({@link binaryExportCarries}) needs every member read as text. PDFs need a trailing `%%EOF` and yield literal / hex strings at top level and inside raw or Flate (Adler-32
  * checked) streams, plus `/ToUnicode` glyph-ID text of uniquely resolved fonts (`pdf-tounicode.ts`; PGT2-K3). A
  * truncated custody prefix, a missing EOCD / `%%EOF`, or a decode past the registered ceiling is
@@ -265,10 +266,13 @@ export function responseLeaves(r: ResponseCarrier, mode: LeafMode): ResponseLeav
     if (!leaves) return { kind: 'truncated' }
     return leaves.size > 0 ? { kind: 'json', leaves } : { kind: 'undecodable' }
   }
+  // A cut custody prefix (export or not) never projects: a token past the cut is unseen, so absence fails closed.
+  if (r.binary !== undefined && r.binary.truncated !== false) return { kind: 'truncated' }
   const binary = binaryExportLeaves(r, mode)
   if (binary !== null && binary.kind !== 'markup') return binary
+  // An archive member read as no text (binary bytes) may hide any token: the projection is incomplete, never absent.
+  if (binary !== null && binary.binaryMembers > 0) return { kind: 'truncated' }
   const body = typeof r.body === 'string' ? r.body : ''
-  // Binary archive members carry no leaves here (PGT-E0B); only `binaryExportCarries` credit reads `binaryMembers`.
   if (!body.trim())
     return binary === null ? { kind: 'undecodable' } : { kind: 'markup', leaves: binary.leaves }
   const leaves = markupLeaves(body, mode)

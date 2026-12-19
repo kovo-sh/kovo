@@ -19,7 +19,7 @@ export const PROVE_SCRIPT_IO_BUDGETS = Object.freeze({
   previewBytes: 1024,
   /** UTF-8 bytes of scrubbed context kept on EACH side of a full-body foreign-canary hit (`foreign-canary-hit`). */
   canaryHitContextBytes: 48,
-  /** UTF-8 bytes of one exact-scrubbed explore response body archived to `<scratch>/exchanges/*.body`. */
+  /** Bytes of one exact-scrubbed explore response body (UTF-8 text, or raw binary custody bytes) in `*.body`. */
   archiveBodyBytes: 4 * 1024 * 1024,
   /** UTF-8 bytes of the explore-only `kovo.state` file (`<scratch>/state.json`). */
   stateBytes: 1024 * 1024,

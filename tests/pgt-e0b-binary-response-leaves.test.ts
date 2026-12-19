@@ -88,7 +88,8 @@ function zip(files: readonly ZipFile[], patch: { usize?: number; crc?: number } 
   ])
   return Buffer.concat([...locals, cd, eocd])
 }
-const xlsx = (shared: string): Buffer =>
+/** A minimal XLSX; `image` adds a binary (non-UTF-8) media member the kernel cannot read as text. */
+const xlsx = (shared: string, image = false): Buffer =>
   zip([
     { name: '[Content_Types].xml', data: Buffer.from('<?xml version="1.0"?><Types/>') },
     {
@@ -99,7 +100,9 @@ const xlsx = (shared: string): Buffer =>
       name: 'xl/worksheets/sheet1.xml',
       data: Buffer.from('<worksheet><c t="s"><v>1</v></c></worksheet>'),
     },
-    { name: 'xl/media/image1.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]) },
+    ...(image
+      ? [{ name: 'xl/media/image1.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]) }]
+      : []),
   ])
 
 /** A PDF whose Flate content stream shows `text` split across a `TJ` run, plus a hex-string info title. */
@@ -139,10 +142,11 @@ test('@kernel pgt-e0b (a) XLSX sharedStrings and PDF Flate TJ run project the ex
   const x = responseLeaves(custody(xlsx(CANARY)), 'exact')
   assert.equal(x.kind, 'markup')
   assert.equal(leafMap(x).get('!zip:"xl/sharedStrings.xml"/sst[0]/si[1]/t[0]/~text[0]'), CANARY)
-  assert.ok(
-    ![...leafMap(x).keys()].some(k => k.includes('image1.png')),
-    'binary entries carry no leaves',
-  )
+  // W0 Pack 1: a binary member may hide any token, so the whole export projects `truncated` (absence fails closed).
+  assert.deepEqual(responseLeaves(custody(xlsx(CANARY, true)), 'exact'), { kind: 'truncated' })
+  assert.deepEqual(responseLeaves(custody(xlsx('Quarterly totals', true)), 'folded'), {
+    kind: 'truncated',
+  })
   const stored = zip([
     { name: 'export.csv', data: Buffer.from(`id,token\n1,${CANARY}\n`), stored: true },
   ])

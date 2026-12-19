@@ -537,6 +537,7 @@ function normalizeExchange(raw: RawFactExchangeInput): NormalizedExchange {
     responseHeaders,
     responseBody,
     responseJson,
+    responseBinary: raw.responseBinary ? freeze({ ...raw.responseBinary }) : null,
     emittedCapabilities: freeze([...(raw.emittedCapabilities ?? [])]),
     consumedCapabilities: freeze([...(raw.consumedCapabilities ?? [])]),
     hasAuthHeaders,

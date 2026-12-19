@@ -27,7 +27,7 @@ import {
   syncHeaderRecordLength,
   syncWireHeadersLength,
 } from './kis-wire-fidelity.ts'
-import { sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
+import { kisBytesSecretFree, sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import type {
   KernelInputSnapshotV1,
@@ -48,6 +48,15 @@ const fingerprint = (v: string): string =>
     ? v
     : `${FINGERPRINT_PREFIX}${createHash('sha256').update(v, 'utf8').digest('hex').slice(0, 16)}`
 
+/** A fact's `responseBinary` custody through the one KIS binary custody sanitizer. */
+function sanitizeFactBinary(
+  b: { readonly bodyBase64: string; readonly truncated: boolean },
+  canaries: readonly string[],
+): { readonly bodyBase64: string; readonly truncated: boolean } {
+  const c = sanitizeKisBinaryCustody(b.bodyBase64, b.truncated, canaries)
+  return { bodyBase64: c.responseBodyBase64, truncated: c.responseBodyTruncated }
+}
+
 function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unknown {
   if (typeof v === 'string') return redactKeepingCanaries(v, canaries)
   if (depth > 32 || v === null || typeof v !== 'object') return v
@@ -59,11 +68,8 @@ function sanitizeValue(v: unknown, canaries: readonly string[], depth = 0): unkn
   // Map / Set / byte values are persisted by `recordKernelCall`, so they are sanitized like plain objects / text.
   if (v instanceof Map) return new Map([...v].map(([k, x]) => [k, field(k, x)]))
   if (v instanceof Set) return new Set([...v].map(x => sanitizeValue(x, canaries, depth + 1)))
-  if (v instanceof Uint8Array) {
-    return Uint8Array.from(
-      Buffer.from(redactKeepingCanaries(Buffer.from(v).toString('latin1'), canaries), 'latin1'),
-    )
-  }
+  // Bytes are never rewritten (a redacted archive / PDF breaks its CRCs): secret-free bytes stay verbatim, else withheld.
+  if (v instanceof Uint8Array) return kisBytesSecretFree(v, canaries) ? v : new Uint8Array(0)
   const out: Record<string, unknown> = {}
   for (const [k, x] of Object.entries(v as Record<string, unknown>)) out[k] = field(k, x)
   return out
@@ -484,18 +490,8 @@ export function sanitizeKernelInputSnapshotWith(
       ...(f.responseJson !== undefined
         ? { responseJson: sanitizeValue(f.responseJson, canaries) }
         : {}),
-      // Byte-level redaction like wire custody: a redacted export fails its CRC and never credits on replay.
-      ...(f.responseBinary
-        ? {
-            responseBinary: {
-              truncated: f.responseBinary.truncated,
-              bodyBase64: Buffer.from(
-                str(Buffer.from(f.responseBinary.bodyBase64, 'base64').toString('latin1')),
-                'latin1',
-              ).toString('base64'),
-            },
-          }
-        : {}),
+      // Binary custody like wire custody: verbatim when secret-free (archive members included), else withheld (cut).
+      ...(f.responseBinary ? { responseBinary: sanitizeFactBinary(f.responseBinary, canaries) } : {}),
       ...(typeof f.credentialFingerprint === 'string'
         ? { credentialFingerprint: sanitizeCredentialFingerprint(f.credentialFingerprint) }
         : {}),

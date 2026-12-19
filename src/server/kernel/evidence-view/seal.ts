@@ -805,6 +805,17 @@ const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /** Unreachable after `witnessedExchangeError` admitted the exchange; reads as lossy (fail closed) if it ever is. */
 const LOSSY_CUSTODY: WireBodyCustody = Object.freeze({ kind: 'withheld', text: null })
 
+/**
+ * The one framing of a response body custody (witnessed and fact adapters): exact wire text frames with its cut flag,
+ * a lossy decode of binary bytes (or malformed custody: `null`) never frames as wire text.
+ */
+function custodyResponseBody(custody: WireBodyCustody | null, frame: ResponseFrame) {
+  const read = custodyTextRead(custody ?? LOSSY_CUSTODY)
+  if (read.kind === 'lossy') return LOSSY_BODY
+  const text = read.kind === 'text' ? read.text : null
+  return frameResponseWireBody(text, null, frame, read.kind === 'text' && read.cut)
+}
+
 /** A recorded request body: raw text, a pre-parsed-only record (lossy, never re-serialized), or none sent. */
 const recordedRequestBody = (
   text: unknown,
@@ -915,7 +926,6 @@ function admitWitnessedExchanges(
     }
     const requestHeaders = headerLines(ex.requestHeaders)
     const responseHeaders = headerLines(ex.responseHeaders)
-    const read = custodyTextRead(witnessedBodyCustody(ex) ?? LOSSY_CUSTODY)
     inputs.push({
       exchangeId: ex.hostWitness.signedExchangeId,
       epoch,
@@ -924,15 +934,10 @@ function admitWitnessedExchanges(
       done: ex.doneOrder ?? null,
       target: ex.path,
       status: ex.status,
-      responseBody:
-        read.kind === 'lossy'
-          ? LOSSY_BODY
-          : frameResponseWireBody(
-              read.kind === 'text' ? read.text : null,
-              null,
-              frameOf(ex.method, ex.status, ex.path, requestHeaders, responseHeaders),
-              read.kind === 'text' && read.cut,
-            ),
+      responseBody: custodyResponseBody(
+        witnessedBodyCustody(ex),
+        frameOf(ex.method, ex.status, ex.path, requestHeaders, responseHeaders),
+      ),
       request: {
         origin: ex.origin,
         method: ex.method,
@@ -946,7 +951,10 @@ function admitWitnessedExchanges(
   return { inputs, excluded, auth: NO_AUTH }
 }
 
-/** `FactExchange` adapter: validated host order (`hostOrder`), raw bodies first, pre-parsed-only records lossy. */
+/**
+ * `FactExchange` adapter: validated host order (`hostOrder`), raw bodies first, pre-parsed-only records lossy; a body
+ * with host binary custody (`responseBinary`) frames through the same custody reader as a witnessed exchange.
+ */
 function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchange[]): Admitted {
   const inputs: SealInput[] = []
   const excluded = new Map<string, UnobservedRejectSuffix>()
@@ -966,12 +974,21 @@ function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchan
       done: f.hostOrder?.done ?? null,
       target: f.pathAndQuery,
       status: f.status,
-      responseBody: frameResponseWireBody(
-        f.responseBody,
-        f.responseJson,
-        frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders),
-        false,
-      ),
+      responseBody: f.responseBinary
+        ? custodyResponseBody(
+            decodeWireBodyCustody(
+              f.responseBody,
+              f.responseBinary.bodyBase64,
+              f.responseBinary.truncated,
+            ),
+            frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders),
+          )
+        : frameResponseWireBody(
+            f.responseBody,
+            f.responseJson,
+            frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders),
+            false,
+          ),
       request: {
         origin: f.origin,
         method: f.method,

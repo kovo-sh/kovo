@@ -16,7 +16,7 @@ import {
 } from 'node:http2'
 import type { AddressInfo } from 'node:net'
 import test, { after, before, describe } from 'node:test'
-import { deflateRawSync, deflateSync } from 'node:zlib'
+import { deflateSync } from 'node:zlib'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import {
@@ -24,16 +24,16 @@ import {
   projectResponseBodyCustody,
 } from '../src/server/boundary/transport/broker-response-custody.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { zipOf } from './helpers/archive-fixtures.ts'
 
 const SECRET = 'caller-named-secret-value-9d41c7'
 const sha256 = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
-/** A stored-ZIP-shaped body: local-file magic, a raw-deflated payload, then every high-bit byte 0x80..0xFF. */
+/** A real ZIP: a raw-deflated CSV member plus a stored member of every high-bit byte 0x80..0xFF. */
 const highBits = Buffer.from(Array.from({ length: 128 }, (_, i) => 0x80 + i))
-const ZIP_BODY = Buffer.concat([
-  Buffer.from([0x50, 0x4b, 0x03, 0x04]),
-  deflateRawSync(Buffer.from('report,quarter\nalpha,1\n'.repeat(8))),
-  highBits,
+const ZIP_BODY = zipOf([
+  { name: 'report.csv', data: Buffer.from('report,quarter\nalpha,1\n'.repeat(8)), deflate: true },
+  { name: 'high.bin', data: highBits, deflate: false },
 ])
 const SECRET_BODY = Buffer.concat([highBits.subarray(0, 40), Buffer.from(SECRET), highBits])
 const JSON_BODY = '{"ok":true,"name":"café"}'

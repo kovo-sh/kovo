@@ -29,6 +29,12 @@ export type FactPredicateOutcome =
 export type FrozenReadonlyMap<K, V> = ReadonlyMap<K, V>
 export type FactPredicateVerdict = FactPredicateOutcome
 
+/** Host binary custody of a response's raw bytes: canonical base64, `truncated` = the bytes are only a prefix. */
+export interface FactBinaryCustody {
+  readonly bodyBase64: string
+  readonly truncated: boolean
+}
+
 export interface RawFactExchangeInput {
   readonly exchangeId: string
   readonly seq: number
@@ -60,6 +66,8 @@ export interface RawFactExchangeInput {
   readonly responseHeaders?: Readonly<Record<string, string>> | null
   readonly responseBody?: string | null
   readonly responseJson?: unknown
+  /** Host binary custody of the raw response bytes (absent: `responseBody` is the exact wire text). */
+  readonly responseBinary?: FactBinaryCustody | null
   readonly emittedCapabilities?: readonly string[] | null
   readonly consumedCapabilities?: readonly string[] | null
   readonly isJobStub?: boolean
@@ -134,6 +142,11 @@ export interface FactExchange {
   readonly responseHeaders: Readonly<Record<string, string>>
   readonly responseBody: string | null
   readonly responseJson: unknown
+  /**
+   * W0-A host binary custody of the raw response bytes (`null`: none). The seal frames `responseBody` through the one
+   * custody reader: a text that is not those bytes' exact decode (or a cut prefix) never reads as the whole wire body.
+   */
+  readonly responseBinary: FactBinaryCustody | null
   readonly emittedCapabilities: readonly string[]
   readonly consumedCapabilities: readonly string[]
   readonly hasAuthHeaders: boolean

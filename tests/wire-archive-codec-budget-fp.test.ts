@@ -289,13 +289,14 @@ test('@kernel wc-w0b (e) clean twin: a non-UTF-8 member is opaque and an archive
   const m = archiveMembers(mixed, 'zip')
   assert.ok(m.kind === 'members')
   assert.deepEqual(m.opaqueMembers, [{ path: '!zip:"blob.bin"', reason: 'binary' }])
-  assert.ok(!leafValues(responseLeaves(custody(mixed), 'exact')).some(v => v.includes(CANARY)))
+  // W0 Pack 1: the opaque member may hide any token, so the projection is `truncated` (absence fails closed).
+  assert.deepEqual(responseLeaves(custody(mixed), 'exact'), { kind: 'truncated' })
   // FP pin: the visible member carries the canary, but a binary member may name the requester tenant: no credit.
   const withCanary = zip([
     { name: 'rows.csv', data: Buffer.from(`${CANARY}\n`) },
     { name: 'logo.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff]) },
   ])
-  assert.ok(leafValues(responseLeaves(custody(withCanary), 'exact')).some(v => v.includes(CANARY)))
+  assert.deepEqual(responseLeaves(custody(withCanary), 'exact'), { kind: 'truncated' })
   assert.equal(binaryExportCarries(custody(withCanary).binary, CANARY, 'tenant-a'), false)
   // The all-text twin credits; the requester-tenant veto still applies to it.
   const clean = zip([{ name: 'rows.csv', data: Buffer.from(`${CANARY}\n`), deflate: true }])

@@ -18,10 +18,15 @@
  * never survives in another exchange's body or query), and credential-bearing header values are replaced wholesale
  * (`redactHeaders`). Per-entry wire timing is not recorded by the host: `time` / `timings` are `0` and the page
  * comment says so (never fabricated durations). A transport-clipped response body is marked `_kovoBodyTruncated`.
+ * A response the broker held as raw binary bytes (`binaryCustody`) is archived losslessly the DevTools way: its
+ * scrubbed bytes as `content.text` with `content.encoding: 'base64'` (never a U+FFFD text decode).
  */
 import { join, posix } from 'node:path'
 import type { HeaderBag } from '../../core/http/header-read.ts'
-import type { RoundHarArtifact } from '../../core/ports/kovo-scan-runtime.ts'
+import type {
+  RoundHarArtifact,
+  RuntimeResponseBinaryCustody,
+} from '../../core/ports/kovo-scan-runtime.ts'
 import {
   mkdirShared,
   SHARED_FILE_MODE,
@@ -57,6 +62,19 @@ export interface HarSourceExchange {
   readonly requestHeaders?: NonNullable<HeaderBag>
   readonly responseHeaders?: NonNullable<HeaderBag>
   readonly bodyTruncated?: boolean
+  /** Broker custody of a binary response's raw bytes (absent: `responseBody` is the exact wire text). */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
+}
+
+/**
+ * The scrubbed raw bytes of a binary response: `text` (mint scrub + exact credential matcher) runs over a byte-exact
+ * Latin-1 view of the custody bytes, so every untouched octet is written back verbatim (never a UTF-8 re-decode).
+ */
+export function scrubbedCustodyBytes(
+  custody: RuntimeResponseBinaryCustody,
+  text: (t: string) => string,
+): Buffer {
+  return Buffer.from(text(Buffer.from(custody.bodyBase64, 'base64').toString('latin1')), 'latin1')
 }
 
 /** The script dialect the round's callsites are labelled with: erasable TypeScript or plain JavaScript. */
@@ -109,6 +127,8 @@ export interface HarEntry {
       readonly size: number
       readonly mimeType: string
       readonly text: string
+      /** HAR 1.2: `text` is the base64 of the (scrubbed) raw bytes of a binary response. */
+      readonly encoding?: 'base64'
       readonly _kovoBodyTruncated?: true
     }
     readonly redirectURL: string
@@ -226,8 +246,13 @@ export function buildRoundHar(
       queryString = []
     }
     const requestText = ex.requestBody === undefined ? undefined : text(ex.requestBody)
-    const responseText = text(ex.responseBody)
-    const responseBytes = Buffer.byteLength(ex.responseBody, 'utf8')
+    const custody = ex.binaryCustody
+    const rawBytes = custody === undefined ? null : scrubbedCustodyBytes(custody, text)
+    const responseText = rawBytes === null ? text(ex.responseBody) : rawBytes.toString('base64')
+    const responseBytes =
+      custody === undefined
+        ? Buffer.byteLength(ex.responseBody, 'utf8')
+        : Buffer.byteLength(custody.bodyBase64, 'base64')
     return {
       pageref: pageId,
       startedDateTime,
@@ -260,7 +285,10 @@ export function buildRoundHar(
           size: responseBytes,
           mimeType: headerCIOf(ex.responseHeaders, 'content-type'),
           text: responseText,
-          ...(ex.bodyTruncated === true ? { _kovoBodyTruncated: true as const } : {}),
+          ...(rawBytes === null ? {} : { encoding: 'base64' as const }),
+          ...(ex.bodyTruncated === true || custody?.truncated === true
+            ? { _kovoBodyTruncated: true as const }
+            : {}),
         },
         redirectURL: text(headerCIOf(ex.responseHeaders, 'location')),
         headersSize: -1,

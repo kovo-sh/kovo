@@ -152,17 +152,6 @@ function carriedAttestedAuthHeaders(
   return attested.filter(n => typeof n === 'string' && nonEmpty.has(n.trim().toLowerCase()))
 }
 
-/**
- * R3-05 review: the broker keeps binary custody exactly when the body is not UTF-8, so the recorded text is a lossy
- * decode the sealed envelope cannot see is short (with no `content-length` it reads as whole wire). Every sealed text
- * reader (veto polarity: shared / entitled / audience checks) must treat it as cut: the broker cut mark fails it closed.
- * Credit from the exact decoded export leaves reads `responseBinary` itself and is unaffected.
- */
-function lossyTextCutMarked(ex: OracleExchangeLike): Readonly<Record<string, string>> | null {
-  const h = ex.responseHeaders ?? null
-  if (ex.responseBinary === undefined || brokerCutMarked(h)) return h
-  return { ...h, [BROKER_CUT_MARK]: 'binary_custody' }
-}
 const BROKER_CUT_MARK = 'x-kovo-truncated'
 /** The broker's reserved response cut mark (any case, any value) on raw exchange headers: the capture is a prefix. */
 export const brokerCutMarked = (h: OracleExchangeLike['responseHeaders'] | null): boolean =>
@@ -234,9 +223,11 @@ export function buildOracleFactGraphWith(
       wireAuthCustody: ex.wireAuthCustody ?? null,
       requestBody: reqBodyStr,
       ...(reqIsObj ? { requestJson: ex.requestBody } : {}),
-      responseHeaders: lossyTextCutMarked(ex),
+      responseHeaders: ex.responseHeaders ?? null,
       responseBody: typeof ex.responseBody === 'string' ? ex.responseBody : null,
       ...(ex.responseJson !== undefined ? { responseJson: ex.responseJson } : {}),
+      // R3-05 (W0-A): binary custody reaches the seal, which frames a lossy decode of non-UTF-8 bytes as lossy.
+      ...(ex.responseBinary !== undefined ? { responseBinary: ex.responseBinary } : {}),
     }
   })
   return buildEvidenceFactGraph({

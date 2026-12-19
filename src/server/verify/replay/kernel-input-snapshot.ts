@@ -40,8 +40,8 @@ import {
   type KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
 import {
-  externalizeKisExchanges, KIS_CAS_CODEC, KIS_EXCHANGE_TAG, KIS_SUBTREE_TAG, KisExchangeIntegrityError, parseKisSubtree,
-  resolveKisExchange, type KisExchangeIntegrityReason, type KisExchangeResolver,
+  externalizeKisExchanges, KIS_BLOB_TAG, KIS_CAS_CODEC, KIS_EXCHANGE_TAG, KIS_SUBTREE_TAG, KisExchangeIntegrityError, kisBlobBytes,
+  parseKisSubtree, resolveKisExchange, type KisExchangeIntegrityReason, type KisExchangeResolver,
 } from './kis-v3-store-codec.ts'
 import {
   causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, KIS_CAUSAL_SCHEMA_VERSION,
@@ -668,9 +668,7 @@ export function recordKernelCall(value: unknown): unknown {
 const inlineOnlyExchange = (): never => { throw new TypeError(`kis: ${KIS_TAG}:${KIS_EXCHANGE_TAG} reference outside ${KIS_CAS_CODEC}`) }
 
 /** Exact inverse of `recordKernelCall`; a malformed `$kis` tag throws `TypeError` (fail closed, never guessed). */
-export function replayKernelRecord(value: unknown): unknown {
-  return replayRecordWith(value, inlineOnlyExchange)
-}
+export const replayKernelRecord = (value: unknown): unknown => replayRecordWith(value, inlineOnlyExchange)
 
 /** `replayKernelRecord` with `kis-cas/v3` exchange / subtree references hydrated by `deref` (digest-verified by caller). */
 function replayRecordWith(value: unknown, deref: (sha256: unknown) => string): unknown {
@@ -689,6 +687,7 @@ function replayRecordWith(value: unknown, deref: (sha256: unknown) => string): u
   if (tag === 'object' && isRec(rec.value)) return fields(rec.value)
   if (tag === KIS_EXCHANGE_TAG && Object.keys(rec).length === 2) return deref(rec.sha256)
   if (tag === KIS_SUBTREE_TAG && Object.keys(rec).length === 2) return replay(parseKisSubtree(deref(rec.sha256)))
+  if (tag === KIS_BLOB_TAG && Object.keys(rec).length === 2) return kisBlobBytes(deref(rec.sha256))
   throw new TypeError(`kis: malformed ${KIS_TAG} record (${String(tag)})`)
 }
 

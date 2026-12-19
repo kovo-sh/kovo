@@ -1,4 +1,4 @@
 {
   "id": "r305-pgt2-k3r2-review-xlsx-export-requester-tenant-row-fp",
-  "signature": "tenancy_canary/canary_only_in_error_envelope"
+  "signature": "tenancy_canary/canary_absent_from_probe_data"
 }

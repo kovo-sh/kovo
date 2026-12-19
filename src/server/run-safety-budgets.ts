@@ -341,9 +341,10 @@ export const KIS_RUN_STORAGE_CEILING_BYTES = 512 * 1024 * 1024 // kovo-cap: phys
 export const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024 // kovo-cap: physical: per-capsule KIS JSON ceiling
 
 /**
- * Physical zip-bomb ceiling on the archive members KIS sanitization inflates to scan a binary response for secrets
- * (32 MiB, equal to the kernel's own binary export decode ceiling, so every member the kernel can read is scanned).
- * Past it the member stays unscanned and the bytes are withheld (`withheld` custody, fail closed), never persisted.
+ * Physical zip-bomb ceiling on the ZIP / gzip / tar members KIS sanitization and the broker's binary body custody
+ * (`archive-member-bytes.ts`) decode to scan a binary response for secrets (32 MiB, equal to the kernel's own binary
+ * export decode ceiling, so every member the kernel can read is scanned). Past it the member stays unscanned and the
+ * bytes are withheld (KIS `withheld` / broker `secret_scrubbed` custody, fail closed), never persisted.
  */
 export const KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: KIS archive member inflate ceiling
 

@@ -40,10 +40,11 @@ import type {
   PageBundleArchive,
   ProofCleanupWarning,
   ProofScriptErrorClass,
+  RuntimeResponseBinaryCustody,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { formatProveValue } from './prove-console.ts'
 import { stripRoundScriptTypes } from './prove-round-source.ts'
-import { writeRoundHarArtifact } from './prove-devtools-har.ts'
+import { scrubbedCustodyBytes, writeRoundHarArtifact } from './prove-devtools-har.ts'
 import { bodyDigestOf } from './prove-http-body.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import {
@@ -267,6 +268,8 @@ export interface ExploreRecordedExchange {
   readonly responseHeaders?: NonNullable<HeaderBag>
   /** Transport-level clip of the response body (broker response-size bound). */
   readonly bodyTruncated?: boolean
+  /** Broker custody of a binary response's raw bytes (absent: `responseBody` is the exact wire text). */
+  readonly binaryCustody?: RuntimeResponseBinaryCustody
 }
 
 /** Archive target of one exchange: `<exchangesDir>/<runTag>-e<index>.{meta.json,body}`. */
@@ -331,6 +334,21 @@ function headerOf(headers: Readonly<Record<string, string>> | undefined, name: s
   return ''
 }
 
+/** The `.body` bytes (clipped to `archiveBodyBytes`): scrubbed raw custody bytes, else the exact-scrubbed UTF-8 text. */
+function archivedBodyBytes(
+  custody: RuntimeResponseBinaryCustody | undefined,
+  body: string,
+  text: (t: string) => string,
+): { readonly bytes: Buffer; readonly clippedBytes: number } {
+  const cap = PROVE_SCRIPT_IO_BUDGETS.archiveBodyBytes
+  if (custody === undefined) {
+    const clipped = clipUtf8(body, cap)
+    return { bytes: Buffer.from(clipped.text, 'utf8'), clippedBytes: clipped.clippedBytes }
+  }
+  const raw = scrubbedCustodyBytes(custody, text)
+  return { bytes: raw.subarray(0, cap), clippedBytes: Math.max(0, raw.length - cap) }
+}
+
 function archiveExploreExchange(
   ex: ExploreRecordedExchange,
   body: string,
@@ -339,9 +357,9 @@ function archiveExploreExchange(
 ): ExploreExchangeArchiveRef {
   if (!SAFE_RUN_TAG_RE.test(target.runTag)) throw new TypeError('invalid explore archive run tag')
   const stem = `${target.runTag}-e${target.index}`
-  const clipped = clipUtf8(body, PROVE_SCRIPT_IO_BUDGETS.archiveBodyBytes)
-  if (clipped.clippedBytes > 0) target.onCounter?.('coding_prove.explore_archive_body_clipped')
-  const bytes = Buffer.from(clipped.text, 'utf8')
+  // A binary response archives its scrubbed raw bytes (lossless `.body`), never the U+FFFD text decode.
+  const { bytes, clippedBytes } = archivedBodyBytes(ex.binaryCustody, body, x.text)
+  if (clippedBytes > 0) target.onCounter?.('coding_prove.explore_archive_body_clipped')
   const contentType = headerOf(ex.responseHeaders, 'content-type')
   const ref: ExploreExchangeArchiveRef = {
     artifact: `${target.containerDir}/${stem}.body`,
@@ -349,7 +367,7 @@ function archiveExploreExchange(
     contentType,
     bodyBytes: bytes.length,
     bodyDigest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
-    bodyTruncated: clipped.clippedBytes > 0 || ex.bodyTruncated === true,
+    bodyTruncated: clippedBytes > 0 || ex.bodyTruncated === true || ex.binaryCustody?.truncated === true,
   }
   const meta = {
     exchangeId: ex.exchangeId,

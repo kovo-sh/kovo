@@ -4,11 +4,16 @@
  * - Seal FP bypass pin: a COMPLETE non-UTF-8 body whose recorded text is the broker's lossy U+FFFD decode (no
  *   `Content-Length`) must never read as a complete raw-wire body; text the held bytes re-encode exactly still does.
  * - `withheld` (a cut prefix) frames its text as a capture cut; malformed custody is rejected by the seal.
- * - KIS: clean bytes (archives included) stay byte-identical; a secret in the raw bytes OR inside a deflated archive
- *   member withholds the bytes instead of rewriting them (no CRC corruption, no leaked member secret).
+ * - KIS: clean bytes (archives included) stay byte-identical; a secret in the raw bytes OR inside a deflated ZIP / gzip /
+ *   tar member withholds the bytes instead of rewriting them (no CRC corruption, no leaked member secret); an
+ *   unparseable ZIP withholds too (fail closed); `kis-sanitize.ts` never rewrites fact bytes (withheld instead).
+ * - Sidecar: a 2-4 MiB binary (custody base64 + a raw byte value) persists as `kis-cas/v3` under the capsule ceiling
+ *   (each byte value as ONE SHA-256 `blob` body: canonical base64) and replays byte-identically; a tampered or
+ *   non-canonical blob refuses the whole capsule. Broker / archival / kernel-leaf pins:
+ *   `wire-byte-custody-archival-and-leaves.test.ts`.
  */
 import assert from 'node:assert/strict'
-import { deflateRawSync } from 'node:zlib'
+import { gzipSync } from 'node:zlib'
 import { describe, it } from 'node:test'
 import {
   sealLiveEvidenceView,
@@ -20,7 +25,6 @@ import {
   decodeWireBodyCustody,
 } from '../src/server/kernel/evidence-view/wire-body-custody.ts'
 import { createHostVerifiedExchangeWitness } from '../src/server/kernel/oracles/sca-corroborated-cve.ts'
-import { crc32 } from '../src/server/core/http/inflate.ts'
 import {
   sealWitnessedWireExchange,
   witnessedExchangeError,
@@ -28,6 +32,18 @@ import {
 } from '../src/server/kernel/wire-leaves.ts'
 import { sanitizeKisBinaryCustody } from '../src/server/verify/replay/kis-binary-custody.ts'
 import type { AttestedExchangeRef } from '../src/shared/brands.ts'
+import { createHash } from 'node:crypto'
+import { KIS_SNAPSHOT_JSON_CEILING } from '../src/server/run-safety-budgets.ts'
+import type { KernelInputSnapshotRow } from '../src/server/store.ts'
+import {
+  type KernelInputSnapshotV1,
+  type KisStoreLike,
+  readKernelInputSnapshot,
+  sanitizeKernelInputSnapshot,
+  saveKernelInputSnapshot,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { kisInsertExchangeResolver } from '../src/server/verify/replay/kis-v3-store-codec.ts'
+import { tarOf, zipOf } from './helpers/archive-fixtures.ts'
 
 const ORIGIN = 'http://127.0.0.1:4100'
 const epoch = { id: 'round-w0a' }
@@ -141,47 +157,6 @@ describe('WireBodyCustody seal (seal.ts witnessed adapter)', () => {
   })
 })
 
-/** Minimal single-disk ZIP (stored or deflated members), central directory adjacent to the EOCD. */
-function zipOf(members: readonly { name: string; data: Buffer; deflate: boolean }[]): Buffer {
-  const locals: Buffer[] = []
-  const central: Buffer[] = []
-  let offset = 0
-  for (const m of members) {
-    const name = Buffer.from(m.name)
-    const body = m.deflate ? deflateRawSync(m.data) : m.data
-    const crc = crc32(m.data)
-    const lfh = Buffer.alloc(30)
-    lfh.writeUInt32LE(0x04034b50, 0)
-    lfh.writeUInt16LE(20, 4)
-    lfh.writeUInt16LE(m.deflate ? 8 : 0, 8)
-    lfh.writeUInt32LE(crc, 14)
-    lfh.writeUInt32LE(body.length, 18)
-    lfh.writeUInt32LE(m.data.length, 22)
-    lfh.writeUInt16LE(name.length, 26)
-    const cd = Buffer.alloc(46)
-    cd.writeUInt32LE(0x02014b50, 0)
-    cd.writeUInt16LE(20, 4)
-    cd.writeUInt16LE(20, 6)
-    cd.writeUInt16LE(m.deflate ? 8 : 0, 10)
-    cd.writeUInt32LE(crc, 16)
-    cd.writeUInt32LE(body.length, 20)
-    cd.writeUInt32LE(m.data.length, 24)
-    cd.writeUInt16LE(name.length, 28)
-    cd.writeUInt32LE(offset, 42)
-    locals.push(lfh, name, body)
-    central.push(cd, name)
-    offset += lfh.length + name.length + body.length
-  }
-  const cd = Buffer.concat(central)
-  const eocd = Buffer.alloc(22)
-  eocd.writeUInt32LE(0x06054b50, 0)
-  eocd.writeUInt16LE(members.length, 8)
-  eocd.writeUInt16LE(members.length, 10)
-  eocd.writeUInt32LE(cd.length, 12)
-  eocd.writeUInt32LE(offset, 16)
-  return Buffer.concat([...locals, cd, eocd])
-}
-
 const SECRET_ROW = Buffer.from('{"password":"hunter2hunter2"}\n')
 const CLEAN_ROW = Buffer.from('id,name\n1,widget\n'.repeat(8))
 const WITHHELD = { responseBodyBase64: '', responseBodyTruncated: true }
@@ -218,6 +193,20 @@ describe('KIS binary custody sanitization (kis-binary-custody.ts)', () => {
       assert.deepEqual(sanitizeKisBinaryCustody(bytes.toString('base64'), false, []), WITHHELD)
   })
 
+  it('withholds an unparseable ZIP and a secret inside a gzip / tar.gz member; clean tar.gz stays verbatim', () => {
+    const cutZip = zipOf([{ name: 'a.csv', data: CLEAN_ROW, deflate: true }]).subarray(0, 40)
+    const tgz = (data: Buffer) => gzipSync(tarOf([{ name: 'export/rows.json', data }]))
+    for (const bytes of [cutZip, gzipSync(SECRET_ROW), tgz(SECRET_ROW)]) {
+      assert.equal(bytes.includes('hunter2hunter2'), false)
+      assert.deepEqual(sanitizeKisBinaryCustody(bytes.toString('base64'), false, []), WITHHELD)
+    }
+    const clean = tgz(CLEAN_ROW).toString('base64')
+    assert.deepEqual(sanitizeKisBinaryCustody(clean, false, []), {
+      responseBodyBase64: clean,
+      responseBodyTruncated: false,
+    })
+  })
+
   it('withholds custody missing its boolean cut flag, and is idempotent on withheld custody', () => {
     assert.deepEqual(sanitizeKisBinaryCustody(RAW.toString('base64'), undefined, []), WITHHELD)
     assert.deepEqual(sanitizeKisBinaryCustody('', true, []), WITHHELD)
@@ -227,5 +216,109 @@ describe('KIS binary custody sanitization (kis-binary-custody.ts)', () => {
     const ex = witnessed('kis-withheld', 1, { responseBody: null, ...WITHHELD })
     assert.equal(witnessedExchangeError(ex, 'exchange'), null)
     assert.deepEqual(witnessedBodyCustody(ex), { kind: 'withheld', text: null })
+  })
+})
+
+/** A minimal capsule whose one fact carries `bytes` as host binary custody AND as a raw byte value. */
+function binaryCapsule(bytes: Buffer): KernelInputSnapshotV1 {
+  return {
+    schemaVersion: 1,
+    oracle: 'kis_binary_sidecar_fixture',
+    opId: 'op-0',
+    outcome: 'rejected',
+    reasonCode: 'no_leak',
+    failedStage: 'canary',
+    facts: [
+      {
+        exchangeId: 'ex-0',
+        seq: 0,
+        origin: ORIGIN,
+        method: 'GET',
+        path: '/files/export',
+        status: 200,
+        responseBinary: { bodyBase64: bytes.toString('base64'), truncated: false },
+        rawBytes: Uint8Array.from(bytes),
+      },
+    ],
+    personas: [],
+    claims: { probe: 'ex-0' },
+    canaries: [],
+    policyPremise: null,
+    verdict: { confirmed: false, reasonCode: 'no_leak', rejectedBy: 'canary', reason: 'no leak' },
+  } as unknown as KernelInputSnapshotV1
+}
+
+function saveToMemory(s: KernelInputSnapshotV1) {
+  const inserts: Parameters<KisStoreLike['insertKernelInputSnapshot']>[0][] = []
+  const store: KisStoreLike = {
+    insertKernelInputSnapshot: insert => {
+      inserts.push(insert)
+      return { ...insert, id: 'kis-0', attemptIndex: 0, createdAt: '' } as KernelInputSnapshotRow
+    },
+  }
+  return { saved: saveKernelInputSnapshot(store, s, { runId: 'run-sidecar' }), inserts }
+}
+
+type BinaryFact = { responseBinary: { bodyBase64: string }; rawBytes: Uint8Array }
+/** Deterministic non-UTF-8 bytes cycling every octet value (no secret-shaped run). */
+const binaryOf = (n: number): Buffer => Buffer.from(Array.from({ length: n }, (_, i) => (i * 131 + (i >> 8)) & 0xff))
+const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
+
+describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
+  for (const mib of [2.5, 3.75]) {
+    it(`a ${mib} MiB binary persists under the capsule ceiling and replays byte-identically`, () => {
+      const bytes = binaryOf(Math.round(mib * 1024 * 1024))
+      const { saved, inserts } = saveToMemory(binaryCapsule(bytes))
+      assert.equal(saved.saved, true, saved.saved ? '' : saved.reason)
+      const [insert] = inserts
+      assert.ok(Buffer.byteLength(insert!.snapshotJson) <= KIS_SNAPSHOT_JSON_CEILING)
+      assert.ok(insert!.snapshotJson.includes('"$kis":"blob"'))
+      // The custody base64 and the byte value share ONE content-addressed body (the canonical base64).
+      const b64 = bytes.toString('base64')
+      assert.deepEqual(
+        insert!.exchanges.filter(e => e.body === b64).map(e => e.sha256),
+        [sha256(b64)],
+      )
+      const read = readKernelInputSnapshot(insert!.snapshotJson, kisInsertExchangeResolver(insert!.exchanges))
+      assert.ok(read.ok, read.ok ? '' : read.reason)
+      assert.equal(read.storage, 'v3_content_addressed')
+      const fact = read.snapshot.facts[0] as unknown as BinaryFact
+      assert.ok(fact.rawBytes instanceof Uint8Array)
+      assert.ok(Buffer.from(fact.rawBytes).equals(bytes))
+      assert.equal(fact.responseBinary.bodyBase64, b64)
+    })
+  }
+
+  it('a tampered or non-canonical blob body refuses the whole capsule', () => {
+    const { inserts } = saveToMemory(binaryCapsule(binaryOf(64 * 1024)))
+    const [insert] = inserts
+    const blob = insert!.exchanges.find(e => insert!.snapshotJson.includes(`"$kis":"blob","sha256":"${e.sha256}"`))
+    assert.ok(blob)
+    const tampered = (sha: string) => (sha === blob.sha256 ? `${blob.body.slice(0, -4)}AAAA` : null)
+    const resolve = kisInsertExchangeResolver(insert!.exchanges)
+    assert.deepEqual(
+      readKernelInputSnapshot(insert!.snapshotJson, sha => tampered(sha) ?? resolve(sha)),
+      { ok: false, reason: 'digest_mismatch' },
+    )
+    // Digest-valid but non-canonical base64 (`abc` re-encodes as `abc=`): malformed, never guessed.
+    const json = insert!.snapshotJson.replace(blob.sha256, sha256('abc'))
+    assert.deepEqual(
+      readKernelInputSnapshot(json, sha => (sha === sha256('abc') ? 'abc' : resolve(sha))),
+      { ok: false, reason: 'malformed_record' },
+    )
+  })
+
+  it('kis-sanitize withholds (never rewrites) secret-bearing fact custody and byte values', () => {
+    const zip = zipOf([{ name: 'export.json', data: SECRET_ROW, deflate: true }])
+    const clean = sanitizeKernelInputSnapshot(
+      binaryCapsule(Buffer.concat([RAW, SECRET_ROW])),
+    ).facts[0] as unknown as BinaryFact
+    assert.deepEqual(clean.responseBinary, { bodyBase64: '', truncated: true })
+    assert.equal(clean.rawBytes.length, 0)
+    const member = sanitizeKernelInputSnapshot(binaryCapsule(zip)).facts[0] as unknown as BinaryFact
+    assert.deepEqual(member.responseBinary, { bodyBase64: '', truncated: true })
+    const kept = sanitizeKernelInputSnapshot(binaryCapsule(RAW)).facts[0] as unknown as BinaryFact
+    assert.equal(kept.responseBinary.bodyBase64, RAW.toString('base64'))
+    assert.ok(Buffer.from(kept.rawBytes).equals(RAW))
   })
 })

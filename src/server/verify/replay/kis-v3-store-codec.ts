@@ -20,6 +20,12 @@ export const KIS_EXCHANGE_TAG = 'exchange' as const
 /** The `$kis` tag of a content-addressed JSON subtree reference (body = the subtree's serialized tagged JSON). */
 export const KIS_SUBTREE_TAG = 'subtree' as const
 /**
+ * The `$kis` tag of a content-addressed byte blob reference: a large `bytes` record (a binary export / archive body)
+ * is stored once per run as the canonical base64 of its exact bytes (a sidecar `kis_exchanges` body), not as a
+ * JSON-escaped Latin-1 string (up to 6 JSON bytes per raw byte), so a multi-MiB binary replays byte-identically.
+ */
+export const KIS_BLOB_TAG = 'blob' as const
+/**
  * String leaves and serialized containers of at least this many UTF-8 bytes are content-addressed (smaller ones stay
  * inline: a reference costs ~90 bytes). Storage layout only: no body is ever truncated or elided, so this bounds nothing the kernel sees.
  */
@@ -72,7 +78,8 @@ const isRec = (v: unknown): v is Record<string, unknown> =>
 
 /**
  * Content-address every large leaf AND every large container of a tagged (`recordKernelCall`) tree, bottom-up
- * (Merkle-style): a string leaf of >= 4 KiB becomes `{ $kis: 'exchange', sha256 }` (body = the string); then any
+ * (Merkle-style): a string leaf of >= 4 KiB becomes `{ $kis: 'exchange', sha256 }` (body = the string), a `bytes`
+ * record of >= 4 KiB becomes `{ $kis: 'blob', sha256 }` (body = canonical base64 of its bytes); then any
  * array / record / tagged record whose serialized JSON (children already externalized) is still >= 4 KiB becomes
  * `{ $kis: 'subtree', sha256 }` (body = that JSON, itself possibly citing nested references). A capsule of many
  * small-leaved parsed `responseJson` facts thus persists O(facts) reference bytes, each fact body once per run.
@@ -121,10 +128,21 @@ export function externalizeKisExchanges(encoded: unknown): {
         ? v
         : cite(KIS_EXCHANGE_TAG, v)
     if (typeof v !== 'object' || v === null) return v
+    if (isRec(v) && v.$kis === 'bytes' && typeof v.latin1 === 'string')
+      return v.latin1.length < KIS_EXCHANGE_INLINE_MAX_BYTES
+        ? v
+        : cite(KIS_BLOB_TAG, Buffer.from(v.latin1, 'latin1').toString('base64'))
     return container(inner(v))
   }
   const tree = inner(encoded)
   return { tree, exchanges: [...exchanges.values()] }
+}
+
+/** The exact bytes of one digest-verified `blob` body; a non-canonical base64 body is malformed (fail closed). */
+export function kisBlobBytes(body: string): Uint8Array {
+  const bytes = Buffer.from(body, 'base64')
+  if (bytes.toString('base64') !== body) throw new TypeError('kis: malformed blob body')
+  return Uint8Array.from(bytes)
 }
 
 /** Parse one digest-verified `subtree` body back to its (still tagged, possibly reference-citing) JSON value. */

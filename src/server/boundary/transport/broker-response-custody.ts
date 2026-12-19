@@ -6,6 +6,7 @@
 import { isUtf8 } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { IncomingHttpHeaders } from 'node:http'
+import { archiveMemberBytes } from '../../core/http/archive-member-bytes.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type {
   RuntimeResponseBinaryCustody,
@@ -14,6 +15,7 @@ import type {
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { type NamedSecret, redactHeaders } from '../../redact.ts'
+import { KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES } from '../../run-safety-budgets.ts'
 import type { SecondOrderTelemetryPort } from './canary-broker-types.ts'
 import { HEADER_VALUE_CEILING_CHARS } from '../egress/gateway-types.ts'
 import { type CsrfWireCarriers, wireRequestCsrfOf } from './broker-csrf-wire-binding.ts'
@@ -181,11 +183,25 @@ const EXACT_SECRET_MIN_CHARS = 4
 const sha256Hex = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
 
 /**
- * M1 lossless binary custody. UTF-8 bytes (`isUtf8`, zero-copy) keep the redacted-text digest and no base64. Non-UTF-8
- * bytes are checked for every effective secret via `Buffer.indexOf` BEFORE any base64: a hit, any span the text
- * redaction scrubbed (encoded secret variants, secret-shaped values), or a `rawBody` that is not the bytes' decoding
- * fails closed (no base64; digest over the redacted text, never over plaintext secret bytes). Clean binary has nothing
- * to redact, so its exact bytes ARE the redacted bytes the digest covers.
+ * WHATWG MIME Sniffing "binary data byte" (0x00-0x08, 0x0B, 0x0E-0x1A, 0x1C-0x1F): a resource carrying one is a binary
+ * resource, never text, even when its octets happen to be well-formed UTF-8 (a tar of text files, a stored ZIP).
+ */
+const isBinaryDataByte = (c: number): boolean =>
+  c <= 0x08 || c === 0x0b || (c >= 0x0e && c <= 0x1a) || (c >= 0x1c && c <= 0x1f)
+function isBinaryResource(bytes: Buffer): boolean {
+  if (!isUtf8(bytes)) return true
+  for (const c of bytes) if (isBinaryDataByte(c)) return true
+  return false
+}
+
+/**
+ * M1 lossless binary custody. Text bytes (well-formed UTF-8 with no binary data byte) keep the redacted-text digest and
+ * no base64. A binary resource ({@link isBinaryResource}) is checked for every effective secret via `Buffer.indexOf`
+ * BEFORE any base64, over its raw bytes AND every (nested) ZIP / gzip / tar member the shared codecs inflate
+ * (`archive-member-bytes.ts`): a hit, an archive that cannot be read whole, any span the text redaction scrubbed
+ * (encoded secret variants, secret-shaped values), or a `rawBody` that is not the bytes' decoding fails closed (no
+ * base64; digest over the redacted text, never over plaintext secret bytes). Clean binary has nothing to redact, so its
+ * exact bytes ARE the redacted bytes the digest covers.
  */
 export function projectResponseBodyCustody(
   rawBytes: Buffer | undefined,
@@ -196,13 +212,20 @@ export function projectResponseBodyCustody(
   },
 ): ResponseBodyCustody {
   const { rawBody, safeBody, effectiveSecrets: secrets } = text
-  if (rawBytes === undefined || isUtf8(rawBytes)) {
+  if (rawBytes === undefined || !isBinaryResource(rawBytes)) {
     return { outcome: 'utf8', bodySha256: sha256Hex(safeBody) }
   }
-  const secretInBytes = secrets.some(
-    s => s.value.length >= EXACT_SECRET_MIN_CHARS && rawBytes.indexOf(s.value) !== -1,
-  )
-  if (secretInBytes || safeBody !== rawBody || rawBody !== rawBytes.toString('utf8')) {
+  const exact = secrets.filter(s => s.value.length >= EXACT_SECRET_MIN_CHARS)
+  const carriesSecret = (view: Uint8Array): boolean =>
+    exact.some(s => Buffer.from(view.buffer, view.byteOffset, view.byteLength).indexOf(s.value) !== -1)
+  const members = archiveMemberBytes(rawBytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
+  if (
+    carriesSecret(rawBytes) ||
+    members.kind === 'unscannable' ||
+    members.views.some(carriesSecret) ||
+    safeBody !== rawBody ||
+    rawBody !== rawBytes.toString('utf8')
+  ) {
     return { outcome: 'secret_scrubbed', bodySha256: sha256Hex(safeBody), captureTruncated: true }
   }
   return {
