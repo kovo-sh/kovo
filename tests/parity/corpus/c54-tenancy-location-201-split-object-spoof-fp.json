@@ -9,7 +9,9 @@
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/oracles/tenancy-location-id.ts",
-      "src/server/kernel/support/typed-outcome.ts"
+      "src/server/kernel/support/typed-outcome.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-prg-legs.ts"
     ],
     "classes": [
       "bola",
