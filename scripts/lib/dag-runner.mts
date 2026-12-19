@@ -16,6 +16,12 @@
  * violation, a red main, a train-owned / dropped ticket, an unknown commit count and every other shape is never
  * salvaged either (fail closed: the dependents skip exactly as before). The salvage is the caller's `land()` thunk:
  * one landing through the run's lease gate; a green landing turns the node `ok` so its dependents launch.
+ *
+ * A `preflight-infra-fault` row (the worker exited 0 and the job-done preflight gate / repair session faulted on pool
+ * placement / saturation / transport: no verdict on the head) is a `retry` of the SAME one landing when the branch
+ * carries own commits: `land()` re-enqueues the already-pulled tip with `preflightVerified: false`, so the merge train
+ * re-runs the preflight review + merged-tree gate on it (never the LLM coding session). `PREFLIGHT_INFRA_SALVAGE_RETRY`
+ * tags it in telemetry. Every preflight VERDICT (`preflight-review-failed`, gate failed, unattested head) stays skip.
  */
 import { appendFileSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -31,6 +37,9 @@ export const DAG_EARLY_FAILURES_FILE = 'dag-early-failures.jsonl'
 /** Row detail of a re-merge that ended with no verdict (merge lock busy / base moved): transient by construction. */
 const MERGE_UNSETTLED = 'merge-unsettled'
 const MERGE_FAILED = 'merge-failed'
+/** Row detail of a job-done preflight whose gate / repair session faulted (kovo-dispatch-preflight-review.mjs). */
+const PREFLIGHT_INFRA_FAULT = 'preflight-infra-fault'
+const PREFLIGHT_INFRA_SALVAGE_RETRY = 'PREFLIGHT_INFRA_SALVAGE_RETRY'
 const PRE = '[kovo-dispatch]'
 
 /** The DAG edge view: a node and the upstream ids it strictly `dependsOn`. */
@@ -63,6 +72,8 @@ export interface NodeFailure {
 
 export type SalvageDecision =
   | { readonly kind: 'salvage'; readonly reason: string }
+  /** A no-verdict post-agent preflight fault: the one landing re-runs preflight + enqueue on the pulled tip. */
+  | { readonly kind: 'retry'; readonly reason: string }
   | { readonly kind: 'skip'; readonly reason: string }
 
 export interface EarlyFailureRecord {
@@ -193,6 +204,7 @@ export function salvageDecision(
   if (commitsAhead === null) return { kind: 'skip', reason: 'commits-ahead-unknown' }
   if (commitsAhead <= 0) return { kind: 'skip', reason: 'no-own-commits' }
   if (f.detail === MERGE_UNSETTLED) return { kind: 'salvage', reason: 'transient-merge' }
+  if (f.detail === PREFLIGHT_INFRA_FAULT) return { kind: 'retry', reason: `transient:${PREFLIGHT_INFRA_FAULT}` }
   if (f.detail === MERGE_FAILED) return { kind: 'skip', reason: 'auto-repair-owned' }
   return { kind: 'skip', reason: `not-transient:${f.detail ?? 'none'}` }
 }
@@ -287,7 +299,12 @@ export async function onDagNodeFailed(
   )
   const ledgerErr = appendEarlyFailure(resolveKovoStateDir(env), rec)
   if (ledgerErr) say(`${PRE} DAG_EARLY_FAIL_LEDGER_FAILED id=${jobId} error=${ledgerErr}`)
-  if (decision.kind !== 'salvage' || !f.land) return unchanged
+  if (decision.kind === 'skip' || !f.land) return unchanged
+  if (decision.kind === 'retry')
+    say(
+      `${PRE} ${PREFLIGHT_INFRA_SALVAGE_RETRY} id=${jobId} branch=${f.branch} sha=${sha?.slice(0, 12) ?? '-'} ` +
+        `commits_ahead=${commitsAhead} (re-enqueue the pulled tip: preflight + merged-tree gate re-run, no LLM session)`,
+    )
   say(`${PRE} DAG_NODE_SALVAGE_START id=${jobId} branch=${f.branch} reason=${decision.reason}`)
   let landed: { exit: number; detail: string | null }
   try {
