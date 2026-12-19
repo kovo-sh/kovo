@@ -20,7 +20,10 @@ const core = {
   evidence: { kind: 'unbound', reason: 'fact_log_unbound' },
   personaMap: new Map([
     ['tenant_a_mgr', { id: 'tenant_a_mgr', authenticated: true, tenant: 't1', role: 'manager' }],
-    ['tenant_a_viewer', { id: 'tenant_a_viewer', authenticated: true, tenant: 't1', role: 'viewer' }],
+    [
+      'tenant_a_viewer',
+      { id: 'tenant_a_viewer', authenticated: true, tenant: 't1', role: 'viewer' },
+    ],
   ]),
   attestedCredentials: new Map(),
   kernel: {},
@@ -82,7 +85,10 @@ describe('S3 settlement hints teach pure SDK v2', () => {
       script: '',
     })
     assert.equal(out.confirmed, false)
-    assert.match(String(out.hint), /kovo\.diff\(\{ control, probe: \(\) => user\.fetch\(url, init\) \}\)/)
+    assert.match(
+      String(out.hint),
+      /kovo\.diff\(\{ control, probe: \(\) => user\.fetch\(url, init\) \}\)/,
+    )
     assertPureV2Hint(out.hint)
   })
 
@@ -92,7 +98,10 @@ describe('S3 settlement hints teach pure SDK v2', () => {
       script: '',
     })
     assert.equal(out.reasonCode, 'missing_witness_role')
-    assert.match(String(out.hint), /kovo\.bind\(\{ baseline: await priv\.fetch\(url\) \}\); kovo\.diff\(/)
+    assert.match(
+      String(out.hint),
+      /kovo\.bind\(\{ baseline: await priv\.fetch\(url\) \}\); kovo\.diff\(/,
+    )
     assertPureV2Hint(out.hint)
   })
 

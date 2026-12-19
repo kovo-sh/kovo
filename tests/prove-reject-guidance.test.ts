@@ -228,8 +228,12 @@ describe('topology / field-scope fix: snippets interpolate the typed persona ids
     ...over,
   })
   const parses = (line: string): void =>
-    assert.doesNotThrow(() => new Function('kovo', 'admin', 'owner', 'outsider', 'url', 'init', line), line)
-  const noDefaults = (line: string): void => assert.doesNotMatch(line, /\b(admin|owner|outsider)\.fetch/, line)
+    assert.doesNotThrow(
+      () => new Function('kovo', 'admin', 'owner', 'outsider', 'url', 'init', line),
+      line,
+    )
+  const noDefaults = (line: string): void =>
+    assert.doesNotMatch(line, /\b(admin|owner|outsider)\.fetch/, line)
 
   it('same-tenant pivot: the peer is the control, the probe persona the probe', () => {
     const fix = rejectGuidanceOf(topology()).fix[1]!
@@ -239,7 +243,11 @@ describe('topology / field-scope fix: snippets interpolate the typed persona ids
   })
 
   it('cross-tenant pivot: the probe persona is the owner-side control, the other-tenant peer the probe', () => {
-    const pivot = { gap: 'cross_tenant_denial_not_role_premise', oracle: 'cross_tenant_read', mode: 'read' } as const
+    const pivot = {
+      gap: 'cross_tenant_denial_not_role_premise',
+      oracle: 'cross_tenant_read',
+      mode: 'read',
+    } as const
     const fix = rejectGuidanceOf(topology({ pivot, peers: ['tenant_b_viewer'] })).fix[1]!
     assert.equal(fix, diff(find('tenant_a_viewer'), find('tenant_b_viewer')))
     noDefaults(fix)
@@ -266,6 +274,9 @@ describe('topology / field-scope fix: snippets interpolate the typed persona ids
   })
 
   it('only an empty typed peer list falls back to the topology slot placeholder', () => {
-    assert.equal(rejectGuidanceOf(topology({ peers: [] })).fix[1], diff('admin', find('tenant_a_viewer')))
+    assert.equal(
+      rejectGuidanceOf(topology({ peers: [] })).fix[1],
+      diff('admin', find('tenant_a_viewer')),
+    )
   })
 })

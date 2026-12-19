@@ -8,8 +8,8 @@ export const FIELD_SCOPE_CLAIM_GAP_CARD: KovoSdkErrorCard<'field_scope_claim_gap
   fields: {
     binarySteps: 'steps whose body the broker held as raw non-UTF-8 bytes',
     contentType: "the probe response's content type",
-    baselinePersona: "the baseline read's persona id (the pivot's kovo.diff control)",
-    probePersona: "the probe read's persona id (the pivot's kovo.diff probe)",
+    baselinePersona: 'control persona id',
+    probePersona: 'probe persona id',
   },
   example: `// A binary export (e.g. a PDF) has no JSON field to mask: prove who may fetch the resource at all.
 const { admin, owner, anon } = kovo.users
