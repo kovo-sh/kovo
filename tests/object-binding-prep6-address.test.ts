@@ -85,7 +85,10 @@ test('undeclared JSON writes address their path key; a GraphQL variable is the s
 test('a small decimal key is never embedded by the digits of another number or token', () => {
   assert.match(scoped(req('GET', '/api/parents/10265119/children/5'), '5'), /^direct:/)
   assert.match(scoped(req('GET', '/en/123/lead/3/change/'), '3'), /^direct:/)
-  assert.match(scoped(req('GET', '/api/v1/items/1', null, { 'x-vault': 'pv-a-4f1c9a' }), '1'), /^direct:/)
+  assert.match(
+    scoped(req('GET', '/api/v1/items/1', null, { 'x-vault': 'pv-a-4f1c9a' }), '1'),
+    /^direct:/,
+  )
 })
 
 test('a genuine sibling embedding, a second slot or a non-decimal substring still rejects', () => {
@@ -94,6 +97,9 @@ test('a genuine sibling embedding, a second slot or a non-decimal substring stil
   assert.equal(scoped(req('GET', '/items/5?ref=item-5'), '5'), embeds)
   assert.equal(scoped(req('GET', '/items/5?f=3.5'), '5'), embeds)
   assert.equal(scoped(req('GET', '/items/5', null, { 'x-ref': 'row 5' }), '5'), embeds)
-  assert.equal(scoped(req('GET', '/parents/5/children/5'), '5'), 'object key fills two address slots')
+  assert.equal(
+    scoped(req('GET', '/parents/5/children/5'), '5'),
+    'object key fills two address slots',
+  )
   assert.equal(scoped(req('GET', '/items/ab12?tag=xab12y'), 'ab12'), embeds)
 })

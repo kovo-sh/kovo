@@ -453,8 +453,14 @@ test('prep 6 selector: a listing whose canary rides another record never selects
 })
 
 test('prep 6 selector: a listing read that names the node, sends the canary or is not a read never selects it', () => {
-  assert.equal(vetoOf([cardMint, listing([LISTED], { target: '/cards?q=crd4m7q-x' })]), 'not_addressed')
-  assert.equal(vetoOf([cardMint, listing([LISTED], { target: `/cards?q=${CANARY}` })]), 'not_addressed')
+  assert.equal(
+    vetoOf([cardMint, listing([LISTED], { target: '/cards?q=crd4m7q-x' })]),
+    'not_addressed',
+  )
+  assert.equal(
+    vetoOf([cardMint, listing([LISTED], { target: `/cards?q=${CANARY}` })]),
+    'not_addressed',
+  )
   assert.equal(vetoOf([cardMint, listing([LISTED], { method: 'POST' })]), 'not_addressed')
   assert.equal(vetoOf([cardMint, listing([LISTED], { status: 403 })]), 'not_addressed')
 })

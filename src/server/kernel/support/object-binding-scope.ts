@@ -154,7 +154,8 @@ function targetSlot(
     return rejected('probe_target_object_mismatch', 'object key rides a batch list')
   // OB-W2A prep 6: a decimal key embeds only as a whole token (`carriesToken`: `5,6`, `item-5`), never as digits of
   // another number or token (`10265119`, `123`, `4f1c9a`); any other key embeds as any substring.
-  const embeds = (t: string): boolean => (isDecimalIntKey(key) ? carriesToken(t, key) : t.includes(key))
+  const embeds = (t: string): boolean =>
+    isDecimalIntKey(key) ? carriesToken(t, key) : t.includes(key)
   const others = surface.slots.filter(s => s.folded !== key)
   if (others.some(s => embeds(s.folded)) || surface.incidental.some(embeds))
     return rejected('probe_target_object_mismatch', 'another slot or key embeds the object key')
