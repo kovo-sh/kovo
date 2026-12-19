@@ -160,13 +160,15 @@ function deleteAnonArm(
 
 /**
  * The destructive probe's same-object anonymous control request, ridden on the round's isolated `control` jar by the
- * host dispatch (which strips the prober's foreign anti-forgery carriers once that jar holds the anonymous pair).
+ * host dispatch (which strips the prober's foreign anti-forgery carriers once that jar holds the anonymous pair). The
+ * ONE owner of a delete round's anonymous control: the CONTROL_FIRST broker (`prove-control-first-arms.ts`) rides this
+ * same arm (same code and demand key), so the round sandwich adopts it instead of sending a second destructive replay.
  */
-function anonDeleteControlArm(
+export function anonDeleteControlArm(
   core: ProveHostCore,
   state: RoundState,
   hop: PreProbeHop,
-  decoded: DecodedHop,
+  decoded: Pick<DecodedHop, 'operationKey'>,
   onCounter: CounterSink,
 ): CausalArm {
   const victimIds = state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext)
