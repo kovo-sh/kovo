@@ -7,6 +7,7 @@
  * folded record hides a second operation reading never decodes: it is unobserved, never credited.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { htmlAttributeOf, htmlTokens } from '../../core/http/html-wire-codec.ts'
 import { extractNextActionFlightData } from '../../core/http/next-flight.ts'
 import { decodeProtocolResponse, type DecodedRequest } from '../../protocol/operation-ir.ts'
@@ -303,71 +304,15 @@ const isHtmlSpace = (c: string | undefined): boolean =>
 const isAsciiLetter = (c: string | undefined): boolean =>
   c !== undefined && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'))
 const isAsciiDigit = (c: string | undefined): boolean => c !== undefined && c >= '0' && c <= '9'
-const isAsciiHex = (c: string | undefined): boolean =>
-  isAsciiDigit(c) || (c !== undefined && ((c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')))
 const isPlainCanaryChar = (c: string): boolean =>
   isAsciiLetter(c) || isAsciiDigit(c) || c === '-' || c === '_'
 
 /**
- * Single-pass WHATWG character-reference decoder for plain `[A-Za-z0-9_-]` canary checks (zero regexes): numeric
- * decimal (`&#...`) / hex (`&#x...`) with unlimited leading zeros and optional `;` (scalar `1..0x10FFFF`), XML
- * predefined refs (`&amp;` `&quot;` `&apos;` `&lt;` `&gt;`), and the HTML5 `_` named refs (`&lowbar;` `&UnderBar;`).
+ * Veto-direction decode for plain `[A-Za-z0-9_-]` canary checks: the canonical WHATWG decoder's `text` superset (full
+ * named table incl. `&lowbar;` / `&UnderBar;`, numeric refs with any leading zeros, `;` optional). Every reader below
+ * only REJECTS on a decoded hit, so decoding more spellings can only widen a veto.
  */
-function decodeHtmlCanaryRefs(raw: string): string {
-  let out = ''
-  for (let i = 0; i < raw.length;) {
-    if (raw[i] !== '&') {
-      out += raw[i]
-      i += 1
-      continue
-    }
-    if (raw[i + 1] === '#') {
-      const hex = raw[i + 2] === 'x' || raw[i + 2] === 'X'
-      const dStart = hex ? i + 3 : i + 2
-      let j = dStart
-      while (j < raw.length && (hex ? isAsciiHex(raw[j]) : isAsciiDigit(raw[j]))) j += 1
-      if (j > dStart) {
-        let nz = dStart
-        while (nz < j - 1 && raw[nz] === '0') nz += 1
-        const sig = raw.slice(nz, j)
-        const cp = sig.length <= (hex ? 6 : 7) ? Number.parseInt(sig, hex ? 16 : 10) : -1
-        if (cp > 0 && cp <= 0x10ffff) {
-          out += String.fromCodePoint(cp)
-          i = raw[j] === ';' ? j + 1 : j
-          continue
-        }
-      }
-    } else {
-      const semi = raw.indexOf(';', i + 1)
-      if (semi > i + 1 && semi - i <= 10) {
-        const name = raw.slice(i + 1, semi)
-        const lower = name.toLowerCase()
-        const ch =
-          lower === 'amp'
-            ? '&'
-            : lower === 'quot'
-              ? '"'
-              : lower === 'apos'
-                ? "'"
-                : lower === 'lt'
-                  ? '<'
-                  : lower === 'gt'
-                    ? '>'
-                    : name === 'lowbar' || name === 'UnderBar'
-                      ? '_'
-                      : ''
-        if (ch !== '') {
-          out += ch
-          i = semi + 1
-          continue
-        }
-      }
-    }
-    out += raw[i]
-    i += 1
-  }
-  return out
-}
+const decodeHtmlCanaryRefs = (raw: string): string => decodeHtmlCharRefs(raw, 'text')
 
 /** Where a sentinel spliced at `at` tokenizes (`html-wire-codec.ts`): `data` (outside `<template>`), `inert`, `none`. */
 function probeAt(html: string, at: number): 'data' | 'inert' | 'none' {

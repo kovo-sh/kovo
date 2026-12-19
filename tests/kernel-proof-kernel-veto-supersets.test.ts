@@ -11,7 +11,7 @@ import {
   assertLegitimateControl,
   type ControlLegitimacyExchange,
 } from '../src/server/proof-kernel/control-legitimacy.ts'
-import { decodeHtmlCharRefs } from '../src/server/proof-kernel/html-char-refs.ts'
+import { decodeHtmlCharRefs } from '../src/server/core/http/html-char-refs.ts'
 import {
   carrierEchoesSignedUrlNeedles,
   carrierReflectsExpressionOutput,

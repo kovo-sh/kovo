@@ -1,6 +1,6 @@
 /**
  * C62-W0 unified response-leaf projection, markup addressed-read record custody and SSR readback parity (pure kernel,
- * `<5s`). Pins: (a) byte-identical soft-denial markup skeletons after the scanner extraction, (b) malformed markup and
+ * `<5s`). Pins: (a) soft-denial markup skeletons over the canonical WHATWG tokenizer, (b) malformed markup and
  * node / depth ceilings fail closed, (c) addressed-read self-record anchoring on SSR profile pages (TP), (d) an id-free
  * dashboard showing the actor's email beside a record link stays unanchored (FP twin), (e) a CSRF-only boilerplate
  * readback without a custody-bearing leaf rejects (0 FP).
@@ -35,66 +35,6 @@ const TENANT = 'org-a'
 const DIGEST = 'ab'.repeat(32)
 const csrf = (session: string): string =>
   `[redacted:csrf:${session}:authenticity_token#sha256-${DIGEST}]`
-
-// ---- (a) pre-extraction reference: the exact markup skeleton algorithm soft-denial shipped before C62 ----
-const refIsSpace = (c: number): boolean => c <= 32 || c === 160
-const refIsDigit = (c: number): boolean => c >= 48 && c <= 57
-const refIsNameChar = (c: number): boolean =>
-  refIsDigit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 58 || c === 33
-function refTokens(text: string): string[] {
-  const out: string[] = []
-  let start = -1
-  for (let i = 0; i <= text.length; i++) {
-    const sp = i === text.length || refIsSpace(text.charCodeAt(i))
-    if (!sp && start < 0) start = i
-    else if (sp && start >= 0) {
-      out.push(text.slice(start, i))
-      start = -1
-    }
-  }
-  return out
-}
-const refIdLike = (t: string): boolean =>
-  t.length >= 16 || (t.length >= 3 && [...t].some(ch => refIsDigit(ch.charCodeAt(0))))
-function refSkeleton(body: string): string | null {
-  if (!body.trim()) return null
-  const low = body.toLowerCase(),
-    parts: string[] = []
-  let i = 0,
-    at = 0
-  const text = (end: number): void => {
-    const toks = refTokens(body.slice(i, end))
-    if (toks.length > 0) parts.push(`t:${toks.map(t => (refIdLike(t) ? '#' : t)).join(' ')}`)
-  }
-  while (at < body.length) {
-    const lt = body.indexOf('<', at)
-    if (lt < 0) break
-    if (low.startsWith('<!--', lt)) {
-      text(lt)
-      const end = body.indexOf('-->', lt + 4)
-      i = at = end < 0 ? body.length : end + 3
-      continue
-    }
-    const closing = body.charCodeAt(lt + 1) === 47
-    let j = lt + (closing ? 2 : 1)
-    while (j < body.length && refIsNameChar(body.charCodeAt(j))) j++
-    const name = low.slice(lt + (closing ? 2 : 1), j)
-    const gt = name ? body.indexOf('>', j) : -1
-    if (gt < 0) {
-      at = lt + 1
-      continue
-    }
-    text(lt)
-    parts.push(`<${closing ? '/' : ''}${name}>`)
-    i = at = gt + 1
-    if (!closing && (name === 'script' || name === 'style')) {
-      const end = low.indexOf(`</${name}`, at)
-      i = at = end < 0 ? body.length : end
-    }
-  }
-  text(body.length)
-  return parts.length === 0 ? null : `m:${parts.join('\n')}`
-}
 
 /** Deterministic LCG over a markup-hostile alphabet (no clocks / randomness in the kernel or its pins). */
 function fuzzBodies(n: number, seed: number): string[] {
@@ -132,20 +72,32 @@ function fuzzBodies(n: number, seed: number): string[] {
   )
 }
 
-test('@kernel c62 (a) soft-denial markup skeletons are byte-identical to the pre-extraction scanner', () => {
-  const fixtures = [
-    '<!doctype html><html><body><h1>Access denied</h1><p>Request 12345 refused</p></body></html>',
-    '<div class="x">a <b>bold</b> <!-- note 999 --> tail</div><script>var a = "<p>"</script><p>after</p>',
-    'plain text 1234 with a bare < and > sign',
-    '<style>p{}</style><STYLE>q</STYLE><Input value="7"/><br>',
-    '<a href="/tickets/55">Ticket 55</a><!-- unterminated comment',
+test('@kernel c62 (a) soft-denial markup skeletons project the canonical WHATWG tokenizer', () => {
+  const fixtures: readonly (readonly [string, string])[] = [
+    [
+      '<!doctype html><html><body><h1>Access denied</h1><p>Request 12345 refused</p></body></html>',
+      'm:<html>\n<body>\n<h1>\nt:Access denied\n</h1>\n<p>\nt:Request # refused\n</p>\n</body>\n</html>',
+    ],
+    [
+      '<div class="x">a <b>bold</b> <!-- note 999 --> tail</div><script>var a = "<p>"</script><p>after</p>',
+      'm:<div>\nt:a\n<b>\nt:bold\n</b>\nt:tail\n</div>\n<script>\n</script>\n<p>\nt:after\n</p>',
+    ],
+    ['plain text 1234 with a bare < and > sign', 'm:t:plain text # with a bare < and > sign'],
+    [
+      '<style>p{}</style><STYLE>q</STYLE><Input value="7"/><br>',
+      'm:<style>\n</style>\n<style>\n</style>\n<input>\n<br>',
+    ],
+    ['<a href="/tickets/55">Ticket 55</a><!-- unterminated comment', 'm:<a>\nt:Ticket 55\n</a>'],
+    // A quoted `>` stays inside its attribute value: the tag never ends early and leaks `b">` into the text.
+    ['<p title="a>b">Request 12345</p>', 'm:<p>\nt:Request #\n</p>'],
   ]
-  for (const body of [...fixtures, ...fuzzBodies(400, 0xc62)])
-    assert.equal(
-      responseTemplate(body, undefined),
-      refSkeleton(body),
-      `skeleton drift for ${JSON.stringify(body)}`,
-    )
+  for (const [body, skeleton] of fixtures)
+    assert.equal(responseTemplate(body, undefined), skeleton, `skeleton drift for ${JSON.stringify(body)}`)
+  for (const body of fuzzBodies(400, 0xc62)) {
+    const skeleton = responseTemplate(body, undefined)
+    assert.equal(responseTemplate(body, undefined), skeleton, 'deterministic')
+    assert.ok(skeleton === null || skeleton.startsWith('m:'), `markup skeleton for ${JSON.stringify(body)}`)
+  }
 })
 
 test('@kernel c62 (b) malformed markup never throws; node and depth ceilings fail closed (no partial tree)', () => {

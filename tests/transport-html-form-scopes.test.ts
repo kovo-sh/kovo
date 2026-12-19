@@ -84,9 +84,12 @@ describe('htmlFormScopes', () => {
 })
 
 describe('decodeHtmlWireCharRefs parity', () => {
-  test('numeric and the five predefined named references decode; others stay verbatim', () => {
+  test('the canonical WHATWG attribute-value decode: full named table, numeric refs, one browser pass', () => {
     assert.equal(decodeHtmlWireCharRefs('a&#61;b&#x3D;c&AMP;&quot;&apos;&lt;&gt;'), 'a=b=c&"\'<>')
-    assert.equal(decodeHtmlWireCharRefs('&#0;&#x110000;&copy;&amp'), '&#0;&#x110000;&copy;&amp')
+    // `&copy;` and a legacy `&amp` without `;` decode as in a browser; an invalid scalar stays verbatim.
+    assert.equal(decodeHtmlWireCharRefs('&#0;&#x110000;&copy;&amp'), '&#0;&#x110000;\u00a9&')
+    // Attribute values never decode a legacy name before `=` / an alphanumeric, a case-folded name, or a second pass.
+    assert.equal(decodeHtmlWireCharRefs('?a=1&copy=2&Amp;&amp;lt;'), '?a=1&copy=2&Amp;&lt;')
   })
 })
 

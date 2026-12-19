@@ -15,7 +15,8 @@
  * Comments, doctypes and processing instructions emit nothing; raw-text elements (`script`, `style`, `textarea`, `title`,
  * `template`, ...) outside tables are skipped whole, so markup inside them is never a table.
  */
-import { decodeHtmlWireCharRefs, TEXT_ELEMENTS } from './html-wire-codec.ts'
+import { htmlDomTokens } from './html-dom-codec.ts'
+import { decodeHtmlWireCharRefs } from './html-wire-codec.ts'
 
 export type HtmlTableRecord = Readonly<Record<string, string>>
 
@@ -32,10 +33,6 @@ interface TableScan {
 
 const isHtmlSpace = (c: string | undefined): boolean =>
   c === ' ' || c === '\t' || c === '\n' || c === '\r' || c === '\f'
-const isAsciiAlnum = (c: string): boolean =>
-  (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-const asciiLower = (s: string): string =>
-  [...s].map(c => (c >= 'A' && c <= 'Z' ? String.fromCharCode(c.charCodeAt(0) + 32) : c)).join('')
 const trimLayout = (s: string): string => {
   let a = 0,
     b = s.length
@@ -44,33 +41,10 @@ const trimLayout = (s: string): string => {
   return s.slice(a, b)
 }
 
-/** Index of the `>` closing the tag whose name ends at `from` (quoted attribute values may hold `>`), else -1. */
-function tagEnd(html: string, from: number): number {
-  let quote = ''
-  for (let k = from; k < html.length; k++) {
-    const c = html[k]!
-    if (quote) {
-      if (c === quote) quote = ''
-    } else if (c === '"' || c === "'") quote = c
-    else if (c === '>') return k
-  }
-  return -1
-}
-
-/** Index just past the `</name ...>` end tag of a raw-text element opened before `from` (ASCII case-insensitive), else -1. */
-function rawTextEnd(html: string, lower: string, name: string, from: number): number {
-  for (
-    let at = lower.indexOf(`</${name}`, from);
-    at >= 0;
-    at = lower.indexOf(`</${name}`, at + 1)
-  ) {
-    const next = lower[at + 2 + name.length]
-    if (next === '>' || next === '/' || isHtmlSpace(next)) {
-      const end = tagEnd(html, at + 2 + name.length)
-      return end < 0 ? -1 : end + 1
-    }
-  }
-  return -1
+/** A canonical-tokenizer `comment` span that EOF cut before its closing delimiter (`-->` / `--!>`, or `>`). */
+function commentRanToEof(span: string): boolean {
+  if (!span.startsWith('<!--')) return !span.endsWith('>')
+  return !(span.endsWith('-->') || span.endsWith('--!>') || span === '<!-->' || span === '<!--->')
 }
 
 /** The records of one fully scanned table, or null when it is not a key/value or header-row record table. */
@@ -104,11 +78,11 @@ function tableRecords(t: TableScan): HtmlTableRecord[] | null {
 
 /** Every record the document's tables state (see the module doc), or null on any doubt. */
 export function htmlTableRecords(html: string): HtmlTableRecord[] | null {
-  const lower = asciiLower(html),
-    out: HtmlTableRecord[] = []
+  const { tokens, truncated } = htmlDomTokens(html)
+  if (truncated) return null
+  const out: HtmlTableRecord[] = []
   let depth = 0,
-    t: TableScan | null = null,
-    i = 0
+    t: TableScan | null = null
   const closeCell = (s: TableScan): void => {
     if (s.cell) s.row?.push(s.cell)
     s.cell = null
@@ -118,46 +92,36 @@ export function htmlTableRecords(html: string): HtmlTableRecord[] | null {
     if (s.row) s.rows.push(s.row)
     s.row = null
   }
-  while (i < html.length) {
-    const lt = html.indexOf('<', i),
-      chunk = html.slice(i, lt < 0 ? html.length : lt)
-    if (t && depth === 1) {
-      if (t.cell) t.cell.text += chunk
-      else if (trimLayout(chunk) !== '') t.valid = false
-    }
-    if (lt < 0) break
-    if (html.startsWith('<!--', lt)) {
-      const end = html.indexOf('-->', lt + 4)
-      if (end < 0) return null
-      i = end + 3
+  for (const token of tokens) {
+    if (token.kind === 'comment') {
+      if (commentRanToEof(html.slice(token.start, token.end))) return null
+      // A doctype / bogus comment / processing instruction inside a table is not a record shape.
+      if (t && !html.startsWith('<!--', token.start)) t.valid = false
       continue
     }
-    const closing = html[lt + 1] === '/'
-    if (!closing && (html[lt + 1] === '!' || html[lt + 1] === '?')) {
-      const end = html.indexOf('>', lt)
-      if (end < 0) return null
+    // Inert `<template>` content is never a table (and never a record cell).
+    if (token.inTemplate) {
       if (t) t.valid = false
-      i = end + 1
       continue
     }
-    let j = lt + (closing ? 2 : 1)
-    while (j < html.length && (isAsciiAlnum(html[j]!) || html[j] === '-')) j++
-    const name = lower.slice(lt + (closing ? 2 : 1), j)
-    if (name === '') {
-      if (t?.cell) t.cell.text += '<'
-      else if (t) t.valid = false
-      i = lt + 1
+    if (token.kind === 'text') {
+      if (t && depth === 1) {
+        if (t.cell) t.cell.text += token.raw
+        else if (trimLayout(token.raw) !== '') t.valid = false
+      }
       continue
     }
-    const end = tagEnd(html, j)
-    if (end < 0) return null
-    i = end + 1
-    // RCDATA / RAWTEXT / script-data bodies and inert `<template>` content are never markup; `<plaintext>` never ends.
-    if (!closing && (TEXT_ELEMENTS.has(name) || name === 'template' || name === 'plaintext')) {
+    // RCDATA / RAWTEXT / script-data bodies and `<template>` are never markup; `<plaintext>` never ends.
+    if (token.kind === 'rawText') {
+      if (!token.terminated) return null
       if (t) t.valid = false
-      if (name === 'plaintext') return null
-      i = rawTextEnd(html, lower, name, i)
-      if (i < 0) return null
+      continue
+    }
+    const { name } = token,
+      closing = token.kind === 'endTag'
+    if (!closing && name === 'plaintext') return null
+    if (name === 'template') {
+      if (t) t.valid = false
       continue
     }
     if (name === 'table') {

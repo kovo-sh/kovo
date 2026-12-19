@@ -18,6 +18,7 @@
  * Pure, sync, zero I/O / clocks / randomness / module-level mutable state.
  */
 import type { AttestedExchangeRef } from '../../../shared/brands.ts'
+import { decodeHtmlCharRefs } from '../../core/http/html-char-refs.ts'
 import { classifyNextActionResponse, NEXT_ACTION_HEADER } from '../../core/http/next-flight.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type {
@@ -163,13 +164,6 @@ function connectionTokens(values: readonly string[]): string[] | null {
   }
   return out
 }
-const HTML_NAMED: Readonly<Record<string, string>> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-}
 
 /** Raw request body: text, `null` = none sent, `undefined` = unobserved (lossy / cut record). */
 function requestBody(view: EvidenceView, x: AttestedExchangeRef): string | null | undefined {
@@ -258,48 +252,11 @@ function unescapeJsonEscapes(t: string): string {
   return out
 }
 
-/** Decodes HTML/XML character references (`&#NNN;`, `&#xHHH;` incl. leading zeros, and named refs) without regexes. */
-function unescapeHtmlEntities(t: string): string {
-  let out = ''
-  for (let i = 0; i < t.length;) {
-    if (t[i] !== '&') {
-      out += t[i]
-      i += 1
-      continue
-    }
-    let j = i + 1
-    while (j < t.length && t[j] !== ';' && t[j] !== '&' && t[j] !== '<' && t[j]! > ' ') j += 1
-    if (j > i + 1 && j < t.length && t[j] === ';') {
-      const ref = t.slice(i + 1, j)
-      if (ref[0] === '#') {
-        const hex = ref[1] === 'x' || ref[1] === 'X'
-        const digits = hex ? ref.slice(2) : ref.slice(1)
-        const valid = digits.length > 0 && [...digits].every(ch => (hex ? isHex(ch) : isDigit(ch)))
-        if (valid) {
-          let nz = 0
-          while (nz < digits.length - 1 && digits[nz] === '0') nz += 1
-          const sig = digits.slice(nz)
-          const cp = sig.length <= 7 ? Number.parseInt(sig, hex ? 16 : 10) : -1
-          if (cp >= 0 && cp <= 0x10ffff) {
-            out += String.fromCodePoint(cp)
-            i = j + 1
-            continue
-          }
-        }
-      } else {
-        const lower = ref.toLowerCase()
-        if (Object.hasOwn(HTML_NAMED, lower)) {
-          out += HTML_NAMED[lower]!
-          i = j + 1
-          continue
-        }
-      }
-    }
-    out += t[i]
-    i += 1
-  }
-  return out
-}
+/**
+ * Veto-direction HTML character-reference decode (the canonical WHATWG decoder's `text` superset): a leak spelled with
+ * any named / numeric reference still counts as carried, so a broader decode can only reject a denial.
+ */
+const unescapeHtmlEntities = (t: string): string => decodeHtmlCharRefs(t, 'text')
 
 /** Standalone numeric token match in lowercased text (never hits `1` inside `<h1>` or `5` inside `500`; matches `4242.`). */
 function hasNumericToken(text: string, num: string): boolean {

@@ -9,7 +9,7 @@
  * baseline rounds or between a round's baseline and true arm is measured drift. A round whose false arm then equals its baseline carries
  * no boolean divergence. Narrowing only: the veto can only withdraw credit `assessBooleanDifferential` would grant.
  */
-import { decodeHtmlCharRefs } from './html-char-refs.ts'
+import { decodeHtmlCharRefs } from '../core/http/html-char-refs.ts'
 
 /** Response fields the veto reads (structurally a `BooleanDifferentialArm`). */
 export interface ExactnessArm {

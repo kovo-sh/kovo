@@ -386,7 +386,6 @@
     "src/server/proof-kernel/control-extra-key-custody.ts": "kernel",
     "src/server/proof-kernel/control-legitimacy.ts": "kernel",
     "src/server/proof-kernel/control-route-template.ts": "kernel",
-    "src/server/proof-kernel/html-char-refs.ts": "kernel",
     "src/server/proof-kernel/index.ts": "kernel",
     "src/server/proof-kernel/json-leaf-path.ts": "kernel",
     "src/server/proof-kernel/owner-binding.ts": "kernel",

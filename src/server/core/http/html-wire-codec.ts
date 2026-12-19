@@ -1,7 +1,7 @@
 /**
  * Universal HTML wire codec (`layer: core`): the start-tag projection of the canonical tokenizer (`html-dom-codec.ts`)
  * every verify / transport HTML reader needs, `<form>` element scoping, the attribute character-reference decoder, and the shared `Set-Cookie` header splitter.
- * Framework-agnostic; the only regex is the tagged WHATWG character-reference grammar.
+ * Framework-agnostic and regex-free: character references decode through the canonical `html-char-refs.ts` decoder.
  *
  * - Comments (`<!-- ... -->`), doctype / bogus comments and processing instructions emit nothing.
  * - RCDATA / RAWTEXT / script-data elements (`script`, `style`, `title`, `textarea`, `xmp`, `iframe`, `noembed`,
@@ -15,6 +15,7 @@
  * - EOF inside a tag (an unterminated quoted value) discards the incomplete token and ends tokenization.
  */
 
+import { decodeHtmlCharRefs } from './html-char-refs.ts'
 import { htmlDomTokens, type HtmlAttribute } from './html-dom-codec.ts'
 
 export { TEXT_ELEMENTS, type HtmlAttribute } from './html-dom-codec.ts'
@@ -124,27 +125,24 @@ export function htmlFormScopes(html: string): HtmlFormScope[] {
 export const htmlAttributeOf = (token: HtmlToken, name: string): string | undefined =>
   token.attributes.find(a => a.name === name)?.value
 
-// @syntactic-regex: whatwg-char-ref — decimal / hex numeric and the five XML-predefined named character references.
-const HTML_CHAR_REF_RE = /&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|(amp|quot|apos|lt|gt));/gi
-const HTML_NAMED_REFS: Readonly<Record<string, string>> = {
-  amp: '&',
-  quot: '"',
-  apos: "'",
-  lt: '<',
-  gt: '>',
+/**
+ * Decodes the character references of a raw attribute value exactly as a browser's attribute-value states do: the full
+ * WHATWG named table (`&copy;`, `&amp;`, legacy `&amp` without `;` unless an `=` or alphanumeric follows) and numeric
+ * references, one pass ({@link decodeHtmlCharRefs} `attribute` mode). A reference with no valid scalar stays verbatim.
+ */
+export function decodeHtmlWireCharRefs(raw: string): string {
+  return decodeHtmlCharRefs(raw, 'attribute')
 }
 
 /**
- * Decodes numeric (`&#61;` / `&#x3D;`, a scalar in `1..0x10FFFF`) and the predefined named (`&amp;` `&quot;` `&apos;`
- * `&lt;` `&gt;`) character references of a raw attribute value; any other reference stays verbatim.
+ * Character data the one-pass browser decode reads exactly: the browser's text-content decode differs from the attribute
+ * decode only for a legacy reference without `;` before an alphanumeric / `=`, and the veto-direction `text` decode
+ * departs from both (case-folded names, a second pass); any disagreement between the two decoders is undecidable, and so
+ * is a numeric reference left verbatim (a browser renders an invalid scalar such as `&#0;` as U+FFFD).
  */
-export function decodeHtmlWireCharRefs(raw: string): string {
-  // @syntactic-regex: whatwg-char-ref
-  return raw.replace(HTML_CHAR_REF_RE, (whole, dec?: string, hex?: string, named?: string) => {
-    if (named) return HTML_NAMED_REFS[named.toLowerCase()] ?? whole
-    const code = dec ? Number.parseInt(dec, 10) : Number.parseInt(hex ?? '', 16)
-    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : whole
-  })
+function charDataDecodesExactly(raw: string): boolean {
+  const decoded = decodeHtmlCharRefs(raw, 'attribute')
+  return decoded === decodeHtmlCharRefs(raw, 'text') && !decoded.includes('&#')
 }
 
 /**
@@ -189,8 +187,8 @@ export function htmlDomTextById(html: string, id: string): HtmlDomTextReading {
   for (const token of live.slice(at + 1)) {
     if (token.kind === 'text') raw += token.raw
     else if (token.kind !== 'endTag' || token.name !== open.name) return AMBIGUOUS_TEXT
-    // @syntactic-regex: whatwg-char-ref — an `&` the decoder cannot read exactly stays undecidable.
-    else if (raw.replace(HTML_CHAR_REF_RE, '').includes('&')) return AMBIGUOUS_TEXT
+    // A character reference the decoder cannot read exactly stays undecidable.
+    else if (!charDataDecodesExactly(raw)) return AMBIGUOUS_TEXT
     else return Object.freeze({ kind: 'text', value: trimAsciiSpace(decodeHtmlWireCharRefs(raw)) })
   }
   return AMBIGUOUS_TEXT
