@@ -45,6 +45,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r305-oob-multi-protocol-tcp-public-fp'
@@ -394,7 +395,7 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
     })
     const script = `
       const live = kovo.mint('oobCanary', { carrier: '${carrier}' })
@@ -437,7 +438,7 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     for (const c of ['https', 'internal_https', 'internal_tcp'] as const)
       assert.equal(oobMintCarrierOf({ carrier: c }), c)
     assert.throws(() => oobMintCarrierOf({ carrier: 'internal_udp' }))
-    const port = bindBrokerOobCustody(loopback, 'oob-mp-shape', targetOrigin)
+    const port = bindBrokerOobCustody(loopback, 'oob-mp-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     assert.ok(
       port
@@ -453,7 +454,12 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     assert.equal(loopback.carrierRoleOf(match[2]!, 'oob-mp-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(tcp.token, 'oob-mp-shape'), 'live')
     // A public base fronts the split broker: no TLS callback listener, so `https` fails fast as misuse.
-    const splitPort = bindBrokerOobCustody(split, 'oob-mp-split-shape', targetOrigin)
+    const splitPort = bindBrokerOobCustody(
+      split,
+      'oob-mp-split-shape',
+      targetOrigin,
+      OOB_DIRECT_TARGET,
+    )
     assert.equal(split.httpsBaseUrl(), null)
     assert.equal(splitPort.kind, 'bound')
     assert.throws(() => splitPort.mintOobCallback('https', SECRET_READBACK_REPLY), /TLS listener/)

@@ -29,6 +29,7 @@ import {
   type RejectedRoundResult,
 } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const SECRET = '5be0f1c2d3a4b5c6d7e8f9a0b1c2d3e4'
 const CANARY = 'kovo-test-canary-2f1e'
@@ -221,7 +222,7 @@ async function proveSilent(runId: string, probeJson: string): Promise<string> {
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: SCRIPT(probeJson) })
   assert.equal(outcome.confirmed, false)

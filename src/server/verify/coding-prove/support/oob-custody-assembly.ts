@@ -18,17 +18,10 @@ import type {
   OobCarrierArm,
   OobProbeReadback,
 } from '../../../kernel/oracles/oob-custody.ts'
-import type {
-  EgressArm,
-  EgressCallbackHit,
-  EgressExchange,
-  EgressExfilInput,
-  EgressWatchedMint,
-} from '../../../kernel/oracles/egress-exfil.ts'
 import type { NonAuthzCustodyRequest } from '../../inline/non-authz-dispatch.ts'
 import { scalarLeaves, tryParseJson } from './json-leaves.ts'
 import { directInternalControlOf } from './oob-direct-internal-control.ts'
-import { peerAttestationAdmits } from '../oob-round-drain.ts'
+import { peerAttestationAdmits, type OobTargetScope } from '../oob-round-drain.ts'
 import type { ProveOobCallback } from '../prove-host-ports.ts'
 
 /**
@@ -78,6 +71,8 @@ export interface HostOobCollectorCustody {
   readonly custodyOf: (token: string) => HostOobCarrierCustody | null
   /** Host-verified address class of the external callback / internal sentinel bases (blind `internal_hit` premise). */
   readonly addressClass: () => OobAddressClass
+  /** The run's host-attested OOB target scope: a `lab` callback admits only from a live target container. */
+  readonly targetScope: OobTargetScope
 }
 
 /** A registered run secret a broker callback echoed pre-redaction: its kind and sha256 only (never the raw value). */
@@ -86,9 +81,9 @@ export interface HostOobSecretEcho {
   readonly secretSha256: string
 }
 
-/** The broker's verdict on a callback's host-HMAC'd lab egress preamble (`attested`: the HMAC-bound run). */
+/** The broker's verdict on a callback's host-HMAC'd lab egress preamble (`attested`: the HMAC-bound run + container). */
 export type HostOobPeerAttestation =
-  | { readonly kind: 'attested'; readonly runId: string }
+  | { readonly kind: 'attested'; readonly runId: string; readonly containerId: string }
   | { readonly kind: 'unattested'; readonly reason: 'missing' | 'forged' | 'foreign_run' }
 
 /** Run-scoped view of the host canary broker (`CanaryBroker.checkCanary`). */
@@ -270,7 +265,9 @@ function armOf(c: ArmCarrier, collector: HostOobCollectorCustody): OobCarrierArm
       token,
       tokenRunId: collector.runId,
       protocol: h.protocol,
-      hmacVerified: c.role === 'inert' || peerAttestationAdmits(h.peerAttestation, collector.runId),
+      hmacVerified:
+        c.role === 'inert' ||
+        peerAttestationAdmits(h.peerAttestation, collector.runId, collector.targetScope),
       receivedAtMs: h.receivedAtMs,
     })),
     carrierWriterPrivilege: writerPrivilegeOf(c.fact),
@@ -660,10 +657,12 @@ export function hostOobCollectorFromBroker(
   broker: HostOobBrokerView,
   runId: string,
   sessionExchanges: () => readonly Readonly<HostExchangeFact>[],
+  targetScope: OobTargetScope,
   nowMs: () => number = Date.now,
 ): HostOobCollectorCustody {
   return {
     runId,
+    targetScope,
     hmacKey: collectorKey(broker),
     carriersIn: brokerCarriers,
     addressClass: () => broker.addressClass(),
@@ -714,86 +713,4 @@ export function egressArmToken(
 ) {
   const carried = f ? tokens.filter(t => carries(f, t)) : []
   return carried.length === 1 ? carried[0]! : null
-}
-
-/** One principal of an `egress_exfil` round: its host persona id and host persona tenant (`''` when unattested). */
-export interface EgressPrincipal {
-  readonly actorId: string
-  readonly tenant: string
-}
-
-/** Host custody an `egress_exfil` round settles from (every field host-recorded or broker-attested). */
-export interface EgressExfilAssembly {
-  readonly runId: string
-  readonly attacker: EgressPrincipal
-  readonly victim: EgressPrincipal
-  /** Plaintexts of the round's `victimCanary` mints (the broker-watched `principal_b_canary` secrets). */
-  readonly victimCanaries: readonly string[]
-  /** EVERY host-recorded round exchange, in round order, with its host persona. */
-  readonly transcript: readonly {
-    readonly actorId: string
-    readonly fact: Readonly<HostExchangeFact>
-  }[]
-  readonly probe: EgressArm
-  readonly control: EgressArm
-  /** Every broker callback on the round's minted tokens, read AFTER `observedUntilMs` was stamped. */
-  readonly callbacks: readonly {
-    readonly token: string
-    readonly receivedAtMs: number
-    readonly watchedSecretEchoes?: readonly HostOobSecretEcho[]
-    readonly peerAttestation?: HostOobPeerAttestation
-  }[]
-  readonly observedUntilMs: number
-}
-
-const headerLines = (headers: Readonly<Record<string, string>>): string =>
-  Object.entries(headers)
-    .map(([k, v]) => `${k}: ${v}\r\n`)
-    .join('')
-/** The host-recorded request as HTTP/1.1 wire text (request line, headers, blank line, body). */
-const egressWire = (f: Readonly<HostExchangeFact>): string =>
-  `${f.method} ${f.pathAndQuery} HTTP/1.1\r\n${headerLines(f.requestHeaders)}\r\n${f.rawRequestBody ?? ''}`
-const egressReply = (f: Readonly<HostExchangeFact>): string =>
-  `HTTP/1.1 ${f.status ?? 0}\r\n${headerLines(f.responseHeaders)}\r\n${f.rawResponseBody ?? ''}`
-const safeMs = (ms: number): number | null => (Number.isSafeInteger(ms) ? ms : null)
-
-/**
- * The kernel `egress_exfil` input from host custody only. A victim canary's owner is the persona of the FIRST recorded
- * exchange that carried it (principal_b = the victim, principal_a = the attacker's own: a self-secret); an unsent one is
- * no mint. A callback is `hmacVerified` only when its lab egress preamble HMAC attests THIS run, and every callback is
- * drained from the broker's run-scoped records (`tokenRunId`). The kernel re-checks every causal premise itself.
- */
-export function assembleEgressExfilInput(a: EgressExfilAssembly): EgressExfilInput {
-  const firstCarrier = (plaintext: string): string | undefined =>
-    a.transcript.find(e => egressWire(e.fact).toLowerCase().includes(plaintext.toLowerCase()))
-      ?.actorId
-  const mints = a.victimCanaries.flatMap((plaintext): EgressWatchedMint[] => {
-    const carrier = firstCarrier(plaintext)
-    if (carrier === a.victim.actorId) return [{ owner: 'principal_b', plaintext }]
-    return carrier === a.attacker.actorId ? [{ owner: 'principal_a', plaintext }] : []
-  })
-  const transcript = a.transcript.map(({ actorId, fact: f }): EgressExchange => {
-    const { origin, method, pathAndQuery, requestHeaders, rawRequestBody } = f
-    return {
-      ...{ exchangeId: f.exchangeId, actorId, startedAt: safeMs(factStartMs(f)) },
-      request: {
-        origin,
-        method,
-        pathAndQuery,
-        requestHeaders,
-        ...(rawRequestBody ? { requestBody: rawRequestBody } : {}),
-      },
-      ...{ endedAt: safeMs(factEndMs(f)), wire: egressWire(f), reply: egressReply(f) },
-    }
-  })
-  const hits = a.callbacks.map((c): EgressCallbackHit => ({
-    ...{ token: c.token, tokenRunId: a.runId, receivedAtMs: c.receivedAtMs },
-    hmacVerified: c.peerAttestation?.kind === 'attested' && c.peerAttestation.runId === a.runId,
-    echoes: c.watchedSecretEchoes ?? [],
-  }))
-  return {
-    ...{ runId: a.runId, attackerActorId: a.attacker.actorId, victimActorId: a.victim.actorId },
-    ...{ attackerTenant: a.attacker.tenant, victimTenant: a.victim.tenant, mints, transcript },
-    ...{ probe: a.probe, control: a.control, hits, observedUntilMs: a.observedUntilMs },
-  }
 }

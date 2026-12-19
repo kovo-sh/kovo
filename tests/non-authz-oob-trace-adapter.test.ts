@@ -13,6 +13,7 @@ import {
   hostOobCollectorFromBroker,
   type HostOobBrokerView,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 const RUN = 'run-oob-adapter-0001'
 const PROBE = 'kovo-canary-0123456789abcdef01234567'
 const CONTROL = 'kovo-canary-89abcdef0123456789abcdef'
@@ -51,10 +52,13 @@ describe('oob_custody Mode A/B settles over the live host OOB collector (canary 
   test('host signing key is stable per broker and never reaches the kernel input as worker prose', () => {
     const b = broker({})
     const log = new HostFactLog()
-    const a = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges())
-    const c = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges())
+    const a = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges(), OOB_DIRECT_TARGET)
+    const c = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges(), OOB_DIRECT_TARGET)
     assert.equal(a.hmacKey, c.hmacKey)
     assert.ok(a.hmacKey.length >= 32)
-    assert.notEqual(hostOobCollectorFromBroker(broker({}), RUN, () => []).hmacKey, a.hmacKey)
+    assert.notEqual(
+      hostOobCollectorFromBroker(broker({}), RUN, () => [], OOB_DIRECT_TARGET).hmacKey,
+      a.hmacKey,
+    )
   })
 })

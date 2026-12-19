@@ -309,7 +309,8 @@ export function buildV9LiveSeam(
       personas: grant.personas ?? new Map(),
       liveRoleDenialLedger: session.liveRoleDenialLedger, // RBAC premise witnesses for the coding prove host
       persistSwarmLead: bindSwarmLeadPersistence(host.storage, run, secrets), // worker source leads -> board_messages
-      oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0]), // real kovo.mint('oobCanary')
+      // real kovo.mint('oobCanary'); the run's lab / direct scope gates callback routability + admission
+      oobCustody: bindBrokerOobCustody(host.canaryBroker, run.id, [...approvedOrigins][0], session.oobTarget),
       persistProveArtifact: (findingId, artifact) => // confirmed proof scripts -> Gate-6 retest artifacts
         host.storage.findingsRepo.recordProveArtifact(run.id, findingId, proveArtifactStorageRow(artifact)),
       // Terminal file-boundary / account-takeover prove receipts persist directly (no verify_finding oracle re-settles them).

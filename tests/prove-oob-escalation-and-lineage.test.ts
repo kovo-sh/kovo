@@ -58,6 +58,7 @@ import {
   triggerHopsAfter,
 } from '../src/server/verify/coding-prove/support/oob-trigger-lineage.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const GRACE_MS = 15_000
 const TARGET = 'http://127.0.0.1:4998'
@@ -128,6 +129,7 @@ function storedFlow(flow: StoredFlow) {
   const collector: HostOobCollectorCustody = {
     runId: RUN,
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 5 + 3),
+    targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),
@@ -631,7 +633,7 @@ async function prove(runId: string, targetMode: Mode, script: string) {
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
     onCounter: name => counters.push(name),
   })
   return {

@@ -18,7 +18,8 @@ import {
   type RoundState,
 } from '../prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
-import { assembleEgressExfilInput, egressArmToken } from '../support/oob-custody-assembly.ts'
+import { assembleEgressExfilInput } from '../support/egress-exfil-assembly.ts'
+import { egressArmToken } from '../support/oob-custody-assembly.ts'
 
 export const settle: RouteSettle = ({ core, state, input }) => settleEgressExfil(core, state, input)
 
@@ -70,6 +71,7 @@ async function settleEgressExfil(
     armMints: state.oobMints.filter(m => m.token === probeToken || m.token === controlToken),
     drain: openOobDrainWindow(effectiveRoundSignal(state.signal)),
     closeWatch: () => port.collector(() => facts).custodyOf(probeToken),
+    settle: { run: () => null, pendingMs: () => null },
   })
   if (drained.kind !== 'drained') return no(...oobRoundDrainReject(drained))
   const { watch, callbacks } = drained

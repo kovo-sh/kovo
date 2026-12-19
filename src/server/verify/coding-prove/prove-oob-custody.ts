@@ -69,7 +69,9 @@ import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   drainOobRound,
   oobRoundDrainReject,
+  waitWithinDrain,
   type OobRoundDrainIncomplete,
+  type OobTargetScope,
 } from './oob-round-drain.ts'
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
@@ -275,10 +277,12 @@ export function bindBrokerOobCustody(
   broker: ProveOobBroker,
   runId: string,
   targetOrigin: string | undefined,
+  targetScope: OobTargetScope,
   nowMs: () => number = Date.now,
 ): ProveOobCustodyPort {
   return {
     kind: 'bound',
+    targetScope,
     internalSentinel: () => broker.internalSentinelPort(),
     mintOobCallback: (carrier, reply) => {
       if (reply.kind === 'declared' && !isReadbackReplyCarrier(carrier)) {
@@ -298,7 +302,7 @@ export function bindBrokerOobCustody(
     },
     drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
     collector: sessionExchanges =>
-      hostOobCollectorFromBroker(broker, runId, sessionExchanges, nowMs),
+      hostOobCollectorFromBroker(broker, runId, sessionExchanges, targetScope, nowMs),
   }
 
   function mintBrokerCarrier(carrier: ProveOobCarrier): ProveOobMint {
@@ -579,20 +583,6 @@ function pendingControlWatchMs(settled: {
   return Number.isFinite(ms) && ms > 0 ? Math.ceil(ms) : null
 }
 
-/** Wait only within the already-running OOB drain window (abortable); the broker keeps recording callbacks. */
-async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
-  if (ms <= 0 || signal.aborted) return
-  await new Promise<void>(resolve => {
-    const timer = setTimeout(done, ms)
-    function done(): void {
-      clearTimeout(timer)
-      signal.removeEventListener('abort', done)
-      resolve()
-    }
-    signal.addEventListener('abort', done, { once: true })
-  })
-}
-
 /**
  * Attest an OOB-rule round: drain the broker, settle the round's recorded exchanges through the kernel `oob_custody`
  * oracle and, ONLY on a confirmed verdict, record the carrier's first post-send broker callback into the fact log with
@@ -649,17 +639,6 @@ export async function attestRoundOobCustody(args: {
   // The carriers' one target origin (several origins: no unroutable inference, the round drains normally).
   const origins = new Set(facts.filter(f => carriedMints(sent, f).length > 0).map(f => f.origin))
   const { drain } = args
-  const drained = await drainOobRound({
-    ...{ port, armMints, roundTokens: armMints.map(m => m.token), drain },
-    probeOrigin: origins.size === 1 ? [...origins][0]! : '',
-    closeWatch: () => port.collector(() => facts),
-  })
-  if (drained.kind !== 'drained') {
-    args.onCounter?.(`coding_prove.oob.custody_rejected.${oobRoundDrainReject(drained)[0]}`)
-    return { kind: 'drain_rejected', witness: drained }
-  }
-  const { callbacks } = drained
-  args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   const vulnClass = args.mode ?? OOB_CUSTODY_DEFAULT_CLASS
   const assemble = (readbackBodies?: OobReadbackBodies) => {
     const { request, inertControl, controlWatchUntilMs } = assembleOobCustodyFromTrace(
@@ -693,17 +672,19 @@ export async function attestRoundOobCustody(args: {
     })
     return { input, lineage, inertControl, verdict: dispatchNonAuthzCustody({ ...request, input }) }
   }
-  let settled = settle()
-  // ONE in-window wait path: while the control watch still needs time the drain window covers, wait exactly that
-  // long and re-settle (the loop ends at the drain deadline, on abort, or once nothing is pending).
-  for (
-    let waitMs = pendingControlWatchMs(settled);
-    waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted;
-    waitMs = pendingControlWatchMs(settled)
-  ) {
-    await waitWithinDrain(waitMs, drain.bound.signal)
-    settled = settle()
+  // The drain owns the ONE in-window wait path: it re-settles while the control watch still needs drain time.
+  const drained = await drainOobRound({
+    ...{ port, armMints, roundTokens: armMints.map(m => m.token), drain },
+    probeOrigin: origins.size === 1 ? [...origins][0]! : '',
+    closeWatch: () => port.collector(() => facts),
+    settle: { run: settle, pendingMs: pendingControlWatchMs },
+  })
+  if (drained.kind !== 'drained') {
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${oobRoundDrainReject(drained)[0]}`)
+    return { kind: 'drain_rejected', witness: drained }
   }
+  const { callbacks, settled } = drained
+  args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
   args.onCounter?.(lineageCounter(settled.lineage))
   const { verdict } = settled
   args.onKernelEvaluated({ family: 'oob_custody', input: settled.input }, verdict)

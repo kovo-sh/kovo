@@ -40,6 +40,7 @@ import {
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import { hostOobCollectorFromBroker } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type TargetMode = 'blind' | 'echo' | 'clean'
 
@@ -275,7 +276,7 @@ async function proveOob(
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(oobBroker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(oobBroker, runId, targetOrigin, OOB_DIRECT_TARGET),
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: proofScript })
   return { outcome, factLog }
@@ -284,7 +285,7 @@ async function proveOob(
 describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => {
   it('mints a live readback token under the run IMDS sentinel credentials URL', async () => {
     assert.equal(oobMintCarrierOf({ carrier: 'imds' }), 'imds')
-    const port = bindBrokerOobCustody(broker, 'oob-imds-shape', targetOrigin)
+    const port = bindBrokerOobCustody(broker, 'oob-imds-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     assert.equal(port.internalSentinel().kind, 'bound')
     const m = port.mintOobCallback('imds', SECRET_READBACK_REPLY)
@@ -297,7 +298,12 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     assert.equal(broker.carrierRoleOf(m.token, 'oob-imds-shape'), 'live')
 
     // The collector extracts both carriers from the composite URL; one fetch hits the live token too (early drain).
-    const collector = hostOobCollectorFromBroker(broker, 'oob-imds-shape', () => [])
+    const collector = hostOobCollectorFromBroker(
+      broker,
+      'oob-imds-shape',
+      () => [],
+      OOB_DIRECT_TARGET,
+    )
     assert.deepEqual(collector.carriersIn(m.value), [imdsToken, liveToken])
     const res = await fetch(m.value, { signal: AbortSignal.timeout(2_000) })
     assert.equal(res.status, 200)
@@ -320,7 +326,12 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
   })
 
   it('fails fast as API misuse naming KOVO_OOB_IMDS_BASE_URL without an internal metadata base', () => {
-    const port = bindBrokerOobCustody(noImdsBroker(), 'oob-imds-none', targetOrigin)
+    const port = bindBrokerOobCustody(
+      noImdsBroker(),
+      'oob-imds-none',
+      targetOrigin,
+      OOB_DIRECT_TARGET,
+    )
     assert.equal(port.kind, 'bound')
     assert.deepEqual(port.internalSentinel(), { kind: 'unavailable', reason: 'not_bound' })
     assert.throws(
@@ -414,7 +425,7 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
     assert.match(OOB_MINT_USAGE, /carrier: 'internal'/)
     assert.match(SDK_MINT_SPECS.oobCanary.summary, /'internal'/)
     const run = 'oob-internal-shape'
-    const port = bindBrokerOobCustody(broker, run, targetOrigin)
+    const port = bindBrokerOobCustody(broker, run, targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     const m = port.mintOobCallback('internal', SECRET_READBACK_REPLY)
     const match = INTERNAL_CARRIER_RE.exec(m.value)
@@ -423,7 +434,7 @@ describe("internal service sentinel carrier: kovo.mint('oobCanary', { carrier: '
     assert.equal(m.token, liveToken)
     assert.equal(broker.carrierRoleOf(sentinel!, run), 'internal')
     assert.equal(broker.carrierRoleOf(m.token, run), 'live')
-    const collector = hostOobCollectorFromBroker(broker, run, () => [])
+    const collector = hostOobCollectorFromBroker(broker, run, () => [], OOB_DIRECT_TARGET)
     assert.deepEqual(collector.carriersIn(m.value), [sentinel, liveToken])
     assert.deepEqual(collector.addressClass(), broker.addressClass())
   })

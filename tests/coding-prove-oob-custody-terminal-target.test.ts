@@ -50,6 +50,7 @@ import {
   proveHostTestPorts,
   boundRoleWitnessTestPort,
 } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type TargetMode = 'vulnerable' | 'delayed' | 'prefetch' | 'clean' | 'blind'
 
@@ -191,7 +192,7 @@ function loopbackSend(
 
 /** The real broker port; `drainMs` narrows the host drain window (a silent target otherwise waits it out in full). */
 function brokerPort(runId: string, drainMs?: number): CodingProveHostOptions['oobCustody'] {
-  const port = bindBrokerOobCustody(broker, runId, targetOrigin)
+  const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)
   if (port.kind !== 'bound' || drainMs === undefined) return port
   return {
     ...port,
@@ -253,7 +254,7 @@ function twoStepScript(): string {
 
 describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
   it('mints a routable loopback broker callback URL (and a non-routable .invalid inert twin URL)', async () => {
-    const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin)
+    const port = bindBrokerOobCustody(broker, 'oob-mint-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
     const inert = port.mintOobCallback('inert', SECRET_READBACK_REPLY)

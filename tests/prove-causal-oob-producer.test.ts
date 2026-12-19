@@ -69,7 +69,7 @@ const attested = (token: string, receivedAtMs: number, runId = RUN): ProveOobCal
   token,
   protocol: 'http',
   receivedAtMs,
-  peerAttestation: { kind: 'attested', runId },
+  peerAttestation: { kind: 'attested', runId, containerId: 'c-app' },
 })
 
 function directRound(over: Partial<OobCausalHostRound> = {}): OobCausalHostRound {

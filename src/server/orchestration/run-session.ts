@@ -77,6 +77,7 @@ import type { SeamFsSentinelBinding } from '../engine/coding-swarm/seam-kernel-p
 import { hardStopCappedDeadlineMs } from '../engine/coding-swarm/seam-contracts.ts'
 import type { LabFsSentinelMount } from '../runtime/lab/lab-runner-types.ts'
 import { labFsSentinelPortOf } from '../verify/coding-prove/prove-host-ports.ts'
+import { OOB_DIRECT_TARGET, type OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import { backfillRoleDenialLedgerFromPhase0 } from '../verify/coding-prove/live-role-denial-backfill.ts'
 import {
   classifyPreflightTargetHealth,
@@ -135,6 +136,22 @@ export interface RunSession extends LiveRunSession {
  */
 export function runFsSentinelBinding(mount: LabFsSentinelMount | undefined): SeamFsSentinelBinding {
   return { kind: 'mounted_lab', port: labFsSentinelPortOf(mount, 'run_no_lab_fs_sentinel_mount') }
+}
+
+/**
+ * A live run's OOB target scope: a lab this host's LabRunner booted -> `lab` (forwarder origins, live target container
+ * ids, egress relay); none -> `direct` (a remote / adopted target carries no host container attribution).
+ */
+export function runOobTargetScope(
+  lab: ReturnType<NonNullable<ReturnType<typeof peekSharedLabRunner>>['oobPeerTopologyFor']>,
+): OobTargetScope {
+  if (lab === undefined) return OOB_DIRECT_TARGET
+  return {
+    kind: 'lab',
+    origins: new Set(lab.origins.map(o => o.toLowerCase())),
+    targetContainers: () => new Set(lab.targetContainerIds()),
+    relay: lab.egressRelay,
+  }
 }
 
 interface SessionPersonas {
@@ -228,6 +245,7 @@ export function openRunSession(
   )
   // The run's lab mount (booted / CLI-adopted / descriptor hand-off) is the ONE sentinel the prove host plants against.
   const fsSentinel = runFsSentinelBinding(labRunner?.fsSentinelMountFor(run.id))
+  const oobTarget = runOobTargetScope(labRunner?.oobPeerTopologyFor(run.id))
   const approvedCandidateOrigins = [
     ...new Set(run.candidates.filter(c => run.approved.includes(c.id)).map(c => c.origin)),
   ]
@@ -402,6 +420,7 @@ export function openRunSession(
     approvedCandidateOrigins,
     primaryOrigin,
     fsSentinel,
+    oobTarget,
     routes,
     repoDir,
     runtimeServerActions,

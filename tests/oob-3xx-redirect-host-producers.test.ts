@@ -34,6 +34,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 type TargetMode = 'follow' | 'no_follow' | 'clean'
 
@@ -153,7 +154,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: REDIRECT_SCRIPT })
     const tiers = factLog
@@ -171,7 +172,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
   it('mints only the external callback URL; the broker 3xx names the host-held sentinel', async () => {
     assert.equal(oobMintCarrierOf({ carrier: 'redirect' }), 'redirect')
     const runId = 'oob-3xx-shape'
-    const port = bindBrokerOobCustody(broker, runId, targetOrigin, nowMs)
+    const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs)
     assert.equal(port.kind, 'bound')
     const m = port.mintOobCallback('redirect', SECRET_READBACK_REPLY)
     assert.equal(m.carrier, 'redirect')

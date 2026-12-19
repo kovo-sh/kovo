@@ -40,6 +40,7 @@ import {
   type ProveOobRoundAttestation,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const DISJOINT = 'disjoint_public_external_private_internal'
 const COHOSTED = 'cohosted_private_internal'
@@ -386,7 +387,7 @@ async function prove(runId: string, targetMode: Mode) {
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
     onCounter: name => counters.push(name),
   })
   const outcome = await host.runProofScript({ oracle: 'oob_custody', script: PAIRED })

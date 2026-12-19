@@ -34,6 +34,7 @@ import {
   isKisOobCustodyCapsule,
   sealOobCustodyMacCustody,
 } from '../src/server/verify/replay/kis-oob-custody-capsule.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CASE_ID = 'r3-05-oob-custody-admin-by-design-webhook-fp'
@@ -236,6 +237,7 @@ function assemble(s: Scenario) {
   const collector: HostOobCollectorCustody = {
     runId: RUN,
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 11 + 3),
+    targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: false, internalIsPrivate: true }),

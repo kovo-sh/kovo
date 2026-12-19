@@ -165,7 +165,7 @@ const attested = (token: string, receivedAtMs: number): ProveOobCallback => ({
   token,
   protocol: 'http',
   receivedAtMs,
-  peerAttestation: { kind: 'attested', runId: RUN },
+  peerAttestation: { kind: 'attested', runId: RUN, containerId: 'c-app' },
 })
 
 /** Probe and control carriers as the broker mints them; `width` truncates both (sub-bar twin). */

@@ -28,6 +28,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const SCRIPT = (path: string) => `
   const live = kovo.mint('oobCanary')
@@ -127,7 +128,7 @@ async function proveSilent(runId: string, host: string, path: string, code = /oo
     send: recording.send,
     ...proveHostTestPorts(recording.evidence),
     kernel: createProveHostKernel(),
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
   })
   const outcome = await prove.runProofScript({ oracle: 'oob_custody', script: SCRIPT(path) })
   assert.equal(outcome.confirmed, false)

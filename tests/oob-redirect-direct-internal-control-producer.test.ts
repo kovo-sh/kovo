@@ -35,6 +35,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 /**
  * `filter`: refuse the internal base (400, no fetch), follow redirects elsewhere. `fetch_all`: by-design fetcher.
@@ -168,7 +169,7 @@ describe('directInternalControl host producer (co-hosted redirect tier)', () => 
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: script(directs) })
     const tiers = factLog

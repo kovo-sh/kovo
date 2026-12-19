@@ -51,6 +51,7 @@ import {
 import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-request-guard.ts'
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -84,7 +85,7 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
 }
 
 function drainOf(broker: ProveOobBroker) {
-  const port = bindBrokerOobCustody(broker, 'run-drain', 'http://127.0.0.1:1')
+  const port = bindBrokerOobCustody(broker, 'run-drain', 'http://127.0.0.1:1', OOB_DIRECT_TARGET)
   assert.equal(port.kind, 'bound')
   return port.drainOobEvents
 }
@@ -222,7 +223,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
 
     it('two live mints + a stale first snapshot still cite the probe carrier callback', async () => {
       const runId = 'oob-multi-mint-fresh'
-      const port = bindBrokerOobCustody(broker, runId, targetOrigin)
+      const port = bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET)
       assert.equal(port.kind, 'bound')
       const drained: string[][] = []
       const stalePort: CodingProveHostOptions['oobCustody'] = {

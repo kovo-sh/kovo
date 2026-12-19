@@ -26,6 +26,7 @@ import {
   type HostOobBrokerView,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { dispatchNonAuthzCustody } from '../src/server/verify/inline/non-authz-dispatch.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
@@ -279,6 +280,7 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
       fakeBroker,
       runId,
       () => log.orderedExchanges(),
+      OOB_DIRECT_TARGET,
       () => t0 + 10_000,
     )
     const assembled = assembleOobCustodyFromTrace(

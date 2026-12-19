@@ -31,6 +31,7 @@ import { oobProbeUrlLeaves } from '../src/server/verify/coding-prove/prove-oob-e
 import { OOB_CONFIRMING_PROTOCOLS } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const hrefs = (
   pathAndQuery: string,
@@ -239,7 +240,7 @@ describe('relayed-hex redaction floor (scrubRelayedHex) stays intact', () => {
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: RELAY_SCRIPT })
     assert.ok(

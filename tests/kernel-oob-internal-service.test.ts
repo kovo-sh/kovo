@@ -45,6 +45,7 @@ import {
   PROVE_OOB_DRAIN_WINDOW,
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OOB_FILE = 'src/server/kernel/oracles/oob-custody.ts'
@@ -380,7 +381,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
       send: recording.send,
       ...proveHostTestPorts(recording.evidence),
       kernel: createProveHostKernel(),
-      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, nowMs),
+      oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, OOB_DIRECT_TARGET, nowMs),
     })
     const outcome = await host.runProofScript({ oracle: 'oob_custody', script: INTERNAL_SCRIPT })
     // The kernel-attested boundary is stamped on the recorded event (not on the public fact type).
@@ -392,7 +393,7 @@ describe("prove-host carrier: 'internal' through kovo-run --prove oob_custody (l
 
   it('mints a live carrier under a fresh per-probe internal sentinel root on the internal listener', () => {
     assert.equal(oobMintCarrierOf({ carrier: 'internal' }), 'internal')
-    const port = bindBrokerOobCustody(loopback, 'oob-int-shape', targetOrigin)
+    const port = bindBrokerOobCustody(loopback, 'oob-int-shape', targetOrigin, OOB_DIRECT_TARGET)
     assert.equal(port.kind, 'bound')
     const m = port.mintOobCallback('internal', SECRET_READBACK_REPLY)
     const match = INTERNAL_CARRIER_RE.exec(m.value)

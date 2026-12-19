@@ -254,6 +254,22 @@ export class LabRunner extends LabRunnerBase {
   fsSentinelMountFor(runId: string): LabFsSentinelMount | undefined {
     return this.launchProfiles.get(runId)?.fsSentinelMount
   }
+  /**
+   * OOB peer topology of a lab THIS runner booted for `runId` (undefined: none): its host-loopback forwarder origins,
+   * the live ids of its app + worker sidecar containers (read at call time: a restart swaps ids; the lab proxy, runner
+   * and browser containers are never among them), and whether the lab egress sink relays callbacks to the broker.
+   */
+  oobPeerTopologyFor(runId: string):
+    | { origins: readonly string[]; targetContainerIds: () => readonly string[]; egressRelay: 'bound' | 'absent' }
+    | undefined {
+    const handle = this.getTarget(runId)
+    if (!handle) return undefined
+    return {
+      origins: [handle.origin, ...Object.values(handle.baseUrls)],
+      targetContainerIds: () => this.supervisor.getActiveRun(runId)?.containerIds ?? [],
+      egressRelay: this.egressSinks.has(runId) ? 'bound' : 'absent',
+    }
+  }
   /** Bind sentinels of a lab launched elsewhere (CLI boot id, scan-child hand-off) to `runId`; cleared on stop/stopAll. */
   adoptFsSentinel(runId: string, fsSentinelMount: LabFsSentinelMount): void {
     if (!this.launchProfiles.has(runId)) {

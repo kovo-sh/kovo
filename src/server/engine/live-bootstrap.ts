@@ -24,6 +24,7 @@ import type { RecordedRequestExchange } from '../core/ports/recorded-exchange.ts
 import type { recordWireExchange } from '../verify/exchange-recorder.ts'
 import type { createFindingSink, FindingSink } from '../verify/finding-sink.ts'
 import type { OobCustodyAttestation } from '../verify/inline/exec-verify-oob.ts'
+import type { OobTargetScope } from '../verify/coding-prove/oob-round-drain.ts'
 import type { IntraTenantRolePremise } from '../kernel/oracles/intra-tenant-rbac.ts'
 import type { ConfirmedOperationLedger } from '../verify/leads/lead-admission.ts'
 import type { LiveRoleDenialLedger } from './live-role-denial-ledger.ts'
@@ -138,6 +139,8 @@ export interface LiveRunSession {
   readonly confirmedOperations: ConfirmedOperationLedger // Tier 2: committed Tier 1 confirmations (lead selector)
   /** C32 W1: same-tenant live role-denial evidence (Plane-1 replay + swarm egress taps; both modes share it). */
   readonly liveRoleDenialLedger: LiveRoleDenialLedger
+  /** The run's host-attested OOB target scope (`LabRunner.oobPeerTopologyFor`): the broker port's routability + admission. */
+  readonly oobTarget: OobTargetScope
   close(input: LiveRunSessionClose): void
 }
 

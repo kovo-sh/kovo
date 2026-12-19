@@ -1,13 +1,16 @@
 /**
  * Round-close OOB callback drain (`layer: verify`) for a two-arm OOB round, plus the one callback-admission rule over
- * the broker's lab egress preamble verdict.
+ * the broker's lab egress preamble verdict and the run's host-attested OOB target scope.
  *
- * Drain at round close, in one fixed order: (1) routability: when every arm's live callback base is a host-loopback
- * literal and the probe's target origin is not, the target (a container or remote host) cannot reach the broker, so
- * the round fails fast (`unroutable`, settled as `oob_callback_base_unroutable`) instead of waiting out the drain
- * window. One zero-wait broker read runs first: a callback already recorded proves the base is routable, and that
- * evidence is never discarded; (2) drain the arm tokens until each calls back, inside the registered drain window; (3) close the
- * collector watch; (4) re-read EVERY round token AFTER the watch closed, so every callback up to it is drained.
+ * Drain at round close, in one fixed order: (1) routability: a lab target (the probe hit a host-loopback forwarder of
+ * a lab this host booted) with no lab egress relay can never reach the broker, so the round fails fast
+ * (`lab_unrelayed`); when every arm's live callback base is a host-loopback literal and the probe's target origin is
+ * not, the target cannot reach the broker either (`unroutable`). Both settle as `oob_callback_base_unroutable` instead
+ * of waiting out the drain window. One zero-wait broker read runs before an `unroutable` verdict: a callback already
+ * recorded proves the base routable, and that evidence is never discarded; (2) drain the arm tokens until each calls
+ * back, inside the registered drain window; (3) close the collector watch; (4) re-read EVERY round token AFTER the
+ * watch closed, so every callback up to it is drained; (5) settle the round and, while the settlement still needs
+ * control-watch time the drain window covers, wait exactly that long and re-settle (the ONE in-window wait path).
  * Callbacks are returned in host receipt order (receivedAtMs, then token), independent of broker poll order.
  */
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
@@ -17,18 +20,47 @@ import type { OobDrainWindow } from './prove-oob-custody.ts'
 import type { HostOobPeerAttestation } from './support/oob-custody-assembly.ts'
 
 /**
- * A round-close drain outcome, as host facts: `unroutable` (every arm's callback base is host-loopback and the probe's
- * target origin is not, with no callback recorded), `custody_missing` (no broker custody over the probe token), or
- * `drained` (the closed watch + every round callback in host receipt order).
+ * Host topology of a run's OOB callback peers. `lab`: the run's target is a lab this host booted (`LabRunner`): its
+ * host-loopback forwarder origins, the live ids of its app + worker sidecar containers (never the runner, browser or
+ * lab proxy containers), and whether the lab egress sink relays container callbacks to the broker. `direct`: a remote
+ * or host-local target with no host container attribution.
  */
-type OobRoundDrain<W> =
+export type OobTargetScope =
+  | {
+      readonly kind: 'lab'
+      readonly origins: ReadonlySet<string>
+      readonly targetContainers: () => ReadonlySet<string>
+      readonly relay: 'bound' | 'absent'
+    }
+  | { readonly kind: 'direct' }
+
+/** The scope of a run whose target is not a lab this host booted. */
+export const OOB_DIRECT_TARGET: OobTargetScope = { kind: 'direct' }
+
+/**
+ * A round-close drain outcome, as host facts: `lab_unrelayed` (a lab target with no egress relay), `unroutable` (every
+ * arm's callback base is host-loopback and the probe's target origin is not, with no callback recorded),
+ * `custody_missing` (no broker custody over the probe token), or `drained` (the closed watch, every round callback in
+ * host receipt order, and the round's final settlement).
+ */
+type OobRoundDrain<W, S> =
+  | {
+      readonly kind: 'lab_unrelayed'
+      readonly bases: readonly string[]
+      readonly probeOrigin: string
+    }
   | {
       readonly kind: 'unroutable'
       readonly loopbackBases: readonly string[]
       readonly probeOrigin: string
     }
   | { readonly kind: 'custody_missing' }
-  | { readonly kind: 'drained'; readonly watch: W; readonly callbacks: readonly ProveOobCallback[] }
+  | {
+      readonly kind: 'drained'
+      readonly watch: W
+      readonly callbacks: readonly ProveOobCallback[]
+      readonly settled: S
+    }
 
 /** `protocol//host` of a minted URL (not `origin`: a non-special scheme such as `tcp://` has an opaque origin). */
 const baseOf = (value: string): string | null => {
@@ -53,11 +85,29 @@ function unroutableBases(
   return loopback.length === bases.length ? [...new Set(loopback)] : null
 }
 
+/** Whether the probe hit a lab forwarder of a lab whose containers have no egress relay to the broker. */
+const labUnrelayed = (scope: OobTargetScope, probeOrigin: string): boolean =>
+  scope.kind === 'lab' && scope.relay === 'absent' && scope.origins.has(probeOrigin.toLowerCase())
+
 const byReceiptOrder = (a: ProveOobCallback, b: ProveOobCallback): number =>
   a.receivedAtMs - b.receivedAtMs || (a.token < b.token ? -1 : a.token > b.token ? 1 : 0)
 
+/** Wait only within the already-running OOB drain window (abortable); the broker keeps recording callbacks. */
+export async function waitWithinDrain(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal.aborted) return
+  await new Promise<void>(resolve => {
+    const timer = setTimeout(done, ms)
+    function done(): void {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', done)
+      resolve()
+    }
+    signal.addEventListener('abort', done, { once: true })
+  })
+}
+
 /** Drain one two-arm OOB round at round close (see the module doc for the fixed order). */
-export async function drainOobRound<W>(args: {
+export async function drainOobRound<W, S>(args: {
   readonly port: Extract<ProveOobCustodyPort, { kind: 'bound' }>
   /** The arms' own minted carriers: drained until each token called back. */
   readonly armMints: readonly ProveOobMint[]
@@ -69,9 +119,15 @@ export async function drainOobRound<W>(args: {
   readonly drain: OobDrainWindow
   /** Close the collector watch over the round (null: the broker holds no custody over the probe token). */
   readonly closeWatch: () => W | null
-}): Promise<OobRoundDrain<W>> {
+  /** Settle the drained round; `pendingMs`: control-watch time a settlement still needs (null: its verdict stands). */
+  readonly settle: { readonly run: () => S; readonly pendingMs: (settled: S) => number | null }
+}): Promise<OobRoundDrain<W, S>> {
   const { port, drain } = args
   const armTokens = args.armMints.map(m => m.token)
+  if (labUnrelayed(port.targetScope, args.probeOrigin)) {
+    const bases = args.armMints.map(m => baseOf(m.value)).filter((b): b is string => b !== null)
+    return { kind: 'lab_unrelayed', bases: [...new Set(bases)], probeOrigin: args.probeOrigin }
+  }
   const loopback = unroutableBases(args.armMints, args.probeOrigin)
   if (loopback !== null) {
     const recorded = await port.drainOobEvents(armTokens, drain.reread)
@@ -82,17 +138,36 @@ export async function drainOobRound<W>(args: {
   const watch = args.closeWatch()
   if (watch === null) return { kind: 'custody_missing' }
   const callbacks = await port.drainOobEvents(args.roundTokens, drain.reread)
-  return { kind: 'drained', watch, callbacks: [...callbacks].sort(byReceiptOrder) }
+  let settled = args.settle.run()
+  for (
+    let waitMs = args.settle.pendingMs(settled);
+    waitMs !== null && waitMs <= drain.remainingMs() && !drain.bound.signal.aborted;
+    waitMs = args.settle.pendingMs(settled)
+  ) {
+    await waitWithinDrain(waitMs, drain.bound.signal)
+    settled = args.settle.run()
+  }
+  return { kind: 'drained', watch, callbacks: [...callbacks].sort(byReceiptOrder), settled }
 }
 
 /** A round-close drain that did not complete: its host facts are the rejection's structured witness. */
-export type OobRoundDrainIncomplete = Exclude<OobRoundDrain<unknown>, { readonly kind: 'drained' }>
+export type OobRoundDrainIncomplete = Exclude<
+  OobRoundDrain<unknown, unknown>,
+  { readonly kind: 'drained' }
+>
 
 /** The typed `[reasonCode, hint]` of a round whose drain did not complete, rendered from the drain's host facts. */
 export function oobRoundDrainReject(
   d: OobRoundDrainIncomplete,
 ): readonly ['oob_callback_base_unroutable' | 'oob_probe_custody_missing', string] {
   switch (d.kind) {
+    case 'lab_unrelayed':
+      return [
+        'oob_callback_base_unroutable',
+        `The probe's target origin ${d.probeOrigin} is a lab container behind a host-loopback forwarder, and this ` +
+          `run binds no lab egress relay: the container cannot reach the callback base(s) ${d.bases.join(', ')}, ` +
+          'so no callback can arrive. Configure the canary relay socket (KOVO_CANARY_RELAY_SOCKET), then re-run.',
+      ]
     case 'unroutable':
       return [
         'oob_callback_base_unroutable',
@@ -111,15 +186,28 @@ export function oobRoundDrainReject(
 }
 
 /**
- * Whether a live arm's callback stays HMAC-admitted under its lab egress preamble verdict. A preamble MAC-bound to
- * THIS run admits. A `forged` preamble, a `foreign_run` one, or one attested to another run comes from a peer outside
- * this run's target containers and never admits (fail closed). No verdict / `missing` (a callback that never crossed
- * the lab egress sink: a host-local or remote target) stays admitted on the kernel token's own HMAC binding.
+ * Whether a live arm's callback stays HMAC-admitted under its lab egress preamble verdict and the run's target scope.
+ * A `lab` target admits ONLY a preamble MAC-bound to THIS run from one of the lab's live target containers: a forged,
+ * foreign-run, other-run, non-target-container (runner, browser, lab proxy) or missing preamble, or no verdict at all,
+ * never admits (fail closed). A `direct` target (no host container attribution) keeps a preamble-less callback
+ * admitted on the kernel token's own HMAC binding; a forged / foreign verdict never admits.
  */
 export function peerAttestationAdmits(
   peer: HostOobPeerAttestation | undefined,
   runId: string,
+  scope: OobTargetScope,
 ): boolean {
-  if (peer === undefined) return true
-  return peer.kind === 'attested' ? peer.runId === runId : peer.reason === 'missing'
+  switch (scope.kind) {
+    case 'lab':
+      return (
+        peer?.kind === 'attested' &&
+        peer.runId === runId &&
+        scope.targetContainers().has(peer.containerId)
+      )
+    case 'direct':
+      if (peer === undefined) return true
+      return peer.kind === 'attested' ? peer.runId === runId : peer.reason === 'missing'
+    default:
+      return assertNever(scope, 'OobTargetScope')
+  }
 }

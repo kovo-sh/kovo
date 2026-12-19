@@ -18,6 +18,7 @@ import {
   assembleOobCustodyFromTrace,
   hostOobCollectorFromBroker,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const sha256 = (v: string): string => createHash('sha256').update(v).digest('hex')
@@ -105,7 +106,12 @@ describe('carrier role comes from the broker mint custody record', () => {
     const inert = broker.issueInertToken(runId, 'role-inert', TARGET)
     const live = broker.issueReadbackToken(runId, 'role-live', TARGET)
     const log = trace(runId, inert.url, live.httpUrl)
-    const collector = hostOobCollectorFromBroker(broker, runId, () => log.orderedExchanges())
+    const collector = hostOobCollectorFromBroker(
+      broker,
+      runId,
+      () => log.orderedExchanges(),
+      OOB_DIRECT_TARGET,
+    )
     const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId)
     assert.deepEqual(assembled.inertControl, {
       kind: 'selected',
@@ -125,7 +131,12 @@ describe('carrier role comes from the broker mint custody record', () => {
     const second = broker.issueReadbackToken(runId, 'role-live-b', TARGET)
     // The first live token sent bare (no scheme) is still a live carrier: its role is the mint record's.
     const log = trace(runId, first.token, second.httpUrl)
-    const collector = hostOobCollectorFromBroker(broker, runId, () => log.orderedExchanges())
+    const collector = hostOobCollectorFromBroker(
+      broker,
+      runId,
+      () => log.orderedExchanges(),
+      OOB_DIRECT_TARGET,
+    )
     const assembled = assembleOobCustodyFromTrace('ssrf', log.orderedExchanges(), collector, runId)
     assert.deepEqual(assembled.inertControl, { kind: 'live_minted', slot: 'json:url' })
     if (assembled.request.family !== 'oob_custody') assert.fail('expected an oob_custody request')

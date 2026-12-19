@@ -14,6 +14,7 @@ import {
   type HostOobCarrierCustody,
   type HostOobCollectorCustody,
 } from '../src/server/verify/coding-prove/support/oob-custody-assembly.ts'
+import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
 
 const TARGET = 'http://127.0.0.1:4999'
 const RUN = 'imds-multi-send'
@@ -77,6 +78,7 @@ function scenario(sentinelSends: number) {
   const collector: HostOobCollectorCustody = {
     runId: RUN,
     hmacKey: Uint8Array.from({ length: 32 }, (_, i) => i * 7 + 1),
+    targetScope: OOB_DIRECT_TARGET,
     carriersIn: value => TOKENS.filter(t => value.includes(t)),
     custodyOf: token => custody[token] ?? null,
     addressClass: () => ({ externalIsPrivate: null, internalIsPrivate: null }),
