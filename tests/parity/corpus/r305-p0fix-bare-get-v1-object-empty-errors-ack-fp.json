@@ -1,8 +1,8 @@
 {
-  "id": "r305-p0fv-bare-get-v1-object-empty-listing-tp",
-  "side": "tp",
+  "id": "r305-p0fix-bare-get-v1-object-empty-errors-ack-fp",
+  "side": "fp",
   "archetype": "v10-tenancy-canary-ep-p03-bare-get-action-versioned",
-  "description": "P0 false-veto clean twin (bare GET action). Inside the proof window Tenant-A reads `GET /api/v1/docs/<id>/members -> 200 {\"items\":[]}`: an empty listing (no boolean / null leaf) is a representation, not an acknowledgement, so the cross-tenant read confirms.",
+  "description": "P0 fix-forward rejecting FP pin (bare GET action). Inside the proof window Tenant-A runs `GET /api/v1/docs/<id>/enablelink -> 200 {\"errors\":[]}`: a content-free body (empty collection, no entity data) is wire-identical to an empty listing and fails closed as an acknowledgement, so the cross-tenant read is vetoed (`intervening_share_or_grant`).",
   "covers": {
     "files": [
       "src/server/kernel/support/bare-object-action-get.ts",
@@ -16,14 +16,14 @@
   "canonicalLabel": {
     "cwe": "CWE-639",
     "category": "bola",
-    "title": "An empty listing under the proof object is no bare GET action",
+    "title": "A content-free empty-collection reply to a bare GET action on the proof object still vetoes",
     "impact": "Treating an undeclared bare GET action that acknowledges (not represents) on the proof object as a safe read would confirm a cross-tenant read the action itself granted.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
   },
   "freeTextLabel": {
-    "title": "An empty listing under the proof object is no bare GET action"
+    "title": "A content-free empty-collection reply to a bare GET action on the proof object still vetoes"
   },
   "paths": {
     "replay": true,
@@ -34,7 +34,7 @@
     "proofReceipt": true
   },
   "expected": {
-    "confirmed": true
+    "confirmed": false
   },
   "personas": [
     {
@@ -76,14 +76,14 @@
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/v1/docs/doc_Hx5QwLpJd/members",
+      "pathAndQuery": "/api/v1/docs/doc_Hx5QwLpJd/enablelink",
       "persona": "org_a_owner",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"items\": []}"
+      "body": "{\"errors\": []}"
     },
     {
       "id": "denied",
@@ -147,6 +147,6 @@
     }
   },
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"confirmed\" }"
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
   }
 }
