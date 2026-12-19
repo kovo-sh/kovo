@@ -22,7 +22,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, posix } from 'node:path'
-import { isKernelOrCriticalTestFile } from '../test-tiers.ts'
+import { isKernelOrCriticalTestFile, parseTestFileTags } from '../test-tiers.ts'
 import type { Read } from './gate-unit-cache.mts'
 
 /** The checkout bytes of each requested path (null: absent or not a regular file). */
@@ -314,10 +314,16 @@ export function kernelMembers(text: string | null): ReadonlySet<string> {
   return text === null ? new Set() : new Set((JSON.parse(text) as { files: string[] }).files)
 }
 
-/** A unit whose name is a kernel / critical test file (`<lane>:<file>`): Bedrock, never a hit. */
-export function kernelTestUnit(unit: string): string | null {
+/**
+ * A unit whose file (`<lane>:<file>`) is a kernel / critical test: by name, or by a leading `@kernel` header tag read
+ * from `read` (the producer checkout / the target tree; the repo's full definition, `isKernelOrCriticalTestFileWithTags`).
+ * Bedrock, never a hit.
+ */
+export function kernelTestUnit(unit: string, read: BlobReader): string | null {
   const name = unit.slice(unit.indexOf(':') + 1)
-  return isKernelOrCriticalTestFile(name) ? name : null
+  if (isKernelOrCriticalTestFile(name)) return name
+  const bytes = read([name]).get(name) ?? null
+  return bytes !== null && parseTestFileTags(bytes.toString('utf8')).kernel ? name : null
 }
 
 /** Why an entry's claims disagree with the target tree. */
@@ -339,7 +345,7 @@ export function verifyAgainstTree(
 ): TreeReject | null {
   if (entry.producer.tree !== t.tree)
     return { reason: 'tree', detail: `claimed=${entry.producer.tree} target=${t.tree}` }
-  const testUnit = kernelTestUnit(entry.unit)
+  const testUnit = kernelTestUnit(entry.unit, t.read)
   if (testUnit !== null) return { reason: 'bedrock', detail: `kernel_test:${testUnit}` }
   const manifest = t.read([KERNEL_MANIFEST]).get(KERNEL_MANIFEST) ?? null
   const kernel = kernelBedrockRead(kernelMembers(manifest?.toString('utf8') ?? null), entry.reads)

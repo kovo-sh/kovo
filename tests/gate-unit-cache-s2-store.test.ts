@@ -182,6 +182,10 @@ test('lookup-time Bedrock: an entry reading a path the checkout manifest names N
     would: 'uncacheable',
     reason: 'trace_write_failed:no_root_record',
   })
+  // A unit file carrying a leading `@kernel` header tag (no kernel name match) is Bedrock on the session side too.
+  writeFileSync(join(root, 'u'), '/**\n * @kernel\n */\nexport {}\n')
+  assert.deepEqual(lookup(), { would: 'fresh', reason: 'bedrock:kernel_test:u' })
+  rmSync(join(root, 'u'))
   writeFileSync(
     join(root, 'scripts', 'kernel-manifest.json'),
     JSON.stringify({ files: ['src.ts'] }),
@@ -394,4 +398,29 @@ test('verify: an entry is re-derived under the harness of its own unit lane', ()
   assert.equal(verifyAgainstTree(tree, entry('test:tests/a.test.ts', 'test')), null)
   assert.equal(verifyAgainstTree(tree, entry('static:--shard 1/4', 'test'))?.reason, 'harness')
   assert.equal(verifyAgainstTree(tree, entry('test:tests/a.test.ts', 'static'))?.reason, 'harness')
+})
+
+test('verify: a test unit tagged `@kernel` in the target tree is Bedrock (name match alone is not the definition)', () => {
+  const unit = 'test:tests/tag-only-header.test.ts'
+  const file = 'tests/tag-only-header.test.ts'
+  const treeWith = (text: string): GitTree => ({
+    tree: 'none',
+    entry: () => null,
+    read: paths => {
+      const real = realTree(paths.filter(p => p !== file))
+      return new Map(paths.map(p => [p, p === file ? Buffer.from(text) : (real.get(p) ?? null)]))
+    },
+  })
+  const entry = {
+    unit,
+    producer: { tree: 'none' },
+    harness: harnessKey(realTree, 'test', {}),
+    reads: [],
+  }
+  // Negative control: the same file without the tag re-derives.
+  assert.equal(verifyAgainstTree(treeWith('export {}\n'), entry), null)
+  assert.deepEqual(verifyAgainstTree(treeWith('// @kernel\nexport {}\n'), entry), {
+    reason: 'bedrock',
+    detail: `kernel_test:${file}`,
+  })
 })
