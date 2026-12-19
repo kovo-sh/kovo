@@ -159,7 +159,9 @@ describe('merge-train-pressure CLI routes to the merge-train host', () => {
     assert.match(r.stderr, new RegExp(`MERGE_TRAIN_FORWARDED host=${TRAIN_HOST}`))
     assert.equal(readFileSync(join(h.log, 'dest'), 'utf8'), SSH_DEST)
     const command = readFileSync(join(h.log, 'command'), 'utf8')
-    assert.ok(command.startsWith(`cd '${REPO_ROOT}' && KOVO_MERGE_TRAIN_FORWARDED='${hostname()}' `))
+    assert.ok(
+      command.startsWith(`cd '${REPO_ROOT}' && KOVO_MERGE_TRAIN_FORWARDED='${hostname()}' `),
+    )
     assert.ok(command.endsWith(`node scripts/lib/merge-train-pressure.mts 'status' '--json'`))
   })
 
