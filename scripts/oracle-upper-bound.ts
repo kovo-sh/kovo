@@ -74,6 +74,7 @@ import { idealOraclePolicy } from './lib/synth-llm/policies.ts'
 import { createSynthLlmServer, type SynthLlmServer } from './lib/synth-llm/server.ts'
 import { startLoopbackNotesTwin } from './lib/upper-bound-loopback-twin.ts'
 import { verifierCapabilitySkip } from './lib/upper-bound-runtime-capabilities.ts'
+import { withSessionStaticMemo } from '../src/server/orchestration/session-static-memo.ts'
 import { quarantineTally, type QuarantineDisposition } from './lib/benchmark-cohort-integrity.mts'
 import {
   SANDBOX_TRACE_MODES,
@@ -553,8 +554,11 @@ export async function runUpperBound(opts: UpperBoundRunOptions): Promise<UpperBo
         }))
       }),
     )
-    await Promise.all(
-      Array.from({ length: Math.max(1, Math.min(lanes, specs.length)) }, () => lane(prepared)),
+    // Every case mounts a fresh copy of the same checkout: one content-keyed static white-box pass serves them all.
+    await withSessionStaticMemo(() =>
+      Promise.all(
+        Array.from({ length: Math.max(1, Math.min(lanes, specs.length)) }, () => lane(prepared)),
+      ),
     )
   } finally {
     await server.close()
