@@ -51,6 +51,7 @@ function cassettes(name: string, present: boolean): string {
   return dir
 }
 type Spawn = NonNullable<Parameters<typeof proofGtReplayFailure>[2]['spawn']>
+const textSpawn = spawnSync as Spawn
 function run(
   name: string,
   changed: string[],
@@ -152,7 +153,7 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
         extraEnv: { STUB_HANG: '1' },
         spawn: (cmd, args, o) => {
           assert.equal(o.timeout, PROOF_GT_REPLAY_TIMEOUT_MS)
-          return spawnSync(cmd, args, { ...o, encoding: 'utf8', timeout: 300 })
+          return textSpawn(cmd, args, { ...o, timeout: 300 })
         },
       },
     },
