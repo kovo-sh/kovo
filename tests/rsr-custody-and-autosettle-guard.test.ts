@@ -249,7 +249,11 @@ async function loopbackStoreHost(t: Pick<TestContext, 'after'>, leaky: boolean) 
         body: typeof req.body === 'string' ? req.body : undefined,
         redirect: 'manual',
       })
-      return { status: res.status, headers: { 'content-type': 'application/json' }, body: await res.text() }
+      return {
+        status: res.status,
+        headers: { 'content-type': 'application/json' },
+        body: await res.text(),
+      }
     },
   })
   const explore = async (script: string): Promise<ExploreAutoSettle> => {
