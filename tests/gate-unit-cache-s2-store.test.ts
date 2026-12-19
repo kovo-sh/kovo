@@ -37,13 +37,12 @@ import {
 } from '../scripts/lib/gate-unit-cache-store.mts'
 import { gateUnitCacheMode, openGateUnitSession } from '../scripts/lib/gate-unit-cache.mts'
 import {
-  latchConsult,
   readConsultLatch,
   sweepCacheOffCmd,
   sweepCacheOffEnv,
 } from '../scripts/lib/gate-unit-cache-latch.mts'
 import { harnessKey, worktreeReader } from '../scripts/lib/gate-unit-cache-tree.mts'
-import { latchConsultIfOverdue } from '../scripts/lib/merge-queue-full-sweep-overdue.mts'
+import { syncConsultLatch } from '../scripts/lib/merge-queue-full-sweep-overdue.mts'
 import { openRemoteGateUnit } from '../scripts/lib/remote-gate-memo.mts'
 import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
 
@@ -225,7 +224,7 @@ test('backstop: the sweep forces KOVO_GATE_UNIT_CACHE=off; FULL_SWEEP_OVERDUE la
 
   const c = coordinator()
   const lines: string[] = []
-  latchConsultIfOverdue({ kind: 'on_time' }, c.env, l => lines.push(l))
+  syncConsultLatch({ kind: 'on_time' }, c.env, l => lines.push(l))
   assert.deepEqual(readConsultLatch(c.env), { kind: 'open' })
   const overdue = {
     kind: 'overdue',
@@ -233,14 +232,14 @@ test('backstop: the sweep forces KOVO_GATE_UNIT_CACHE=off; FULL_SWEEP_OVERDUE la
     scheduledAt: 'x',
     ageMinutes: 120,
   } as const
-  latchConsultIfOverdue(overdue, c.env, l => lines.push(l))
+  syncConsultLatch(overdue, c.env, l => lines.push(l))
   assert.match(
     lines.at(-1)!,
     /^GATE_UNIT_CACHE_UNSOUND latch=\S+consult-latch\.json reason=full_sweep_overdue /,
   )
   assert.equal(readConsultLatch(c.env).kind, 'latched')
-  // The first reason sticks; the latch lives in custody, outside the repo.
-  latchConsult(c.env, { reason: 'full_sweep_regression', sha: 'b'.repeat(40) }, () => {})
+  // A second sweep-state latch keeps the first reason; the latch lives in custody, outside the repo.
+  syncConsultLatch({ kind: 'unreadable', fault: 'ledger', detail: 'x' }, c.env, () => {})
   const latch = readConsultLatch(c.env)
   assert.ok(latch.kind === 'latched' && latch.reason === 'full_sweep_overdue')
   assert.ok(latch.where.startsWith(gateUnitCustodyDir(c.env)))

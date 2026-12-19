@@ -7,8 +7,13 @@
  * through post-merge-full-sweep.mts `landedOwedFullSweeps` (owed rows reachable from their base; a --push tip origin
  * rejected never landed, so it owes nothing); a ledger / git fault is reported as FULL_SWEEP_STATUS_UNREADABLE,
  * never as "nothing owed".
+ *
+ * Consult latch: `syncConsultLatch` makes the gate unit cache consult latch follow the current sweep state. Overdue
+ * and unreadable latch it off (fail closed, typed reason); on time closes a sweep-state latch again (a regression
+ * latch stays for the operator). It runs on `--status` and, via `withFullSweepLatchSync`, before every consume cycle
+ * of the daemon, so the latch is current whenever a dispatched gate could consult. The sweep itself stays hourly.
  */
-import { latchConsult } from './gate-unit-cache-latch.mts'
+import { latchConsult, releaseSweepStateLatch } from './gate-unit-cache-latch.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { landedOwedFullSweeps } from './post-merge-full-sweep.mts'
 
@@ -23,7 +28,12 @@ export type FullSweepOverdue =
       readonly scheduledAt: string
       readonly ageMinutes: number
     }
-  | { readonly kind: 'unreadable'; readonly detail: string }
+  | {
+      readonly kind: 'unreadable'
+      /** `ledger`: the ledger / git read threw; `row_undated`: a scheduled row has no valid `at`. */
+      readonly fault: 'ledger' | 'row_undated'
+      readonly detail: string
+    }
 
 export function readFullSweepOverdue(
   repo: string,
@@ -34,12 +44,16 @@ export function readFullSweepOverdue(
   try {
     owed = landedOwedFullSweeps(repo, stateDir)
   } catch (err) {
-    return { kind: 'unreadable', detail: (err as Error)?.message ?? String(err) }
+    return { kind: 'unreadable', fault: 'ledger', detail: (err as Error)?.message ?? String(err) }
   }
   const dated = owed.map(r => ({ row: r, ms: Date.parse(r.at) }))
   const undated = dated.find(d => Number.isNaN(d.ms))
   if (undated)
-    return { kind: 'unreadable', detail: `scheduled row ${undated.row.sha} has no valid \`at\`` }
+    return {
+      kind: 'unreadable',
+      fault: 'row_undated',
+      detail: `scheduled row ${undated.row.sha} has no valid \`at\``,
+    }
   const oldest = dated.reduce<(typeof dated)[number] | null>(
     (a, d) => (a && a.ms <= d.ms ? a : d),
     null,
@@ -53,13 +67,44 @@ export function readFullSweepOverdue(
   }
 }
 
-/** An overdue sweep latches the gate unit cache consult off (its falsifier stopped running). Never throws. */
-export function latchConsultIfOverdue(
+/**
+ * Make the gate unit cache consult latch follow the sweep state: overdue (its falsifier stopped running) or unreadable
+ * (cannot tell) latches it off; on time closes a sweep-state latch. Never throws.
+ */
+export function syncConsultLatch(
   s: FullSweepOverdue,
   env: NodeJS.ProcessEnv,
   log: (line: string) => void,
 ): void {
-  if (s.kind === 'overdue') latchConsult(env, { reason: 'full_sweep_overdue', sha: s.sha }, log)
+  switch (s.kind) {
+    case 'on_time':
+      return releaseSweepStateLatch(env, log)
+    case 'overdue':
+      return latchConsult(env, { reason: 'full_sweep_overdue', sha: s.sha }, log)
+    case 'unreadable':
+      return latchConsult(env, { reason: 'full_sweep_unreadable', sha: 'unknown' }, log)
+    default:
+      return assertNever(s)
+  }
+}
+
+/** Wrap a daemon consume cycle so the consult latch is synced to the current sweep state before each cycle runs. */
+export function withFullSweepLatchSync<A extends unknown[], R>(
+  runCycle: (...args: A) => Promise<R>,
+  o: {
+    readonly repo: string
+    readonly stateDir: string
+    readonly env: NodeJS.ProcessEnv
+    readonly log: (line: string) => void
+  },
+): (...args: A) => Promise<R> {
+  return (...args: A) => {
+    const s = readFullSweepOverdue(o.repo, o.stateDir, Date.now())
+    const line = fullSweepOverdueLine(s)
+    if (line) o.log(line.trim())
+    syncConsultLatch(s, o.env, o.log)
+    return runCycle(...args)
+  }
 }
 
 export function fullSweepOverdueLine(s: FullSweepOverdue): string | null {
@@ -73,7 +118,10 @@ export function fullSweepOverdueLine(s: FullSweepOverdue): string | null {
         'kovo-merge-hourly-sweep.timer` or run scripts/install-merge-hourly-sweep-timer.sh)'
       )
     case 'unreadable':
-      return `  FULL_SWEEP_STATUS_UNREADABLE detail=${JSON.stringify(s.detail)}`
+      return (
+        `  FULL_SWEEP_STATUS_UNREADABLE fault=${s.fault} detail=${JSON.stringify(s.detail)} ` +
+        '(gate unit cache consult latched off until the ledger reads on time)'
+      )
     default:
       return assertNever(s)
   }
