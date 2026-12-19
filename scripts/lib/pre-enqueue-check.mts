@@ -13,10 +13,12 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import {
+  exitStatus,
   foldInfraVerdict,
   INFRA_FAULT_EXIT,
   type InfraFault,
   type InfraVerdict,
+  spawnSyncExit,
 } from './merge-infra-verdict.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS, parseShardTestList } from './gate-batch-dispatch.mts'
 import { shellQuote } from './heavy-script-offload.mts'
@@ -217,7 +219,8 @@ const defaultGit: Git = (cwd, args, timeout) => {
     maxBuffer: 32 << 20,
   })
   const stderr = (r.stderr ?? '').trim() || (r.error ? `git: ${r.error.message}` : '')
-  return { code: r.status ?? 1, stdout: (r.stdout ?? '').trim(), stderr }
+  // No exit status (spawn error, ENOBUFS, timeout, kill) is its shell status (127 / 124 / 128+n), never git's exit 1.
+  return { code: exitStatus(spawnSyncExit(r)), stdout: (r.stdout ?? '').trim(), stderr }
 }
 
 const deferToMergeGate = (fault: InfraFault, detail: string, stats: Stats): PreEnqueueResult =>
@@ -269,6 +272,9 @@ function runPrepared(
   const merged = preEnqueueMergedCommit(git, mergeRefs, deps.env ?? process.env)
   if ('conflict' in merged)
     return { ok: false, ...merged.conflict, ...stats(0, 0, 'merge-conflict') }
+  // git named no verdict on the merge (killed / timed out / not spawned): defer, never a zero-file conflict.
+  if ('inconclusive' in merged)
+    return deferToMergeGate(merged.inconclusive.fault, merged.inconclusive.detail, stats)
   setup.lap('merge')
   // A branch restoring content a recent landing superseded (stale-revert-guard.mts); a git fault defers.
   const stale = findStaleReverts({ repo: repoRoot, target: main.stdout, tip: tip.stdout })

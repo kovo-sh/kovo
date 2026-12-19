@@ -65,6 +65,7 @@ import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { latchConsult, sweepCacheOffCmd, sweepCacheOffEnv } from './gate-unit-cache-latch.mts'
 import { readFileTextOrNull } from './file-lock.mts'
+import { resolveKovoStatePath } from './kovo-state-dir.mts'
 import {
   type ScheduledSweep,
   type SweepEvent,
@@ -420,18 +421,34 @@ const COVERING: ReadonlySet<SweepEvent> = new Set(['passed', 'regression', 'not_
  */
 export function scheduleFullSweepAfterLanding(repo: string, base: string, landedSha: string): void {
   const read = readSweepMark(repo, landedSha)
-  if (read.kind === 'none') return
-  if (read.kind === 'invalid') {
-    process.stderr.write(
-      `POST_MERGE_FULL_SWEEP_UNSCHEDULED sha=${landedSha} reason=${JSON.stringify(read.detail)}\n`,
-    )
-    return
+  switch (read.kind) {
+    case 'none':
+      return
+    case 'invalid':
+      process.stderr.write(
+        `POST_MERGE_FULL_SWEEP_UNSCHEDULED sha=${landedSha} reason=${JSON.stringify(read.detail)}\n`,
+      )
+      return
+    case 'error': {
+      // The mark could not be read: fail closed, the sweep is owed, ledgered in the ONE merge-train state dir.
+      const stateDir = resolveKovoStatePath('gate')
+      appendSweepRow(stateDir, landedSha, { event: 'scheduled', base })
+      process.stderr.write(
+        `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${stateDir} runner=hourly-timer ` +
+          `reason=mark_read_fault detail=${JSON.stringify(read.detail)}\n`,
+      )
+      return
+    }
+    case 'mark':
+      // Ledgered once the tip is published (never for a rejected push): the next hourly runner always sees it.
+      appendSweepRow(read.mark.stateDir, landedSha, { event: 'scheduled', base })
+      process.stderr.write(
+        `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${read.mark.stateDir} runner=hourly-timer\n`,
+      )
+      return
+    default:
+      return assertNever(read)
   }
-  // Ledgered once the tip is published (never for a rejected push): the next hourly runner always sees it.
-  appendSweepRow(read.mark.stateDir, landedSha, { event: 'scheduled', base })
-  process.stderr.write(
-    `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${read.mark.stateDir} runner=hourly-timer\n`,
-  )
 }
 
 const contains = containsCommit
