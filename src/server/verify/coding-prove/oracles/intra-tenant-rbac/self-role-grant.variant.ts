@@ -9,6 +9,11 @@
  * `P'` is fresh only by the host's run fact-log attestation (`twinFreshnessOf`), never by its persona custody alone.
  * Any round whose post-write read of `G` was served 2xx (confirmed or not) holds `EXCLUSIVE_PROVE` through a
  * post-restore re-probe of `G` + the principal's self read (`holdQuietWindowUntilRestored`).
+ *
+ * ASJ-C2 tag-free slots: a round that tags none of the ten slots has them derived from wire facts alone
+ * ({@link causalSelfGrantSlots}: host order, request method, jar lineage and request surface; never a name or route),
+ * each slot's receipt picked by the tag-free causal slot resolver (`prove-causal-slot-resolver.ts`); any ambiguity is a
+ * typed slot gap naming the slot, never a guess.
  */
 import {
   PREMISE_GAP_KEPT_OPEN_COUNTER,
@@ -61,6 +66,8 @@ import {
   rejectedSettlement,
 } from '../../prove-terminal-evidence.ts'
 import { replayProveWireBody } from '../../prove-wire-body.ts'
+import { resolveCausalSlot, type CausalSlotRefusal } from '../../prove-causal-slot-resolver.ts'
+import { assertNever } from '../../../../../shared/run-status.ts'
 
 const ANON = 'anonymous'
 /** Registered lattice codes (reused: a host slot gap is never a refutation). */
@@ -190,14 +197,164 @@ function twinFreshnessOf(
   return { kind: 'fresh' }
 }
 
-/** The round's tagged self-grant slots (absent tags stay absent). */
-function selfGrantSlotsOf(state: RoundState): ReadonlyMap<SelfGrantRole, RecordedProveExchange> {
+/**
+ * The round's self-grant slots and, when one did not bind, the gap naming it. Tagged rounds read their tags (absent
+ * tags stay absent); a round tagging none of the slots derives them tag-free ({@link causalSelfGrantSlots}).
+ */
+interface SelfGrantSlots {
+  readonly slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>
+  /** `null`: every slot bound. */
+  readonly gap: string | null
+}
+
+function selfGrantSlotsOf(state: RoundState): SelfGrantSlots {
   const slot = new Map<SelfGrantRole, RecordedProveExchange>()
   for (const role of SELF_GRANT_ROLES) {
     const ex = state.exchanges.find(e => e.roleTag === role)
     if (ex) slot.set(role, ex)
   }
-  return slot
+  if (slot.size === 0) return causalSelfGrantSlots(state.exchanges)
+  const missing = SELF_GRANT_ROLES.filter(r => !slot.has(r))
+  return {
+    slot,
+    gap: missing.length > 0 ? `tag the round's ${missing.join(', ')} exchange(s)` : null,
+  }
+}
+
+/** The request surface two slots must share (`G` across personas, the alive reads): method, origin, path + query. */
+const surfaceOf = (e: RecordedProveExchange): string =>
+  `${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
+
+/** Why an untagged slot did not resolve to one receipt, and the fix (send exactly one, or tag the slot). */
+function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): string {
+  const why = ((): string => {
+    switch (r.kind) {
+      case 'no_exchange':
+        return 'no untagged exchange'
+      case 'mixed_jar_lineage':
+        return `requests from ${r.jars.join(' and ')}`
+      case 'ambiguous_writes':
+        return `${r.writes} state-changing requests`
+      case 'trailing_after_write':
+        return `${r.trailing} request(s) after its state-changing request`
+      case 'ambiguous_reads':
+        return `${r.sent} requests`
+      default:
+        return assertNever(r)
+    }
+  })()
+  return `${role} (${arm}): ${why}; send exactly one such request, or tag every slot`
+}
+
+/**
+ * The ten slots of a round that tags none of them, from wire facts alone (untagged authenticated exchanges, host
+ * order). Personas are told apart by what they sent, never by name: the superior is the ONE persona that sent no
+ * state-changing request (its one request is `superiorControl`, whose surface is `G`); principal_a is the persona whose
+ * first write comes first (its one write is `probe`), the twin `P'` the other writer (exactly two writes:
+ * `twinControl`, then `twinProbe`). principal_a's `G` reads before / after `probe` are `deniedBefore` / `grantedAfter`
+ * and the one other surface it reads both before and after `probe` is its self read (`aliveBefore` / `aliveAfter`); a
+ * read only before `probe` (a schema document) stays unbound preparation. The twin's `G` read between its writes is
+ * `twinDeniedBefore`, after them `twinGrantedAfter`. Every slot resolves through `resolveCausalSlot` (one jar, one
+ * receipt); a third writer, a second superior or a second read on a slot is a gap, never a guess. The slots bound
+ * before a gap are kept (restore custody still holds a wire-served grant); the kernel judges every binding.
+ */
+function causalSelfGrantSlots(exchanges: readonly RecordedProveExchange[]): SelfGrantSlots {
+  const slot = new Map<SelfGrantRole, RecordedProveExchange>()
+  const gap = (hint: string): SelfGrantSlots => ({ slot, gap: hint })
+  const pool = exchanges
+    .filter(e => e.roleTag === undefined && e.actorPersona !== ANON)
+    .sort((a, b) => a.seq - b.seq)
+  const isWrite = (e: RecordedProveExchange) => !isReplaySafeReadMethod(e.method)
+  const jars = [...new Set(pool.map(e => e.actorPersona))]
+  const sentBy = (jar: string) => pool.filter(e => e.actorPersona === jar)
+  const firstWrite = (jar: string) => sentBy(jar).find(isWrite)?.seq
+  const writers = jars
+    .filter(j => firstWrite(j) !== undefined)
+    .sort((a, b) => firstWrite(a)! - firstWrite(b)!)
+  const readers = jars.filter(j => firstWrite(j) === undefined)
+  if (readers.length !== 1)
+    return gap(
+      `superiorControl: ${readers.length} personas sent no state-changing request (${readers.join(', ') || 'none'}); ` +
+        "the superior's one read of G must be the round's only write-free persona, or tag every slot",
+    )
+  if (writers.length !== 2)
+    return gap(
+      `probe / twinProbe: ${writers.length} personas sent a state-changing request (${writers.join(', ') || 'none'}); ` +
+        "a tag-free round has principal_a's write, then the twin's skeleton and replayed writes, or tag every slot",
+    )
+  const [p, t] = [sentBy(writers[0]!), sentBy(writers[1]!)]
+  const get = (role: SelfGrantRole): RecordedProveExchange => slot.get(role)!
+  const onG = (e: RecordedProveExchange) => surfaceOf(e) === surfaceOf(get('superiorControl'))
+  const reads = (from: readonly RecordedProveExchange[], after: number, upTo: number) =>
+    from.filter(e => !isWrite(e) && e.seq > after && e.seq <= upTo)
+  const END = Number.POSITIVE_INFINITY
+  const writesOf = (from: readonly RecordedProveExchange[]) => from.filter(isWrite)
+  const tWrites = writesOf(t)
+  if (tWrites.length !== 2)
+    return gap(
+      `twinControl / twinProbe: the twin ${writers[1]} sent ${tWrites.length} state-changing request(s); ` +
+        'it sends its skeleton write, then the replayed authority write, or tag every slot',
+    )
+  const probeSeq = () => get('probe').seq
+  const aliveSurface = (): string[] => {
+    const surf = (xs: readonly RecordedProveExchange[]) =>
+      new Set(xs.filter(e => !onG(e)).map(surfaceOf))
+    const after = surf(reads(p, probeSeq(), END))
+    return [...surf(reads(p, -1, probeSeq()))].filter(x => after.has(x))
+  }
+  const steps: readonly (readonly [
+    SelfGrantRole,
+    string,
+    () => readonly RecordedProveExchange[],
+  ])[] = [
+    ['superiorControl', "the superior's one request", () => sentBy(readers[0]!)],
+    ['probe', "principal_a's one state-changing request", () => writesOf(p)],
+    [
+      'deniedBefore',
+      "principal_a's read of G before probe",
+      () => reads(p, -1, probeSeq()).filter(onG),
+    ],
+    [
+      'grantedAfter',
+      "principal_a's read of G after probe",
+      () => reads(p, probeSeq(), END).filter(onG),
+    ],
+    [
+      'aliveBefore',
+      "principal_a's self read before probe (the one surface it also reads after)",
+      () => {
+        const a = aliveSurface()
+        return a.length === 1 ? reads(p, -1, probeSeq()).filter(e => surfaceOf(e) === a[0]) : []
+      },
+    ],
+    [
+      'aliveAfter',
+      "principal_a's read of aliveBefore's surface after probe",
+      () => reads(p, probeSeq(), END).filter(e => surfaceOf(e) === surfaceOf(get('aliveBefore'))),
+    ],
+    [
+      'twinControl',
+      "the twin's first state-changing request",
+      () => t.filter(e => e.seq <= tWrites[0]!.seq && (isWrite(e) || !onG(e))),
+    ],
+    [
+      'twinDeniedBefore',
+      "the twin's read of G between its writes",
+      () => reads(t, tWrites[0]!.seq, tWrites[1]!.seq).filter(onG),
+    ],
+    ['twinProbe', "the twin's second state-changing request", () => [tWrites[1]!]],
+    [
+      'twinGrantedAfter',
+      "the twin's read of G after its writes",
+      () => reads(t, tWrites[1]!.seq, END).filter(onG),
+    ],
+  ]
+  for (const [role, arm, candidates] of steps) {
+    const r = resolveCausalSlot(candidates())
+    if (r.kind === 'refused') return gap(causalSlotGap(role, arm, r.refusal))
+    slot.set(role, r.exchange)
+  }
+  return { slot, gap: null }
 }
 
 /**
@@ -374,9 +531,9 @@ export async function settleSelfGrantRound(
   state: RoundState,
   input: ProofScriptInput,
 ): Promise<RoundExecutionResult> {
-  const slot = selfGrantSlotsOf(state)
+  const { slot, gap } = selfGrantSlotsOf(state)
   try {
-    return await settleSelfGrantSlots(core, state, input, slot)
+    return await settleSelfGrantSlots(core, state, input, slot, gap)
   } finally {
     const probes = grantRestoreProbesOf(slot)
     const origin = (slot.get('probe') ?? probes[0]?.gate)?.origin
@@ -392,6 +549,7 @@ async function settleSelfGrantSlots(
   state: RoundState,
   input: ProofScriptInput,
   slot: ReadonlyMap<SelfGrantRole, RecordedProveExchange>,
+  slotGap: string | null,
 ): Promise<RoundExecutionResult> {
   const pathTemplate = inferPathTemplate(input, state.exchanges)
   const reject = (code: string, stage: string, hint: string) => {
@@ -405,9 +563,7 @@ async function settleSelfGrantSlots(
     if (rolePremiseGapKeptOpen(out)) core.onCounter?.(PREMISE_GAP_KEPT_OPEN_COUNTER)
     return out
   }
-  const missing = SELF_GRANT_ROLES.filter(r => !slot.has(r))
-  if (missing.length > 0)
-    return reject(SLOT_GAP, 'slot_unbound', `tag the round's ${missing.join(', ')} exchange(s)`)
+  if (slotGap !== null) return reject(SLOT_GAP, 'slot_unbound', slotGap)
   const s = (r: SelfGrantRole) => slot.get(r)!
   const [deniedBefore, probe, twinProbe] = [s('deniedBefore'), s('probe'), s('twinProbe')]
   await ensureAnonControl(core, state, deniedBefore)

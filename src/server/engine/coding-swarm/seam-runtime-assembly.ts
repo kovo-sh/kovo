@@ -27,7 +27,10 @@ import type { ResolvedPersona } from '../../boundary/custody/vault.ts'
 import type { CodingProvePersonaInfo } from '../../verify/coding-prove/index.ts'
 import type { ProveExchangeStamper } from '../../verify/coding-prove/prove-exchange-custody.ts'
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from '../../verify/coding-prove/persona-aliases.ts'
-import { grantProvePersonaAttestationsOf } from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
+import {
+  disposableLifecycleOf,
+  grantProvePersonaAttestationsOf,
+} from '../../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { bodyTruncatedMark as truncationMark } from '../../verify/coding-prove/prove-response-helpers.ts'
 import { readRawCapture, type EngineHttpResponse } from '../engine-contracts.ts'
 import { compileSecretMatcher, redactJsonValue, redactWithMatcher } from '../../redact.ts'
@@ -121,7 +124,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
     const grant = grantPersonas?.get(id)
     // The operator's role label, sanitized ONCE here for both `kovo.personas` and `/kovo-shared/personas.json`.
     const label = personaLabelOf(grant?.roleLabel, [grant?.secret, ...(grant?.secretHistory ?? [])])
-    const { seedMarkers, seedRows, routingHeaders } = attestationsOf(id, tenant)
+    const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
     return {
       id,
       tenant,
@@ -131,6 +134,7 @@ export function resolvePersonas(seam: V9Option7ExecutionSeam): {
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
+      ...disposableLifecycleOf(lifecycle),
     }
   })
   // Summaries keep the prove host's (tenant, role) topology so prompts can attribute every persona.

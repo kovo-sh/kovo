@@ -634,6 +634,8 @@ export interface RepoGuardScan {
     readonly hits: number
     /** Universe tests (re-)derived: absent, stale, or written under another analyzer version. */
     readonly misses: number
+    /** Derivations among `misses` that failed (fail-closed always-on guards, never cached anywhere). */
+    readonly failed: number
   }
 }
 
@@ -664,6 +666,7 @@ export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGu
     Object.entries(entry.deps).every(([key, sig]) => sigOf(key) === sig)
   const tests: Derived = {}
   const stale: string[] = []
+  let failed = 0
   for (const test of listFastTests(root).universe) {
     const cached = prior[test]
     if (cached && valid(cached)) tests[test] = cached
@@ -687,6 +690,7 @@ export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGu
             `test-impact-repo-guards: ${test}: always-on, analysis failed: ${d.reason}\n`,
           )
           tests[test] = { reasons: [`analysis failed (${d.reason})`], edges: [], deps: {} }
+          failed++
           break
         default:
           throw new Error(
@@ -726,6 +730,7 @@ export function repoGuardTests(root: string, env: ProcEnv = process.env): RepoGu
       path: cachePath,
       hits: Object.keys(tests).length - stale.length,
       misses: stale.length,
+      failed,
     },
   }
 }

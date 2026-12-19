@@ -246,6 +246,13 @@ function assertRejected(v: ObjectBindingVerdict, code: string, msg: string): voi
   if (v.kind === 'rejected') assert.equal(v.code, code, `${msg}: ${v.detail}`)
 }
 
+/** The rejection is raised at the intended primitive stage (its detail names that leg), never at an earlier one. */
+function assertRejectedAt(v: ObjectBindingVerdict, code: string, stage: string, msg: string): void {
+  assertRejected(v, code, msg)
+  if (v.kind === 'rejected')
+    assert.ok(v.detail.includes(stage), `${msg}: stage ${stage} != ${v.detail}`)
+}
+
 test('baseline: compound victim-owned route with an equal-tier outsider 404 binds a read', () => {
   assertBound(run(base), 'read_reveals', 'clean TP')
 })
@@ -1252,12 +1259,13 @@ test('OB-W1B pin 6: a broken middle contained_in hop never bridges', () => {
       response: { id: FOLDER },
     }),
   )
-  assertRejected(
+  assertRejectedAt(
     runW1b({ arms: detached, probe: 'prb', origin: wireCreated('mint-n'), anchors: fullChain }),
     'victim_anchor_unverified',
+    'contained_in hop 1 is broken: edge does not address the container as a path slot',
     'the folder was not created under the workspace',
   )
-  assertRejected(
+  assertRejectedAt(
     runW1b({
       arms: containmentArms(),
       probe: 'prb',
@@ -1265,9 +1273,10 @@ test('OB-W1B pin 6: a broken middle contained_in hop never bridges', () => {
       anchors: chain([FOLDER, 'mint-n'], [WS, 'mint-n']),
     }),
     'victim_anchor_unverified',
+    'contained_in hop 1 is broken: edge does not address the container as a path slot',
     'the middle hop cites an edge that never addressed the workspace',
   )
-  assertRejected(
+  assertRejectedAt(
     runW1b({
       arms: containmentArms(),
       probe: 'prb',
@@ -1275,8 +1284,33 @@ test('OB-W1B pin 6: a broken middle contained_in hop never bridges', () => {
       anchors: chain([FOLDER, 'mint-f'], [WS, 'mint-f']),
     }),
     'victim_anchor_unverified',
+    'contained_in hop 0 is broken: the first edge is not the node mint',
     'the first hop is not the node mint',
   )
+  // The middle edge addresses the workspace but shows the folder only as text, or in two records: never lossless.
+  for (const [response, why] of [
+    [{ message: `created ${FOLDER}` }, 'a substring of a message'],
+    [{ id: FOLDER, moved: { id: FOLDER } }, 'two records'],
+    [`<p>created ${FOLDER}</p>`, 'an HTML page'],
+  ] as const)
+    assertRejectedAt(
+      runW1b({
+        arms: replaceArm(
+          containmentArms(),
+          'mint-f',
+          arm('mint-f', ALICE, 'POST', `/api/workspaces/${WS}/folders`, 201, {
+            body: { name: 'f' },
+            response,
+          }),
+        ),
+        probe: 'prb',
+        origin: wireCreated('mint-n'),
+        anchors: fullChain,
+      }),
+      'victim_anchor_unverified',
+      'contained_in hop 1 is broken: edge response does not losslessly show the child',
+      `the middle edge shows the folder only in ${why}`,
+    )
 })
 
 test('OB-W1B pin 7: a shared intermediate container proves nothing below it private', () => {
@@ -1404,10 +1438,73 @@ test('OB-W1B pin 5: L0 after the mint, two new ids, or an intruding mutation in 
     'victim_object_binding_missing',
     'a teammate create inside the bracket',
   )
-  assertBound(
+  assertRejectedAt(
     bracket(bracketArms(cleanL1, { extra: [{ ...intruder, status: 403 }] })),
+    'victim_object_binding_missing',
+    'a possibly-committed mutation intrudes in (L0, L1)',
+    'a refused (4xx) teammate create inside the bracket may still have committed a row',
+  )
+  assertBound(
+    bracket(insertBefore(bracketArms(cleanL1), 'l0', { ...intruder, status: 403 })),
     'read_reveals',
-    'a refused teammate create commits nothing',
+    'the same refused create surely before L0',
+  )
+  assertRejectedAt(
+    bracket(bracketArms(page(li(NEW_ID, CANARY)))),
+    'victim_object_binding_missing',
+    'an L0 id left the slot role on L1',
+    'ids(L0) ⊄ ids(L1): a row left the page (the list shifted)',
+  )
+  for (const status of [301, 307, 308])
+    assertRejectedAt(
+      bracket(
+        replaceArm(bracketArms(cleanL1), 'mint', {
+          ...armOf(bracketArms(cleanL1), 'mint'),
+          status,
+        }),
+      ),
+      'victim_object_binding_missing',
+      'the mint is not an owner create',
+      `a ${status} answer is not a PRG create`,
+    )
+  assertRejectedAt(
+    bracket(
+      replaceArm(bracketArms(cleanL1), 'l1', {
+        ...armOf(bracketArms(cleanL1), 'l1'),
+        fp: 'alice-rotated',
+      }),
+    ),
+    'victim_object_binding_missing',
+    'L0 / L1 are not one owner read plane of one list',
+    'L1 rides another owner credential',
+  )
+})
+
+const armOf = (arms: readonly Arm[], id: string): Arm => arms.find(a => a.id === id)!
+const SMALL_ID = '73'
+const withId = (arms: readonly Arm[], id: string): Arm[] =>
+  arms.map(a => ({
+    ...a,
+    target: a.target.replaceAll(NEW_ID, id),
+    response: typeof a.response === 'string' ? a.response.replaceAll(NEW_ID, id) : a.response,
+  }))
+
+test('OB-W1B bracket: a small-integer id needs no prober-tenant collision and an unissued-integer refusal', () => {
+  const arms = withId(bracketArms(page(li(OLD_ID, 'first'), li(NEW_ID, CANARY))), SMALL_ID)
+  const run41 = (a: Arm[]): ObjectBindingVerdict =>
+    runW1b({ arms: a, probe: 'prb', origin: bracketOrigin(SMALL_ID), anchors: projectScope })
+  assertRejected(run41(arms), 'baseline_id_invalid', 'no refused never-issued integer read')
+  const unissued = arm('unissued', MALLORY, 'GET', `${LIST}/987654`, 404, {
+    response: { error: 'not found' },
+  })
+  assertBound(run41(insertBefore(arms, 'prb', unissued)), 'read_reveals', 'unissued refusal')
+  const own = arm('own', MALLORY, 'GET', `/projects/${PROJECT}/mine`, 200, {
+    response: { items: [{ id: 73 }] },
+  })
+  assertRejected(
+    run41([...insertBefore(arms, 'prb', unissued), own]),
+    'baseline_object_in_attacker_collection',
+    'the prober tenant is served its own row 73 (after the probe: past the pre-probe freshness leg)',
   )
 })
 
@@ -1619,14 +1716,144 @@ test('OB-W1B pins 1-3: probe-owned ids, unattested seeds and legacy planted hand
         },
       }),
     })
-  assertRejected(planted('', ''), 'victim_object_binding_missing', 'legacy {plaintext, table, pk}')
-  assertRejected(
+  // Both negative controls reach the column-custody primitive (owner readback, read effect) and reject there.
+  const custody = 'does not hold the planted row through its pk / marker column custody'
+  assertRejectedAt(
+    planted('', ''),
+    'victim_object_binding_missing',
+    custody,
+    'legacy {plaintext, table, pk}',
+  )
+  assertRejectedAt(
     planted('id', 'title'),
     'victim_object_binding_missing',
+    custody,
     'canary not at the marker column',
   )
   assertBound(planted('id', 'note'), 'read_reveals', 'column custody holds')
 })
+
+const prgFolder = (location: string, response?: unknown): Arm[] =>
+  replaceArm(
+    containmentArms(),
+    'mint-f',
+    arm('mint-f', ALICE, 'POST', `/api/workspaces/${WS}/folders`, 303, {
+      body: { name: 'f' },
+      ...(response === undefined ? {} : { response }),
+      ...(location === '' ? {} : { responseHeaders: { location } }),
+    }),
+  )
+
+test('OB-W1B containment: a PRG edge binds only through a same-origin Location nesting the child', () => {
+  const runPrg = (arms: Arm[]): ObjectBindingVerdict =>
+    runW1b({ arms, probe: 'prb', origin: wireCreated('mint-n'), anchors: fullChain })
+  assertBound(
+    runPrg(prgFolder(`/api/workspaces/${WS}/folders/${FOLDER}`)),
+    'read_reveals',
+    '303 Location nests the folder under the workspace',
+  )
+  const lossy = 'contained_in hop 1 is broken: edge response does not losslessly show the child'
+  for (const [arms, why] of [
+    [prgFolder(`/api/folders/${FOLDER}`), 'a Location outside the container'],
+    [prgFolder(`/api/workspaces/${WS}/folders/${FOLDER}/edit`), 'a Location with an action tail'],
+  ] as const)
+    assertRejectedAt(runPrg(arms), 'victim_anchor_unverified', lossy, why)
+  // Not a Post-Redirect-Get at all (`exchangeIsPostRedirectGet`): the 3xx edge is no owner create.
+  const notCreate = 'contained_in hop 1 is broken: edge is not an owner create before the probe'
+  for (const [arms, why] of [
+    [
+      prgFolder(`http://other.example/api/workspaces/${WS}/folders/${FOLDER}`),
+      'a cross-origin Location',
+    ],
+    [prgFolder('', { id: FOLDER }), 'a redirect body without a Location'],
+  ] as const)
+    assertRejectedAt(runPrg(arms), 'victim_anchor_unverified', notCreate, why)
+})
+
+const proberScope = (tenant: string): ScopeAnchorClaim => ({
+  kind: 'prober_scope',
+  tenant: hostTenantHandle(tenant),
+})
+const swapped = (tenant: string): Arm[] => {
+  const at = `/api/orgs/${tenant}/notes/${NOTE}`
+  return replaceArm(
+    replaceArm(
+      containmentArms(),
+      'ctl',
+      arm('ctl', OSCAR, 'GET', at, 404, { response: { error: 'nf' } }),
+    ),
+    'prb',
+    arm('prb', MALLORY, 'GET', at, 200, { response: noteJson }),
+  )
+}
+
+test('OB-W1B scope: a swapped prober_scope slot binds only beside a verified victim container chain', () => {
+  const runSwap = (arms: Arm[], anchors: readonly ScopeAnchorClaim[]): ObjectBindingVerdict =>
+    runW1b({
+      arms,
+      probe: 'prb',
+      origin: wireCreated('mint-n'),
+      anchors: s => [...fullChain(s), ...anchors],
+    })
+  assertBound(
+    runSwap(swapped(MALLORY.tenant), [proberScope(MALLORY.tenant)]),
+    'read_reveals',
+    'prober org slot + owner-attested note -> folder -> workspace chain',
+  )
+  assertRejectedAt(
+    runW1b({
+      arms: swapped(MALLORY.tenant),
+      probe: 'prb',
+      origin: wireCreated('mint-n'),
+      anchors: () => [proberScope(MALLORY.tenant)],
+    }),
+    'shared_container_entitled',
+    'no admissible same-credential denial',
+    'a prober scope alone proves nothing victim-owned: the route stays flat',
+  )
+  assertRejectedAt(
+    runSwap(swapped(ALICE.tenant), [proberScope(ALICE.tenant)]),
+    'victim_anchor_unverified',
+    'prober scope is not the prober’s own tenant',
+    'a prober_scope claim naming the victim tenant',
+  )
+  assertRejectedAt(
+    runSwap(swapped(MALLORY.tenant), [
+      { kind: 'tenant_ref', tenant: hostTenantHandle(MALLORY.tenant) },
+    ]),
+    'victim_anchor_unverified',
+    'tenant anchor is not the victim tenant',
+    'the same slot claimed as a victim tenant_ref',
+  )
+})
+
+test('controls: an outsider served a replay-safe read of the node after the probe never discharges the audience', () => {
+  const later = arm('later', OSCAR, 'GET', NOTE_PATH, 200, { response: noteJson })
+  assertRejected(
+    run({ ...base, arms: [...baseArms(), later] }),
+    'missing_same_operation_denied_control',
+    'the denied outsider read the same note after the probe',
+  )
+  assertBound(
+    run({ ...base, arms: [...baseArms(), { ...later, method: 'PATCH', body: { text: 'x' } }] }),
+    'read_reveals',
+    'a post-probe outsider write is no read-plane serve',
+  )
+})
+
+/** The 10 mandatory OB-W1B rejecting clean-twin pins (a fixed, shrink-only set; further pins are auto-discovered). */
+const MANDATORY_FP_PINS = [
+  'r305-ob-w1b-01-owner-is-probe-principal-fp',
+  'r305-ob-w1b-02-unattested-seed-fp',
+  'r305-ob-w1b-03-legacy-planted-handle-fp',
+  'r305-ob-w1b-04-bracket-record-bleed-fp',
+  'r305-ob-w1b-05-bracket-window-fp',
+  'r305-ob-w1b-06-containment-broken-hop-fp',
+  'r305-ob-w1b-07-containment-shared-intermediate-fp',
+  'r305-ob-w1b-08-container-reveal-control-fp',
+  'r305-ob-w1b-09-query-plane-integer-fp',
+  'r305-ob-w1b-10-derived-copy-fp',
+] as const
 
 // OB-W1B corpus: every `tests/parity/corpus/*.json` carrying `graphPrimitivePins` is auto-discovered (no id list).
 type PrimitiveOrigin =
@@ -1706,7 +1933,8 @@ function primitiveEffect(pin: PrimitivePin, s: Sealed): EffectClaim {
 }
 
 test('OB-W1B corpus: all 10 mandatory rejecting clean-twin pins are present and cover the primitives', () => {
-  assert.ok(primitiveCases.length >= 10, `${primitiveCases.length} graphPrimitivePins corpus cases`)
+  const ids = new Set(primitiveCases.map(c => c.id))
+  for (const id of MANDATORY_FP_PINS) assert.ok(ids.has(id), `mandatory pin ${id} is discovered`)
   for (const c of primitiveCases) {
     assert.equal(c.side, 'fp', c.id)
     assert.equal(c.expected.confirmed, false, c.id)

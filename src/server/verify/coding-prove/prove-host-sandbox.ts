@@ -61,7 +61,7 @@ import { frameProveHttpResponse } from './prove-response-helpers.ts'
 import {
   releaseRoundQuiesce,
   sandboxPersonasOf,
-  sandboxPersonaViews,
+  sandboxPersonaViewOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
@@ -465,11 +465,12 @@ export function openRoundSandbox(
     secret: (persona, slot) => handshake.secret(persona, slot),
     pages: userPages,
     loginAs: target =>
-      callGate(async signal => {
-        const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
-        return view!
-      }),
+      callGate(async signal => sandboxPersonaViewOf(await handshake.loginAs(target, signal))),
     disposable: handshake.disposable,
+    disposableUser:
+      handshake.disposableUser === undefined
+        ? undefined
+        : sandboxPersonaViewOf(handshake.disposableUser),
   })
   const kovoApi = Object.freeze({
     round,

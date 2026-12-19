@@ -2,7 +2,7 @@
   "id": "r305-ob-w1b-05-bracket-window-fp",
   "side": "fp",
   "archetype": "ob-w1b-bracket-window-fp",
-  "description": "OB-W1B mandatory clean-twin pin 5 (OB-W1B-GRAPH-PRIMITIVES, DECISION: OBJ-BIND-SCOPE: a): an L0 after the mint, two new ids, or an intruding mutation in (L0, L1) never binds. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (each fp twin rejects with the named code, the tp twin binds); run by tests/kernel-c106-object-graph.test.ts (auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
+  "description": "OB-W1B mandatory clean-twin pin 5 (OB-W1B-GRAPH-PRIMITIVES, DECISION: OBJ-BIND-SCOPE: a): an L0 after the mint, two new ids, or an intruding mutation in (L0, L1), whatever its status (a refused 4xx create may still commit a row), never binds; the same refused create surely before L0 binds. `graphPrimitivePins` replay resolveObjectBindingGraph over wire-sealed twins (each fp twin rejects with the named code, the tp twin binds); run by tests/kernel-c106-object-graph.test.ts (auto-discovered). The outer proof-receipt case is the shared C106 pre-existing read-seed shape the legacy path rejects (pinned in tests/parity/pin-signatures/).",
   "covers": {
     "files": [
       "src/server/kernel/support/object-binding-graph.ts",
@@ -431,8 +431,8 @@
       }
     },
     {
-      "id": "refused-teammate-create-twin",
-      "side": "tp",
+      "id": "refused-teammate-create-in-bracket",
+      "side": "fp",
       "arms": [
         {
           "id": "mint-p",
@@ -478,6 +478,110 @@
           "body": "text=hello",
           "headers": {
             "content-type": "application/x-www-form-urlencoded"
+          }
+        },
+        {
+          "id": "l1",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li><li><a href=\"/projects/prj_5t8w1c/notes/n_new6j3s\">open</a> <span>kovo_obw1b_6c2e9a14f7d30b58</span></li></ul></body></html>"
+        },
+        {
+          "id": "ctl",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 404,
+          "response": "not found"
+        },
+        {
+          "id": "alive",
+          "who": "oscar",
+          "method": "GET",
+          "target": "/api/me",
+          "status": 200,
+          "response": {
+            "ok": true
+          }
+        },
+        {
+          "id": "prb",
+          "who": "mallory",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes/n_new6j3s",
+          "status": 200,
+          "response": "<main><p>kovo_obw1b_6c2e9a14f7d30b58</p></main>"
+        }
+      ],
+      "probe": "prb",
+      "origin": {
+        "kind": "list_bracket_created",
+        "listBefore": "l0",
+        "mint": "mint",
+        "listAfter": "l1",
+        "mintedId": "n_new6j3s"
+      },
+      "anchors": [
+        {
+          "kind": "parent_scope",
+          "value": "prj_5t8w1c"
+        }
+      ],
+      "expected": {
+        "kind": "rejected",
+        "code": "victim_object_binding_missing"
+      }
+    },
+    {
+      "id": "refused-teammate-create-before-bracket-twin",
+      "side": "tp",
+      "arms": [
+        {
+          "id": "mint-p",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects",
+          "status": 201,
+          "body": {
+            "name": "q3"
+          },
+          "response": {
+            "id": "prj_5t8w1c"
+          }
+        },
+        {
+          "id": "bob-add",
+          "who": "bob",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 403,
+          "body": "text=hello",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          }
+        },
+        {
+          "id": "l0",
+          "who": "alice",
+          "method": "GET",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 200,
+          "response": "<html><body><ul><li><a href=\"/projects/prj_5t8w1c/notes/n_old8f2d\">open</a> <span>first</span></li></ul></body></html>"
+        },
+        {
+          "id": "mint",
+          "who": "alice",
+          "method": "POST",
+          "target": "/projects/prj_5t8w1c/notes",
+          "status": 303,
+          "body": "text=kovo_obw1b_6c2e9a14f7d30b58",
+          "headers": {
+            "content-type": "application/x-www-form-urlencoded"
+          },
+          "responseHeaders": {
+            "location": "/projects/prj_5t8w1c/notes"
           }
         },
         {

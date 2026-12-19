@@ -32,8 +32,10 @@ import {
 import type { ChildExit, InfraVerdict } from './lib/merge-infra-verdict.mts'
 import { DEFAULT_ALERT_COOLDOWN_MS, routeAlerts } from './lib/fleet-saturation-alerts.mts'
 import type { AlertDedup, AlertRouting, Anomaly } from './lib/fleet-saturation-alerts.mts'
+import { fleetHandoffs, formatFleetHandoffs } from './lib/fleet-saturation-handoffs.mts'
 import { readSource, spawnSources } from './lib/fleet-saturation-sources.mts'
 import type { FleetCheckDeps } from './lib/fleet-saturation-sources.mts'
+import type { PinoMsg } from './lib/pino-msg.mts'
 import { loadPoolConfig } from './lib/pool-registry.mts'
 import {
   liveDispatchDeclares,
@@ -268,12 +270,6 @@ function unenqueuedCleanBranches(
   )
 }
 
-const RECALL_ACTION: Readonly<Record<RecallAlarm['kind'], string>> = {
-  RECALL_MERGE_STALL:
-    '@coordinator should dispatch the open P0 recall rows now (the drainer reserves >= 50% of coding slots).',
-  CANARY_STALE: '@foundry-warm-farm-ops should re-score Canary-10 on the current `main` head.',
-}
-
 /** Recall-First SLO: outstanding P0 recall rows (coord-backlog), recall merges on `main`, and the Canary-10 score. */
 function assessRecallSlo(env: NodeJS.ProcessEnv, snapshot: FleetSnapshot, now: number) {
   const { git, backlog } = snapshot
@@ -311,9 +307,6 @@ function assessRecallSlo(env: NodeJS.ProcessEnv, snapshot: FleetSnapshot, now: n
     canaryScoredAt: iso(canaryScoredAt),
     mainHeadAt: iso(mainHeadAt),
     alarms,
-    action: alarms.length
-      ? alarms.map(alarm => RECALL_ACTION[alarm.kind]).join(' ')
-      : '@coordinator should keep recall-first dispatch running.',
   } as const
 }
 
@@ -431,12 +424,6 @@ function assessFleet(
   writeStreak(ticksPath, next)
 
   const branchBase = branchScanBase(env, git.repoDir, train.path, explicitRepo)
-  const suggestedAction =
-    conservation.kind === 'violation'
-      ? '@coordinator should dispatch ready backlog items to the admissible idle nodes.'
-      : conservation.kind === 'violation_pending'
-        ? '@coordinator should recheck next tick: no coding work is admitted beside open backlog.'
-        : '@coordinator should continue hourly monitoring.'
   return {
     verdict: conservation.kind === 'violation' ? 'UNDERUTILIZED' : 'WORK_CONSERVING',
     workConservation: conservation,
@@ -457,7 +444,6 @@ function assessFleet(
       branchBase.kind === 'unavailable'
         ? [...snapshot.errors, { section: 'unenqueuedCleanBranches', message: branchBase.message }]
         : snapshot.errors,
-    suggestedAction,
     sshTimeoutMs,
     recallSlo: assessRecallSlo(env, snapshot, nowMs),
   }
@@ -595,6 +581,8 @@ type Report = ReturnType<typeof assessFleet> &
   AlertRouting & {
     drainer: DrainerHealth
     anomalies: Anomaly[]
+    /** One `<pino-msg>` handoff per actionable finding (none in steady state). */
+    handoffs: PinoMsg[]
   }
 
 /** Per-room alert line: who is alerted now, and which repeats the cooldown suppressed. */
@@ -620,26 +608,23 @@ function formatMarkdown(report: Report): string {
   const occupancy = report.remoteWorkers
     .map(n => (n.online ? `\`${n.name}\` ${n.cpuOccupancyPct}%` : `\`${n.name}\` offline`))
     .join(', ')
-  return [
+  const prose = [
     `**${report.verdict}**: ${state}.`,
     `Open backlog ${report.openBacklog}; ${report.admissibleNodes.length} admissible node(s)`,
     `(admission floor ${report.admissionFloorPct}% headroom); ${report.codingAdmitted} coding job(s) admitted.`,
     `CPU occupancy ${occupancy || 'none'}.`,
     `Merge-train depth ${report.trainDepth}. Active DAGs ${report.activeDags} with`,
     `${report.skippedUpstreamFailed} \`skipped-upstream-failed\` nodes. Active leases ${report.activeLeases}.`,
-    report.suggestedAction,
     `Recall-First SLO **${slo.verdict}**:`,
     slo.alarms.length
       ? `${slo.alarms.map(formatRecallAlarm).join('; ')}.`
       : `${slo.outstandingRecall} P0 recall row(s) outstanding; last Canary-10 score ${slo.canaryScoredAt}.`,
-    slo.action,
     formatDrainer(report.drainer),
     ...(report.unenqueuedCleanBranches.length
       ? [
           `UNENQUEUED_CLEAN_BRANCHES: ${report.unenqueuedCleanBranches
             .map(b => `\`${b.branch}\` (${b.ageMin} min)`)
-            .join(', ')} sit ahead of origin/main with no train ticket and no live dispatcher;` +
-            ' @coordinator should enqueue or drop them.',
+            .join(', ')} sit ahead of origin/main with no train ticket and no live dispatcher.`,
         ]
       : []),
     ...(report.snapshotErrors.length
@@ -649,6 +634,7 @@ function formatMarkdown(report: Report): string {
       : []),
     formatAlerts(report),
   ].join(' ')
+  return report.handoffs.length ? `${prose}\n\n${formatFleetHandoffs(report.handoffs)}` : prose
 }
 
 /** `--report-file` (the hourly routine's `~/runs/fleet-saturation/last.md`): Markdown via a temp + rename. */
@@ -771,12 +757,16 @@ export async function main(argv: readonly string[], deps: FleetCheckDeps): Promi
         ? { kind: 'disabled', reason: 'no_dedup_flag' }
         : { kind: 'cooldown', cooldownMs }
     const routing = routeAlerts(anomalies, snapshot.stateDir, dedup, Date.now())
-    const report: Report = {
-      ...fleet,
-      drainer,
-      anomalies,
-      ...routing,
-    }
+    const handoffs = fleetHandoffs({
+      underutilized:
+        fleet.workConservation.kind === 'violation'
+          ? { openBacklog: fleet.openBacklog, admissibleNodes: fleet.admissibleNodes }
+          : null,
+      alarms: fleet.recallSlo.alarms,
+      unenqueuedCleanBranches: fleet.unenqueuedCleanBranches,
+      alerts: routing.alerts,
+    })
+    const report: Report = { ...fleet, drainer, anomalies, ...routing, handoffs }
     const markdown = formatMarkdown(report)
     if (reportFile !== null) writeReportFile(reportFile, markdown)
     stdout.write(`${options.json ? JSON.stringify(report, null, 2) : markdown}\n`)

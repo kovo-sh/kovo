@@ -20,12 +20,11 @@
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
-import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
-import { carriesCanaryBytes } from './canary-bytes.ts'
-import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
+import { sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
+import { canaryAncestors, coLocatesInOneObject } from './object-binding-containment.ts'
 import { resolveScopedAddress, responseShowsKey } from './object-binding-scope.ts'
 import type { ScopedAddress } from './object-binding-scope.ts'
 import {
@@ -67,28 +66,6 @@ const setsCookie = (view: BindingView, x: BindingExchange): boolean => {
   return !('kind' in lines) && lines.length > 0
 }
 
-type Json = unknown
-
-/** The JSON objects on the path from the root to every scalar carrying the canary, or `null` past the walk ceilings. */
-function canaryAncestors(root: Json, canary: string): readonly (readonly object[])[] | null {
-  const out: (readonly object[])[] = []
-  const stack: Array<readonly [Json, readonly object[]]> = [[root, []]]
-  let nodes = 0
-  while (stack.length > 0) {
-    const [value, chain] = stack.pop()!
-    if ((nodes += 1) > KERNEL_JSON_WALK_MAX_NODES || chain.length > KERNEL_JSON_WALK_MAX_DEPTH)
-      return null
-    if (Array.isArray(value)) {
-      for (const item of value) stack.push([item, chain])
-    } else if (value !== null && typeof value === 'object') {
-      for (const v of Object.values(value)) stack.push([v, [...chain, value]])
-    } else if (typeof value === 'string' && carriesCanaryBytes(value, canary)) {
-      out.push(chain)
-    }
-  }
-  return out
-}
-
 const isScalar = (v: unknown): v is string | number | boolean | null =>
   v === null || typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean'
 
@@ -113,35 +90,6 @@ export function ancestorScopedShareVeto(
   return paths.some(chain =>
     chain.some(obj => Object.entries(obj).some(([k, v]) => isScalar(v) && isShareFlag(k, v))),
   )
-}
-
-/**
- * Same JSON object holds a scalar equal (folded) to `key` and a scalar carrying the canary. A numeral the double cannot
- * carry (`12345678901234567891` reads `12345678901234567000`, `1.0` reads `1`) would bind a wire-distinct id, so such a
- * document co-locates nothing (fail closed, as `object-binding-graph.ts` / `object-binding-id-plane.ts` read it); with
- * none, every number's `String` reading is its exact wire numeral.
- */
-function coLocatesInOneObject(
-  view: BindingView,
-  x: BindingExchange,
-  key: string,
-  canary: string,
-): boolean {
-  const body = responseTextOf(view, x)
-  if (body.kind !== 'text') return false
-  const wire = parseWireJsonText(body.text)
-  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return false
-  const paths = canaryAncestors(wire.value, canary)
-  if (paths === null) return false
-  return paths.some(chain => {
-    const node = chain.at(-1)
-    return (
-      node !== undefined &&
-      Object.values(node).some(
-        v => isScalar(v) && v !== null && foldIdentityText(String(v)) === key,
-      )
-    )
-  })
 }
 
 /** An owner read that anchors the canary on the node: read, 2xx, addresses it, shows the canary it did not send. */
@@ -262,7 +210,10 @@ export function cleanGrantWindow(
 
 export { outsiderControl, sameOwnerReadPlane } from './object-binding-controls.ts'
 
-/** Scope anchors verified as the victim's and never served (2xx) to a non-owner of the prober's tenant pre-probe. */
+/**
+ * Scope anchors verified as the victim's and never served (2xx) to a non-owner of the prober's tenant pre-probe; a
+ * `prober_scope` slot verifies only as the prober's own tenant, distinct from the victim's, and adds no parent mint.
+ */
 export interface AnchorCheck {
   readonly kind: 'verified'
   /** The owner's in-run mints of every parent-scope anchor (empty = no fresh victim-owned container: a flat route). */
@@ -280,6 +231,15 @@ export function verifyScopeAnchors(
   const prior = ledger.filter(x => surelyBefore(view, x, probe))
   const parentMints: BindingExchange[] = []
   for (const s of address.scopes) {
+    if (s.claim.kind === 'prober_scope') {
+      // The prober's own tenant: shown to it by construction, never a victim container (no parent mint).
+      if (
+        sameAttestedTenant(s.claim.tenant, probe.tenant) !== 'same' ||
+        sameAttestedTenant(s.claim.tenant, victimTenant) !== 'distinct'
+      )
+        return rejected('victim_anchor_unverified', 'prober scope is not the prober’s own tenant')
+      continue
+    }
     const sighted = prior.some(
       x =>
         x.principal !== null &&

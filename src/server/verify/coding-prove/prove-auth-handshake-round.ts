@@ -37,6 +37,7 @@ import { evidenceFactLog } from './prove-host-ports.ts'
 import { watchRunSecret } from './prove-host-mints-nonauthz.ts'
 import {
   disposableRotationOf,
+  disposableUserVisible,
   openRoundDisposablePool,
   type DisposableAccount,
 } from './prove-disposable-pool.ts'
@@ -111,6 +112,8 @@ export interface RoundAuthHandshakeApi {
   readonly secretCustody: SecretPlaceholderCustody
   /** `kovo.users.disposable()`: the round's live disposable lease placeholders (`prove-disposable-pool.ts`). */
   readonly disposable: () => DisposableAccount
+  /** `kovo.users.disposableUser`: the vault pool persona this round holds (`undefined`: pool empty / none). */
+  readonly disposableUser: CodingProvePersonaInfo | undefined
 }
 
 /** Every key a script-built `loginAs` external flow may carry (anything else is a misuse, never silently dropped). */
@@ -300,6 +303,7 @@ export function openRoundAuthHandshake(
     watch: value => watchRunSecret(core, state, { secretKind: 'ephemeral_credential', value }),
     atRoundEnd: fn => state.deferred.push(fn),
     rotation: disposableRotationOf(state.retryAfter, state.round, proofScope),
+    round: state,
     onCounter: name => core.onCounter?.(name),
   })
   // `kovo.http` never substitutes a placeholder: it refuses any hop carrying one of this round's (zero hops).
@@ -394,6 +398,12 @@ export function openRoundAuthHandshake(
     target: UserLoginTarget,
     signal: AbortSignal,
   ): Promise<CodingProvePersonaInfo> => {
+    // A vault pool user another round holds (or one retired) never signs in here: zero hops.
+    if (
+      target.kind === 'persona_login' &&
+      !disposableUserVisible(core.disposablePool, state, target.persona)
+    )
+      throw misuse(`user.loginAs: ${target.persona} is not this round's disposable user`)
     const raw = handshakeSpecOf(target)
     const label = raw['mode'] === 'external_flow' ? raw['label'] : undefined
     // Reserved synchronously, BEFORE the first await: a concurrent same-label handshake fails here with 0 wire hops.
@@ -467,6 +477,8 @@ export function openRoundAuthHandshake(
     loginAs,
     secretCustody: session,
     disposable: disposable.account,
+    disposableUser:
+      disposable.vaultUser === undefined ? undefined : personaInfoOf(core, disposable.vaultUser),
     secret: (persona: unknown, slot: unknown) => {
       vaultOf(core)
       return kovoSecretPlaceholder(

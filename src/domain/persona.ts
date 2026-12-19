@@ -334,6 +334,16 @@ export const personaTenantRefSchema = z
   .optional()
 export const personaPrivilegeSchema = z.enum(personaPrivileges).nullable().optional()
 
+/**
+ * Persona lifecycle: `shared` (the default) is one long-lived account every round signs in as; `round_owned_disposable`
+ * is an operator pre-provisioned pool account for a closed-registration target, handed to exactly one proof round as
+ * `kovo.users.disposableUser` and retired after it (never re-issued). Its credentials stay in vault custody either way.
+ */
+export const personaLifecycles = ['shared', 'round_owned_disposable'] as const
+export type PersonaLifecycle = (typeof personaLifecycles)[number]
+/** Omitted on create = `shared`; omitted on update = keep the stored lifecycle. */
+export const personaLifecycleSchema = z.enum(personaLifecycles).optional()
+
 export const createPersona = z
   .object({
     requestId: id,
@@ -342,6 +352,7 @@ export const createPersona = z
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
+    lifecycle: personaLifecycleSchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),
@@ -387,6 +398,7 @@ export const updatePersona = z
     roleLabel: shortText,
     tenantRef: personaTenantRefSchema,
     privilege: personaPrivilegeSchema,
+    lifecycle: personaLifecycleSchema,
     originAllowlist: z.array(scopedAssetOrigin).min(1).max(64),
     authKind: z.enum(personaAuthKinds),
     headerName: httpHeaderNameSchema.optional(),

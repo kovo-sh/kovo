@@ -1,9 +1,10 @@
 /**
  * @kernel
  * The response plane of a small decimal-integer object key (`support/int-key-plane.ts`), read through
- * `responseShowsKey` / `perTenantCollision` (`object-binding-scope.ts`) and `firstSight` (`first-sight.ts`). Styling,
- * encoding and decimal syntax never show the integer `3`; every address, id, data and text spelling of it still does
- * (clean twins), a truncated HTML document reads raw, and request planes keep the raw token scan.
+ * `responseShowsKey` / `perTenantCollision` (`object-binding-scope.ts`) and `firstSight` (`first-sight.ts`). Decimal
+ * syntax never shows the integer `3`; every markup spelling of it still does, whatever the attribute name or element
+ * (`class` tokens, `style` / `<style>` CSS `url()` addresses and generated text included), and request planes keep the
+ * raw token scan.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -117,18 +118,25 @@ test('rule 1: a decimal numeral never carries the integer; an integral decimal, 
   assert.equal(carriesIntKey('3 and 3.0', '3', 2), true)
 })
 
-test('FP-side pins: HTML styling, encoding and decimals never show the integer key', () => {
+test('FP-side pins: decimal numerals never show the integer key, in HTML or plain text', () => {
+  for (const body of ['<table><tr><td>3.5</td></tr></table>', '<p>opacity 0.3, v2.3</p>'])
+    assert.equal(shows(page(body)), 'absent', body)
+  assert.equal(shows('price 3.5', ['text/plain']), 'absent')
+})
+
+test('P0 regression: attribute name or element kind never hides a markup sighting of the key', () => {
+  // A class token naming the record kind + id (the twin of `id="row-3"`), a CSS url() address in a style attribute or
+  // a <style> body, generated `content` text, a charset label: each is a whole-token spelling of `3`, so each shows it.
   for (const body of [
-    '<div class="ltr:left-3 px-4 py-2.5">Items</div>',
-    '<meta charset="UTF-8">',
-    '<style>.a{opacity:0.7}.b::after{content:"3"}</style><p>Items</p>',
-    '<table><tr><td>3.5</td></tr></table>',
+    '<tr class="team-3"><td>Platform</td></tr>',
+    '<div style="background:url(/teams/3/logo.png)">Platform</div>',
+    '<style>.hero{background:url(/teams/3/banner.png)}</style><p>Teams</p>',
+    '<style>.b::after{content:"3"}</style><p>Items</p>',
     '<p style="z-index: 3">Items</p>',
     '<div class=col-3>Items</div>',
   ])
-    assert.equal(shows(page(body)), 'absent', body)
-  // A bare XHTML document reads the same way.
-  assert.equal(shows(page('<div class="w-3">x</div>'), ['application/xhtml+xml']), 'absent')
+    assert.equal(shows(page(body)), 'present', body)
+  assert.equal(shows(page('<div class="w-3">x</div>'), ['application/xhtml+xml']), 'present')
 })
 
 test('clean twins: every address, id, data, text and script spelling of the key still shows it', () => {
@@ -147,7 +155,7 @@ test('clean twins: every address, id, data, text and script spelling of the key 
     assert.equal(shows(page(body)), 'present', body)
 })
 
-test('rule 3: JSON numerals compare exactly; JSON strings and keys take the decimal rule', () => {
+test('rule 2: JSON numerals compare exactly; JSON strings and keys take the decimal rule', () => {
   assert.equal(shows('{"id":3.0}', [JSON_CT]), 'present')
   assert.equal(shows('{"id":3e0}', [JSON_CT]), 'present')
   for (const n of ['30e-1', '0.3E1', '3.0e+0', '300e-2'])
@@ -165,24 +173,11 @@ test('rule 3: JSON numerals compare exactly; JSON strings and keys take the deci
   assert.equal(shows('{"html":"<i class=\\"w-3\\"></i>"}', [JSON_CT]), 'present')
 })
 
-test('fail closed: truncated / unclosed HTML and a non-HTML or unrecorded Content-Type read raw', () => {
-  // EOF inside a tag: the document reads raw, so the class occurrence collides.
-  assert.equal(shows('<html><body><div class="w-3">x</div><a href="/x'), 'present')
-  // An unclosed `<style>` element reads raw.
-  assert.equal(shows('<html><head><style>.a::after{content:"3"}'), 'present')
-  // Not an HTML document by its one Content-Type (or none recorded): no blanking.
-  assert.equal(shows(page('<div class="w-3">x</div>'), ['text/plain']), 'present')
-  assert.equal(shows(page('<div class="w-3">x</div>'), []), 'present')
-  // Two Content-Type lines are ambiguous: no blanking.
-  assert.equal(shows(page('<i class="w-3"></i>'), [HTML, HTML]), 'present')
-  assert.equal(shows(page('<i class="w-3"></i>'), ['text/html, text/plain']), 'present')
-})
-
 test('a run-unique (non-decimal) key keeps the raw encoded scan, class attributes included', () => {
   assert.equal(shows(page('<div class="doc_7xq2mfa9">x</div>'), [HTML], 'doc_7xq2mfa9'), 'present')
 })
 
-test('perTenantCollision: a prober listing whose only `3` is styling no longer collides; its twin does', () => {
+test('perTenantCollision: a prober listing whose only `3` is a decimal never collides; a styling `3` does', () => {
   const run = (listing: string) => {
     const { view, ledger } = seal([
       {
@@ -202,12 +197,18 @@ test('perTenantCollision: a prober listing whose only `3` is styling no longer c
     ])
     return perTenantCollision(view, ledger, ledger[1]!, '3')
   }
-  assert.equal(run('<ul class="mt-3 py-2.5"><li style="opacity:0.3">Item</li></ul>'), null)
-  const twin = run('<ul class="mt-3"><li><a href="/items/3">Item</a></li></ul>')
-  assert.ok(twin !== null && twin.code === 'baseline_object_in_attacker_collection')
+  assert.equal(run('<ul><li>Item 0.3, 3.5</li></ul>'), null)
+  for (const listing of [
+    '<ul class="mt-3"><li><a href="/items/x">Item</a></li></ul>',
+    '<ul><li style="background:url(/items/3/icon.png)">Item</li></ul>',
+    '<ul><li><a href="/items/3">Item</a></li></ul>',
+  ]) {
+    const hit = run(listing)
+    assert.ok(hit !== null && hit.code === 'baseline_object_in_attacker_collection', listing)
+  }
 })
 
-test('firstSight: a public page showing `3` only as styling is no sighting; an id link is public', () => {
+test('firstSight: a public page showing `3` only as a decimal is no sighting; any markup spelling is public', () => {
   const mint = (text: string): Arm => ({
     who: 'victim',
     tenant: 'org-a',
@@ -227,14 +228,16 @@ test('firstSight: a public page showing `3` only as styling is no sighting; an i
     return firstSight(view, '3', ledger, 'attacker')
   }
   assert.equal(
-    sight([anon('<div class="ltr:left-3 py-2.5"><meta charset="UTF-8">x</div>'), mint('{"id":3}')])
-      .kind,
-    'server_minted',
-  )
-  assert.equal(
     sight([anon('<td>3.5</td><style>.a{opacity:0.3}</style>'), mint('{"id":3,"price":2.3}')]).kind,
     'server_minted',
   )
+  for (const body of [
+    '<tr class="team-3"><td>Platform</td></tr>',
+    '<div style="background:url(/teams/3/logo.png)">x</div>',
+    '<style>.hero{background:url(/teams/3/banner.png)}</style>',
+    '<style>.b::after{content:"3"}</style>',
+  ])
+    assert.equal(sight([anon(body), mint('{"id":3}')]).kind, 'public', body)
   assert.equal(sight([anon('<a href="/items/3">x</a>'), mint('{"id":3}')]).kind, 'public')
   assert.equal(sight([anon('<td>3</td>'), mint('{"id":3}')]).kind, 'public')
   assert.equal(sight([anon('<script>{"id":3}</script>'), mint('{"id":3}')]).kind, 'public')

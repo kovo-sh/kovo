@@ -158,3 +158,71 @@ test('kovo_gate_slot_checkout keeps a real build/ across slot reuse and drops a 
   assert.match(enter().stderr, /pool_slot=reuse/)
   assert.equal(existsSync(join(slot, 'build')), false)
 })
+
+const GATE_SRC = readFileSync(resolve('scripts/worker-gate.sh'), 'utf8')
+/** One real worker-gate.sh function definition (`name() {` .. its closing `}` line), to run under bash. */
+const gateFn = (name: string): string => {
+  const m = new RegExp(`^${name}\\(\\) \\{\\n[\\s\\S]*?\\n\\}$`, 'm').exec(GATE_SRC)
+  assert.ok(m, `worker-gate.sh defines ${name}()`)
+  return m[0]
+}
+
+test('a role that neither builds nor scans build/ (tests shard, NEED_PREBUILD=0) skips the reuse check', () => {
+  mkdirSync(join(repo, 'build', 'server'), { recursive: true }) // unstamped: build_reuse_check would wipe it
+  assert.match(gate('build_reuse_gate 0 0'), /reuse check skipped/)
+  assert.ok(existsSync(join(repo, 'build/server')), 'never digested nor wiped')
+  assert.match(
+    gate('build_reuse_gate 0 1'),
+    /discarded \(no build-input stamp\)/,
+    'a checks role still judges it',
+  )
+  assert.equal(existsSync(join(repo, 'build')), false)
+  assert.match(GATE_SRC, /build_reuse_gate "\$NEED_PREBUILD" "\$GATE_RUNS_CHECKS"/)
+})
+
+test('a reused build/ records a 0s span: GATE_TIMING reports prebuild-reuse:0.0', () => {
+  const tf = join(root, 'prebuild-reuse.t')
+  const rows = join(root, 'phase-rows.tsv')
+  gate(`build_reuse_check; ${BUILD}`)
+  const out = gate(
+    `${gateFn('phase_secs')}\nbuild_reuse_gate 1 0; ` +
+      `build_reuse_span 0 ${JSON.stringify(tf)} && echo unexpected-span; ` +
+      `build_reuse_span 1 ${JSON.stringify(tf)} && ` +
+      `printf 'PASS\\t%s\\tprebuild reuse\\t\\n' "$(phase_secs ${JSON.stringify(tf)})" > ${JSON.stringify(rows)}`,
+  )
+  assert.match(out, /build\/ reused/)
+  assert.doesNotMatch(out, /unexpected-span/, 'a gate that needs no bundle records no reuse')
+  const line = spawnSync(
+    process.execPath,
+    [resolve('scripts/lib/gate-timing-report.mts'), 'line', '--rows', rows],
+    { encoding: 'utf8' },
+  )
+  assert.equal(line.status, 0, line.stderr)
+  assert.match(line.stdout, /GATE_TIMING phases=prebuild-reuse:0\.0 /)
+  assert.match(
+    GATE_SRC,
+    /build_reuse_span "\$NEED_PREBUILD" "\$GATE_LOG_DIR\/prebuild-reuse\.t"; then\n\s+phase_record PASS "prebuild reuse"/,
+  )
+  rmSync(join(repo, 'build'), { recursive: true, force: true })
+})
+
+test('an interrupted background prebuild (fail-fast / signal exit) drops its partial, unstamped build/', () => {
+  const abandon = gateFn('prebuild_abandon')
+  gate(`mkdir -p build/server build/client; : > build/client/half.js`)
+  gate(`${abandon}\nPREBUILD_STATE=done; prebuild_abandon`)
+  assert.ok(existsSync(join(repo, 'build/client/half.js')), 'a finished prebuild is never dropped')
+  gate(`${abandon}\nPREBUILD_STATE=running; prebuild_abandon`)
+  assert.equal(existsSync(join(repo, 'build')), false, 'the next gate rebuilds: no stamp-less wipe')
+  assert.match(GATE_SRC, /trap 'gate_kill_all; prebuild_abandon; rm -rf "\$GATE_LOG_DIR"' EXIT/)
+  assert.match(GATE_SRC, /PREBUILD_RC="KILLED"\n\s+\[\[ -L build \]\] \|\| rm -rf -- build/)
+
+  const shared = join(root, 'shared-build-2')
+  mkdirSync(shared, { recursive: true })
+  symlinkSync(shared, join(repo, 'build'))
+  gate(`${abandon}\nPREBUILD_STATE=running; prebuild_abandon`)
+  assert.ok(
+    lstatSync(join(repo, 'build')).isSymbolicLink(),
+    'a remote shared-build link is never removed',
+  )
+  rmSync(join(repo, 'build'))
+})

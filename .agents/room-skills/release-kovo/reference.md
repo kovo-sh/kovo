@@ -38,4 +38,4 @@ Teardown:       VM destroyed, workdir + key file removed
 
 - **Teardown:** verify `teardown: vm=destroyed workdir=removed` (read-only base image stays `0444`). If either says `STILL RUNNING` / `STILL PRESENT`, kill the QEMU PID and remove the workdir before reporting.
 - **Promotion verification:** confirm both `ghcr.io/kovo-sh/kovo:<final-ver>` and `ghcr.io/kovo-sh/kovo-worker:<final-ver>` manifest digests equal the `-rc` digests from Stage 3 and both git tags resolve to `TARGET_SHA` (`git fetch --tags origin && git rev-parse '<final-ver>^{commit}' '<rc-ver>^{commit}'`). Re-running Stage 4 is optional because digests are identical.
-- **Post-publish smoke failure:** report plainly and offer `RELEASE-FOLLOWUP: a (hotfix + patch release) | b (mark prerelease) | c (investigate first)`. Never delete tags or releases without explicit user confirmation.
+- **Post-publish smoke failure:** report plainly and offer a `<pino-action tag="RELEASE-FOLLOWUP">` card with options a (hotfix + patch release), b (mark prerelease), c (investigate first). Never delete tags or releases without explicit user confirmation.

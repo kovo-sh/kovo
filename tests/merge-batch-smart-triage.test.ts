@@ -107,8 +107,7 @@ const reply = (members: Array<[string, string]>) =>
     })),
   })
 
-/** runMergeBatch's telemetry goes to stderr: one capture shared by the concurrent end-to-end runs (each asserts its
- *  own unique line). */
+/** runMergeBatch's telemetry goes to stderr; each end-to-end run reads only the lines written during its own run. */
 const errLines: string[] = []
 const realWrite = process.stderr.write
 before(() => {
@@ -123,6 +122,7 @@ after(() => {
 
 async function run(env: Env, model: TriageModel, branches: string[], gate: unknown) {
   const prompts: string[] = []
+  const errFrom = errLines.length
   const s = await mb.runMergeBatch(
     {
       repo: env.repo,
@@ -154,7 +154,7 @@ async function run(env: Env, model: TriageModel, branches: string[], gate: unkno
         .map(l => JSON.parse(l) as BatchDecisionRow)
         .filter(r => r.kind.startsWith('triage_'))
     : []
-  return { s, row, stderr: errLines.join(''), prompts, ledger }
+  return { s, row, stderr: errLines.slice(errFrom).join(''), prompts, ledger }
 }
 
 /** Every merged branch rode a passing gate (the model never lands anything). */
@@ -166,170 +166,162 @@ function assertLandedOnlyOnPass(merged: readonly string[], passed: readonly stri
     )
 }
 
-describe(
-  'merge-batch smart triage (runMergeBatch, fake model + fake gate)',
-  { concurrency: true },
-  () => {
-    test('a named culprit leaves, the rest re-gates ONCE and lands, the culprit fails on its own gate', async t => {
-      const env = setup(t, ['b1', 'b2', 'b3'])
-      const { gate, gated, passed } = gateOf(env, 'b2')
-      const model: TriageModel = async () => ({
-        ok: true,
-        text: reply([
-          ['b1', 'safe'],
-          ['b2', 'culprit'],
-          ['b3', 'unsure'],
-        ]),
-      })
-      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-      assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
-      assert.deepEqual(s.merged, ['b1', 'b3'])
-      assertLandedOnlyOnPass(s.merged, passed)
-      assert.equal(row('b2').status, 'GATE_FAILED')
-      assert.match(
-        row('b2').note,
-        /^gate failed/,
-        'the verdict rests on the solo gate, not on model text',
-      )
-      assert.doesNotMatch(row('b2').note, /smart triage/)
-      assert.match(stderr, /SMART_TRIAGE batch=[0-9a-f]{12} culprits=b2 regate=b1,b3\n/)
-      assert.equal(prompts.length, 1)
-      assert.match(prompts[0], /tests\/shared\.test\.ts/)
-      assert.match(prompts[0], /AssertionError: expected 1 got 2/)
-      assert.match(prompts[0], /### branch b2 @ [0-9a-f]{40}[\s\S]*\+b2/)
-      assert.deepEqual(
-        ledger.map(r => r.kind),
-        [
-          'triage_verdict',
-          'triage_verdict',
-          'triage_verdict',
-          'triage_eject',
-          'triage_regate',
-          'triage_regate',
-        ],
-      )
-      const [rest, culprit] = ledger.slice(-2)
-      assert.deepEqual(rest, { ...rest, branches: ['b1', 'b3'], outcome: 'pass' })
-      assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
+// Sequential on purpose: runMergeBatch drives git via spawnSync (blocks the event loop), so concurrent cases would
+// each burn their per-case timeout on the whole suite's git work and time out under gate load.
+describe('merge-batch smart triage (runMergeBatch, fake model + fake gate)', () => {
+  test('a named culprit leaves, the rest re-gates ONCE and lands, the culprit fails on its own gate', async t => {
+    const env = setup(t, ['b1', 'b2', 'b3'])
+    const { gate, gated, passed } = gateOf(env, 'b2')
+    const model: TriageModel = async () => ({
+      ok: true,
+      text: reply([
+        ['b1', 'safe'],
+        ['b2', 'culprit'],
+        ['b3', 'unsure'],
+      ]),
     })
+    const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+    assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
+    assert.deepEqual(s.merged, ['b1', 'b3'])
+    assertLandedOnlyOnPass(s.merged, passed)
+    assert.equal(row('b2').status, 'GATE_FAILED')
+    assert.match(
+      row('b2').note,
+      /^gate failed/,
+      'the verdict rests on the solo gate, not on model text',
+    )
+    assert.doesNotMatch(row('b2').note, /smart triage/)
+    assert.match(stderr, /SMART_TRIAGE batch=[0-9a-f]{12} culprits=b2 regate=b1,b3\n/)
+    assert.equal(prompts.length, 1)
+    assert.match(prompts[0], /tests\/shared\.test\.ts/)
+    assert.match(prompts[0], /AssertionError: expected 1 got 2/)
+    assert.match(prompts[0], /### branch b2 @ [0-9a-f]{40}[\s\S]*\+b2/)
+    assert.deepEqual(
+      ledger.map(r => r.kind),
+      [
+        'triage_verdict',
+        'triage_verdict',
+        'triage_verdict',
+        'triage_eject',
+        'triage_regate',
+        'triage_regate',
+      ],
+    )
+    const [rest, culprit] = ledger.slice(-2)
+    assert.deepEqual(rest, { ...rest, branches: ['b1', 'b3'], outcome: 'pass' })
+    assert.deepEqual(culprit, { ...culprit, branches: ['b2'], outcome: 'fail' })
+  })
 
-    test('a model-named culprit whose own gate passes lands: a claim alone never fails a ticket', async t => {
-      const env = setup(t, ['b1', 'b2', 'b3'])
-      // The batch red is a fresh flake: only the first gate fails. The model still names b2.
-      const gated: string[][] = []
-      const passed: string[][] = []
-      const gate = async ({ branches }: { branches: string[] }) => {
-        gated.push(branches)
-        if (gated.length > 1) return (passed.push(branches), { ok: true })
-        const logPath = join(env.stateDir, 'gate-1.log')
-        writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
-        return { ok: false, logPath }
-      }
-      const model: TriageModel = async () => ({ ok: true, text: reply([['b2', 'culprit']]) })
-      const { s, row } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-      assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
-      assert.deepEqual([...s.merged].sort(), ['b1', 'b2', 'b3'])
-      assertLandedOnlyOnPass(s.merged, passed)
-      assert.notEqual(row('b2').status, 'GATE_FAILED')
-    })
+  test('a model-named culprit whose own gate passes lands: a claim alone never fails a ticket', async t => {
+    const env = setup(t, ['b1', 'b2', 'b3'])
+    // The batch red is a fresh flake: only the first gate fails. The model still names b2.
+    const gated: string[][] = []
+    const passed: string[][] = []
+    const gate = async ({ branches }: { branches: string[] }) => {
+      gated.push(branches)
+      if (gated.length > 1) return (passed.push(branches), { ok: true })
+      const logPath = join(env.stateDir, 'gate-1.log')
+      writeFileSync(logPath, `FAIL ${FAILING}\n  AssertionError: expected 1 got 2\n`)
+      return { ok: false, logPath }
+    }
+    const model: TriageModel = async () => ({ ok: true, text: reply([['b2', 'culprit']]) })
+    const { s, row } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+    assert.deepEqual(gated, [['b1', 'b2', 'b3'], ['b1', 'b3'], ['b2']])
+    assert.deepEqual([...s.merged].sort(), ['b1', 'b2', 'b3'])
+    assertLandedOnlyOnPass(s.merged, passed)
+    assert.notEqual(row('b2').status, 'GATE_FAILED')
+  })
 
-    test('a red re-gate falls back to the solo fan-out; a wrongly named culprit is never blamed', async t => {
-      const env = setup(t, ['b1', 'b2', 'b3'])
-      const { gate, gated, passed } = gateOf(env, 'b2')
-      // Wrong culprit: b1 leaves, the re-gate (b2 + b3) is red -> blame is ambiguous -> solo fan-out of b2, b3; then
-      // b1 gates on its own, passes and lands.
-      const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
-      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-      assert.deepEqual(gated.slice(0, 2), [
-        ['b1', 'b2', 'b3'],
-        ['b2', 'b3'],
-      ])
-      assert.deepEqual(
-        gated.slice(2, 4).sort(),
-        [['b2'], ['b3']],
-        'solo fan-out over the re-gated members only',
-      )
-      assert.deepEqual(gated.slice(4), [['b1']], 'the named culprit gates on its own after')
-      assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
-      assertLandedOnlyOnPass(s.merged, passed)
-      assert.notEqual(row('b1').status, 'GATE_FAILED', 'the innocent model-named b1 is not blamed')
-      assert.equal(row('b2').status, 'GATE_FAILED')
-      assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=b1 regate=b2,b3\n/)
-      assert.equal(prompts.length, 1, 'triage runs once: the red re-gate never re-triages')
-      const regates = ledger.filter(r => r.kind === 'triage_regate')
-      assert.deepEqual(
-        regates.map(r => [r.branches, r.outcome]),
-        [
-          [['b2', 'b3'], 'fail'],
-          [['b1'], 'pass'],
-        ],
-      )
-    })
+  test('a red re-gate falls back to the solo fan-out; a wrongly named culprit is never blamed', async t => {
+    const env = setup(t, ['b1', 'b2', 'b3'])
+    const { gate, gated, passed } = gateOf(env, 'b2')
+    // Wrong culprit: b1 leaves, the re-gate (b2 + b3) is red -> blame is ambiguous -> solo fan-out of b2, b3; then
+    // b1 gates on its own, passes and lands.
+    const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
+    const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+    assert.deepEqual(gated.slice(0, 2), [
+      ['b1', 'b2', 'b3'],
+      ['b2', 'b3'],
+    ])
+    assert.deepEqual(
+      gated.slice(2, 4).sort(),
+      [['b2'], ['b3']],
+      'solo fan-out over the re-gated members only',
+    )
+    assert.deepEqual(gated.slice(4), [['b1']], 'the named culprit gates on its own after')
+    assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
+    assertLandedOnlyOnPass(s.merged, passed)
+    assert.notEqual(row('b1').status, 'GATE_FAILED', 'the innocent model-named b1 is not blamed')
+    assert.equal(row('b2').status, 'GATE_FAILED')
+    assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=b1 regate=b2,b3\n/)
+    assert.equal(prompts.length, 1, 'triage runs once: the red re-gate never re-triages')
+    const regates = ledger.filter(r => r.kind === 'triage_regate')
+    assert.deepEqual(
+      regates.map(r => [r.branches, r.outcome]),
+      [
+        [['b2', 'b3'], 'fail'],
+        [['b1'], 'pass'],
+      ],
+    )
+  })
 
-    test('a static-only red gate never asks the model: line blame ejects the cited owner', async t => {
-      const env = setup(t, ['b1', 'b2', 'b3'])
-      const gated: string[][] = []
-      const passed: string[][] = []
-      const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
-        gated.push(branches)
-        if (!env.members(tipSha).includes('b2')) return (passed.push(branches), { ok: true })
-        const logPath = join(env.stateDir, `gate-${gated.length}.log`)
-        const log = ['== md lint', 'FAIL b2.md:1 bad heading', '', '== phase summary']
-        writeFileSync(
-          logPath,
-          [...log, 'worker-gate: FAILED_PHASES=static: md lint', ''].join('\n'),
-        )
-        return { ok: false, logPath }
-      }
-      // A wrong culprit: were the model asked, b1 would be ejected instead of b2.
-      const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
-      const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-      assert.equal(prompts.length, 0, 'the model is never asked about a static-only red gate')
-      assert.deepEqual(gated, [
-        ['b1', 'b2', 'b3'],
-        ['b1', 'b3'],
-      ])
-      assert.deepEqual(s.merged, ['b1', 'b3'])
-      assertLandedOnlyOnPass(s.merged, passed)
-      assert.equal(row('b2').status, 'GATE_FAILED')
-      assert.match(row('b2').note, /^ejected: static: md lint errors in b2\.md merged with /)
-      assert.doesNotMatch(row('b2').note, /smart triage/)
-      assert.notEqual(row('b1').status, 'GATE_FAILED', 'the model-named clean b1 is NOT ejected')
-      assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=- regate=- fallback="static_only: /)
-      assert.deepEqual(
-        ledger.map(r => r.kind),
-        ['triage_fallback'],
-      )
-    })
+  test('a static-only red gate never asks the model: line blame ejects the cited owner', async t => {
+    const env = setup(t, ['b1', 'b2', 'b3'])
+    const gated: string[][] = []
+    const passed: string[][] = []
+    const gate = async ({ tipSha, branches }: { tipSha: string; branches: string[] }) => {
+      gated.push(branches)
+      if (!env.members(tipSha).includes('b2')) return (passed.push(branches), { ok: true })
+      const logPath = join(env.stateDir, `gate-${gated.length}.log`)
+      const log = ['== md lint', 'FAIL b2.md:1 bad heading', '', '== phase summary']
+      writeFileSync(logPath, [...log, 'worker-gate: FAILED_PHASES=static: md lint', ''].join('\n'))
+      return { ok: false, logPath }
+    }
+    // A wrong culprit: were the model asked, b1 would be ejected instead of b2.
+    const model: TriageModel = async () => ({ ok: true, text: reply([['b1', 'culprit']]) })
+    const { s, row, stderr, prompts, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+    assert.equal(prompts.length, 0, 'the model is never asked about a static-only red gate')
+    assert.deepEqual(gated, [
+      ['b1', 'b2', 'b3'],
+      ['b1', 'b3'],
+    ])
+    assert.deepEqual(s.merged, ['b1', 'b3'])
+    assertLandedOnlyOnPass(s.merged, passed)
+    assert.equal(row('b2').status, 'GATE_FAILED')
+    assert.match(row('b2').note, /^ejected: static: md lint errors in b2\.md merged with /)
+    assert.doesNotMatch(row('b2').note, /smart triage/)
+    assert.notEqual(row('b1').status, 'GATE_FAILED', 'the model-named clean b1 is NOT ejected')
+    assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=- regate=- fallback="static_only: /)
+    assert.deepEqual(
+      ledger.map(r => r.kind),
+      ['triage_fallback'],
+    )
+  })
 
-    test("malformed JSON takes today's path (binary split of the whole batch)", async t => {
-      const env = setup(t, ['b1', 'b2', 'b3'])
-      const { gate, gated, passed } = gateOf(env, 'b2')
-      const model: TriageModel = async () => ({ ok: true, text: 'b2 is the culprit, probably' })
-      const { s, row, stderr, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
-      assert.deepEqual(gated[0], ['b1', 'b2', 'b3'])
-      const later = new Set(gated.slice(1).map(g => g.join(',')))
-      assert.deepEqual(
-        [...later].sort(),
-        ['b1', 'b1,b2', 'b2', 'b3'],
-        'no triage re-gate: halves [b1,b2] / [b3], then the red half splits to singles',
-      )
-      assert.match(stderr, /BINARY_SPLIT depth=0 sizes=2\/1 results=fail\/pass/)
-      assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
-      assertLandedOnlyOnPass(s.merged, passed)
-      assert.equal(row('b2').status, 'GATE_FAILED')
-      assert.doesNotMatch(row('b2').note, /smart triage/)
-      assert.match(
-        stderr,
-        /SMART_TRIAGE batch=\w+ culprits=- regate=- fallback="malformed: not JSON/,
-      )
-      assert.deepEqual(
-        ledger.map(r => r.kind),
-        ['triage_fallback'],
-      )
-    })
-  },
-)
+  test("malformed JSON takes today's path (binary split of the whole batch)", async t => {
+    const env = setup(t, ['b1', 'b2', 'b3'])
+    const { gate, gated, passed } = gateOf(env, 'b2')
+    const model: TriageModel = async () => ({ ok: true, text: 'b2 is the culprit, probably' })
+    const { s, row, stderr, ledger } = await run(env, model, ['b1', 'b2', 'b3'], gate)
+    assert.deepEqual(gated[0], ['b1', 'b2', 'b3'])
+    const later = new Set(gated.slice(1).map(g => g.join(',')))
+    assert.deepEqual(
+      [...later].sort(),
+      ['b1', 'b1,b2', 'b2', 'b3'],
+      'no triage re-gate: halves [b1,b2] / [b3], then the red half splits to singles',
+    )
+    assert.match(stderr, /BINARY_SPLIT depth=0 sizes=2\/1 results=fail\/pass/)
+    assert.deepEqual([...s.merged].sort(), ['b1', 'b3'])
+    assertLandedOnlyOnPass(s.merged, passed)
+    assert.equal(row('b2').status, 'GATE_FAILED')
+    assert.doesNotMatch(row('b2').note, /smart triage/)
+    assert.match(stderr, /SMART_TRIAGE batch=\w+ culprits=- regate=- fallback="malformed: not JSON/)
+    assert.deepEqual(
+      ledger.map(r => r.kind),
+      ['triage_fallback'],
+    )
+  })
+})
 
 describe('runSmartTriage (pure orchestration)', () => {
   const group = [

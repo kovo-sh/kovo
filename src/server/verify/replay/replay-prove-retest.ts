@@ -34,7 +34,10 @@ import {
   retestProveScript,
   type RetestProveScriptDeps,
 } from '../coding-prove/retest-prove-script.ts'
-import { grantProvePersonaAttestationsOf } from '../coding-prove/support/host-tenancy-helpers.ts'
+import {
+  disposableLifecycleOf,
+  grantProvePersonaAttestationsOf,
+} from '../coding-prove/support/host-tenancy-helpers.ts'
 import { armRawCapture, recordBrokerProveHop } from './broker-prove-hop.ts'
 import type {
   ReplayVerificationResult,
@@ -69,7 +72,7 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
     })
     const tenant = p.tenantRef?.trim() || cls.tenants[0] || null
     const role = p.privilege || p.roleLabel?.trim() || (cls.elevated ? 'owner' : 'member')
-    const { seedMarkers, seedRows, routingHeaders } = attestationsOf(id, tenant)
+    const { seedMarkers, seedRows, routingHeaders, lifecycle } = attestationsOf(id, tenant)
     out.push({
       id,
       tenant,
@@ -78,6 +81,7 @@ export function provePersonasOfGrant(grant: Pick<Grant, 'personas'>): CodingProv
       ...(seedMarkers.length > 0 ? { seedMarkers } : {}),
       ...(seedRows.length > 0 ? { seedRows } : {}),
       routingHeaders,
+      ...disposableLifecycleOf(lifecycle),
     })
   }
   return out.sort((a, b) => a.id.localeCompare(b.id))
