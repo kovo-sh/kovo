@@ -91,7 +91,8 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
 /** The host's only `ChainValueHandle` minter: a fresh opaque mint handle length-matched to the chain value. */
-const mintChainValueHandle = (value: string): ChainValueHandle => mintHandle(value) as ChainValueHandle
+const mintChainValueHandle = (value: string): ChainValueHandle =>
+  mintHandle(value) as ChainValueHandle
 
 function declaredChainOf(
   state: Pick<RoundState, 'chain'>,

@@ -267,7 +267,9 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
         return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer
       }),
     blob: (): Promise<ProveBlobSnapshot> =>
-      settle(() => new ProveBlobSnapshot(new Uint8Array(raw.bytes()), headers.get('content-type') ?? '')),
+      settle(
+        () => new ProveBlobSnapshot(new Uint8Array(raw.bytes()), headers.get('content-type') ?? ''),
+      ),
     clone: (): ProveResponseView => buildProveWebResponse(raw),
   })
   return view

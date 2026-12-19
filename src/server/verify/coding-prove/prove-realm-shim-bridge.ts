@@ -79,6 +79,7 @@ export function realmShimBridge(membrane: ProveRealmMembrane, errors: RealmShimE
     btoa: guard((text: string) => btoa(text)),
     atob: guard((text: string) => atob(text)),
     poison: (name: string) => membrane.toRealmError(errors.poison(name)),
-    viewMisuse: (key: string, shape: string) => membrane.toRealmError(errors.viewMisuse(key, shape)),
+    viewMisuse: (key: string, shape: string) =>
+      membrane.toRealmError(errors.viewMisuse(key, shape)),
   }
 }

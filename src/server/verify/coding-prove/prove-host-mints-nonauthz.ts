@@ -31,7 +31,9 @@ export function mintHandle(plaintext: string): string {
     MINT_HANDLE_MIN_HEX,
     Buffer.byteLength(plaintext, 'utf8') - MINT_HANDLE_FRAME_CHARS,
   )
-  return `__KOVO_MINT_${randomBytes(Math.ceil(hexChars / 2)).toString('hex').slice(0, hexChars)}__`
+  return `__KOVO_MINT_${randomBytes(Math.ceil(hexChars / 2))
+    .toString('hex')
+    .slice(0, hexChars)}__`
 }
 
 // kovo-cap: physical:FS_SENTINEL_BYTES — 256-bit read secret / write nonce (kernel `file_boundary` sentinel floor).

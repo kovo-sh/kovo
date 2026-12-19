@@ -169,10 +169,16 @@ function headersInitOf(raw: unknown): unknown {
   for (const pair of raw) {
     const ok = Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
     const value: unknown = ok ? pair[1] : undefined
-    if (!ok || (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean'))
+    if (
+      !ok ||
+      (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+    )
       throw userFetchMisuse('headers pairs must each be [name, string | number | boolean]')
     const prior = joined.get(pair[0].toLowerCase())
-    joined.set(pair[0].toLowerCase(), prior ? [prior[0], `${prior[1]}, ${String(value)}`] : [pair[0], String(value)])
+    joined.set(
+      pair[0].toLowerCase(),
+      prior ? [prior[0], `${prior[1]}, ${String(value)}`] : [pair[0], String(value)],
+    )
   }
   return Object.fromEntries(joined.values())
 }
@@ -244,7 +250,10 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
         return deps.pages.waitForPage(view.id, options)
       },
       loginAs: async (target: unknown) => userOf(await deps.loginAs(loginTargetOf(target))),
-      EventSource: new RealmEventSourceSpec((url, init) => deps.http(view.id, url, init), deps.origin),
+      EventSource: new RealmEventSourceSpec(
+        (url, init) => deps.http(view.id, url, init),
+        deps.origin,
+      ),
     })
     userIds.add(view.id)
     return user

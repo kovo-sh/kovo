@@ -79,7 +79,7 @@ const usersAndFetch = (): string =>
     "`bytes()` / `arrayBuffer()` / `blob()` readers, plus `trailers` (read like `headers`; send `headers: { te: 'trailers' }`",
     'to ask for them), `exchangeId` and `bodyTruncated`.',
     '',
-    'Server-sent events: `new owner.EventSource(url)` is the standard `EventSource` over that user\'s jar. The host captures',
+    "Server-sent events: `new owner.EventSource(url)` is the standard `EventSource` over that user's jar. The host captures",
     'one bounded stream and replays its events in order; the stream then ends (`readyState` 2, one `error` event, no',
     'reconnect), so settle on `onerror`.',
     '',

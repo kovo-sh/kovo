@@ -254,10 +254,15 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
   })
 
   test('mint handles are byte-length-matched to their plaintext (short plaintexts keep the minimum handle)', () => {
-    for (const plaintext of [`kovo_tc_${'a'.repeat(32)}`, 'http://127.0.0.1:4100/r/kovo-canary-' + 'b'.repeat(32)]) {
+    for (const plaintext of [
+      `kovo_tc_${'a'.repeat(32)}`,
+      'http://127.0.0.1:4100/r/kovo-canary-' + 'b'.repeat(32),
+    ]) {
       const handle = mintHandle(plaintext)
       assert.equal(handle.length, Buffer.byteLength(plaintext))
-      assert.deepEqual(findHandleSpans(`x${handle}y`), [{ handle, start: 1, end: 1 + handle.length }])
+      assert.deepEqual(findHandleSpans(`x${handle}y`), [
+        { handle, start: 1, end: 1 + handle.length },
+      ])
       assert.doesNotThrow(() => assertNoForgedMintHandle(handle, 'url'))
     }
     assert.match(mintHandle('5'), /^__KOVO_MINT_[0-9a-f]{16}__$/)

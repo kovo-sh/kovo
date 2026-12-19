@@ -76,7 +76,10 @@ describe('adoptRecordedValue runtime content misses are adopt_unusable_response,
     assert.equal(err.reasonCode, 'adopt_unusable_response')
     assert.equal(err.name, 'ProveAdoptUnusableResponseError')
     assert.match(err.message, /response is not JSON/)
-    assert.match(err.message, /new DOMParser\(\)\.parseFromString\(await res\.text\(\), 'text\/html'\)/)
+    assert.match(
+      err.message,
+      /new DOMParser\(\)\.parseFromString\(await res\.text\(\), 'text\/html'\)/,
+    )
     assert.match(err.message, /status=200 content-type=text\/html; charset=utf-8/)
     assert.match(err.message, /location=none/)
     assert.doesNotMatch(err.message, /from: 'text'/)

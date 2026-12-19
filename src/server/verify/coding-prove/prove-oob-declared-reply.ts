@@ -77,7 +77,9 @@ function declaredReplyOf(
   const secret = named.filter(h => mints.get(h)?.kind !== REPLY_INTERPOLATED_KIND)
   if (secret.length > 0) {
     const kinds = [...new Set(secret.map(h => mints.get(h)!.kind))].join(', ')
-    return refuse(`may embed only kovo.mint.callback handles (.url / .inertUrl), got a ${kinds} handle`)
+    return refuse(
+      `may embed only kovo.mint.callback handles (.url / .inertUrl), got a ${kinds} handle`,
+    )
   }
   const latin1Mints = new Map(
     [...mints]

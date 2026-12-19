@@ -200,7 +200,12 @@ export function mintBrowserExecNonce(
   nowMs: number,
 ): BrowserExecNonceMintRecord {
   const nonce = randomBytes(24).toString('base64url')
-  const rec: BrowserExecNonceMintRecord = { handle: mintHandle(nonce), runId, nonce, mintedAtMs: nowMs }
+  const rec: BrowserExecNonceMintRecord = {
+    handle: mintHandle(nonce),
+    runId,
+    nonce,
+    mintedAtMs: nowMs,
+  }
   const { handle } = rec
   state.mints.set(handle, { handle, kind: 'browserExecNonce', plaintext: rec.nonce })
   state.browserExecNonces.push(rec)

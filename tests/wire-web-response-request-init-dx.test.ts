@@ -115,7 +115,9 @@ describe('user.fetch takes a standard RequestInit', () => {
       [`{ headers: [['x-a', { v: 1 }]] }`, /headers pairs must each be/],
       [`{ followRedirects: true }`, /pass redirect: 'follow'/],
     ] as const) {
-      const out = await host.runExploreScript({ script: `${ALICE}\nawait alice.fetch('/json', ${init})` })
+      const out = await host.runExploreScript({
+        script: `${ALICE}\nawait alice.fetch('/json', ${init})`,
+      })
       assert.equal(out.ok, false, init)
       assert.match(JSON.stringify(out.error), why, init)
     }

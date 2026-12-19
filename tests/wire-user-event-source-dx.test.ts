@@ -117,7 +117,12 @@ describe('user.EventSource replays one captured stream with standard semantics',
       const { host } = stubHost()
       const out = await host.runExploreScript({ script: collect(path) })
       assert.equal(out.ok, true, JSON.stringify(out.error))
-      assert.deepEqual(out.returnValue, { seen: [], states: [0, 2], url: `${ORIGIN}${path}`, type: 'error' })
+      assert.deepEqual(out.returnValue, {
+        seen: [],
+        states: [0, 2],
+        url: `${ORIGIN}${path}`,
+        type: 'error',
+      })
     }
   })
 
