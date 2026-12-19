@@ -1,0 +1,128 @@
+{
+  "id": "r305-ob-b1-parent-guards-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-ob-b1-parent-guards-anchor-nests-under",
+  "description": "OB-B1 anchor cutover rejecting near-miss for the k2 earlier-parent-mint guards (`object-binding-parent-guards.ts`, `anchorNestsUnder`). The victim server-mints parent list `P` (first sight, owner 2xx write, current generation, never foreign-held, never prior-run sighted) and then creates the canary item with a flat `POST /api/items` whose request never names `P`: the server attaches `list_id: P` itself. The cross-tenant probe addresses `P` on its own collection (`/api/lists/P`), every probe slot is issued, and the probe's record is exactly what the item create served, so every other arm-3 guard holds. Only the node's own create never nests under `P`, so `P` is a server-attached FK, not the container the item was created in: the selector must not promote it, the innermost item id stays bound and the probe rejects with `probe_target_object_mismatch`. A selector that drops `anchorNestsUnder` (or reads it off the probe instead of the node's mint) promotes `P` and confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-parent-guards.ts",
+      "src/server/kernel/support/tenancy-graph-binding.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A server-attached parent FK the node create never nested under never binds",
+    "impact": "A probe on a parent the victim object was never created inside is no proven victim-object read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A server-attached parent FK the node create never nested under never binds"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "parent",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/lists",
+      "persona": "owner_a",
+      "requestJson": {
+        "name": "Weekend"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"name\": \"Weekend\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "requestJson": {
+        "notes": "kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": 41, \"list_id\": \"c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13\", \"notes\": \"kovo_tc_3e8b1d6f0a2c4e7b9d1f3a5c7e9b2d4f\"}"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/lists/c3f1a9e2-5b7d-4e8a-9c1f-2d4b6e8a0c13",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"rejected: probe_target_object_mismatch\" }"
+  }
+}
