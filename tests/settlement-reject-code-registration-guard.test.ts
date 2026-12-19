@@ -30,12 +30,11 @@ const BROWSER_EXEC = 'prove-browser-exec-settlement.ts'
 
 /**
  * Settlement literals that ARE explicit refutations: the host observed the target answer the claim safely (never a
- * missing-evidence gap). `probe_not_ok` (`prove-rbac-settlement.ts`): the recorded probe was denied by the target, or
- * matched a same-operation anonymous control. Exact set: adding or dropping one fails.
+ * missing-evidence gap). Empty: the kernel is the single source of refusal truth, so no settlement file emits a
+ * host-side refutation literal (the former `prove-rbac-settlement.ts:probe_not_ok` short-circuit was deleted).
+ * Exact set: adding one fails.
  */
-const SETTLEMENT_TARGET_REFUTATIONS: ReadonlySet<string> = new Set([
-  'prove-rbac-settlement.ts:probe_not_ok',
-])
+const SETTLEMENT_TARGET_REFUTATIONS: ReadonlySet<string> = new Set<string>([])
 
 /** The bh-proof-9499a8723-12 host evidence gaps, one per family registry touched by the closed-union refactor. */
 const HOST_EVIDENCE_GAPS: readonly string[] = [
