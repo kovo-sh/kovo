@@ -16,12 +16,11 @@ export const ROLE_PREMISE_GAP_CARD: KovoSdkErrorCard<'role_premise_gap'> = {
     autoGuardUnresolved: 'why no repo route guard auto-bound',
     peerPivot: 'equal-rank peers + the route they settle',
   },
-  example: `// first: kovo-run --premise 'POST /fixture-a/flags' --as <owner id>
-const { admin, owner, anon } = kovo.users
-if (!admin || !owner) throw new Error('needs two ranked users')
+  example: `// first: kovo-run --premise 'POST /fixture-a/flags' --as <probePersona>
+const admin = kovo.users.admin, probe = kovo.user('<probePersona>')
+if (!admin) throw new Error('needs a higher-ranked user')
 const url = '/fixture-a/flags', init = { method: 'POST', json: { label: kovo.mint('mutationCanary') } }
 kovo.bind({ privilegedControl: await admin.fetch(url, init) })
-await anon.fetch(url, init)
-kovo.bind({ probe: await owner.fetch(url, init) })
+await kovo.diff({ probe: () => probe.fetch(url, init) })
 `,
 }

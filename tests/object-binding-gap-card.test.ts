@@ -8,8 +8,9 @@
  *      `docs:` pointer on a repeat;
  *   3. the card's repair is pure SDK v2 code (`kovo.users` / `user.fetch` / `kovo.bind` / `kovo.diff`): no v1
  *      `kovo.http`, no `role:` tag, no `adoptRecordedValue`;
- *   4. the rendered card teaches Pattern A (`L0 -> victimSetup -> L1` + unissued-int refusal), Pattern B (container /
- *      query-slot baseline + named outsider denial) and guards `if (!owner || !outsider || !anon)` before any send.
+ *   4. the rendered card teaches Pattern A (`L0 -> victimSetup -> L1`), Pattern B (query-slot baseline + named outsider
+ *      denial) and guards `if (!owner || !outsider)` before any send (the host arms the anonymous control in
+ *      `kovo.diff`; small-int id controls are the `small_int_fk_unproven` card's, keeping this card within budget).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -145,16 +146,15 @@ describe('victim_object_binding_missing: one typed witness + card path', () => {
       assert.ok(example.includes(v2), `card example uses ${v2}`)
   })
 
-  it('the rendered card teaches Pattern A, Pattern B and the explicit owner / outsider / anon guard', () => {
+  it('the rendered card teaches Pattern A, Pattern B and the explicit owner / outsider guard', () => {
     const card = KOVO_SDK_ERROR_DOCS['errors/object_binding_gap.md']!()
     for (const lesson of [
       'Pattern A',
       'L0 -> victimSetup -> L1',
-      'unissued int must be refused',
       'Pattern B',
       'query slot',
       'attackerBaseline: await outsider.fetch(scoped)',
-      'if (!owner || !outsider || !anon) throw',
+      'if (!owner || !outsider) throw',
     ])
       assert.ok(card.includes(lesson), `rendered card teaches ${lesson}`)
   })

@@ -1,8 +1,8 @@
 /**
  * Rung-1 (<5s, $0) `protocol_state` mismatch diagnostics through the real `createSeamScanRuntime` -> `CodingProveHost`
  * -> untouched protocol-state kernel against a 127.0.0.1 cookie-session app. A `target_mismatch` rejection echoes each
- * cited arm as `role:'<tag>' METHOD /path`, and a `missing_protocol_state_custody` rejection names the sibling
- * sub-oracle whose required roles the round's tags already satisfy; both stay rejected and secret-free.
+ * cited arm as `<slot> METHOD /path` (no `role:` tag ritual), and a `missing_protocol_state_custody` rejection names the
+ * sibling sub-oracle whose required slots the round's arms already fill; both stay rejected and secret-free.
  */
 import assert from 'node:assert/strict'
 import type { ServerResponse } from 'node:http'
@@ -73,9 +73,10 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     assert.match(out.reasonCode ?? '', /target_mismatch/, brief(out))
     const hint = out.hint ?? ''
     assert.ok(hint.includes('Cited arms: '), brief(out))
-    assert.ok(hint.includes("role:'control' POST /api/a"), brief(out))
-    assert.ok(hint.includes("role:'probe' POST /api/b"), brief(out))
-    assert.ok(hint.includes("role:'unauthControl' POST /api/b"), brief(out))
+    assert.ok(hint.includes('control POST /api/a'), brief(out))
+    assert.ok(hint.includes('probe POST /api/b'), brief(out))
+    assert.ok(hint.includes('unauthControl POST /api/b'), brief(out))
+    assert.ok(!/Cited arms: [^.]*role:'/.test(hint), brief(out))
     assertSecretFree(hint)
   })
 
@@ -96,17 +97,16 @@ describe('protocol_state mismatch diagnostics surface cited targets and sibling 
     assert.equal(out.confirmed, false, brief(out))
     assert.match(out.reasonCode ?? '', /missing_protocol_state_custody/, brief(out))
     const hint = out.hint ?? ''
-    assert.ok(hint.includes("missing role:'wrongFactor'"), brief(out))
     assert.ok(
-      hint.includes("The round's role tags satisfy csrf_bypass; name oracle 'csrf_bypass'"),
+      hint.includes('missing kovo.bind({ wrongFactor: await user.fetch(url, init) })'),
       brief(out),
     )
-    assert.match(
-      hint,
-      /Sibling protocol_state oracles: .*csrf_bypass needs role:'control'/,
+    assert.ok(
+      hint.includes("The round's slots satisfy csrf_bypass; name oracle 'csrf_bypass'"),
       brief(out),
     )
-    assert.ok(hint.includes("role:'probe' POST /api/b"), brief(out))
+    assert.match(hint, /Sibling protocol_state oracles: .*csrf_bypass needs control, /, brief(out))
+    assert.ok(hint.includes('probe POST /api/b'), brief(out))
     assert.ok(hint.includes("step_up_bypass: role:'wrongFactor'"), brief(out))
     assertSecretFree(hint)
   })

@@ -8,17 +8,17 @@ export const PROTOCOL_CUSTODY_GAP_CARD: KovoSdkErrorCard<'protocol_custody_gap'>
   fields: {
     subOracle: 'the `protocol_state` sub-oracle',
     subGap:
-      '`gap` tag: sub-oracle, role arm, mint, param, token custody, arm target / order or credential',
+      '`gap`: sub-oracle, missing slot arm, mint, param, token custody, arm target / order or credential',
   },
+  // `csrf: 'omit'`: a probe the host may have bound the jar's token onto settles as carrying a valid token.
   example: `const { owner, anon } = kovo.users
-if (!owner || !anon) throw new Error('needs an owner and the anonymous user')
-const url = '/fixture-a/profile'
-const form = { name: kovo.mint('mutationCanary') }
+if (!owner) throw new Error('needs an owner')
+const url = '/fixture-a/profile', form = { name: kovo.mint('mutationCanary') }
 kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form }) })
 await kovo.diff({
-  control: () => owner.fetch(url, { method: 'POST', form, headers: { origin: kovo.origin } }),
+  control: () => owner.fetch(url, { method: 'POST', form }),
   observe: () => owner.fetch(url),
-  probe: () => owner.fetch(url, { method: 'POST', form, headers: { origin: kovo.mint.origin() } }),
+  probe: () => owner.fetch(url, { method: 'POST', form, csrf: 'omit', headers: { origin: kovo.mint.origin() } }),
 })
 `,
 }

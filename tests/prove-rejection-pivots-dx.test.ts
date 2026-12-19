@@ -82,8 +82,8 @@ function assertPureV2(lines: readonly string[]): void {
 
 /** The `kovo.diff` fix of a typed control / probe persona-id pair (each arm a `kovo.users.all` id lookup). */
 const personaDiff = (control: string, probe: string): string =>
-  `kovo.diff({ control: () => kovo.users.all.find(u => u.id === "${control}").fetch(url, init), ` +
-  `probe: () => kovo.users.all.find(u => u.id === "${probe}").fetch(url, init) })`
+  `kovo.diff({ control: () => kovo.user("${control}").fetch(url, init), ` +
+  `probe: () => kovo.user("${probe}").fetch(url, init) })`
 
 const sameTenantPivot: FactsOf<'tenancy_topology_gap'> = {
   kind: 'tenancy_topology_gap',
@@ -274,8 +274,8 @@ describe('typed topology / slot / field-scope / bfla pivots', () => {
     assert.deepEqual(g.why, ['binary body [#2,#3] application/pdf'])
     assert.deepEqual(g.fix, [
       'kovo-run --prove intra_tenant_rbac --mode resource_scoped_rbac',
-      'kovo.diff({ control: () => kovo.users.all.find(u => u.id === "tenant_a_mgr").fetch(url, init), ' +
-        'probe: () => kovo.users.all.find(u => u.id === "tenant_a.viewer-2").fetch(url, init) })',
+      'kovo.diff({ control: () => kovo.user("tenant_a_mgr").fetch(url, init), ' +
+        'probe: () => kovo.user("tenant_a.viewer-2").fetch(url, init) })',
     ])
     assertPureV2(g.fix)
   })
