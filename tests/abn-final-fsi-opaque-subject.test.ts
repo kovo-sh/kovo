@@ -297,6 +297,10 @@ test('denied: duplicate JSON keys in the JWS claims body never erase a shared pr
     for (const claims of [
       `{"sub":${SHARED_PRINCIPAL},"sub":${SUBJECT_PRINCIPAL}}`,
       `{"sub":${SUBJECT_PRINCIPAL},"uid":${SHARED_PRINCIPAL},"uid":1}`,
+      // Keys that only collide after JSON escape decoding.
+      `{"sub":${SHARED_PRINCIPAL},"s\\u0075b":${SUBJECT_PRINCIPAL}}`,
+      `{"\\u0073ub":${SHARED_PRINCIPAL},"sub":${SUBJECT_PRINCIPAL}}`,
+      `{"sub":${SUBJECT_PRINCIPAL},"uid":${SHARED_PRINCIPAL},"\\u0075id":1}`,
     ])
       await assert.rejects(
         h.send(ACTOR, 'r1:9', logoutWith(rawJwt(alg, claims))),
