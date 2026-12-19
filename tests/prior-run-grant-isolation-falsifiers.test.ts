@@ -136,7 +136,10 @@ const PIN_KEYS = new Set<string>([
 const fixtures: readonly Fixture[] = readdirSync(CORPUS_DIR)
   .filter(f => f.startsWith('r305-pgi-') && f.endsWith('.json'))
   .sort()
-  .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as Fixture)
+  .map(f => JSON.parse(readFileSync(join(CORPUS_DIR, f), 'utf8')) as Partial<Fixture>)
+  // Sibling PGI lanes also ship `r305-pgi-*` pins (owned by kernel-parity-pin); this suite judges only pins that carry a
+  // `pgiFalsifier` block, so a sibling pin never needs this stream's schema.
+  .filter((c): c is Fixture => c.pgiFalsifier !== undefined)
 
 const parseJson = (s: string): unknown => {
   try {
