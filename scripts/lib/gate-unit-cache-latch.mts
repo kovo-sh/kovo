@@ -107,7 +107,11 @@ function commitLatch(tmp: string, path: string, reason: LatchReason): void {
     } catch {
       held = null // an unreadable latch file reads as latched: keep it (fail closed)
     }
-    if (typeof held === 'string' && SWEEP_STATE_REASONS.has(held) && !SWEEP_STATE_REASONS.has(reason))
+    if (
+      typeof held === 'string' &&
+      SWEEP_STATE_REASONS.has(held) &&
+      !SWEEP_STATE_REASONS.has(reason)
+    )
       renameSync(tmp, path)
     return
   }

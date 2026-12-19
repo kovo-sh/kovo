@@ -23,7 +23,11 @@ function custody(t: TestContext): { env: NodeJS.ProcessEnv; dir: string } {
 }
 
 /** Run `fn` with a regression latch written right after the overdue latch body is staged (once). */
-function withRegressionDuringOverdueWrite(env: NodeJS.ProcessEnv, log: (l: string) => void, fn: () => void) {
+function withRegressionDuringOverdueWrite(
+  env: NodeJS.ProcessEnv,
+  log: (l: string) => void,
+  fn: () => void,
+) {
   const real = fs.writeFileSync
   let fired = false
   fs.writeFileSync = ((...args: Parameters<typeof real>) => {
@@ -59,8 +63,16 @@ test('a concurrent overdue write never overwrites a regression latch; the on-tim
   assert.equal(held.kind === 'latched' && held.reason, 'full_sweep_regression')
   releaseSweepStateLatch(env, log)
   const after = readConsultLatch(env)
-  assert.equal(after.kind === 'latched' && after.reason, 'full_sweep_regression', 'consults stay off')
-  assert.deepEqual(readdirSync(dir).filter(f => f.endsWith('.tmp')), [], 'no staged latch body leaks')
+  assert.equal(
+    after.kind === 'latched' && after.reason,
+    'full_sweep_regression',
+    'consults stay off',
+  )
+  assert.deepEqual(
+    readdirSync(dir).filter(f => f.endsWith('.tmp')),
+    [],
+    'no staged latch body leaks',
+  )
 })
 
 test('a regression still supersedes a held sweep-state latch, and an overdue write keeps a held regression', t => {
