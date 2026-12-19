@@ -673,8 +673,9 @@ export function readBflaParityArm(
 
 /**
  * R3-05 P0 3027895eb7: the binary arm's distinct-principal premise. `principals.distinct` must hold, and the principal
- * credential plane must itself be `distinct` or absent on both sides (`none`: a scrubbed / pre-custody plane, where
- * only the recorded host fingerprints isolate). An `unknown` plane (one-sided custody, or keyed custody sharing a
+ * credential plane must itself be `distinct` or absent on both sides (`none` with no projected custody: a scrubbed /
+ * pre-custody header plane, where only the recorded host fingerprints isolate; projected custody with zero atoms is
+ * broker-attested anonymous wire on both hops and never isolates). An `unknown` plane (one-sided custody, or keyed custody sharing a
  * credential atom beside an ambient one) never binds by fingerprints: the broker fingerprint covers every jar atom,
  * so one shared session plus one ambient cookie still records two differing fingerprints.
  */
@@ -684,7 +685,10 @@ function binaryPrincipalsDistinct(
   principals: PrincipalRelation,
 ): boolean {
   const parity = principalCredParity(privFact, probeFact)
-  return (parity === 'distinct' || parity === 'none') && principals.distinct(privFact, probeFact)
+  // Review: `none` isolates only on the scrubbed header plane; projected custody with zero atoms is anonymous wire.
+  const scrubbed =
+    parity === 'none' && privFact.wireAuthCustody === null && probeFact.wireAuthCustody === null
+  return (parity === 'distinct' || scrubbed) && principals.distinct(privFact, probeFact)
 }
 
 /* K3 field-only PATCH parity + C20-M1 non-self lattice subject (moved from `oracles/intra-tenant-rbac-helpers.ts`). */

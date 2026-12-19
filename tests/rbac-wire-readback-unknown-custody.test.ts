@@ -5,7 +5,8 @@
  * Owner and member persona labels whose jar-only custody (`hostPersonaBinding: unbound`) shares one session-cookie
  * atom, the probe jar adding one ambient cookie: the broker fingerprints differ only by the ambient atom, so they
  * prove no second principal. A byte-identical PDF served under both labels with an anonymous 401 must reject
- * (`read_only_response_mismatch`); disjoint jar atoms (`distinct`) and the scrubbed `none` plane keep binding.
+ * (`read_only_response_mismatch`), as must projected custody with zero atoms on both hops (anonymous wire); disjoint
+ * jar atoms (`distinct`) and the scrubbed (unprojected) `none` plane keep binding.
  */
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -143,4 +144,14 @@ test('@kernel binary readback TP twins: disjoint jar atoms and the scrubbed none
   assert.deepEqual(arm(...scrubbed), { parity: 'none', distinct: true, arm: 'binary' })
   const r = evaluate(...scrubbed)
   assert.equal(r.confirmed, true, r.reason)
+})
+
+test('@kernel binary readback FP: projected custody with zero atoms on both hops is anonymous wire, never `none`', () => {
+  // Parity is `none`, but no header plane was scrubbed: the broker attests neither hop carried a credential atom.
+  const priv = ex('priv', 1, OWNER, FP_OWNER, [])
+  const probe = ex('probe', 2, MEMBER, FP_PROBE, [])
+  assert.deepEqual(arm(priv, probe), { parity: 'none', distinct: true, arm: 'mismatch' })
+  const r = evaluate(priv, probe)
+  assert.equal(r.confirmed, false, r.reason)
+  assert.equal(r.rejectedBy, 'read_only_response_mismatch', r.reason)
 })
