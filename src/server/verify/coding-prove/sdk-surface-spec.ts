@@ -341,8 +341,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
     'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
-    'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`) keeps ONE account for both',
-    'rounds and never rotates it on a `429`.',
+    'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`, `xff_ratelimit_bypass`) keeps',
+    'ONE account for both rounds and never rotates it on a `429`.',
     "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
     "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
   ),
@@ -520,7 +520,8 @@ interface KovoUsers {
    * only in header / body carriers of \`loginAs\` flow steps and \`newPage\` fills (never a url), masked on every
    * response; a raw \`kovo.http\` carrying one fails closed. Round-owned: round 2 gets a new account, round end retires
    * it; a \`429\` on a step carrying it retires it (\`secret_retired\`) and the next call returns a fresh one. A
-   * rate-limit proof (\`anti_abuse_parity\`, \`app_stated_limits\`) keeps one account for both rounds: never rotated.
+   * rate-limit proof (\`anti_abuse_parity\`, \`app_stated_limits\`, \`xff_ratelimit_bypass\`) keeps one account for both
+   * rounds: never rotated.
    */
   disposable(): { readonly email: string; readonly password: string }
   /**

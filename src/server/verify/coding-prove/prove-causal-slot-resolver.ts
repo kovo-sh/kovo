@@ -8,7 +8,7 @@
  * is a typed refusal, never a guess, because a wrong receipt in a settlement slot is a false positive:
  *   - `no_exchange`          — the arm sent nothing;
  *   - `mixed_jar_lineage`    — the arm spoke as two jars: whose receipt the slot holds would be a guess (another
- *                              user's preparation or restore request belongs in `setup` / `observe` / `teardown`);
+ *                              user's preparation, re-read or restore request belongs in `setup` / `observe` / `afterEach`);
  *   - `ambiguous_writes`     — two state-changing requests: neither is causally THE arm's write;
  *   - `trailing_after_write` — a request followed the arm's one write: a revocation (logout) followed by a replay, or
  *                              a write followed by its re-read, makes the write's receipt not the arm's last word;
@@ -68,7 +68,7 @@ export function causalSlotRefusalMessage(label: string, r: CausalSlotRefusal): s
     case 'mixed_jar_lineage':
       return (
         `${label} sent requests as ${r.jars.join(' and ')}; an arm is one user's jar: move the other user's ` +
-        'preparation into setup, its re-read into observe and its restore into teardown'
+        'preparation into setup, its re-read into observe and its restore into an afterEach(fn) registered in setup'
       )
     case 'ambiguous_writes':
       return (
