@@ -374,10 +374,10 @@ function sameButHoles(
 
 /**
  * `x`'s request is the probe's with every occurrence of `h` (whole path segments, JSON body scalars) swapped for ONE
- * other token (a decimal integer for a numeric or decimal `h`), everything else equal (origin, method, query, every other segment
- * and leaf); that token, else `null` (a query-plane or non-JSON body reference fails closed).
+ * other token (a decimal integer for a numeric or decimal `h`), everything else equal (origin, method, query, every
+ * other segment and leaf); that token, else `null` (a query-plane or non-JSON body reference fails closed).
  */
-function swappedHandle(
+function swappedInteger(
   p: FactEvidenceProjection,
   probe: CustodyArm,
   x: CustodyArm,
@@ -432,7 +432,7 @@ function exclusiveHandleMiss(
 }
 
 /**
- * `x` is the prober's wire-refused twin of the probe naming an unissued token in `h`'s place (`swappedHandle`). A
+ * `x` is the prober's wire-refused twin of the probe naming an unissued token in `h`'s place (`swappedInteger`). A
  * refusal echoing the token issues nothing: only another response may show it.
  */
 function unissuedRefused(
@@ -443,7 +443,7 @@ function unissuedRefused(
   arms: readonly (CustodyArm | null)[],
 ): boolean {
   if (x === probe || !onPrincipal(p, probe, x) || !isRefusal(p, x)) return false
-  const n = swappedHandle(p, probe, x, h)
+  const n = swappedInteger(p, probe, x, h)
   return n !== null && arms.every(o => o === x || (o !== null && !mayShow(p, o, n)))
 }
 
