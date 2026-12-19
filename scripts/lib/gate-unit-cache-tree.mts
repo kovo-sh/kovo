@@ -38,9 +38,9 @@ export type HarnessLane = 'test' | 'static'
  *           detector, which hosts the tracer, and the repo-guard shared-program hook), plus `test-tiers.ts`: its
  *           quarantine manifest feeds the runner's pass bit (`checkQuarantineManifest`), and the runner that loads it is
  *           a `.sh` root whose inline imports are never scanned.
- *   static: the static-check runner, its shared program cache, and the unit tracer it preloads directly
- *           (`runGateUnitShadowed`); the test lane reaches the tracer through the leak detector. The tracer's own
- *           modules are harness in every lane, never per-unit reads (`test-import-trace.mts` installUnitTrace).
+ *   static: the static-check runner and its shared program cache.
+ * Every lane also keys the unit tracer (its import closure): its own modules are harness, never per-unit reads
+ * (`gate-unit-cache-tracer-hooks.mts` TRACER_HARNESS_FILES).
  */
 export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
   test: [
@@ -51,6 +51,7 @@ export const HARNESS_ROOTS: Readonly<Record<HarnessLane, readonly string[]>> = {
     'scripts/lib/leak-detector-preload.ts',
     'scripts/lib/fast-test-shared-program-hook.mts',
     'scripts/test-tiers.ts',
+    'scripts/lib/test-import-trace.mts',
   ],
   static: [
     'scripts/run-static-checks.ts',

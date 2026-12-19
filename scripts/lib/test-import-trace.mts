@@ -347,16 +347,15 @@ export function installUnitTrace(outDir: string): void {
     node: process.version,
     exec: process.execPath,
   })
-  // The tracer's own modules load before the resolve hook exists. Loaded from this checkout's `scripts/lib` they are
-  // harness, keyed once per lane (`gate-unit-cache-tree.mts` HARNESS_ROOTS: the tracer's import closure), never a
-  // per-unit read; a tracer loaded from anywhere else stays a noted root read (outside the tree it taints). An
-  // injected tracer (URL token) is the very file its parent installed from, so only a root preload notes it (in a
-  // nested unit root the injected file is the OUTER unit's plumbing, whose unanswered handshake fails it closed).
-  const tracerFile = fileURLToPath(UNIT_TRACER_HREF)
-  const tracerIsHarness = st.treeRoots.some(r => dirname(tracerFile) === join(r, 'scripts', 'lib'))
-  if (urlToken === null && !tracerIsHarness)
-    for (const href of [UNIT_TRACER_HREF, HOOKS_HREF, HOST_PATHS_HREF])
-      noteRead(st, raw, fileURLToPath(href), false)
+  // The tracer and its preload host load before the resolve hook exists: they are noted too (a copy at a tree root's
+  // harness path is dropped as harness, `gate-unit-cache-tracer-hooks.mts` TRACER_HARNESS_FILES). An injected tracer
+  // (URL token) is the very file its parent installed from, so only a root preload notes it (in a nested unit root
+  // the injected file is the OUTER unit's plumbing, whose unanswered handshake fails the outer unit closed).
+  if (urlToken === null) {
+    noteRead(st, raw, fileURLToPath(UNIT_TRACER_HREF), false)
+    noteRead(st, raw, fileURLToPath(HOOKS_HREF), false)
+    noteRead(st, raw, fileURLToPath(HOST_PATHS_HREF), false)
+  }
   process.execArgv.forEach((a, i) => {
     const spec =
       a === '--import'
@@ -364,10 +363,7 @@ export function installUnitTrace(outDir: string): void {
         : a.startsWith('--import=')
           ? a.slice(9)
           : undefined
-    // The tracer itself, as a `file:` URL (with or without its token query) or a plain path, is noted above or not.
-    const file = spec?.startsWith('file:') ? fileURLToPath(spec.replace(/[?#].*$/, '')) : spec
-    if (spec && file !== undefined && resolvePath(file) !== tracerFile)
-      noteRead(st, raw, spec, false)
+    if (spec && !spec.startsWith(UNIT_TRACER_HREF)) noteRead(st, raw, spec, false)
   })
   if (envToken !== null) proxyEnv(st, process.env[UNIT_ENV_KEYS_ENV])
   patchFs(st, raw)
