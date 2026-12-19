@@ -110,7 +110,6 @@ type Ctx = {
 
 const say = (line: string) => void process.stderr.write(`${line}\n`)
 
-
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''

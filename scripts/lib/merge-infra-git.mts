@@ -24,7 +24,12 @@ type Env = Record<string, string | undefined>
 
 /** How one git run ended: exited by itself (any code), or a fault with no exit status of its own. */
 export type GitRun =
-  | { readonly kind: 'exited'; readonly code: number; readonly stdout: string; readonly stderr: string }
+  | {
+      readonly kind: 'exited'
+      readonly code: number
+      readonly stdout: string
+      readonly stderr: string
+    }
   | { readonly kind: 'fault'; readonly fault: InfraFault; readonly detail: string }
 
 const label = (args: readonly string[]) => `git ${args.slice(0, 2).join(' ')}`
@@ -51,7 +56,11 @@ export function trainGit(cwd: string, args: readonly string[], env: Env): GitRun
   try {
     childEnv = ensureKovoTmpEnv({ ...env, ...trainGitEnv(env) })
   } catch (err) {
-    return { kind: 'fault', fault: 'setup', detail: `${label(args)}: ${(err as Error)?.message ?? err}` }
+    return {
+      kind: 'fault',
+      fault: 'setup',
+      detail: `${label(args)}: ${(err as Error)?.message ?? err}`,
+    }
   }
   const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: childEnv, maxBuffer: 64 << 20 })
   const exit = spawnSyncExit(r)
@@ -68,7 +77,8 @@ type GitFault = Extract<FaultOutcome, { readonly kind: 'infra_fault' }>
 
 /** A run whose only verdict is exit 0 -> null (succeeded) or its infra fault (any other exit names no verdict). */
 export function gitStepFault(run: GitRun, what: string): GitFault | null {
-  if (run.kind === 'fault') return { kind: 'infra_fault', fault: run.fault, detail: `${what}: ${run.detail}` }
+  if (run.kind === 'fault')
+    return { kind: 'infra_fault', fault: run.fault, detail: `${what}: ${run.detail}` }
   if (run.code === 0) return null
   const detail = `${what}: exited ${run.code}: ${firstLine(run.stderr)}`
   return { kind: 'infra_fault', fault: 'no_verdict', detail }
@@ -78,7 +88,8 @@ export function gitStepFault(run: GitRun, what: string): GitFault | null {
 export function gitOut(cwd: string, args: readonly string[], env: Env): string {
   const run = trainGit(cwd, args, env)
   const f = gitStepFault(run, label(args))
-  if (f || run.kind !== 'exited') throw new MergeInfraFault(f?.fault ?? 'no_verdict', f?.detail ?? label(args))
+  if (f || run.kind !== 'exited')
+    throw new MergeInfraFault(f?.fault ?? 'no_verdict', f?.detail ?? label(args))
   return run.stdout
 }
 

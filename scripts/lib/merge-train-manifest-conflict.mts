@@ -446,7 +446,11 @@ function completeMerge(
       ...resolveRows.map(r => [`resolve ${r.path}`, () => resolveRow(r, c)] as const),
       [
         'stage',
-        () => gitStepFault(trainGit(wt, ['add', '--', ...resolveRows.map(r => r.path)], env), 'git add'),
+        () =>
+          gitStepFault(
+            trainGit(wt, ['add', '--', ...resolveRows.map(r => r.path)], env),
+            'git add',
+          ),
       ],
       [
         'unmerged',
@@ -548,7 +552,11 @@ function withDetachedMerge<T>(
     env,
     wt => {
       // git merge: 0 merged, 1 conflicted (its documented verdicts); any other end is a fault, never a conflict
-      const m = trainGit(wt, ['merge', '--no-commit', '--no-ff', '-q', '-m', message, branch.sha], env)
+      const m = trainGit(
+        wt,
+        ['merge', '--no-commit', '--no-ff', '-q', '-m', message, branch.sha],
+        env,
+      )
       if (m.kind === 'fault' || m.code > 1)
         return addFailed(gitStepFault(m, `git merge ${branch.name}`)?.detail ?? '')
       return run(wt, m.code === 0)

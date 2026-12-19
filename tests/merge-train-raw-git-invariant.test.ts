@@ -1,16 +1,15 @@
 /**
  * scripts/static-invariants/merge-train-raw-git.mts: the merge-train resolvers run git only through
  * scripts/lib/merge-infra-git.mts. Fixtures over a temp tree (violating fails, clean passes) and the real
- * check-repo-invariants CLI over this checkout (end to end, `--only merge-train-raw-git`).
+ * single-pass runner over this checkout.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createRepoContext, type FixtureFiles } from '../scripts/check-repo-invariants.mts'
+import { createRepoContext, type FixtureFiles, runInvariants } from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/merge-train-raw-git.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -46,11 +45,7 @@ test('execFileSync / spawn of git are banned too', t => {
   )
 })
 
-test('the checkout holds the rule (real CLI)', () => {
-  const r = spawnSync(
-    process.execPath,
-    ['scripts/check-repo-invariants.mts', '--only', 'merge-train-raw-git'],
-    { cwd: ROOT, encoding: 'utf8' },
-  )
-  assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+test('the checkout holds the rule', () => {
+  const report = runInvariants([invariant], createRepoContext(ROOT))
+  assert.deepEqual(report.rules[0]!.violations, [])
 })
