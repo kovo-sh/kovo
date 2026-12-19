@@ -27,6 +27,7 @@ import {
 } from '../scripts/lib/test-impact.ts'
 import {
   ALWAYS_ON,
+  impact,
   makeFixture,
   REPO_ROOT,
   scoped,
@@ -212,14 +213,14 @@ describe('URL-folded dynamic imports and the fail-closed kernel-dependency closu
     ]
     for (const [lane, opts] of lanes) {
       for (const dep of ['src/kdep.ts', 'src/pkdep.ts', 'src/server/proof-kernel/pk.ts']) {
-        const r = computeImpactedTests(root, [dep], opts)
+        const r = impact(root, [dep], opts)
         assert.equal(r.mode, 'scoped', `${lane} ${dep}: ${r.reason}`)
         assert.match(r.reason, /kernel-dependency file\(s\)/, `${lane} ${dep}`)
         for (const k of ['tests/kernel-other.test.ts', 'tests/arch-w4c1-kernel-purity.test.ts'])
           assert.ok(r.selectedTests.includes(k), `${lane} ${dep} selects ${k}`)
       }
     }
-    const manifest = computeImpactedTests(root, ['src/server/kernel/core.ts'], {
+    const manifest = impact(root, ['src/server/kernel/core.ts'], {
       env: {},
       kernelScope: 'pre-enqueue-closure',
     })
@@ -264,7 +265,7 @@ describe('computeImpactedTests fail-closed triggers', () => {
   for (const [label, changed, reason] of cases) {
     test(`${label} forces FULL`, t => {
       const root = makeFixture(t)
-      const r = computeImpactedTests(root, changed, { env: {} })
+      const r = impact(root, changed, { env: {} })
       assert.equal(r.mode, 'full', `${label}: ${r.reason}`)
       assert.match(r.reason, reason)
       assert.deepEqual(r.selectedTests, [])
@@ -274,22 +275,22 @@ describe('computeImpactedTests fail-closed triggers', () => {
   test('KOVO_GATE_FULL=1 and forceFull force FULL', t => {
     const root = makeFixture(t)
     assert.equal(
-      computeImpactedTests(root, ['src/c.ts'], { env: { KOVO_GATE_FULL: '1' } }).mode,
+      impact(root, ['src/c.ts'], { env: { KOVO_GATE_FULL: '1' } }).mode,
       'full',
     )
     assert.equal(
-      computeImpactedTests(root, ['src/c.ts'], { env: {}, forceFull: true }).mode,
+      impact(root, ['src/c.ts'], { env: {}, forceFull: true }).mode,
       'full',
     )
   })
 
   test('impacted closure above 40% of fast tests forces FULL (and the ratio is configurable)', t => {
     const root = makeFixture(t)
-    const r = computeImpactedTests(root, ['src/hub.ts'], { env: {} })
+    const r = impact(root, ['src/hub.ts'], { env: {} })
     assert.equal(r.mode, 'full')
     assert.match(r.reason, /impacted closure 14\/34 .* exceeds 40%/)
     assert.equal(
-      computeImpactedTests(root, ['src/hub.ts'], { env: {}, maxClosureRatio: 0.5 }).mode,
+      impact(root, ['src/hub.ts'], { env: {}, maxClosureRatio: 0.5 }).mode,
       'scoped',
     )
   })
@@ -297,12 +298,12 @@ describe('computeImpactedTests fail-closed triggers', () => {
   test('graph errors fail closed: unresolved real import, malformed kernel manifest', t => {
     const root = makeFixture(t)
     write(root, 'tests/broken.test.ts', T("import { nope } from '../src/nope.ts'\nvoid nope"))
-    const broken = computeImpactedTests(root, ['src/c.ts'], { env: {} })
+    const broken = impact(root, ['src/c.ts'], { env: {} })
     assert.equal(broken.mode, 'full')
     assert.match(broken.reason, /graph builder error .*unresolved import '\.\.\/src\/nope\.ts'/)
     rmSync(join(root, 'tests/broken.test.ts'))
     write(root, 'scripts/kernel-manifest.json', '{not json')
-    const bad = computeImpactedTests(root, ['src/c.ts'], { env: {} })
+    const bad = impact(root, ['src/c.ts'], { env: {} })
     assert.equal(bad.mode, 'full')
     assert.match(bad.reason, /graph builder error/)
   })
@@ -316,7 +317,7 @@ describe('computeImpactedTests storage / boundary layers', () => {
       write(root, 'tests/layer-user.test.ts', T(`import * as m from '../${file}'\nvoid m`))
       for (const r of [
         scoped(root, [file]),
-        computeImpactedTests(root, [file], { env: {}, kernelScope: 'pre-enqueue-closure' }),
+        impact(root, [file], { env: {}, kernelScope: 'pre-enqueue-closure' }),
       ]) {
         assert.equal(r.mode, 'scoped', r.reason)
         assert.ok(r.closureTests.includes('tests/layer-user.test.ts'), r.reason)
@@ -430,7 +431,7 @@ describe('computeImpactedTests scripts/** scoping', () => {
   ]
   for (const [file, reason] of fullCases) {
     test(`${file} still forces FULL`, t => {
-      const r = computeImpactedTests(scriptsFixture(t), [file], { env: {} })
+      const r = impact(scriptsFixture(t), [file], { env: {} })
       assert.equal(r.mode, 'full', r.reason)
       assert.match(r.reason, reason)
     })
