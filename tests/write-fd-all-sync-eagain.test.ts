@@ -19,7 +19,9 @@ function runChild(write: string): Promise<{ code: number | null; errBytes: numbe
     `process.stdout.write('ok')`,
   ].join('\n')
   return new Promise(done => {
-    const c = spawn(process.execPath, ['--input-type=module', '-e', src], { stdio: ['ignore', 'pipe', 'pipe'] })
+    const c = spawn(process.execPath, ['--input-type=module', '-e', src], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     let out = ''
     let errBytes = 0
     c.stdout.on('data', d => (out += d))
