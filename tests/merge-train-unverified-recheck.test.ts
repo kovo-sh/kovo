@@ -1,0 +1,159 @@
+/**
+ * TRAIN-UNVERIFIED-SOLO a: queued `unverified` tickets re-run their pre-enqueue check in the background
+ * (merge-train-unverified-recheck.mts). While the re-check is pending the ticket never leads a claim, so the verified
+ * tickets behind it batch; a pass makes it `verified`, no verdict again leaves it `unverified` (it gates alone with
+ * the hold), a FAIL refuses it with a `--status` ledger row. Hermetic: temp queue dir, the real queue lib + ledger.
+ */
+import { test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { recheckUnverifiedTickets } from '../scripts/lib/merge-train-unverified-recheck.mts'
+import type { PreEnqueueResult } from '../scripts/lib/pre-enqueue-check.mts'
+import { deferredResult, recordPreEnqueueVerdict } from '../scripts/lib/pre-enqueue-deferral.mts'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const q = await import(pathToFileURL(join(ROOT, 'scripts', 'lib', 'merge-train-queue.mjs')).href)
+
+const MAIN = 'f'.repeat(40)
+const PASS: PreEnqueueResult = {
+  ok: true,
+  tsc: 'ok',
+  elapsedMs: 0,
+  selected: 0,
+  deferredBuild: 0,
+  selection: 'test',
+}
+const NO_HOST = deferredResult('setup', 'pre-enqueue unplaced: local_disabled', 0)
+const FAIL: PreEnqueueResult = {
+  ok: false,
+  reason: 'fast-test',
+  detail: 'tests/a.test.ts failed',
+  failedFiles: ['tests/a.test.ts'],
+  firstError: 'not ok 1',
+  elapsedMs: 0,
+  selected: 1,
+  deferredBuild: 0,
+  selection: 'test',
+}
+
+type Entry = { branch: string; sha: string; state: string; preEnqueue?: { kind: string } }
+const shaOf = (i: number) => i.toString(16).padStart(40, '0')
+
+/** A queue whose tickets (enqueue order) carry the given latest check result each. */
+function queueOf(t: TestContext, results: readonly PreEnqueueResult[]) {
+  const dir = mkdtempSync(join(tmpdir(), 'kovo-unverified-recheck-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'merge-train-queue.json')
+  const branches = results.map((r, i) => {
+    const branch = `agents/t${i}`
+    recordPreEnqueueVerdict(dir, { branch, sha: shaOf(i + 1), result: r })
+    const now = () => new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString()
+    q.enqueueBranch({ branch, sha: shaOf(i + 1), nonKernel: true }, { file, now })
+    return branch
+  })
+  return { dir, file, branches }
+}
+
+const entries = (file: string): Entry[] => q.readQueue(file).entries
+const factOf = (file: string, branch: string) =>
+  entries(file).find(e => e.branch === branch)?.preEnqueue?.kind
+const claim = (file: string): string[] =>
+  q.dequeueReadyBatch({ file, soloSlots: 16 }).map((e: Entry) => e.branch)
+
+test('(a) three unverified tickets ahead of five verified ones: the claim batches the five', t => {
+  const { file, branches } = queueOf(t, [NO_HOST, NO_HOST, NO_HOST, PASS, PASS, PASS, PASS, PASS])
+  const lines: string[] = []
+  let claimed: string[] = []
+  recheckUnverifiedTickets({
+    file,
+    mainSha: MAIN,
+    say: l => lines.push(l),
+    check: () => {
+      // The claim runs while the re-checks are pending (the background pass, the train claims meanwhile).
+      if (claimed.length === 0) claimed = claim(file)
+      return NO_HOST
+    },
+  })
+  assert.deepEqual(claimed, branches.slice(3), 'the five verified tickets are claimed as one batch')
+  const starts = lines.filter(l => l.startsWith('PRE_ENQUEUE_RECHECK start'))
+  assert.equal(starts.length, 3, lines.join('\n'))
+  assert.match(starts[0]!, /^PRE_ENQUEUE_RECHECK start branch=agents\/t0 sha=000000000000 /)
+})
+
+test('(b) a re-check pass turns a ticket verified and it batches on the next claim', t => {
+  const { file, branches } = queueOf(t, [NO_HOST, PASS, PASS])
+  const lines: string[] = []
+  const tally = recheckUnverifiedTickets({
+    file,
+    mainSha: MAIN,
+    say: l => lines.push(l),
+    check: () => PASS,
+  })
+  assert.equal(tally.verified, 1)
+  assert.equal(factOf(file, branches[0]!), 'verified')
+  assert.ok(
+    lines.includes(`PRE_ENQUEUE_RECHECK verified branch=agents/t0 sha=${shaOf(1).slice(0, 12)}`),
+  )
+  assert.deepEqual(claim(file), branches, 'the re-verified lead batches with the verified tickets')
+})
+
+test('(c) a re-check that finds no host leaves it unverified: it gates alone with the hold', t => {
+  const { file, branches } = queueOf(t, [NO_HOST, PASS, PASS])
+  const lines: string[] = []
+  const tally = recheckUnverifiedTickets({
+    file,
+    mainSha: MAIN,
+    say: l => lines.push(l),
+    check: () => NO_HOST,
+  })
+  assert.equal(tally.stillUnverified, 1)
+  assert.equal(factOf(file, branches[0]!), 'unverified')
+  assert.ok(lines.some(l => l.startsWith('PRE_ENQUEUE_RECHECK still_unverified branch=agents/t0 ')))
+  assert.deepEqual(claim(file), [branches[0]], 'the unverified lead gates alone')
+  assert.deepEqual(claim(file), [], 'nothing stacks on the unverified gate (hold unchanged)')
+})
+
+test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
+  const { dir, file, branches } = queueOf(t, [NO_HOST, PASS])
+  const lines: string[] = []
+  const tally = recheckUnverifiedTickets({
+    file,
+    mainSha: MAIN,
+    say: l => lines.push(l),
+    check: () => FAIL,
+  })
+  assert.equal(tally.refused, 1)
+  const e = entries(file).find(x => x.branch === branches[0])!
+  assert.equal(e.state, 'failed')
+  assert.ok(
+    lines.some(l =>
+      /^PRE_ENQUEUE_RECHECK refused branch=agents\/t0 .*ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL/.test(l),
+    ),
+  )
+  const rows = readFileSync(join(dir, 'dispatch-rejections.jsonl'), 'utf8').trim().split('\n')
+  const row = JSON.parse(rows.at(-1)!)
+  assert.deepEqual(
+    [row.kind, row.branch, row.sha],
+    ['ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL', branches[0], shaOf(1)],
+  )
+  assert.deepEqual(claim(file), [branches[1]], 'the refused ticket is never claimed')
+})
+
+test('a pending re-check whose owner died reverts to unverified and gates alone', t => {
+  const { file, branches } = queueOf(t, [NO_HOST, PASS])
+  const dead = spawnSync(process.execPath, ['-e', '0']).pid
+  q.withQueue(file, (s: { entries: Entry[] }) => {
+    s.entries[0]!.preEnqueue = {
+      kind: 'recheck_pending',
+      since: '2026-01-01T00:00:00.000Z',
+      pid: dead,
+      diagnostic: 'setup pre-enqueue unplaced: local_disabled',
+    } as Entry['preEnqueue']
+  })
+  assert.deepEqual(claim(file), [branches[0]], 'a dead re-check never parks the ticket')
+  assert.equal(factOf(file, branches[0]!), 'unverified')
+})

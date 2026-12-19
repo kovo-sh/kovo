@@ -25,6 +25,7 @@ import type {
   WsConversationCustody,
   WsResultCredentialCustody,
 } from './broker-ws-plane1-custody.ts'
+import { wsFrameBudgetCut } from './broker-ws-frame-horizon.ts'
 import { BrokerWsSession, type WsLiveHooks, type WsMutationGate } from './broker-ws-session.ts'
 import { BrokerDenied, normalizeHeaders, type PublicAddress } from './broker-types.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -254,7 +255,7 @@ function budgetFailure(
  * server's `connection_ack`), then read up to `maxFrames` complete messages. The caller `timeoutMs` bounds the
  * exchange; once every sent message has drawn a reply it settles after `STREAM_CAPTURE_BUDGETS.ws.replyQuietMs` of server silence.
  * Planned frames carry no host-minted correlation nonce, so each keeps its origin mutation window open until close.
- * Returns the error message, or `null` on a clean settle.
+ * Returns the error message, or `null` on a clean settle (the caller marks a `maxFrames` stop on an open socket cut).
  */
 async function runRawWsScript(
   session: BrokerWsSession,
@@ -350,9 +351,13 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
   const onAbort = (): void => session.close()
   signal.addEventListener('abort', onAbort, { once: true })
   let error: string | null = null
+  let frameBudgetCut = false // WC-W1-A: a `maxFrames` stop on a still-talking conversation is a cut
   try {
-    if (handshake.accepted) error = await runRawWsScript(session, options, endsAt, signal)
-    else if (handshake.status === 101)
+    if (handshake.accepted) {
+      error = await runRawWsScript(session, options, endsAt, signal)
+      if (error === null)
+        frameBudgetCut = await wsFrameBudgetCut(session, options.maxFrames, endsAt, signal)
+    } else if (handshake.status === 101)
       error = 'Invalid Sec-WebSocket-Accept header during handshake.'
   } catch (err) {
     error = errorMessage(err)
@@ -371,7 +376,7 @@ export const defaultWsTransport: WebsocketTransport = async (url, address, signa
     subprotocol: handshake.subprotocol,
     frames: session.log.frames,
     ...accounting,
-    captureTruncated: accounting.captureTruncated || reasonClipped,
+    captureTruncated: accounting.captureTruncated || reasonClipped || frameBudgetCut,
     closeCode: session.closeInfo.code,
     closeReason: reason?.slice(0, WS_BUDGETS.closeReasonPreviewChars) ?? null,
     error: signal.aborted ? (error ?? wsAbortedMessage) : error,

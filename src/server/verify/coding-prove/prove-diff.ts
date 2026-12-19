@@ -14,12 +14,13 @@
  * pre-send host brokers (pre-probe causal arms, CONTROL_FIRST write arms) see the `probe` hop and the owner's
  * `beforeRead` exactly as a `{ role }` tag would show them, with no script-supplied role. `setup` stays unforced.
  *
- * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange, its single state-changing request,
- * else its single request; anything else (no request, two writes, two reads) fails closed as `sandbox_api_misuse`
- * before settlement. When a phase ends its other (preparation) exchanges drop the phase role, so a preparation request
- * inside an arm never carries the arm's slot; the attributed exchanges are then bound through the round's `kovo.bind`
- * path, the one authoritative slot assignment settlement reads. Never a forged, replayed or re-sent exchange: the
- * untouched kernel still judges.
+ * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange by the tag-free causal slot resolver
+ * (`prove-causal-slot-resolver.ts`): its single state-changing request (as its last request), else its single request,
+ * all sent by one jar; anything else (no request, two jars, two writes, a request after the write, two reads) fails
+ * closed as `sandbox_api_misuse` before settlement. When a phase ends its other (preparation) exchanges drop the phase
+ * role, so a preparation request inside an arm never carries the arm's slot; the attributed exchanges are then bound
+ * through the round's `kovo.bind` path, the one authoritative slot assignment settlement reads. Never a forged,
+ * replayed or re-sent exchange: the untouched kernel still judges.
  *
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle (`kovo.mint.canary({ kind:
  * 'owner' })`) and the control's own persona sent it, that exchange is bound as `victimSetup` (the owner's planting
@@ -32,7 +33,6 @@
  * arm's attributed exchange.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   countPrimitiveCall,
   primitiveOptions,
@@ -40,6 +40,7 @@ import {
   type ChoreographyDeps,
   type ScriptCallback,
 } from './prove-bracket.ts'
+import { causalSlotRefusalMessage, resolveCausalSlot } from './prove-causal-slot-resolver.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -94,20 +95,14 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.diff: ${problem}`, DIFF_USAGE)
 
-/** The one exchange a phase is attributed to: its single state-changing request, else its single request. */
+/** The one exchange a phase is attributed to (`resolveCausalSlot`); a refusal fails closed before any bind. */
 function attributedExchange(
   label: DiffArmLabel,
   recorded: readonly RecordedProveExchange[],
 ): RecordedProveExchange {
-  const writes = recorded.filter(e => !isReplaySafeReadMethod(e.method))
-  if (writes.length === 1) return writes[0]!
-  if (writes.length === 0 && recorded.length === 1) return recorded[0]!
-  throw misuse(
-    recorded.length === 0
-      ? `${label} must await at least one request`
-      : `${label} sent ${recorded.length} requests (${writes.length} state-changing); a phase is attributed to ` +
-          'its one state-changing request, else its one request: move preparation into setup',
-  )
+  const resolved = resolveCausalSlot(recorded)
+  if (resolved.kind === 'resolved') return resolved.exchange
+  throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
 }
 
 /** Drop `role` from a phase's non-attributed exchanges: a preparation request never keeps the arm's slot. */

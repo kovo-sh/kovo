@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/support/response-leaves.ts",
-      "src/server/kernel/support/zip-directory.ts",
+      "src/server/core/http/zip-directory.ts",
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
       "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
       "src/server/kernel/oracles/intra-tenant-rbac-principal.ts"

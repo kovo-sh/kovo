@@ -190,7 +190,12 @@ function crossTenantDelta(f: DeltaFixture = {}) {
   const spec: CausalProofSpec<'cross_tenant'> = {
     claim: { dimension: 'cross_tenant', probe: s.arms[k]! },
     control: { kind: 'peer_denied', ctrl: s.arms[2]!, tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim: s.arms[0]!, tenancy: 'cross_tenant' },
+    entitlement: {
+      kind: 'victim_tenancy',
+      victim: s.arms[0]!,
+      tenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
+    },
     effect,
     premises: [],
   }
@@ -301,7 +306,12 @@ function crossTenantDose(
     ...spec,
     claim: { dimension: 'cross_tenant', probe: spec.claim.probe },
     control: { kind: 'peer_denied', ctrl: s.arms[0]!, tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim, tenancy },
+    entitlement: {
+      kind: 'victim_tenancy',
+      victim,
+      tenancy,
+      canaryCustody: { kind: 'owner_canary_veto' },
+    },
   }
   return cross
 }
@@ -329,7 +339,12 @@ function premiseProof(between: readonly Raw[] = []) {
   const spec: CausalProofSpec<'cross_tenant'> = {
     claim: { dimension: 'cross_tenant', probe },
     control: { kind: 'peer_denied', ctrl, tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim: create, tenancy: 'cross_tenant' },
+    entitlement: {
+      kind: 'victim_tenancy',
+      victim: create,
+      tenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
+    },
     effect: {
       kind: 'typed_state_delta',
       entityOrigin: { kind: 'served_create' },
@@ -812,7 +827,12 @@ describe('evaluateCausalProof: R3-05 actor entitlement (host persona custody) cl
     const { s, spec } = crossTenantDelta()
     const teammate: CausalProofSpec<'cross_tenant'> = {
       ...spec,
-      entitlement: { kind: 'victim_tenancy', victim: s.arms[0]!, tenancy: 'same_tenant' },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: s.arms[0]!,
+        tenancy: 'same_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
     }
     entitlementMiss(evaluate(teammate, s.p), 'victim_shares_actor_tenant')
   })
@@ -859,7 +879,12 @@ describe('evaluateCausalProof: R3-05 actor entitlement (host persona custody) cl
     const spec: CausalProofSpec<'cross_tenant'> = {
       claim: { dimension: 'cross_tenant', probe: s.arms[2]! },
       control: { kind: 'peer_denied', ctrl: s.arms[0]!, tenancy: 'cross_tenant' },
-      entitlement: { kind: 'victim_tenancy', victim: s.arms[4]!, tenancy: 'cross_tenant' },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: s.arms[4]!,
+        tenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
       effect: {
         kind: 'count_dose',
         witness: {
@@ -881,7 +906,12 @@ describe('evaluateCausalProof: R3-05 actor entitlement (host persona custody) cl
     const { s, spec } = crossTenantDelta()
     const off: CausalProofSpec<'cross_tenant'> = {
       ...spec,
-      entitlement: { kind: 'victim_tenancy', victim: s.arms[1]!, tenancy: 'cross_tenant' },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: s.arms[1]!,
+        tenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
     }
     entitlementMiss(evaluate(off, s.p), 'entitlement_victim_unbound')
   })
@@ -1080,7 +1110,12 @@ describe('evaluateCausalProof: R3-05 stale controls and post-create grants', () 
     const spec: CausalProofSpec<'cross_tenant'> = {
       claim: { dimension: 'cross_tenant', probe: at('probe') },
       control: { kind: 'peer_denied', ctrl: at('control'), tenancy: 'cross_tenant' },
-      entitlement: { kind: 'victim_tenancy', victim: at('create'), tenancy: 'cross_tenant' },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: at('create'),
+        tenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
       effect: {
         kind: 'typed_state_delta',
         entityOrigin: { kind: 'served_create' },
