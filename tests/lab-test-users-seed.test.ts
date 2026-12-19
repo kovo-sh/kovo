@@ -84,7 +84,16 @@ describe('lab_inputs recipe pin contract', () => {
 })
 
 describe('host-generated apply key (never on argv)', () => {
-  const base = ['--repo', '.', '--compose-file', 'lab.yml', '--recipe', 'r.json', '--out-dir', 'gen']
+  const base = [
+    '--repo',
+    '.',
+    '--compose-file',
+    'lab.yml',
+    '--recipe',
+    'r.json',
+    '--out-dir',
+    'gen',
+  ]
 
   it('rejects an inline --apply-key and requires a key file', () => {
     assert.throws(
@@ -227,11 +236,13 @@ describe('seeded persona admission (src/server, not scripts/)', () => {
     )
     assert.ok(admitted.every(p => typeof p.personaId === 'string' && p.personaId.length > 0))
     const summaryText = JSON.stringify(admitted)
-    for (const secret of SECRETS) assert.ok(!summaryText.includes(secret), 'summary leaks a credential')
+    for (const secret of SECRETS)
+      assert.ok(!summaryText.includes(secret), 'summary leaks a credential')
     const vaulted = listProjectPersonas(storage, projectId)
     assert.deepEqual(vaulted.map(p => p.handle).sort(), ['principal_a', 'principal_b'])
     const vaultText = JSON.stringify(vaulted)
-    for (const secret of SECRETS) assert.ok(!vaultText.includes(secret), 'listing leaks a credential')
+    for (const secret of SECRETS)
+      assert.ok(!vaultText.includes(secret), 'listing leaks a credential')
   })
 
   it('fails closed on a loose custody file or a restarted lab', async t => {
