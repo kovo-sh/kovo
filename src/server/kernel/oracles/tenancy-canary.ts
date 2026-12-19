@@ -20,7 +20,8 @@ import {
   evaluateSecondaryFkWrite,
   hasEmptyQuery,
   hasEmptyReqBody,
-  hasPublicVeto,
+  anonStateRefusal,
+  anyPublicVeto,
   hasRangeHdr,
   isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
@@ -881,15 +882,6 @@ const anyAnchorPublicOrShared = (
   (ids.length > 0 ? ids : [null]).some(victimId =>
     anchorPublicOrShared({ ...vq, victimId }, wire, team, peer, explicit),
   )
-const anyPublicVeto = (
-  graph: EvidenceFactGraph,
-  mode: TenancyCanaryMode,
-  anon: readonly TenancyCanaryExchange[],
-  pf: FactExchange,
-  canary: string,
-  ids: readonly string[],
-): string | null =>
-  ids.reduce<string | null>((r, id) => r ?? hasPublicVeto(graph, mode, anon, pf, canary, id), null)
 function boundProbeState(
   graph: EvidenceFactGraph,
   pending: readonly TenancyCanaryExchange[],
@@ -1101,6 +1093,7 @@ function findDeniedControl(
   attackerT: string,
   victim: { canary: string; ids: readonly string[]; scope: DeniedControlScope },
   mode: TenancyCanaryMode,
+  inert: Parameters<typeof anyPublicVeto>[6],
   isBaseline = false,
 ): string | null {
   const ak = oracleFactId(anchor),
@@ -1131,6 +1124,7 @@ function findDeniedControl(
       ? dataPayloadMayContainCanary(c, cf, victim.canary)
       : servedMayHold(c, victim.canary)
     if (isRefusedControl(c, cf, pf, victim) && !(mode === 'read' && leaked)) return c.exchangeId
+    if (!leaked && inert(c, cf)) return c.exchangeId // P1: an inert anon write / delete replay
   }
   return null
 }
@@ -1717,7 +1711,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       antiReflectionPassed: true,
     })
   }
-  const pubReason = anyPublicVeto(graph, mode, anonCtl, probeFact, input.victimCanary, bind.vetoIds)
+  const inert = anonStateRefusal(graph, input, mode, isBaseline, anchor, probeFact, pending)
+  const pubReason = anyPublicVeto(graph, mode, input, anonCtl, probeFact, bind.vetoIds, inert)
   if (pubReason)
     return fail('public_route_or_anon_canary_leak', pubReason, {
       ...ev,
@@ -1829,6 +1824,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
       })
     }
     if (!inWin(ex) || ef.isReadOperation || !mutationMayHaveCommitted(ef)) continue // C47: 3xx/202/5xx may have committed
+    if (inert(ex, ef)) continue // P1: the owner readback proves this anon replay inert
     if (mode !== 'read' && !collateralOwnDelete(graph, input, peer, targetIds, ex, ef))
       return fail('intervening_mutation', `mutation ${ex.exchangeId}`, {
         ...evPub,
@@ -1855,6 +1851,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
           attackerTenant,
           deniedVictim(input.victimCanary, targetIds, seedCollection, isBaseline, bind),
           mode,
+          inert,
           isBaseline,
         ))
   if (!controlId && seedCollection && !isBaseline)
