@@ -56,6 +56,12 @@ type Host = {
   dockerdComesUp: boolean
   dockerdLog?: string
   rootfulEngine: boolean
+  /** /dev/kvm as this user sees it. */
+  kvm: 'usable' | 'EACCES' | 'ENOENT'
+  /** The socket a dockerd already serves before the test starts (e.g. one started at an older runtime dir). */
+  runningEngine: string | null
+  /** `loginctl enable-linger` brings up the user manager: user slice, /run/user/1000 and its bus. */
+  lingerStartsManager: boolean
 }
 
 function host(overrides: Partial<Host> = {}): Host {
@@ -71,6 +77,9 @@ function host(overrides: Partial<Host> = {}): Host {
     linger: 'yes',
     dockerdComesUp: true,
     rootfulEngine: false,
+    kvm: 'ENOENT',
+    runningEngine: null,
+    lingerStartsManager: false,
     ...overrides,
   }
 }
@@ -79,7 +88,7 @@ function world(h: Host) {
   const calls: Call[] = []
   const fetched: string[] = []
   const logs: string[] = []
-  let dockerdUp = false
+  let engineSock = h.runningEngine
   const enoent = (p: string) => Object.assign(new Error(`ENOENT: ${p}`), { code: 'ENOENT' })
   const has = (p: string) => [...h.files.keys()].some(k => k === p || k.startsWith(`${p}/`))
   const fs = {
@@ -101,6 +110,13 @@ function world(h: Host) {
       if (!has(p)) throw enoent(p)
     },
     async chmod() {},
+    async open(p: string) {
+      if (p !== '/dev/kvm' || h.kvm !== 'usable')
+        throw Object.assign(new Error(`${h.kvm}: ${p}`), {
+          code: p === '/dev/kvm' ? h.kvm : 'ENOENT',
+        })
+      return { close: async () => {} }
+    },
   }
   async function exec(
     cmd: string,
@@ -125,20 +141,24 @@ function world(h: Host) {
     }
     if (cmd === 'systemctl') {
       if (!h.systemdUser) return fail('Failed to connect to bus')
-      if (args.includes('enable') || args.includes('start')) dockerdUp = true
+      if (args.includes('enable') || args.includes('start')) engineSock = SOCK
       return ok()
     }
     if (cmd === 'loginctl') {
       if (args[0] === 'show-user') return ok(`${h.linger === 'yes' ? 'yes' : 'no'}\n`)
-      return h.linger === 'denied' ? fail('Access denied') : ok()
+      if (h.linger === 'denied') return fail('Access denied')
+      if (h.lingerStartsManager)
+        for (const f of ['/sys/fs/cgroup/user.slice/user-1000.slice', XDG, `${XDG}/bus`])
+          h.files.set(f, '')
+      return ok()
     }
     if (cmd === 'sh' && args[1].includes('nohup setsid')) {
-      dockerdUp = true
+      engineSock = `unix://${c.env.XDG_RUNTIME_DIR}/docker.sock`
       return ok('4242\n')
     }
     if (cmd === 'journalctl') return ok(h.dockerdLog ?? '')
     if (cmd === P.docker && args[0] === 'info') {
-      return dockerdUp && h.dockerdComesUp && c.env.DOCKER_HOST === SOCK
+      return engineSock !== null && h.dockerdComesUp && c.env.DOCKER_HOST === engineSock
         ? ok('29.10.2')
         : fail('Cannot connect')
     }
@@ -148,7 +168,12 @@ function world(h: Host) {
     if (cmd === 'docker' && args[0] === 'compose') return ok('Docker Compose version v2.30.0')
     if (cmd === 'docker' && args[0] === '--version') return ok('Docker version 27.0.0')
     if (cmd === 'podman') return ok('podman version 5.2.0')
-    if (cmd === 'kill' || cmd === P.rootlesskit) return ok()
+    if (cmd === 'kill') {
+      h.files.delete(`/proc/${args[1]}/cmdline`)
+      engineSock = null
+      return ok()
+    }
+    if (cmd === P.rootlesskit) return ok()
     throw new Error(`unexpected exec: ${cmd} ${args.join(' ')}`)
   }
   const ctx = {
@@ -266,7 +291,7 @@ test('Ubuntu 24.04 AppArmor userns block + missing uidmap: one enable-sandbox.sh
   assert.equal(res.resumeCommand, 'kovo setup --json')
   assert.equal(
     res.action,
-    `Run \`sudo sh ${P.enableScript}\` (in a terminal, with your password) to allow Kovo's sandbox, then run \`kovo setup --json\`.`,
+    `Run \`sudo sh ${P.enableScript}\` (in a terminal, as a user who can use sudo) to allow Kovo's sandbox, then run \`kovo setup --json\`.`,
   )
   assert.match(
     res.reason,
@@ -487,6 +512,7 @@ test('ensureRunning after a reboot without linger starts the background dockerd 
 test('ensureRunning waits for a live Kovo dockerd from the pidfile instead of spawning another', async () => {
   const h = rebootedHost({ dockerdComesUp: false })
   h.files.set(P.pidfile, '4242\n')
+  h.files.set(P.engineDir, `${XDG}\n`)
   h.files.set('/proc/4242/cmdline', `${P.dockerdRootless}\0--data-root`)
   const w = world(h)
   const res = await runtime.ensureRunning(w.ctx)
@@ -620,4 +646,100 @@ test('ensureRunning rewrites a unit an older Kovo installed so it picks up the s
     systemctl.indexOf('--user daemon-reload') <
       systemctl.indexOf('--user start kovo-docker.service'),
   )
+})
+
+/** `su - alice` from root: no XDG_RUNTIME_DIR, no user bus, no /run/user/1000, no user slice. */
+function suSession(overrides: Partial<Host> = {}) {
+  const h = host({ systemdUser: false, linger: 'no', env: { PATH: '/usr/bin:/bin' }, ...overrides })
+  h.files.delete(XDG)
+  return h
+}
+const spawnCall = (w: ReturnType<typeof world>) =>
+  w.calls.find(c => c.cmd === 'sh' && c.args[1].includes('nohup setsid'))!
+
+test('su session: lingering is enabled even without a user bus, and dockerd runs in the new user manager', async () => {
+  const h = suSession({ lingerStartsManager: true })
+  const w = world(h)
+  const res = await runtime.install(w.ctx)
+  assert.equal(res.kind, 'ready', JSON.stringify(res))
+  assert.equal(res.dockerHost, SOCK)
+  assert.ok(w.calls.some(c => c.cmd === 'loginctl' && c.args.join(' ') === 'enable-linger alice'))
+  assert.equal(h.files.get(P.lingerMarker), 'alice\n')
+  const spawn = spawnCall(w)
+  assert.equal(spawn.env.XDG_RUNTIME_DIR, XDG)
+  assert.ok(
+    !spawn.args.includes('native.cgroupdriver=cgroupfs'),
+    'the systemd cgroup driver has its user slice + bus',
+  )
+  assert.equal(h.files.get(P.engineDir), `${XDG}\n`)
+})
+
+test('su session where lingering is refused: a background dockerd with the cgroupfs driver in a Kovo-owned dir', async () => {
+  const h = suSession({ linger: 'denied' })
+  const w = world(h)
+  const res = await runtime.install(w.ctx)
+  assert.equal(res.kind, 'ready', JSON.stringify(res))
+  assert.equal(res.dockerHost, `unix://${P.xdgFallback}/docker.sock`)
+  const spawn = spawnCall(w)
+  assert.equal(spawn.env.XDG_RUNTIME_DIR, P.xdgFallback)
+  const i = spawn.args.indexOf('--exec-opt')
+  assert.deepEqual(spawn.args.slice(i, i + 2), ['--exec-opt', 'native.cgroupdriver=cgroupfs'])
+  assert.equal(h.files.get(P.engineDir), `${P.xdgFallback}\n`)
+})
+
+test('a live dockerd keeps answering at its recorded runtime dir after /run/user/<uid> appears', async () => {
+  const h = rebootedHost({
+    env: { PATH: '/usr/bin:/bin' },
+    runningEngine: `unix://${P.xdgFallback}/docker.sock`,
+  })
+  h.files.set(P.pidfile, '4242\n')
+  h.files.set(P.engineDir, `${P.xdgFallback}\n`)
+  const w = world(h)
+  const res = await runtime.ensureRunning(w.ctx)
+  assert.equal(res.kind, 'ready', JSON.stringify(res))
+  assert.equal(res.dockerHost, `unix://${P.xdgFallback}/docker.sock`)
+  assert.ok(
+    !w.calls.some(c => c.cmd === 'kill' || (c.cmd === 'sh' && c.args[1].includes('nohup setsid'))),
+  )
+})
+
+test('runtime dir moved under a live dockerd that does not answer: Kovo stops it and restarts it at the new dir', async () => {
+  const h = rebootedHost({ env: { PATH: '/usr/bin:/bin' } })
+  h.files.set(P.pidfile, '4242\n')
+  h.files.set(P.engineDir, `${P.xdgFallback}\n`)
+  h.files.set('/proc/4242/cmdline', `${P.dockerdRootless}\0--data-root`)
+  const w = world(h)
+  const res = await runtime.ensureRunning(w.ctx)
+  assert.equal(res.kind, 'ready', JSON.stringify(res))
+  assert.equal(res.dockerHost, SOCK)
+  assert.ok(w.calls.some(c => c.cmd === 'kill' && c.args.join(' ') === '-TERM 4242'))
+  assert.equal(spawnCall(w).env.XDG_RUNTIME_DIR, XDG)
+  assert.equal(h.files.get(P.engineDir), `${XDG}\n`)
+})
+
+test('/dev/kvm exists but is denied: the kvm-group route to the Kovo VM comes first, with the literal user name', async () => {
+  const h = host({ kvm: 'EACCES', commands: new Set(['iptables', 'tar', 'apt-get']) })
+  const res = await runtime.install(world(h).ctx)
+  assert.equal(res.kind, 'needs_human')
+  assert.match(
+    res.action,
+    /^Quickest: use the Kovo VM .*`sudo usermod -aG kvm alice` once, then start a new login shell \(`su - alice`\).*`kovo setup --runtime vm --json`.*Or: Run `sudo sh /,
+  )
+  assert.doesNotMatch(res.action, /\$USER/)
+
+  const plain = await runtime.install(
+    world(host({ commands: new Set(['iptables', 'tar', 'apt-get']) })).ctx,
+  )
+  assert.match(plain.action, /^Run `sudo sh /, 'no /dev/kvm: only the sandbox script')
+
+  const stuck = host({
+    kvm: 'EACCES',
+    linger: 'denied',
+    dockerdComesUp: false,
+    dockerdLog: 'some engine error',
+  })
+  const blocked = await runtime.install(world(stuck).ctx)
+  assert.equal(blocked.kind, 'blocked')
+  assert.equal(blocked.remediation[0].command, 'kovo setup --runtime vm --json')
+  assert.match(blocked.remediation[0].title, /usermod -aG kvm alice/)
 })
