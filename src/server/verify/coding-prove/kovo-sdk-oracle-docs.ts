@@ -11,7 +11,7 @@ import {
   type OracleModeSpec,
   type OracleSpec,
 } from './oracle-spec-registry.ts'
-import { modeRoles } from './sdk-exchange-roles.ts'
+import { modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC } from './sdk-surface-spec.ts'
 
 /** The per-oracle docs' directory under `/kovo-sdk`. */

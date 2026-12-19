@@ -341,6 +341,13 @@ export const KIS_RUN_STORAGE_CEILING_BYTES = 512 * 1024 * 1024 // kovo-cap: phys
 export const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024 // kovo-cap: physical: per-capsule KIS JSON ceiling
 
 /**
+ * Physical zip-bomb ceiling on the archive members KIS sanitization inflates to scan a binary response for secrets
+ * (32 MiB, equal to the kernel's own binary export decode ceiling, so every member the kernel can read is scanned).
+ * Past it the member stays unscanned and the bytes are withheld (`withheld` custody, fail closed), never persisted.
+ */
+export const KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: KIS archive member inflate ceiling
+
+/**
  * C95 M2 soundness bar (not a runtime cap): a `TypedStateDelta` confirms only when its host-randomized alternation
  * rounds carry at least this many bits, the entropy of one 128-bit string `mutationCanary`. Each round credits
  * `floor(log2(|domain| - 1))` bits; boolean / enum toggles are refused (M6B). The pure kernel mirrors it in

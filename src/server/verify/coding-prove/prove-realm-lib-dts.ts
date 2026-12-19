@@ -55,5 +55,6 @@ interface ArrayBuffer {}
 interface ArrayBufferView {}
 interface Uint8Array<T = ArrayBuffer> {}
 interface Blob {}
+interface File extends Blob {}
 interface URLSearchParams {}
 `

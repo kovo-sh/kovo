@@ -71,10 +71,10 @@ test('an orphan-sweep derived lease does not fence the owner pushing a new file 
   const scope = scopeOrphanTicket(dir, ticket())
   assert.equal(scope.kind, 'derived')
   if (scope.kind !== 'derived') return
-  assert.deepEqual(scope.entry.lease.globs, ['src/a.ts'])
+  assert.deepEqual(scope.lease.globs, ['src/a.ts'])
   assert.equal(
     q.withQueue(file, (doc: { entries: QueueEntry[] }) =>
-      recordDerivedLease(doc.entries, scope.entry),
+      recordDerivedLease(doc.entries, BRANCH, scope.lease),
     ),
     true,
   )

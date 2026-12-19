@@ -75,6 +75,8 @@ describe('prove-reject-guidance', () => {
     const base: FactsOf<'role_premise_gap'> = {
       kind: 'role_premise_gap',
       probeMethod: 'POST',
+      probePath: "/fixture-a/it's",
+      probePersona: 'member',
       denialWitnessCount: 2,
       unresolved: null,
       writeDenialWitnesses: 0,
@@ -84,7 +86,7 @@ describe('prove-reject-guidance', () => {
     }
     assert.deepEqual(rejectGuidanceOf(base).fix, [])
     assert.deepEqual(rejectGuidanceOf({ ...base, denialWitnessCount: 0 }).fix, [
-      "kovo-run --premise 'POST <path>' --as <probe persona>",
+      "kovo-run --premise 'POST /fixture-a/it'\\''s' --as 'member'",
     ])
     const pivot = { route: 'cross_tenant_write', mode: 'write' as const, peers: ['bob'] }
     assert.deepEqual(rejectGuidanceOf({ ...base, peerPivot: pivot }).fix, [

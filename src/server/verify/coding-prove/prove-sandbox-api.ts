@@ -5,7 +5,7 @@
  * Misuse raises `ProveSandboxApiMisuseError` carrying the exact usage signature so the host classifies it as `sandbox_api_misuse` instead of an opaque `script_error`.
  */
 
-import { isNativeError, isPromise, isProxy, isUint8Array } from 'node:util/types'
+import { isNativeError, isPromise, isUint8Array } from 'node:util/types'
 import { type Context, Script } from 'node:vm'
 
 import type { RuntimeCsrfMode } from '../../core/ports/kovo-scan-runtime.ts'
@@ -17,20 +17,20 @@ import { ProveHttpBodyError } from './prove-http-body.ts'
 import type { ProveResponseView } from './prove-response-helpers.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
+import { installProveBinaryRealm, realmGuard } from './prove-sandbox-binary.ts'
 import {
-  installProveBinaryRealm,
-  isRealmBinaryShim,
+  carrierSearchParamsOf,
+  HTTP_CARRIER_HANDLES,
   realmBodyCarrierOf,
-  realmGuard,
-} from './prove-sandbox-binary.ts'
+  realmSearchParamsInitOf,
+  registerRealmSearchParams,
+} from './prove-form-carriers.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
 import { materializeRealmArgument, realmArgumentIdentity } from './vm-rejection-scope.ts'
 import {
   NO_REALM_HANDLES,
-  realmShimHandles,
   registerRealmShimPrototype,
   snapshotRealmInput,
-  type RealmSnapshotKey,
 } from './prove-realm-snapshot.ts'
 import {
   binaryCarrierBodyOf,
@@ -42,7 +42,6 @@ import { tryParseJson } from './prove-handle-subst.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import { noteRealmCopy } from './prove-realm-copy-identity.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import {
   encodeRequestBody,
   headerKeyOf,
@@ -184,27 +183,6 @@ function isPrimitive(v: unknown): v is string | number | boolean | bigint {
   return ['string', 'number', 'boolean', 'bigint'].includes(typeof v)
 }
 
-/** The host instance behind a sandbox-realm `URLSearchParams` shim, or a host `URLSearchParams` itself. Trap-free on
- *  any value: a registry lookup, then one `isProxy`-guarded prototype step (never `instanceof`, whose prototype walk
- *  runs a script `getPrototypeOf` trap on the host queue). */
-function hostSearchParamsOf(v: unknown): URLSearchParams | undefined {
-  if (v === null || typeof v !== 'object') return undefined
-  const shimHost = SEARCH_PARAMS_OF_SHIM.get(v)
-  if (shimHost !== undefined) return shimHost
-  return !isProxy(v) && Reflect.getPrototypeOf(v) === URLSearchParams.prototype
-    ? (v as URLSearchParams)
-    : undefined
-}
-
-/** `v` and every link of its prototype chain are non-Proxy objects, so any later chain walk (`instanceof`) is
- *  trap-free. Finite: an ordinary chain cannot cycle, and the walk stops at the first Proxy. */
-function hasProxyFreeChain(v: object): boolean {
-  for (let link: object | null = v; link !== null; link = Reflect.getPrototypeOf(link)) {
-    if (isProxy(link)) return false
-  }
-  return true
-}
-
 /** Shared-encoder / byte-body refusals surface as `sandbox_api_misuse` (or the byte refusal's own reason). */
 function asMisuse<T>(fn: () => T): T {
   try {
@@ -246,7 +224,7 @@ function normalizeBody(
   return asMisuse(() =>
     encodeRequestBody(realmBodyCarrierOf(raw, headers), headers, {
       binary: r => binaryCarrierBodyOf(r, byteBodies),
-      searchParams: hostSearchParamsOf,
+      searchParams: carrierSearchParamsOf,
       serializeJson: false,
     }),
   )
@@ -326,67 +304,6 @@ export function normalizeProveByteHttpCall(...args: unknown[]): NormalizedProveH
   return normalizeHttpArgs(args, true)
 }
 
-/** A request-object key whose value may name a realm handle (`args[i].body` / `.query` / `.form`). */
-type HandleCarrier = 'body' | 'query' | 'form'
-
-/** How the membrane treats a value at a request-object path: a handle a host registry resolves, or a plain copy. */
-type CarrierHandle =
-  | { readonly kind: 'search_params' }
-  | { readonly kind: 'realm_binary' }
-  | { readonly kind: 'copy'; readonly why: 'not_a_carrier' | 'unregistered' | 'proxy_in_chain' }
-
-function handleCarrierOf(path: readonly RealmSnapshotKey[]): HandleCarrier | undefined {
-  if (path.length !== 2) return undefined
-  const key = path[1]
-  return key === 'body' || key === 'query' || key === 'form' ? key : undefined
-}
-
-/** The one handle-admission decision, in trap-free order: the carrier key, then registry membership (`hostSearchParamsOf` /
- *  a `WeakMap` lookup never runs script code), then a Proxy-free prototype chain (the snapshot policy and host encoders walk it
- *  next). No script code runs on the host queue for any value at any path. */
-function carrierHandleOf(v: object, path: readonly RealmSnapshotKey[]): CarrierHandle {
-  const carrier = handleCarrierOf(path)
-  if (carrier === undefined) return { kind: 'copy', why: 'not_a_carrier' }
-  let resolved: CarrierHandle
-  switch (carrier) {
-    case 'body':
-      resolved =
-        hostSearchParamsOf(v) !== undefined
-          ? { kind: 'search_params' }
-          : isRealmBinaryShim(v)
-            ? { kind: 'realm_binary' }
-            : { kind: 'copy', why: 'unregistered' }
-      break
-    case 'query':
-    case 'form':
-      resolved =
-        hostSearchParamsOf(v) !== undefined
-          ? { kind: 'search_params' }
-          : { kind: 'copy', why: 'unregistered' }
-      break
-    default:
-      return assertNever(carrier, 'kovo.http handle carrier')
-  }
-  if (resolved.kind !== 'copy' && !hasProxyFreeChain(v))
-    return { kind: 'copy', why: 'proxy_in_chain' }
-  return resolved
-}
-
-/** Only a carrier's own host registry admits a handle by reference: params for every carrier, a realm `Blob` /
- *  `FormData` for `body` alone; every other value becomes a plain copy. */
-const HTTP_CARRIER_HANDLES = realmShimHandles((v, path) => {
-  const handle = carrierHandleOf(v, path)
-  switch (handle.kind) {
-    case 'search_params':
-    case 'realm_binary':
-      return true
-    case 'copy':
-      return false
-    default:
-      return assertNever(handle, 'kovo.http carrier handle')
-  }
-})
-
 function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): NormalizedProveHttpCall {
   // Normalizing runs on the host queue, outside the realm watchdog: only host-owned data is ever coerced below.
   const args = snapshotRealmInput(scriptArgs, 'args', HTTP_CARRIER_HANDLES, misuse) as unknown[]
@@ -406,7 +323,7 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
   const url = isSet(raw, 'query')
     ? withQueryParams(
         rawUrl,
-        asMisuse(() => searchParamsOf('query', raw['query'], hostSearchParamsOf)),
+        asMisuse(() => searchParamsOf('query', raw['query'], carrierSearchParamsOf)),
       )
     : rawUrl
   const rawHeaders = raw['headers']
@@ -504,9 +421,6 @@ export function parseStructuredProveResponse(
     extractNextActionFlightData(headers, body)
   )
 }
-
-/** Host `URLSearchParams` behind each sandbox-realm `URLSearchParams` shim (read by the `kovo.http` normalizer). */
-const SEARCH_PARAMS_OF_SHIM = new WeakMap<object, URLSearchParams>()
 
 /** Sandbox-realm toolkit, compiled inside each context. Everything the script can reach is built from the
  *  realm's OWN intrinsics, so `x.constructor.constructor` always lands on the realm `Function`, which
@@ -835,7 +749,7 @@ function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
   return {
     newParams: (init: unknown) => {
       try {
-        const host = hostSearchParamsOf(init)
+        const host = realmSearchParamsInitOf(init)
         return new URLSearchParams(
           host ?? (init as ConstructorParameters<typeof URLSearchParams>[0]),
         )
@@ -843,9 +757,7 @@ function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
         throw membrane.toRealmError(err)
       }
     },
-    registerParams: (shim: object, host: URLSearchParams) => {
-      SEARCH_PARAMS_OF_SHIM.set(shim, host)
-    },
+    registerParams: registerRealmSearchParams,
     newUrl: (shim: object, url: string, base?: string) => {
       try {
         URL_OF_SHIM.set(shim, new URL(url, base))

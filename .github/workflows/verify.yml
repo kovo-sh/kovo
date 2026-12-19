@@ -78,7 +78,6 @@ jobs:
           --require 'node scripts/check-kernel-purity.ts --strict-verdict-core'
           --require 'node scripts/check-contract-change.ts --base'
           --require 'node scripts/check-verdict-flip.ts --base'
-          --require 'node scripts/check-fix-provenance.ts --base'
           --require 'node scripts/check-no-oss-vuln-leaks.mts --base'
       # Not in the static registry: the gate runs check-unwired as its own phase and the strict-scope job
       # (`strict_scope_job` in scripts/lib/gate-strict-scope.sh, every command mirrored here) beside tsc; the
@@ -87,7 +86,6 @@ jobs:
         run: |
           node scripts/check-unwired.ts
           node scripts/check-strict-scope.ts
-          node scripts/check-strict-scope.ts --config tsconfig.scripts.json --baseline scripts/scripts-scope-baseline.json
           node scripts/check-no-new-mjs.mts
           node scripts/check-kernel-review.ts --base "$KOVO_GATE_BASE_REF"
       # Native tsc memory scales with --checkers, so the run pins its count (the ubuntu-24.04 runner's 4 vCPUs) and the

@@ -17,13 +17,11 @@
  *
  * CLI: node scripts/check-worker-brief.mjs <promptFile> [--json] [--strict-callers] [--repo-root <dir>]
  *      [--require-deliverable-check] (exit 0 ok, 1 findings, 2 usage). Seam-caller lease advisories (`SEAM_CALLER_WARN`) go to stderr
- *      and only fail the run (exit 1) under `--strict-callers`. `CHOREOGRAPHY_TWIN_ADVISORY` (a leased host
- *      choreography file with no real-wire loopback twin / `createKernel()` verification asked) never fails it.
+ *      and only fail the run (exit 1) under `--strict-callers`.
  */
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
-import { isHostChoreographyFile, isLoopbackTwinTestFile } from './lib/choreography-twin-paths.mts'
 import {
   DELIVERABLE_CHECK_HEADING,
   isCutoverStream,
@@ -50,22 +48,23 @@ const FIXTURE_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)+$/i
 const REPO_FILE_REFERENCE =
   /(?<![\w.$/\\-])(?:[\w.$-]+\/)*[\w.$-]+\.(?:ts|mts|mjs|js|json)(?![\w$/\\-]|\.[\w.$/\\-])/g
 
-function isTrackedRepoFile(path, checkedPaths) {
-  if (!checkedPaths.has(path)) {
-    const bare = !path.includes('/')
-    const repoPath = path.replace(/^\.\//, '')
-    const pathspec = bare ? `:(glob)**/${repoPath}` : `:(literal)${repoPath}`
-    const { status, stdout } = spawnSync('git', ['ls-files', '-z', '--', pathspec], {
-      cwd: new URL('../', import.meta.url),
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    })
-    checkedPaths.set(
-      path,
-      status === 0 && stdout.split('\0').some(file => (bare ? basename(file) : file) === repoPath),
-    )
-  }
-  return checkedPaths.get(path)
+/** Every tracked repo path (ONE `git ls-files -z`, read lazily once per lint call); empty when git fails. */
+function trackedRepoFiles() {
+  const { status, stdout } = spawnSync('git', ['ls-files', '-z'], {
+    cwd: new URL('../', import.meta.url),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+    maxBuffer: 256 << 20,
+  })
+  const files = status === 0 ? stdout.split('\0').filter(Boolean) : []
+  return { files: new Set(files), basenames: new Set(files.map(file => basename(file))) }
+}
+
+/** A bare filename matches any tracked file's basename; a path must be an exact tracked file. */
+function isTrackedRepoFile(path, tracked) {
+  const repoPath = path.replace(/^\.\//, '')
+  const { files, basenames } = (tracked.value ??= trackedRepoFiles())
+  return path.includes('/') ? files.has(repoPath) : basenames.has(repoPath)
 }
 
 export function formatWorkerBriefArgv(argv) {
@@ -271,7 +270,7 @@ export function lintWorkerBrief(
   const rules = [HOME_REPO_PATH_RULE, ...wording]
   const triggerTerms = new Set()
   const findings = []
-  const checkedPaths = new Map()
+  const tracked = { value: undefined }
   brief.split(/\r?\n/).forEach((line, i) => {
     const classWording = withoutTargetedFixtureSlugs(line)
     let fileReferences
@@ -283,7 +282,7 @@ export function lintWorkerBrief(
             ref =>
               ref.index <= m.index &&
               ref.index + ref[0].length >= m.index + m[0].length &&
-              isTrackedRepoFile(ref[0], checkedPaths),
+              isTrackedRepoFile(ref[0], tracked),
           )
         )
           continue
@@ -530,20 +529,7 @@ function lintSeamCallers(text, repoRoot) {
       )
     }
   }
-  return { lease, warnings }
-}
-
-// Brief asks for real-wire verification: a loopback twin, or an end-to-end run through a real createKernel().
-const TWIN_VERIFICATION_ASK = /\bloopback[\s-]twins?\b|\bcreateKernel\(\)/i
-
-/**
- * Advisory only (scripts/check-choreography-twin-coverage.ts is the gate): a leased host choreography file whose
- * brief neither leases a `tests/*loopback-twin*.test.ts` nor asks for loopback-twin / real `createKernel()`
- * verification will bounce at the gate without a twin or a `Loopback-twin-exempt:` trailer.
- */
-function lintChoreographyTwin(text, lease) {
-  if (TWIN_VERIFICATION_ASK.test(text) || lease.some(isLoopbackTwinTestFile)) return []
-  return lease.filter(isHostChoreographyFile)
+  return { warnings }
 }
 
 function parseCliArgs(argv) {
@@ -597,12 +583,6 @@ function runCli(argv, { stdout = process.stdout, stderr = process.stderr } = {})
   for (const w of seam.warnings) {
     stderr.write(`[check-worker-brief] SEAM_CALLER_WARN ${w.rule} ${w.file}: ${w.message}\n`)
   }
-  for (const file of lintChoreographyTwin(text, seam.lease)) {
-    stderr.write(
-      `[check-worker-brief] CHOREOGRAPHY_TWIN_ADVISORY ${file}: host choreography lease without a real-wire` +
-        ' loopback twin test (real HTTP + createKernel() + outer reasonCode) or a Loopback-twin-exempt: trailer plan\n',
-    )
-  }
   if (!verdict.ok) return 1
   return opts.strictCallers && seam.warnings.length > 0 ? 1 : 0
 }
@@ -616,4 +596,9 @@ function invokedDirectly() {
   }
 }
 
-if (invokedDirectly()) process.exitCode = runCli(process.argv.slice(2))
+/** CLI entry; `run-static-checks.ts` calls it in-process (no Node subprocess fork per brief). */
+export function main(argv = process.argv.slice(2)) {
+  return runCli(argv)
+}
+
+if (invokedDirectly()) process.exitCode = main(process.argv.slice(2))

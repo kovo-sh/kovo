@@ -27,7 +27,7 @@
  *    Gemini guardrail runs before placement, identically for every node. Local agy jobs split off a mixed
  *    `--pool remote` plan into a sibling local batch; each remote agy job runs as its own node-restricted batch.
  * Implement runs commit the worktree diff on the host after a clean exit (the same checkpoint as codex); a Neon
- * agent-docs author's checkpoint carries `Agent-docs-author: gemini-4-neon` (check-agent-docs-author attestation).
+ * agent-docs author's checkpoint carries `Agent-docs-author: gemini-4-neon` (agent-docs authorship attestation).
  */
 
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -37,7 +37,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { Readable } from 'node:stream'
-import { isAgentDocPath, isAgentDocsAuthorModel } from '../check-agent-docs-author.mts'
+import { isAgentDocPath, isAgentDocsAuthorModel } from './agent-docs-dispatch.mts'
 import {
   AGY_LOCAL_ONLY_REASON,
   agyPlacementLine as agyPlacementLineOf,
@@ -291,7 +291,7 @@ export function applyGeminiOptIns(opts: Record<string, unknown> & { jobs: Gemini
     for (const j of opts[key] === true ? opts.jobs : []) if (isAgyModel(j.model)) j[key] = true
 }
 
-/** A Gemini model allowed to author agent docs (check-agent-docs-author NEON_AUTHORS), by alias or id. */
+/** A Gemini model allowed to author agent docs (agent-docs-dispatch.mts NEON_AUTHORS), by alias or id. */
 export function isGeminiAgentDocsAuthor(model: string): boolean {
   return isAgentDocsAuthorModel(resolveAgyModel(model)?.model ?? '')
 }

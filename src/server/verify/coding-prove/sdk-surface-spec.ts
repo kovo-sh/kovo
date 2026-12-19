@@ -429,7 +429,9 @@ const BIND_PARAM_TYPES = {
   json: 'unknown',
 } as const
 /** `kovo.bind` slot / param declarations rendered from the binder's own key tables (one source of truth). */
-const KOVO_BIND_SLOT_LINES = [...SINGLE_SLOTS].map(k => `  ${k}?: KovoExchangeRef`).join('\n')
+const EXCHANGE_ROLE_CATALOG = exchangeRoleCatalog(EXCHANGE_ROLES)
+/** `KovoExchangeRole` tags that are no single `kovo.bind` slot (control / array / host tags): `KovoBindSlot` drops them. */
+const NON_SLOT_ROLES = Object.keys(EXCHANGE_ROLE_CATALOG).filter(r => !SINGLE_SLOTS.has(r))
 const KOVO_BIND_ARRAY_LINES = [...ARRAY_SLOTS.keys()]
   .map(k => `  ${k}?: readonly KovoExchangeRef[]`)
   .join('\n')
@@ -442,12 +444,13 @@ const SUPPORT_DECLARATIONS = `
 type KovoMintHandle = string
 interface KovoHttpOptions {
   method?: string; headers?: Record<string, string | number | boolean>
-  query?: Record<string, string | number | boolean> | URLSearchParams
+  query?: Record<string, string | number | boolean> | URLSearchParams | FormData
   cookies?: Record<string, string | number | boolean>
   /** Exactly one body carrier: body | json | form | bodyBase64 | multipart. A non-string \`body\` is encoded by the host:
-   *  URLSearchParams as a form, Uint8Array / Blob / FormData as bytes, any other object as JSON. */
+   *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
   body?: string | number | boolean | object; json?: unknown
-  form?: Record<string, string | number | boolean> | URLSearchParams
+  /** Url-encoded (a FormData File entry throws: use \`body\`). */
+  form?: Record<string, string | number | boolean> | URLSearchParams | FormData
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */
@@ -507,7 +510,10 @@ interface KovoHttp {
 type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<KovoResponse[]>
 /** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
 interface KovoUser extends KovoPersona {
-  /** No \`role\`: \`kovo.diff\` (or \`kovo.bind\`) attributes a user request to a settlement slot. */
+  /**
+   * No \`role\`: \`kovo.diff\` (or \`kovo.bind\`) attributes a user request to a settlement slot. \`csrf\` defaults to
+   * \`'auto'\` for every user, \`anon\` included (its own jar's token when it holds one).
+   */
   fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>): Promise<KovoResponse>
   secret(slot: string): string
   /**
@@ -552,8 +558,6 @@ type KovoBrowserStep =
   | { kind: 'waitForSelector'; selector: string; timeoutMs?: number }
   | { kind: 'waitForXhr'; urlPattern?: string; timeoutMs?: number }
   | { kind: 'navigate'; url: string; timeoutMs?: number }
-  /** Genuine top-level \`<form method="post">\` navigation Chromium submits from the current visit-origin page. */
-  | { kind: 'formPost'; url: string; fields: Record<string, string>; timeoutMs?: number }
   /** In-memory upload into one \`<input type="file">\` (basename names; utf8 text or canonical base64 bytes). */
   | {
       kind: 'setInputFiles'; selector: string; timeoutMs?: number
@@ -719,8 +723,9 @@ ${KOVO_BIND_PARAM_LINES}
 /** Settlement params (\`params\`, or the same known keys top-level on \`kovo.bind\`). */
 interface KovoBindParams extends KovoBindParamKeys { [key: string]: unknown }
 
-interface KovoBindSlots extends KovoBindParamKeys {
-${KOVO_BIND_SLOT_LINES}
+/** Every single-exchange \`kovo.bind\` slot: each settlement role tag but the control / array / host tags. */
+type KovoBindSlot = Exclude<KovoExchangeRole, ${unionOf(NON_SLOT_ROLES)}>
+interface KovoBindSlots extends KovoBindParamKeys, Partial<Record<KovoBindSlot, KovoExchangeRef>> {
   control?: KovoExchangeRef
 ${KOVO_BIND_ARRAY_LINES}
   /** \`'relPath:line'\` of the white-box guard. */
@@ -735,6 +740,6 @@ export const SDK_SURFACE_SPEC: KovoSdkSurfaceSpec = {
   mints: MINTS,
   typedMints: TYPED_MINT_SPECS,
   members: MEMBERS,
-  exchangeRoles: exchangeRoleCatalog(EXCHANGE_ROLES),
+  exchangeRoles: EXCHANGE_ROLE_CATALOG,
   supportDeclarations: SUPPORT_DECLARATIONS,
 }

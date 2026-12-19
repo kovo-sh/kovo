@@ -4,7 +4,7 @@
  * Scans every tracked path + working-tree content (minus public signature templates, PSL data, and lockfiles) and the
  * commit messages of `merge-base(--base, HEAD)..HEAD` plus `HEAD` itself for:
  *
- *   1. `plans` — any tracked path under top-level `plans/`.
+ *   1. `plans` — any tracked or untracked (unignored) path under top-level `plans/`.
  *   2. `upper-bound-spec` — an `upper-bound-*` real-app spec/data file (`.json`/`.yaml`/`.yml`/`.md`/`.txt`).
  *   3. `disclosure-id` — `<x>-vuln-0NN` / `decoy-0NN` case ids and day-zero disclosure markers.
  *   4. `target-token` — a word/slug token whose salted SHA-256 is in `TARGET_TOKENS` (the private benchmark and
@@ -342,22 +342,29 @@ function scanRepo(root: string, base: string, matcher: TargetMatcher): Scan {
     if (buf.subarray(0, BINARY_PROBE_BYTES).includes(0)) continue
     fileHits.push(...scanBytes(buf, path, matcher))
   }
+  // Planning ledgers are never public: an untracked (unignored) `plans/` file fails as hard as a tracked one.
+  for (const path of git(root, [
+    'ls-files',
+    '--others',
+    '--exclude-standard',
+    '-z',
+    '--',
+    'plans/',
+  ]).split('\0'))
+    if (path) fileHits.push({ kind: 'plans', where: path, line: 0, text: path })
   const fork = git(root, ['merge-base', base, 'HEAD']).trim()
-  const shas = new Set(
-    git(root, ['rev-list', `${fork}..HEAD`])
-      .split('\n')
-      .filter(Boolean),
-  )
-  shas.add(git(root, ['rev-parse', 'HEAD']).trim())
+  // ONE `git log` for every message in fork..HEAD (records `<sha>\0<body>\0`); HEAD itself when the range is empty.
+  const fmt = ['-z', '--format=%H%x00%B']
+  const logged =
+    git(root, ['log', ...fmt, `${fork}..HEAD`]) || git(root, ['log', '-1', ...fmt, 'HEAD'])
+  const parts = logged.split('\0')
   const commitHits: Hit[] = []
-  for (const sha of shas)
-    commitHits.push(
-      ...scanBytes(
-        Buffer.from(git(root, ['log', '-1', '--format=%B', sha])),
-        `commit ${sha.slice(0, 12)}`,
-        matcher,
-      ),
-    )
+  for (let i = 0; i + 1 < parts.length; i += 2) {
+    const sha = parts[i]!
+    if (!/^[0-9a-f]{40,64}$/.test(sha))
+      throw new Error(`unparsable git log record near ${JSON.stringify(sha.slice(0, 40))}`)
+    commitHits.push(...scanBytes(Buffer.from(parts[i + 1]!), `commit ${sha.slice(0, 12)}`, matcher))
+  }
   return { fileHits, commitHits, files }
 }
 
