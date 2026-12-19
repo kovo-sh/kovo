@@ -253,8 +253,15 @@ function victimAnchorOf(
 }
 
 /**
- * GEN10-W1 PRG anchor: a tagged owner create answered by a redirect (302 / 303) or another non-2xx whose custodied
- * `Location` named the created object anchors ONLY through the owner's later 2xx readback of exactly that `Location`
+ * An empty-body `201 Created`: its object is named only by its `Location`, never a body. (A `204`'s `Location` names no
+ * created object: the shared created-`Location` primitive refuses it, so a `204` create keeps its own anchor.)
+ */
+const isEmptyCreated = (e: RecordedProveExchange): boolean =>
+  e.status === 201 && e.responseBody.trim() === ''
+
+/**
+ * GEN10-W1 PRG anchor: a tagged owner create answered by a redirect (302 / 303), another non-2xx, or an empty-body
+ * `201` whose custodied `Location` named the created object anchors ONLY through the owner's later 2xx readback of exactly that `Location`
  * (same persona, tenant and credential lineage, before the probe) echoing the value the script adopted from that create
  * ({@link createdLocationReadbackOf}); the create stays in the proof window. Without such a readback the bound anchor is
  * kept verbatim (a non-2xx anchor then fails `missing_victim_setup_exchange`). The kernel judges the readback anchor.
@@ -266,7 +273,8 @@ function prgAnchorOf(
   probe: RecordedProveExchange,
 ): ReturnType<typeof victimAnchorOf> {
   const setup = bound.anchor
-  if (!setup || setup.status < 300 || adoptedHit?.exchangeId !== setup.exchangeId) return bound
+  if (!setup || adoptedHit?.exchangeId !== setup.exchangeId) return bound
+  if (setup.status < 300 && !isEmptyCreated(setup)) return bound
   const readback = createdLocationReadbackOf(exchanges, setup, probe, adoptedHit.value)
   return readback ? { anchor: readback, create: setup } : bound
 }

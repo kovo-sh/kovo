@@ -13,7 +13,7 @@ import { selectSettlementProbe } from '../src/server/verify/coding-prove/prove-t
 
 describe('missing_role_restriction_premise hint facts', () => {
   const reason = 'no role premise'
-  it('prints probe=<METHOD> <template> status=403 and probe_denied_by_target', () => {
+  it('prints probe=<METHOD> <template> status=403 as raw facts', () => {
     const hint = missingPremiseHint(
       reason,
       { method: 'patch', template: '/api/teams/{id}', status: 403 },
