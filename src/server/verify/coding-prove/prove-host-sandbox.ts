@@ -90,7 +90,7 @@ import {
   stampScriptCall,
 } from './unsat-callsite-table.ts'
 import { roundMintApi } from './prove-host-mints.ts'
-import { kovoDiffApi } from './prove-diff.ts'
+import { kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
 import {
   beginScopedSeries,
   recordScopedExchange,
@@ -292,9 +292,12 @@ export function openRoundSandbox(
   readonly scope: VmRejectionScope
   /** The round's `afterEach` cleanup failures (filled during the cleanup phase, after the verdict settled). */
   readonly cleanupWarnings: readonly ProofCleanupWarning[]
+  /** Every completed `kovo.diff` call of the round, in call order (explore auto-settlement reads them). */
+  readonly diffCalls: readonly DiffCallRecord[]
 } {
   const roundAbort = new AbortController()
   const cleanupWarnings: ProofCleanupWarning[] = []
+  const diffCalls: DiffCallRecord[] = []
   const plan = roundSessionPlan(round, sessionSeq, input)
   const state: RoundState = {
     round,
@@ -513,6 +516,8 @@ export function openRoundSandbox(
       afterEach: registerCleanup,
       bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),
       view,
+      isOwnerCanary: handle => state.mints.get(handle)?.kind === 'victimCanary',
+      record: c => diffCalls.push(c),
     }),
     mint,
     ws: (...args: unknown[]) => callGate(() => runProveWebsocket(core, args, state)),
@@ -592,5 +597,5 @@ export function openRoundSandbox(
     assertNoSyncCapture('another async kovo.* capability')
     return roundGate(op)
   }
-  return { state, roundAbort, vmContext, scope, cleanupWarnings }
+  return { state, roundAbort, vmContext, scope, cleanupWarnings, diffCalls }
 }

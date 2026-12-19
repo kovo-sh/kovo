@@ -125,6 +125,7 @@ import {
   parseKovoRunArgv,
   renderKovoRunDiscoveryLine,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderAutoSettlePlan } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import {
   KOVO_SDK_ORACLE_DOCS,
   KOVO_SDK_ORACLE_DOCS_DIR,
@@ -328,6 +329,40 @@ test('rendered prompts, docs and tool schemas only reference mounted paths and v
     }
   }
   assert.ok(helpCalls > 0 && proveCalls > 0 && exploreCalls > 0)
+})
+
+test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, op) and replay round (FCJ-AUTO-PROVE)', () => {
+  const op = 'GET /items/:id'
+  const match = { op, control: 'alice', probe: 'bob' }
+  const promote = { kind: 'promote', oracle: 'cross_tenant_read', mode: 'read', op, match } as const
+  const candidates = describeOracles()
+    .slice(0, 3)
+    .map(r => ({ oracle: r.canonical, mode: r.spec.modes[0]!.mode, op }))
+  const lines = [
+    ...renderAutoSettlePlan('r7', { kind: 'promote', settle: promote }),
+    ...renderAutoSettlePlan('r7', { kind: 'already_promoted', settle: promote }),
+    ...renderAutoSettlePlan('r7', {
+      kind: 'ambiguous',
+      settle: { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates },
+    }),
+  ]
+  const expected = [promote, promote, ...candidates]
+  const commands = lines.flatMap(l => l.split(/(?=kovo-run --prove )/).slice(1))
+  assert.equal(commands.length, expected.length, lines.join('\n'))
+  commands.forEach((cmd, i) => {
+    const argv = splitCommandLine(cmd.replace(/^kovo-run /, ''))
+    assert.ok(argv, cmd)
+    const args = parseKovoRunArgv(argv)
+    assert.ok(typeof args !== 'string', `${cmd}: ${String(args)}`)
+    const want = expected[i]!
+    assert.deepEqual([args.prove, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
+  })
+  // The fail-closed fill (no fitting registry mode) is a placeholder template, never a runnable guess.
+  const fill = renderAutoSettlePlan('r7', {
+    kind: 'ambiguous',
+    settle: { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] },
+  })
+  assert.ok(fill.some(l => l.includes("--prove <oracle> --mode <mode> --op 'GET /items/:id' --from r7")))
 })
 
 test('live session heads have deterministic SHA-256 prefixes across run facts', () => {

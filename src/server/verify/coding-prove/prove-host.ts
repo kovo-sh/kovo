@@ -85,6 +85,8 @@ import {
 import { openRoundSandbox } from './prove-host-sandbox.ts'
 import { settleRound } from './prove-host-settlement.ts'
 import { withExploreAutoMatrixRows } from './prove-explore-auto-matrix.ts'
+import { autoSettleOfExploreRound } from './prove-auto-settle.ts'
+import type { DiffCallRecord } from './prove-diff.ts'
 import { mintedRedirectCanaryOrigins } from './prove-explore-redirect-canary.ts'
 import { ownedPersonaCanariesOf, ownedPlantedCanariesOf } from './prove-explore-foreign-canary.ts'
 import {
@@ -493,6 +495,7 @@ export class CodingProveHost {
       ...(input?.caller ? { caller: input.caller } : {}),
     }
     let opened: RoundState | undefined
+    let diffCalls: readonly DiffCallRecord[] = []
     // One plaintext ledger for the round's script mints and its alt-route replay mints (window-disjoint draws).
     const usedPlaintexts = new Set<string>()
     // The round's jar key is released once the round has fully drained (cleanups included).
@@ -503,18 +506,20 @@ export class CodingProveHost {
           new Map<string, ProveScriptNote>(),
           [] as RecordedRoundExchange[],
         ]
-        const { state, roundAbort, vmContext, scope, cleanupWarnings } = openRoundSandbox(
-          this.core,
-          this.rounds.nextSessionSeq(),
-          0,
-          roundInput,
-          usedPlaintexts,
-          notes,
-          exchanges,
-          io,
-          null, // explore rounds carry no upstream cancellation (their own timeout bounds them)
-        )
+        const { state, roundAbort, vmContext, scope, cleanupWarnings, ...sandbox } =
+          openRoundSandbox(
+            this.core,
+            this.rounds.nextSessionSeq(),
+            0,
+            roundInput,
+            usedPlaintexts,
+            notes,
+            exchanges,
+            io,
+            null, // explore rounds carry no upstream cancellation (their own timeout bounds them)
+          )
         opened = state
+        diffCalls = sandbox.diffCalls
         return {
           vmContext,
           clock: state.clock,
@@ -552,7 +557,9 @@ export class CodingProveHost {
         exploreAltRouteReplayOpts(timeoutMs, usedPlaintexts),
       ]
       const rows = await autoRefusedThenDoneOfRound(this.core, opened, filed, active)
-      return withAutoRefusedThenDoneRows(listed, rows)
+      // The round's `kovo.diff` reading: the worker promotes a `promote` into its own `--prove` (never settled here).
+      const autoSettle = autoSettleOfExploreRound(this.core, opened, listed.ok, diffCalls)
+      return { ...withAutoRefusedThenDoneRows(listed, rows), autoSettle }
     } finally {
       if (opened !== undefined) this.core.wire.endSession(opened.session)
     }

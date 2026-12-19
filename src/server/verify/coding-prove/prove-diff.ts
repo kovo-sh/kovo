@@ -15,6 +15,11 @@
  * `beforeRead`, `afterRead`), the one authoritative slot assignment settlement reads; a preparation request inside an
  * arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched kernel still judges.
  *
+ * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle (`kovo.mint.canary({ kind:
+ * 'owner' })`) and the control's own persona sent it, that exchange is bound as `victimSetup` (the owner's planting
+ * write a tenancy settlement anchors on); any other setup stays unbound preparation. Every completed call is recorded
+ * (`DiffCallRecord`) for the host's post-round auto-settlement reading (`prove-auto-settle.ts`).
+ *
  * `teardown` is registered BEFORE `setup` runs, so it runs after settlement on every round, also when a phase throws.
  * Returns `{ control, probe }`: the response view of each arm's attributed exchange.
  */
@@ -42,6 +47,15 @@ const DIFF_KEYS = ['setup', 'observe', 'control', 'probe', 'teardown'] as const
 /** An attributed `kovo.diff` phase: the `kovo.bind` slot its one exchange is bound to. */
 type DiffArmLabel = 'control' | 'probe' | 'beforeRead' | 'afterRead'
 
+/** One completed `kovo.diff` call: the recorded exchange id each bound slot holds (`null`: slot not bound). */
+export interface DiffCallRecord {
+  readonly victimSetup: string | null
+  readonly control: string
+  readonly beforeRead: string | null
+  readonly probe: string
+  readonly afterRead: string | null
+}
+
 /** The active `kovo.diff` phase of the calling async context: the browser pages it opened. */
 interface DiffArm {
   readonly pages: KovoPage[]
@@ -62,6 +76,10 @@ export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScrip
   readonly bind: (slots: Readonly<Record<string, string>>) => void
   /** The script-visible response view of a recorded exchange of this round. */
   readonly view: (recorded: RecordedProveExchange) => unknown
+  /** True iff `handle` is one of this round's owner (`victimCanary`) canary mints. */
+  readonly isOwnerCanary: (handle: string) => boolean
+  /** Receives every completed call (after its slots are bound). */
+  readonly record: (call: DiffCallRecord) => void
 }
 
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
@@ -130,7 +148,12 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     if (teardown !== null) deps.afterEach(teardown, () => [setupValue])
     const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
     return deps.gate(async () => {
-      if (setup !== null) setupValue = unboxRealmValue((await runDiffPhase(call(setup))).value)
+      let planted: readonly RecordedProveExchange[] = []
+      if (setup !== null) {
+        const ran = await runDiffPhase(call(setup))
+        setupValue = unboxRealmValue(ran.value)
+        planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
+      }
       const slots: Record<string, string> = {}
       const attributed = async (label: DiffArmLabel, fn: ScriptCallback) => {
         const ex = attributedExchange(label, (await runDiffPhase(call(fn))).recorded)
@@ -138,10 +161,21 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         return ex
       }
       const controlEx = await attributed('control', control)
-      if (observe !== null) await attributed('beforeRead', observe)
+      const beforeEx = observe !== null ? await attributed('beforeRead', observe) : null
       const probeEx = await attributed('probe', probe)
-      if (observe !== null) await attributed('afterRead', observe)
+      const afterEx = observe !== null ? await attributed('afterRead', observe) : null
+      // The owner's one canary-planting setup write anchors settlement; several (or another persona's) stay unbound.
+      const owned = planted.length === 1 && planted[0]!.actorPersona === controlEx.actorPersona
+      const victimSetup = owned ? planted[0]!.exchangeId : null
+      if (victimSetup !== null) slots['victimSetup'] = victimSetup
       deps.bind(slots)
+      deps.record({
+        victimSetup,
+        control: controlEx.exchangeId,
+        beforeRead: beforeEx?.exchangeId ?? null,
+        probe: probeEx.exchangeId,
+        afterRead: afterEx?.exchangeId ?? null,
+      })
       return Object.freeze({ control: deps.view(controlEx), probe: deps.view(probeEx) })
     })
   }
