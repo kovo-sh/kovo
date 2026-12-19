@@ -219,17 +219,6 @@ export function worktreeConflictPaths(worktree: string): readonly string[] {
   return lines(r.out)
 }
 
-/** Conflicted paths of merging `theirs` into `ours` without a worktree; null when merge-tree itself errored. */
-export function mergeTreeConflictPaths(
-  repo: string,
-  ours: string,
-  theirs: string,
-): readonly string[] | null {
-  const r = git(repo, ['merge-tree', '--write-tree', '--name-only', '--no-messages', ours, theirs])
-  if (r.status !== 1) return null // 0 = clean (not a conflict), >1 = error
-  return lines(r.out).slice(1) // line 1 is the (conflicted) tree id
-}
-
 /** One tool run: how it ended (merge-infra-verdict ChildExit) and its failure text ('' = pass). */
 function spawnTool(cmd: readonly string[], extra: readonly string[], cwd: string, env: Env) {
   const r = spawnSync(cmd[0]!, [...cmd.slice(1), ...extra], {

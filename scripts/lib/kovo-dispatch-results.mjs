@@ -663,11 +663,15 @@ export async function runJobDone(argv, deps = {}) {
 
   // An exit-0 implement job with no own content is a typed NoCommitsOutcome (no-commits-outcome.mts): only a
   // host-verified `already-on-main` settles exit 0 (no merge: the tree is already there); the rest fail closed (BH43).
-  const branchMissing =
-    job.mode === 'implement' &&
-    result.exit === 0 &&
-    job.branch &&
-    isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
+  // An inconclusive check (git named no verdict) never settles the branch empty: it proceeds to the gates below,
+  // whose own git seams defer on the same fault.
+  const content =
+    job.mode === 'implement' && result.exit === 0 && job.branch
+      ? isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
+      : null
+  if (content?.kind === 'inconclusive')
+    say(`[kovo-dispatch] EMPTY_BRANCH_CHECK_INCONCLUSIVE job=${job.stream} fault=${content.fault}: ${content.detail}`)
+  const branchMissing = content?.kind === 'empty'
   if (branchMissing) {
     const ncDeps = {
       repoRoot: ctx.repoRoot,

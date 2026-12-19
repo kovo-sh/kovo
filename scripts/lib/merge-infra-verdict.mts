@@ -391,6 +391,8 @@ export const MERGE_INFRA_FAULT_TAG = 'MERGE_INFRA_FAULT'
 export function infraFaultLine(o: {
   readonly site:
     | 'gate'
+    | 'compose'
+    | 'preflight_merge'
     | 'preflight_review'
     | 'landing_review'
     | 'landing_push'

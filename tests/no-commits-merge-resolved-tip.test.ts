@@ -31,7 +31,7 @@ describe('merge-resolved tip', () => {
   it('own commits + main merge with an equal tree and NO manifest is unverified, never exit 0', async () => {
     const f = mergeResolved()
     const j = f.job(f.brief(null), ['src/**'])
-    assert.equal(isEmptyImplementBranch(j, f.repo, f.deps.git), true)
+    assert.equal(isEmptyImplementBranch(j, f.repo, f.deps.git).kind, 'empty')
     const out = await classifyNoCommits(j, null, f.deps)
     assert.equal(out.kind, 'unverified')
     assert.equal(noCommitsResult(out).exit, 1)

@@ -32,8 +32,8 @@
  * test) is appended and `merge-queue-daemon.mjs --status` reports it (`forceLandStatusLines`; a torn or malformed row
  * is reported as such, never fatal to `--status`). A ledger / bus write failing after the landing warns, exit 0: the
  * landing stands. A landing the publisher refuses is a refusal too (`conflict`, `tip_infra`, `landing_<kind>`), with
- * nothing ledgered; an origin outage exits 75 (retriable, merge-infra-verdict `outcomeExitCode`), every other
- * refusal 1.
+ * nothing ledgered; an origin outage or a compose git fault exits 75 (retriable, merge-infra-verdict
+ * `outcomeExitCode`), every other refusal 1.
  *
  * A `failed` ticket whose head is already in main is one of two facts (`HeadOnMain`), never inferred from ancestry
  * alone: an unsettled landing (a run that died, or whose settle failed, after its push) is reconciled, the ticket
@@ -68,7 +68,7 @@ import {
   spawnRemoteSync,
 } from './merge-batch-publish.mts'
 import { git } from './merge-batch-default-gate.mts'
-import { assertNever, outcomeExitCode } from './merge-infra-verdict.mts'
+import { assertNever, type InfraFault, outcomeExitCode } from './merge-infra-verdict.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
 import { gateLogFailedTests } from './pre-enqueue-refail.mts'
 import { REVERTED_RED_STATUS } from './merge-train-red-revert.mts'
@@ -423,6 +423,12 @@ type BuildTip = (
   readonly tip: string
   readonly generatedReset: { readonly kind: string; readonly line?: string }
   readonly conflicts: readonly { readonly name: string; readonly reason: string }[]
+  /** Members whose compose step named no git verdict (merge-batch-git-verdict.mts): retriable, never a conflict. */
+  readonly faults: readonly {
+    readonly name: string
+    readonly fault: InfraFault
+    readonly detail: string
+  }[]
 }
 
 const USAGE =
@@ -474,6 +480,14 @@ export async function forceLandCli(
   const t = check.ticket
   const baseSha = gitIn(repo, ['rev-parse', '--verify', `refs/heads/${BASE}^{commit}`]).out
   const built = (await deps.loadBuildTip())(repo, baseSha, [{ name: branch, sha: t.sha }])
+  // A compose git that named no verdict refuses retriably (exit 75), before any conflict verdict is read.
+  const [f] = built.faults
+  if (f)
+    return refuse(
+      'tip_infra',
+      `${f.name}: ${f.fault}: ${f.detail}`,
+      outcomeExitCode({ kind: 'infra_fault', fault: f.fault, detail: f.detail }),
+    )
   if (built.conflicts.length)
     return refuse('conflict', built.conflicts.map(c => `${c.name}: ${c.reason}`).join('; '))
   if (built.generatedReset.kind === 'infra_fault')
