@@ -154,6 +154,23 @@ function bodyFramingOf(frame: ResponseFrame): BodyFraming | null {
   return frame.status === HTTP_NOT_MODIFIED ? BLIND_304 : null
 }
 
+/** The request line a bare status is framed under: a final-hop `GET` (never `HEAD`), no headers, no revalidation. */
+const BARE_STATUS_LINE = Object.freeze({
+  method: 'GET',
+  target: '/',
+  requestHeaders: [],
+  responseHeaders: [],
+})
+/**
+ * G9: a bare `status` (no request line) frames its response with no content only as a `204` (RFC 9110 15.3.5). A `304`
+ * or a final-hop `HEAD` frames none only through its own request line or revalidation, so a bare status never reads as
+ * either (`frameResponseWireBody` and the write-ack `framesNoContent` take the whole frame).
+ */
+export function statusFramesNoContent(status: number | null): boolean {
+  if (status === null) return false
+  return bodyFramingOf({ ...BARE_STATUS_LINE, status })?.kind === 'framing_bodiless'
+}
+
 const LOSSY_BODY: WireBody = Object.freeze({ kind: 'pre_parsed_lossy' })
 const NO_CONTENT: WireBody = Object.freeze({ kind: 'absent' })
 
