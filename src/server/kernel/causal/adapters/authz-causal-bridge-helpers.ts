@@ -22,7 +22,8 @@ import {
   type EntityHandle,
 } from '../entity-binding.ts'
 import type { ActorEntitlement, CausalEffect, CausalProofEvaluation } from '../evaluator.ts'
-import type { PeerDeniedControl } from '../cross-tenant-control.ts'
+import type { CanaryCustody, PeerDeniedControl } from '../cross-tenant-control.ts'
+import { armOrderOf, freshControls } from '../evaluator-stage-kit.ts'
 import { codecDocumentOf } from '../sealed-owner-read.ts'
 import type { NegControl, PersonaTenancy } from '../neg-control.ts'
 import type { PremiseHandoff } from '../premise-chain.ts'
@@ -61,6 +62,8 @@ export type AuthzCausalInput =
       /** Host persona custody: the victim principal's tenant relative to the actor's. */
       readonly victimTenancy: PersonaTenancy
       readonly anchor: VictimAnchor
+      /** Gap 2A Blocker 2: an owner canary's veto-only custody, or a standalone claim the kernel confirms alone. */
+      readonly canaryCustody: CanaryCustody
     })
   | (AuthzCausalCommon & {
       readonly dimension: 'intra_tenant_role'
@@ -276,6 +279,39 @@ export interface CrossTenantDeltaRequest extends CitedTypedStateDelta {
   readonly runWide: RunWideProvenance
   /** C95-S4: absent keeps principal tenancy custody only; present, the entity itself must sit in the victim's tenant. */
   readonly entityTenant?: EntityTenantBinding
+  /**
+   * Gap 2A Blocker 2: REQUIRED host custody of the round's victim canary. `owner_canary_veto` (a bound victim canary
+   * settled the round; this request only vetoes it) keeps post-probe controls; `standalone` (canary-less, confirming
+   * alone) needs every unsafe control before the probe. A decoded request naming neither fails closed.
+   */
+  readonly canaryCustody: CanaryCustody
+}
+
+type CrossTenantInput = Extract<AuthzCausalInput, { readonly dimension: 'cross_tenant' }>
+
+/** The cross-tenant spec's actor custody: the effect's own victim arm (never declared twice) and its canary custody. */
+export const victimTenancyOf = (
+  input: CrossTenantInput,
+  victim: CustodyArm,
+): ActorEntitlement<'cross_tenant'> => ({
+  kind: 'victim_tenancy',
+  victim,
+  tenancy: input.victimTenancy,
+  canaryCustody: input.canaryCustody,
+})
+
+/**
+ * Gap 2A Blocker 2: the anonymous denial (judged here, not by the evaluator) and the outsider keep the evaluator's own
+ * `armOrderOf` order; a `control_first` (standalone) claim never cites an unsafe arm after the probe.
+ */
+export function controlFirstMiss(
+  p: FactEvidenceProjection,
+  input: CrossTenantInput,
+  victim: CustodyArm,
+): Fail | null {
+  const order = armOrderOf(input.effect, victimTenancyOf(input, victim), input.probe, 'host_controls')
+  if (order.kind === 'either_side') return null
+  return freshControls(p, input.probe, [input.outsider.ctrl, input.anon], input.effect, order)
 }
 
 export type DeltaEffect = Extract<CausalEffect, { readonly kind: 'typed_state_delta' }>

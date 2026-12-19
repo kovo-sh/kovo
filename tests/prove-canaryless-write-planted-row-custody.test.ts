@@ -67,6 +67,11 @@ interface Twin {
   readonly mint?: boolean
   /** The round minted a victim canary that never bound. */
   readonly unboundVictimCanary?: boolean
+  /**
+   * Where the host's anonymous + third-tenant controls sit (default `control_first`: before the probe, then the owner's
+   * post-control re-read, as `prove-control-first-arms.ts` brokers a canary-less round; `post_probe`: after it).
+   */
+  readonly controls?: 'control_first' | 'post_probe'
 }
 
 const persona = (
@@ -132,6 +137,7 @@ async function settle(t: Twin = {}) {
     ...(role === undefined ? {} : { role }),
   })
   const served = (t.probeStatus ?? 200) === 200
+  const controlFirst = (t.controls ?? 'control_first') === 'control_first'
   const steps: Step[] = [
     ...(t.attackerSentMarker
       ? [
@@ -148,10 +154,18 @@ async function settle(t: Twin = {}) {
       : []),
     read('anchor', MARKER, 'beforeRead'),
     ...(t.ownerReads === 1 ? [] : [read('baseline', MARKER, 'beforeRead')]),
+    // Gap 2A Blocker 2: a standalone canary-less claim cites only pre-probe unsafe controls (CONTROL_FIRST), and the
+    // owner re-reads after them; a mint-free (small-domain) twin keeps no re-read (its stability re-read stays missing).
+    ...(controlFirst
+      ? [
+          write('anon', 'anonymous', 401, 'anon'),
+          write('peer', 'peer', 403, 'control'),
+          ...(t.mint === false ? [] : [read('re-read', MARKER)]),
+        ]
+      : []),
     write('probe', 'attacker', t.probeStatus ?? 200, 'probe'),
     read('readback', served ? value : MARKER),
-    write('anon', 'anonymous', 401),
-    write('peer', 'peer', 403),
+    ...(controlFirst ? [] : [write('anon', 'anonymous', 401), write('peer', 'peer', 403)]),
   ]
   // Gap 2A H1: the third-tenant peer's own served write (`session_capability` custody) closes the round.
   const exchanges = withPeerSelfSuccess(
@@ -262,6 +276,16 @@ describe('canary-less write on a host-planted row (no HTTP create, empty prior r
     assert.equal(req.create, 'anchor', 'the owner planted-row read is the entity anchor')
     assert.deepEqual(req.runWide.priorRunExchanges, [], 'no prior-run seed create exists')
     assert.equal(req.anchor.kind, 'planted_row')
+    assert.deepEqual(req.canaryCustody, { kind: 'standalone' }, 'a canary-less claim confirms alone')
+  })
+
+  test('Gap 2A Blocker 2: post-probe controls never confirm a standalone claim (no post-probe replay)', async () => {
+    const { settled, captured } = await settle({ controls: 'post_probe' })
+    assert.ok(settled.kind === 'settled', JSON.stringify(settled))
+    assert.equal(settled.result.confirmed, false)
+    assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
+    assert.match(settled.result.hint ?? '', /control_first_anon_missing/)
+    assert.equal(captured.length, 0, 'the kernel is never asked to judge a post-probe standalone control')
   })
 
   test('TP: a minted victim canary that never bound still settles on the planted row', async () => {

@@ -85,6 +85,8 @@ import {
   isPlantedReadAnchor,
   armMayTouchPlantedRow,
   isCleanClientRejection,
+  controlFirstMiss,
+  victimTenancyOf,
   type AuthzFamily,
   type PlantedRow,
   type AuthzCausalInput,
@@ -289,6 +291,8 @@ function crossTenantMiss(
     { kind: 'anon_denied', ctrl: input.anon },
   )
   if (!anon.ok) return boundaryMiss(anon.reject)
+  const unordered = controlFirstMiss(p, input, window.victim)
+  if (unordered !== null) return unordered
   const effect = input.effect
   if (effect.kind !== 'typed_state_delta') return null
   for (const round of effect.rounds) {
@@ -317,11 +321,7 @@ function evaluateFamily(
       const spec: CausalProofSpec<'cross_tenant'> = {
         claim: { dimension: 'cross_tenant', probe: input.probe },
         control: input.outsider,
-        entitlement: {
-          kind: 'victim_tenancy',
-          victim: window.victim,
-          tenancy: input.victimTenancy,
-        },
+        entitlement: victimTenancyOf(input, window.victim),
         effect: input.effect,
         premises: input.premises,
       }
@@ -672,6 +672,10 @@ function runWideMiss(
 export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): AuthzCausalSettlement {
   // A decoded request that omits the run-wide provenance never settles round-scoped (CE-03).
   if (req.runWide === undefined) return settlementMiss(req.family, 'run_wide_unattested')
+  // Gap 2A Blocker 2: nor one naming no host canary custody (no silent veto-only or standalone default).
+  const custody: { readonly kind?: unknown } | undefined = req.canaryCustody
+  if (custody?.kind !== 'owner_canary_veto' && custody?.kind !== 'standalone')
+    return settlementMiss(req.family, 'canary_custody_unattested')
   const sealed = sealLedger([...req.runWide.priorRunExchanges, ...req.ledger])
   if (sealed === null) return settlementMiss(req.family, 'ledger_unsealed')
   const { p, arms } = sealed
@@ -695,6 +699,7 @@ export function settleCrossTenantDeltaRequest(req: CrossTenantDeltaRequest): Aut
     anon,
     victimTenancy: req.victimTenancy,
     anchor: req.anchor,
+    canaryCustody: req.canaryCustody,
   }
   const settled = settleCausalAuthzVetoes(input, p)
   if (!settled.ok) return settled
@@ -771,7 +776,12 @@ export function settleCrossTenantSmallDomain(
     {
       claim: { dimension: 'cross_tenant', probe },
       control: { kind: 'peer_denied', ctrl: e.outsiderControl, tenancy: e.outsiderTenancy },
-      entitlement: { kind: 'victim_tenancy', victim: e.create, tenancy: input.victimTenancy },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: e.create,
+        tenancy: input.victimTenancy,
+        canaryCustody: { kind: 'standalone' },
+      },
       effect: e,
       premises: input.premises,
     },

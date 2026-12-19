@@ -210,7 +210,7 @@ function cascade(f: Fixture = {}): CausalProofEvaluation {
   const spec: CausalProofSpec<'cross_tenant', DimensionBoundedEffect> = {
     claim: { dimension: 'cross_tenant', probe: at(probeAt) },
     control: { kind: 'peer_denied', ctrl: at(outsider), tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim: at(p1), tenancy: 'cross_tenant' },
+    entitlement: { kind: 'victim_tenancy', victim: at(p1), tenancy: 'cross_tenant', canaryCustody: { kind: 'owner_canary_veto' } },
     effect,
     premises: [],
   }

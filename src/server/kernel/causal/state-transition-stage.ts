@@ -27,11 +27,11 @@ import {
   type SmallDomainTransitionEffect,
 } from './evaluator-helpers.ts'
 import {
-  armOrderOf,
   boundaryMiss,
   fail,
   freshControls,
   primitiveMiss,
+  smallDomainArmOrder,
   type Fail,
 } from './evaluator-stage-kit.ts'
 import {
@@ -78,7 +78,7 @@ export function smallDomainStage(
     if (!r.ok) return fail('causal_effect_unwitnessed', r)
   }
   // Gap 2A H2: both write controls precede the probe and the owner's re-read (a post-delete `404` never discharges).
-  const order = armOrderOf(e, 'cross_tenant', probe, 'host_controls')
+  const order = smallDomainArmOrder(e, 'host_controls')
   const stale = freshControls(p, probe, [e.anonControl, e.outsiderControl], e, order)
   if (stale !== null) return stale
   const miss = (reason: string): Fail =>
