@@ -230,7 +230,7 @@ export function buildP0Brief(
       ? [
           '',
           'The quoted file is a confirmation-kernel file (scripts/kernel-manifest.json): the R3-05 independent kernel',
-          'review is mandatory (rejecting bypass case + Reviewed-by trailer); never bypass it.',
+          'review is mandatory (rejecting negative-control case + Reviewed-by trailer); never skip it.',
           `Name the rejecting corpus pin \`${p0CorpusPinPattern(f.id)}\` (\`*\` = your case id prefix; the file name is`,
           'the case `id` plus `.json`): your lease holds only that corpus file-name pattern, not the whole directory.',
           '',
