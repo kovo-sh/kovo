@@ -59,7 +59,7 @@ export function hasDuplicateJsonKey(raw?: string): boolean {
       if (ch === 34) break
       end += 1
     }
-    const str = s.slice(start, end)
+    const rawStr = s.slice(start, end)
     i = end
     let j = end + 1
     while (
@@ -72,6 +72,13 @@ export function hasDuplicateJsonKey(raw?: string): boolean {
       j += 1
     const top = scopes[scopes.length - 1]
     if (top && j < s.length && s.charCodeAt(j) === 58) {
+      // Compare DECODED keys: `"sub"` and `"s\u0075b"` are one JSON member name. Malformed escape fails closed.
+      let str: string
+      try {
+        str = JSON.parse(`"${rawStr}"`) as string
+      } catch {
+        return true
+      }
       if (top.has(str)) return true
       top.add(str)
     }
