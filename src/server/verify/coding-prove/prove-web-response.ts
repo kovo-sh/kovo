@@ -249,13 +249,13 @@ function buildProveWebResponse(raw: ProveRawResponse): ProveResponseView {
   const settle = <T>(read: () => T): Promise<T> => new Promise(resolve => resolve(read()))
   const view: ProveResponseView = Object.freeze({
     status: raw.status,
-    statusText: '',
     ok: raw.status >= 200 && raw.status < 300,
-    type: 'basic' as const,
-    redirected: false,
     url: raw.url,
     headers,
     trailers: normalizeHeaders(raw.trailers),
+    statusText: '',
+    type: 'basic' as const,
+    redirected: false,
     bodyTruncated: carriesBodyTruncatedMark(headers),
     exchangeId: raw.exchangeId,
     text: (): Promise<string> => settle(() => body),
