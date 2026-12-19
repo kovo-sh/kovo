@@ -298,7 +298,12 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
     assert.equal(broker.carrierRoleOf(m.token, 'oob-imds-shape'), 'live')
 
     // The collector extracts both carriers from the composite URL; one fetch hits the live token too (early drain).
-    const collector = hostOobCollectorFromBroker(broker, 'oob-imds-shape', () => [], OOB_DIRECT_TARGET)
+    const collector = hostOobCollectorFromBroker(
+      broker,
+      'oob-imds-shape',
+      () => [],
+      OOB_DIRECT_TARGET,
+    )
     assert.deepEqual(collector.carriersIn(m.value), [imdsToken, liveToken])
     const res = await fetch(m.value, { signal: AbortSignal.timeout(2_000) })
     assert.equal(res.status, 200)
@@ -321,7 +326,12 @@ describe("kovo.mint('oobCanary', { carrier: 'imds' }) mint shape + docs", () => 
   })
 
   it('fails fast as API misuse naming KOVO_OOB_IMDS_BASE_URL without an internal metadata base', () => {
-    const port = bindBrokerOobCustody(noImdsBroker(), 'oob-imds-none', targetOrigin, OOB_DIRECT_TARGET)
+    const port = bindBrokerOobCustody(
+      noImdsBroker(),
+      'oob-imds-none',
+      targetOrigin,
+      OOB_DIRECT_TARGET,
+    )
     assert.equal(port.kind, 'bound')
     assert.deepEqual(port.internalSentinel(), { kind: 'unavailable', reason: 'not_bound' })
     assert.throws(

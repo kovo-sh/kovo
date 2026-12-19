@@ -454,7 +454,12 @@ describe('prove-host https / internal_https / internal_tcp carriers through kovo
     assert.equal(loopback.carrierRoleOf(match[2]!, 'oob-mp-shape'), 'internal')
     assert.equal(loopback.carrierRoleOf(tcp.token, 'oob-mp-shape'), 'live')
     // A public base fronts the split broker: no TLS callback listener, so `https` fails fast as misuse.
-    const splitPort = bindBrokerOobCustody(split, 'oob-mp-split-shape', targetOrigin, OOB_DIRECT_TARGET)
+    const splitPort = bindBrokerOobCustody(
+      split,
+      'oob-mp-split-shape',
+      targetOrigin,
+      OOB_DIRECT_TARGET,
+    )
     assert.equal(split.httpsBaseUrl(), null)
     assert.equal(splitPort.kind, 'bound')
     assert.throws(() => splitPort.mintOobCallback('https', SECRET_READBACK_REPLY), /TLS listener/)

@@ -44,7 +44,11 @@ export const OOB_DIRECT_TARGET: OobTargetScope = { kind: 'direct' }
  * host receipt order, and the round's final settlement).
  */
 type OobRoundDrain<W, S> =
-  | { readonly kind: 'lab_unrelayed'; readonly bases: readonly string[]; readonly probeOrigin: string }
+  | {
+      readonly kind: 'lab_unrelayed'
+      readonly bases: readonly string[]
+      readonly probeOrigin: string
+    }
   | {
       readonly kind: 'unroutable'
       readonly loopbackBases: readonly string[]

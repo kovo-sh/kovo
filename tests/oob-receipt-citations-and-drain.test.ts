@@ -179,7 +179,11 @@ describe('bounded terminal receipt citations', () => {
     assert.equal(calls.length, 1, 'the selected receipt reaches the kernel')
     const ids = receipt?.['exchangeIds'] as string[]
     assert.equal(ids.length, 32)
-    assert.deepEqual(ids.slice(0, 3), ['x-ctl', 'x-prb', 'x-r1'], 'anchors kept; the oldest poll dropped')
+    assert.deepEqual(
+      ids.slice(0, 3),
+      ['x-ctl', 'x-prb', 'x-r1'],
+      'anchors kept; the oldest poll dropped',
+    )
     assert.equal(ids.at(-1), 'x-r30', 'the newest poll is cited')
     assert.notEqual(res.reasonCode, 'receipt_citations_over_cap')
     assert.doesNotMatch(res.reasonCode, /receipt_unbuildable/)
@@ -190,7 +194,10 @@ describe('bounded terminal receipt citations', () => {
     assert.equal(calls.length, 1)
     const ids = receipt?.['exchangeIds'] as string[]
     assert.equal(ids.length, 32)
-    assert.deepEqual(ids.slice(2), Array.from({ length: 30 }, (_, i) => `x-r${88 + i}`))
+    assert.deepEqual(
+      ids.slice(2),
+      Array.from({ length: 30 }, (_, i) => `x-r${88 + i}`),
+    )
     assert.notEqual(res.reasonCode, 'receipt_citations_over_cap')
     assert.doesNotMatch(res.reasonCode, /receipt_unbuildable/)
     if (res.confirmed) assert.equal(res.receipt?.['uncitedExchanges'], 88)
@@ -245,7 +252,10 @@ describe('bounded terminal receipt citations', () => {
     }))
     const { res, calls } = settle([...controls, { id: 'x-prb', status: 200, roleTag: 'probe' }])
     assert.equal(res.reasonCode, 'receipt_citations_over_cap')
-    assert.match(res.confirmed === false ? (res.hint ?? '') : '', /recorded 34 exchanges the receipt must cite/)
+    assert.match(
+      res.confirmed === false ? (res.hint ?? '') : '',
+      /recorded 34 exchanges the receipt must cite/,
+    )
     assert.equal(calls.length, 0, 'a control that may carry the veto is never dropped')
   })
 
@@ -553,8 +563,16 @@ describe('round-close OOB drain: lab scope and the one re-settle loop', () => {
       assert.ok(out.kind === 'drained')
       return out.settled
     }
-    assert.equal(await run(n => (n < 3 ? 5 : null)), 3, 'two in-window waits, then the verdict stands')
-    assert.equal(await run(() => 60_000), 1, 'a wait past the drain window keeps the current settlement')
+    assert.equal(
+      await run(n => (n < 3 ? 5 : null)),
+      3,
+      'two in-window waits, then the verdict stands',
+    )
+    assert.equal(
+      await run(() => 60_000),
+      1,
+      'a wait past the drain window keeps the current settlement',
+    )
   })
 })
 
@@ -635,11 +653,21 @@ const VERDICTS: readonly [string, HostOobPeerAttestation | undefined, boolean, b
   ['no verdict', undefined, true, false],
   ['attested to this run (app container)', ATTESTED, true, true],
   ['attested to this run (worker sidecar)', { ...ATTESTED, containerId: 'c-worker' }, true, true],
-  ['attested to this run (runner / proxy container)', { ...ATTESTED, containerId: 'c-proxy' }, true, false],
+  [
+    'attested to this run (runner / proxy container)',
+    { ...ATTESTED, containerId: 'c-proxy' },
+    true,
+    false,
+  ],
   ['missing preamble', { kind: 'unattested', reason: 'missing' }, true, false],
   ['forged preamble', { kind: 'unattested', reason: 'forged' }, false, false],
   ['foreign-run preamble', { kind: 'unattested', reason: 'foreign_run' }, false, false],
-  ['attested to another run', { kind: 'attested', runId: 'other-run', containerId: 'c-app' }, false, false],
+  [
+    'attested to another run',
+    { kind: 'attested', runId: 'other-run', containerId: 'c-app' },
+    false,
+    false,
+  ],
 ]
 const SCOPES = [
   ['direct', OOB_DIRECT_TARGET, 2],
@@ -659,7 +687,10 @@ describe('peerAttestation wiring into oob_custody arms', () => {
     assert.equal(peerAttestationAdmits(ATTESTED, RUN, scope), true)
     ids = ['c-app-restarted']
     assert.equal(peerAttestationAdmits(ATTESTED, RUN, scope), false)
-    assert.equal(peerAttestationAdmits({ ...ATTESTED, containerId: 'c-app-restarted' }, RUN, scope), true)
+    assert.equal(
+      peerAttestationAdmits({ ...ATTESTED, containerId: 'c-app-restarted' }, RUN, scope),
+      true,
+    )
   })
 
   it('the broker collector carries each hit preamble verdict as recorded (absent stays absent)', () => {
@@ -686,7 +717,12 @@ describe('peerAttestation wiring into oob_custody arms', () => {
       requestHeaders: {},
       startedAt: 5,
     } as never
-    const custody = hostOobCollectorFromBroker(broker, RUN, () => [fact], OOB_DIRECT_TARGET).custodyOf(token)
+    const custody = hostOobCollectorFromBroker(
+      broker,
+      RUN,
+      () => [fact],
+      OOB_DIRECT_TARGET,
+    ).custodyOf(token)
     assert.deepEqual(custody?.hits, [
       { protocol: 'http', receivedAtMs: 10, peerAttestation: forged },
       { protocol: 'http', receivedAtMs: 11 },
@@ -702,7 +738,12 @@ describe('peerAttestation wiring into oob_custody arms', () => {
   ) {
     const round = oobArmsRound(peer, controlCalledBack)
     const collector = { ...round.collector, targetScope: scope }
-    const { request } = assembleOobCustodyFromTrace('ssrf', round.log.orderedExchanges(), collector, RUN)
+    const { request } = assembleOobCustodyFromTrace(
+      'ssrf',
+      round.log.orderedExchanges(),
+      collector,
+      RUN,
+    )
     if (request.family !== 'oob_custody') assert.fail('expected an oob_custody request')
     return request.input
   }

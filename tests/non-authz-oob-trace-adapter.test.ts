@@ -56,6 +56,9 @@ describe('oob_custody Mode A/B settles over the live host OOB collector (canary 
     const c = hostOobCollectorFromBroker(b, RUN, () => log.orderedExchanges(), OOB_DIRECT_TARGET)
     assert.equal(a.hmacKey, c.hmacKey)
     assert.ok(a.hmacKey.length >= 32)
-    assert.notEqual(hostOobCollectorFromBroker(broker({}), RUN, () => [], OOB_DIRECT_TARGET).hmacKey, a.hmacKey)
+    assert.notEqual(
+      hostOobCollectorFromBroker(broker({}), RUN, () => [], OOB_DIRECT_TARGET).hmacKey,
+      a.hmacKey,
+    )
   })
 })

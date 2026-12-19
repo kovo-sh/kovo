@@ -107,7 +107,8 @@ export function boundTerminalReceiptCitations(
   const cited = new Set(anchors.map(e => e.exchangeId))
   for (const rank of FILL_ORDER) {
     const ofRank = exchanges.filter(e => e.rank === rank)
-    for (let i = ofRank.length - 1; i >= 0 && cited.size < max; i--) cited.add(ofRank[i]!.exchangeId)
+    for (let i = ofRank.length - 1; i >= 0 && cited.size < max; i--)
+      cited.add(ofRank[i]!.exchangeId)
   }
   const exchangeIds = all.filter(id => cited.has(id))
   return { kind: 'bounded', exchangeIds, oobEventIds, uncited: all.length - exchangeIds.length }

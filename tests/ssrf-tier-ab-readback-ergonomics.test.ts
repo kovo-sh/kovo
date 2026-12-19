@@ -279,7 +279,8 @@ describe('SSRF Tier A & Tier B readback ergonomics through untouched oob_custody
     const collector = hostOobCollectorFromBroker(
       fakeBroker,
       runId,
-      () => log.orderedExchanges(), OOB_DIRECT_TARGET,
+      () => log.orderedExchanges(),
+      OOB_DIRECT_TARGET,
       () => t0 + 10_000,
     )
     const assembled = assembleOobCustodyFromTrace(
