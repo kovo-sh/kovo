@@ -80,11 +80,15 @@ export function smallDomainStage(
   const after = ownerRead(p, e.ownerAfter)
   const html = after.kind === 'served' && after.document.kind === 'html_form'
   const linked = e.target.kind === 'existence' && e.target.link !== undefined
-  // CC-W1C: a collection removal's probe addresses the collection; the listing reads bind it (`judgeRehomeMove`).
-  const removal = e.target.kind === 'rehome' && e.target.move.kind === 'collection_removal'
+  // CC-W1C: a collection removal's (or birth's) probe addresses the collection; the listing reads bind it
+  // (`judgeRehomeMove`). A birth's probe names the parent only at its JSON body FK, never at a path slot.
+  const move = e.target.kind === 'rehome' ? e.target.move.kind : null
+  const birth = move === 'collection_birth'
+  const collectionMove = move === 'collection_removal' || birth
   // CC-R3: an opted-in DOM text target reads an HTML page whatever its form plane decodes to.
   const page = html || e.target.kind === 'html_dom_text'
-  const binding: TransitionReadBinding = page || linked || removal ? 'form_origin' : 'rest_resource'
+  const binding: TransitionReadBinding =
+    page || linked || collectionMove ? 'form_origin' : 'rest_resource'
   const custody = evaluateObligationTree(TRANSITION_CUSTODY[binding], p.view, { arms, groups })
   if (!custody.ok) return fail('causal_effect_unwitnessed', custody)
   // CC-R3: a REST read binds the probe's own resource key; the exact JSON delta is owed by every REST read with a JSON
@@ -134,7 +138,8 @@ export function smallDomainStage(
       ? htmlFormBindingMiss([...owner, after], e.target.fieldPath, submission)
       : null)
   if (form !== null) return miss(form)
-  const addressed = linked ? [] : [probe, e.ownerBefore, e.ownerAfter, ...reads]
+  const ownerReads = [e.ownerBefore, e.ownerAfter, ...reads]
+  const addressed = linked ? [] : birth ? ownerReads : [probe, ...ownerReads]
   const { create, entityOrigin, entityPath, ownerBefore } = e
   const entity = originEntityCustody(p, create, entityOrigin, entityPath, addressed, ownerBefore)
   if (typeof entity === 'string') return miss(entity)
