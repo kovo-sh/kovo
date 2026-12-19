@@ -309,7 +309,9 @@ function renderFile(
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
   if (text === null && index < 0) {
-    lines.push('- [new file]: not present at this HEAD or in the worktree; no outline or neighborhood yet')
+    lines.push(
+      '- [new file]: not present at this HEAD or in the worktree; no outline or neighborhood yet',
+    )
     return { lines, tests: [] }
   }
   const self = isTestPath(file) ? [file] : []

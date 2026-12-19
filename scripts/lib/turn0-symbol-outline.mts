@@ -81,12 +81,16 @@ function signatureOf(stmt: ts.Statement, sf: ts.SourceFile): string | null {
         ? callable
         : null
     if (!exported && !fn) return null
-    const names = decls.map(d => (ts.isIdentifier(d.name) ? d.name.text : collapse(d.name.getText(sf))))
+    const names = decls.map(d =>
+      ts.isIdentifier(d.name) ? d.name.text : collapse(d.name.getText(sf)),
+    )
     const tail = fn ? ` = ${modifierPrefix(fn)}(${paramList(fn.parameters)}) =>` : ''
     return `${prefix}${keyword} ${names.join(', ')}${tail}`
   }
   if (ts.isExportDeclaration(stmt) || ts.isExportAssignment(stmt)) {
-    return ts.isExportAssignment(stmt) ? 'export default' : collapse(stmt.getText(sf)).replace(/;$/, '')
+    return ts.isExportAssignment(stmt)
+      ? 'export default'
+      : collapse(stmt.getText(sf)).replace(/;$/, '')
   }
   return null
 }

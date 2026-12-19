@@ -7,7 +7,12 @@ import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { injectLeaseSectionIntoPrompt } from '../scripts/lib/dispatch-lease-prompt-inject.mts'
+import {
+  injectLeaseSectionIntoPrompt,
+  injectLeaseWithTurn0Neighborhood,
+} from '../scripts/lib/dispatch-lease-prompt-inject.mts'
+import { resolveHeadSha } from '../scripts/lib/repo-symbol-neighborhood.mts'
+import { formatNodeTestCommand, outlineTopLevelSymbols } from '../scripts/lib/turn0-symbol-outline.mts'
 import {
   type LeaseWidenRerun,
   decideLeaseWiden,
@@ -63,6 +68,82 @@ describe('soft-lease brief section', () => {
     })
     assert.equal(twice.kind, 'deduplicated')
     assert.equal(twice.promptText.match(/^## File Area Hint/gm)?.length, 1)
+  })
+})
+
+const OUTLINE_SOURCE = [
+  "import { x } from './x.ts'", // L1
+  '', // L2
+  '/** Docs are not part of the range start. */', // L3
+  'export function foo(a: number, { b }: { b: string }, ...rest: string[]): void {', // L4
+  '  void a', // L5
+  '}', // L6
+  '', // L7
+  'export interface Bar {', // L8
+  '  id: string', // L9
+  '}', // L10
+  'type Local = string', // L11
+  'const helper = async (n: number) => n', // L12
+  'const plainValue = 3', // L13
+  'export const LIMIT = 4, OTHER = 5', // L14
+  'export class Baz {}', // L15
+  "export { x as y } from './x.ts'", // L16
+  'export default foo', // L17
+].join('\n')
+
+describe('Turn-0 brief: symbol outline + exact node --test command', () => {
+  it('outlines top-level declarations with exact 1-based line ranges', () => {
+    const lines = outlineTopLevelSymbols(OUTLINE_SOURCE, 'src/a.ts').map(
+      e => `L${e.startLine}-L${e.endLine} ${e.signature}`,
+    )
+    assert.deepEqual(lines, [
+      'L4-L6 export function foo(a, {…}, ...rest)',
+      'L8-L10 export interface Bar',
+      'L11-L11 type Local',
+      'L12-L12 const helper = async (n) =>',
+      'L14-L14 export const LIMIT, OTHER',
+      'L15-L15 export class Baz',
+      "L16-L16 export { x as y } from './x.ts'",
+      'L17-L17 export default',
+    ])
+  })
+
+  it('filters the command to runnable test files, sorted and de-duplicated', () => {
+    const files = ['tests/b.test.ts', 'tests/helpers/h.ts', 'tests/a.test.mts', 'tests/b.test.ts']
+    assert.equal(formatNodeTestCommand(files), 'node --test tests/a.test.mts tests/b.test.ts')
+    assert.equal(formatNodeTestCommand(['tests/helpers/h.ts']), null)
+  })
+
+  it('LEASE_BRIEF carries line-range outlines, [new file] markers and the exact command, never vitest', t => {
+    const repoDir = join(import.meta.dirname, '..')
+    const cacheDir = mkdtempSync(join(tmpdir(), 'turn0-outline-'))
+    t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+    const headSha = resolveHeadSha(repoDir)
+    const outlined = 'scripts/lib/turn0-symbol-outline.mts'
+    // Seeded per-SHA map (a cache hit, no repo-wide build): one companion test and one non-runnable helper import it.
+    const files = [outlined, 'tests/companion.test.ts', 'tests/helpers/h.ts']
+    const map = { schema: 'kovo-symbol-map-v1', headSha, files, imports: [[], [0], [0]] }
+    writeFileSync(join(cacheDir, `${headSha}.json`), JSON.stringify(map))
+    const leasedTest = 'tests/kovo-dispatch-lease-widen.test.ts'
+    const { injection, neighborhood } = injectLeaseWithTurn0Neighborhood({
+      promptText: '# Brief',
+      lease: [outlined, 'scripts/lib/planned-not-yet-created.mts', leasedTest],
+      allowKernel: false,
+      repoDir,
+      cacheDir,
+      maxBytes: 1 << 20,
+    })
+    assert.equal(neighborhood.kind, 'appended')
+    assert.equal(neighborhood.kind === 'appended' && neighborhood.load.cache, 'hit')
+    const brief = injection.promptText
+    const entry = outlineTopLevelSymbols(readFileSync(join(repoDir, outlined), 'utf8'), outlined).find(
+      e => e.signature === 'export function formatNodeTestCommand(testFiles)',
+    )
+    assert.ok(entry)
+    assert.ok(brief.includes(`- \`L${entry.startLine}-L${entry.endLine}\` \`${entry.signature}\``))
+    assert.match(brief, /### `scripts\/lib\/planned-not-yet-created\.mts`\n- \[new file\]/)
+    assert.ok(brief.includes(`\`\`\`sh\nnode --test tests/companion.test.ts ${leasedTest}\n\`\`\``))
+    assert.doesNotMatch(brief, /vitest/i)
   })
 })
 
