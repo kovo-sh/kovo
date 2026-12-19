@@ -25,6 +25,11 @@ const SCRIPT = join(REPO_ROOT, 'scripts', 'check-zero-contention-registries.ts')
 const PINS_FILE = 'tests/kernel-parity-pin.test.ts'
 const SETTLEMENT_FILE = 'src/server/verify/coding-prove/prove-host-settlement.ts'
 const LEGACY_FREEZE_FILE = 'scripts/legacy-oracle-freeze.json'
+/** NO-SCRIPT-BLOAT shrink-only allowlists (array-literal registries). */
+const ALLOWLIST_FILES = [
+  'scripts/static-invariants/no-script-bloat.mts',
+  'scripts/lib/static-check-spawn-meter.mts',
+]
 const PINS_DECL = 'const TENANCY_PINS: Readonly<Record<string, TenancyPin>> = {\n'
 const SETTLEMENT_TABLE = '  const settlementArms: ArmedSettlementTable<Settled> = {\n'
 
@@ -68,7 +73,7 @@ function fixtureRoot(
 ): string {
   const root = mkdtempSync(join(tmpdir(), 'zero-contention-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
-  for (const rel of [PINS_FILE, SETTLEMENT_FILE, LEGACY_FREEZE_FILE]) {
+  for (const rel of [PINS_FILE, SETTLEMENT_FILE, LEGACY_FREEZE_FILE, ...ALLOWLIST_FILES]) {
     mkdirSync(dirname(join(root, rel)), { recursive: true })
     copyFileSync(join(REPO_ROOT, rel), join(root, rel))
   }

@@ -21,8 +21,13 @@
  *      surrounding `catch` that would never have run for real) is discarded. stdout+stderr are
  *      captured per check in write order; an uncaught throw is exit 1 with its stack, like Node.
  *      `process.exitCode` set by `main` is honoured and reset between checks.
- *   3. Subprocess fallback. A script without an exported `main` (or whose source cannot be read)
- *      runs as `node <script> <args>` with identical exit-code/output semantics.
+ *   3. Mandatory in-process `main` (NO-SCRIPT-BLOAT b). A registered script without an exported `main` (or whose
+ *      source cannot be read) fails closed: a silent `node <script>` fork re-loads TypeScript and re-parses the tree.
+ *      `--subprocess` (A/B timing) runs every check as `node <script> <args>` with identical exit/output semantics.
+ *   5. Structural spawn ceiling (NO-SCRIPT-BLOAT b; never a wall-clock threshold). Every in-process check's child
+ *      processes are counted (`scripts/lib/static-check-spawn-meter.mts`); more than STATIC_CHECK_SPAWN_CEILING fails
+ *      the check (0 for a pure AST check, a small constant for a git-diff one, never O(commits) / O(files)). Checks
+ *      that parse a shared file with diverging parse keys (`setParentNodes` / `jsDocParsingMode`) are warned.
  *
  *   4. Hard per-check wall clock (bls-15 D-F5, `--check-timeout-ms`, default DEFAULT_CHECK_TIMEOUT_MS). A timed-out
  *      subprocess check gets SIGTERM (SIGKILL after CHECK_KILL_GRACE_MS), reports exit 124 with a diagnostic, and the
@@ -67,6 +72,7 @@ import {
   installSharedTypescript,
 } from './lib/static-typescript-hook.mts'
 import type { CreateSourceFile, ParseCacheOptions, ParseCacheStats } from './lib/static-typescript-hook.mts'
+import { createParseKeyMonitor, installSpawnMeter, spawnCeilingBreach, type SpawnMeter } from './lib/static-check-spawn-meter.mts'
 import {
   GATE_SPECS_TIMEOUT_MS,
   missingRequiredChecks,
@@ -94,6 +100,8 @@ export interface StaticCheckResult {
   durationMs: number
   /** The check hit its wall clock (`code` is CHECK_TIMEOUT_EXIT_CODE). */
   timedOut: boolean
+  /** Child processes the in-process check launched (`null`: subprocess mode, not metered). */
+  spawns: number | null
 }
 
 /** ~16 MiB of source: all of src/server (~13.5M) shared by the server-side ratchets, ~0.5 GB heap. */
@@ -355,8 +363,18 @@ export interface RunStaticChecksOptions {
   indexOffset?: number
   /** The checkout's shared per-tree context handed to every in-process `main` (null: standalone semantics). */
   ctx: StaticCheckContext | null
+  /** Per-check child-process counter (required in-process; `null` only with `subprocess`). */
+  spawnMeter: SpawnMeter | null
+  onStart?: (spec: StaticCheckSpec) => void
   onResult?: (result: StaticCheckResult) => void
 }
+
+const noMain = (script: string): CheckRun => ({
+  code: 1,
+  output: `${script} does not export main(): every registered static check runs in-process (NO-SCRIPT-BLOAT b); ` +
+    'add `export function main(argv, ctx)` instead of a top-level CLI\n',
+  timedOut: false,
+})
 
 /**
  * Run every spec sequentially (one process, shared parse cache), in declaration order. Stops after an in-process
@@ -377,10 +395,22 @@ export async function runStaticChecks(specs: readonly StaticCheckSpec[], options
     } catch {
       source = null
     }
-    const mode: StaticCheckMode = !options.subprocess && source !== null && supportsInProcess(source) ? 'in-process' : 'subprocess'
+    const mode: StaticCheckMode = options.subprocess ? 'subprocess' : 'in-process'
+    if (mode === 'in-process' && options.spawnMeter === null) throw new Error('in-process static checks require a spawn meter')
+    options.onStart?.(spec)
+    options.spawnMeter?.take()
     const t0 = performance.now()
-    const { code, output, timedOut } =
-      mode === 'in-process' ? await runInProcess(abs, spec, timeoutMs, options.ctx) : await runSubprocess(abs, spec, rootDir, timeoutMs)
+    const run =
+      mode === 'subprocess'
+        ? await runSubprocess(abs, spec, rootDir, timeoutMs)
+        : source !== null && supportsInProcess(source)
+          ? await runInProcess(abs, spec, timeoutMs, options.ctx)
+          : noMain(spec.script)
+    const spawns = mode === 'in-process' ? options.spawnMeter!.take() : null
+    const breach = spawns === null ? null : spawnCeilingBreach(spec.script, spawns)
+    const { timedOut } = run
+    const code = breach !== null && run.code === 0 ? 1 : run.code
+    const output = breach === null ? run.output : run.output + breach
     const result: StaticCheckResult = {
       index,
       label: spec.label,
@@ -391,6 +421,7 @@ export async function runStaticChecks(specs: readonly StaticCheckSpec[], options
       output,
       durationMs: Math.round(performance.now() - t0),
       timedOut,
+      spawns,
     }
     results.push(result)
     options.onResult?.(result)
@@ -602,6 +633,7 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
   // Loaded before the shim hook, so the per-tree cache (and every typed program) parses with the real compiler.
   const shared = opts.subprocess ? null : await sharedTreeContext(process.cwd())
   const restoreNames = new Map<ts.SourceFile, string>()
+  const spawnMeter = opts.subprocess ? null : installSpawnMeter()
   const cache = createSourceFileCache(
     shared ? treeParse(shared.ctx, () => cache.stats, restoreNames) : ts.createSourceFile,
     process.cwd(),
@@ -610,7 +642,8 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
       ...(process.env.KOVO_STATIC_PARSE_CACHE_DOORKEEPER === '0' ? { admitOnRepeat: false } : {}),
     },
   )
-  if (!opts.subprocess) installSharedTypescript({ createSourceFile: cache.createSourceFile })
+  const parseKeys = createParseKeyMonitor(cache.createSourceFile, process.cwd())
+  if (!opts.subprocess) installSharedTypescript({ createSourceFile: parseKeys.createSourceFile })
 
   const logDir = opts.logDir ? resolve(opts.logDir) : null
   if (logDir) mkdirSync(logDir, { recursive: true })
@@ -626,6 +659,8 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     checkTimeoutMs: opts.checkTimeoutMs,
     indexOffset,
     ctx: shared?.ctx ?? null,
+    spawnMeter,
+    onStart: spec => parseKeys.setCheck(spec.label),
     onResult: r => {
       // A shared tree relabeled for a direct caller gets its absolute name back before the next check's programs.
       for (const [sf, name] of restoreNames) sf.fileName = name
@@ -660,6 +695,20 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
   const inProcess = results.filter(r => r.mode === 'in-process').length
   const timedOut = results.filter(r => r.timedOut).map(r => r.label)
   const notRun = specs.slice(results.length).map(s => s.label)
+  const diverged = new Map<string, { check: string; files: number; sample: { file: string; first: string; now: string } }>()
+  for (const { check, file, first, now } of parseKeys.divergences()) {
+    const d = diverged.get(check)
+    if (d) d.files += 1
+    else diverged.set(check, { check, files: 1, sample: { file, first, now } })
+  }
+  const parseKeyDivergence = [...diverged.values()]
+  for (const d of parseKeyDivergence) {
+    process.stderr.write(
+      `run-static-checks: WARN parse-key divergence: ${d.check} re-parsed ${d.files} shared file(s) with another ` +
+        `setParentNodes / jsDocParsingMode / target than their first parse (shared-cache miss; e.g. ${d.sample.file}: ` +
+        `${d.sample.first} -> ${d.sample.now})\n`,
+    )
+  }
   const status = inconclusive.length > 0 ? 'inconclusive' : failed > 0 ? 'fail' : 'pass'
   const summary = {
     status,
@@ -678,6 +727,8 @@ async function main(argv: readonly string[]): Promise<{ code: number; abandoned:
     // ASTs the per-tree cache served instead of a fresh parse (direct parses and typed programs alike).
     static_checks: { shared_program_hits: shared?.ctx.programs.stats().parse.hits ?? 0 },
     rssMb: Math.round(process.memoryUsage().rss / 1e6),
+    spawns: results.reduce((sum, r) => sum + (r.spawns ?? 0), 0),
+    parseKeyDivergence,
   }
   if (opts.json) {
     process.stdout.write(`${JSON.stringify({ ...summary, results: results.map(({ output, ...r }) => ({ ...r, outputBytes: output.length })) }, null, 2)}\n`)

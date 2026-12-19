@@ -18,6 +18,8 @@ const MANIFEST = 'scripts/legacy-oracle-freeze.json'
 const REGISTRY_FILES = [
   'tests/kernel-parity-pin.test.ts',
   'src/server/verify/coding-prove/prove-host-settlement.ts',
+  'scripts/static-invariants/no-script-bloat.mts',
+  'scripts/lib/static-check-spawn-meter.mts',
 ]
 const LEGACY_A = 'src/server/kernel/oracles/legacy-alpha.ts'
 const LEGACY_B = 'src/server/kernel/oracles/legacy-beta.ts'
@@ -246,4 +248,20 @@ test('the real checkout gates the TP scenario registry, never the retired OSS-TP
   const text = run([]).stdout
   assert.match(text, /ok {3}tp-scenarios \d+ scenario\(s\)/)
   assert.doesNotMatch(text, /oss-tp-corpus/)
+})
+
+test('the NO-SCRIPT-BLOAT allowlists are shrink-only: one more standalone check script fails closed', t => {
+  const root = fixture(t)
+  const rel = 'scripts/static-invariants/no-script-bloat.mts'
+  const text = readFileSync(join(root, rel), 'utf8')
+  const grown = text.replace(
+    'const STANDALONE_CHECK_SCRIPTS: readonly string[] = [\n',
+    "const STANDALONE_CHECK_SCRIPTS: readonly string[] = [\n  'scripts/check-new-guard.ts',\n",
+  )
+  assert.notEqual(grown, text)
+  write(root, rel, grown)
+  const res = run(['--root', root])
+  assert.equal(res.status, 1)
+  assert.match(res.stderr, /FAIL standalone-check-scripts \d+\/\d+ .*STANDALONE_CHECK_SCRIPTS has \d+ entries/)
+  assert.match(res.stderr, /static-invariants\/\*\.mts instead of a new standalone scripts\/check-\* script/)
 })
