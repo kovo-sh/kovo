@@ -567,6 +567,12 @@ export function sealBindingLedger(l: BindingLedger): SealedBindingLedger {
   return deepFreeze({ entries, refusals: structuredClone([...l.refusals]) })
 }
 
+/** One raw request header line as sent on the wire (HAR 1.2 `{ name, value }`, recorded order). */
+export interface WireHeaderLine {
+  readonly name: string
+  readonly value: string
+}
+
 /**
  * Host custody of one ledger-cited exchange: its host order span, the host-attested principal (`null`: none, e.g. a
  * lineage carrier another party sent), the sender's host role tier (`actorRole`, never a script role tag), the raw
@@ -576,7 +582,7 @@ export interface SealedBindingPrincipal {
   readonly span: HostOrderSpan
   readonly principal: PrincipalCustodyKey | null
   readonly roleTier: string | null
-  readonly wireHeaders: Readonly<Record<string, string>>
+  readonly wireHeaders: readonly WireHeaderLine[]
   readonly credentialFingerprint: string | null
 }
 
@@ -628,7 +634,7 @@ function principalsOf(l: BindingLedger): SealedBindingPrincipal[] {
         span: slot.span,
         principal: principalOf(l, e),
         roleTier: e.actorRole,
-        wireHeaders: { ...e.rawRequestHeaders },
+        wireHeaders: Object.entries(e.rawRequestHeaders).map(([name, value]) => ({ name, value })),
         credentialFingerprint: e.credentialFingerprint,
       },
     ]

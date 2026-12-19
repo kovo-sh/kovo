@@ -509,13 +509,14 @@ export function sanitizeKernelInputSnapshotWith(
     refusals: sanitizeValue(ledger.refusals, canaries) as SealedHostBindingLedger['refusals'],
     principals: ledger.principals.map(p => ({
       ...p,
-      wireHeaders: sanitizeHeaders(
-        p.wireHeaders,
-        canaries,
-        exchangeAuthHeaderPredicate({ attestedAuthHeaders: authOf.get(p.span.exchangeId) ?? [] }),
-        kernelMaskedCredential,
-        credentialValues,
-      )!,
+      wireHeaders: p.wireHeaders.map(({ name, value }) => {
+        const isPrincipalCredential = exchangeAuthHeaderPredicate({
+          attestedAuthHeaders: authOf.get(p.span.exchangeId) ?? [],
+        })
+        const h = { [name]: value }
+        const clean = sanitizeHeaders(h, canaries, isPrincipalCredential, kernelMaskedCredential, credentialValues)!
+        return { name, value: clean[name]! }
+      }),
       credentialFingerprint:
         p.credentialFingerprint === null
           ? null

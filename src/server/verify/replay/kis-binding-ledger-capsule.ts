@@ -11,8 +11,9 @@ const isOrder = (v: unknown): v is number => typeof v === 'number' && Number.isS
 const isSpan = (v: unknown): boolean =>
   isRec(v) && typeof v.exchangeId === 'string' && isOrder(v.sentOrder) && isOrder(v.doneOrder)
 const isStrOrNull = (v: unknown): boolean => v === null || typeof v === 'string'
-const isStrRecord = (v: unknown): boolean =>
-  isRec(v) && Object.values(v).every(x => typeof x === 'string')
+const isHeaderLines = (v: unknown): boolean =>
+  Array.isArray(v) &&
+  v.every(l => isRec(l) && typeof l.name === 'string' && typeof l.value === 'string')
 
 const isEntry = (v: unknown): boolean =>
   isRec(v) && isRec(v.observation) && typeof v.observation.kind === 'string' && isSpan(v.anchor)
@@ -23,7 +24,7 @@ const isPrincipal = (v: unknown): boolean =>
   isSpan(v.span) &&
   isStrOrNull(v.principal) &&
   isStrOrNull(v.roleTier) &&
-  isStrRecord(v.wireHeaders) &&
+  isHeaderLines(v.wireHeaders) &&
   isStrOrNull(v.credentialFingerprint)
 
 /** True when a persisted value is structurally a sealed host binding ledger. */

@@ -601,11 +601,14 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
           'create',
           'alice\u0000tenant-a',
           'owner',
-          { cookie: COOKIE, 'x-trace': 't-1' },
+          [
+            { name: 'cookie', value: COOKIE },
+            { name: 'x-trace', value: 't-1' },
+          ],
           'fp-alice',
         ],
-        ['read', 'alice\u0000tenant-a', 'owner', { cookie: COOKIE }, 'fp-alice'],
-        ['carrier', 'bob\u0000tenant-b', null, {}, 'fp-bob'],
+        ['read', 'alice\u0000tenant-a', 'owner', [{ name: 'cookie', value: COOKIE }], 'fp-alice'],
+        ['carrier', 'bob\u0000tenant-b', null, [], 'fp-bob'],
       ],
     )
     assert.ok(Object.isFrozen(sealed.principals[0]?.wireHeaders))
@@ -641,8 +644,8 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     const [p0, p1] = replayed?.bindingLedger?.principals ?? []
     assert.equal(p0?.roleTier, 'owner')
     assert.equal(
-      p0?.wireHeaders.cookie,
-      p1?.wireHeaders.cookie,
+      p0?.wireHeaders[0]?.value,
+      p1?.wireHeaders[0]?.value,
       'one credential stays one principal',
     )
     assert.notEqual(p0?.credentialFingerprint, 'fp-alice')
