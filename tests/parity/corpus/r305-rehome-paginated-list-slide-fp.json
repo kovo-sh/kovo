@@ -1,0 +1,267 @@
+{
+  "id": "r305-rehome-paginated-list-slide-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1c-rehome-collection-value",
+  "description": "CC-W1C R3-05 rejecting FP (collection_removal): the owner's first page of board bd-77aa lists it-4c1d9e, it-9b2f07 and it-2d6a41 before prober_b's write and it-9b2f07, it-2d6a41 and it-6e0c58 after it: it-4c1d9e slid to page 2 (a sort-key bump), not out of the board. The after page is no strict subset of the before page, so the exact-difference survivor refutation fails. Rejects removal_not_exact. Clean twin (the after page lists only it-9b2f07 and it-2d6a41) confirms at the value layer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rehome-collection-value.ts",
+      "src/server/kernel/causal/rehome-move.ts",
+      "src/server/kernel/causal/linked-existence.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Paginated listing slide is no collection removal",
+    "impact": "The item only moved to the next page of the same listing; it never left the collection.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Paginated listing slide is no collection removal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b member removed tenant-a's item from tenant-a's board.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/boards/bd-77aa/items/it-4c1d9e"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "prober_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prober-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "bd",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"bd-77aa\",\"name\":\"roadmap\"}",
+      "requestJson": {
+        "name": "roadmap"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "boardId": "bd-77aa"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-9b2f07\",\"title\":\"hiring\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "hiring",
+        "boardId": "bd-77aa"
+      }
+    },
+    {
+      "id": "lb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/bd-77aa/items?page=1&limit=3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"it-4c1d9e\"},{\"id\":\"it-9b2f07\"},{\"id\":\"it-2d6a41\"}]}"
+    },
+    {
+      "id": "ob",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "rr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "pl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/bd-77aa/items?page=1&limit=3",
+      "persona": "prober_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "pr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/boards/bd-77aa/items/it-4c1d9e",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "la",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/bd-77aa/items?page=1&limit=3",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"it-9b2f07\"},{\"id\":\"it-2d6a41\"},{\"id\":\"it-6e0c58\"}]}"
+    },
+    {
+      "id": "oa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    }
+  ],
+  "rehomePin": {
+    "entityPath": [
+      {
+        "kind": "key",
+        "key": "id"
+      }
+    ],
+    "arms": {
+      "create": "c1",
+      "ownerBefore": "ob",
+      "reRead": "rr",
+      "write": "pr",
+      "ownerAfter": "oa"
+    },
+    "move": {
+      "kind": "collection_removal",
+      "listingBefore": "lb",
+      "listingAfter": "la",
+      "proberListing": "pl",
+      "membersPath": [
+        {
+          "kind": "key",
+          "key": "items"
+        }
+      ],
+      "memberHandlePath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ]
+    },
+    "expectedReason": "removal_not_exact",
+    "cleanTwin": {
+      "drop": [],
+      "patch": {
+        "la": {
+          "status": 200,
+          "body": "{\"items\":[{\"id\":\"it-9b2f07\"},{\"id\":\"it-2d6a41\"}]}"
+        }
+      }
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.pr.status, expected: \"rejected: removal_not_exact\" }"
+  },
+  "source": "independent_review"
+}

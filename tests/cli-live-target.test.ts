@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { defaultMaxRpsPerOrigin } from '../src/domain/primitives.ts'
+import { parseSeedOrigin } from '../src/domain/project-inputs.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const load = (rel: string): Promise<any> =>
@@ -28,6 +29,7 @@ const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
 const RUN_ID = '22222222-2222-4222-8222-222222222222'
 const STAGING = 'https://staging.app-a.test'
 const PROD = 'https://app-a.test'
+const LAB_ORIGIN = 'http://shop-0123abcd-web:3000'
 type T = { after: (fn: () => unknown) => void }
 type Call = { name: string; data: any }
 
@@ -37,7 +39,9 @@ async function fakeKovo(t: T) {
     Object.keys(wire.SERVER_FN_MODULES).map((name: string) => [wire.serverFnId(name), name]),
   )
   const handlers: Record<string, (data: any) => unknown> = {
+    workspaceData: () => ({ recentRuns: [] }),
     createProject: () => ({ id: PROJECT_ID }),
+    projectData: () => ({ assets: [{ origin: LAB_ORIGIN, thirdParty: false }] }),
     createRun: () => ({ id: RUN_ID }),
     commandRun: () => ({ ok: true }),
     runData: () => ({
@@ -61,8 +65,14 @@ async function fakeKovo(t: T) {
           : Buffer.concat(chunks).toString('utf8')
       const data = wire.decodePayload(JSON.parse(raw ?? 'null')).data
       calls.push({ name: name as string, data })
+      let body: unknown
+      try {
+        body = { result: handler(data) }
+      } catch (error) {
+        body = { error: { message: (error as Error).message } }
+      }
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(wire.encodePayload({ result: handler(data) }).t))
+      res.end(JSON.stringify(wire.encodePayload(body).t))
     })
   })
   await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
@@ -73,7 +83,12 @@ async function fakeKovo(t: T) {
         server.close(() => r())
       }),
   )
-  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, calls }
+  const fail = (name: string, message: string) => {
+    handlers[name] = () => {
+      throw new Error(message)
+    }
+  }
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, calls, fail }
 }
 
 function home(t: T) {
@@ -143,7 +158,16 @@ test('first scan of a live app returns needs_human with the full question and st
     env.remediation[0].command,
     `kovo target confirm ${STAGING} --environment staging --owner-confirmed --json`,
   )
-  assert.match(env.remediation[1].text, /--staging-unavailable/)
+  assert.equal(
+    env.remediation[0].message.startsWith('Only after the user says it is staging'),
+    true,
+  )
+  assert.equal(
+    env.remediation[1].command,
+    `kovo target confirm ${STAGING} --environment production --owner-confirmed ` +
+      `--staging-unavailable "<the user's reason>" --json`,
+  )
+  assert.ok(env.remediation.every((fix: object) => !('text' in fix)))
   assert.deepEqual(
     fake.calls.map(c => c.name),
     [],
@@ -164,7 +188,7 @@ test('a staging confirmation lets the scan start with the live defaults; explici
 
   const r = await scan(dir, fake.url, STAGING)
   assert.equal(r.code, 0, r.stderr)
-  const out = JSON.parse(r.stdout)
+  const out = JSON.parse(r.stdout).data
   assert.deepEqual(out.target, { kind: 'live', environment: 'staging', origin: STAGING })
   assert.deepEqual(out.budget, { kind: 'preset', preset: 'quick', usd: 10 })
   const run = fake.calls.find(c => c.name === 'createRun')?.data
@@ -272,6 +296,21 @@ test('production needs the reason staging is unavailable and runs read-only', as
   ])
   assert.equal(refused.code, 8)
   assert.match(refused.stderr, /read-only/)
+  const refusedJson = await cli([
+    'scan',
+    '--origin',
+    PROD,
+    '--dir',
+    dir,
+    '--url',
+    tier3.url,
+    '--token',
+    TOKEN,
+    '--tier',
+    '3',
+    '--json',
+  ])
+  assert.equal(JSON.parse(refusedJson.stdout).status, 'usage')
   assert.deepEqual(
     tier3.calls.map(c => c.name),
     [],
@@ -305,15 +344,134 @@ test('a lab Kovo booted is a local_lab target: no confirmation and the standard 
   mkdirSync(join(dir, 'labs'), { recursive: true })
   writeFileSync(
     join(dir, 'labs', 'shop-0123abcd.json'),
-    JSON.stringify({ projectId: PROJECT_ID, origin: 'http://shop-0123abcd-web:3000' }),
+    JSON.stringify({ projectId: PROJECT_ID, origin: LAB_ORIGIN, hostPorts: [3000] }),
   )
+  for (const origin of [LAB_ORIGIN, 'http://127.0.0.1:3000', 'http://localhost:3000/login']) {
+    const fake = await fakeKovo(t)
+    const r = await scan(dir, fake.url, origin)
+    assert.equal(r.code, 0, r.stderr)
+    const out = JSON.parse(r.stdout).data
+    assert.deepEqual(out.target, { kind: 'local_lab' }, origin)
+    assert.equal(out.budget.preset, 'standard')
+    assert.equal(out.projectId, PROJECT_ID)
+    const run = fake.calls.find(c => c.name === 'createRun')?.data
+    assert.equal(run.projectId, PROJECT_ID, 'the scan reuses the lab project')
+    assert.equal(run.maxRpsPerOrigin, undefined)
+    assert.deepEqual(
+      fake.calls.map(c => c.name).filter(n => n === 'createProject' || n === 'addProjectAsset'),
+      [],
+      `${origin} is the lab's own origin, never a new public project`,
+    )
+  }
+  const other = await fakeKovo(t)
+  const foreign = await scan(dir, other.url, 'http://127.0.0.1:3001')
+  assert.equal(foreign.code, 8, 'a loopback port the lab does not forward is not the lab')
+})
+
+test('a live origin the server refuses is a usage envelope before the permission question', async t => {
+  const dir = home(t)
   const fake = await fakeKovo(t)
-  const r = await scan(dir, fake.url, 'http://shop-0123abcd-web:3000')
+  for (const origin of [
+    'http://127.0.0.1:5173',
+    'http://staging.app-a.test',
+    'https://staging.app-a.test:8443',
+  ]) {
+    const refused = await confirm(dir, origin, '--environment', 'staging', '--owner-confirmed')
+    assert.equal(refused.code, 8, origin)
+    assert.match(JSON.parse(refused.stdout).data.message, /public HTTPS name without a port/)
+    const r = await scan(dir, fake.url, origin)
+    assert.equal(r.code, 8, origin)
+    const env = JSON.parse(r.stdout)
+    assert.equal(env.status, 'usage')
+    assert.match(env.data.message, /kovo lab boot --json/)
+    assert.deepEqual(
+      env.remediation.map((fix: { command: string }) => fix.command),
+      ['kovo lab boot --json'],
+    )
+  }
+  assert.deepEqual(fake.calls, [], 'nothing reaches the server')
+})
+
+test('the CLI live-origin rule matches the server public seed rule', async t => {
+  const dir = home(t)
+  const origins = [
+    'https://staging.app-a.test',
+    'https://APP-A.test/x',
+    'https://localhost',
+    'https://10.0.0.1',
+    'https://app-a.test:443',
+    'https://app-a.test:8443',
+    'http://app-a.test',
+    'https://[::1]',
+    'https://xn--bcher-kva.test',
+    'https://a_b.test',
+  ]
+  for (const origin of origins) {
+    const r = await confirm(dir, origin, '--environment', 'staging', '--owner-confirmed')
+    const server = parseSeedOrigin(new URL(origin).origin, 'public', false) !== null
+    assert.equal(r.code === 0, server, `${origin}: CLI ${r.code === 0}, server ${server}`)
+  }
+})
+
+test("the production placeholder reason is refused; it must be the user's own words", async t => {
+  const dir = home(t)
+  const r = await confirm(
+    dir,
+    PROD,
+    '--environment',
+    'production',
+    '--owner-confirmed',
+    '--staging-unavailable',
+    "<the user's reason>",
+  )
+  assert.equal(r.code, 8)
+  assert.match(JSON.parse(r.stdout).data.message, /Replace/)
+})
+
+test('every scan failure with --json is exactly one kovo.agent/v1 envelope', async t => {
+  const dir = home(t)
+  const fake = await fakeKovo(t)
+  const cases: Array<[string[], number, string]> = [
+    [['scan', '--json'], 8, 'usage'],
+    [['scan', '--origin', STAGING, '--budget', 'huge', '--json'], 8, 'usage'],
+    [['scan', '--origin', STAGING, '--budget', 'quick', '--budget-usd', '5', '--json'], 8, 'usage'],
+    [['scan', '--origin', 'ftp://x.test', '--json'], 8, 'usage'],
+    [['scan', '--bogus', '--json'], 8, 'usage'],
+    [['runs', 'inspect', 'nope', '--json'], 8, 'usage'],
+  ]
+  for (const [argv, code, status] of cases) {
+    const r = await cli([...argv, '--dir', dir, '--url', fake.url, '--token', TOKEN])
+    assert.equal(r.code, code, argv.join(' '))
+    const lines = r.stdout.trim().split('\n')
+    assert.equal(lines.length, 1, `${argv.join(' ')}: one line on stdout`)
+    const env = JSON.parse(lines[0])
+    assert.equal(env.schemaVersion, 'kovo.agent/v1')
+    assert.equal(env.status, status, argv.join(' '))
+    assert.equal(env.exitCode, code)
+  }
+
+  assert.equal(
+    (await confirm(dir, STAGING, '--environment', 'staging', '--owner-confirmed')).code,
+    0,
+  )
+  const failing = await fakeKovo(t)
+  failing.fail('createProject', 'MODEL_REQUIRED: configure a model')
+  const r = await scan(dir, failing.url, STAGING)
+  assert.equal(r.code, 1)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.status, 'error')
+  assert.match(env.data.message, /createProject: MODEL_REQUIRED/)
+})
+
+test('kovo runs list --json is an envelope, also when there are no runs', async t => {
+  const dir = home(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(['runs', 'list', '--dir', dir, '--url', fake.url, '--token', TOKEN, '--json'])
   assert.equal(r.code, 0, r.stderr)
-  const out = JSON.parse(r.stdout)
-  assert.deepEqual(out.target, { kind: 'local_lab' })
-  assert.equal(out.budget.preset, 'standard')
-  assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.maxRpsPerOrigin, undefined)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.command, 'runs list')
+  assert.deepEqual(env.data.runs, [])
+  assert.match(env.data.message, /kovo scan/)
 })
 
 test('live defaults mirror the registered server budget and the guide teaches the ladder', () => {

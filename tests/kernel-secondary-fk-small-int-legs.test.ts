@@ -1,5 +1,5 @@
 /**
- * DJ-K2 small-int FK legs (`tenancy-secondary-fk-minted-int.ts`): a `401` prober denial counts only on a proven live
+ * DJ-K2 small-int FK legs (`mintedIntProof`, `support/object-binding-scope.ts`): a `401` prober denial counts only on a proven live
  * session (a later same-plane 2xx read of the prober's OWN record on the same origin + path template), a `5xx`
  * unissued-id control counts only with a no-persist listing witness, and either missing proof rejects with
  * `subReason: 'small_int_fk_unproven'`. Auto-discovers every `tests/parity/corpus/r305-sfk-small-int-*.json` pin and
@@ -92,7 +92,11 @@ function inputOf(c: PinCase, v: Variant): TenancyCanaryInput {
       method: e.method,
       path: e.pathAndQuery,
       query: {},
-      requestHeaders: p ? { authorization: p.headerValue } : {},
+      // A recorded JSON body carries its declared media type (the address surface never guesses an envelope).
+      requestHeaders: {
+        ...(p ? { authorization: p.headerValue } : {}),
+        ...(e.requestJson !== undefined ? { 'content-type': 'application/json' } : {}),
+      },
       ...(e.requestJson !== undefined ? { requestBody: e.requestJson } : {}),
       status: e.status,
       responseHeaders: { 'content-type': 'application/json' },

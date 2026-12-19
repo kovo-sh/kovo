@@ -33,10 +33,8 @@ import {
   type ChoreographyDeps,
 } from '../src/server/verify/coding-prove/prove-bracket.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
-import {
-  kovoSeedApi,
-  type FreshSeedBirth,
-} from '../src/server/verify/coding-prove/prove-role-builder.ts'
+import type { FreshSeedBirth } from '../src/server/verify/coding-prove/prove-fresh-seed-birth.ts'
+import { kovoSeedApi } from '../src/server/verify/coding-prove/prove-role-builder.ts'
 import {
   realmCallValue,
   unboxRealmValue,

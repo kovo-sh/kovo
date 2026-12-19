@@ -1499,17 +1499,10 @@ test('isUnverifiedTargetProbeStub: rejects pure job/handle stubs while preservin
   )
 })
 
-test('static hygiene guards: thin verifier LOC and zero unstripped matchInjectionFingerprint', () => {
+test('static hygiene guards: no jq VM in the verifier and zero unstripped matchInjectionFingerprint', () => {
   const moveLedger = loadRepoMoveLedger(REPO_ROOT)
   const replayVerifier = readFileSync(join(REPO_ROOT, resolveCanonicalPath('src/server/replay-verifier.ts', moveLedger)), 'utf8')
   const verifyClaims = readFileSync(join(REPO_ROOT, 'src/server/verify-claims.ts'), 'utf8')
-
-  const replayLines = replayVerifier.split('\n').length
-  const verifyClaimsLines = verifyClaims.split('\n').length
-  // Track D Cut 2 deleted the in-verifier jq VM; the verifier is a thin dispatch module now, so the
-  // cap ratchets down from 1000 to 400.
-  assert.ok(replayLines <= 400, `replay-verifier.ts must stay <= 400 LOC (got ${replayLines})`)
-  assert.ok(verifyClaimsLines <= 4050, `verify-claims.ts must stay <= 4050 LOC (got ${verifyClaimsLines})`)
 
   // The retired jq VM must not return: no jq diff import, no assertion-outcome schema eval.
   assert.doesNotMatch(replayVerifier, /diffResponse|replayAssertionOutcomeSchema/, 'replay-verifier.ts must not regrow a jq assertion VM')

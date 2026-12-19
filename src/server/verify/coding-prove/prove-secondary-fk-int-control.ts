@@ -23,7 +23,7 @@ import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
 import { mapFkLeaves, type SmallIntFkControlPremise } from './prove-secondary-fk-settlement.ts'
-import { isSmallIntFkId } from '../../kernel/oracles/tenancy-secondary-fk-minted-int.ts'
+import { isSmallIntKey as isSmallIntFkId } from '../../kernel/support/object-binding-scope.ts'
 import { foldStatus } from '../../kernel/support/typed-outcome.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.int_control'

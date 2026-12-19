@@ -18,7 +18,8 @@
  *      410 after on the same credential value and request plane with that credential still honoured afterwards, no other
  *      possibly-committed mutation by anyone in between, no 2xx read of the node once the probe was sent, an outsider's
  *      same-operation delete denied); a reference write with a per-role integer key also needs the minted-integer
- *      proofs (c) and (d).
+ *      proofs (c) and (d) (`object-binding-scope.ts`: a 5xx unissued-int control counts only with its no-persist
+ *      witness).
  * OB-W1B graph primitives: a form create whose response names no id binds through the owner's list creation bracket
  * (`object-binding-bracket.ts`); a `contained_in` anchor claim binds through the owner's multi-hop create chain
  * (`object-binding-containment.ts`; its fresh containers stand for verified path scope anchors); a query-plane integer,
@@ -364,7 +365,8 @@ function audienceOf(
   if (address.shape === 'reference' && address.identity.kind === 'role_scoped') {
     const minted =
       perTenantCollision(c.view, c.ledger, probe, node.key) ??
-      unissuedIntRefusal(c.view, c.ledger, probe, node.key)
+      unissuedIntRefusal(c.view, c.ledger, probe, node.key)?.rejection ??
+      null
     if (minted !== null) return minted
   }
   return { kind: 'audience', target, address, control }

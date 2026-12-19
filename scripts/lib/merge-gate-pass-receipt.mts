@@ -1,13 +1,14 @@
 /**
- * Merge-gate PASS suites receipt (C11). A green sharded merge gate records the exact fast suites it ran on its tip
- * tree as a `suites` TreeVerificationReceipt: the same row format, file and writer (`recordTreeAttestation`) as a
+ * Merge-gate PASS suites receipt (C11). A green merge gate (sharded, solo or unsharded) records the exact fast suites
+ * it ran on its tip tree as a `suites` TreeVerificationReceipt: the same row format, file and writer (`recordTreeAttestation`) as a
  * PRE_ENQUEUE_CHECK pass. A later gate of the identical (tip tree, base tree, gate fingerprint, toolchain) can then
  * reuse it through the exact-tree path, and a bisect / re-gate tip that merges it can reuse it through delta reuse,
  * instead of re-running every suite.
  *
- * Recorded ONLY for a verified PASS (`ok`) whose suites are provably known: the selection the sharded gate itself
- * ran (`TipPlans.shardedSuites`: a full or scoped lane, not a residual). A FAIL, an unavailable / aborted run, a
- * single-node gate (its own lane decision, its file list unknown here) or any write error records nothing.
+ * Recorded ONLY for a verified PASS (`ok`) whose suites are provably known: the tip plan's selection
+ * (`TipPlans.shardedSuites`: a full or scoped lane, not a residual) the sharded gate shipped, or for a solo /
+ * unsharded default gate only a `full`-lane plan (the whole runnable inventory its worker-gate.sh runs). A FAIL, an
+ * unavailable / aborted run, a solo scoped lane, an unplanned selection or any write error records nothing.
  */
 import type { ShardedSuites } from './merge-tip-plan.mts'
 import { recordTreeAttestation, short, type TreeGit } from './pre-enqueue-tree-attestation.mts'
@@ -16,6 +17,22 @@ type Env = Record<string, string | undefined>
 export type PassReceipt =
   | { readonly kind: 'recorded'; readonly file: string; readonly line: string }
   | { readonly kind: 'skipped'; readonly line: string }
+
+/**
+ * The suites a PASS receipt may name: the sharded gate's planned selection on any lane (it shipped exactly those
+ * files), a single-node gate's only on the `full` lane (the whole inventory its own worker-gate.sh runs).
+ */
+export function receiptSuites(
+  ran: 'sharded' | 'single_node',
+  planned: ShardedSuites | null,
+): ShardedSuites | null {
+  switch (ran) {
+    case 'sharded':
+      return planned
+    case 'single_node':
+      return planned?.lane === 'full' ? planned : null
+  }
+}
 
 /** Record the suites receipt of one merge gate outcome (never throws; `line` is its gate-log telemetry). */
 export function recordMergeGatePassReceipt(

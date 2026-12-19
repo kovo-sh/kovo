@@ -51,6 +51,8 @@ import {
 import { assessEntityRequestCustody } from './entity-request-custody.ts'
 import { probeIntent, type SmallDomainTransitionEffect } from './evaluator-helpers.ts'
 import { readFormBodyField } from './form-request-body.ts'
+import { twinLine } from './rehome-collection-value.ts'
+import { mapRehomeArms, rehomeArms } from './rehome-move.ts'
 import { codecDocumentOf, ownerRead } from './sealed-owner-read.ts'
 
 const OWNER = ['origin', 'principal'] as const
@@ -116,6 +118,7 @@ export function mapTargetArms<A, B>(
   t: SmallDomainTarget<A>,
   f: (arm: A) => B,
 ): SmallDomainTarget<B> {
+  if (t.kind === 'rehome') return { kind: 'rehome', move: mapRehomeArms(t.move, f) }
   if (t.kind === 'field' || t.link === undefined) return t
   const { childCreate, twin } = t.link
   const mapped: DependentChildLink<B> = {
@@ -130,8 +133,9 @@ export function mapTargetArms<A, B>(
   return { kind: 'existence', link: mapped }
 }
 
-/** Every dependent-link arm a target cites (none for a field or a self existence). */
+/** Every dependent-link or rehome arm a target cites (none for a field or a self existence). */
 export function targetLinkArms<A>(t: SmallDomainTarget<A>): readonly A[] {
+  if (t.kind === 'rehome') return rehomeArms(t.move)
   if (t.kind === 'field' || t.link === undefined) return []
   const { childCreate, twin } = t.link
   return [childCreate, twin.parentCreate, twin.childCreate, twin.childAfter]
@@ -154,29 +158,6 @@ function linkedRead(
   if (read.kind !== 'served' || !entityBoundAt(child, read.document).ok) return false
   const at = readCodecPath(read.document, linkPath)
   return at.ok && namesHandle(at.leaf, parent.handle)
-}
-
-/**
- * `twin`'s request line is `target`'s: the same method and query, and the same path but for each segment that is
- * `target`'s handle `from`, which reads `to` in `twin` (exact text on the raw wire: any other encoding fails closed).
- */
-function twinLine(
-  target: CustodyArm,
-  twin: CustodyArm,
-  from: EntityHandle,
-  to: EntityHandle,
-): boolean {
-  const [a, b] = [target.fact, twin.fact]
-  if (a.method.trim().toUpperCase() !== b.method.trim().toUpperCase()) return false
-  const [pathA = '', ...queryA] = a.pathAndQuery.split('?')
-  const [pathB = '', ...queryB] = b.pathAndQuery.split('?')
-  if (queryA.join('?') !== queryB.join('?')) return false
-  const [segsA, segsB] = [pathA.split('/'), pathB.split('/')]
-  const [x, y] = [String(from.value), String(to.value)]
-  return (
-    segsA.length === segsB.length &&
-    segsA.every((seg, i) => (seg === x ? segsB[i] === y : segsB[i] === seg))
-  )
 }
 
 /** The arm decodes to a read operation (a write that answers with the child's document never reads it). */
@@ -270,7 +251,7 @@ export function judgeLinkedExistence(
   e: SmallDomainTransitionEffect,
 ): LinkedExistenceResult | null {
   const t = e.target
-  if (t.kind === 'field' || t.link === undefined) return null
+  if (t.kind !== 'existence' || t.link === undefined) return null
   if (e.stability.kind !== 're_read') return no('post_control_re_read_missing')
   const { link } = t
   const arms = {

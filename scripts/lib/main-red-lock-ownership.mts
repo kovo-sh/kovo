@@ -24,7 +24,6 @@
  *   node scripts/lib/main-red-lock-ownership.mts identity --file <lock>  (one read: `<token> <inode>:<sha256>`)
  *   node scripts/lib/main-red-lock-ownership.mts clear --file <lock> --id <token>
  *   node scripts/lib/main-red-lock-ownership.mts clear --file <lock> --exact <inode>:<sha256>
- *   node scripts/lib/main-red-lock-ownership.mts clear --file <lock> --ci-run <runId>  (only a CI-sourced lock of that run)
  */
 import { createHash, randomBytes } from 'node:crypto'
 import {
@@ -46,7 +45,7 @@ export type RedLockIdentity =
   | { readonly kind: 'stamped'; readonly lockId: string }
   | { readonly kind: 'legacy'; readonly digest: string }
 
-/** main-red.lock as it is on disk: inode + exact text, its identity, and the `source=` / `sha=` / CI runId fields. */
+/** main-red.lock as it is on disk: inode + exact text, its identity, and the `source=` / `sha=` fields. */
 export interface RedLock {
   readonly ino: string
   readonly text: string
@@ -58,7 +57,6 @@ export interface RedLock {
   readonly sha: string
   /** `source=ci_check|ci_auto_heal`; false for manual `--set-red-lock` and `merge_batch_main_red` locks. */
   readonly ciSourced: boolean
-  readonly runId: string | null
 }
 
 /**
@@ -79,11 +77,10 @@ const LOCK_ID_LINE_RE = /^lockId=.*\n?/gm
 const LOCK_ID_RE = /^lockId=(rl-[0-9a-f]{24})$/m
 const TOKEN_RE = /^(?:rl-[0-9a-f]{24}|[0-9a-f]{64})$/
 const SOURCE_RE = /^source=(\S+)$/m
-const LOCK_RUN_ID_RE = /^reason=CI \S+ run #(\d+) concluded\b/m
 /**
- * CI lock writers (merge-stream red_lock_auto_clear parity): a CI verdict may retire their locks, and both stamp the
- * failing tests (`redLockFields`), so merge-train-red-revert bisects them. `ci_check`: merge-stream.sh;
- * `ci_auto_heal`: ci-auto-heal.mjs.
+ * Legacy CI lock sources (`ci_check`: merge-stream.sh, `ci_auto_heal`: ci-auto-heal.mjs). GitHub red never locks main
+ * any more: no writer stamps them; ci-auto-heal retires one still on disk (`retireCiRedLock`), and until then
+ * merge-stream's red_lock_auto_clear, a heal waiver and merge-train-red-revert keep treating it as a CI signal.
  */
 export const CI_LOCK_SOURCES: ReadonlySet<string> = new Set(['ci_check', 'ci_auto_heal'])
 
@@ -134,9 +131,8 @@ function parseRedLock(ino: string, text: string): RedLock {
     : { kind: 'legacy', digest: sha256(text) }
   const source = SOURCE_RE.exec(text)?.[1] ?? ''
   const sha = /^sha=([0-9a-f]{7,40})$/m.exec(text)?.[1] ?? ''
-  const runId = LOCK_RUN_ID_RE.exec(text)?.[1] ?? null
   const ciSourced = CI_LOCK_SOURCES.has(source)
-  return { ino, text, identity, token: redLockToken(identity), source, sha, ciSourced, runId }
+  return { ino, text, identity, token: redLockToken(identity), source, sha, ciSourced }
 }
 
 const isEnoent = (err: unknown) => (err as NodeJS.ErrnoException)?.code === 'ENOENT'
@@ -249,29 +245,17 @@ export function stampRedLock(
   }
 }
 
-/** ci-auto-heal's one ownership predicate: a CI-sourced lock that `claims` (this runId / a sha the green run covers). */
-export function ciOwnsRedLock(
-  lock: RedLock | null,
-  claims: (lock: RedLock) => boolean,
-): lock is RedLock {
-  return Boolean(lock?.ciSourced && claims(lock))
-}
-
 /**
- * Clear the snapshot `lock` iff ci-auto-heal owns it and the file still carries its id with a claim that still holds
- * (a same-id re-stamp for another CI run stays) (`dry`: report only).
+ * GitHub red never locks main: retire a legacy CI-sourced lock (`source=ci_check|ci_auto_heal`) still on disk. The
+ * lock read here is re-checked unchanged (same token, still CI-sourced) inside the atomic take before removal; a
+ * manual / operator / `merge_batch_main_red` lock, or one re-stamped meanwhile, stays (`dry`: report only). Returns
+ * the retired lock, else null.
  */
-export function clearCiRedLock(
-  lockFile: string,
-  lock: RedLock | null,
-  claims: (lock: RedLock) => boolean,
-  dry: boolean,
-): boolean {
-  if (!ciOwnsRedLock(lock, claims)) return false
-  return (
-    dry ||
-    clearOwnedRedLock(lockFile, cur => cur.token === lock.token && ciOwnsRedLock(cur, claims))
-  )
+export function retireCiRedLock(lockFile: string, dry: boolean): RedLock | null {
+  const lock = readRedLock(lockFile)
+  if (!lock?.ciSourced) return null
+  if (dry) return lock
+  return clearOwnedRedLock(lockFile, cur => cur.token === lock.token && cur.ciSourced) ? lock : null
 }
 
 /** merge-stream.sh's exact-snapshot identity (`red_lock_identity`: `<inode>:<sha256>`). */
@@ -309,21 +293,13 @@ function cli(argv: readonly string[]): number {
   if (cmd === 'clear') {
     const id = flags.get('id')
     const exact = flags.get('exact')
-    const ciRun = flags.get('ci-run')
-    if ([id, exact, ciRun].filter(v => v !== undefined).length !== 1)
-      throw new Error(
-        'clear needs exactly one of --id <token> | --exact <inode>:<sha256> | --ci-run <runId>',
-      )
+    if ((id === undefined) === (exact === undefined))
+      throw new Error('clear needs exactly one of --id <token> | --exact <inode>:<sha256>')
     if (id !== undefined && !isRedLockToken(id)) throw new Error(`invalid lock token '${id}'`)
-    if (ciRun !== undefined && !/^\d+$/.test(ciRun)) throw new Error(`invalid CI run id '${ciRun}'`)
-    // --ci-run: the writer check lives here, never in the caller's reason-text match — a lock stamped by another
-    // writer (operator hold, merge_batch_main_red) whose reason quotes the run stays.
     const cleared =
       id !== undefined
         ? clearRedLockById(file, id)
-        : exact !== undefined
-          ? clearOwnedRedLock(file, cur => exactIdentity(cur) === exact)
-          : clearCiRedLock(file, readRedLock(file), cur => cur.runId === ciRun, false)
+        : clearOwnedRedLock(file, cur => exactIdentity(cur) === exact)
     process.stdout.write(cleared ? 'cleared\n' : 'kept\n')
     return cleared ? 0 : 1
   }

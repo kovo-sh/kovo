@@ -2191,6 +2191,18 @@ const GQL_MARKER_SWAP_PIN: IntraRbacPin = {
   },
 }
 /** C68-W2-K3 (h1): Route A calibrated on `calibratedOn`; Route B's cited guard callee is `probeCallee`. */
+/**
+ * The retired C68-W2-K2 `parent_entity_read_gate` premise kind (deleted from the kernel's premise union): a legacy
+ * decoded premise of that kind still reaches premise validation and must fail closed as `unknown_premise_kind`.
+ */
+function retiredParentGatePremise(operationKey: string): IntraTenantRolePremise {
+  const retired = {
+    kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey,
+    requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
+    memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
+  }
+  return retired as unknown as IntraTenantRolePremise
+}
 function c68CalibratedPremise(calibratedOn: string, probeCallee: string, resourceId = 'rpt_9b2c41'): IntraTenantRolePremise {
   const g = (route: string, guard: string, line: number) => ({
     kind: 'single_deny_exit_capability' as const, route, guard, token: 'reports_export', file: 'internal/reports/routes.go', line,
@@ -2308,56 +2320,32 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
   },
   // C68-W2-K2 (h2 + h3): a write-gated parent (bare 204 owner PATCH) never licenses a member read of its children.
   'r305-rbac-scoped-read-write-leap-and-bare-204-fp': {
-    premise: {
-      kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'GET /api/projects/prj_8f3a21/secrets',
-      requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
-    },
+    premise: retiredParentGatePremise('GET /api/projects/prj_8f3a21/secrets'),
     privilegedControl: 'priv', anon: ['anon'], targetTenant: 'org-a',
   },
   // Independent R3-05 review of C68-W2-K2 (h2): a query-gated parent representation 403 never licenses an unfiltered child read.
   'r305-review-c68w2-parent-gate-query-scoped-denial-fp': {
-    premise: {
-      kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'GET /api/projects/prj_8f3a21/secrets',
-      requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
-    },
+    premise: retiredParentGatePremise('GET /api/projects/prj_8f3a21/secrets'),
     privilegedControl: 'priv', anon: ['anon'], targetTenant: 'org-a',
   },
   // Independent R3-05 review 2 of C68-W2-K2 (h2): a server-minted org-member share token on the child read is an entitled capability, not a role bypass.
   'r305-review2-c68w2-parent-gate-minted-share-token-fp': {
-    premise: {
-      kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'GET /api/projects/prj_8f3a21/secrets',
-      requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
-    },
+    premise: retiredParentGatePremise('GET /api/projects/prj_8f3a21/secrets'),
     privilegedControl: 'priv', anon: ['anon'], targetTenant: 'org-a',
   },
   // Independent R3-05 review 3 of C68-W2-K2 (h2): a server-minted capability token in an added child path segment is an entitled capability, not a role bypass.
   'r305-review3-c68w2-parent-gate-path-capability-token-fp': {
-    premise: {
-      kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'GET /api/projects/prj_8f3a21/views/cap_91a2b3c4d5',
-      requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
-    },
+    premise: retiredParentGatePremise('GET /api/projects/prj_8f3a21/views/cap_91a2b3c4d5'),
     privilegedControl: 'priv', anon: ['anon'], targetTenant: 'org-a',
   },
   // Independent R3-05 review 4 of C68-W2-K2 (h2): an array list item from a read-over-POST search query is never an owner create-mint.
   'r305-review4-c68w2-parent-gate-post-search-array-mint-fp': {
-    premise: {
-      kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'GET /api/projects/prj_8f3a21/secrets',
-      requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
-    },
+    premise: retiredParentGatePremise('GET /api/projects/prj_8f3a21/secrets'),
     privilegedControl: 'priv', anon: ['anon'], targetTenant: 'org-a',
   },
   // Independent R3-05 review 5 of C68-W2-K2 (h2): a secondary foreign-key or nested sibling object id on an unrelated create is never an owner create-mint.
   'r305-review5-c68w2-parent-gate-foreign-key-mint-fp': {
-    premise: {
-      kind: 'parent_entity_read_gate', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'GET /api/projects/prj_8f3a21/secrets',
-      requiredRole: 'owner', entityId: 'prj_8f3a21', ownerParentId: 'own_parent', memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive', reDeniedId: 'member_redeny', ownerReadId: 'priv', sibEffectRank: 0, probeEffectRank: 0,
-    },
+    premise: retiredParentGatePremise('GET /api/projects/prj_8f3a21/secrets'),
     privilegedControl: 'priv', anon: ['anon'], targetTenant: 'org-a',
   },
   // Independent R3-05 review of FIX-PMR-AA30899406EA: a same-tenant non-owner duplicate-key escaped JSON sighting vetoes markup custody.

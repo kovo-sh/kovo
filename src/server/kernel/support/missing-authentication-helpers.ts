@@ -159,15 +159,3 @@ export const VOLATILE_HEADERS: ReadonlySet<string> = new Set([
   'x-kovo-trace-id',
   'x-kovo-verify-nonce',
 ])
-
-export const HOST_PROVENANCE_KEYS = [
-  'wireCredentialProvenance',
-  'sessionId',
-  'consumedCapabilityId',
-  'consumedCapabilities',
-  'origin',
-] as const
-export type HostProvenanceKey = (typeof HOST_PROVENANCE_KEYS)[number]
-
-/** Boundary arm a confirmed auth-state differential reports (`BoundaryArm` in `oracle-invariants.ts`). */
-export const AUTH_STATE_ARM = 'auth_state_differential'

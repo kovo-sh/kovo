@@ -48,6 +48,7 @@ import type { AgyLocalLeasePort } from './agy-local-lease.mts'
 import type { AgyNodeStore, AgyPlacement } from './agy-node-registry.mts'
 import { parseHandoffRecord } from './dispatch-outcome.mts'
 import { withoutJobEnv } from './dispatch-job-env.mts'
+import { withAgyInboxHooks } from './worker-inbox-hook.mts'
 import { DEADLINE_ENV } from './dispatch-safeguards.mts'
 
 type Env = Record<string, string | undefined>
@@ -670,15 +671,17 @@ export async function runAgyWorker(o: AgyWorkerOpts) {
   let r: SpawnResult | null
   try {
     r = await withAgyLocalLease(lease, () =>
-      spawnAgy({
-        bin,
-        argv: argvFor(codex.codexPrompt(o.mode, o.prompt)),
-        cwd: o.worktree,
-        env: withoutJobEnv(env), // per-job KOVO_JOB_* vars never reach the worker (nested dispatches)
-        signal: o.signal,
-        spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
-        sink,
-      }),
+      withAgyInboxHooks(o.worktree, env, hookArgs =>
+        spawnAgy({
+          bin,
+          argv: [...hookArgs, ...argvFor(codex.codexPrompt(o.mode, o.prompt))],
+          cwd: o.worktree,
+          env: withoutJobEnv(env), // per-job KOVO_JOB_* vars never reach the worker (nested dispatches)
+          signal: o.signal,
+          spawnImpl: o.spawnImpl ?? (nodeSpawn as SpawnImpl),
+          sink,
+        }),
+      ),
     )
   } finally {
     sink.close()

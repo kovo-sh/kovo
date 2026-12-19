@@ -9,7 +9,7 @@ import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './age
 import { readLabRecord } from './lab-boot.mjs'
 import { readPrivateFile, writePrivateFile } from './private-file.mjs'
 import { resolveHome } from './rpc.mjs'
-import { CliError } from './util.mjs'
+import { CliError, isLoopbackHostname } from './util.mjs'
 
 const LIVE_TARGET_FILE = 'live-target.json'
 /**
@@ -20,27 +20,54 @@ export const LIVE_DEFAULT_MAX_RPS = 10
 /** Spend preset for live targets unless the user picks `--budget` / `--budget-usd`. */
 export const LIVE_DEFAULT_BUDGET_PRESET = 'quick'
 const MAX_REASON_CHARS = 500
+const REASON_PLACEHOLDER = "<the user's reason>"
 
 /**
  * @typedef {{kind:'staging', origin:string, confirmedAt:string, ownerConfirmed:true}
  *   | {kind:'production', origin:string, confirmedAt:string, ownerConfirmed:true, stagingUnavailableReason:string}}
  *   LiveConfirmation the user's own answer, recorded by `kovo target confirm`
- * @typedef {{kind:'local_lab'} | {kind:'live', confirmation:LiveConfirmation}} ScanTarget
+ * @typedef {{kind:'local_lab', projectId:string|null, origins:string[]}
+ *   | {kind:'live', confirmation:LiveConfirmation}} ScanTarget
+ *   `local_lab.origins` are the `--origin` values with a lab's forwarded host port (`127.0.0.1:<port>`) rewritten to
+ *   the lab origin Kovo reaches; `projectId` is `--project`, else the project of the lab the origins belong to.
  * @typedef {ScanTarget
  *   | {kind:'needs_confirmation', origin:string, previous:LiveConfirmation|null}
+ *   | {kind:'unscannable_live', origin:string}
  *   | {kind:'too_many_live', origins:string[]}} ScanTargetGate
  */
 
-/** Normalize a user-given URL to its origin; `label` names the flag or argument in the error. */
+/** Normalize a user-given URL to its origin; `label` names the flag or argument in the (usage) error. */
 export function normalizeOrigin(raw, label = '--origin') {
   let parsed
   try {
     parsed = new URL(String(raw))
   } catch {
-    throw new CliError(`${label} must be an absolute http(s) URL (got "${raw}").`)
+    throw new CliError(`${label} must be an absolute http(s) URL (got "${raw}").`, { exitCode: 8 })
   }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new CliError(`${label} must use http:// or https://.`)
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new CliError(`${label} must use http:// or https://.`, { exitCode: 8 })
+  }
   return parsed.origin
+}
+
+const DNS_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
+/**
+ * Whether the server accepts `origin` as a live (public) project seed: an HTTPS DNS name with a dot, no port and no
+ * IP. Mirrors `parsePublicOrigin` in src/domain/project-inputs.ts (this zero-dependency package cannot import src/);
+ * tests/cli-live-target.test.ts pins the two rules equal. @param {string} origin a `normalizeOrigin` result
+ */
+function serverAcceptsLiveOrigin(origin) {
+  const url = new URL(origin)
+  return url.protocol === 'https:' && url.port === '' && DNS_NAME.test(url.hostname) && !/^[\d.]+$/.test(url.hostname)
+}
+
+/** The usage error for a live origin the server refuses; `kovo lab boot` runs a local app in Kovo's own lab. */
+export function unscannableLiveMessage(origin) {
+  return (
+    `Kovo can scan a live app only at a public HTTPS name without a port, such as https://staging.example.com ` +
+    `(got ${origin}). To test an app on this computer, run it in Kovo's lab with \`kovo lab boot --json\` and scan ` +
+    'the origin it returns.'
+  )
 }
 
 const targetPath = home => join(home, LIVE_TARGET_FILE)
@@ -68,28 +95,45 @@ function readConfirmation(home) {
   return parsed
 }
 
-/** Origins and project ids of the labs Kovo booted (`<kovoHome>/labs/*.json`). */
+/** The labs Kovo booted (`<kovoHome>/labs/*.json`). @returns {import('./lab-boot.mjs').LabRecord[]} */
 function bootedLabs(home) {
   const dir = join(home, 'labs')
-  if (!existsSync(dir)) return { origins: new Set(), projectIds: new Set() }
-  const records = readdirSync(dir)
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
     .filter(name => name.endsWith('.json'))
     .map(name => readLabRecord(home, name.slice(0, -'.json'.length)))
     .filter(rec => rec !== null)
-  return { origins: new Set(records.map(r => r.origin).filter(Boolean)), projectIds: new Set(records.map(r => r.projectId)) }
 }
 
 /**
- * Decide whether a scan may start. `origins` are the normalized origins the scan will approve (its `--origin` values,
- * or the reused project's first-party assets); `projectId` is `--project` (or null).
- * @param {string} home @param {{origins:string[], projectId:string|null}} scan @returns {ScanTargetGate}
+ * The lab an origin belongs to: its lab origin, or a loopback port the lab forwards from the host (`hostPorts`).
+ * @param {import('./lab-boot.mjs').LabRecord[]} labs @param {string} origin
+ */
+function labFor(labs, origin) {
+  const url = new URL(origin)
+  const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80))
+  const forwarded = url.protocol === 'http:' && isLoopbackHostname(url.hostname)
+  return labs.find(lab => lab.origin === origin || (forwarded && lab.origin !== '' && lab.hostPorts.includes(port))) ?? null
+}
+
+/**
+ * Decide whether a scan may start. `origins` are the normalized `--origin` values and `projectAssets` the reused
+ * project's first-party asset origins (the scan approves both); `projectId` is `--project` (or null).
+ * @param {string} home @param {{origins:string[], projectAssets:string[], projectId:string|null}} scan
+ * @returns {ScanTargetGate}
  */
 export function gateScanTarget(home, scan) {
   const labs = bootedLabs(home)
-  if (scan.projectId !== null && labs.projectIds.has(scan.projectId)) return { kind: 'local_lab' }
-  const live = [...new Set(scan.origins)].filter(origin => !labs.origins.has(origin))
-  if (live.length === 0) return { kind: 'local_lab' }
+  const matched = [...scan.origins, ...scan.projectAssets].map(origin => ({ origin, lab: labFor(labs, origin) }))
+  const labOrigins = [...new Set(matched.slice(0, scan.origins.length).map(m => m.lab?.origin ?? m.origin))]
+  const firstLab = matched.find(m => m.lab !== null)?.lab ?? null
+  if (scan.projectId !== null && labs.some(lab => lab.projectId === scan.projectId)) {
+    return { kind: 'local_lab', projectId: scan.projectId, origins: labOrigins }
+  }
+  const live = [...new Set(matched.filter(m => m.lab === null).map(m => m.origin))]
+  if (live.length === 0) return { kind: 'local_lab', projectId: scan.projectId ?? firstLab?.projectId ?? null, origins: labOrigins }
   if (live.length > 1) return { kind: 'too_many_live', origins: live }
+  if (!serverAcceptsLiveOrigin(live[0])) return { kind: 'unscannable_live', origin: live[0] }
   const confirmation = readConfirmation(home)
   if (confirmation !== null && confirmation.origin === live[0]) return { kind: 'live', confirmation }
   return { kind: 'needs_confirmation', origin: live[0], previous: confirmation }
@@ -125,9 +169,10 @@ export function confirmationRemediation(origin) {
     {
       text:
         'Only after the user says it is production, that they own it or have written permission, and why staging is ' +
-        `not available: kovo target confirm ${origin} --environment production --owner-confirmed ` +
-        '--staging-unavailable "<the user\'s reason, in their words>" --json',
-      command: null,
+        'not available. Replace the placeholder with their reason, in their words:',
+      command:
+        `kovo target confirm ${origin} --environment production --owner-confirmed ` +
+        `--staging-unavailable "${REASON_PLACEHOLDER}" --json`,
     },
   ]
 }
@@ -145,8 +190,8 @@ function targetEnvelope(ctx, flags, started, status, data, remediation) {
     exitCode: AGENT_EXIT_CODES[status],
     data,
     warnings: [],
-    remediation,
-    telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)) },
+    remediation: remediation.map(fix => ({ code: 'next_step', message: fix.text, command: fix.command })),
+    telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
   }, { write: ctx.write })
 }
 
@@ -160,6 +205,7 @@ function parseConfirm(flags, positionals, nowMs) {
   const example = 'kovo target confirm https://staging.example.com --environment staging --owner-confirmed'
   if (positionals.length !== 1) throw usage('Give the app URL: `kovo target confirm <url> ...`.', example)
   const origin = normalizeOrigin(positionals[0], '<url>')
+  if (!serverAcceptsLiveOrigin(origin)) throw usage(unscannableLiveMessage(origin), example)
   if (flags.environment !== 'staging' && flags.environment !== 'production') {
     throw usage(`--environment must be staging or production (got "${flags.environment ?? ''}").`, example)
   }
@@ -175,6 +221,9 @@ function parseConfirm(flags, positionals, nowMs) {
   if (flags.environment === 'staging') {
     if (flags['staging-unavailable'] !== undefined) throw usage('--staging-unavailable is only for --environment production.', example)
     return { kind: 'staging', origin, confirmedAt, ownerConfirmed: true }
+  }
+  if (reason === REASON_PLACEHOLDER) {
+    throw usage(`Replace ${REASON_PLACEHOLDER} with the reason the user gave you, in their words. Ask them if they did not.`, example)
   }
   if (reason === '' || reason.length > MAX_REASON_CHARS) {
     throw usage(

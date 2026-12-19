@@ -11,9 +11,9 @@
 
 ## Coordinator memory & 256K compaction
 
-Pino caps rooms at **256K**, compacts with a structured handoff, and records durable decisions in `~/.config/kovo/rooms/<room>/history.md`:
+Pino caps rooms at **256K** and compacts with a structured handoff; Decided cards in the room transcript are the durable decision record:
 
-- **`DECISION:` marker:** write a `DECISION: TAG: …` line ([Write for Pino](../SKILL.md#write-for-pino)) for every meaningful decision so Pino extracts it into `history.md`.
-- **Recall before acting:** after compaction, read `handoff.md` + the tail of `history.md`, and run `node ~/dev-aux/priorities/bin/agy-recall.mjs --room <room> "<query>"` before acting or re-asking the user.
-- **Compaction handoff:** when asked for a compaction handoff, write it immediately and reply exactly `HANDOFF-READY`.
-- **Room switch handoff (`[Switch handoff]`):** when Pino types a `[Switch handoff]` request (sent when the operator switches a Gemini room to Claude Code), start no new work and reply with exactly one `<pino-switch-handoff>…</pino-switch-handoff>` block and nothing after it. Inside, use the Markdown headings Goal, Where things stand, Open decisions (copy `DECISION:` lines and open card tags verbatim), Running work (which jobs the new room must restart), Next steps (1–5), and Key files and links. Plain words only: no tables, no cards, no handoffs to other rooms, and never a line starting with a room handle. A reply to `[Switch handoff]` never relays; a missing or unclosed block gets one re-ask, then the switch stops.
+- **`<pino-decision>` marker:** write a `<pino-decision tag='TAG' pick='…'/>` tag ([Write for Pino](../SKILL.md#write-for-pino)) for every meaningful decision; Pino renders it as a Decided card in the transcript.
+- **Recall before acting:** after compaction, read the compaction handoff and the room's Decided cards before acting or re-asking the user.
+- **Compaction handoff:** when asked for a compaction handoff, write it immediately and reply exactly `<pino-handoff-ready/>`.
+- **Room switch handoff (`[Switch handoff]`):** when Pino types a `[Switch handoff]` request (sent when the operator switches a Gemini room to Claude Code), start no new work and reply with exactly one `<pino-switch-handoff>…</pino-switch-handoff>` block and nothing after it. Inside, use the Markdown headings Goal, Where things stand, Open decisions (copy `<pino-decision>` tags and open card tags verbatim), Running work (which jobs the new room must restart), Next steps (1–5), and Key files and links. Plain words only: no tables, no cards, no handoffs to other rooms, and never a line starting with a room handle. A reply to `[Switch handoff]` never relays; a missing or unclosed block gets one re-ask, then the switch stops.

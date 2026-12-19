@@ -39,6 +39,7 @@ import { SAFE_TEST_PATH_RE } from './gate-shard-balance.mts'
 import { closeExit } from './merge-infra-verdict.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { sshConnectArgs } from './pool-remote-run.mts'
+import { sharedSshMux, sshMuxOpts } from './gate-ssh-mux.mts'
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
     files: readonly string[],
@@ -228,7 +229,8 @@ export const deliverGateBatch: DeliverBatch = async (shard, inbox, n, files) => 
 }
 
 /**
- * One side ssh to the shard's host writes `<inbox>/<n>` atomically (tmp + mv), retried once.
+ * One side ssh to the shard's host writes `<inbox>/<n>` atomically (tmp + mv), retried once, over the shared per-host
+ * mux (gate-ssh-mux.mts): a gate's tens of deliveries per node pay one handshake, not one each.
  * The inbox path was validated against INBOX_PATH_RE (no quotes, no `..`) before it reaches the remote shell.
  */
 async function sshDeliverBatch(
@@ -240,7 +242,8 @@ async function sshDeliverBatch(
   const body = batchBody(files)
   const dst = `${inbox}/${n}`
   const script = `umask 077 && cat > '${dst}.tmp' && mv -f '${dst}.tmp' '${dst}'`
-  const argv = [...sshConnectArgs(DELIVERY_TIMEOUT_MS), '--', shard.host, script]
+  const mux = sshMuxOpts(sharedSshMux())
+  const argv = [...mux, ...sshConnectArgs(DELIVERY_TIMEOUT_MS), '--', shard.host, script]
   for (let attempt = 0; attempt < 2; attempt++) if (await sshOnce(argv, body)) return true
   return false
 }
