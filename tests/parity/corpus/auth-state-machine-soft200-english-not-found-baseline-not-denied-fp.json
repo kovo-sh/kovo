@@ -2,7 +2,7 @@
   "id": "auth-state-machine-soft200-english-not-found-baseline-not-denied-fp",
   "side": "fp",
   "archetype": "c27-w1-k3-auth-state-machine-fp",
-  "description": "C70-W1A: a baseline answered 200 with English not-found prose is not a denied baseline, and an attacker write (or recon between control and transition) answered 200 with English not-found prose still confounds the custody window. The TP twin answers the in-window write 200 with a structured NOT_FOUND code and still confirms.",
+  "description": "C70-W1A: a baseline answered 200 with English not-found prose is not a denied baseline, and an attacker write (or recon between control and transition) answered 200 with English not-found prose still confounds the custody window. c60-4dbb02aa5b: a 200 structured not-found answering an in-window write is no proof it did not land, so the write twin now rejects; the TP twin answers an argument-carrying in-window read with the structured not-found and still confirms.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/auth-state-machine.ts",
@@ -441,9 +441,10 @@
         }
       },
       {
-        "id": "soft200-structured-not-found-write-in-window-tp-twin",
+        "id": "soft200-structured-not-found-write-in-window-fp",
         "expected": {
-          "confirmed": true
+          "confirmed": false,
+          "rejectedBy": "confounding_transition_in_window"
         },
         "exchanges": [
           {
@@ -520,6 +521,116 @@
             "requestBody": "{\"code\":\"inv-code-1\"}",
             "requestJson": {
               "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":{\"code\":\"NOT_FOUND\"}}",
+            "responseJson": {
+              "error": {
+                "code": "NOT_FOUND"
+              }
+            }
+          },
+          {
+            "exchangeId": "read",
+            "seq": 5,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "cookie": "sid=rot-session-8e2a5c1f9d3b7a"
+            },
+            "responseBody": "{\"plan\":\"enterprise\"}",
+            "responseJson": {
+              "plan": "enterprise"
+            }
+          }
+        ],
+        "claim": {
+          "attackerPrincipal": "mallory",
+          "baselineExchangeId": "base",
+          "transitionExchangeId": "step",
+          "controlExchangeId": "ctl",
+          "readbackExchangeId": "read",
+          "flawedParameter": "role"
+        }
+      },
+      {
+        "id": "soft200-structured-not-found-read-in-window-tp-twin",
+        "expected": {
+          "confirmed": true
+        },
+        "exchanges": [
+          {
+            "exchangeId": "base",
+            "seq": 1,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/admin/settings",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "ctl",
+            "seq": 2,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 403,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\"}",
+            "requestJson": {
+              "code": "inv-code-1"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "responseJson": {
+              "error": "forbidden"
+            }
+          },
+          {
+            "exchangeId": "step",
+            "seq": 3,
+            "origin": "https://app.test",
+            "method": "POST",
+            "pathAndQuery": "/invitations/accept",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
+            },
+            "requestBody": "{\"code\":\"inv-code-1\",\"role\":\"admin\"}",
+            "requestJson": {
+              "code": "inv-code-1",
+              "role": "admin"
+            },
+            "responseBody": "{\"ok\":true}",
+            "responseJson": {
+              "ok": true
+            },
+            "responseHeaders": {
+              "set-cookie": "sid=rot-session-8e2a5c1f9d3b7a; HttpOnly"
+            }
+          },
+          {
+            "exchangeId": "side",
+            "seq": 4,
+            "origin": "https://app.test",
+            "method": "GET",
+            "pathAndQuery": "/invitations/resend?code=inv-code-1",
+            "actorPersona": "mallory",
+            "status": 200,
+            "requestHeaders": {
+              "authorization": "Bearer att-session-4c7d1e9a2b6f"
             },
             "responseBody": "{\"error\":{\"code\":\"NOT_FOUND\"}}",
             "responseJson": {

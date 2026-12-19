@@ -1,10 +1,12 @@
 // `kovo runs ...` and `kovo scan ...` — headless scans driven entirely over Kovo's Web-RPC.
 // Never runs an in-process scanner: every step is a server function call on the running server.
 import { randomUUID } from 'node:crypto'
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, resolve } from 'node:path'
-import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding } from './fix-prompt.mjs'
+import { SEVERITY_RANK, findingProjection, isListedFinding, isReportableFinding, redactText } from './fix-prompt.mjs'
 import { assertModelCredit } from './model-credit.mjs'
+import { exportRunToRepo } from './run-export.mjs'
 import { resolveConnection, resolveHome, rpcCall } from './rpc.mjs'
 import { readState } from './stack.mjs'
 import { CliError, parseIntOption, parseNumberOption, table } from './util.mjs'
@@ -235,6 +237,72 @@ export async function cmdRunsExport(ctx, flags, positionals) {
   return 0
 }
 
+/**
+ * Write the readable copy of a run into its repo's `.kovo/runs/<run-id>/` (run-export.mjs). A write failure is
+ * reported as `failed` so a scan still returns its gate exit code.
+ * @returns {Promise<import('./run-export.mjs').RunExportResult | { kind: 'failed', reason: string }>}
+ */
+async function exportToRepo(ctx, flags, conn, data, sarifContent, endedAt) {
+  try {
+    return await exportRunToRepo({
+      home: resolveHome(ctx, flags.dir),
+      cwd: ctx.cwd,
+      nowMs: ctx.now(),
+      runData: data,
+      sarifContent,
+      reportable: sarifReportableFindings(sarifContent),
+      repo: flags.repo === undefined ? { kind: 'auto' } : { kind: 'flag', repo: flags.repo },
+      endedAt,
+      dashboardUrl: `${conn.origin}/runs/${data?.run?.id}`,
+    })
+  } catch (error) {
+    return { kind: 'failed', reason: redactText(error?.message ?? error) }
+  }
+}
+
+function exportLine(result) {
+  if (result.kind === 'written') return `Report    : ${result.report}`
+  return `Report    : not written to a repo (${result.kind === 'failed' ? `export failed: ${result.reason}` : result.reason})`
+}
+
+/** `kovo run export <run-id> [--repo <path>] [--json]`: (re)write the readable copy of any run into its repo. */
+export async function cmdRunExportToRepo(ctx, flags, positionals) {
+  const started = ctx.now()
+  const emit = (status, data) => {
+    if (!flags.json) {
+      ;(status === 'ok' ? ctx.out : ctx.err)(data.message)
+      return AGENT_EXIT_CODES[status]
+    }
+    return emitAgentEnvelope({
+      schemaVersion: AGENT_SCHEMA_VERSION,
+      command: 'run export',
+      status,
+      exitCode: AGENT_EXIT_CODES[status],
+      data,
+      warnings: [],
+      remediation: [],
+      telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: data.runId ?? null },
+    }, { write: ctx.write })
+  }
+  let runId, conn, data, sarif
+  try {
+    runId = requireRunId(positionals[0])
+    conn = connect(ctx, flags)
+    data = await rpcCall(ctx, conn, 'runData', { runId })
+    sarif = await exportReport(ctx, conn, runId, 'sarif', data)
+  } catch (error) {
+    if (!(error instanceof CliError) || !flags.json) throw error
+    const hint = error.hint ? ` (${redactText(error.hint)})` : ''
+    return emit('error', { runId: runId ?? null, message: `${redactText(error.message)}${hint}` })
+  }
+  const result = await exportToRepo(ctx, flags, conn, data, sarif.content, null)
+  if (result.kind === 'written') {
+    return emit('ok', { runId, export: result, message: `Wrote run ${runId} to ${result.dir}. Give the user the report path: ${result.report}` })
+  }
+  if (result.kind === 'skipped') return emit('ok', { runId, export: result, message: `Run ${runId} was not written to a repo: ${result.reason}` })
+  return emit('error', { runId, export: result, message: `Export of run ${runId} failed: ${result.reason}` })
+}
+
 function normalizeOrigin(raw) {
   let parsed
   try {
@@ -361,6 +429,7 @@ export async function cmdScan(ctx, flags) {
   }
 
   // 5. Reports + exit code.
+  const endedAt = new Date(ctx.now()).toISOString()
   const written = {}
   const sarif = await exportReport(ctx, conn, runId, 'sarif', data)
   if (flags.sarif) written.sarif = writeOutput(ctx, flags.sarif, sarif.content)
@@ -374,13 +443,15 @@ export async function cmdScan(ctx, flags) {
   const reportable = sarifReportableFindings(sarif.content)
   const summary = summarizeRun(data, reportable)
   const exitCode = determineExitCode(reportable, failOn, data?.run?.status)
+  const exported = await exportToRepo(ctx, { dir: flags.dir }, conn, data, sarif.content, endedAt)
   if (flags.json) {
-    ctx.out(JSON.stringify({ ...summary, budget, failOn, exitCode, url: `${conn.origin}/runs/${runId}`, reports: written }, null, 2))
+    ctx.out(JSON.stringify({ ...summary, budget, failOn, exitCode, url: `${conn.origin}/runs/${runId}`, reports: written, export: exported }, null, 2))
   } else {
     printSummary(ctx, summary)
     ctx.out(`Budget    : ${budgetLabel(budget)}`)
     ctx.out('')
     for (const [kind, path] of Object.entries(written)) ctx.out(`${kind.padEnd(9)} : ${path}`)
+    ctx.out(exportLine(exported))
     ctx.out(`View      : ${conn.origin}/runs/${runId}`)
     ctx.out(`Result    : ${exitCode === 0 ? 'PASS' : exitCode === 2 ? `FAIL (verified findings >= ${failOn})` : `INCOMPLETE (run ${summary.status})`}`)
   }

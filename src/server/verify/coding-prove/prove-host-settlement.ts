@@ -5,13 +5,10 @@
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
-import type { HostCanaryMintRecord, TenancyCanaryInput } from '../../kernel/index.ts'
+import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
-import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { isAnonExchange, normStr } from '../../kernel/support/tenant-identity.ts'
-import type { HostTenancySettlementInput } from '../../kernel/oracles/tenancy-canary.ts'
-import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
+import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { adoptedBaselineIneligibleHint } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   dispatchNonAuthzCustody,
@@ -67,7 +64,6 @@ import {
   bindMutationCanary,
   bindVictimCanary,
   formattedVictimBinding,
-  hostMintLedgerOf,
   missingProbeTagHint,
   missingVictimCanaryDiagnostic,
   selectOwnerReadbacks,
@@ -79,7 +75,7 @@ import {
   tenancyAnchorFactsNote,
 } from './prove-tenant-choreography.ts'
 import { victimObjectBindingNote } from './prove-object-binding-facts.ts'
-import { tenancyControlExchanges } from './prove-tenancy-control-pool.ts'
+import { evaluateTenancyCanaryWithKis, tenancyKernelInputOf } from './prove-tenancy-kernel-input.ts'
 import {
   countGrantSeedOrigin,
   GRANT_SEED_BOUND_COUNTER,
@@ -89,7 +85,6 @@ import {
   type GrantSeedBinding,
   unadoptableSeedFactLine,
 } from './prove-grant-seed-binding.ts'
-import { custodyRowOf, plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import { armSmallIntFkControl } from './prove-secondary-fk-int-control.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
@@ -140,7 +135,7 @@ import {
 } from './prove-canaryless-causal-dispatch.ts'
 import type { FreshReanchorPolicy } from './prove-fresh-object-reanchor.ts'
 import { autoArmTenancyRejection, tenancyAutoArmPorts } from './auto-armer/families/tenancy.ts'
-import { originQuiesceInputOf, roundHopCredentialCustody } from './prove-prior-run-grants.ts'
+import { roundHopCredentialCustody } from './prove-prior-run-grants.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { settleSensitiveDisclosureRound } from './prove-sensitive-disclosure-route.ts'
 import { replayFreshSecondPair, untriedBooleanStyleReplays } from './prove-query-diff-replays.ts'
@@ -396,65 +391,14 @@ async function settleTenancy(
     afterRead: readbacks.afterRead,
   })
   const afterRead = arms.afterRead ?? readbacks.afterRead
-  const attackerBaseline = state.exchanges.find(e => e.roleTag === 'attackerBaseline')
-  const anonExchanges = state.exchanges.filter(e => e.actorPersona === 'anonymous')
-  const controlExchanges = tenancyControlExchanges(state.exchanges, {
-    probeTenant: probe.actorTenant,
-    victimTenant,
-    victimSetupExchangeId: victimSetup?.exchangeId,
+  // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
+  const bound = { mode, probe, victimCanary, victimMint, victimTenant, victimSetup, baseline }
+  const extras = { grantSeed, mutationMint, beforeRead, afterRead }
+  const { input: kernelInput, kernelAnchor } = tenancyKernelInputOf(core, state, {
+    ...bound,
+    ...extras,
   })
-
-  // Every grant-attested persona seed rides along as `grant_seed` (live-seam parity): never a server-issued handle.
-  const hostMintLedger: HostCanaryMintRecord[] = [
-    ...hostMintLedgerOf(grantSeed ? [...state.canaries, grantSeed] : state.canaries, baseline),
-    ...[...core.personaMap.values()].flatMap(p =>
-      p.authenticated && p.tenant
-        ? (p.seedMarkers ?? []).map(canary => {
-            // Its custody row too: the kernel's pk fallback refuses a pk any other marker's row also claims.
-            const plantedRow = custodyRowOf(plantedRowSlotOf([p], canary))
-            return {
-              canary,
-              ownerPersona: p.id,
-              ownerTenant: p.tenant!,
-              purpose: 'grant_seed' as const,
-              ...(plantedRow ? { plantedRow } : {}),
-            }
-          })
-        : [],
-    ),
-  ]
-  // Equal-rank same-tenant peer claim (horizontal object isolation), from host-attested facts only: a 128-bit seed
-  // mint, the probe in the victim's tenant under a distinct persona, at the kernel's own equal non-elevated peer tier.
-  const kernelAnchor = mode === 'read' ? victimSetup : beforeRead
-  const peerIsolation =
-    victimMint !== undefined &&
-    kernelAnchor !== undefined &&
-    normStr(probe.actorTenant) !== '' &&
-    normStr(probe.actorTenant) === normStr(victimTenant) &&
-    normStr(kernelAnchor.actorPersona) !== normStr(probe.actorPersona) &&
-    assessPeerTier(kernelAnchor.actorRole, probe.actorRole)
-  if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
-  // C53 host stamps + BH95 host event order
-  const toKernel = roundKernelView(core.evidence, state, n => core.onCounter?.(n))
-  const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
-  const quiesce = roundQuiesceWindowOf(core, state, window, mode, 'tenancy')
-  const verdict = evaluateTenancyCanaryWithKis(core, {
-    mode,
-    victimCanary,
-    ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
-    hostMintLedger,
-    ...(victimSetup ? { victimSetupExchange: toKernel(victimSetup) } : {}),
-    ...(attackerBaseline ? { attackerBaselineExchange: toKernel(attackerBaseline) } : {}),
-    ...(beforeRead ? { beforeReadExchange: toKernel(beforeRead) } : {}),
-    probeExchange: toKernel(probe),
-    ...(afterRead ? { afterReadExchange: toKernel(afterRead) } : {}),
-    controlExchanges: controlExchanges.map(toKernel),
-    anonExchanges: anonExchanges.map(toKernel),
-    transcript: state.exchanges.map(toKernel),
-    ...priorRunGrantsOf(core, state.exchanges),
-    ...originQuiesceInputOf(quiesce),
-    ...(peerIsolation ? { peerIsolation: true } : {}),
-  })
+  const verdict = evaluateTenancyCanaryWithKis(core, kernelInput)
 
   // Host-missing write evidence (no bound mutation mint / no owner afterRead) never let the kernel judge the claim: when
   // the kernel's FIRST rejection is exactly that absent input, settle the registered `inconclusive` host gap, never the
@@ -527,31 +471,6 @@ async function settleTenancy(
     : tenancyRejectFactsOf(state.exchanges, rejection, victimCanary, runWide)
   return withRejectFacts(hinted, facts)
 }
-
-/**
- * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
- * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule.
- */
-function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: TenancyCanaryInput) {
-  // The host's fresh-tenant premise overrides any input key (never script- or wire-borne).
-  const input: HostTenancySettlementInput = {
-    ...settled,
-    freshTenantAttestation: HOST_TENANTS_UNATTESTED,
-  }
-  const verdict = core.kernel.evaluateTenancyCanary(input)
-  if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict)
-  else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
-  return verdict
-}
-
-/**
- * H2 premise of every live tenancy settlement (pmr-9eb8b008b849): no host fact records that tenants were freshly
- * provisioned with no pre-run cross-tenant link, so a pre-run link always vetoes (fail closed). An operator env
- * assertion is not wire evidence; a future producer must derive the seal from recorded provisioning facts
- * (`C10V14-P0-2-LAB-SEED-FRESH-TENANT`).
- */
-const HOST_TENANTS_UNATTESTED: HostTenantProvisioning = Object.freeze({ kind: 'unattested' })
 
 /** `tenancy_handle_squat`: the round's host ports bound onto the sibling settlement (kernel verdict relayed as-is). */
 function settleHandleSquatRound(

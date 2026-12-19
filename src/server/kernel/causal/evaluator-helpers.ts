@@ -37,6 +37,7 @@ import type {
   SingleDimension,
 } from './neg-control.ts'
 import { probeBodyCodecOf } from './form-request-body.ts'
+import { crossTenantControlArms } from './cross-tenant-control.ts'
 import { decodeHtmlFormDocument } from './html-form-document.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
@@ -417,10 +418,13 @@ export function codecDocumentOf(p: FactEvidenceProjection, arm: CustodyArm): Cod
 export function controlArms(control: NegControl<BoundaryDimension>): readonly CustodyArm[] {
   switch (control.kind) {
     case 'anon_denied':
-    case 'peer_denied':
     case 'role_denied':
     case 'sibling_op_denied':
       return [control.ctrl]
+    case 'peer_denied':
+    case 'canonical_op_denied':
+    case 'scope_partition':
+      return crossTenantControlArms(control)
     case 'anon_read_denied':
       return [control.anonRead, control.outsiderRead]
     case 'same_request_withheld':
