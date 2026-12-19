@@ -103,6 +103,7 @@ import {
 import type { AuthenticatedExpeditedOverride, ExpeditedSignatureAttestation } from './lib/override-attestation.ts'
 import { kernelDeltaLineCount, type MemoSpawnSync } from './lib/kernel-review-memo.mts'
 import { deltaSessionChainProblems, readReviewerSessions, reviewChainGit } from './lib/kernel-reviewer-sessions.mts'
+import { acceptedReviewPassLine, optimisticPostMergePassLine } from './lib/kernel-review-pass-summary.mts'
 
 export { extractModelFamily, isConcreteReviewerModelId }
 import {
@@ -734,12 +735,15 @@ export function formatKernelReviewReport(result: KernelReviewEvalResult): string
       + `+ concrete "Reviewed-by: <model-id> <bypass-case-id>" (rejecting FP corpus case) lands)`
   }
   if (result.ok && result.postReviewPending?.length && !result.acceptedReview) {
-    return `check-kernel-review [${result.sourceLabel}]: PASS — OPTIMISTIC POST-MERGE REVIEW (${result.kernelFilesTouched.length} kernel file(s); postReviewPending: [${result.postReviewPending.join(', ')}]). REQUIRED next: async independent kernel-review hardening (scripts/kernel-redblue-loop.mjs) landing "Closes-post-review: <review-id>" + concrete "Reviewed-by: <model-id> <case-id>" + a rejecting FP corpus pin within 24h; "check-kernel-review.ts --fail-on-pending" blocks every default-ON flip and release cut until then.`
+    return optimisticPostMergePassLine({ sourceLabel: result.sourceLabel, kernelFileCount: result.kernelFilesTouched.length,
+      postReviewPending: result.postReviewPending })
   }
   if (result.ok && result.acceptedReview) {
     const bypassNote = `${result.acceptedReview.bypassCaseId} (${result.bypassCase?.corpusFile ?? 'corpus'})`
     const pendingNote = result.postReviewPending?.length ? `; postReviewPending: [${result.postReviewPending.join(', ')}] still needs Closes-post-review` : ''
-    return `check-kernel-review [${result.sourceLabel}]: PASS (${result.kernelFilesTouched.length} kernel file(s) reviewed by ${result.acceptedReview.reviewerModelId} [${result.acceptedReview.reviewerFamily}${result.sameFamilyReview ? ', same-family fresh session' : ''}], rejecting negative-control case=${bypassNote}${pendingNote}; ${result.durationMs}ms)`
+    return acceptedReviewPassLine({ sourceLabel: result.sourceLabel, kernelFileCount: result.kernelFilesTouched.length,
+      reviewerModelId: result.acceptedReview.reviewerModelId, reviewerFamily: result.acceptedReview.reviewerFamily,
+      sameFamilyReview: Boolean(result.sameFamilyReview), caseNote: bypassNote, pendingNote, durationMs: result.durationMs })
   }
   const lines = [
     `check-kernel-review [${result.sourceLabel}]: FAIL (${result.kernelFilesTouched.length} confirmation-kernel file(s) touched: ${result.kernelFilesTouched.join(', ')}):`,
