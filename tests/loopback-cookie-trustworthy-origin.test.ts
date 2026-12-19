@@ -242,6 +242,7 @@ async function settle(
         kind: 'bound' as const,
         read: (p: string, t: Parameters<typeof reader>[1]) => (reads.push(p), reader(p, t)),
       },
+      crossSite: { kind: 'unavailable' as const, reason: 'test_no_cross_site' },
     },
     onCounter: (name: string) => void counters.push(name),
   }

@@ -7,6 +7,12 @@ import type {
   CorsCrossOriginReadOutcome,
   PersonaCorsReadTarget,
 } from '../boundary/browser/cross-site-browser-session.ts'
+import type {
+  CrossSiteCsrfOutcome,
+  CrossSiteReadback,
+  PersonaCrossSiteForgery,
+} from '../boundary/browser/cross-site-csrf.ts'
+import type { VirtualUpstreamMap } from '../boundary/egress/gateway-virtual-upstream.ts'
 import { createBrowserPort } from '../boundary/browser/port.ts'
 import type { ScopedBrowser } from '../boundary/browser/scoped-browser.ts'
 import {
@@ -53,11 +59,34 @@ export function bindLiveSeamCrossOriginRead(
   origins: readonly string[],
 ): PersonaCrossOriginReader | null {
   if (!browser) return null
-  const allowed = new Set(origins)
-  const scoped: Grant = {
-    ...grant,
-    canRead: origin => allowed.has(origin) && grant.canRead(origin),
-  }
+  const scoped = approvedOriginGrant(grant, origins)
   return (persona, target) =>
     browser.runCrossOriginRead({ ...target, persona }, scoped, target.signal)
+}
+
+/** `grant` narrowed to the approved origins (every Mode 2 cross-site primitive of the run browser). */
+function approvedOriginGrant(grant: Grant, origins: readonly string[]): Grant {
+  const allowed = new Set(origins)
+  return { ...grant, canRead: origin => allowed.has(origin) && grant.canRead(origin) }
+}
+
+/** The run's `browser_csrf` recorder: one persona forgery (+ credential-free twin) bracketed by `readback`. */
+export type PersonaCrossSiteForger = (
+  req: PersonaCrossSiteForgery,
+  readback: CrossSiteReadback,
+) => Promise<CrossSiteCsrfOutcome>
+
+/**
+ * The run `ScopedBrowser`'s Mode 2 cross-site forgery on the approved-origin grant; `upstreams` are the run's extra
+ * loopback virtual upstreams (lab aliases such as `http://mock-idp:8080`), reached by the canary page's proxy.
+ */
+export function bindLiveSeamCrossSiteCsrf(
+  browser: ScopedBrowser | null,
+  grant: Grant,
+  origins: readonly string[],
+  upstreams: VirtualUpstreamMap,
+): PersonaCrossSiteForger | null {
+  if (!browser) return null
+  const scoped = approvedOriginGrant(grant, origins)
+  return (req, readback) => browser.runCrossSiteCsrf({ ...req, upstreams }, scoped, readback)
 }

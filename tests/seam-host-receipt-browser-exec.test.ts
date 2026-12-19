@@ -145,6 +145,7 @@ function harness() {
       seam: {
         browser: null,
         v9CrossOriginRead: null,
+        v9CrossSiteCsrf: null,
         onEvent: () => {},
         storage: { event: () => {}, run: id => ({ id, approvedPersonaIds: [] }) },
         swarmRuntime: {

@@ -31,6 +31,8 @@ import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-br
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import { PooledChromium } from './scoped-browser-chromium-pool.ts'
 import { runCrossSiteRead, runCrossSiteWsProbe } from './cross-site-browser-session.ts'
+import { runCrossSiteCsrf } from './cross-site-csrf.ts'
+import type { CrossSiteCsrfOutcome, CrossSiteCsrfRequest, CrossSiteReadback } from './cross-site-csrf.ts'
 import type {
   BrowserCrossOriginWsWitness,
   CorsCrossOriginReadOutcome,
@@ -99,6 +101,8 @@ export interface BrowserSeedCookie {
   secure?: boolean
   httpOnly?: boolean
   sameSite?: 'Strict' | 'Lax' | 'None'
+  /** CHIPS `Partitioned` cookie: never seeded into a Mode 2 cross-site context (`crossSiteSeedCookies`). */
+  partitioned?: boolean
   expires?: number
 }
 
@@ -301,6 +305,20 @@ export class ScopedBrowser {
     signal: AbortSignal,
   ): Promise<CorsCrossOriginReadOutcome> {
     return this.track(signal, owned => runCrossSiteRead({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant))
+  }
+
+  /**
+   * `browser_csrf` recording: one Mode 2 cross-site forgery as the persona (only its own cookies seeded) and as a
+   * credential-free twin, each bracketed by the caller's readback of the persona's protected state.
+   */
+  async runCrossSiteCsrf(
+    req: CrossSiteCsrfRequest,
+    grant: Grant,
+    readback: CrossSiteReadback,
+  ): Promise<CrossSiteCsrfOutcome> {
+    return this.track(req.signal, owned =>
+      runCrossSiteCsrf({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant, readback),
+    )
   }
 
   /**

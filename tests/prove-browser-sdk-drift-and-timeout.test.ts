@@ -136,6 +136,7 @@ function countingHost(port: ProveBrowserPort | null = null) {
             kind: 'bound',
             forRound: () => port,
             crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+            crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
           } as const,
         }
       : {}),
