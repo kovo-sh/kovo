@@ -140,7 +140,7 @@ test('a replay that names no verdict is inconclusive, never a proof-gt-replay bl
       opts: {
         bundle: true,
         exit: 0,
-        spawn: (_cmd, args, o) => spawnSync('/nonexistent/node', args, o),
+        spawn: (_cmd, args, o) => textSpawn('/nonexistent/node', args, o),
       },
     },
     {
