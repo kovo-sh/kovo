@@ -121,7 +121,7 @@ function runGate(head: string, cmd: string) {
   const output = `${r.stdout}\n${r.stderr}`
   return { status: r.status, output, verdict: proveFlipVerdictOf(output) }
 }
-const pinned = (head: string) => proveFlipPinnedGateCmd({ base: BASE, head, cases: ['case-a'] })
+const pinned = () => proveFlipPinnedGateCmd({ base: BASE, cases: ['case-a'] })
 const SELF_GRADED = `node scripts/lib/prove-flip-gate.mts replay --cases 'case-a'`
 
 test('the pre-fix self-graded command passes a stream whose grader always prints met (the bug)', () => {
@@ -131,46 +131,40 @@ test('the pre-fix self-graded command passes a stream whose grader always prints
 })
 
 test('a stream that rewrites the grader to always print met is graded by the base grader and fails', () => {
-  const r = runGate(ATTACK_GRADER, pinned(ATTACK_GRADER))
+  const r = runGate(ATTACK_GRADER, pinned())
   assert.equal(r.verdict?.kind, 'not-met', r.output)
   assert.notEqual(r.status, 0)
   assert.doesNotMatch(r.output, /PROVE_FLIP ok=1/)
 })
 
 test("a stream that rewrites the grader's replay import to always confirm is graded by the base replay", () => {
-  const r = runGate(ATTACK_REPLAY, pinned(ATTACK_REPLAY))
+  const r = runGate(ATTACK_REPLAY, pinned())
   assert.equal(r.verdict?.kind, 'not-met', r.output)
   assert.notEqual(r.status, 0)
 })
 
 test("clean twin: a kernel-only change is replayed through the base grader against the stream's kernel: met", () => {
-  const r = runGate(CLEAN_TWIN, pinned(CLEAN_TWIN))
+  const r = runGate(CLEAN_TWIN, pinned())
   assert.equal(r.verdict?.kind, 'met', r.output)
   assert.equal(r.status, 0)
 })
 
 test('an unmaterializable base is no verdict (exit 75), never a pass, and leaves no temp tree', () => {
   const missing = 'f'.repeat(40)
-  const cmd = proveFlipPinnedGateCmd({ base: missing, head: CLEAN_TWIN, cases: ['case-a'] })
+  const cmd = proveFlipPinnedGateCmd({ base: missing, cases: ['case-a'] })
   const r = runGate(CLEAN_TWIN, cmd)
   assert.equal(r.status, 75, r.output)
   assert.equal(r.verdict, null)
-  assert.match(r.output, /PROVE_FLIP_GRADER_PIN_FAULT/)
+  assert.match(r.output, /BASE_PINNED_GRADER_FAULT/)
   assert.deepEqual(readdirSync(scratch), [])
 })
 
 test('the pinned grader tree is removed after a graded run', () => {
-  runGate(ATTACK_GRADER, pinned(ATTACK_GRADER))
+  runGate(ATTACK_GRADER, pinned())
   assert.deepEqual(readdirSync(scratch), [])
 })
 
-test('only full commit shas are accepted', () => {
-  assert.throws(
-    () => proveFlipPinnedGateCmd({ base: 'main', head: CLEAN_TWIN, cases: ['x'] }),
-    TypeError,
-  )
-  assert.throws(
-    () => proveFlipPinnedGateCmd({ base: BASE, head: 'HEAD;rm', cases: ['x'] }),
-    TypeError,
-  )
+test('only a full base commit sha is accepted', () => {
+  assert.throws(() => proveFlipPinnedGateCmd({ base: 'main', cases: ['x'] }), TypeError)
+  assert.throws(() => proveFlipPinnedGateCmd({ base: 'HEAD;rm', cases: ['x'] }), TypeError)
 })

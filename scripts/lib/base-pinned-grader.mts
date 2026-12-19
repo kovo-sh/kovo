@@ -1,0 +1,125 @@
+/**
+ * base-pinned-grader.mts — the ONE way a gate runs a repo grader script against a candidate tree: the grader always
+ * comes from a BASE commit, never from the candidate. A gate that runs `node scripts/<grader>` with cwd set to the
+ * candidate worktree lets a branch rewrite the grader (or a module it imports) to exit 0 and pass; this is the QA bug
+ * class of two cycles in a row (prove-flip, then the Proof-GT recall guard and the host deliverable checker).
+ *
+ * `basePinnedGraderCmd` renders one bash program, run with cwd = a git checkout of the candidate (a local scratch /
+ * merged worktree, or a pool node's checkout: both share the object store holding `base`):
+ *  1. `git archive` the base's `scripts` / `src` / `package.json` (each path the base has) into a fresh temp dir
+ *     OUTSIDE the checkout (`$KOVO_TMPDIR`, else `$TMPDIR`, else /tmp);
+ *  2. copy each `subject` path from the candidate's working tree over it (the system under test, e.g. `src` for a
+ *     replay of the candidate's kernel; none for a checker that reads the candidate through an argument);
+ *  3. link the checkout's installed `node_modules` (never copied) and run `node <tmp>/<entry> <args>` with cwd = the
+ *     candidate, so the grader reads candidate data through its arguments / cwd only.
+ * Any materialization fault prints `BASE_PINNED_GRADER_FAULT <why>` and exits INFRA_FAULT_EXIT (75) before the grader
+ * starts: no verdict (merge-infra-verdict.mts), never a pass. A grader killed by a signal re-raises it, so the caller's
+ * spawn result carries the signal exactly as a direct child would; SIGTERM (a spawn timeout) kills the grader's children
+ * and the grader. The temp tree is removed on every exit.
+ */
+import { spawnSync as nodeSpawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { shellQuote } from './heavy-script-offload.mts'
+import { INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
+
+type Env = Readonly<Record<string, string | undefined>>
+type SpawnText = (
+  cmd: string,
+  args: string[],
+  opts: Record<string, unknown>,
+) => SpawnSyncReturns<string>
+
+/** The stderr tag of a materialization fault (exit INFRA_FAULT_EXIT, no verdict). */
+export const BASE_PINNED_GRADER_FAULT = 'BASE_PINNED_GRADER_FAULT'
+/** Base-tree paths a grader is materialized from: its scripts, the `src` modules they import, the module type. */
+const GRADER_TREE_PATHS: readonly string[] = Object.freeze(['scripts', 'src', 'package.json'])
+const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+const REL_PATH_RE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/
+
+export interface BasePinnedGrader {
+  /** Full commit sha whose grader runs (main, or a main commit such as the branch's merge-base). */
+  readonly base: string
+  /** Repo-relative grader script inside the base tree. */
+  readonly entry: string
+  readonly args: readonly string[]
+  /** Candidate working-tree paths copied over the base tree (the system under test); [] = none. */
+  readonly subject: readonly string[]
+}
+
+function relPath(p: string, what: string): string {
+  if (!REL_PATH_RE.test(p))
+    throw new TypeError(`base-pinned grader: bad ${what} ${JSON.stringify(p)}`)
+  return p.replace(/\/+$/, '')
+}
+
+/** The bash program (cwd = a git checkout of the candidate) that runs `g.entry` from `g.base` against it. */
+export function basePinnedGraderCmd(g: BasePinnedGrader): string {
+  if (!SHA_RE.test(g.base))
+    throw new TypeError(`base-pinned grader: not a full commit sha ${JSON.stringify(g.base)}`)
+  const entry = relPath(g.entry, 'entry')
+  const subject = g.subject.map(p => relPath(p, 'subject path'))
+  const q = (xs: readonly string[]): string => xs.map(shellQuote).join(' ')
+  return [
+    'set -u',
+    `fault() { echo "${BASE_PINNED_GRADER_FAULT} $1" >&2; exit ${INFRA_FAULT_EXIT}; }`,
+    `BASE=${g.base}`,
+    'G=$(mktemp -d "${KOVO_TMPDIR:-${TMPDIR:-/tmp}}/kovo-pinned-grader.XXXXXX") || fault mktemp',
+    'CHILD=',
+    'trap \'rm -rf "$G"\' EXIT',
+    // SIGTERM (the caller's spawn timeout): kill the grader's own children first (a grader blocked in a sync child
+    // cannot run a signal handler), then the grader, so no stuck child outlives the gate.
+    'trap \'[ -n "$CHILD" ] && { pkill -KILL -P "$CHILD" 2>/dev/null; kill -TERM "$CHILD" 2>/dev/null; }; exit 143\' TERM',
+    "trap 'exit 130' INT; trap 'exit 129' HUP",
+    'git cat-file -e "$BASE^{commit}" 2>/dev/null || fault "base $BASE is not in this checkout"',
+    'mkdir "$G/tree" || fault mkdir',
+    'P=""',
+    `for p in ${q(GRADER_TREE_PATHS)}; do git cat-file -e "$BASE:$p" 2>/dev/null && P="$P $p"; done`,
+    '[ -n "$P" ] || fault "base $BASE has no grader tree"',
+    '# shellcheck disable=SC2086',
+    'git archive --format=tar -o "$G/base.tar" "$BASE" -- $P || fault "git archive base $BASE"',
+    'tar -xf "$G/base.tar" -C "$G/tree" || fault "extract base"',
+    'rm -f "$G/base.tar"',
+    `for p in ${q(subject)}; do`,
+    '  rm -rf "${G:?}/tree/$p" || fault "drop base $p"',
+    '  if [ -e "$p" ]; then',
+    '    mkdir -p "$(dirname "$G/tree/$p")" && cp -R -- "$p" "$G/tree/$p" || fault "copy candidate $p"',
+    '  fi',
+    'done',
+    `[ -f "$G/tree/"${shellQuote(entry)} ] || fault "base $BASE has no "${shellQuote(entry)}`,
+    'if [ -e node_modules ]; then ln -s "$PWD/node_modules" "$G/tree/node_modules" || fault "link node_modules"; fi',
+    `node "$G/tree/"${shellQuote(entry)} ${q(g.args)} &`,
+    'CHILD=$!',
+    'wait "$CHILD"; ST=$?',
+    // A signal death (128+n) is re-raised so the caller sees the signal, not an exit code.
+    'if [ "$ST" -gt 128 ] && [ "$ST" -lt 160 ]; then',
+    '  trap - EXIT TERM INT HUP; rm -rf "$G"; kill -n "$((ST - 128))" $$',
+    'fi',
+    'exit "$ST"',
+  ].join('\n')
+}
+
+/** The argv of the pinned grader (a placement port ships it as-is: `bash -c <program>`). */
+export function basePinnedGraderArgv(g: BasePinnedGrader): readonly string[] {
+  return ['bash', '-c', basePinnedGraderCmd(g)]
+}
+
+/** Run the pinned grader locally with cwd = the candidate checkout `at.cwd`; the raw spawn result. */
+export function runBasePinnedGrader(
+  g: BasePinnedGrader,
+  at: {
+    readonly cwd: string
+    readonly env: Env
+    readonly timeoutMs: number
+    readonly maxBufferBytes: number
+    readonly spawn?: SpawnText
+  },
+): SpawnSyncReturns<string> {
+  const [cmd, ...args] = basePinnedGraderArgv(g)
+  const spawn = at.spawn ?? (nodeSpawnSync as SpawnText)
+  return spawn(cmd!, args, {
+    cwd: at.cwd,
+    env: at.env,
+    encoding: 'utf8',
+    maxBuffer: at.maxBufferBytes,
+    timeout: at.timeoutMs,
+  })
+}

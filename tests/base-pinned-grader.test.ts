@@ -1,0 +1,181 @@
+/**
+ * base-pinned-grader.mts: a gate grades a candidate tree with the BASE commit's grader. Real processes against a temp
+ * git repo: a candidate that rewrites the grader is still graded by the base copy, the candidate's `subject` paths
+ * (the system under test) are what the base grader reads, an unmaterializable base is exit 75 (no verdict) with the
+ * fault tag, a signal death / spawn timeout surface as such, and the temp tree never outlives the run. The host
+ * deliverable gate end to end: a branch that rewrites scripts/check-cutover-manifest.mts to exit 0 still fails.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { after, test } from 'node:test'
+import {
+  BASE_PINNED_GRADER_FAULT,
+  basePinnedGraderCmd,
+  runBasePinnedGrader,
+} from '../scripts/lib/base-pinned-grader.mts'
+import { runHostDeliverableGate } from '../scripts/lib/host-deliverable-gate.mts'
+import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-pinned-grader-')))
+after(() => rmSync(root, { recursive: true, force: true }))
+const scratch = join(root, 'scratch')
+mkdirSync(scratch)
+const gitEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.invalid',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.invalid',
+  GIT_CONFIG_NOSYSTEM: '1',
+  GIT_CONFIG_GLOBAL: '/dev/null',
+}
+const git = (cwd: string, args: string[]) => {
+  const r = spawnSync('git', ['-C', cwd, ...args], { env: gitEnv, encoding: 'utf8' })
+  return { code: r.status ?? 1, stdout: String(r.stdout ?? '').trim(), stderr: String(r.stderr) }
+}
+function fixture(name: string) {
+  const repo = join(root, name)
+  mkdirSync(repo)
+  const sh = (...args: string[]): string => {
+    const r = git(repo, args)
+    assert.equal(r.code, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout
+  }
+  const put = (rel: string, body: string) => {
+    mkdirSync(dirname(join(repo, rel)), { recursive: true })
+    writeFileSync(join(repo, rel), body)
+  }
+  const commit = (msg: string) => {
+    sh('add', '-A')
+    sh('commit', '-q', '-m', msg)
+    return sh('rev-parse', 'HEAD')
+  }
+  sh('init', '-q', '-b', 'main')
+  return { repo, sh, put, commit }
+}
+
+// The grader prints which grader ran and the candidate subject it read; GRADER_MODE drives the fault cases.
+const GRADER = `import { readFileSync } from 'node:fs'
+const subject = readFileSync(new URL('../src/subject.txt', import.meta.url), 'utf8').trim()
+console.log('grader=base subject=' + subject + ' cwd-data=' + readFileSync('data.txt', 'utf8').trim())
+if (process.env.GRADER_MODE === 'signal') process.kill(process.pid, 'SIGKILL')
+if (process.env.GRADER_MODE === 'hang') setInterval(() => {}, 1000)
+else process.exit(subject === 'good' ? 0 : 1)
+`
+const g = fixture('primitive')
+g.put('scripts/grade.mts', GRADER)
+g.put('src/subject.txt', 'base\n')
+g.put('data.txt', 'base-data\n')
+const BASE = g.commit('base')
+g.sh('checkout', '-q', '-b', 'candidate')
+g.put('scripts/grade.mts', "console.log('grader=candidate'); process.exit(0)\n")
+g.put('src/subject.txt', 'bad\n')
+g.put('data.txt', 'candidate-data\n')
+g.commit('candidate rewrites the grader')
+
+const grader = { base: BASE, entry: 'scripts/grade.mts', args: [], subject: ['src'] }
+function run(
+  over: Partial<typeof grader> = {},
+  env: Record<string, string> = {},
+  timeoutMs = 60_000,
+) {
+  return runBasePinnedGrader(
+    { ...grader, ...over },
+    {
+      cwd: g.repo,
+      env: { ...gitEnv, KOVO_TMPDIR: scratch, NODE_TEST_CONTEXT: undefined, ...env },
+      timeoutMs,
+      maxBufferBytes: 1 << 20,
+    },
+  )
+}
+
+test("the base's grader runs against the candidate's subject and cwd data; a rewritten grader never runs", () => {
+  const r = run()
+  assert.equal(r.status, 1, r.stderr)
+  assert.match(r.stdout, /^grader=base subject=bad cwd-data=candidate-data$/m)
+  assert.doesNotMatch(r.stdout, /grader=candidate/)
+  assert.deepEqual(readdirSync(scratch), [])
+})
+
+test('clean twin: a candidate whose subject is good passes the base grader', () => {
+  writeFileSync(join(g.repo, 'src/subject.txt'), 'good\n')
+  try {
+    const r = run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stdout, /grader=base subject=good/)
+  } finally {
+    writeFileSync(join(g.repo, 'src/subject.txt'), 'bad\n')
+  }
+})
+
+test('an unmaterializable base or a base without the entry is exit 75 with the fault tag, never a pass', () => {
+  for (const over of [{ base: 'f'.repeat(40) }, { entry: 'scripts/missing.mts' }]) {
+    const r = run(over)
+    assert.equal(r.status, 75, `${JSON.stringify(over)}: ${r.stderr}`)
+    assert.match(r.stderr, new RegExp(BASE_PINNED_GRADER_FAULT))
+    assert.equal(r.stdout, '')
+    assert.deepEqual(readdirSync(scratch), [])
+  }
+})
+
+test('a grader killed by a signal surfaces the signal; a spawn timeout ends the run and removes the tree', () => {
+  const killed = run({}, { GRADER_MODE: 'signal' })
+  assert.equal(killed.signal, 'SIGKILL', killed.stderr)
+  const hung = run({}, { GRADER_MODE: 'hang' }, 500)
+  assert.equal((hung.error as NodeJS.ErrnoException | undefined)?.code, 'ETIMEDOUT')
+  assert.deepEqual(readdirSync(scratch), [])
+})
+
+test('only a full base sha and plain repo-relative paths are accepted', () => {
+  assert.throws(() => basePinnedGraderCmd({ ...grader, base: 'main' }), TypeError)
+  assert.throws(() => basePinnedGraderCmd({ ...grader, entry: '../x.mts' }), TypeError)
+  assert.throws(() => basePinnedGraderCmd({ ...grader, subject: ['/abs'] }), TypeError)
+  assert.throws(() => basePinnedGraderCmd({ ...grader, entry: 'a;rm -rf x' }), TypeError)
+})
+
+test('host deliverable gate: a branch that rewrites the checker to exit 0 is still graded by main and fails', () => {
+  const d = fixture('deliverable')
+  d.put('.gitignore', '/node_modules/\n/.kovo/\n')
+  seedGraderTree(d.repo, checkerClosure())
+  d.commit('base: the checker')
+  const branch = (name: string, edit: () => void) => {
+    d.sh('checkout', '-q', '-b', name, 'main')
+    edit()
+    d.commit(name)
+  }
+  branch('agents/attack', () =>
+    d.put('scripts/check-cutover-manifest.mts', "console.log('OK'); process.exit(0)\n"),
+  )
+  branch('agents/twin', () => d.put('src/done.ts', 'export const done = 1\n'))
+  const manifest = JSON.stringify({ must_exist: [{ kind: 'file', path: 'src/done.ts' }] })
+  const promptFile = join(root, 'brief.md')
+  writeFileSync(
+    promptFile,
+    `# Stream: feat\n\n## Deliverable Check\n\n\`\`\`json\n${manifest}\n\`\`\`\n`,
+  )
+  const gate = (b: string) =>
+    runHostDeliverableGate(
+      { stream: 'feat', branch: b, promptFile },
+      {
+        repoRoot: d.repo,
+        env: {
+          ...gitEnv,
+          KOVO_POOL_OFF: '1',
+          KOVO_TMPDIR: scratch,
+          KOVO_STATE_DIR: join(root, 'st'),
+        },
+        git,
+        say: () => {},
+        runHeavy: () => assert.fail('pool off: the gate runs locally'),
+      },
+    )
+  const attack = gate('agents/attack')
+  assert.equal(attack.ok, false, JSON.stringify(attack))
+  assert.match(attack.why, /DELIVERABLE_MISSING/)
+  const twin = gate('agents/twin')
+  assert.equal(twin.ok, true, JSON.stringify(twin))
+})

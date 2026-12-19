@@ -43,6 +43,7 @@ import {
 } from '../scripts/lib/gate-override.mts'
 import { parseJobDoneResultV1 } from '../scripts/lib/harness-contracts.mts'
 import { runHostDeliverableGate } from '../scripts/lib/host-deliverable-gate.mts'
+import { checkerClosure, seedGraderTree } from './helpers/pinned-grader-fixture.ts'
 import { JOB_DONE_HEAVY } from '../scripts/lib/job-done-offload.mts'
 import { formatPreExitChecklist } from '../scripts/lib/dispatch-preflight.mts'
 
@@ -105,16 +106,20 @@ function commit(repo: string, rel: string, body: string, force = false): string 
   sh(repo, 'commit', '-q', '-m', `add ${rel}`)
   return sh(repo, 'rev-parse', 'HEAD')
 }
-/** `main` at base (src/a.ts + a .gitignore hiding .kovo/), `agents/feat` checked out with one own commit. */
+/**
+ * `main` at base (src/a.ts, then a .gitignore hiding .kovo/ + node_modules and the real deliverable checker closure the
+ * host gate pins to main), `agents/feat` checked out with one own commit.
+ */
 function repoFixture() {
   const root = scratch()
   const repo = join(root, 'repo')
   mkdirSync(repo)
   sh(repo, 'init', '-q', '-b', 'main')
-  write(repo, '.gitignore', '/.kovo/\n')
+  write(repo, '.gitignore', '/.kovo/\n/node_modules/\n')
   const base = commit(repo, 'src/a.ts', 'export const a = 1\n')
-  sh(repo, 'add', '.gitignore')
-  sh(repo, 'commit', '-q', '-m', 'ignore')
+  seedGraderTree(repo, checkerClosure())
+  sh(repo, 'add', '-A')
+  sh(repo, 'commit', '-q', '-m', 'ignore + checker')
   const baseSha = sh(repo, 'rev-parse', 'HEAD')
   sh(repo, 'checkout', '-q', '-b', 'agents/feat')
   const tip = commit(repo, 'src/b.ts', 'export const b = 2\n')
@@ -791,10 +796,12 @@ describe('runHostDeliverableGate placement', () => {
       specs.map(s => s.kind),
       ['deliverableExitCmd'],
     )
-    assert.deepEqual(specs[0]!.argv.slice(1, 3), [
-      'scripts/check-cutover-manifest.mts',
-      '--manifest-b64',
-    ])
+    // The placed argv is the base-pinned checker program (base-pinned-grader.mts), never the branch's own copy.
+    assert.deepEqual(specs[0]!.argv.slice(0, 2), ['bash', '-c'])
+    assert.match(
+      specs[0]!.argv[2]!,
+      /git archive .*node "\$G\/tree\/"'scripts\/check-cutover-manifest\.mts' '--manifest-b64'/s,
+    )
     assert.equal(JOB_DONE_HEAVY.deliverableExitCmd.jobKind, 'pre-enqueue-check')
     assert.match(lines.join('\n'), /DELIVERABLE_CHECK_FAILED .*exit=none/)
     // No brief block on a cutover-shaped stream is a failure; on an ad-hoc stream it passes.

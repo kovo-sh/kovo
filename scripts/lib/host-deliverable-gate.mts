@@ -3,21 +3,25 @@
  * argv-only `exit_commands`) fail closed on the committed branch tip, BEFORE the sniper check, R3-05, the pre-enqueue
  * check, and the merge train (kovo-dispatch-results.mjs `runJobDone`).
  *
- * One evaluation path: `node scripts/check-cutover-manifest.mts --manifest-b64 <b64> --repo <wt> --stream <stream>` in
- * a scratch worktree of `refs/heads/<branch>` (with-scratch-worktree.mts links the installed dependencies). A manifest
- * with `exit_commands` on a host whose registry parks `local` runs through the job-done heavy placement
- * (job-done-offload.mts `deliverableExitCmd`; unplaced = status null = fail closed); everything else runs locally.
+ * One evaluation path: `scripts/check-cutover-manifest.mts --manifest-b64 <b64> --repo . --stream <stream>` taken
+ * from the BASE, the merge-base of `main` and the branch tip (base-pinned-grader.mts: a main commit, always in the
+ * tip's history, so a pool node's checkout holds it too), run with cwd = a scratch worktree of `refs/heads/<branch>`
+ * (with-scratch-worktree.mts links the installed dependencies). The branch never supplies its own checker; only the
+ * manifest's exit_commands (the deliverable under test) run the branch's code. A manifest with `exit_commands` on a
+ * host whose registry parks `local` runs through the job-done heavy placement (job-done-offload.mts
+ * `deliverableExitCmd`; unplaced = status null = fail closed); everything else runs locally. Every run is bounded by
+ * `deliverableTimeoutMs` (the registered pre-enqueue remote budget): a stuck checker / exit command fails the check.
  * The worker-side `--allow-override` receipt is never honoured here: the override settles earlier (gate-override.mts).
  */
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { basePinnedGraderArgv } from './base-pinned-grader.mts'
 import {
   deliverableCheckRequirement,
+  deliverableTimeoutMs,
   manifestToWire,
   parseDeliverableCheck,
 } from './cutover-manifest-check.mts'
-import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
 import type { JobDoneHeavyRunner } from './job-done-offload.mts'
 import { isLocalNodeDisabled, type RunResult } from './post-job-remote-offload.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
@@ -26,9 +30,9 @@ type Env = Record<string, string | undefined>
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string; stderr?: string }
 
 export const DELIVERABLE_CHECK_FAILED_DETAIL = 'deliverable-check-failed'
-/** A placed (remote) run executes the shipped tree's checker; a local run executes the dispatcher's own copy. */
+/** The checker, always read from the base commit (local and placed runs alike), never the branch's copy. */
 const CHECK_SCRIPT = 'scripts/check-cutover-manifest.mts'
-const LOCAL_CHECK_SCRIPT = fileURLToPath(new URL('../check-cutover-manifest.mts', import.meta.url))
+const MAIN_REF = 'refs/heads/main'
 /** spawnSync capture ceiling of the local checker child (overflow = spawn error = fail closed). */
 const CHECKER_MAX_BUFFER_BYTES = 64 << 20
 
@@ -56,16 +60,20 @@ export type HostDeliverableVerdict =
     }
 
 function localRun(argv: readonly string[], cwd: string, env: Env): RunResult {
+  const timeoutMs = deliverableTimeoutMs(env)
   const r = spawnSync(argv[0]!, argv.slice(1), {
     cwd,
     env,
     encoding: 'utf8',
     maxBuffer: CHECKER_MAX_BUFFER_BYTES,
+    timeout: timeoutMs,
   })
-  const why = [r.stderr, r.error?.message ?? (r.signal ? `killed by ${r.signal}` : '')]
+  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT'
+  const killed = timedOut ? `timed out after ${timeoutMs}ms (killed)` : null
+  const why = [r.stderr, killed ?? r.error?.message ?? (r.signal ? `killed by ${r.signal}` : '')]
     .filter(Boolean)
     .join('\n')
-  return { status: r.status ?? null, stdout: String(r.stdout ?? ''), stderr: why }
+  return { status: killed ? null : (r.status ?? null), stdout: String(r.stdout ?? ''), stderr: why }
 }
 
 function lastLines(text: string): string {
@@ -100,17 +108,6 @@ export function runHostDeliverableGate(
   }
   const manifest = parsed.manifest
   const b64 = Buffer.from(JSON.stringify(manifestToWire(manifest)), 'utf8').toString('base64')
-  const args = (script: string, repo: string) =>
-    [
-      process.execPath,
-      script,
-      '--manifest-b64',
-      b64,
-      '--repo',
-      repo,
-      '--stream',
-      job.stream,
-    ] as const
   const tip = deps.git(deps.repoRoot, [
     'rev-parse',
     '--verify',
@@ -119,6 +116,15 @@ export function runHostDeliverableGate(
   ])
   const sha = tip.code === 0 ? tip.stdout.trim() : ''
   if (!sha) return fail(`branch refs/heads/${job.branch} unresolvable`)
+  const fork = deps.git(deps.repoRoot, ['merge-base', MAIN_REF, sha])
+  const base = fork.code === 0 ? fork.stdout.trim() : ''
+  if (!base) return fail(`no merge-base of ${MAIN_REF} and ${job.branch}: no base checker to pin`)
+  const argv = basePinnedGraderArgv({
+    base,
+    entry: CHECK_SCRIPT,
+    args: ['--manifest-b64', b64, '--repo', '.', '--stream', job.stream],
+    subject: [],
+  })
   const offload = manifest.exit_commands.length > 0 && isLocalNodeDisabled(undefined, deps.env)
   const scratch = {
     repoRoot: deps.repoRoot,
@@ -130,12 +136,12 @@ export function runHostDeliverableGate(
   const run = withScratchWorktree(scratch, (wt, runEnv): RunResult => {
     // A parent `node --test` context would make a node child report into it instead of exiting on its own verdict.
     const { NODE_TEST_CONTEXT: _parent, ...childEnv } = runEnv
-    if (!offload) return localRun(args(LOCAL_CHECK_SCRIPT, wt), wt, childEnv)
+    if (!offload) return localRun(argv, wt, childEnv)
     return deps.runHeavy({
       kind: 'deliverableExitCmd',
       cwd: wt,
-      argv: args(CHECK_SCRIPT, '.'),
-      timeoutMs: PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
+      argv,
+      timeoutMs: deliverableTimeoutMs(childEnv),
       env: childEnv,
       runLocal: (a, cwd) => localRun(a, cwd, childEnv),
       say: deps.say,

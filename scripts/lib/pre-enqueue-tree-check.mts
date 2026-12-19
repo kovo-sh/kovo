@@ -321,12 +321,12 @@ export function isDocsLane(main: string, run: Parameters<typeof gateLane>[1]): b
  */
 export function proofGtReplay(
   wt: string,
-  prep: { changedFiles: readonly string[] },
+  prep: { main: string; changedFiles: readonly string[] },
   env: Env,
   spawn: NonNullable<PreEnqueueDeps['spawnSync']>,
   stats: TreeStats,
 ): InfraVerdict<PreEnqueueResult> | null {
-  const verdict = proofGtReplayFailure(wt, prep.changedFiles, { env, spawn })
+  const verdict = proofGtReplayFailure(wt, prep, { env, spawn })
   if (verdict.kind === 'inconclusive') return verdict
   const fail = verdict.value
   return fail && conclusive({ ok: false, ...fail, ...stats(0, 0, 'proof-gt-replay') })
