@@ -46,6 +46,11 @@ import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-s
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
 const ORIGIN = 'http://127.0.0.1:41904'
+/** A router with no run fact log: nothing to attribute (the hop's custody under test is its carrier, not its fact). */
+const UNBOUND_HOP_CUSTODY = {
+  evidence: { kind: 'unbound', reason: 'carrier_unit_test' },
+  onCounter: () => {},
+} as const
 const MINTED_SID = 'sid=c104a-generation-session-value'
 const LATE_TOKEN = 'late-captured-token-value'
 
@@ -175,7 +180,7 @@ describe('C104a Edge E2: handshake ledger on RoundState.exchanges', () => {
       PROOF_ROUND_IO,
       null,
     )
-    const api = openRoundAuthHandshake(core, state)
+    const api = openRoundAuthHandshake(core, state, {})
     const out = await api.loginAs({ kind: 'persona_login', persona: 'alice' }, state.signal)
     assert.equal(out.id, 'alice#g0', JSON.stringify(out))
     const ledger = state.exchanges.filter(e => e.roleTag === HANDSHAKE_HOP_ROLE)
@@ -240,10 +245,14 @@ describe('C104a Edge E3: carrier-isolated persona rides', () => {
   it('a carrier_isolated send carries only the carrier: script Cookie dropped, broker re-auth off', async () => {
     const sent: { persona: string; req: RuntimeHttpRequest }[] = []
     const sessions: HostPersonaSessions = new Map()
-    const send = hostPersonaSessionSend(async (persona, req) => {
-      sent.push({ persona, req })
-      return { status: 200, headers: {}, body: `token ${BEARER}` }
-    }, sessions)
+    const send = hostPersonaSessionSend(
+      async (persona, req) => {
+        sent.push({ persona, req })
+        return { status: 200, headers: {}, body: `token ${BEARER}` }
+      },
+      sessions,
+      UNBOUND_HOP_CUSTODY,
+    )
     sessions.set('auth-handshake:api', {
       kind: 'registered',
       incarnation: { tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },

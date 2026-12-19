@@ -398,7 +398,7 @@ describe('persona_login generation isolation on one run-scoped host', () => {
         null,
       )
       const first = state.deferred.length
-      const api = openRoundAuthHandshake(core, state)
+      const api = openRoundAuthHandshake(core, state, {})
       const teardown = () => {
         for (const fn of state.deferred.slice(first)) fn()
       }
@@ -540,7 +540,7 @@ describe('concurrent same-label external_flow handshakes', () => {
         null,
       )
       const first = state.deferred.length
-      const api = openRoundAuthHandshake(core, state)
+      const api = openRoundAuthHandshake(core, state, {})
       const teardown = () => {
         for (const fn of state.deferred.slice(first)) fn()
       }

@@ -341,7 +341,9 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
-    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })`.',
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
+    'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`) keeps ONE account for both',
+    'rounds and never rotates it on a `429`.',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -545,8 +547,9 @@ interface KovoUsers {
   /**
    * This round's disposable account: host-minted \`ephemeralEmail\` / \`ephemeralPassword\` placeholders, substituted
    * only in header / body carriers of \`loginAs\` flow steps and \`newPage\` fills (never a url), masked on every
-   * response. Round-owned: round 2 gets a new account, round end retires it; a \`429\` on a step carrying it retires it
-   * (\`secret_retired\`) and the next call returns a fresh one.
+   * response; a raw \`kovo.http\` carrying one fails closed. Round-owned: round 2 gets a new account, round end retires
+   * it; a \`429\` on a step carrying it retires it (\`secret_retired\`) and the next call returns a fresh one. A
+   * rate-limit proof (\`anti_abuse_parity\`, \`app_stated_limits\`) keeps one account for both rounds: never rotated.
    */
   disposable(): { readonly email: string; readonly password: string }
 }

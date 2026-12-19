@@ -35,7 +35,11 @@ import {
 } from './prove-host-persona-sessions.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { watchRunSecret } from './prove-host-mints-nonauthz.ts'
-import { openRoundDisposablePool, type DisposableAccount } from './prove-disposable-pool.ts'
+import {
+  disposableRotationOf,
+  openRoundDisposablePool,
+  type DisposableAccount,
+} from './prove-disposable-pool.ts'
 import { projectPersonaCarrier, type FlowJarObservation } from './prove-carrier-projection.ts'
 import {
   handshakeActorOf,
@@ -44,7 +48,10 @@ import {
   remaskHandshakeHops,
   type HandshakeLedgerRef,
 } from './prove-handshake-ledger.ts'
-import type { SecretPlaceholderCustody } from './prove-secret-placeholders.ts'
+import {
+  bindRoundSecretCustody,
+  type SecretPlaceholderCustody,
+} from './prove-secret-placeholders.ts'
 import { roundHopQuiesceOf } from './prove-round-quiesce.ts'
 import { FRESH_JAR_GENERATION_HOP } from './prove-quiet-window.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -175,6 +182,8 @@ function nonEmptyString(raw: unknown, what: string): string {
 export function openRoundAuthHandshake(
   core: ProveHostCore,
   state: RoundState,
+  /** The proof call's identity (one object per proof call, shared by its rounds): FP-2 pins its disposable lease. */
+  proofScope: object,
 ): RoundAuthHandshakeApi {
   const registry = personaRegistryOf(core)
   // Every id this round reserved (`pending`) or registered: round end drops each one it still owns.
@@ -290,8 +299,11 @@ export function openRoundAuthHandshake(
     placeholders: session.placeholders,
     watch: value => watchRunSecret(core, state, { secretKind: 'ephemeral_credential', value }),
     atRoundEnd: fn => state.deferred.push(fn),
+    rotation: disposableRotationOf(state.retryAfter, state.round, proofScope),
     onCounter: name => core.onCounter?.(name),
   })
+  // `kovo.http` never substitutes a placeholder: it refuses any hop carrying one of this round's (zero hops).
+  bindRoundSecretCustody(state, session)
   // Round end: tombstone the personas THIS round registered (never a concurrent round's: a stale handle or a replay
   // of one fails closed on every host path, never reaching the transport as an unknown static persona), drop its
   // still-pending reservations (nothing rode as them), release every handshake jar, then the session state.
