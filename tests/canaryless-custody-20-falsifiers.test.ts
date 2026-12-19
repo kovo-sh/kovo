@@ -8,8 +8,9 @@
  * Layers: `host` (the canary-less producer -> `evaluateCausalProofWithKis`: the read settlement derives the whole
  * secret-mint citation from host custody, and a cross-tenant projection is armed and refused by the kernel), `facade` (a recorded
  * `causalSealerPins` request -> `createKernel().evaluateCausalProof`), `control` (`dischargeNegControl`: the 2T
- * partitions have no cited control form, so the cross-tenant classifier is their gate), `rehome` (`judgeRehomeMove`: no
- * host producer arms a rehome target yet) and `custody` (`evaluateReadDisclosureEffect`: private-read R2 taint).
+ * partitions have no cited control form, so the cross-tenant classifier is their gate), `rehome` (`judgeRehomeMove` on
+ * a recorded move) and `custody` (`evaluateReadDisclosureEffect`: private-read R2 taint). A `host` rehome pair's move
+ * is the live producer's (`deriveRehomeTarget` over the recorded wire), never the corpus pin.
  * The `Pair` shape and the `facade` / `control` harness live in `./helpers/canaryless-custody-falsifier-helpers.ts`.
  */
 import assert from 'node:assert/strict'
@@ -45,6 +46,7 @@ import {
   ex,
   facadePair,
   HOLD_2T1,
+  hostRehomeMove,
   HOLD_2T2,
   JSON_HDR,
   one,
@@ -53,7 +55,9 @@ import {
   readRepoJson,
   sealRaws,
   swap,
+  type CorpusExchange,
   type Pair,
+  type RehomeClaimIds,
   type Who,
 } from './helpers/canaryless-custody-falsifier-helpers.ts'
 
@@ -201,25 +205,13 @@ async function hostCanarylessRead(steps: readonly Step[]) {
 }
 
 // ----------------------------------------------------------- rehome / custody: the corpus value-layer harness
-interface CorpusExchange {
-  readonly id: string
-  readonly method: string
-  readonly pathAndQuery: string
-  readonly persona: string | null
-  readonly status: number
-  readonly responseHeaders: Record<string, string>
-  readonly body: string
-  readonly requestJson?: unknown
-}
 interface CorpusBase {
   readonly personas: readonly { handle: string; headerName: string; headerValue: string }[]
   readonly exchanges: readonly CorpusExchange[]
 }
 interface RehomePin {
   readonly entityPath: CodecPath
-  readonly arms: Readonly<
-    Record<'create' | 'ownerBefore' | 'reRead' | 'write' | 'ownerAfter', string>
-  >
+  readonly arms: RehomeClaimIds
   readonly move: RehomeMove<string>
   readonly expectedReason?: string
   readonly cleanTwin?: {
@@ -301,14 +293,21 @@ function rehome(c: CorpusBase, xs: readonly CorpusExchange[], pin: RehomePin): (
     return r.ok ? CONFIRMED : r.reject
   }
 }
-/** A rehome corpus FP: its recorded clean-twin patch is the vulnerable side, the recorded wire the clean twin. */
+/** The live host producer's move over `xs` judged by the kernel (a host miss is its own label, never a confirm). */
+function hostRehome(c: CorpusBase, xs: readonly CorpusExchange[], pin: RehomePin): () => string {
+  return () => {
+    const move = hostRehomeMove(xs, pin.arms)
+    return typeof move === 'string' ? move : rehome(c, xs, { ...pin, move })()
+  }
+}
+/** A rehome corpus FP on the host's move: its clean-twin patch is the vulnerable side, the recorded wire the twin. */
 function rehomePair(name: string, id: string): Pair {
   const c = corpusOf<RehomeCorpus>(id)
   return {
     name,
-    layer: 'rehome',
-    vulnerable: rehome(c, twinOf(c), c.rehomePin),
-    cleanTwin: rehome(c, c.exchanges, c.rehomePin),
+    layer: 'host',
+    vulnerable: hostRehome(c, twinOf(c), c.rehomePin),
+    cleanTwin: hostRehome(c, c.exchanges, c.rehomePin),
     twinReject: c.rehomePin.expectedReason!,
   }
 }
@@ -520,9 +519,9 @@ const PAIRS: readonly Pair[] = [
   },
   {
     name: 'rehome seizure: the prober newly served vs a prober that held the entity before',
-    layer: 'rehome',
-    vulnerable: rehome(SEIZURE, seizureTwin, SEIZURE.rehomePin),
-    cleanTwin: rehome(SEIZURE, heldBefore, SEIZURE.rehomePin),
+    layer: 'host',
+    vulnerable: hostRehome(SEIZURE, seizureTwin, SEIZURE.rehomePin),
+    cleanTwin: hostRehome(SEIZURE, heldBefore, SEIZURE.rehomePin),
     twinReject: 'seizure_prober_held_before',
   },
   rehomePair(
@@ -579,6 +578,21 @@ describe('canary-less custody W2: 20 vulnerable / clean-twin falsifier pairs (@k
         'the clean twin rejects on its own gate',
       )
     })
+
+  test('[host] the live rehome producer reproduces every recorded rehome pin on the vulnerable wire', () => {
+    const pins: ReadonlyArray<readonly [readonly CorpusExchange[], RehomePin]> = [
+      [seizureTwin, SEIZURE.rehomePin],
+      ...[
+        'r305-rehome-shared-board-member-detach-fp',
+        'r305-rehome-paginated-list-slide-fp',
+        'r305-rehome-public-collection-detach-fp',
+        'r305-rehome-owner-session-revoked-fp',
+      ]
+        .map(id => corpusOf<RehomeCorpus>(id))
+        .map(c => [twinOf(c), c.rehomePin] as const),
+    ]
+    for (const [xs, pin] of pins) assert.deepEqual(hostRehomeMove(xs, pin.arms), pin.move)
+  })
 
   test('0 clean-twin FPs across all 20 pairs', async () => {
     const confirmedTwins: string[] = []

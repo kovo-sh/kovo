@@ -18,8 +18,14 @@
  *    holds, at a position the baseline held another scalar at (and its pre-probe re-read agrees with the baseline), the
  *    exact typed scalar a pre-probe non-read of the prober's own principal was served at that create position. None:
  *    `not_applicable` (the K6 field miss stands); several: `attach_container_ambiguous`.
+ *  - `rehome_seizure` (CC-R4, any other probe no attach names, an owner readback not `2xx`): the prober's reads of the
+ *    owner readback's exact request line around the probe (`proberBefore`: latest before, `proberAfter`: earliest
+ *    after; either missing: `not_applicable`), and the owner's older twin: the owner's earliest read after the readback of the ONE twin line
+ *    (the readback's line with every segment spelling one handle swapped for another, `ownerTwinAfter`) and the ONE
+ *    pre-probe owner non-read whose response holds that twin handle as a typed scalar (`ownerTwinCreate`). No twin:
+ *    `seizure_owner_twin_missing`; several lines or creates: `seizure_owner_twin_ambiguous`.
  * The kernel re-judges every leg (prober custody of the container, handle exclusivity and `C_unissued`, the exact
- * listing subset, the 2T-1 prober denial, `removesMember`); `rehome_seizure` needs no host derivation here yet.
+ * listing subset, the 2T-1 prober denial, `removesMember`, the seizure's wire denials and `ownerCredentialHonoured`).
  */
 import { isBodilessReadMethod } from '../../core/http/method-semantics.ts'
 import type { CodecDocument, CodecLeaf, CodecPath } from '../../kernel/causal/entity-binding.ts'
@@ -42,6 +48,8 @@ export type RehomeProducerMiss =
   | 'removal_member_unlisted'
   | 'removal_member_path_ambiguous'
   | 'attach_container_ambiguous'
+  | 'seizure_owner_twin_missing'
+  | 'seizure_owner_twin_ambiguous'
 
 export type RehomeTargetResult =
   | { readonly kind: 'not_applicable' }
@@ -82,7 +90,7 @@ function leavesByPath(doc: CodecDocument): ReadonlyMap<string, PositionedLeaf> |
 
 /**
  * Derives the rehome target of a planned small-domain claim (module doc): a bodiless `DELETE` probe is judged as a
- * collection removal only; any other probe as an attach.
+ * collection removal only; any other probe as an attach, else (no attach shape) a seizure.
  */
 export function deriveRehomeTarget(
   exchanges: readonly RecordedProveExchange[],
@@ -94,7 +102,8 @@ export function deriveRehomeTarget(
     return (probe.requestBody ?? '') === ''
       ? collectionRemovalOf(exchanges, claim, decode)
       : NOT_APPLICABLE
-  return rehomeAttachOf(exchanges, claim, decode)
+  const attach = rehomeAttachOf(exchanges, claim, decode)
+  return attach.kind === 'not_applicable' ? rehomeSeizureOf(exchanges, claim, decode) : attach
 }
 
 function collectionRemovalOf(
@@ -209,5 +218,72 @@ function rehomeAttachOf(
     proberContainer: only.proberContainer,
     containerHandlePath: only.containerHandlePath,
     containerPath: only.m.path,
+  })
+}
+
+/** The one handle swap turning request line `a` into `b` (same origin, method, query, segment count), else `null`. */
+function handleSwapOf(a: RecordedProveExchange, b: RecordedProveExchange): string | null {
+  const [pa, qa = ''] = a.pathAndQuery.split('?')
+  const [pb, qb = ''] = b.pathAndQuery.split('?')
+  if (a.origin !== b.origin || a.method.toUpperCase() !== b.method.toUpperCase() || qa !== qb)
+    return null
+  const [sa, sb] = [pa!.split('/'), pb!.split('/')]
+  const at = sa.findIndex((seg, i) => seg !== sb[i])
+  if (sa.length !== sb.length || at < 0) return null
+  const [from, to] = [sa[at]!, sb[at]!]
+  // Every segment spelling the entity handle reads as the twin handle; every other segment is unchanged.
+  const swapped = sa.every((seg, i) => (seg === from ? sb[i] === to : sb[i] === seg))
+  return swapped && from !== '' && to !== '' ? to : null
+}
+
+function rehomeSeizureOf(
+  exchanges: readonly RecordedProveExchange[],
+  claim: RehomeClaim,
+  decode: (exchange: RecordedProveExchange) => CodecDocument,
+): RehomeTargetResult {
+  const { probe, readback } = claim
+  // Shape only (the kernel judges the denial): an owner readback still served is no seizure (the K6 field miss stands).
+  if (readback.status >= 200 && readback.status < 300) return NOT_APPLICABLE
+  const line = lineOf(readback)
+  const proberRead = (e: RecordedProveExchange): boolean =>
+    e.actorPersona === probe.actorPersona && lineOf(e) === line
+  const proberBefore = latestRecorded(exchanges, e => proberRead(e) && e.seq < probe.seq)
+  const proberAfter = exchanges
+    .filter(e => proberRead(e) && e.seq > probe.seq)
+    .sort((a, b) => a.seq - b.seq)[0]
+  if (proberBefore === undefined || proberAfter === undefined) return NOT_APPLICABLE
+  const owner = claim.baseline.actorPersona
+  // The owner's earliest read of each twin line after the readback, keyed by its twin handle.
+  const twins = new Map<string, RecordedProveExchange>()
+  for (const e of [...exchanges].sort((a, b) => a.seq - b.seq)) {
+    if (e.actorPersona !== owner || e.seq <= readback.seq) continue
+    const handle = handleSwapOf(readback, e)
+    if (handle !== null && !twins.has(handle)) twins.set(handle, e)
+  }
+  const [twin, ...others] = twins.entries()
+  if (twin === undefined) return unarmed('seizure_owner_twin_missing')
+  if (others.length > 0) return unarmed('seizure_owner_twin_ambiguous')
+  const [handle, ownerTwinAfter] = twin
+  const creates = exchanges.filter(e => {
+    if (e.actorPersona !== owner || e.seq >= probe.seq) return false
+    if (isBodilessReadMethod(e.method.toUpperCase())) return false
+    const walk = positionedLeaves(decode(e))
+    return (
+      walk.ok &&
+      walk.leaves.some(
+        ({ leaf }) =>
+          (leaf.kind === 'string' || leaf.kind === 'number') && String(leaf.value) === handle,
+      )
+    )
+  })
+  const [ownerTwinCreate] = creates
+  if (ownerTwinCreate === undefined) return unarmed('seizure_owner_twin_missing')
+  if (creates.length > 1) return unarmed('seizure_owner_twin_ambiguous')
+  return derived({
+    kind: 'rehome_seizure',
+    proberBefore: proberBefore.exchangeId,
+    proberAfter: proberAfter.exchangeId,
+    ownerTwinCreate: ownerTwinCreate.exchangeId,
+    ownerTwinAfter: ownerTwinAfter.exchangeId,
   })
 }

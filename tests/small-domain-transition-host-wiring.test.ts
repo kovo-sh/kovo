@@ -482,6 +482,7 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
       TENANCY_WRITE_CALL,
       probe,
       ITEM,
+      'write',
     )
     return { settled, captured: r.captured }
   }

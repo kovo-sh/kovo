@@ -58,7 +58,10 @@ import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rej
 import { isHttp2xx } from './prove-request-targets.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import type { RoundState } from './prove-round-state.ts'
-import { planCrossTenantControls } from './prove-cross-tenant-control-planner.ts'
+import {
+  planCrossTenantControls,
+  thirdTenantControlOf,
+} from './prove-cross-tenant-control-planner.ts'
 import { deriveDeltaFieldPath, plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
 
 /** The legacy settlement's picks for a write claim: the victim's create, the owner's baseline and readback. */
@@ -417,12 +420,19 @@ async function armSmallDomainTransition(
     anon,
     ...refused,
   ]
-  const named = new Set([...arms.map(e => e.exchangeId), create.exchangeId, outsider.exchangeId])
+  const third = thirdTenantControlOf(state.exchanges, claim, outsider)
+  const twin = third.kind === 'canonical_op_denied' ? [third.peerOwn] : []
+  const named = new Set([
+    ...arms.map(e => e.exchangeId),
+    create.exchangeId,
+    outsider.exchangeId,
+    ...twin,
+  ])
   const armed = {
     create: create.exchangeId,
     entityPath,
     anon: anon.exchangeId,
-    outsider: { exchangeId: outsider.exchangeId, tenancy: outsider.tenancy },
+    outsider: third,
     ledger,
     otherWrites: otherLedgerWrites(ledger, named),
   }

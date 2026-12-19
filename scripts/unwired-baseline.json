@@ -55,8 +55,6 @@
     "src/server/kernel/invariants/oracle-invariants-1.ts::ACTIVE_MARKUP_RE",
     "src/server/kernel/invariants/oracle-invariants-1.ts::classifyImpactDescriptor",
     "src/server/kernel/invariants/oracle-invariants-9.ts::assessBoundary",
-    "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
-    "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/oracles/family-2.ts::serverBoundGrantTenant",
     "src/server/kernel/oracles/query-differential.ts::pairedOperandsRepeat",
@@ -66,13 +64,11 @@
     "src/server/kernel/receipts/proof-receipt-2.ts::signEchoReceiptEvents",
     "src/server/kernel/receipts/proof-receipt-6.ts::buildRaceConservationReceipt",
     "src/server/kernel/support/conversion-guards.ts::isSelfMintedAuthBypassProbe",
-    "src/server/kernel/support/frame-ancestors-policy.ts::framingDecision",
     "src/server/kernel/support/host-window.ts::mayLieInWindow",
     "src/server/kernel/support/planted-row-target.ts::plantedRowSlot",
     "src/server/kernel/support/structural-diff.ts::MAX_STRUCTURAL_NORMALIZE_BYTES",
     "src/server/kernel/support/structural-diff.ts::assessStructuralDifferential",
     "src/server/kernel/support/structural-diff.ts::normalizeStructuralTokens",
-    "src/server/kernel/support/tenancy-grant-provenance.ts::createHostFreshTenantAttestation",
     "src/server/kernel/wire-leaves.ts::extractWireLeaves",
     "src/server/oracle-spec.ts::evaluateRegisteredOracleClaim",
     "src/server/oracle-spec.ts::registerOracleClaimEvaluator",
@@ -258,18 +254,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
       "owner": "fix-p0-pmr-366a51801979-w",
       "ticket": "C80-SF-EGRESS-EXFIL-SIGNED-RECEIPT",
@@ -324,12 +308,6 @@
       "expires": "2027-01-31"
     },
     {
-      "key": "src/server/kernel/support/frame-ancestors-policy.ts::framingDecision",
-      "owner": "cso-w1-kernel-clickjacking-sso",
-      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
       "key": "src/server/kernel/support/host-window.ts::mayLieInWindow",
       "owner": "c60-final-capability-lattice-and-outcome",
       "ticket": "C60-FCO-B3",
@@ -358,12 +336,6 @@
       "owner": "bl-w12-k2-delete-evaluate-claims-engine",
       "ticket": "BL-W12-K3-PRUNE-CLAIMS-ENGINE-ORPHANS",
       "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/kernel/support/tenancy-grant-provenance.ts::createHostFreshTenantAttestation",
-      "owner": "cc-r2-kernel-w1ab",
-      "ticket": "cc-r2-kernel-w1ab-fresh-tenant-minter",
-      "expires": "2027-02-28"
     },
     {
       "key": "src/server/kernel/wire-leaves.ts::extractWireLeaves",

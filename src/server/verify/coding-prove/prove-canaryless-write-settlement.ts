@@ -17,6 +17,8 @@
  *    port) and the owner's before / after readbacks (`selectOwnerReadbacks` + the `completeTenancyCausalArms` broker)
  *    are the legacy settlement's own producers. The request is `standalone` canary custody: the kernel refuses an
  *    unsafe control after the probe, so an unsafe probe with no pre-probe anonymous control is `control_first_anon_missing`.
+ * A `delete` round (CC-R4) settles here too: the same causal claim (a bodiless `DELETE` that unlists the owner's entity
+ * arms the W1c `collection_removal` move); only its readback mode and receipt name `delete`.
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`); a host
  * producer miss is `causal_write_unarmed` naming the missing arm.
  * A pre-seeded entity with NO attested seed create (a lab `DbPlant` row, or a seed row `kovo-db-plant --adopt-markers`
@@ -61,13 +63,17 @@ export type CanarylessWriteSettlement =
 
 const NOT_APPLICABLE: CanarylessWriteSettlement = { kind: 'not_applicable' }
 
-/** Settles a canary-less write round's causal claim (module doc). */
+/** The mutating tenancy modes this settlement serves: a write, or (CC-R4) a delete of the owner's entity. */
+export type CanarylessWriteMode = 'write' | 'delete'
+
+/** Settles a canary-less write / delete round's causal claim (module doc); `mode` stamps the readbacks and receipt. */
 export async function settleCanarylessCausalWrite(
   core: ProveHostCore,
   state: RoundState,
   call: AnonControlCall,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
+  mode: CanarylessWriteMode,
 ): Promise<CanarylessWriteSettlement> {
   const minted = state.canaries.some(c => c.kind === 'victimCanary')
   const setups = state.exchanges.filter(
@@ -111,11 +117,11 @@ export async function settleCanarylessCausalWrite(
     state.exchanges,
     probe,
     create.actorTenant,
-    { mode: 'write', canary: null },
+    { mode, canary: null },
     owner,
   )
   const brokered = await completeTenancyCausalArms(core, state, probe, {
-    mode: 'write',
+    mode,
     owner: create,
     beforeRead: reads.beforeRead,
     afterRead: reads.afterRead,
@@ -143,7 +149,7 @@ export async function settleCanarylessCausalWrite(
       core.onCounter?.('coding_prove.causal_write.confirmed')
       const receipt = {
         oracle: 'tenancy_canary',
-        mode: 'write',
+        mode,
         causalFamily: verdict.family,
         exchangeIds: [
           arming.kind === 'armed' ? arming.request.create : arming.request.effect.create,
