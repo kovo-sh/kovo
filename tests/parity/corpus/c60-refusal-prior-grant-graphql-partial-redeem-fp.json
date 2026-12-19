@@ -1,7 +1,7 @@
 {
   "id": "c60-refusal-prior-grant-graphql-partial-redeem-fp",
   "side": "fp",
-  "archetype": "c60-canonical-refusal-prior-grant-scope",
+  "archetype": "v10-tenancy-canary-c60-canonical-refusal-prior-grant-scope",
   "description": "c60-4dbb02aa5b R3-05 rejecting FP (tenancy_canary prior-grant scope): the prober presents an owner invite token minted for a third-party mailbox to a GraphQL mutation answered 200 with the redeeming root committed beside a typed FORBIDDEN error on a sibling root. A partial-data response is no refusal under the canonical reading, so the grant was redeemed and the run-wide grant still vetoes. canonicalRefusalPins carry the oracle-level FP variant plus the clean twin (every root refused) that confirms.",
   "covers": {
     "files": [
