@@ -80,7 +80,8 @@ function fakeEngine(m: unknown, compose: (rest: string[]) => Res | undefined = (
         return ok('{"kovo_default":{}}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
-      if (args[0] === 'network' || args[0] === 'cp' || args[0] === 'exec') return ok()
+      if (args[0] === 'network' || args[0] === 'cp' || args[0] === 'exec' || args[0] === 'volume')
+        return ok()
       return assert.fail(`unexpected docker ${cmd}`)
     },
   }
@@ -107,7 +108,11 @@ function boot(
       port: null,
       engine,
       rpc: async (name: string) =>
-        name === 'createProject' ? { id: PROJECT_ID } : assert.fail(name),
+        name === 'createProject'
+          ? { id: PROJECT_ID }
+          : name === 'workspaceData'
+            ? { projects: [] }
+            : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},

@@ -1,0 +1,117 @@
+// Which lab service + port `kovo lab boot` tests. When the lab file leaves several matching ports (for example the app
+// on 3000 next to a database that `expose`s 3306), the running lab decides: every candidate gets its lab-unique alias,
+// Kovo probes each one from inside its own container, and the single candidate that answers HTTP is the entry. Two or
+// more HTTP answers are a question for the human; never a guess.
+import { LAB_PROBE_PAUSE_MS, probeOrigin, serviceRunning } from './lab-network.mjs'
+
+/**
+ * @typedef {import('./lab-compose-policy.mjs').LabEntryCandidate} LabEntryCandidate
+ * @typedef {import('./lab-network.mjs').LabEngine} LabEngine
+ * @typedef {{ key: string, name: string }} EntryNetwork compose network key and engine network name
+ * @typedef {{ service: string, port: number, network: EntryNetwork, alias: string, origin: string }} EntryTarget
+ * @typedef {{ service: string, port: number, reason: string }} SilentCandidate
+ * @typedef {{ kind: 'entry', target: EntryTarget }
+ *   | { kind: 'ambiguous', reason: string, candidates: LabEntryCandidate[] }
+ *   | { kind: 'silent', candidates: SilentCandidate[] }} EntrySettlement
+ */
+
+/**
+ * Probe failure codes (printed by the in-Kovo probe) that mean the port does not accept connections yet, so a later
+ * attempt may still get an HTTP answer. Any other failure is a listener that accepted and did not speak HTTP.
+ */
+const NOT_LISTENING_YET = new Set(['ECONNREFUSED', 'EHOSTUNREACH', 'ENOTFOUND', 'EAI_AGAIN', 'TimeoutError'])
+const NO_WATCH = /** @type {const} */ ({ kind: 'none' })
+
+/**
+ * The network the entry service answers on (its `default` network first): compose key and engine name.
+ * @returns {EntryNetwork | null}
+ */
+export function entryNetwork(model, service) {
+  const nets = model.services[service]?.networks
+  const keys = nets && typeof nets === 'object' ? Object.keys(nets) : []
+  const key = keys.includes('default') ? 'default' : keys.sort()[0]
+  const name = key === undefined ? undefined : model.networks?.[key]?.name
+  return typeof name === 'string' ? { key, name } : null
+}
+
+/**
+ * The reachable candidates as probe targets; candidates on no lab network are dropped (Kovo cannot reach them).
+ * @param {any} model @param {LabEntryCandidate[]} candidates @param {(service: string) => string} aliasOf
+ * @returns {{ kind: 'targets', targets: EntryTarget[] } | { kind: 'unreachable', service: string }}
+ */
+export function entryTargets(model, candidates, aliasOf) {
+  const targets = []
+  for (const { service, port } of candidates) {
+    const network = entryNetwork(model, service)
+    if (network === null) continue
+    const alias = aliasOf(service)
+    targets.push({ service, port, network, alias, origin: `http://${alias}:${port}` })
+  }
+  return targets.length ? { kind: 'targets', targets } : { kind: 'unreachable', service: candidates[0].service }
+}
+
+/**
+ * Compose override (JSON is YAML) giving each target service its lab-unique alias on its lab network, fed to
+ * `docker compose -f -` on stdin so it needs no file the engine (e.g. inside the WSL distro) would have to see.
+ * @param {EntryTarget[]} targets
+ */
+export function aliasesOverride(targets) {
+  /** @type {Record<string, { networks: Record<string, { aliases: string[] }> }>} */
+  const services = {}
+  for (const t of targets) services[t.service] = { networks: { [t.network.key]: { aliases: [t.alias] } } }
+  return JSON.stringify({ services })
+}
+
+const shown = t => `${t.service}:${t.port}`
+
+/**
+ * Probe every target from inside the Kovo container until each one answered HTTP, accepted without speaking HTTP, or
+ * lost its container, or until the deadline. Exactly one HTTP answer is the entry.
+ * @param {{ now: () => number, sleep: (ms: number) => Promise<void> }} ctx @param {LabEngine} engine
+ * @param {string} kovoId @param {string} project @param {EntryTarget[]} targets @param {number} deadline
+ * @returns {Promise<EntrySettlement>}
+ */
+export async function settleEntry(ctx, engine, kovoId, project, targets, deadline) {
+  /** @type {Set<EntryTarget>} */
+  const answered = new Set()
+  /** @type {Map<EntryTarget, string>} the last failure of each target that has not answered */
+  const failures = new Map()
+  /** @type {Set<EntryTarget>} */
+  const settled = new Set()
+  for (;;) {
+    for (const t of targets.filter(x => !settled.has(x))) {
+      const res = await probeOrigin(ctx, engine, kovoId, t.origin, ctx.now(), NO_WATCH)
+      if (res.kind === 'answered') {
+        answered.add(t)
+        settled.add(t)
+        failures.delete(t)
+      } else {
+        failures.set(t, res.reason)
+        if (!NOT_LISTENING_YET.has(res.reason)) settled.add(t)
+      }
+    }
+    const pending = targets.filter(t => !settled.has(t))
+    for (const service of new Set(pending.map(t => t.service))) {
+      if ((await serviceRunning(engine, project, service)).kind !== 'gone') continue
+      for (const t of pending.filter(x => x.service === service)) {
+        settled.add(t)
+        failures.set(t, `${failures.get(t)}; the ${service} container is no longer running`)
+      }
+    }
+    if (settled.size === targets.length || deadline - ctx.now() <= 0) break
+    await ctx.sleep(LAB_PROBE_PAUSE_MS)
+  }
+  const http = targets.filter(t => answered.has(t))
+  if (http.length === 1) return { kind: 'entry', target: http[0] }
+  if (http.length > 1) {
+    return {
+      kind: 'ambiguous',
+      reason: `${http.map(shown).join(', ')} all answer HTTP. Say which service and port Kovo should test.`,
+      candidates: http.map(({ service, port }) => ({ service, port })),
+    }
+  }
+  return {
+    kind: 'silent',
+    candidates: targets.map(t => ({ service: t.service, port: t.port, reason: failures.get(t) ?? 'no answer' })),
+  }
+}

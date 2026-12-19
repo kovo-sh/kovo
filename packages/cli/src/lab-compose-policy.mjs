@@ -13,7 +13,9 @@ import { containment } from './path-containment.mjs'
  *   of the original compose file the fix applies to, when it can be located.
  * @typedef {{ service: string, port: number }} LabEntryCandidate
  * @typedef {{ kind: 'entry', service: string, port: number }
- *   | { kind: 'ambiguous', reason: string, candidates: LabEntryCandidate[] }} LabEntryChoice
+ *   | { kind: 'probe', candidates: LabEntryCandidate[] }
+ *   | { kind: 'ambiguous', reason: string, candidates: LabEntryCandidate[] }} LabEntryChoice `probe`: several ports
+ *   match, so the booted lab decides (the one candidate answering HTTP, `lab-entry.mjs`)
  */
 
 const HOST_NAMESPACE_KEYS = Object.freeze(['pid', 'ipc', 'uts', 'userns_mode', 'cgroup'])
@@ -398,7 +400,7 @@ export function labEntryCandidates(model) {
 
 /**
  * Which service + port Kovo tests. Explicit `--service` / `--port` win; otherwise the single published or exposed
- * port. Anything else is a question for the agent, never a guess.
+ * port; several matching ports are probed once the lab runs. No matching port is a question for the agent.
  * @param {any} model @param {{ service: string | null, port: number | null }} wanted
  * @returns {LabEntryChoice}
  */
@@ -420,15 +422,13 @@ export function chooseLabEntry(model, wanted) {
       (wanted.port === null || c.port === wanted.port),
   )
   if (matching.length === 1) return { kind: 'entry', ...matching[0] }
+  if (matching.length > 1) return { kind: 'probe', candidates: matching }
   const scope =
     wanted.service !== null
       ? `Service ${wanted.service}`
       : wanted.port !== null
         ? `Port ${wanted.port}`
         : 'The lab'
-  const reason =
-    matching.length === 0
-      ? `${scope} publishes or exposes no matching HTTP port. Say which service and port Kovo should test.`
-      : `${scope} has ${matching.length} candidate ports. Say which service and port Kovo should test.`
-  return { kind: 'ambiguous', reason, candidates: matching.length ? matching : all }
+  const reason = `${scope} publishes or exposes no matching HTTP port. Say which service and port Kovo should test.`
+  return { kind: 'ambiguous', reason, candidates: all }
 }

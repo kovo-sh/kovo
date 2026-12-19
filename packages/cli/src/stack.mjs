@@ -636,7 +636,10 @@ export function parseComposePs(text) {
   } else {
     rows = trimmed.split('\n').filter(Boolean).map(line => JSON.parse(line))
   }
-  return rows.map(r => ({ service: r.Service, name: r.Name, state: r.State, health: r.Health ?? '', status: r.Status ?? '', id: r.ID ?? '' }))
+  return rows.map(r => ({
+    service: r.Service, name: r.Name, state: r.State, health: r.Health ?? '', status: r.Status ?? '', id: r.ID ?? '',
+    exitCode: Number.isInteger(r.ExitCode) ? r.ExitCode : null,
+  }))
 }
 
 export async function cmdStatus(ctx, flags) {
