@@ -7,7 +7,10 @@
  *      `File` as `[object File]`. Now: one url-encoded projection of the host snapshot, a non-empty `File` fails closed.
  *   2. `{ body: fd }` over a parsed form with an unfilled `<input type=file>` was refused as `invalid_multipart`.
  *   3. HTML form-control spec drift: `form=` owners, `form.elements` vs image buttons, `datalist` barring, disabled
- *      `optgroup`s, list-box selectedness, unknown `type`s, `input` value modes / sanitization.
+ *      `optgroup`s, list-box selectedness, unknown `type`s, `input` value modes / sanitization, `<textarea>` leading
+ *      newline + character references, nested `<form>` start tags (ignored), exclusive radio groups.
+ *   4. A non-plain realm shim no carrier reads (a realm `URL` / `TextEncoder`) at `form` / `query` / `body` was copied to
+ *      `{}` and sent an EMPTY carrier; now `sandbox_api_misuse` with zero requests sent.
  */
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
@@ -118,6 +121,39 @@ describe('kovo.http form carriers', { skip: LINKEDOM_MISSING }, () => {
     assert.equal(sent.length, 0)
   })
 
+  for (const [key, value] of [
+    ['form', "new URL('http://x/?a=1')"],
+    ['query', "new URL('http://x/?a=1')"],
+    ['body', "new URL('http://x/?a=1')"],
+    ['form', 'new TextEncoder()'],
+  ] as const) {
+    it(`a non-plain object at ${key} (${value.split('(')[0]}) fails closed, never an empty carrier`, async () => {
+      const { out, sent } = await run(`await kovo.http('alice', 'POST /x', { ${key}: ${value} })`)
+      assert.equal(out.reasonCode, 'sandbox_api_misuse')
+      assert.match(
+        out.hint ?? '',
+        /object is not a request carrier; pass a plain object, URLSearchParams or FormData/,
+      )
+      assert.equal(sent.length, 0)
+    })
+  }
+
+  it('a plain record at form / query / body still encodes (the refusal is non-plain objects only)', async () => {
+    const { out, sent } = await run(`
+      await kovo.http('alice', 'POST /f', { form: { a: '1' } })
+      await kovo.http('alice', 'GET /q', { query: Object.assign(Object.create(null), { b: '2' }) })
+      await kovo.http('alice', 'POST /j', { body: [{ c: 3 }] })`)
+    assert.equal(out.reasonCode === 'sandbox_api_misuse', false, out.hint)
+    assert.deepEqual(
+      sent.map(s => [s.url.slice(s.url.lastIndexOf('/')), s.body]),
+      [
+        ['/f', 'a=1'],
+        ['/q?b=2', undefined],
+        ['/j', '[{"c":3}]'],
+      ],
+    )
+  })
+
   for (const key of ['form', 'query'] as const) {
     it(`a Blob at ${key} fails closed (never the empty carrier a plain copy sent)`, async () => {
       const { out, sent } = await run(
@@ -182,6 +218,61 @@ describe('read-only DOM: HTML form-control fidelity', { skip: LINKEDOM_MISSING }
       type: 'text',
       file: '',
       option: [true, true],
+    })
+  })
+
+  it('<textarea> drops ONE leading newline (CRLF / CR normalized) and decodes character references once', async () => {
+    const out = await inRealm(`
+      const html = '<form><textarea name="a">\\nline&amp;&lt;x&amp;lt;</textarea>' +
+        '<textarea name="b">\\r\\n\\nkeep</textarea><textarea name="c">plain</textarea></form>'
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      return JSON.stringify([[...new FormData(doc.forms[0])], doc.querySelector('[name=a]').value])`)
+    assert.deepEqual(JSON.parse(String(out)), [
+      [
+        ['a', 'line&<x&lt;'],
+        ['b', '\nkeep'],
+        ['c', 'plain'],
+      ],
+      'line&<x&lt;',
+    ])
+  })
+
+  it('a nested <form> start tag is ignored: the outer form owns its controls, its </form> closes the outer', async () => {
+    const out = await inRealm(`
+      const html = '<form id="outer"><input name="a" value="1">' +
+        '<form id="nested"><input name="b" value="2"></form>' +
+        '<input name="after" value="3"><form id="second"><input name="c" value="4"></form>'
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      const entries = f => [...new FormData(f)].map(([k, v]) => k + '=' + v)
+      return JSON.stringify({
+        outer: entries(doc.getElementById('outer')),
+        second: entries(doc.getElementById('second')),
+        after: doc.querySelector('[name=after]').form,
+        b: doc.querySelector('[name=b]').form === doc.getElementById('outer'),
+      })`)
+    assert.deepEqual(JSON.parse(String(out)), {
+      outer: ['a=1', 'b=2'],
+      second: ['c=4'],
+      after: null,
+      b: true,
+    })
+  })
+
+  it('radio groups are exclusive per (form owner, name): the last checked radio wins', async () => {
+    const out = await inRealm(`
+      const html = '<form id="f"><input type="radio" name="r" value="1" checked>' +
+        '<input type="radio" name="r" value="2" checked><input type="radio" name="s" value="x" checked>' +
+        '<input type="radio" name="" value="e1" checked><input type="radio" name="" value="e2" checked></form>' +
+        '<form id="g"><input type="radio" name="r" value="3" checked></form>' +
+        '<input type="radio" name="r" value="4" form="f">'
+      const doc = new DOMParser().parseFromString(html, 'text/html')
+      const entries = f => [...new FormData(f)].map(([k, v]) => k + '=' + v)
+      const radios = [...doc.querySelectorAll('input')].map(r => r.checked)
+      return JSON.stringify({ f: entries(doc.getElementById('f')), g: entries(doc.getElementById('g')), radios })`)
+    assert.deepEqual(JSON.parse(String(out)), {
+      f: ['r=2', 's=x'],
+      g: ['r=3'],
+      radios: [false, true, true, true, true, true, false],
     })
   })
 

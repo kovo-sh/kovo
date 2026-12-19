@@ -85,6 +85,17 @@ function isListed(el: LdElement): boolean {
 }
 
 let parserCtor: LdParser | undefined
+/** The one host parse behind `DOMParser.parseFromString` (and RCDATA reference decoding): linkedom, with the HTML
+ *  parser's guaranteed `html` / `head` / `body` (linkedom keeps a fragment's first element as the root). */
+export function createProveDocument(text: string, type: DOMParserSupportedType): LdDocument {
+  const parser = new (linkedomParser())()
+  const doc = parser.parseFromString(text, type)
+  if (type !== 'text/html' || doc.documentElement?.localName === 'html') return doc
+  return parser.parseFromString(
+    `<!doctype html><html><head></head><body>${text}</body></html>`,
+    type,
+  )
+}
 /** `linkedom` loads on the first parse only, so a tree without it fails just the `DOMParser` call (never module load). */
 function linkedomParser(): LdParser {
   if (parserCtor !== undefined) return parserCtor
@@ -293,7 +304,7 @@ function controlValueOf(el: LdElement): string | null {
     case 'input':
       return inputValueOf(el)
     case 'textarea':
-      return el.textContent ?? ''
+      return textareaValueOf(el)
     case 'select': {
       const [first] = selectedOptionsOf(el)
       return first === undefined ? '' : optionValueOf(first)
@@ -307,6 +318,18 @@ function controlValueOf(el: LdElement): string | null {
     default:
       return null
   }
+}
+
+/** HTML `<textarea>` default value: its RCDATA text (CRLF / CR -> LF) minus the ONE leading newline the parser drops,
+ *  character references decoded once by the same linkedom text decoder (linkedom keeps RCDATA references raw). */
+function textareaValueOf(el: LdElement): string {
+  const raw = (el.textContent ?? '').replaceAll('\r\n', '\n').replaceAll('\r', '\n')
+  const text = raw.startsWith('\n') ? raw.slice(1) : raw
+  if (!text.includes('&')) return text
+  return (
+    createProveDocument(`<p>${text.replaceAll('<', '&lt;')}</p>`, 'text/html').body?.textContent ??
+    ''
+  )
 }
 
 /** Disabled per HTML: an `option` by itself or its `optgroup`; any other element by its own `disabled`, or a disabled
@@ -333,48 +356,74 @@ interface DocFormIndex {
   readonly ownerOf: ReadonlyMap<LdElement, LdElement | null>
   readonly listedOf: ReadonlyMap<LdElement, readonly LdElement[]>
   readonly inDatalist: ReadonlySet<LdElement>
+  /** Checked-attribute radios a later checked radio of the same group (owner, name) unchecked while parsing. */
+  readonly uncheckedRadios: ReadonlySet<LdElement>
 }
 
 function buildDocFormIndex(doc: LdDocument): DocFormIndex {
   const firstById = new Map<string, LdElement>()
   const listed: Array<{ readonly el: LdElement; readonly ancestorForm: LdElement | null }> = []
   const inDatalist = new Set<LdElement>()
-  type Frame = {
-    readonly el: LdElement
-    readonly form: LdElement | null
-    readonly datalist: boolean
-  }
+  // The HTML parser's "form element pointer": a `<form>` start tag while a form is open is ignored (linkedom still
+  // nests it), and that ignored form's `</form>` closes the OPEN form: the outer form owns the nested controls, and
+  // none after that end tag. An ignored form never exists, so its `id` names nothing.
+  let pointer: LdElement | null = null
+  const ignored = new Set<LdElement>()
+  type Frame = { readonly el: LdElement; readonly datalist: boolean; readonly exit: boolean }
   const stack: Frame[] =
-    doc.documentElement === null ? [] : [{ el: doc.documentElement, form: null, datalist: false }]
+    doc.documentElement === null ? [] : [{ el: doc.documentElement, datalist: false, exit: false }]
   for (let f = stack.pop(); f !== undefined; f = stack.pop()) {
-    const { el, form, datalist } = f
+    const { el, datalist } = f
+    if (f.exit) {
+      pointer = null
+      continue
+    }
+    const isForm = el.localName === 'form'
+    if (isForm && pointer !== null) ignored.add(el)
+    else if (isForm) pointer = el
     const id = el.getAttribute('id')
-    if (id !== null && !firstById.has(id)) firstById.set(id, el)
+    if (id !== null && !firstById.has(id) && !ignored.has(el)) firstById.set(id, el)
     if (isListed(el)) {
-      listed.push({ el, ancestorForm: form })
+      listed.push({ el, ancestorForm: pointer })
       if (datalist) inDatalist.add(el)
     }
+    if (isForm) stack.push({ el, datalist, exit: true })
     const kids = Array.from(el.children)
-    const next = el.localName === 'form' ? el : form
     const underDatalist = datalist || el.localName === 'datalist'
     for (let i = kids.length - 1; i >= 0; i--)
-      stack.push({ el: kids[i]!, form: next, datalist: underDatalist })
+      stack.push({ el: kids[i]!, datalist: underDatalist, exit: false })
   }
   const ownerOf = new Map<LdElement, LdElement | null>()
   const listedOf = new Map<LdElement, LdElement[]>()
+  const lastCheckedRadio = new Map<LdElement | null, Map<string, LdElement>>()
+  const uncheckedRadios = new Set<LdElement>()
   for (const { el, ancestorForm } of listed) {
     // A `form` attribute names the first element with that id, which must itself be a form; else the nearest ancestor.
     const forId = el.getAttribute('form')
     const target = forId === null ? undefined : firstById.get(forId)
     const owner = forId === null ? ancestorForm : target?.localName === 'form' ? target : null
     ownerOf.set(el, owner)
+    // A radio group is (form owner, non-empty name): a parsed checked radio unchecks the group's earlier one (last wins).
+    const radio =
+      el.localName === 'input' && inputTypeOf(el) === 'radio' && el.hasAttribute('checked')
+    const radioName = radio ? (el.getAttribute('name') ?? '') : ''
+    if (radioName !== '') {
+      const group = lastCheckedRadio.get(owner) ?? new Map<string, LdElement>()
+      const prior = group.get(radioName)
+      if (prior !== undefined) uncheckedRadios.add(prior)
+      lastCheckedRadio.set(owner, group.set(radioName, el))
+    }
     if (owner === null) continue
     const list = listedOf.get(owner)
     if (list === undefined) listedOf.set(owner, [el])
     else list.push(el)
   }
-  return { firstById, ownerOf, listedOf, inDatalist }
+  return { firstById, ownerOf, listedOf, inDatalist, uncheckedRadios }
 }
+
+/** HTML checkedness of a parsed control: its `checked` attribute, unless a later radio of its group took it. */
+const isCheckedControl = (index: DocFormIndex, el: LdElement): boolean =>
+  el.hasAttribute('checked') && !index.uncheckedRadios.has(el)
 
 /** `form.elements`: every listed element whose form owner is `form`, in tree order, image buttons excepted. */
 function formElementsOf(index: DocFormIndex, form: LdElement): readonly LdElement[] {
@@ -403,7 +452,7 @@ function formEntryListOf(
     const isInput = el.localName === 'input'
     const type = isInput ? inputTypeOf(el) : ''
     if (isButtonLike(el) && el !== submitter) continue
-    if (isInput && (type === 'checkbox' || type === 'radio') && !el.hasAttribute('checked'))
+    if (isInput && (type === 'checkbox' || type === 'radio') && !isCheckedControl(index, el))
       continue
     const name = el.getAttribute('name') ?? ''
     if (isInput && type === 'image') {
@@ -607,15 +656,7 @@ export function installProveDomRealm(
       if (!isDOMParserSupportedType(type)) {
         throw new TypeError(`DOMParser.parseFromString: unsupported type ${JSON.stringify(type)}`)
       }
-      const parser = new (linkedomParser())()
-      let doc = parser.parseFromString(text, type)
-      // The HTML parser always yields `html` / `head` / `body`; linkedom keeps a fragment's first element as the root.
-      if (type === 'text/html' && doc.documentElement?.localName !== 'html') {
-        doc = parser.parseFromString(
-          `<!doctype html><html><head></head><body>${text}</body></html>`,
-          type,
-        )
-      }
+      const doc = createProveDocument(text, type)
       return handle(doc, doc)
     }),
     kindOf: guard((id: number) => (isElement(nodeAt(id)) ? 'element' : 'document')),
@@ -644,7 +685,7 @@ export function installProveDomRealm(
         case 'value':
           return controlValueOf(n) ?? undefined
         case 'checked':
-          return n.hasAttribute('checked')
+          return isCheckedControl(formIndexOf(ownerOf(n)), n)
         case 'selected':
           return n.localName === 'option' && optionSelected(n)
         case 'disabled':
