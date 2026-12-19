@@ -1,0 +1,190 @@
+/**
+ * A reviewer quota outage (`API Error: 503 {... pinned_account_unavailable}` in an `is_error` result) is a typed,
+ * replayable reviewer outage (`transport_failed`, `reviewer_outage:` reason), never `review_failed`; an expired login
+ * is `auth_missing`. The non-kernel reviewer runs on the regular Opus standard-login route first and uses the proxy
+ * only behind it, skipping a proxy with a recorded quota outage. `claude` is a PATH shim (real process, no network).
+ */
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import {
+  claudeReviewArgs,
+  parseReviewOutput,
+  runReviewer,
+} from '../scripts/opus-diff-review.mjs'
+import { createReviewRouter } from '../scripts/lib/opus-diff-review-remote.mts'
+import type { ReviewRouteDeps } from '../scripts/lib/opus-diff-review-remote.mts'
+import { classifyReviewError, runPostMergeReview } from '../scripts/lib/post-merge-review.mts'
+import { readProxyOutage } from '../scripts/lib/review-proxy-outage.mts'
+
+const SCRIPT = resolve('scripts/opus-diff-review.mjs')
+const QUOTA =
+  'API Error: 503 {"type":"error","error":{"type":"pinned_account_unavailable","message":"pinned account out of quota"}}'
+const EXPIRED = 'Failed to authenticate: OAuth session expired and could not be refreshed'
+const PASS = JSON.stringify({ verdict: 'PASS', findings: [] })
+const frame = (isError: boolean, result: string) =>
+  JSON.stringify({ type: 'result', subtype: 'success', is_error: isError, result })
+
+/** Temp dir with a `claude` PATH shim printing `out` (one stream-json line), exiting `code`, logging its proxy env. */
+function sandbox(t: { after: (fn: () => void) => void }, out: string, code: number) {
+  const dir = mkdtempSync(join(tmpdir(), 'odr-quota-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  const outFile = join(dir, 'frame.json')
+  writeFileSync(outFile, `${out}\n`)
+  const seen = join(dir, 'seen')
+  writeFileSync(
+    join(bin, 'claude'),
+    `#!/bin/sh\ncat >/dev/null\necho "\${ANTHROPIC_BASE_URL:-standard}" >> '${seen}'\ncat '${outFile}'\nexit ${code}\n`,
+  )
+  chmodSync(join(bin, 'claude'), 0o755)
+  const state = join(dir, 'state')
+  // The host's own Claude env never leaks in: the shim reports which route's auth env it was given.
+  const host = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('ANTHROPIC_')))
+  const env: Record<string, string | undefined> = {
+    ...host,
+    PATH: `${bin}:${process.env.PATH}`,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_OPUS_REVIEW_CMD: '',
+    KOVO_OPUS_REVIEW_LOCAL: '',
+  }
+  const seenRoutes = () => (existsSync(seen) ? readFileSync(seen, 'utf8').trim().split('\n') : [])
+  return { dir, env, state, seenRoutes }
+}
+
+/** A git repo with one production-file commit: `{ repo, base, head }`. */
+function repo(dir: string) {
+  const r = join(dir, 'repo')
+  mkdirSync(join(r, 'scripts'), { recursive: true })
+  const git = (...a: string[]) =>
+    spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: r, encoding: 'utf8' }).stdout.trim()
+  git('init', '-q')
+  writeFileSync(join(r, 'README'), 'x\n')
+  git('add', '.')
+  git('commit', '-qm', 'base')
+  const base = git('rev-parse', 'HEAD')
+  writeFileSync(join(r, 'scripts', 'a.mjs'), 'export const a = 1\n')
+  git('add', '.')
+  git('commit', '-qm', 'head')
+  return { repo: r, base, head: git('rev-parse', 'HEAD') }
+}
+
+function runCli(env: Record<string, string | undefined>, dir: string) {
+  const { repo: cwd, base, head } = repo(dir)
+  const args = [SCRIPT, '--base', base, '--head', head, '--cwd', cwd, '--json', '--local']
+  const r = spawnSync(process.execPath, [...args, '--queue-file', join(dir, 'queue.json')], {
+    cwd,
+    env: { ...env, KOVO_OPUS_REVIEW_CACHE_DIR: join(dir, 'cache') },
+    encoding: 'utf8',
+  })
+  return { code: r.status, out: JSON.parse(r.stdout.trim().split('\n').pop() || '{}'), stderr: r.stderr }
+}
+
+test('a 503 pinned_account_unavailable reviewer result is the replayable outage class, not review_failed', t => {
+  const s = sandbox(t, frame(true, QUOTA), 1)
+  const r = runCli(s.env, s.dir)
+  assert.equal(r.code, 0, r.stderr)
+  assert.equal(r.out.verdict, 'DEGRADED_ASYNC')
+  assert.equal(r.out.outage, true)
+  assert.equal(r.out.authMissing, undefined)
+  assert.match(r.out.reason, /reviewer_outage: http=503 type=pinned_account_unavailable/)
+  assert.match(r.out.reason, /pinned account out of quota/) // the sanitized result text is kept
+  const c = classifyReviewError(r.out.reason, r.out)
+  assert.equal(c.errorClass, 'transport_failed')
+  assert.match(c.reason, /^reviewer_outage: /)
+})
+
+test('an expired-login reviewer result is auth_missing', t => {
+  const s = sandbox(t, frame(true, EXPIRED), 1)
+  const r = runCli(s.env, s.dir)
+  assert.equal(r.code, 77, r.stderr)
+  assert.equal(r.out.authMissing, true)
+  assert.equal(classifyReviewError(r.out.reason, r.out).errorClass, 'auth_missing')
+})
+
+test('is_error envelopes are typed by their result text, which stays in the reason', () => {
+  const envelope = (result: string) => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result })
+  assert.throws(() => parseReviewOutput(envelope(QUOTA)), /reviewer_outage: http=503 type=pinned_account_unavailable/)
+  assert.throws(() => parseReviewOutput(envelope(EXPIRED)), /auth_missing: Failed to authenticate/)
+  assert.throws(() => parseReviewOutput(envelope('tool loop\nbroke')), /\(success\): tool loop broke$/)
+  const other = classifyReviewError('reviewer error envelope (success): tool loop broke', {})
+  assert.equal(other.errorClass, 'review_failed')
+})
+
+test('a reviewer outage is ledgered transport_failed without an in-process re-run', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'odr-quota-pmr-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  let calls = 0
+  const said: string[] = []
+  const { records } = await runPostMergeReview(
+    { repo: dir, baseSha: 'a'.repeat(40), headSha: 'b'.repeat(40), branches: [], stateDir: dir, queueFile: '' },
+    {
+      say: m => void said.push(m),
+      review: async () => {
+        calls += 1
+        const reason = `reviewer_outage: every reviewer route is out of quota or unavailable (local: ${QUOTA})`
+        return { verdict: 'DEGRADED_ASYNC', reason, outage: true, transportError: true }
+      },
+    },
+  )
+  assert.equal(calls, 1)
+  assert.equal(records.length, 1)
+  assert.equal((records[0] as { errorClass?: string }).errorClass, 'transport_failed')
+  assert.ok(said.some(l => l.includes('class=transport_failed reason=reviewer_outage:')), said.join('\n'))
+})
+
+const SHA = 'c'.repeat(40)
+const proxyDeps = (over: ReviewRouteDeps): ReviewRouteDeps => ({
+  loadPool: () => [],
+  authWarning: () => null,
+  proxyCustody: () => ({
+    ok: true,
+    model: 'claude-opus-5-5',
+    authEnv: { ANTHROPIC_BASE_URL: 'http://127.0.0.1:9/proxy', ANTHROPIC_AUTH_TOKEN: 'test-token' },
+  }),
+  ...over,
+})
+const router = (env: Record<string, string | undefined>, deps: ReviewRouteDeps) =>
+  createReviewRouter(
+    { env, claudeArgs: claudeReviewArgs(), killSwitchEnv: {}, reviewed: { repoDir: '.', base: SHA, sha: SHA } },
+    deps,
+  )
+const review = (s: ReturnType<typeof sandbox>, r: ReturnType<typeof router>) =>
+  runReviewer({
+    cwd: s.dir, prompt: 'p', promptFile: join(s.dir, 'p.md'), base: SHA, head: SHA, env: s.env, router: r,
+    stallSec: 10, ceilingSec: 10,
+  })
+
+test('with a working standard route the reviewer runs there first, the proxy only behind it', async t => {
+  const s = sandbox(t, frame(false, PASS), 0)
+  const r = router(s.env, proxyDeps({ proxyOutage: () => ({ kind: 'none' }) }))
+  assert.deepEqual((await r.plan()).routes.map(x => x.id), ['local', 'proxy'])
+  const rr = await review(s, r)
+  assert.equal(rr.ok, true)
+  assert.deepEqual(s.seenRoutes(), ['standard'])
+})
+
+test('a proxy quota outage is recorded, skips the proxy, and both routes down defers naming each', async t => {
+  const s = sandbox(t, frame(true, QUOTA), 1)
+  // No standard login here: the proxy is the only route and answers the quota outage.
+  const first = await review(s, router(s.env, proxyDeps({ authWarning: () => 'no creds' })))
+  assert.equal(first.ok, false)
+  assert.equal(first.outage, true)
+  assert.match(first.reason, /proxy: reviewer_outage: http=503/)
+  assert.match(first.reason, /local: no claude credentials/)
+  assert.deepEqual(s.seenRoutes(), ['http://127.0.0.1:9/proxy'])
+  assert.equal(readProxyOutage(s.state).kind, 'outage')
+  // The standard route is back but also out of quota; the recorded proxy outage keeps the proxy out of the plan.
+  const next = router(s.env, proxyDeps({}))
+  const plan = await next.plan()
+  assert.deepEqual(plan.routes.map(x => x.id), ['local'])
+  assert.ok(plan.notes.some(n => n.startsWith('proxy: outage since ')), plan.notes.join('; '))
+  const second = await review(s, next)
+  assert.equal(second.outage, true)
+  assert.match(second.reason, /^reviewer_outage: .*local: reviewer_outage: http=503.*proxy: outage since /)
+  assert.deepEqual(s.seenRoutes(), ['http://127.0.0.1:9/proxy', 'standard'])
+})
