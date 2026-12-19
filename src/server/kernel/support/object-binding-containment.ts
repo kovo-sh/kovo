@@ -265,9 +265,10 @@ function hopEdge(
     return broken(i, 'edge does not address the container as a path slot')
   if (requestCarries(edge.request, child) !== 'absent')
     return broken(i, 'edge request names the child')
-  const shown = prg !== null
-    ? locationNests(edge, prg, container, child)
-    : jsonRecordsHolding(c.view, edge.ref, child)?.length === 1
+  const shown =
+    prg !== null
+      ? locationNests(edge, prg, container, child)
+      : jsonRecordsHolding(c.view, edge.ref, child)?.length === 1
   if (!shown) return broken(i, 'edge response does not losslessly show the child')
   return null
 }
