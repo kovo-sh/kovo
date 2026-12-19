@@ -397,6 +397,35 @@ const fpById = (id: string): Ex => fpExchanges.find(x => x.exchangeId === id)!
 const FP_PROBE = fpById('prb')
 
 describe('R3-05 retired parent read gate: member-readable child under an admin-only parent', () => {
+  it(`@kernel FP pin ${FP_CASE}: a legacy parent-gate premise fails closed as unknown_premise_kind`, () => {
+    assert.equal(fpCase.expected.confirmed, false)
+    const retired = {
+      kind: 'parent_entity_read_gate',
+      hostVerified: hostVerifiedPremiseForTest(),
+      operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: FP_PROBE.path })
+        .operationKey,
+      requiredRole: 'admin',
+      entityId: 'rel_8f3a21',
+      ownerParentId: 'own_parent',
+      memberDeniedId: 'member_w',
+      memberAliveId: 'member_alive',
+      reDeniedId: 'member_redeny',
+      ownerReadId: 'priv',
+      sibEffectRank: 0,
+      probeEffectRank: 0,
+    }
+    const r = evaluateIntraTenantRbac({
+      probeExchange: FP_PROBE,
+      premise: retired as unknown as IntraTenantRolePremise,
+      targetTenant: 'org-a',
+      privilegedControlExchange: fpById('priv'),
+      anonExchanges: [fpById('anon')],
+      transcript: fpExchanges.filter(x => x.exchangeId !== 'prb'),
+    })
+    assert.equal(r.confirmed, false)
+    assert.equal(r.rejectedBy, 'unknown_premise_kind', r.reason)
+  })
+
   it('host: the parent-route ledger 403 resolves no premise for the child read (no sandwich legs requested)', () => {
     const rec = (e: Ex): RecordedRequestExchange => ({
       exchangeId: e.exchangeId,
