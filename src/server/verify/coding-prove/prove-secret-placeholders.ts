@@ -94,3 +94,26 @@ export function resolveSecretPlaceholders(
   }
   return { kind: 'resolved', text: out, used }
 }
+
+/**
+ * Round state -> every placeholder registry the round opened (`openRoundAuthHandshake`). Keyed on the round state (a
+ * `WeakMap`): disposed with its round, never an unbounded run map.
+ */
+const ROUND_SECRET_CUSTODY = new WeakMap<object, SecretPlaceholderCustody[]>()
+
+/** Bind `custody` to its round, so a raw `kovo.http` hop of that round can refuse its placeholders. */
+export function bindRoundSecretCustody(round: object, custody: SecretPlaceholderCustody): void {
+  const bound = ROUND_SECRET_CUSTODY.get(round)
+  if (bound === undefined) ROUND_SECRET_CUSTODY.set(round, [custody])
+  else bound.push(custody)
+}
+
+/**
+ * Whether any of `texts` carries a placeholder registered on `round` (live, excluded, or an earlier round's retired
+ * one). Only `user.loginAs` flow steps and `newPage` fills substitute placeholders; any other carrier holding one would
+ * put the literal placeholder token on the wire, so its hop fails closed before it is sent.
+ */
+export function carriesRoundSecretPlaceholder(round: object, texts: readonly string[]): boolean {
+  const bound = ROUND_SECRET_CUSTODY.get(round) ?? []
+  return bound.some(custody => texts.some(text => holdsSecretPlaceholder(custody, text)))
+}

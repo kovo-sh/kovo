@@ -25,6 +25,7 @@ import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
+import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
@@ -339,7 +340,9 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
     "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
-    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })`.',
+    'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
+    'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`) keeps ONE account for both',
+    'rounds and never rotates it on a `429`.',
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +
@@ -390,6 +393,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'segment the create path lacks, then sends TWO owner GETs that must both echo the canary (a one-shot flash fails',
     'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
   ),
+  crossSite: CROSS_SITE_MEMBER,
   diff: member(
     '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
       '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
@@ -525,8 +529,9 @@ interface KovoUsers {
   /**
    * This round's disposable account: host-minted \`ephemeralEmail\` / \`ephemeralPassword\` placeholders, substituted
    * only in header / body carriers of \`loginAs\` flow steps and \`newPage\` fills (never a url), masked on every
-   * response. Round-owned: round 2 gets a new account, round end retires it; a \`429\` on a step carrying it retires it
-   * (\`secret_retired\`) and the next call returns a fresh one.
+   * response; a raw \`kovo.http\` carrying one fails closed. Round-owned: round 2 gets a new account, round end retires
+   * it; a \`429\` on a step carrying it retires it (\`secret_retired\`) and the next call returns a fresh one. A
+   * rate-limit proof (\`anti_abuse_parity\`, \`app_stated_limits\`) keeps one account for both rounds: never rotated.
    */
   disposable(): { readonly email: string; readonly password: string }
 }

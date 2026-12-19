@@ -27,6 +27,7 @@ import {
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   deleteReadbackBound,
+  principalRelationOf,
   twinReadbackBound,
 } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 
@@ -292,8 +293,9 @@ test('@kernel c60 rbac-twin review pins stay byte-equivalent to the in-test buil
 // ------------------------------------------------------------------------------------------------
 
 const O = 'http://127.0.0.1'
-const ADMIN = { 'x-session': 'sid=c60-admin' }
-const MEMBER = { 'x-session': 'sid=c60-member' }
+// Principal credential headers: the readback session binds by provable credential parity, never by an empty plane.
+const ADMIN = { cookie: 'sid=c60-admin-session' }
+const MEMBER = { cookie: 'sid=c60-member-session' }
 type Raw = Omit<RawFactExchangeInput, 'origin' | 'cleanSession'>
 function facts(rows: readonly Raw[]): FactExchange[] {
   const g = buildEvidenceFactGraph({
@@ -355,8 +357,10 @@ test('@kernel c60 rbac-twin: a before-read body the seal cannot show never credi
     lossy = rpcReadback('lossy')
   assert.equal(wire.p.transport, 'trpc')
   const twin = { targetId: T, privId: W }
-  assert.equal(twinReadbackBound(wire.b, wire.a, wire.p, twin), true)
-  assert.equal(twinReadbackBound(lossy.b, lossy.a, lossy.p, twin), false)
-  assert.equal(deleteReadbackBound(wire.b, wire.a, wire.p, T, false), true)
-  assert.equal(deleteReadbackBound(lossy.b, lossy.a, lossy.p, T, false), false)
+  // No transcript fingerprints: the readback session binds by principal credential parity alone.
+  const rel = principalRelationOf({ exchangesById: new Map() }, [])
+  assert.equal(twinReadbackBound(wire.b, wire.a, wire.p, twin, rel), true)
+  assert.equal(twinReadbackBound(lossy.b, lossy.a, lossy.p, twin, rel), false)
+  assert.equal(deleteReadbackBound(wire.b, wire.a, wire.p, T, false, rel), true)
+  assert.equal(deleteReadbackBound(lossy.b, lossy.a, lossy.p, T, false, rel), false)
 })

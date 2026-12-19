@@ -2,9 +2,13 @@
 // Regenerate: node scripts/gen-oracle-module-index.mts --write
 /**
  * Every per-oracle module settlement discovered under `oracles/<id>/settle.ts`, keyed by module id (sorted). The
- * index type requires exactly one settlement per `generated-oracle-specs.ts` id.
+ * index type requires exactly one settlement per `generated-oracle-specs.ts` id. Every flat route settlement
+ * `oracles/<name>.settle.ts` is listed beside them, keyed by its snake_case settlement arm (sorted).
  */
-import type { OracleModuleSettlementIndex } from '../oracle-module-contract.ts'
+import type {
+  OracleModuleSettlementIndex,
+  RouteSettlementIndex,
+} from '../oracle-module-contract.ts'
 import type { OracleModuleId } from './generated-oracle-specs.ts'
 
 const SETTLEMENTS = {}
@@ -12,3 +16,11 @@ type Settlements = OracleModuleSettlementIndex<OracleModuleId>
 
 /** The id-keyed module settlements `oracle-module-dispatch.ts` settles a claimed round through. */
 export const GENERATED_ORACLE_SETTLEMENTS: Settlements = Object.freeze(SETTLEMENTS)
+
+const ROUTE_SETTLEMENTS = {} satisfies RouteSettlementIndex
+
+/** Every settlement arm a flat route settlement `oracles/<name>.settle.ts` claims. */
+export type RouteSettledArm = keyof typeof ROUTE_SETTLEMENTS
+
+/** The arm-keyed route settlements `route-settlement-dispatch.ts` settles a resolved arm through. */
+export const GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex = Object.freeze(ROUTE_SETTLEMENTS)

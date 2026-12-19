@@ -420,9 +420,9 @@ test('live session heads have deterministic SHA-256 prefixes across run facts', 
     kernel: { listOracles: () => oracleNames.slice(1) },
   }
   const expected = {
-    root: 'f6561f952139cf6851dfdbeec42f6b009b7099595612922f92d00039ff338b00',
-    child_audit: '575c5eb4d10e440ddea1fea26301daa7d131901d764e6f3dde94348929113d5f',
-    child_verify: 'a86ccc469b2eca5901cc010fcbecae8aaa0a0e065c3ea88d2225cd00eadf0411',
+    root: 'e8f47fd99b0156df0b7ebda2580d7584eeb49ec383af550fc45bff7255eb5e1e',
+    child_audit: 'd97318f13a68cf90ec68191e85c3b020e52fd65e75816ba789aeb590e11efc89',
+    child_verify: 'e616981dc25dd47d2d14ec776d416d9bb8e4d0608fe3d7742647302fe9e3dd52',
   }
   const split = (prompt: string) => {
     const [head, facts] = prompt.split('\nRun facts:\n')
@@ -2091,7 +2091,7 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
 
 /** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
 const KOVO_SANDBOX_MEMBERS = [
-  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff'],
+  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff', 'crossSite'],
   ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http'],
   ...['personas', 'principals', 'seed', 'settle', 'state', 'ws'],
 ].sort()

@@ -15,7 +15,8 @@
  *                  every run), so it is typed non-optional; a persona list without one fails closed.
  * Any other slot the topology cannot fill is `undefined` (so `kovo.users.admin ?? owner` reads cleanly); `all`
  * lists every user in `kovo.personas` order; `disposable()` is the round's round-owned disposable account
- * (`{ email, password }` placeholders of a fresh host-minted identity, rotated every round: `prove-disposable-pool.ts`).
+ * (`{ email, password }` placeholders of a fresh host-minted identity, rotated every round except a rate-limit proof's,
+ * which keeps one identity for both rounds: `prove-disposable-pool.ts`).
  * `kovo.user(id)` is the same user looked up by its `kovo.personas` id (for a topology the slots do not name); an
  * unknown id fails fast with the known ids. Every user also drives live Playwright pages bound to its host-custodied jar
  * (`prove-playwright-page.ts`): `newPage(options?)`, `pages()` and `waitForEvent('page', options?)`.

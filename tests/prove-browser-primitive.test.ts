@@ -320,6 +320,7 @@ describe('kovo.browser bridge over the ScopedBrowser grant binder', () => {
                 kind: 'bound',
                 forRound: () => browserPort,
                 crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+                crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
               } as const,
             }
           : {}),

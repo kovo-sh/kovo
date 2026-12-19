@@ -412,6 +412,7 @@ describe('single settlement', () => {
         seam: {
           browser: null,
           v9CrossOriginRead: null,
+          v9CrossSiteCsrf: null,
           storage: {
             event() {},
             run: id => ({ id, approvedPersonaIds: [] }),

@@ -270,6 +270,10 @@ function seamBrowserBinding(st: SeamKernelState, leases: RoundLeases | null): Pr
     crossOriginRead: crossOriginRead
       ? { kind: 'bound', read: crossOriginRead }
       : { kind: 'unavailable', reason: 'seam_cross_origin_read_absent' },
+    // `kovo.crossSite`: the run browser's Mode 2 forgery recorder (victim + credential-free twin).
+    crossSite: st.seam.v9CrossSiteCsrf
+      ? { kind: 'bound', forge: st.seam.v9CrossSiteCsrf }
+      : { kind: 'unavailable', reason: 'seam_cross_site_absent' },
   }
 }
 

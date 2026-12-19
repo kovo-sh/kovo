@@ -54,6 +54,7 @@ import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
+import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
 import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
@@ -156,10 +157,13 @@ export function extractMergeErrorSummary(text, maxLines = MAX_SUMMARY_LINES) {
   while (at >= 0 && end < out.length && COLLATERAL_PHASES_RE.test(out[end])) end += 1
   const phases = at < 0 ? [] : out.slice(at, end)
   const kept = out.slice(-maxLines)
-  // Only a full window can drop them: the dropped head of the block replaces the oldest kept lines, in order.
-  const dropped = phases.filter(l => !kept.includes(l))
-  if (dropped.length) kept.splice(0, dropped.length, ...dropped)
-  return kept.join('\n')
+  // Only a full window can clip it (wholly or partly): then the whole block, in order, heads the window and the
+  // newest other lines fill the rest. Splicing just the dropped lines over the oldest kept ones could overwrite the
+  // block's own surviving tail (a window starting at its INFRA_PHASES= line).
+  if (phases.every(l => kept.includes(l))) return kept.join('\n')
+  const rest = out.filter(l => !phases.includes(l))
+  const room = Math.max(0, maxLines - phases.length)
+  return [...phases, ...(room ? rest.slice(-room) : [])].join('\n')
 }
 
 /**
@@ -665,9 +669,14 @@ export async function runJobDone(argv, deps = {}) {
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
   if (branchMissing) {
-    const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
+    const ncDeps = {
+      repoRoot: ctx.repoRoot,
+      git: deps.git ?? defaultGit,
+      env,
+      inLease: fileInLease,
+    }
     const outcome = await classifyNoCommits(
-      { ...job, promptFile: job.promptFile ?? null },
+      { ...job, promptFile: job.promptFile ?? null, lease: job.lease ?? null },
       markers.resultText,
       ncDeps,
     )

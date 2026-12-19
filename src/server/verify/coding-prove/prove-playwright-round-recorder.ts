@@ -9,15 +9,27 @@
  *
  * Fail closed: a hop whose request body is not lossless UTF-8 (raw bytes, e.g. a binary multipart upload), or whose
  * query repeats a key (the ledger's single-value `query` record would fold it last-wins), has no faithful projection in
- * the ledger and is never committed (counted), so no kernel ever reads a re-encoded body or a folded query.
+ * the ledger and is never committed (counted), so no kernel ever reads a re-encoded body or a folded query; inside a
+ * `kovo.diff` phase it fails that phase closed (an unrecorded write may have reached the wire), as does an admitted hop
+ * the broker never answered (`onUnrecorded`).
+ *
+ * `kovo.diff` phases: the lease runs `commit` / `beforeSend` in the async context that opened the page, so a committed
+ * hop is recorded on the phase that owns the page (with its Chromium redirect link) for two-tier attribution
+ * (`prove-diff.ts`). Hook 1 (`beforeSend`): the first state-changing hop a `kovo.diff` probe phase claims
+ * (`claimDiffProbeHop`, shared with the dispatcher's script hops) IS the round's probe (a browser hop carries no script
+ * role field: its phase is its role), so the staged slots bind and the round's host-brokered pre-probe arms
+ * (`brokerPreProbeArms`, e.g. a tenancy delete's same-object anonymous control) are sent on the credential-free
+ * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis.
  */
 import type {
   LiveRoundHop,
   LiveRoundJarAssignment,
+  LiveRoundPendingHop,
   LiveRoundTap,
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { extractHandles, tryParseJson } from './prove-handle-subst.ts'
@@ -26,8 +38,14 @@ import {
   personaInfoOf,
   type ProveHostCore,
 } from './prove-host-core.ts'
-import { commitRoundExchange, onRoundJarRotated } from './prove-host-dispatch.ts'
+import {
+  claimDiffProbeHop,
+  noteDiffArmUnrecordedPageHop,
+  recordDiffArmPageHop,
+} from './prove-diff.ts'
+import { commitRoundExchange, hostArmDispatch, onRoundJarRotated } from './prove-host-dispatch.ts'
 import { nextHostTick } from './prove-host-order.ts'
+import { brokerPreProbeArms } from './prove-pre-probe-arms.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
 import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
@@ -35,8 +53,12 @@ import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 const LIVE_ROUND_BYTES_BODY_UNRECORDED = 'coding_prove.live_round.bytes_body_unrecorded'
 /** Counter: a round-bound page hop's query repeated a key and was kept out of the round ledger. */
 const LIVE_ROUND_REPEATED_QUERY_UNRECORDED = 'coding_prove.live_round.repeated_query_unrecorded'
+/** Counter: an admitted page hop the broker never answered (it may have reached the wire) was kept out of the ledger. */
+const LIVE_ROUND_UNANSWERED_UNRECORDED = 'coding_prove.live_round.unanswered_unrecorded'
 /** Counter: one page hop committed into the round's exchange ledger. */
 const LIVE_ROUND_HOP_COMMITTED = 'coding_prove.live_round.hop_committed'
+/** Counter: Hook 1 brokered the round's pre-probe arms before a `kovo.diff` probe phase's page hop was sent. */
+const LIVE_ROUND_PRE_PROBE_HOOK = 'coding_prove.live_round.pre_probe_hook'
 
 /**
  * The broker assignment the round's jar is keyed under: the origin quiesce port's mint for the round's caller (the one
@@ -54,6 +76,39 @@ function roundJarAssignmentOf(core: ProveHostCore, state: RoundState): LiveRound
   }
 }
 
+/** The hop's query as the ledger's single-value record; `null` when a key repeats (no lossless projection). */
+function losslessQueryOf(url: URL): Readonly<Record<string, string>> | null {
+  const pairs = queryPairsOf(url)
+  return new Set(pairs.map(([k]) => k)).size === pairs.length ? Object.fromEntries(pairs) : null
+}
+
+/** Hook 1: the claimed state-changing page hop of a `kovo.diff` probe phase brokers the round's pre-probe arms first. */
+async function beforeProbePageHop(
+  core: ProveHostCore,
+  state: RoundState,
+  hop: LiveRoundPendingHop,
+): Promise<void> {
+  if (isReplaySafeReadMethod(hop.method)) return
+  const query = losslessQueryOf(hop.url)
+  // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
+  if (query === null || hop.body.kind === 'bytes') return
+  // The probe phase's first claimable hop (binds the staged slots); any other hop brokers nothing.
+  if (!claimDiffProbeHop()) return
+  core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
+  const pre = {
+    persona: hop.persona ?? ANONYMOUS_PERSONA,
+    role: 'probe',
+    method: hop.method,
+    resolvedHref: hop.url.href,
+    resolvedUrl: hop.url,
+    query,
+    resolvedHeaders: hop.headers,
+    resolvedBody: hop.body.kind === 'text' ? hop.body.text : undefined,
+    resolvedWireBody: undefined,
+  }
+  await brokerPreProbeArms(core, state, pre, hostArmDispatch(core, state, 'control'))
+}
+
 /** The round tap every live page of `state` binds (`jar: 'round'`). */
 export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundState): LiveRoundTap {
   const mask = (text: string): string => scrubMintedSecretsFromBody(text, state)
@@ -62,19 +117,25 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
     assignment: roundJarAssignmentOf(core, state),
     tick: () => nextHostTick(state),
     onJarRotated: (listener: (origin: string) => void) => onRoundJarRotated(state, listener),
+    beforeSend: (hop: LiveRoundPendingHop) => beforeProbePageHop(core, state, hop),
+    onUnrecorded: () => {
+      core.onCounter?.(LIVE_ROUND_UNANSWERED_UNRECORDED)
+      noteDiffArmUnrecordedPageHop()
+    },
     commit: (hop: LiveRoundHop) => {
       const { request, exchange, url } = hop
       if (request.body.kind === 'bytes') {
         core.onCounter?.(LIVE_ROUND_BYTES_BODY_UNRECORDED)
-        return
+        noteDiffArmUnrecordedPageHop()
+        return null
       }
-      const pairs = queryPairsOf(url)
-      if (new Set(pairs.map(([k]) => k)).size !== pairs.length) {
+      const query = losslessQueryOf(url)
+      if (query === null) {
         core.onCounter?.(LIVE_ROUND_REPEATED_QUERY_UNRECORDED)
-        return
+        noteDiffArmUnrecordedPageHop()
+        return null
       }
       // Every key is unique: the single-value record holds every wire pair (lossless).
-      const query: Readonly<Record<string, string>> = Object.fromEntries(pairs)
       const body = request.body.kind === 'text' ? request.body.text : undefined
       const rawUrl = mask(url.href)
       const rawHeaders = Object.fromEntries(
@@ -94,7 +155,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
         kind: 'http',
         attested,
       })
-      commitRoundExchange(core, state, {
+      const recorded = commitRoundExchange(core, state, {
         recorderExchangeId: hop.exchangeRef,
         persona,
         usedHandles,
@@ -128,7 +189,9 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
           usedHandles: [...usedHandles],
         }),
       })
+      recordDiffArmPageHop(recorded, hop.redirectedFrom)
       core.onCounter?.(LIVE_ROUND_HOP_COMMITTED)
+      return recorded.exchangeId
     },
   })
 }

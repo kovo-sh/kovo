@@ -24,6 +24,7 @@ import {
   parseTscDiagnostics,
   type TscCheckerRun,
 } from '../check-tsc-budget.ts'
+import { assertNever, INFRA_FAULT_EXIT } from './merge-infra-verdict.mts'
 import { hostTscSeedFiles, install, ORIGIN_SUFFIX, publish, readSeedPair } from './tsc-seed.mts'
 
 type Env = NodeJS.ProcessEnv
@@ -500,17 +501,34 @@ export function runIncrementalTsc({
 /**
  * The check-tsc-budget verdict of one clean `gate: true` (`--diagnostics`) compiler run: the gate typecheck's second
  * half, judged identically by worker-gate (this CLI) and pre-enqueue (pre-enqueue-tree-check.mts), so both record the
- * one gate typecheck memo check (gate-memo.mts GATE_TSC_MEMO). A run without a known checker count fails closed.
+ * one gate typecheck memo check (gate-memo.mts GATE_TSC_MEMO).
+ *
+ * `unjudged` is no verdict on the tree: the compiler identity was unreadable (no known checker count), or the ONLY
+ * violation is the host-load-sensitive wall-time ceiling. Callers map it to an infra fault (pre-enqueue
+ * `inconclusive`, gate exit INFRA_FAULT_EXIT), never a branch refusal. `over-budget` (memory growth, missing
+ * diagnostics) is a conclusive FAIL.
  */
-export function gateTscBudgetVerdict(result: IncrementalTscResult): { ok: boolean; line: string } {
+export type GateTscBudget =
+  | { readonly kind: 'pass'; readonly line: string }
+  | { readonly kind: 'over-budget'; readonly line: string }
+  | { readonly kind: 'unjudged'; readonly line: string }
+
+export function gateTscBudgetVerdict(result: IncrementalTscResult): GateTscBudget {
   if (result.checkerRun instanceof Error)
     return {
-      ok: false,
-      line: `check-tsc-budget: FAIL — tsc run has no known checker count (${result.checkerRun.message})`,
+      kind: 'unjudged',
+      line: `check-tsc-budget: INFRA — tsc run has no known checker count (${result.checkerRun.message})`,
     }
   const diagnostics = parseTscDiagnostics(`${result.stdout}\n${result.stderr}`)
   const budget = evaluateTscBudget(diagnostics, result.checkerRun)
-  return { ok: budget.ok, line: formatTscBudgetVerdict(budget) }
+  const line = formatTscBudgetVerdict(budget)
+  if (budget.ok) return { kind: 'pass', line }
+  const untimed = evaluateTscBudget(diagnostics, result.checkerRun, {
+    maxTotalTimeSec: Number.POSITIVE_INFINITY,
+  })
+  return untimed.ok
+    ? { kind: 'unjudged', line: line.replace('check-tsc-budget: FAIL', 'check-tsc-budget: INFRA') }
+    : { kind: 'over-budget', line }
 }
 
 const invokedAs = process.argv[1]
@@ -542,7 +560,18 @@ if (
     if (gate && process.exitCode === 0) {
       const budget = gateTscBudgetVerdict(result)
       process.stderr.write(`${budget.line}\n`)
-      if (!budget.ok) process.exitCode = 1
+      switch (budget.kind) {
+        case 'pass':
+          break
+        case 'over-budget':
+          process.exitCode = 1
+          break
+        case 'unjudged': // worker-gate reads 75 as INFRA (re-gate, never blame)
+          process.exitCode = INFRA_FAULT_EXIT
+          break
+        default:
+          assertNever(budget)
+      }
     }
   }
 }

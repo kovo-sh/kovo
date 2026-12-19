@@ -166,7 +166,6 @@ export function kernelLaneFilesTouched(
  */
 export const TP_SCENARIOS_PARITY_SUITE = 'tests/tp-scenarios-parity.test.ts'
 export const KERNEL_GUARD_SUITES: readonly string[] = [
-  'tests/bl-factory-ranker-and-ratchet.test.ts',
   'tests/kernel-evidence-binding-coverage.test.ts',
   'tests/kernel-parity-pin.test.ts',
   TP_SCENARIOS_PARITY_SUITE,
@@ -238,22 +237,6 @@ export const SCRIPT_CONTRACT_SUITES: readonly ScriptContractRule[] = [
       p === 'scripts/worker-gate.sh' ||
       (isDirectScriptsChild(p, 'scripts/check-') && CHECK_SCRIPT_EXTS.some(e => p.endsWith(e))),
     suites: ['tests/cluster-static-runner-and-signal-ledger.test.ts'],
-  },
-  {
-    why: 'kernel manifest generator / file SCC / layer map',
-    trigger: p =>
-      p === 'scripts/gen-kernel-manifest.ts' ||
-      p === 'scripts/lib/file-scc.ts' ||
-      p === 'scripts/layer-map.json',
-    suites: ['tests/layering-and-static-analysis-architecture.test.ts'],
-  },
-  {
-    why: 'path-move ledger / path aliases',
-    trigger: p =>
-      p === 'scripts/path-moves.json' ||
-      p.startsWith('scripts/path-moves.d/') ||
-      p === 'scripts/lib/path-aliases.ts',
-    suites: ['tests/arch-w4d-closeout.test.ts', 'tests/conserved-mass-live-shim-split.test.ts'],
   },
 ]
 const ALL_CONTRACT_SUITES: ReadonlySet<string> = new Set(

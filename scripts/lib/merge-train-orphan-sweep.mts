@@ -65,7 +65,11 @@ import { join, resolve } from 'node:path'
 import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
 import { buildOrphanRepairBrief, orphanRepairLogTail } from './merge-train-orphan-brief.mts'
-import { recordDerivedLease, scopeOrphanTicket } from './merge-train-orphan-derived-lease.mts'
+import {
+  deriveBranchLease,
+  recordDerivedLease,
+  scopeOrphanTicket,
+} from './merge-train-orphan-derived-lease.mts'
 import { leaseOriginOf, type LeaseSource } from './merge-train-lease-source.mts'
 import {
   branchHead,
@@ -794,10 +798,7 @@ function prepareJob(
       stream: ticket.stream,
       branch: entry.branch,
       lease: lease?.globs ?? null,
-      branchFiles: () => {
-        const files = changedFiles(io.repo, 'refs/heads/main', entry.sha) // merge-base(main, sha)..sha
-        return files === null ? { kind: 'unknown' } : { kind: 'known', files }
-      },
+      deriveLease: () => deriveBranchLease(io.repo, 'refs/heads/main', entry.sha),
       say: io.say,
       merge: { line: entry.reason, summary: entry.failure?.summary, logPath: entry.logPath },
       isRedLock: kernelRepairBlock(io.env as NodeJS.ProcessEnv) !== null, // an unreadable lock counts as held

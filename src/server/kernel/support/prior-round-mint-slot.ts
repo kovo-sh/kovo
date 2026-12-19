@@ -217,10 +217,11 @@ export interface PriorRoundSetupReadInput<
  * RSR-W1 #12b: does an earlier round's prober hop `prior` present `value` only as the object an earlier round's
  * same-case setup create `setup` minted (so it reads the same claimed leak and redeems nothing)? ALL of: `setup` is one
  * of `runCreates` and surely completed before the settling anchor (`setupBeforeAnchor`); `prior` is run scope and
- * mirrors the probe's write-ness and request target with only the minted slot swapped (same length, identical segments
- * after the slot); `value` is the segment `prior` addresses at that slot; and `matchPriorRoundMintSlot` matches with
- * `setup` as the ONE run create (same create route template as a settling proof create, same response slot, fresh mint
- * before `prior`, distinct value outside the proof owner context). A proof owner value `prior` sends counts as
+ * mirrors the probe's write-ness and request target with only the minted slot swapped (same length, every other segment
+ * byte-identical, so a sibling container of one route template never mirrors; R3-05 review); `value` is the segment
+ * `prior` addresses at that slot; and `matchPriorRoundMintSlot` matches with `setup` as the ONE run create (same create
+ * route template as a settling proof create, same response slot, fresh mint before `prior`, distinct value outside the
+ * proof owner context). A proof owner value `prior` sends counts as
  * proof-issued unless `setup` itself sent it (a pre-existing shared container both rounds address). Any other value,
  * slot, route, hop or an unreadable plane never matches (fail closed).
  */
@@ -237,7 +238,7 @@ export function isPriorRoundSetupRead<X extends SetupReadExchange>(
   if (setupPath === null || priorPath === null || probePath === null) return false
   const k = setupPath.length
   if (priorPath.length !== probePath.length || priorPath[k] !== value) return false
-  if (!priorPath.every((s, n) => n <= k || s === probePath[n])) return false
+  if (!priorPath.every((s, n) => n === k || s === probePath[n])) return false
   return matchPriorRoundMintSlot({
     ...i,
     runCreates: [setup],

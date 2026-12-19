@@ -1,7 +1,7 @@
 /**
- * A branch rewrite the orphan sweep's moved-head backstop (`by=orphan-sweep`) finds is the orphan sweep's own rewrite:
- * one `REQUEUE_MOVED_HEAD_COALESCED` line and no `REQUEUE_MOVED_HEAD_FAILED` row in the `--status` ledger. The same
- * rewrite handed off by any other mover (`by=target-branch`) keeps the failure row. Real git repo + the real queue.
+ * A branch rewrite (a foreign writer's force-push / repair-round rebase) is never a silent hold: whichever mover finds
+ * it (the orphan sweep's backstop `by=orphan-sweep`, or `by=target-branch`), the head is surfaced once and lands ONE
+ * `REQUEUE_MOVED_HEAD_FAILED` row on the `--status` ledger (pmr-4964e6322290). Real git repo + the real queue.
  */
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
@@ -73,27 +73,19 @@ function rewrittenTicket(t: TestContext) {
   return { handOff, rows }
 }
 
-test('an orphan-sweep rewrite coalesces: no REQUEUE_MOVED_HEAD_FAILED row', t => {
-  const { handOff, rows } = rewrittenTicket(t)
-  const { out, says } = handOff({ kind: 'moved_head', by: 'orphan-sweep' })
-  assert.equal(out.kind, 'unqueued')
-  assert.equal(out.kind === 'unqueued' && out.why, 'branch_rewritten')
-  assert.deepEqual(says, [
-    `merge-train: REQUEUE_MOVED_HEAD_COALESCED branch=${BRANCH} by=orphan-sweep`,
-  ])
-  assert.deepEqual(rows(), [], 'no failure row is ledgered')
-})
-
-test('another mover rewriting the branch keeps the REQUEUE_MOVED_HEAD_FAILED row', t => {
-  const { handOff, rows } = rewrittenTicket(t)
-  const { says } = handOff({ kind: 'moved_head', by: 'target-branch' })
-  assert.ok(
-    says.some(l => l.includes('REQUEUE_MOVED_HEAD_FAILED')),
-    says.join('\n'),
-  )
-  assert.ok(!says.some(l => l.includes('COALESCED')), says.join('\n'))
-  const ledgered = rows().map(r => JSON.parse(r) as { reason: string; message: string })
-  assert.equal(ledgered.length, 1)
-  assert.equal(ledgered[0]?.reason, 'REQUEUE_MOVED_HEAD_FAILED')
-  assert.match(ledgered[0]?.message ?? '', /branch_rewritten/)
-})
+for (const by of ['orphan-sweep', 'target-branch'] as const) {
+  test(`a rewrite found by=${by} is a REQUEUE_MOVED_HEAD_FAILED ledger row, never silent`, t => {
+    const { handOff, rows } = rewrittenTicket(t)
+    const { out, says } = handOff({ kind: 'moved_head', by })
+    assert.equal(out.kind === 'unqueued' && out.why, 'branch_rewritten')
+    assert.ok(
+      says.some(l => l.includes('REQUEUE_MOVED_HEAD_FAILED')),
+      says.join('\n'),
+    )
+    assert.ok(!says.some(l => l.includes('COALESCED')), says.join('\n'))
+    const ledgered = rows().map(r => JSON.parse(r) as { reason: string; message: string })
+    assert.equal(ledgered.length, 1)
+    assert.equal(ledgered[0]?.reason, 'REQUEUE_MOVED_HEAD_FAILED')
+    assert.match(ledgered[0]?.message ?? '', new RegExp(`branch_rewritten.* by=${by}`))
+  })
+}

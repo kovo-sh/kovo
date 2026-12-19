@@ -219,6 +219,7 @@ function recordingPivotHost(origin: string) {
       kind: 'bound',
       forRound: () => browser,
       crossOriginRead: { kind: 'unavailable', reason: 'test_no_cors_reader' },
+      crossSite: { kind: 'unavailable', reason: 'test_no_cross_site' },
     },
   })
   return { host, factLog, counters, kernelCalls, armedNonces }

@@ -210,7 +210,7 @@ test('refresh CLI --check / --if-stale: read-only verdict, a fresh seed is never
 test('run-fast-tests.sh folds a finished run into the live overlay (EMA) and prunes deleted tests', () => {
   const dir = tempRoot()
   const live = join(dir, 'live.json')
-  const file = 'tests/fast-test-timings-refresh.test.ts'
+  const file = 'tests/safety-primitives-semantics.test.ts'
   writeFileSync(
     live,
     `${JSON.stringify({ version: 1, files: { [file]: 600_000, 'tests/gone-zz.test.ts': 5 }, cpuMs: {} })}\n`,

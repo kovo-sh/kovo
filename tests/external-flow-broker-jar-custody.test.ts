@@ -236,7 +236,7 @@ describe('HostPersonaSlot: synchronous same-label reservation', () => {
         PROOF_ROUND_IO,
         null,
       )
-      return { state, api: openRoundAuthHandshake(core, state) }
+      return { state, api: openRoundAuthHandshake(core, state, {}) }
     }
     return { core, counters, hops, releaseFirst, openRound }
   }

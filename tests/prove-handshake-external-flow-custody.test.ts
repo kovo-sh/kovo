@@ -55,7 +55,7 @@ function round(routes: Record<string, (req: RuntimeHttpRequest) => RuntimeHttpRe
     PROOF_ROUND_IO,
     null,
   )
-  return { state, api: openRoundAuthHandshake(core, state) }
+  return { state, api: openRoundAuthHandshake(core, state, {}) }
 }
 
 const tokenStep = (url: string) => ({
