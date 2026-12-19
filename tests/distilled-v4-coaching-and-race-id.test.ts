@@ -5,7 +5,6 @@
  *   2. serial-twin race arm identity abstracts each twin's own host-minted token wherever it sits inside a decoded
  *      string (URL / prefixed code / query / form / path segment) at a token boundary, while different operations,
  *      parameters, paths, foreign tokens and raw text still mismatch fail-closed;
- *   3. victim_object_binding_facts flag an adopted id binding shadowed by a victimCanary mint (adoptShadowedByMint).
  */
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -15,8 +14,6 @@ import {
   retryDispositionOf,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { mergeRejectCodeTable } from '../src/server/verify/leads/reject-codes/registry.ts'
-import { victimObjectBindingNote } from '../src/server/verify/coding-prove/prove-object-binding-facts.ts'
-import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   dispatchNonAuthzCustody,
   serialTwinRaceCustodyRequest,
@@ -53,40 +50,6 @@ describe('flash_suppliable retry dispositions', () => {
       'twin_windows_interleave',
     ]
     assert.deepEqual(retried, windowArtifacts)
-  })
-})
-
-describe('victim_object_binding_facts: adopt shadowed by mint', () => {
-  it('an adopt shadowed by a victimCanary mint names both concrete repairs', () => {
-    const probe: RecordedProveExchange = {
-      exchangeId: 'r:p',
-      seq: 1,
-      origin: 'http://127.0.0.1:9',
-      method: 'GET',
-      path: '/api/items/1',
-      pathAndQuery: '/api/items/1',
-      query: {},
-      rawRequestUrl: '/api/items/1',
-      rawRequestHeaders: {},
-      rawRequestBody: undefined,
-      requestHeaders: {},
-      requestBody: undefined,
-      requestJson: undefined,
-      status: 200,
-      responseHeaders: {},
-      responseBody: '{}',
-      responseJson: {},
-      actorPersona: 'bob',
-      actorTenant: 't-b',
-      actorRole: 'member',
-      credentialFingerprint: 'fp-b',
-      roleTag: 'probe',
-      usedHandles: [],
-    }
-    const note = victimObjectBindingNote([probe], undefined, probe, 'kovo-canary-zz', 2)
-    assert.match(note, /adoptShadowedByMint=true \(2 adopted id binding\(s\) ignored/)
-    assert.match(note, /fix: either drop kovo\.mint\("victimCanary"\)/)
-    assert.match(note, /keep the mint and make the role:'victimSetup' 2xx response return/)
   })
 })
 

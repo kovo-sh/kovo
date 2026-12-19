@@ -7,7 +7,7 @@
  *     scope, a second cited grant the round itself recorded). The veto decision and its blast radius stay kernel-owned.
  *   - `object_binding_gap`: the anchor's id facts behind a `victim_object_binding_missing` rejection (the owner response
  *     the kernel skips, the anchor root's id keys, a created `Location`'s unaddressed static tail, candidate vs observed
- *     ids), the same facts the rendered note prints.
+ *     ids); its `/kovo-sdk/errors/object_binding_gap.md` card carries the SDK v2 repair.
  *   - `tenancy_topology_gap`: a `same_tenant_not_cross_tenant` pair's attested personas + tenants and its RBAC pivot
  *     (`tenancyTopologyGapOf`, shared with the RBAC settlement's symmetric cross-tenant pivot).
  * `tenancySettledResult` also relays the kernel's typed `subReason` and the probe's observability, so an absence the
@@ -117,7 +117,7 @@ function objectBindingGapFactsOf(
   canary: string,
 ): ObjectBindingGapFacts | null {
   if (anchor === undefined) return null
-  const skipped = ownerLineageAfter(exchanges, anchor).reads[0]
+  const skipped = ownerLineageAfter(exchanges, anchor)[0]
   const ids = anchorRootIdsOf(anchor, canary)
   const location = createdLocationDocument(anchor)?.location.path ?? []
   const shape = normalizePathTemplate(`/${location.join('/')}`)
@@ -125,7 +125,7 @@ function objectBindingGapFactsOf(
     .filter(Boolean)
   const tail = location.at(-1)
   const probeSegs = pathSegmentsOf(probe.path.split('?')[0] ?? '')
-  // The rendered note's `prgStaticTail` shape: a static last segment after an id segment, never addressed by the probe.
+  // A static last segment after an id segment (`/<collection>/<id>/<view>`), never addressed by the probe.
   const staticTail =
     tail !== undefined &&
     !tail.includes(canary) &&
