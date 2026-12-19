@@ -171,10 +171,8 @@ export interface TenancyCanaryVerdict {
   /** C85-W1-K1: the frozen typed UNSAT diff of the order obligation a reject rests on (additive; never confirms). */
   readonly obligationUnsat?: TenancyOrderUnsat | undefined
 }
-/**
- * C74 M2: the exchange a reject cites, riding its evidence argument (`emptyEvidence` never copies `cite`). C85-W1-K1:
- * `order` is the order obligation the reject rests on (`withSlots` lifts its UNSAT diff onto the verdict).
- */
+/** C74 M2: the exchange a reject cites, riding its evidence argument (`emptyEvidence` never copies `cite`). C85-W1-K1:
+ * `order` is the order obligation the reject rests on (`withSlots` lifts its UNSAT diff onto the verdict). */
 type CiteSlot = {
   readonly cite?: KernelCitations | undefined
   readonly order?: TenancyOrderObligation | undefined
@@ -586,10 +584,8 @@ function evaluateBoundWitness(
 }
 const witnessMsg = (w: { readonly exchangeId: string | null }) =>
   `boundary witness ${w.exchangeId ?? 'absent'}`
-/**
- * R3-05 review (QA d3b9c4fcf): E1's anon control must also bind the probe's single decoded query & body reading
- * (`sameQueryReading` + `sameBodyReading`). `query` re-judges E1 over the strict pool; non-null only when that fails.
- */
+/** R3-05 review (QA d3b9c4fcf): E1's anon control must also bind the probe's single decoded query & body reading
+ * (`sameQueryReading` + `sameBodyReading`). `query` re-judges E1 over the strict pool; non-null only when that fails. */
 function evaluateE1Witness(
   w: Parameters<typeof evaluateBoundWitness>[0],
 ): BoundaryWitnessVerdict & { readonly query: BoundaryWitnessVerdict | null } {
