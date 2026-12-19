@@ -19,7 +19,7 @@ import type { PreEnqueueDeps, PreEnqueueResult, PreEnqueueStats } from './pre-en
 import { addPhaseMs } from './pre-enqueue-phase-ms.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
 import { GATE_TSC_MEMO, openGateMemo } from './gate-memo.mts'
-import { checkMergedTree } from './pre-enqueue-tree-check.mts'
+import { checkMergedTree, proofGtReplay } from './pre-enqueue-tree-check.mts'
 
 type Stats = (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats
 type TreeDeps = Parameters<typeof checkMergedTree>[3]
@@ -57,6 +57,9 @@ export function memoCheckMergedTree(
   if (settled.kind === 'inconclusive') return settled
   if (settled.value) return conclusive({ ok: false, ...settled.value, ...stats(0, 0, 'static') })
   const staticMs = Math.round(performance.now() - staticStart)
+  // A memo hit skips the typecheck, never the kernel-lane Proof-GT replay (the cassettes may have moved).
+  const replay = proofGtReplay(wt, prep, env, spawn, stats)
+  if (replay) return replay
   const r = seams.check(wt, prep, stats, { ...deps, shard: 'tests' })
   if (r.kind !== 'conclusive' || !r.value.ok) return r
   const { phasesMs } = r.value

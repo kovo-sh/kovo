@@ -121,6 +121,7 @@ export type PreEnqueueFailReason =
   | 'static'
   | 'stale-revert'
   | 'parity-pin' // pre-enqueue-pin-signature-guard.mts: an FP corpus case without its pin signature
+  | 'proof-gt-replay' // pre-enqueue-proof-gt-replay.mts: a kernel-lane branch's cassette replay --fail-on-fp
   | 'cutover-deferral' // proof-gt-enqueue-gates.mts (job-done, before R3-05): no gate phase
   | 'prove-flip-not-met'
   | CommitTrailerReason
@@ -187,9 +188,9 @@ export interface PreEnqueueJob {
   pinnedTests?: readonly string[]
 }
 
-/** worker-gate.sh phase labels (merge-gate-phases.mts maps them to the `tsc` / `fast-test` reasons). */
-/** No gate phase: `host-deps` (pre-enqueue-host-deps.mts) is a host fault like an off-pin `node-runtime`; the
- * Proof-GT enqueue gates (proof-gt-enqueue-gates.mts) run before any gate phase. */
+/** worker-gate.sh phase labels (merge-gate-phases.mts maps them to the `tsc` / `fast-test` reasons). No gate phase:
+ * `host-deps` (pre-enqueue-host-deps.mts) is a host fault like an off-pin `node-runtime`; the Proof-GT enqueue gates
+ * (proof-gt-enqueue-gates.mts) run before any gate phase. */
 type NoPhaseReason =
   | 'conflict'
   | 'node-runtime'
@@ -205,6 +206,7 @@ const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, NoPhaseReason>, string> 
   static: 'static: worker-gate static ratchets (pre-enqueue)',
   'stale-revert': 'static: superseded-content revert guard (pre-enqueue)',
   'parity-pin': 'static: parity FP pin-signature guard (pre-enqueue)',
+  'proof-gt-replay': 'static: Proof-GT cassette replay --fail-on-fp (pre-enqueue)',
   'contract-change': trailerGuardPhase('contract-change'),
   'verdict-flip': trailerGuardPhase('verdict-flip'),
 }
