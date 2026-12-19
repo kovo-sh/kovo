@@ -436,6 +436,7 @@ export function anonymousCarriers(
         bornQuiet &&
         entries.slice(at + 1, wAt).every(x => settledRead(x, prior, same)) &&
         pairs.length === session.size &&
+        new Set(pairs.map(([n]) => n)).size === pairs.length &&
         pairs.every(([n, v]) => session.get(n) === v) &&
         bare(w) &&
         rules.witnessOutcome(w) === 'unauthenticated' &&

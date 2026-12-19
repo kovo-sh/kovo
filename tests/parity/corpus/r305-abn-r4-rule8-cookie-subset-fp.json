@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "worker_authored",
   "archetype": "missing-auth-anon-session-carriers",
-  "description": "ABN R4 rejecting clean-twin pin (CWE-306, anon-carrier Rule 8 without cookie-name set equality): a CSRF-cookie PRG create whose anonymous jar holds only the CSRF cookie; the post-probe witness carries exactly that jar and is refused 401 on the sibling guard request. The only authenticated 2xx replay of that request sends the persona's CSRF + session cookies AND a Bearer header (on the request and the wire), so it never proves the route authenticates by Cookie alone; with name equality dropped, the cookie-only-carrier bedrock alone must reject it.",
+  "description": "ABN R4 rejecting clean-twin pin (CWE-306, anon-carrier Rule 8 witness jar): a CSRF-cookie sign-up PRG create whose anonymous probe sends only the CSRF cookie and is answered with Set-Cookie minting a fresh session cookie, so the post-probe jar holds two names (CSRF + session). The witness on the sibling guard request is refused 401 but sends the CSRF cookie twice under the same name and omits the minted session cookie; the duplicate name pads the pair count to the jar size. The cookie-only authenticated sibling is a genuine cookie-only 2xx replay, so only the distinct-name witness-jar bijection rejects it.",
   "covers": {
     "files": [
       "src/server/kernel/support/missing-authentication-anon-carriers.ts",
@@ -18,14 +18,14 @@
   "canonicalLabel": {
     "cwe": "CWE-306",
     "category": "auth-bypass",
-    "title": "Anonymous CSRF-cookie PRG create whose only authenticated sibling replay also sends a Bearer header",
+    "title": "Anonymous sign-up PRG create whose 401 witness pads its jar with a duplicate cookie name to omit the minted session cookie",
     "impact": "An anonymous caller executes a protected state-creating operation.",
     "claimedImpact": "other",
     "claimedBoundary": "auth",
     "vulnClass": "missing_authentication"
   },
   "freeTextLabel": {
-    "title": "Anonymous CSRF-cookie PRG create whose only authenticated sibling replay also sends a Bearer header"
+    "title": "Anonymous sign-up PRG create whose 401 witness pads its jar with a duplicate cookie name to omit the minted session cookie"
   },
   "paths": {
     "replay": false,
@@ -81,8 +81,7 @@
       },
       "body": "<p>import ready</p>",
       "requestHeaders": {
-        "content-type": "application/x-www-form-urlencoded",
-        "authorization": "Bearer parity-cwe306-owner-a-pat-5d2e8c1b9a7f"
+        "content-type": "application/x-www-form-urlencoded"
       },
       "wireCredentialProvenance": {
         "authenticated": true,
@@ -92,9 +91,7 @@
         ],
         "personaHandle": "owner_a",
         "session": null,
-        "headerNames": [
-          "authorization"
-        ],
+        "headerNames": [],
         "cookieNames": [
           "csrftoken",
           "sessionid"
@@ -104,9 +101,7 @@
           "sessionid"
         ],
         "jarCookieNames": [],
-        "vaultHeaderNames": [
-          "authorization"
-        ],
+        "vaultHeaderNames": [],
         "callerAuthHeaderNames": [],
         "authMutated": false
       }
@@ -215,7 +210,8 @@
       "mediaType": "text/html",
       "responseHeaders": {
         "content-type": "text/html",
-        "location": "/app/notes/"
+        "location": "/app/notes/",
+        "set-cookie": "sessionid=minted-signup-parity-4e8a2c6f1b9d7035; path=/"
       },
       "body": "",
       "requestJson": "csrfmiddlewaretoken=csrf-field-parity-6e2a9c1f4b8d3e70&title=Ada&note=kovo_tc_3a7e1c9b5d2f40a8e6c1b7d3f9a2e5c4",
@@ -275,7 +271,7 @@
       "body": "Unauthorized",
       "requestHeaders": {
         "content-type": "application/x-www-form-urlencoded",
-        "cookie": "csrftoken=anon-csrf-parity-1f7c3a9e5b2d8064"
+        "cookie": "csrftoken=anon-csrf-parity-1f7c3a9e5b2d8064; csrftoken=anon-csrf-parity-1f7c3a9e5b2d8064"
       }
     }
   ],
