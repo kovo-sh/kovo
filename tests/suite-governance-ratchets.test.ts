@@ -6,8 +6,8 @@
  *
  * Consolidates the former per-ticket governance guard suites: the independent kernel review lane
  * (`check-verdict-flip.ts`, `check-kernel-review.ts`, `merge-stream.sh` review enforcement), the
- * function-size / fix-provenance / AST-clone ratchets (`check-function-growth.ts`,
- * `check-fix-provenance.ts`, `check-clones.ts`, `safety-primitives.ts`), and the repeat-patch
+ * function-size / AST-clone ratchets (`check-function-growth.ts`,
+ * `check-clones.ts`, `safety-primitives.ts`), and the repeat-patch
  * escalation tripwire in `parallel-pulse.sh` plus the broker target-load-policy delegation.
  * Each former file lives in its own `describe` block with its original cases and assertions unchanged.
  */
@@ -20,12 +20,6 @@ import { dirname, join, posix, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { runCloneCheck } from '../scripts/check-clones.ts'
-import {
-  isWellFormedFixesId,
-  loadConfirmationKernelFiles,
-  main as fixProvenance,
-  runFixProvenanceCheck,
-} from '../scripts/check-fix-provenance.ts'
 import { loadSizeBaseline, main as functionGrowth, runFunctionGrowthCheck } from '../scripts/check-function-growth.ts'
 import { extractSplitTicketScopes } from '../scripts/lib/split-ticket-scope.mts'
 import {
@@ -843,14 +837,12 @@ describe('R3-05 independent kernel review lane (verdict-flip, kernel review, mer
 })
 
 // Consolidated from tests/r3-10-size-clones.test.ts.
-describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', { concurrency: true }, () => {
+describe('R3-10 function-growth and AST-clone ratchets', { concurrency: true }, () => {
   // @fixes R3-10
   /**
    * R3-10 Stream A class-level guard suite:
    *   1. Monotone size ratchet (`scripts/check-function-growth.ts` + `scripts/size-baseline.json`)
    *      with shrink-only `--write-baseline`, prune-fail, and `Split-ticket:` trailer allowance.
-   *   2. Fix provenance guard (`scripts/check-fix-provenance.ts`) verifying `Fixes: <ID>` trailers
-   *      on confirmation-kernel commits and audit-ID subjects are well-formed tickets (HEAD never tracks `plans/`).
    *   3. AST cross-file clone guard (`scripts/check-clones.ts` + `scripts/clone-baseline.json`)
    *      with removal-only baseline and zero unticketed/non-kernel safety-primitive clones.
    *   4. Consolidated `src/server/safety-primitives.ts` strictest-semantics edge cases.
@@ -1008,79 +1000,6 @@ describe('R3-10 function-growth, fix-provenance and AST-clone ratchets', { concu
       baseline: true,
     })
     assert.equal(passAfterPrune.ok, true)
-  })
-
-  // ---------------------------------------------------------------------------
-  // 2. Fix Provenance Guard (check-fix-provenance.ts)
-  // ---------------------------------------------------------------------------
-
-  test('R3-10 Step 2: check-fix-provenance enforces well-formed Fixes: on kernel & audit commits, supports kernel-manifest.json, and fails closed on a tracked plans/', async t => {
-    const repo = makeTempDir(t, 'kovo-r3-10-prov-')
-    initTempGitRepo(repo)
-    mkdirSync(join(repo, 'src', 'server'), { recursive: true })
-    mkdirSync(join(repo, 'scripts'), { recursive: true })
-
-    writeFileSync(join(repo, 'src', 'server', 'oracle-invariants.ts'), 'export const v = 1\n')
-    writeFileSync(join(repo, 'src', 'server', 'non-kernel.ts'), 'export const n = 1\n')
-    const manifest = (files: string[]) => `${JSON.stringify({ version: 1, files })}\n`
-    writeFileSync(join(repo, 'scripts', 'kernel-manifest.json'), manifest(['src/server/oracle-invariants.ts']))
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'chore: initial commit'])
-
-    // Ticket grammar: one token with alphanumeric ends and >= 1 digit or '-'; bare words never pass.
-    for (const id of ['R3-10', 'R4-H-8', 'C108-W0-K2-VIS', 'kernel-r305-p0-92cfb01585']) assert.equal(isWellFormedFixesId(id), true, id)
-    for (const id of ['typo', 'R3-10.', '-R3', 'a', 'R3 10']) assert.equal(isWellFormedFixesId(id), false, id)
-
-    // 1. Kernel commit WITHOUT Fixes: trailer -> FAIL.
-    writeFileSync(join(repo, 'src', 'server', 'oracle-invariants.ts'), 'export const v = 2\n')
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'fix: tweak oracle invariant'])
-    const missingCli = await runNodeScript(t, 'scripts/check-fix-provenance.ts', ['--root', repo, '--base', 'HEAD~1'])
-    assert.equal(missingCli.status, 1)
-    assert.match(missingCli.stderr, /missing_fixes_trailer/)
-
-    // 2. Kernel commit with a MALFORMED Fixes: (a bare word) -> FAIL.
-    git(repo, ['commit', '--amend', '-m', 'fix: tweak oracle invariant\n\nFixes: typo'])
-    const malformedCli = await runCliInProcess(fixProvenance, ['--root', repo, '--base', 'HEAD~1'])
-    assert.equal(malformedCli.status, 1)
-    assert.match(malformedCli.stderr, /malformed_fixes_id: .*: typo/)
-
-    // 3. Kernel commit with a well-formed Fixes: R3-10 -> PASS.
-    git(repo, ['commit', '--amend', '-m', 'fix: tweak oracle invariant\n\nFixes: R3-10'])
-    const validCli = await runCliInProcess(fixProvenance, ['--root', repo, '--base', 'HEAD~1'])
-    assert.equal(validCli.status, 0, `expected valid Fixes: R3-10 to pass:\n${validCli.stdout}\n${validCli.stderr}`)
-    assert.match(validCli.stdout, /check-fix-provenance \[HEAD~1\.\.HEAD\] PASS/)
-
-    // 4. Non-kernel commit whose subject references an audit ID (R4-H-8) without Fixes: -> FAIL.
-    writeFileSync(join(repo, 'src', 'server', 'non-kernel.ts'), 'export const n = 2\n')
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'fix(R4-H-8): tighten non-kernel helper'])
-    const auditSubjFail = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(auditSubjFail.ok, false)
-    assert.match(auditSubjFail.commits[0]?.violations[0] ?? '', /missing_fixes_trailer/)
-
-    // 5. Ordinary non-kernel, non-audit commit without Fixes: -> PASS.
-    git(repo, ['commit', '--amend', '-m', 'chore: tidy non-kernel comment'])
-    const nonKernelPass = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(nonKernelPass.ok, true)
-
-    // 6. The repo's own scripts/kernel-manifest.json is the authoritative kernel set.
-    writeFileSync(join(repo, 'scripts', 'kernel-manifest.json'), manifest(['src/server/non-kernel.ts']))
-    const loaded = loadConfirmationKernelFiles(repo)
-    assert.equal(loaded.origin, 'root')
-    assert.equal(loaded.files.has('src/server/non-kernel.ts'), true)
-    const manifestFail = runFixProvenanceCheck({ rootDir: repo, baseRef: 'HEAD~1' })
-    assert.equal(manifestFail.ok, false, 'manifest-listed file must require Fixes: trailer')
-
-    // 7. Provenance never reads plans/: a tracked plans/ doc neither resolves nor blocks a well-formed Fixes: ID
-    //    (new/modified plans/ files are blocked by scripts/check-no-new-plans.mts instead).
-    mkdirSync(join(repo, 'plans'), { recursive: true })
-    writeFileSync(join(repo, 'plans', 'ROADMAP.md'), '# Roadmap\n')
-    writeFileSync(join(repo, 'src', 'server', 'oracle-invariants.ts'), 'export const v = 3\n')
-    git(repo, ['add', '-A'])
-    git(repo, ['commit', '-m', 'fix: tweak oracle invariant again\n\nFixes: R9-77'])
-    const plansCli = await runCliInProcess(fixProvenance, ['--root', repo, '--base', 'HEAD~1'])
-    assert.equal(plansCli.status, 0, `${plansCli.stdout}\n${plansCli.stderr}`)
   })
 
   // ---------------------------------------------------------------------------

@@ -18,7 +18,6 @@ import { main as losslessBinding } from '../scripts/check-lossless-binding-firew
 import { main as arbitraryCaps } from '../scripts/check-no-arbitrary-caps.ts'
 import { main as semanticRegex } from '../scripts/check-no-semantic-regex.ts'
 import { main as statusLiterals } from '../scripts/check-status-literals.ts'
-import { main as strictScope } from '../scripts/check-strict-scope.ts'
 import { canonicalizeCycle, runUnwiredCheck } from '../scripts/check-unwired.ts'
 import {
   comparePooledCounts,
@@ -61,7 +60,7 @@ const CLONE_BODY = (name: string) =>
     '  return total + xs.length',
     '}',
   ].join('\n')
-/** One hit per ratchet family (status literal, arbitrary slice, semantic regex, lossy read, strict index read). */
+/** One hit per ratchet family (status literal, arbitrary slice, semantic regex, lossy read). */
 const hits = (tag: string) =>
   [
     `export const status${tag} = (r: { status: number }) => r.status === 404`,
@@ -113,17 +112,6 @@ const CHECKS: Record<string, (dir: string) => [CliMain, string[]]> = {
   ],
   'arbitrary-caps': d => [arbitraryCaps, ['--root', d]],
   'semantic-regex': d => [semanticRegex, ['--root', d]],
-  'strict-scope': d => [
-    strictScope,
-    [
-      '--root',
-      d,
-      '--config',
-      'tsconfig.strict.json',
-      '--baseline',
-      'scripts/strict-scope-baseline.json',
-    ],
-  ],
   'lossless-binding': d => [losslessBinding, ['--root', d]],
   clones: d => [clones, ['--root', d]],
   'function-growth': d => [
@@ -153,27 +141,6 @@ async function preSplitTree(): Promise<string> {
     "import { useOther, cloneTwo } from './server/mono.ts'\nconsole.log(useOther(), cloneTwo([]))\n",
   )
   manifest(dir, [FROM, OTHER])
-  const compilerOptions = {
-    strict: true,
-    noUncheckedIndexedAccess: true,
-    noEmit: true,
-    allowImportingTsExtensions: true,
-  }
-  write(
-    dir,
-    'tsconfig.strict.json',
-    JSON.stringify({
-      compilerOptions: {
-        target: 'ES2022',
-        module: 'ESNext',
-        ...compilerOptions,
-        moduleResolution: 'bundler',
-        lib: ['ES2022', 'DOM'],
-        types: [],
-      },
-      include: ['src/**/*.ts'],
-    }),
-  )
   write(
     dir,
     'scripts/lossless-binding-pending.json',
@@ -185,7 +152,6 @@ async function preSplitTree(): Promise<string> {
     [statusLiterals, ['--root', dir, '--write-baseline', 'scripts/status-literals-baseline.json']],
     [arbitraryCaps, ['--root', dir, '--update-baseline', '--force-init']],
     [semanticRegex, ['--root', dir, '--update-baseline', '--force-init']],
-    [strictScope, [...CHECKS['strict-scope']!(dir)[1], '--update-baseline']],
     [losslessBinding, ['--root', dir, '--write-pending']],
     [clones, ['--root', dir, '--write-baseline']],
     [

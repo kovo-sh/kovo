@@ -5,11 +5,11 @@
  * merge-base with `base`) is checked with `node_modules/.bin/oxfmt` run from the worktree root (the repo
  * `.oxfmtrc.json` is auto-discovered, as in the gate). Agent docs (AGENTS.md, CLAUDE.md, .agents/**) are
  * never auto-formatted: a kovo-dispatch commit carries no `Agent-docs-author: gemini-4-neon` trailer, so
- * it would trip check-agent-docs-author.mts.
+ * it would trip the dispatcher's agent-docs job-done hold (`checkAgentDocsDispatch`).
  */
 
 import { join } from 'node:path'
-import { isAgentDocPath } from '../check-agent-docs-author.mts'
+import { isAgentDocPath } from './agent-docs-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 
 const MARKDOWN_RE = /\.md$/i

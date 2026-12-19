@@ -56,7 +56,6 @@ export const DAG_LEASE_DEFAULT_TARGET = 'main'
 /** Auto-refreshed ledgers a job may rewrite outside its lease (allowed unless `allowLedgers: false`). */
 export const DAG_LEASE_LEDGER_FILES = Object.freeze([
   'scripts/path-moves.json',
-  'scripts/strict-scope-baseline.json',
   'scripts/clone-baseline.json',
 ])
 
