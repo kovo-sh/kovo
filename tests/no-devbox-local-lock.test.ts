@@ -168,7 +168,9 @@ test('--attach prompt section: shipped remote paths, local originals, fail close
   })
   assert.equal(
     remote,
-    'Brief.\n\n## Attached Input Files\nRead-only input files shipped with this job (not in the repo); read them at these exact paths:\n- `/r/tmp/attachments/a.csv`\n',
+    'Brief.\n\n## Attached Input Files\n' +
+      'Read-only input files shipped with this job (not in the repo); read them at these exact paths:\n' +
+      '- `/r/tmp/attachments/a.csv`\n',
   )
   assert.match(withAttachedFiles('Brief.', ['/w/a.csv'], {}), /- `\/w\/a\.csv`/)
   assert.equal(withAttachedFiles('Brief.', [], {}), 'Brief.')
