@@ -40,6 +40,7 @@
     "src/server/kernel/causal/visibility-entitlement.ts::scopeTwinMiss": "Narrowing (C108-W0-K2-VIS R3-05): calls sameRestTarget only to reject an unequal REST target; nothing is cited. (1 raw selection exempt)",
     "src/server/kernel/support/object-binding-containment.ts::verifyContainment": "Narrowing (OB-W1B): each claimed contained_in hop edge must be a pre-probe owner create addressing its container; any gap rejects. Selects no control.",
     "src/server/kernel/support/object-binding-scope.ts::unissuedIntRefusal": "OB-W1B (c): refusal held to probe principal, credential, origin, method, body shape and every non-key slot; body keys bind the operation too. (1 raw selection exempt)",
+    "src/server/kernel/causal/rehome-collection-value.ts::swappedInteger": "Veto polarity (CC-W1C C_unissued): a refusal off the probe's request line (handle swapped) keeps attach_container_unissued_unrefused; nothing is cited. (1 raw selection exempt)",
     "src/server/kernel/causal/rehome-collection-value.ts::twinLine": "Veto polarity (PRIM-T3-LINKED-TWIN-BINDING): a twin arm not on its target's exact request line (handle swapped) rejects; nothing is cited. (1 raw selection exempt)"
   },
   "residualSelections": {
