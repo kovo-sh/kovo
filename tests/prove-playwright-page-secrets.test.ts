@@ -8,10 +8,15 @@
  *     `frameLocator`, or a placeholder in a url / selector fails closed `secret_foreign_origin` with no value on the
  *     wire;
  *   - a page that leaves the login origin while the fill runs rejects the call; a fill error is masked;
- *   - the arm transcript records the label, and nothing the script returns holds the raw value.
+ *   - the arm transcript records the label, and nothing the script returns holds the raw value;
+ *   - Gap 2 (loopback): `owner.secret('username')` beside `'password'` submits both raw vault values to a real
+ *     127.0.0.1 login endpoint, while the echoing response, console lines and arm transcript carry only their labels
+ *     (placeholder custody is slot-agnostic: the test vault holds a `username` slot).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 
 import type { ScopedBrowserRuntime } from '../src/server/boundary/browser/scoped-browser-grant.ts'
@@ -28,10 +33,15 @@ const ORIGIN = 'http://127.0.0.1:9'
 const IDP = 'http://127.0.0.1:10'
 const SECRET = 'vault-Pa55word-7f3c'
 const LABEL = '[redacted:kovo.secret:alice:password]'
+const USERNAME = 'vault-alice-login-91d2'
+const USER_LABEL = '[redacted:kovo.secret:alice:username]'
 
 interface Fake {
+  readonly origin: string
   readonly log: string[]
   readonly transcripts: string[][]
+  /** A real loopback login: the page posts every filled field to `${origin}/login` on click (default: none). */
+  readonly submit?: (fields: URLSearchParams) => Promise<{ status: number; body: string }>
 }
 
 function response(url: string, body: string): ScopedLiveResponse {
@@ -56,6 +66,9 @@ function response(url: string, body: string): ScopedLiveResponse {
 function fakePage(fake: Fake): ScopedLivePage {
   let url = 'about:blank'
   let typed = ''
+  let served: string | null = null
+  const fields = new URLSearchParams()
+  const submitted = Promise.withResolvers<void>()
   const locator = (sel: string): ScopedLiveLocator => ({
     ...factory(sel),
     first: () => locator(sel),
@@ -63,12 +76,21 @@ function fakePage(fake: Fake): ScopedLivePage {
     nth: () => locator(sel),
     click: async () => {
       fake.log.push(`click ${sel} ${url}`)
-      if (url === `${ORIGIN}/login` && typed === SECRET) url = `${ORIGIN}/dashboard`
+      if (url !== `${fake.origin}/login`) return
+      if (fake.submit === undefined) {
+        if (typed === SECRET) url = `${fake.origin}/dashboard`
+        return
+      }
+      const res = await fake.submit(fields)
+      served = res.body
+      if (res.status === 200) url = `${fake.origin}/dashboard`
+      submitted.resolve()
     },
     fill: async v => {
       if (sel.includes('#broken')) throw new Error(`cannot type "${v}" into ${sel}`)
       fake.log.push(`fill ${sel} ${v} @${url}`)
       typed = v
+      fields.set(sel, v)
       if (sel.includes('#drift')) url = `${IDP}/consent`
     },
     hover: async () => undefined,
@@ -105,7 +127,10 @@ function fakePage(fake: Fake): ScopedLivePage {
     content: async () => `<input value="${typed}">`,
     waitForURL: async () => undefined,
     waitForLoadState: async () => undefined,
-    waitForResponse: async () => response(url, JSON.stringify({ echoed: typed })),
+    waitForResponse: async () => {
+      if (fake.submit !== undefined) await submitted.promise
+      return response(url, served ?? JSON.stringify({ echoed: typed }))
+    },
     waitForEvent: async () => fakePage(fake),
     keyboardPress: async () => undefined,
     route: async () => undefined,
@@ -140,8 +165,14 @@ function runtime(fake: Fake): ScopedBrowserRuntime {
   }
 }
 
-async function run(script: string, counters: string[] = []) {
-  const fake: Fake = { log: [], transcripts: [] }
+async function run(
+  script: string,
+  counters: string[] = [],
+  loopback: Pick<Fake, 'origin' | 'submit'> = { origin: ORIGIN },
+) {
+  const fake: Fake = { ...loopback, log: [], transcripts: [] }
+  const origin = fake.origin
+  const vault: Readonly<Record<string, string>> = { password: SECRET, username: USERNAME }
   const out = await createCodingProveHost({
     ...proveHostTestPorts(),
     browserPort: {
@@ -152,19 +183,20 @@ async function run(script: string, counters: string[] = []) {
     credentialVault: {
       kind: 'bound',
       loginPersona: async () => ({ kind: 'mint_fault', fault: 'test_unused' }),
-      personaLoginOrigins: persona => new Set(persona === 'alice' ? [ORIGIN] : []),
-      vaultSecret: (persona, slot) => (persona === 'alice' && slot === 'password' ? SECRET : null),
+      personaLoginOrigins: persona => new Set(persona === 'alice' ? [origin] : []),
+      vaultSecret: (persona, slot) => (persona === 'alice' ? (vault[slot] ?? null) : null),
     },
     runId: `playwright-secrets-${randomUUID()}`,
-    targetOrigin: ORIGIN,
-    allowedOrigins: [ORIGIN, IDP],
+    targetOrigin: origin,
+    allowedOrigins: [origin, IDP],
     personas: attestedPersonas([
       { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
     ]),
     onCounter: name => void counters.push(name),
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   }).runExploreScript({ timeoutMs: 4_000, script })
-  assert.ok(!JSON.stringify(out).includes(SECRET), `raw secret leaked: ${JSON.stringify(out)}`)
+  for (const raw of [SECRET, USERNAME])
+    assert.ok(!JSON.stringify(out).includes(raw), `raw secret leaked: ${JSON.stringify(out)}`)
   return { out, fake }
 }
 
@@ -254,5 +286,69 @@ describe('owner.secret(...) in user.newPage() fills', () => {
       /cannot type ".*redacted:kovo\.secret:alice:password.*" into #broken/,
     )
     assert.equal(text, `welcome ${LABEL}`)
+  })
+
+  it("injects owner.secret('username') and 'password' into a loopback login and masks every echo", async t => {
+    const received: string[] = []
+    const server = createServer((req, res) => {
+      let body = ''
+      req.on('data', (chunk: Buffer) => void (body += chunk.toString('utf8')))
+      req.on('end', () => {
+        received.push(`${req.method} ${req.url} ${body}`)
+        const form = new URLSearchParams(body)
+        const user = form.get('label=Username')
+        const ok = user === USERNAME && form.get('label=Password') === SECRET
+        res.writeHead(ok ? 200 : 401, { 'content-type': 'text/html' })
+        res.end(`<p>welcome ${user ?? '-'}</p><input value="${form.get('label=Password') ?? ''}">`)
+      })
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
+    const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const submit = async (fields: URLSearchParams) => {
+      const res = await fetch(`${origin}/login`, { method: 'POST', body: fields })
+      return { status: res.status, body: await res.text() }
+    }
+    const counters: string[] = []
+    const { out, fake } = await run(
+      `
+      const { owner } = kovo.users
+      const page = await owner.newPage()
+      await page.goto('/login')
+      await page.getByLabel('Username').fill(owner.secret('username'))
+      await page.getByLabel('Password').fill(owner.secret('password'))
+      const [res] = await Promise.all([page.waitForResponse(/./), page.getByRole('button').click()])
+      const body = await res.text()
+      console.log('BODY ' + body)
+      return { body, url: page.url(), value: await page.getByLabel('Password').inputValue() }`,
+      counters,
+      { origin, submit },
+    )
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    // The loopback endpoint received both raw vault values exactly once (clean injection on the login origin).
+    assert.equal(received.length, 1)
+    const form = new URLSearchParams(received[0]!.split(' ').slice(2).join(' '))
+    assert.ok(received[0]!.startsWith('POST /login '), received[0])
+    assert.equal(form.get('label=Username'), USERNAME)
+    assert.equal(form.get('label=Password'), SECRET)
+    // Everything the script reads back, logs or returns carries only the stable labels.
+    const echoed = `<p>welcome ${USER_LABEL}</p><input value="${LABEL}">`
+    assert.deepEqual(out.returnValue, { body: echoed, url: `${origin}/dashboard`, value: LABEL })
+    assert.ok(out.consoleLines.includes(`BODY ${echoed}`), out.consoleLines.join('\n'))
+    assert.deepEqual(fake.transcripts, [
+      [
+        JSON.stringify(['page >> getByLabel("Username",null)', 'fill', [USER_LABEL]]),
+        JSON.stringify(['page >> getByLabel("Password",null)', 'fill', [LABEL]]),
+        JSON.stringify(['page >> getByRole("button",null)', 'click', []]),
+      ],
+    ])
+    assert.ok(
+      fake.log.includes(`fill label=Username ${USERNAME} @${origin}/login`),
+      fake.log.join('\n'),
+    )
+    assert.ok(counters.includes('coding_prove.live_page.secret_filled'))
   })
 })

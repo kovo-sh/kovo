@@ -30,8 +30,8 @@ const LIVE = [
   'tests/test-impact-repo-guards.test.ts',
 ]
 
-/** One fake node's behaviour: files that time out at the wall cap, fail an assertion or hang on open handles; on a
- *  run of the timed-out files (the retry), `lose` emits an out-of-order batch WANT (the dispatch loses the shard) and
+/** One fake node's behaviour: files that time out at the wall cap, fail an assertion or hang on open handles; on the
+ *  cross-host retry only (never a planned first-run shard on the same node), `lose` emits an out-of-order batch WANT (the dispatch loses the shard) and
  *  `exit` passes but exits non-zero. */
 interface NodeCfg {
   readonly timeout?: readonly string[]
@@ -46,12 +46,12 @@ interface NodeCfg {
 /** The runner's verdict lines verbatim in shape (run-fast-tests.sh `[affected-first] FAIL` / `FAIL [node]` +
  *  run-fast-tests.mjs `FLAKE_RETRY_FAIL:`; the last timed-out file as a scoped `TEST_TIMEOUT tests/<file>:`). */
 const SHARD_JS = `
-const [node, files, token, cfgJson] = process.argv.slice(1)
+const [node, files, token, cfgJson, retryArg] = process.argv.slice(1)
 const cfg = JSON.parse(cfgJson)[node] ?? {}
 const list = files.split(',')
 const pick = k => list.filter(f => (cfg[k] ?? []).includes(f))
 const timeout = pick('timeout'), asserted = pick('assert'), hang = pick('hang')
-const retry = !list.includes('tests/a.test.ts')
+const retry = retryArg === 'retry'
 const lines = retry ? [] : (cfg.lines ?? [])
 const named = list.filter(f => lines.some(l => l.includes(f)))
 const bad = new Set([...timeout, ...asserted, ...hang, ...named])
@@ -121,7 +121,13 @@ async function gate(t: TestContext, cfg: Readonly<Record<string, NodeCfg>>) {
     }),
     shardArgv: (_req: ShardedGateRequest, shard: Shard) => {
       runs.push({ node: shard.node.name, files: shard.files })
+      // The retry is the one run whose files are no planned shard list: decided here, never from the file names in
+      // the child (shard 2/2 on the retry node is a first run, its `exit`/`lose` must not race shard 1/2's FAIL).
+      const planned = Object.values(lists).some(
+        l => l.length === shard.files.length && l.every(f => shard.files.includes(f)),
+      )
       const args = [shard.node.name, shard.files.join(','), shard.token ?? '', JSON.stringify(cfg)]
+      args.push(planned ? 'first' : 'retry')
       return [process.execPath, '-e', SHARD_JS, ...args]
     },
     log: () => {},
