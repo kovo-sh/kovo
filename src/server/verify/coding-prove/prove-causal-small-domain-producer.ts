@@ -109,6 +109,8 @@ export type SmallDomainPlanResult =
 /** Live counter: an HTML action-button probe's owner calibration custody held (cited to the kernel bridge). */
 const CALIBRATED_SUBMITTER_CUSTODY_COUNTER =
   'coding_prove.small_domain.calibrated_submitter_custody'
+/** Live counter: a REST/JSON command probe's owner `P_cal` / `P_cal2` calibration custody held (CC-R3). */
+const CALIBRATED_COMMAND_CUSTODY_COUNTER = 'coding_prove.small_domain.calibrated_command_custody'
 /** Live counter: a round with no K6 field flip planned a W1c rehome target (`prove-causal-rehome-producer.ts`). */
 const REHOME_TARGET_COUNTER = 'coding_prove.small_domain.rehome_target'
 
@@ -262,6 +264,23 @@ function probeFieldOf(
           before: before.exchangeId,
           submission: submission.exchangeId,
           after: after.exchangeId,
+        },
+        afterAgain: intent.afterAgain.exchangeId,
+      }
+    }
+    case 'calibrated_command': {
+      core.onCounter?.(CALIBRATED_COMMAND_CUSTODY_COUNTER)
+      const { create, before, cycles } = intent.calibration
+      const cycle = (c: (typeof cycles)[number]) => ({
+        submission: c.submission.exchangeId,
+        after: c.after.exchangeId,
+      })
+      return {
+        kind: 'calibrated_command',
+        calibration: {
+          create: create.exchangeId,
+          before: before.exchangeId,
+          cycles: [cycle(cycles[0]), cycle(cycles[1])],
         },
         afterAgain: intent.afterAgain.exchangeId,
       }

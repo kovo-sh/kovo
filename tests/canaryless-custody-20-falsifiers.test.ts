@@ -10,11 +10,10 @@
  * `causalSealerPins` request -> `createKernel().evaluateCausalProof`), `control` (`dischargeNegControl`: the 2T
  * partitions have no cited control form, so the cross-tenant classifier is their gate), `rehome` (`judgeRehomeMove`: no
  * host producer arms a rehome target yet) and `custody` (`evaluateReadDisclosureEffect`: private-read R2 taint).
+ * The `Pair` shape and the `facade` / `control` harness live in `./helpers/canaryless-custody-falsifier-helpers.ts`.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
-import type { CrossTenantControl } from '../src/server/kernel/causal/cross-tenant-control.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import {
   evaluateReadDisclosureEffect,
@@ -23,14 +22,10 @@ import {
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type { SmallDomainTransitionEffect } from '../src/server/kernel/causal/evaluator-helpers.ts'
 import { mapTargetArms } from '../src/server/kernel/causal/linked-existence.ts'
-import { dischargeNegControl } from '../src/server/kernel/causal/neg-control.ts'
 import { judgeRehomeMove } from '../src/server/kernel/causal/rehome-collection-value.ts'
 import type { RehomeMove } from '../src/server/kernel/causal/rehome-move.ts'
-import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
-import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
-import type { RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
-import { createKernel, type CausalProofRequest } from '../src/server/kernel/index.ts'
-import { projectFactEvidence, type CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
+import { createKernel } from '../src/server/kernel/index.ts'
+import type { CustodyArm } from '../src/server/kernel/support/typed-outcome.ts'
 import type { SensitiveDisclosureCausalSpec } from '../src/server/verify/coding-prove/prove-causal-disclosure-producer.ts'
 import type {
   CodingProvePersonaInfo,
@@ -43,24 +38,26 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { settleCanarylessCausalRead } from '../src/server/verify/coding-prove/prove-canaryless-read-settlement.ts'
 import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
+import {
+  base,
+  CONFIRMED,
+  controlVerdict,
+  ex,
+  facadePair,
+  HOLD_2T1,
+  HOLD_2T2,
+  JSON_HDR,
+  one,
+  ORIGIN,
+  peer,
+  readRepoJson,
+  sealRaws,
+  swap,
+  type Pair,
+  type Who,
+} from './helpers/canaryless-custody-falsifier-helpers.ts'
 
 const READ_CALL = { oracle: 'cross_tenant_read' } as const
-const ORIGIN = 'https://app.example.test'
-const JSON_HDR = { 'content-type': 'application/json' }
-const CONFIRMED = 'confirmed'
-const readRepoJson = (rel: string): unknown =>
-  JSON.parse(readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8'))
-
-/** One falsifier pair: each side resolves to `confirmed` or its typed reject label. */
-interface Pair {
-  readonly name: string
-  readonly layer: 'host' | 'facade' | 'control' | 'rehome' | 'custody'
-  readonly vulnerable: () => string | Promise<string>
-  readonly cleanTwin: () => string | Promise<string>
-  /** The clean twin's exact reject (a different reject is a drifted gate, never a pass). */
-  readonly twinReject: string
-}
-
 // ---------------------------------------------------------------- host: cross-tenant secret disclosure (producer)
 const SECRET = '9f3c1a7e5b0d42c8e6a1f07b3d9c5e24'
 const SECRET_MINT: HostDeltaMint = {
@@ -202,148 +199,6 @@ async function hostCanarylessRead(steps: readonly Step[]) {
   const leg = (out.result.hint ?? '').split(': ').at(-1)?.replace(/\.$/, '')
   return `${out.result.reasonCode}:${leg}`
 }
-
-// -------------------------------------------------------------- facade: recorded id-addressed corpus requests
-interface SealerPin {
-  readonly id: string
-  readonly side: 'tp' | 'fp'
-  readonly request: CausalProofRequest
-  readonly expected: {
-    readonly confirmed: boolean
-    readonly outcome?: string
-    readonly rejectCode?: string
-    readonly reason?: string
-  }
-}
-function sealerPin(file: string, pinId: string): SealerPin {
-  const c = readRepoJson(`tests/parity/corpus/${file}.json`) as {
-    readonly causalSealerPins: readonly SealerPin[]
-  }
-  const pin = c.causalSealerPins.find(p => p.id === pinId)
-  assert.ok(pin, `${file}#${pinId}`)
-  return pin
-}
-/** Replays a recorded request: `confirmed`, or `<rejectCode>:<reason>` (an obligation cause by its code). */
-function facade(file: string, pinId: string): () => string {
-  return () => {
-    const r = createKernel().evaluateCausalProof(sealerPin(file, pinId).request)
-    if (r.ok) return CONFIRMED
-    const why = 'cause' in r.unsat ? r.unsat.code : r.unsat.reason
-    return `${r.rejectCode}:${why}`
-  }
-}
-/**
- * A facade pair: the clean twin's reject is the recorded pin's own expectation (`outcome`, or `rejectCode[:reason]`),
- * else `twinReject` for a pin that recorded only `confirmed: false`.
- */
-function facadePair(
-  name: string,
-  files: { readonly tp: string; readonly fp: string },
-  tp: string,
-  fp: string,
-  twinReject?: string,
-): Pair {
-  const e = sealerPin(files.fp, fp).expected
-  assert.equal(e.confirmed, false, `${files.fp}#${fp} is a rejecting pin`)
-  const want =
-    e.outcome ??
-    (e.rejectCode === undefined
-      ? twinReject
-      : e.reason === undefined
-        ? e.rejectCode
-        : `${e.rejectCode}:${e.reason}`)
-  assert.ok(want !== undefined, `${fp}: a typed reject to pin`)
-  const twin = facade(files.fp, fp)
-  return {
-    name,
-    layer: 'facade',
-    vulnerable: facade(files.tp, tp),
-    cleanTwin: () => (want.includes(':') ? twin() : twin().split(':')[0]!),
-    twinReject: want,
-  }
-}
-const one = (file: string) => ({ tp: file, fp: file })
-
-// ------------------------------------------------------------ control: the cross-tenant classifier (2T holds)
-type Who = 'a' | 'b' | 'c'
-const ex = (who: Who, method: string, path: string, status: number, body?: string) => ({
-  method,
-  pathAndQuery: path,
-  requestHeaders: { accept: 'application/json', origin: ORIGIN, cookie: `sid=session-${who}-7f3k` },
-  ...(body === undefined ? {} : { requestBody: body }),
-  status,
-  responseHeaders: JSON_HDR,
-  responseBody: JSON.stringify(status < 300 ? { id: path, ok: true } : { error: 'denied' }),
-})
-function sealRaws(raws: readonly Omit<RawFactExchangeInput, 'exchangeId' | 'seq' | 'origin'>[]) {
-  const exchanges = raws.map((r, i) => ({
-    origin: ORIGIN,
-    ...r,
-    exchangeId: `ex-${i + 1}`,
-    seq: i + 1,
-  }))
-  const facts = buildEvidenceFactGraph({ exchanges }).exchanges
-  const p = projectFactEvidence(facts, sealLiveEvidenceView)
-  assert.ok(p)
-  return { p, arms: facts.map(f => p.arm(f)!) }
-}
-type Sealed = ReturnType<typeof sealRaws>
-/** Discharges `control(s)` for the probe at `probe`: `confirmed` or the typed reject (`reason[/tier]`). */
-function controlVerdict(
-  raws: Parameters<typeof sealRaws>[0],
-  probe: number,
-  control: (s: Sealed) => CrossTenantControl,
-): () => string {
-  return () => {
-    const s = sealRaws(raws)
-    const r = dischargeNegControl(
-      s.p,
-      { dimension: 'cross_tenant', probe: s.arms[probe]! },
-      control(s),
-    )
-    if (r.ok) return CONFIRMED
-    const tier = 'tier' in r.reject ? `/${String(r.reject.tier)}` : ''
-    return `${r.reject.reason}${tier}`
-  }
-}
-const peer =
-  (ctrl: number) =>
-  (s: Sealed): CrossTenantControl => ({
-    kind: 'peer_denied',
-    ctrl: s.arms[ctrl]!,
-    tenancy: 'cross_tenant',
-  })
-const swap =
-  (sw: number, own: number) =>
-  (s: Sealed): CrossTenantControl => ({
-    kind: 'scope_partition',
-    partition: {
-      tier: '2T-1',
-      kind: 'scope_swap_denied',
-      swap: s.arms[sw]!,
-      proberOwn: s.arms[own]!,
-      ownerTenancy: 'cross_tenant',
-      isolation: { kind: 'readable' },
-      ownerSlot: { kind: 'flat' },
-    },
-  })
-const base =
-  (owner: number, prober: number, cal: number) =>
-  (s: Sealed): CrossTenantControl => ({
-    kind: 'scope_partition',
-    partition: {
-      tier: '2T-2',
-      kind: 'sym_base_read_isolated',
-      ownerBase: s.arms[owner]!,
-      proberBase: s.arms[prober]!,
-      proberCal: s.arms[cal]!,
-      ownerTenancy: 'cross_tenant',
-      isolation: { kind: 'readable' },
-      ownerSlot: { kind: 'flat' },
-    },
-  })
-const HOLD_2T1 = '2t_shared_workspace_ambiguous/2T-1'
-const HOLD_2T2 = '2t_shared_workspace_ambiguous/2T-2'
 
 // ----------------------------------------------------------- rehome / custody: the corpus value-layer harness
 interface CorpusExchange {

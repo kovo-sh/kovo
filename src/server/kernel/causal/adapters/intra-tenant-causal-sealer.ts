@@ -22,6 +22,7 @@ import type { EntityOrigin } from '../evaluator-helpers.ts'
 import { mapTargetArms, targetLinkArms } from '../linked-existence.ts'
 import {
   mapCalibratedArms,
+  type CalibratedCommandField,
   type CalibratedSubmitterField,
 } from '../calibrated-submitter-custody.ts'
 import type { BoundaryDimension, NegControl, PersonaTenancy } from '../neg-control.ts'
@@ -154,8 +155,12 @@ export type CitedSmallDomainTransition = Omit<
    * them, so the calibration's create and submission stay in the write group every quiet window vetoes.
    */
   readonly probeField:
-    | Exclude<SmallDomainTransitionEffect['probeField'], { readonly kind: 'calibrated_submitter' }>
+    | Exclude<
+        SmallDomainTransitionEffect['probeField'],
+        { readonly kind: 'calibrated_submitter' | 'calibrated_command' }
+      >
     | CalibratedSubmitterField<ArmId>
+    | CalibratedCommandField<ArmId>
 }
 /** A premise handoff (already id-addressed; a seal-minted re-observation has no cited form). */
 export type CitedPremise = Extract<PremiseHandoff, { readonly kind: 'same_epoch_union' }>
@@ -531,7 +536,10 @@ export function smallDomainTransition(
   const check = cite.arm(e.stability.arm)
   const target = mapTargetArms(e.target, id => cite.arm(id))
   const f = e.probeField
-  const probeField = f.kind === 'calibrated_submitter' ? mapCalibratedArms(f, cite.arm) : f
+  const probeField =
+    f.kind === 'calibrated_submitter' || f.kind === 'calibrated_command'
+      ? mapCalibratedArms(f, cite.arm)
+      : f
   // The write group the windows and control freshness read: the request's floor plus every unnamed poisoning exchange.
   const sealedEffect = (named: ReadonlySet<string>): SmallDomainTransitionEffect => {
     const poison = ledger.filter(a => !named.has(a.fact.exchangeId) && poisons(p, a))

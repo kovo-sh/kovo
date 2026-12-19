@@ -341,7 +341,7 @@ describe('K6 host_planted small-domain custody (kernel.evaluateCausalProof)', ()
     const { outsiderControl: _cited, outsiderTenancy, ...e } = req.effect
     const { probeField } = e
     assert.notEqual(probeField.kind, 'calibrated_submitter')
-    if (probeField.kind === 'calibrated_submitter') return
+    if (probeField.kind === 'calibrated_submitter' || probeField.kind === 'calibrated_command') return
     const effect: SmallDomainTransitionEffect = {
       ...e,
       probeField,
