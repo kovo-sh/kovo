@@ -186,10 +186,19 @@ export const UNIT_TRACER_HREF = import.meta.url.replace(/[?#].*$/, '')
 const UNIT_STATE = Symbol.for('kovo.gate-unit-trace.state')
 type UnitGlobal = typeof globalThis & { [UNIT_STATE]?: UnitState }
 
-/** Open this process / thread's streamed record; a failed write stops the stream (its missing `end` fails closed). */
-function openUnitStream(outDir: string): (line: UnitTraceLine) => void {
+/**
+ * Open this process / thread's streamed record, or null when the trace dir is missing / unwritable; a failed write
+ * stops the stream (its missing `end` fails closed).
+ */
+function openUnitStream(outDir: string): ((line: UnitTraceLine) => void) | null {
   const path = join(outDir, `${UNIT_RECORD_PREFIX}${process.pid}-${threadId}${UNIT_RECORD_SUFFIX}`)
-  let fd: number | null = fs.openSync(path, 'a')
+  let fd: number | null
+  try {
+    fd = fs.openSync(path, 'a')
+  } catch (err) {
+    process.stderr.write(`gate-unit-trace: trace_open_failed ${(err as Error).message}\n`)
+    return null
+  }
   return line => {
     if (fd === null) return
     try {
@@ -223,6 +232,10 @@ export function installUnitTrace(outDir: string): void {
     }
     return
   }
+  // A trace dir this process cannot open a record in: tracing stays off and the process runs exactly as untraced;
+  // its root / child handshake is never written, so the unit misses (`no_root_record` / `no_handshake:start`).
+  const emit = openUnitStream(outDir)
+  if (emit === null) return
   const envToken = isMainThread ? (process.env[UNIT_TOKEN_ENV] ?? null) : null
   delete process.env[UNIT_TOKEN_ENV]
   const root = resolvePath(process.env[UNIT_ROOT_ENV] ?? process.cwd())
@@ -247,7 +260,7 @@ export function installUnitTrace(outDir: string): void {
     scopeDirs: new Set(),
     listens: new Set(),
     connects: new Set(),
-    emit: openUnitStream(outDir),
+    emit,
   }
   g[UNIT_STATE] = st
   // The startup handshake: written before any hook, so a child that dies later still proves it was traced.

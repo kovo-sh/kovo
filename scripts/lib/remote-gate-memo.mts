@@ -24,20 +24,16 @@
  *          line. The coordinator buffers lines carrying its nonce (any other marker line on the shared stderr is a
  *          unit's spoof: `GATE_UNIT_REJECT reason=spoofed`) and admits them only once the ssh run exited 0
  *          (`RemoteGateUnit.settle`); the store verifies each against the gated tree, signs and installs it.
- *   ledger: every `would=hit` shadow line of the run becomes a `(tip, unit, entry)` consult hit row
- *          (`gate-unit-cache-latch.mts`); a latched coordinator ships no records and exports the latch instead.
+ *   latch:  a latched coordinator (`gate-unit-cache-latch.mts`) ships no records and exports the latch instead.
  *
  * Every record and memo entry rides base64 (`printf '%s' '<b64>' | base64 -d`): any valid JSON ships verbatim.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { installMemoEntry, memoEntriesForTree } from './gate-memo.mts'
-import { parseShadowHit } from './gate-unit-cache.mts'
 import {
   GATE_UNIT_CONSULT_ENV,
   readConsultLatch,
-  recordConsultHits,
-  type ConsultHit,
 } from './gate-unit-cache-latch.mts'
 import {
   GATE_UNIT_PRODUCER_ENV,
@@ -203,13 +199,13 @@ export interface RemoteGateUnit {
   readonly seedLines: readonly string[]
   readonly pullLines: readonly string[]
   /**
-   * stderr line hook: true when `line` was a pulled-back unit line (buffered, or rejected as a spoof). A `would=hit`
-   * shadow line is noted for the consult hit ledger and stays a printed line (false).
+   * stderr line hook: true when `line` was a pulled-back unit line (buffered, or rejected as a spoof); any other
+   * line stays a printed line (false).
    */
   take(line: string): boolean
   /**
    * After the ssh run: admit the buffered lines only when the gate exited 0 (`code`; null = no exit / ceiling-killed),
-   * else drop them; append the hit ledger rows; sweep orphan tmp files. Never throws; returns `summary()`.
+   * else drop them; sweep orphan tmp files. Never throws; returns `summary()`.
    */
   settle(code: number | null): string
   summary(): string
@@ -247,7 +243,6 @@ export function openRemoteGateUnit(o: {
     )
   const nonce = randomBytes(16).toString('hex')
   const buffered: string[] = []
-  const hits: ConsultHit[] = []
   const pulled = { installed: 0, rejected: [] as string[], dropped: 0, spoofed: 0 }
   let settled = false
   const summary = (): string => {
@@ -265,11 +260,8 @@ export function openRemoteGateUnit(o: {
     take(line) {
       const r = takeRemoteGateUnitLine(line, nonce)
       switch (r.kind) {
-        case 'other': {
-          const hit = parseShadowHit(line)
-          if (hit !== null) hits.push({ tip: o.targetSha, ...hit, run: o.runId, role: o.role })
+        case 'other':
           return false
-        }
         case 'spoofed':
           pulled.spoofed++
           o.log(`GATE_UNIT_REJECT reason=spoofed entry=pull run=${o.runId} (no / wrong pull nonce)`)
@@ -298,7 +290,6 @@ export function openRemoteGateUnit(o: {
             if (r === 'installed') pulled.installed++
             else pulled.rejected.push(r)
           }
-        recordConsultHits(o.env, hits, o.log)
         store.maintain()
       } catch (err) {
         o.log(shadowFaultLine('settle', err))
