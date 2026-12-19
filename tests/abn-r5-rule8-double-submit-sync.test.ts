@@ -94,7 +94,11 @@ const witness = (cookie: string): Ex =>
     requestHeaders: { 'content-type': FORM, cookie },
   })
 /** The authenticated sibling replay `a`: the owner jar plus `headers`, with wire provenance `wire`. */
-const sibling = (headers: Record<string, string>, wire: Partial<Wire> = {}, cookie = OWNER_COOKIE): Ex =>
+const sibling = (
+  headers: Record<string, string>,
+  wire: Partial<Wire> = {},
+  cookie = OWNER_COOKIE,
+): Ex =>
   owner('ex-guard-authed', 200, {
     pathAndQuery: SIBLING,
     body: '<p>import ready</p>',
@@ -147,11 +151,16 @@ describe('missing_authentication anon-carrier Rule 8: double-submit synchronizer
   })
 
   test('positive: mixed-case header name and padded value still mirror csrftoken -> CONFIRMED', () => {
-    confirmed(verdict(probe(), witness(ANON_CSRF), sibling({ 'X-CSRFToken': ` ${OWNER_CSRF_VALUE} ` })))
+    confirmed(
+      verdict(probe(), witness(ANON_CSRF), sibling({ 'X-CSRFToken': ` ${OWNER_CSRF_VALUE} ` })),
+    )
   })
 
   test('a caller-copied synchronizer the wire never names is no host binding -> REJECTED', () => {
-    const a = sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, { headerNames: [], sources: ['persona_vault'] })
+    const a = sibling(
+      { 'x-csrftoken': OWNER_CSRF_VALUE },
+      { headerNames: [], sources: ['persona_vault'] },
+    )
     rejected(verdict(probe(), witness(ANON_CSRF), a), 'missing_non_public_premise')
   })
 
@@ -160,19 +169,31 @@ describe('missing_authentication anon-carrier Rule 8: double-submit synchronizer
     for (const name of ['authorization', 'proxy-authorization']) {
       const wire = { headerNames: ['cookie', name] }
       rejected(verdict(probe(), witness(ANON_CSRF), sibling({ [name]: OWNER_CSRF_VALUE }, wire)))
-      rejected(verdict(probe(), witness(ANON_CSRF), sibling({ [name]: 'Bearer pat-alice-5d2e8c1b9a7f' }, wire)))
+      rejected(
+        verdict(
+          probe(),
+          witness(ANON_CSRF),
+          sibling({ [name]: 'Bearer pat-alice-5d2e8c1b9a7f' }, wire),
+        ),
+      )
     }
     const vault = { headerNames: ['authorization', 'cookie'], vaultHeaderNames: ['authorization'] }
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ authorization: OWNER_CSRF_VALUE }, vault)))
+    rejected(
+      verdict(probe(), witness(ANON_CSRF), sibling({ authorization: OWNER_CSRF_VALUE }, vault)),
+    )
   })
 
   test('clean twin (a): a vault X-API-Key header mirroring csrftoken, or differing -> REJECTED', () => {
     const key = { headerNames: ['cookie', 'x-api-key'], vaultHeaderNames: ['x-api-key'] }
     rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-api-key': OWNER_CSRF_VALUE }, key)))
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-api-key': 'key-alice-9b3d7f1a' }, key)))
+    rejected(
+      verdict(probe(), witness(ANON_CSRF), sibling({ 'x-api-key': 'key-alice-9b3d7f1a' }, key)),
+    )
     // Host-bound beside csrf_bind, a header whose value mirrors no cookie is still never a synchronizer.
     const bound = { headerNames: ['cookie', 'x-api-key'] }
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-api-key': 'key-alice-9b3d7f1a' }, bound)))
+    rejected(
+      verdict(probe(), witness(ANON_CSRF), sibling({ 'x-api-key': 'key-alice-9b3d7f1a' }, bound)),
+    )
   })
 
   test('clean twin (b): X-Token mirroring a cookie freshly minted by the probe Set-Cookie -> REJECTED', () => {
@@ -184,7 +205,11 @@ describe('missing_authentication anon-carrier Rule 8: double-submit synchronizer
     const plain = { ...wire, headerNames: ['cookie'], sources: ['persona_vault' as const] }
     confirmed(verdict(probe(minted), witness(`${ANON_CSRF}; ${minted}`), sibling({}, plain, jar)))
     rejected(
-      verdict(probe(minted), witness(`${ANON_CSRF}; ${minted}`), sibling({ 'x-token': 'owner-tok-8d2b6f0a4c1e' }, wire, jar)),
+      verdict(
+        probe(minted),
+        witness(`${ANON_CSRF}; ${minted}`),
+        sibling({ 'x-token': 'owner-tok-8d2b6f0a4c1e' }, wire, jar),
+      ),
     )
     // A name the probe sent but re-set is freshly served too.
     const rotated = 'csrftoken=anon-csrf-rotated-6b0d2f8a'
@@ -193,27 +218,55 @@ describe('missing_authentication anon-carrier Rule 8: double-submit synchronizer
 
   test('clean twin (c): X-Session mirroring sessionid (∉ probe.sent) -> REJECTED', () => {
     rejected(
-      verdict(probe(), witness(ANON_CSRF), sibling({ 'x-session': OWNER_SESSION_VALUE }, { headerNames: ['cookie', 'x-session'] })),
+      verdict(
+        probe(),
+        witness(ANON_CSRF),
+        sibling({ 'x-session': OWNER_SESSION_VALUE }, { headerNames: ['cookie', 'x-session'] }),
+      ),
     )
   })
 
   test('clean twin (d): single-cookie jar (csrftoken only) + X-CSRFToken mirroring it -> REJECTED', () => {
     const single = `csrftoken=${OWNER_CSRF_VALUE}`
     const wire = { cookieNames: ['csrftoken'], vaultCookieNames: ['csrftoken'] }
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, wire, single)))
+    rejected(
+      verdict(
+        probe(),
+        witness(ANON_CSRF),
+        sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, wire, single),
+      ),
+    )
   })
 
   test('smuggling: duplicate / empty header, duplicate cookie name, shared value, unbound wire name -> REJECTED', () => {
     rejected(
-      verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': OWNER_CSRF_VALUE, 'X-CSRFToken': OWNER_CSRF_VALUE })),
+      verdict(
+        probe(),
+        witness(ANON_CSRF),
+        sibling({ 'x-csrftoken': OWNER_CSRF_VALUE, 'X-CSRFToken': OWNER_CSRF_VALUE }),
+      ),
     )
     rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': ' ' })))
     const dup = `csrftoken=${OWNER_CSRF_VALUE}; csrftoken=${OWNER_CSRF_VALUE}; sessionid=${OWNER_SESSION_VALUE}`
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, {}, dup)))
+    rejected(
+      verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, {}, dup)),
+    )
     // csrftoken and sessionid share the value: the header may be the session credential.
     const shared = `csrftoken=${OWNER_SESSION_VALUE}; sessionid=${OWNER_SESSION_VALUE}`
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': OWNER_SESSION_VALUE }, {}, shared)))
+    rejected(
+      verdict(
+        probe(),
+        witness(ANON_CSRF),
+        sibling({ 'x-csrftoken': OWNER_SESSION_VALUE }, {}, shared),
+      ),
+    )
     // The wire names the header as a credential without a host CSRF binding.
-    rejected(verdict(probe(), witness(ANON_CSRF), sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, { sources: ['persona_vault'] })))
+    rejected(
+      verdict(
+        probe(),
+        witness(ANON_CSRF),
+        sibling({ 'x-csrftoken': OWNER_CSRF_VALUE }, { sources: ['persona_vault'] }),
+      ),
+    )
   })
 })
