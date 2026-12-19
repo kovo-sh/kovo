@@ -199,7 +199,11 @@ const suppresses = (s: KernelInputSnapshotV1): boolean => {
   return cls === 'refuted' || cls === 'integrity' || wireEffectRefutes(s)
 }
 /** A sealed anonymous 2xx on the row's operation: its own same-operation facts, or the capsule's anon arm. */
-const anonServed = (s: KernelInputSnapshotV1, probe: KisFact, sameOp: readonly KisFact[]): boolean => {
+const anonServed = (
+  s: KernelInputSnapshotV1,
+  probe: KisFact,
+  sameOp: readonly KisFact[],
+): boolean => {
   const anonArm = s.facts.filter(f => s.claims.anonControls.includes(f.exchangeId))
   return [probe, ...sameOp, ...anonArm].some(f => isAnon(f) && is2xx(f.status))
 }

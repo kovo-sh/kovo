@@ -29,16 +29,8 @@ import {
   type VerifyResultLinkage,
 } from '../../verify/adjudicator/v11-claim-adjudicator.ts'
 import { liveKisSink } from '../../verify/replay/live-kis-sink.ts'
-import {
-  KIS_CAS_CODEC,
-  KIS_EXCHANGE_TAG,
-  KIS_SUBTREE_TAG,
-  KisExchangeIntegrityError,
-  kisInsertExchangeResolver,
-  parseKisSubtree,
-  resolveKisExchange,
-  type KisExchangeResolver,
-} from '../../verify/replay/kis-v3-store-codec.ts'
+import { readKernelInputSnapshot } from '../../verify/replay/kernel-input-snapshot.ts'
+import { kisInsertExchangeResolver } from '../../verify/replay/kis-v3-store-codec.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { LiveRoleDenialLedger } from '../live-role-denial-ledger.ts'
 import { assertNever } from './seam-contracts.ts'
@@ -67,39 +59,19 @@ export interface SeamKisLinkage {
   linkOf(probeExchangeId: string | null): KernelVerdictLinkage
 }
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-
-/** One `kis-cas/v3` node, dereferenced (digest-verified) iff it is a content-addressed `subtree` / `exchange` ref. */
-function derefKisNode(node: unknown, resolve: KisExchangeResolver): unknown {
-  if (!isRecord(node) || Object.keys(node).length !== 2) return node
-  if (node.$kis === KIS_SUBTREE_TAG) return parseKisSubtree(resolveKisExchange(resolve, node.sha256))
-  if (node.$kis === KIS_EXCHANGE_TAG) return resolveKisExchange(resolve, node.sha256)
-  return node
-}
-
 /**
- * The decisive probe exchange id a just-persisted `kis-cas/v3` capsule cites (`claims.probe`), read from its top-level
- * JSON over the insert's own content-addressed bodies: only `claims` (and `probe`) are dereferenced, never the capsule's
- * `facts`. Fail closed (`null`) on any other codec, a non-string probe, a tagged `claims`, or an integrity failure.
+ * The decisive probe exchange id a just-persisted capsule cites (`claims.probe`), read through the single KIS reader
+ * over the insert's own content-addressed bodies; `null` when unreadable.
  */
 function persistedProbeOf(
   insert: KernelInputSnapshotInsert,
   row: KernelInputSnapshotRow,
 ): string | null {
-  const resolve = kisInsertExchangeResolver(insert.exchanges)
-  try {
-    const root: unknown = JSON.parse(row.snapshotJson)
-    if (!isRecord(root) || root.codec !== KIS_CAS_CODEC) return null
-    const claims = derefKisNode(root.claims, resolve)
-    if (!isRecord(claims) || '$kis' in claims) return null
-    const probe = derefKisNode(claims.probe, resolve)
-    return typeof probe === 'string' && probe !== '' ? probe : null
-  } catch (err) {
-    if (err instanceof SyntaxError || err instanceof TypeError) return null
-    if (err instanceof KisExchangeIntegrityError) return null
-    throw err
-  }
+  const read = readKernelInputSnapshot(
+    row.snapshotJson,
+    kisInsertExchangeResolver(insert.exchanges),
+  )
+  return read.ok && read.snapshot.claims.probe ? read.snapshot.claims.probe : null
 }
 
 /**
