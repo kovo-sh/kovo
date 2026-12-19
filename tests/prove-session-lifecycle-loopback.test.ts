@@ -8,6 +8,17 @@ import assert from 'node:assert/strict'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { test } from 'node:test'
+import { createHash } from 'node:crypto'
+import {
+  BrokerDenied,
+  type BrokerHttpRequest,
+  type Grant,
+  RequestBroker,
+} from '../src/server/boundary/transport/broker.ts'
+import { roundSessionBrokerHandle } from '../src/server/broker-session-isolation.ts'
+import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
+import { createSeamRoundCustody } from '../src/server/engine/coding-swarm/seam-kernel-port.ts'
+import type { V9Option7ExecutionSeam } from '../src/server/engine/index.ts'
 import { createSeamScanRuntime } from './helpers/seam-scan-runtime.ts'
 
 type Handler = (req: IncomingMessage, body: string, res: ServerResponse) => void
@@ -20,7 +31,12 @@ const json = (res: ServerResponse, status: number, body: unknown): void => {
   res.end(JSON.stringify(body))
 }
 
-async function runtimeOver(t: Hooks, handler: Handler, personas: Record<string, string>) {
+async function runtimeOver(
+  t: Hooks,
+  handler: Handler,
+  personas: Record<string, string>,
+  login?: (persona: string) => string,
+) {
   const srv = createServer((req, res) => {
     let body = ''
     req.on('data', (c: Buffer) => (body += c.toString('utf8')))
@@ -37,6 +53,13 @@ async function runtimeOver(t: Hooks, handler: Handler, personas: Record<string, 
         { headers: { Authorization: `Bearer ${token}` }, tenant: 't1', role: 'member' },
       ]),
     ),
+    ...(login
+      ? {
+          mintIsolatedSession: async (input: { personaHandle: string }) => ({
+            headers: { Authorization: `Bearer ${login(input.personaHandle)}` },
+          }),
+        }
+      : {}),
   })
   t.after(() => rt.dispose())
   return rt
@@ -54,9 +77,24 @@ const FSI_TOKENS = {
 }
 type LogoutEffect = 'hint_revokes_victim' | 'hint_ignored' | 'revokes_everyone'
 
-function fsiTarget(effect: LogoutEffect): Handler {
+/**
+ * `/rp/hint` ends the hinted persona's NEWEST session per `effect`: its latest upstream login (`login`, a per-round
+ * re-mint of a session-ending round), else its static vault token.
+ */
+function fsiTarget(effect: LogoutEffect): {
+  readonly handler: Handler
+  readonly login: (p: string) => string
+} {
   const live = new Set(Object.values(FSI_TOKENS))
-  return (req, _body, res) => {
+  const newest = new Map<string, string>(Object.entries(FSI_TOKENS))
+  let minted = 0
+  const login = (persona: string): string => {
+    const token = `tok-login-${++minted}-${persona.replace(/[^a-z]/g, '')}-5d2c8e1a`
+    live.add(token)
+    newest.set(persona, token)
+    return token
+  }
+  const handler: Handler = (req, _body, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
     const token = bearerOf(req)
     if (url.pathname === '/me')
@@ -64,12 +102,14 @@ function fsiTarget(effect: LogoutEffect): Handler {
     // A path outside the broker's session-end vocabulary: the shield guards shared personas, not this oracle.
     if (url.pathname === '/rp/hint') {
       const hint = url.searchParams.get('hint')
-      if (hint && effect === 'hint_revokes_victim') live.delete(FSI_TOKENS.victor)
+      const victim = [...newest].find(([persona]) => persona.includes(hint ?? '\0'))?.[1]
+      if (hint && effect === 'hint_revokes_victim' && victim) live.delete(victim)
       if (hint && effect === 'revokes_everyone') live.clear()
       return json(res, 200, { ok: true })
     }
     json(res, 404, {})
   }
+  return { handler, login }
 }
 
 const FSI_SCRIPT = `
@@ -85,7 +125,7 @@ for (const [effect, expected] of [
   ['revokes_everyone', 'forced_session_invalidation_control_session_ended'],
 ] as const) {
   test(`forced_session_invalidation over 127.0.0.1 rejects the clean twin: ${effect}`, async t => {
-    const rt = await runtimeOver(t, fsiTarget(effect), FSI_TOKENS)
+    const rt = await runtimeOver(t, fsiTarget(effect).handler, FSI_TOKENS)
     const out = await rt.kernel.runProofScript({
       oracle: 'forced_session_invalidation',
       mode: 'isolated_generation_target',
@@ -97,20 +137,18 @@ for (const [effect, expected] of [
   })
 }
 
-test('forced_session_invalidation over 127.0.0.1 confirms round 1 on the vulnerable target', async t => {
-  const rt = await runtimeOver(t, fsiTarget('hint_revokes_victim'), FSI_TOKENS)
+test('forced_session_invalidation over 127.0.0.1 confirms on the vulnerable target', async t => {
+  // Every FSI round re-mints each persona's upstream login, so round 1 ends only that round's victim login and
+  // round 2 finds a live victim again: the run confirms on the replay.
+  const target = fsiTarget('hint_revokes_victim')
+  const rt = await runtimeOver(t, target.handler, FSI_TOKENS, target.login)
   const out = await rt.kernel.runProofScript({
     oracle: 'forced_session_invalidation',
     mode: 'isolated_generation_target',
     script: FSI_SCRIPT,
   })
-  // The prove host runs round 2 only after round 1 confirmed. Round 1 really ended the static vault victim's session
-  // (a static persona has no login to re-mint), so the broker refuses its round-2 replay (`persona_degraded`). A
-  // re-mintable persona rides a fresh upstream login every FSI round and confirms both rounds
-  // (`tests/broker-round-jar-vs-session-mint.test.ts`).
+  assert.equal(out.confirmed, true, JSON.stringify(out))
   assert.equal(out.round, 2, JSON.stringify(out))
-  assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
-  assert.ok(out.hint?.includes('persona_degraded'), JSON.stringify(out))
 })
 
 // ===== credential_redemption =====
@@ -123,7 +161,7 @@ const MINTED = { owner: 'at-owner-c3a91f7e2b5d', own: 'at-own-4e7a2c9d1f6b' }
  * The create response lists the Owner client's secret beside the actor's own client. `ownReaches` makes the actor's own
  * client credential read the list too (the operation is within the actor's own grants: no escalation).
  */
-function crTarget(ownReaches: boolean): Handler {
+function crTarget(ownReaches: boolean, padTokenResponse = false): Handler {
   let ownId = ''
   return (req, body, res) => {
     const url = new URL(req.url ?? '/', 'http://x')
@@ -142,15 +180,25 @@ function crTarget(ownReaches: boolean): Handler {
     if (url.pathname === '/token') {
       const f = new URLSearchParams(body)
       const [id, secret] = [f.get('client_id'), f.get('client_secret')]
+      // Padding leaves ahead of the credential clip the broker's bounded response-token scan (H-8 ephemeral channel),
+      // so only the host's `credentialPath` registration can admit the minted bearer.
+      const pad = padTokenResponse ? TOKEN_RESPONSE_PADDING : {}
       if (id === 'app:owner' && secret === SECRETS.owner)
-        return json(res, 200, { access_token: MINTED.owner })
+        return json(res, 200, { ...pad, access_token: MINTED.owner })
       if (id === `app:${ownId}` && secret === SECRETS.own)
-        return json(res, 200, { access_token: MINTED.own })
+        return json(res, 200, { ...pad, access_token: MINTED.own })
       return json(res, 400, { error: 'invalid_client' })
     }
     json(res, 404, {})
   }
 }
+
+const TOKEN_RESPONSE_PADDING = Object.fromEntries(
+  Array.from({ length: EPHEMERAL_TOKEN_SCAN_BUDGETS.maxCandidatesPerResponse + 1 }, (_, i) => [
+    `audit_${i}`,
+    `audit-trail-entry-${String(i).padStart(4, '0')}-0f3c`,
+  ]),
+)
 
 const CR_SCRIPT = `
 kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
@@ -193,6 +241,113 @@ for (const [ownReaches, expected] of [
     }
   })
 }
+
+test('credential_redemption over 127.0.0.1: the minted bearer rides the round-scoped redeemed-token channel', async t => {
+  const rt = await runtimeOver(t, crTarget(false, true), CR_TOKENS)
+  const out = await rt.kernel.runProofScript({
+    oracle: 'credential_redemption',
+    mode: 'leaked_secret',
+    script: CR_SCRIPT,
+  })
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+  // Both rounds registered their own redeem + ownRedeem credentials for exactly their round and origin.
+  assert.ok(
+    (rt.counters()['coding_prove.redeemed_token.registered'] ?? 0) >= 2,
+    JSON.stringify(rt.counters()),
+  )
+})
+
+/** An anonymous probe replaying a bearer this round never redeemed (another round's / run's captured credential). */
+const REPLAY_SCRIPT = `
+kovo.bind({ params: { secretLeafPath: '/client_secret', credentialPath: '/access_token' } })
+await kovo.diff({ probe: () => kovo.http('anonymous', '/clients', { headers: { Authorization: 'Bearer ${MINTED.owner}' } }) })`
+
+const refusedAsForbiddenHeader = (out: { reasonCode?: string; hint?: string }): void => {
+  assert.equal(out.reasonCode, 'BROKER_DENIED', JSON.stringify(out))
+  assert.ok(out.hint?.includes('forbidden_header'), JSON.stringify(out))
+}
+
+test('credential_redemption over 127.0.0.1: a redeemed bearer never crosses into another round or run', async t => {
+  const rt = await runtimeOver(t, crTarget(false, true), CR_TOKENS)
+  const proved = await rt.kernel.runProofScript({
+    oracle: 'credential_redemption',
+    mode: 'leaked_secret',
+    script: CR_SCRIPT,
+  })
+  assert.equal(proved.confirmed, true, JSON.stringify(proved))
+  const replay = { oracle: 'credential_redemption', mode: 'leaked_secret', script: REPLAY_SCRIPT }
+  // Cross-round: a later proof round of the SAME run replays the registered credential without redeeming it.
+  refusedAsForbiddenHeader(await rt.kernel.runProofScript(replay))
+  // Cross-run: another run against the same target replays it.
+  const other = await runtimeOver(t, crTarget(false, true), CR_TOKENS)
+  refusedAsForbiddenHeader(await other.kernel.runProofScript(replay))
+})
+
+test('production seam binding: the redeemed bearer is admitted on its round + origin only, until round end', async t => {
+  const [ORIGIN, OTHER] = ['https://app-a.redeem.example', 'https://app-b.redeem.example']
+  const broker = new RequestBroker({
+    resolve: async () => [{ address: '93.184.216.34', family: 4 }],
+    transport: async () => ({
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
+  })
+  t.after(() => broker.closeTransport())
+  const seam = {
+    v9ProveRoundBroker: { workerId: 'w-redeem', broker },
+  } as unknown as V9Option7ExecutionSeam
+  const rounds = createSeamRoundCustody(
+    { runId: 'run-a', seam, bump: () => undefined },
+    async () => {
+      throw new Error('no prove send in this test')
+    },
+  )
+  assert.equal(rounds.redeemedTokens.kind, 'bound')
+  if (rounds.redeemedTokens.kind !== 'bound') return
+  const token = MINTED.owner
+  const digest = createHash('sha256').update(token, 'utf8').digest('hex')
+  assert.deepEqual(rounds.redeemedTokens.register('r1:1', ORIGIN, [digest]), {
+    kind: 'registered',
+    registered: 1,
+    refused: 0,
+    clipped: 0,
+  })
+  const grant: Grant = {
+    origin: ORIGIN,
+    tier: 2,
+    allowLocalLab: false,
+    maxRpsPerOrigin: 100,
+    canRead: o => o === ORIGIN || o === OTHER,
+    audit: () => {},
+  }
+  const send = (over: Partial<BrokerHttpRequest>) =>
+    broker.executeHttp(
+      {
+        origin: ORIGIN,
+        method: 'GET',
+        pathAndQuery: '/clients',
+        runId: 'run-a',
+        session: roundSessionBrokerHandle('r1:1'),
+        headers: { Authorization: `Bearer ${token}` },
+        ...over,
+      },
+      grant,
+      AbortSignal.timeout(5_000),
+    )
+  const forbidden = (err: unknown) =>
+    err instanceof BrokerDenied && err.reasonCode === 'forbidden_header'
+  assert.equal((await send({})).status, 200)
+  await assert.rejects(send({ origin: OTHER }), forbidden, 'cross-origin')
+  await assert.rejects(
+    send({ session: roundSessionBrokerHandle('r2:1') }),
+    forbidden,
+    'cross-round',
+  )
+  await assert.rejects(send({ runId: 'run-b' }), forbidden, 'cross-run')
+  rounds.endSession('r1:1')
+  await assert.rejects(send({}), forbidden, 'released with its round')
+})
 
 // ===== step_up_bypass (C104a SU1 role shapes) =====
 

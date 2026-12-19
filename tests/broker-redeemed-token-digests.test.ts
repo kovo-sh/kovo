@@ -10,6 +10,14 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { REDEEMED_TOKEN_ADMITTED_EVENT } from '../src/server/boundary/transport/broker-redeemed-tokens.ts'
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import { BrokerDenied, RequestBroker } from '../src/server/boundary/transport/broker.ts'
+import {
+  disposePrincipalCustodyStore,
+  getOrCreatePrincipalCustodyStore,
+} from '../src/server/boundary/custody/principal.ts'
+import {
+  roundSessionBrokerHandle,
+  upstreamLoginSessionKey,
+} from '../src/server/broker-session-isolation.ts'
 import type {
   BrokerHttpRequest,
   Grant,
@@ -31,11 +39,22 @@ type Ev = { kind: string }
 function harness() {
   const events: Ev[] = []
   const seen: Array<Record<string, string>> = []
+  let extra: Record<string, string> = {}
+  const respond = (headers: Record<string, string>): void => void (extra = headers)
+  const storage: NonNullable<Grant['storage']> = {
+    insertSecondOrderCanary: () => {
+      throw new Error('unused')
+    },
+    event: (_r: string | null, kind: string) => void events.push({ kind }),
+  }
   const broker = new RequestBroker({
+    storage,
     resolve: async () => [PUBLIC_ADDR],
     transport: async (_url, _addr, _signal, req) => {
       seen.push({ ...(req?.headers ?? {}) })
-      return { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' }
+      const headers = { 'content-type': 'application/json', ...extra }
+      extra = {}
+      return { status: 200, headers, body: '{"ok":true}' }
     },
   })
   const persona = {
@@ -56,12 +75,7 @@ function harness() {
     canRead: o => o === ORIGIN || o === OTHER_ORIGIN,
     audit: () => {},
     personas: new Map([[persona.handle, persona]]),
-    storage: {
-      insertSecondOrderCanary: () => {
-        throw new Error('unused')
-      },
-      event: (_r: string | null, kind: string) => void events.push({ kind }),
-    },
+    storage,
   }
   const send = (token: string, over: Partial<BrokerHttpRequest> = {}, g: Grant = grant) =>
     broker.executeHttp(
@@ -77,7 +91,7 @@ function harness() {
       g,
       AbortSignal.timeout(5_000),
     )
-  return { broker, grant, persona, events, seen, send }
+  return { broker, grant, persona, events, seen, send, respond }
 }
 
 const forbidden = (err: unknown): boolean =>
@@ -85,13 +99,11 @@ const forbidden = (err: unknown): boolean =>
 
 describe('redeemed-token digests: (run, round, origin) allowlist on the anonymous caller plane', () => {
   test('a registered captured digest is redeemed on its exact run, round and origin', async t => {
-    const { broker, grant, events, seen, send } = harness()
+    const { broker, events, seen, send } = harness()
     t.after(() => broker.closeTransport())
-    const reg = broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
-      [sha256(CAPTURED)],
-      grant,
-    )
+    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      sha256(CAPTURED),
+    ])
     assert.deepEqual(reg, { kind: 'registered', registered: 1, refused: 0, clipped: 0 })
     const res = await send(CAPTURED)
     assert.equal(res.status, 200)
@@ -103,13 +115,11 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
   })
 
   test('unregistered token, other round, other origin, other run and persona arm fail closed', async t => {
-    const { broker, grant, send } = harness()
+    const { broker, send } = harness()
     t.after(() => broker.closeTransport())
-    broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
-      [sha256(CAPTURED)],
-      grant,
-    )
+    broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      sha256(CAPTURED),
+    ])
     await assert.rejects(send('unregistered-artifact-token-00000000'), forbidden)
     await assert.rejects(send(CAPTURED, { session: 'round-b' }), forbidden)
     await assert.rejects(send(CAPTURED, { session: undefined }), forbidden)
@@ -118,41 +128,71 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
     await assert.rejects(send(CAPTURED, { persona: 'member' }), err => err instanceof BrokerDenied)
   })
 
-  test('a vault credential is refused at registration and re-checked at admission', async t => {
+  test('a grant-only vault credential registers but is re-checked and refused at every admission', async t => {
     const { broker, grant, send } = harness()
     t.after(() => broker.closeTransport())
-    const reg = broker.registerRedeemedTokenDigests(
-      { runId: RUN, round: ROUND, origin: ORIGIN },
-      [sha256(VAULT_TOKEN), 'not-a-digest'],
-      grant,
-    )
-    assert.deepEqual(reg, { kind: 'registered', registered: 0, refused: 2, clipped: 0 })
-    await assert.rejects(send(VAULT_TOKEN), forbidden)
-
-    // Registered while no persona custodied it; the persona's vault later holds the same token: denied.
-    const noVault: Grant = { ...grant, personas: new Map() }
-    assert.deepEqual(
-      broker.registerRedeemedTokenDigests(
-        { runId: RUN, round: ROUND, origin: ORIGIN },
-        [sha256(VAULT_TOKEN)],
-        noVault,
-      ),
-      { kind: 'registered', registered: 1, refused: 0, clipped: 0 },
-    )
+    // The persona lives only in this grant (no run custody holds it): registration cannot see it, admission does.
+    const reg = broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+      sha256(VAULT_TOKEN),
+      'not-a-digest',
+    ])
+    assert.deepEqual(reg, { kind: 'registered', registered: 1, refused: 1, clipped: 0 })
     await assert.rejects(send(VAULT_TOKEN), forbidden)
     // Same registration, admitted only while no vault custodies the token.
+    const noVault: Grant = { ...grant, personas: new Map() }
     assert.equal((await send(VAULT_TOKEN, {}, noVault)).status, 200)
   })
 
+  test('principal custody history, isolated login generations and retired / live jar cookies are refused', async t => {
+    const { broker, persona, send, respond } = harness()
+    t.after(() => broker.closeTransport())
+    const HISTORY = 'persona-rotated-history-token-11111111'
+    const GEN = 'isolated-generation-token-22222222'
+    const [RETIRED, LIVE] = ['jar-cookie-retired-33333333', 'jar-cookie-live-44444444']
+    const values = [HISTORY, GEN, RETIRED, LIVE]
+    const scope = { runId: RUN, round: ROUND, origin: ORIGIN }
+    // Registered while no run custody held them yet.
+    assert.deepEqual(broker.registerRedeemedTokenDigests(scope, values.map(sha256)), {
+      kind: 'registered',
+      registered: 4,
+      refused: 0,
+      clipped: 0,
+    })
+    const custody = getOrCreatePrincipalCustodyStore(RUN)
+    t.after(() => disposePrincipalCustodyStore(RUN))
+    custody.registerPersona({ ...persona, secretHistory: [`Bearer ${HISTORY}`] } as ResolvedPersona)
+    // A login generation of the persona minted for a round's upstream login.
+    broker.setMintIsolatedSession(async () => ({ headers: { Authorization: `Bearer ${GEN}` } }))
+    const minted = await broker.mintRoundPersonaLogin({
+      runId: RUN,
+      personaHandle: persona.handle,
+      session: roundSessionBrokerHandle(upstreamLoginSessionKey('r1:1')),
+      assignmentId: 'a1',
+      origin: ORIGIN,
+    })
+    assert.equal(minted.kind, 'minted')
+    // A persona jar cookie rotation: the first value leaves the redaction table (retired), the second stays live.
+    for (const value of [RETIRED, LIVE]) {
+      respond({ 'set-cookie': `sid=${value}; Path=/` })
+      await send(VAULT_TOKEN, { persona: persona.handle, headers: {} })
+    }
+    // Every admission re-checks the run custody they joined; a new registration refuses them outright.
+    for (const value of values) await assert.rejects(send(value), forbidden, value)
+    assert.deepEqual(broker.registerRedeemedTokenDigests(scope, values.map(sha256)), {
+      kind: 'registered',
+      registered: 0,
+      refused: 4,
+      clipped: 0,
+    })
+  })
+
   test('round release and run disposal drop the allowlist', async t => {
-    const { broker, grant, send } = harness()
+    const { broker, send } = harness()
     t.after(() => broker.closeTransport())
     const register = () =>
-      broker.registerRedeemedTokenDigests(
-        { runId: RUN, round: ROUND, origin: ORIGIN },
-        [sha256(CAPTURED)],
-        grant,
-      )
+      broker.registerRedeemedTokenDigests({ runId: RUN, round: ROUND, origin: ORIGIN }, [
+        sha256(CAPTURED),
+      ])
     register()
     assert.equal((await send(CAPTURED)).status, 200)
     broker.releaseRoundSessionJar(RUN, ROUND)
@@ -163,27 +203,26 @@ describe('redeemed-token digests: (run, round, origin) allowlist on the anonymou
   })
 
   test('digests past the registered per-run ceiling are refused and reported, never admitted', () => {
-    const { broker, grant, events } = harness()
+    const { broker, events } = harness()
     const max = EPHEMERAL_TOKEN_SCAN_BUDGETS.maxTokensPerRun
     const digests = Array.from({ length: max + 1 }, (_, i) => sha256(`artifact-${i}`))
     const reg = broker.registerRedeemedTokenDigests(
       { runId: RUN, round: ROUND, origin: ORIGIN },
       digests,
-      grant,
     )
     assert.deepEqual(reg, { kind: 'registered', registered: max, refused: 1, clipped: 1 })
     assert.equal(events.filter(e => e.kind === 'broker.redeemed_tokens.truncated').length, 1)
   })
 
   test('a malformed scope registers nothing', () => {
-    const { broker, grant } = harness()
+    const { broker } = harness()
     for (const scope of [
       { runId: RUN, round: ROUND, origin: 'not a url' },
       { runId: RUN, round: ROUND, origin: 'ftp://app-a.redeem.example' },
       { runId: RUN, round: ' ', origin: ORIGIN },
     ])
       assert.equal(
-        broker.registerRedeemedTokenDigests(scope, [sha256(CAPTURED)], grant).kind,
+        broker.registerRedeemedTokenDigests(scope, [sha256(CAPTURED)]).kind,
         'invalid_scope',
       )
   })

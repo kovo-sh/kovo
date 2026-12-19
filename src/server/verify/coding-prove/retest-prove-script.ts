@@ -41,6 +41,7 @@ import { DISPOSABLE_VAULT_EMPTY_COUNTER } from './prove-disposable-pool.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 import { ProveWsRequestError, type CodingProveWsSend } from './prove-ws-external.ts'
 import { sendRecordedWsConversation } from './prove-ws-fact.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from './prove-redeemed-token-custody.ts'
 
 export type ProveScriptRetestVerdict = 'reproduced' | 'fixed' | 'inconclusive'
 
@@ -316,6 +317,7 @@ export async function retestProveScript(
     getRoleDenialWitnesses: deps.getRoleDenialWitnesses,
     kernel: deps.kernel,
     endSession: deps.endSession,
+    redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     // A Gate-6 trial lab has no run canary broker: an OOB-rule retest settles glue (`inconclusive`), never `fixed`.
     oobCustody: { kind: 'unavailable', reason: 'gate6_retest_no_oob_broker' },
     // A persisted artifact replays its recorded `rolePremise`; it never re-verifies a source guard anchor.

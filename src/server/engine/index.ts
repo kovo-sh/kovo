@@ -79,6 +79,7 @@ export interface V9ProveRoundBroker {
     | 'releaseRoundSessionJar'
     | 'quiesceTelemetry'
     | 'mintRoundPersonaLogin'
+    | 'registerRedeemedTokenDigests'
   >
 }
 

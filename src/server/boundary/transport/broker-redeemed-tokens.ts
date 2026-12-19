@@ -4,15 +4,14 @@
  * Bearer <token>` on exactly that round and origin.
  *
  * Fail closed: a digest is admitted only on an exact `(run, round, origin, digest)` match; any other run, round
- * (`req.session`), origin or token stays `forbidden_header`. The broker re-checks every admission against the
- * request's full vault custody (persona, grant, request and run-registered secrets), so a vault credential can never
- * ride this channel even if it was registered. The per-run digest set shares the registered
+ * (`req.session`), origin or token stays `forbidden_header`. Registration refuses every run custody digest (registered
+ * secrets, principal custody history, isolated login generations, retired jar credentials: `runCustodyDigests`) and
+ * the broker re-checks every admission against the request's full vault custody plus that same run custody, so a vault
+ * credential can never ride this channel even if it was registered. The per-run digest set shares the registered
  * `EPHEMERAL_TOKEN_SCAN_BUDGETS.maxTokensPerRun` ceiling; overflow digests are refused (never admitted) and reported.
  * Rounds are released with their session jar (`releaseRoundSessionJar`), runs with `disposeRun`.
  */
 import { EPHEMERAL_TOKEN_SCAN_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
-import type { NamedSecret } from '../../redact.ts'
-import { addVaultSecretDigests } from './broker-ephemeral-tokens.ts'
 import type { SecondOrderStore } from './canary-broker-types.ts'
 
 export const REDEEMED_TOKEN_ADMITTED_EVENT = 'broker.admission.redeemed_token_admitted'
@@ -25,7 +24,10 @@ export interface RedeemedTokenScope {
   readonly origin: string
 }
 
-/** Outcome of one registration: refused scopes register nothing; `refused` counts malformed / vault / overflow digests. */
+/**
+ * Outcome of one registration: refused scopes register nothing; `refused` counts malformed / vault / overflow digests;
+ * `custody_saturated` = the run's retired-credential exclusion overflowed, so nothing can be proven non-vault.
+ */
 export type RedeemedTokenRegistration =
   | {
       readonly kind: 'registered'
@@ -34,6 +36,7 @@ export type RedeemedTokenRegistration =
       readonly clipped: number
     }
   | { readonly kind: 'invalid_scope'; readonly reason: string }
+  | { readonly kind: 'custody_saturated' }
 
 const SHA256_HEX = /^[0-9a-f]{64}$/
 
@@ -54,11 +57,9 @@ export class RedeemedTokenAllowlist {
     runKey: string,
     scope: Omit<RedeemedTokenScope, 'runId'>,
     digests: readonly string[],
-    vaultSecrets: readonly NamedSecret[],
+    vaultDigests: ReadonlySet<string>,
     store: SecondOrderStore | undefined,
   ): RedeemedTokenRegistration {
-    const vaultDigests = new Set<string>()
-    for (const s of vaultSecrets) addVaultSecretDigests(vaultDigests, s.value)
     const origin = redeemedTokenOrigin(scope.origin)
     if (origin === null) return { kind: 'invalid_scope', reason: 'origin is not an http(s) origin' }
     if (scope.round.trim().length === 0) return { kind: 'invalid_scope', reason: 'round is blank' }

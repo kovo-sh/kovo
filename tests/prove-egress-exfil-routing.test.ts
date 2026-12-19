@@ -49,6 +49,7 @@ import {
   OOB_DIRECT_TARGET,
   type OobTargetScope,
 } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 type TargetMode = 'vulnerable' | 'owner_checked' | 'no_preamble'
 
@@ -208,6 +209,7 @@ async function proveEgress(
     ...{ runId, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
+    redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
     oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },

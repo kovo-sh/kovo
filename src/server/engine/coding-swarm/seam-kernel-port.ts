@@ -84,6 +84,7 @@ import { withBrowserQuiesce } from '../../boundary/browser/scoped-browser-grant.
 import type { ProveFsSentinelPort } from '../../verify/coding-prove/prove-host-ports.ts'
 import type { V9Option7ExecutionSeam } from '../index.ts'
 import type { V9QuiesceHold } from '../live-egress.ts'
+import type { ProveRedeemedTokenPort } from '../../verify/coding-prove/prove-redeemed-token-custody.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { roundEphemeralJarSessionKeys } from '../../boundary/transport/broker-jar-csrf-preflight.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../../run-safety-budgets.ts'
@@ -237,6 +238,8 @@ export interface SeamRoundCustody {
   readonly sendWebsocket: ProveWebsocketPort
   readonly browser: ProveBrowserBinding
   readonly endSession: ProveSessionEnd
+  /** `credential_redemption` redeemed-bearer registration on the run broker, scoped to the round's broker handle. */
+  readonly redeemedTokens: ProveRedeemedTokenPort
   readonly originQuiesce: ProveOriginQuiescePort
   /** Bridge close: count the run barrier's distinct worker buckets (`broker.quiesce.distinct_worker_buckets`). */
   readonly reportQuiesceTelemetry: () => void
@@ -295,6 +298,7 @@ export function createSeamRoundCustody(
       sendWebsocket: seamWebsocketPort(st, null),
       browser: seamBrowserBinding(st, null),
       endSession: () => st.bump('kernel.round_session_unreleased'),
+      redeemedTokens: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
       originQuiesce: { kind: 'unavailable', reason: 'seam_prove_round_broker_absent' },
       reportQuiesceTelemetry: () => undefined,
     }
@@ -348,6 +352,14 @@ export function createSeamRoundCustody(
       if (n > 0) st.bump('broker.control_jar_disposed', n)
     }
   }
+  const redeemedTokens: ProveRedeemedTokenPort = {
+    kind: 'bound',
+    register: (session, origin, digests) =>
+      broker.registerRedeemedTokenDigests(
+        { runId: st.runId, round: roundSessionBrokerHandle(session), origin },
+        digests,
+      ),
+  }
   return {
     send: Object.assign(
       send,
@@ -356,6 +368,7 @@ export function createSeamRoundCustody(
     sendWebsocket: seamWebsocketPort(st, leases),
     browser: seamBrowserBinding(st, leases),
     endSession,
+    redeemedTokens,
     originQuiesce,
     reportQuiesceTelemetry: () => {
       const { distinctWorkerBuckets } = broker.quiesceTelemetry(st.runId)
@@ -421,6 +434,7 @@ export function createSeamKernelPort(
     evidence: recording.evidence,
     kernel,
     endSession: rounds.endSession,
+    redeemedTokens: rounds.redeemedTokens,
     originQuiesce: rounds.originQuiesce,
     // The seam's declared sentinel binding: a containerized lab target reaches only its mounted sentinel tree.
     fsSentinels: seamFsSentinelPort(st.seam.v9FsSentinel, name => st.bump(name)),

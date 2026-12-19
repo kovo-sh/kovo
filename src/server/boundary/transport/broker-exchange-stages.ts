@@ -232,10 +232,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
   }
 
   protected collectVaultSecretDigests(req: BrokerHttpRequest, grant: Grant): Set<string> {
-    const digests = new Set<string>()
+    const digests = this.runCustodyDigests(this.resolveScopeRunKey(req, grant))
     for (const s of this.collectRequestSecrets(req, grant)) addVaultSecretDigests(digests, s.value)
-    for (const s of this.getRegisteredSecrets(this.resolveScopeRunKey(req, grant)))
-      addVaultSecretDigests(digests, s.value)
     return digests
   }
 
@@ -407,7 +405,8 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
 
   /**
    * Per-hop ON-WIRE account custody (`broker-session-generations.ts`): a hop carrying persona credentials rides a
-   * `shared_immutable` scan persona account; an unbound hop is `round_owned_rotatable` unless a carrier holds custody.
+   * `shared_immutable` scan persona account; an unbound hop is `round_owned_rotatable` unless a carrier holds custody,
+   * carrying whether its target names a shared persona's attested own principal id (refused by the shield).
    */
   protected hopAccountCustody(
     s: ExchangeHopState,
@@ -417,7 +416,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     carriesPersona: boolean,
   ): AccountCustody {
     if (carriesPersona) return SHARED_IMMUTABLE_ACCOUNT
-    return unboundRequestAccountCustody(request, this.hopHostCustody(s, req, grant))
+    const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(
+      this.resolveScopeRunKey(req, grant),
+      s.url.pathname,
+    )
+    return unboundRequestAccountCustody(request, this.hopHostCustody(s, req, grant), shared)
   }
 
   /**

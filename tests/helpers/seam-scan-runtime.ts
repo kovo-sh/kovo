@@ -17,7 +17,7 @@ import {
 } from '../../src/server/app/in-process-execution-seam.ts'
 import { PersonaAuthManager } from '../../src/server/boundary/auth/persona-auth.ts'
 import { ScopedBrowser } from '../../src/server/boundary/browser/scoped-browser.ts'
-import { RequestBroker } from '../../src/server/boundary/transport/broker.ts'
+import { type BrokerOptions, RequestBroker } from '../../src/server/boundary/transport/broker.ts'
 import { CanaryBroker } from '../../src/server/boundary/transport/canary-broker.ts'
 import type { RuntimeWireTemplate } from '../../src/server/core/ports/kovo-scan-runtime.ts'
 import type { SeamFsSentinelBinding } from '../../src/server/engine/coding-swarm/seam-kernel-port.ts'
@@ -71,6 +71,8 @@ export interface SeamScanRuntimeOptions {
   readonly canaryBroker?: CanaryBroker
   /** Bind a real `ScopedBrowser` over the cell's broker (`kovo.browser`, live pages); absent => browser unbound. */
   readonly browser?: boolean
+  /** The broker's upstream-login mint (session-ending rounds re-mint a persona per round); absent => none. */
+  readonly mintIsolatedSession?: BrokerOptions['mintIsolatedSession']
 }
 
 export interface SeamScanRuntime extends SeamCodingSwarmRuntime {
@@ -131,6 +133,7 @@ export async function createSeamScanRuntime(
       storage,
       canaryBroker,
       resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+      ...(opts.mintIsolatedSession ? { mintIsolatedSession: opts.mintIsolatedSession } : {}),
     })
     cell = await createInProcessExecutionSeam({
       storage,

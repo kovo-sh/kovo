@@ -33,6 +33,7 @@ import {
 } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 const RUN_ID = 'egress-receipt-no-hollow-signature'
 const PERSONAS = [
@@ -178,6 +179,7 @@ async function proveOnClock(clock: HostClock) {
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
       ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
       ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
+      redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
       oobCustody: bindBrokerOobCustody(
         broker,
         RUN_ID,

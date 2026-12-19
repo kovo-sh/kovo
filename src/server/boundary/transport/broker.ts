@@ -605,20 +605,12 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   /**
    * Host registration of captured non-vault token digests (SHA-256 hex of the bare token) an anonymous caller may redeem
    * as `Authorization: Bearer` on exactly `scope` (`round` = the round's broker session label, `req.session`). Digests
-   * of any vault credential of `grant` or the run are refused here and re-checked on every admission.
+   * of any run custody value (`runCustodyDigests`) are refused here; every admission re-checks the request's full vault.
    */
-  registerRedeemedTokenDigests(
-    scope: RedeemedTokenScope,
-    digests: readonly string[],
-    grant: Pick<Grant, 'personas' | 'secrets' | 'storage'>,
-  ): RedeemedTokenRegistration {
+  registerRedeemedTokenDigests(scope: RedeemedTokenScope, digests: readonly string[]): RedeemedTokenRegistration {
     const runKey = normalizeRunKey(scope.runId)
-    const vault = [
-      ...(grant.personas ? personaSecrets(grant.personas) : []),
-      ...(grant.secrets ?? []),
-      ...this.getRegisteredSecrets(runKey),
-    ]
-    return this.redeemedTokens.register(runKey, scope, digests, vault, this.options.storage ?? grant.storage)
+    if (this.retiredCredentials.saturated(runKey)) return { kind: 'custody_saturated' }
+    return this.redeemedTokens.register(runKey, scope, digests, this.runCustodyDigests(runKey), this.options.storage)
   }
 
   /**
@@ -633,6 +625,7 @@ export class RequestBroker extends BrokerH1ExchangeBase implements BrokerPort {
   ): boolean {
     const persona = req.persona ?? req.personaHandle
     if (persona !== undefined && !isUnauthenticatedPersonaId(persona)) return false
+    if (this.retiredCredentials.saturated(runKey)) return false
     if (!this.redeemedTokens.has(runKey, req.session, req.origin, tokenDigestSha256)) return false
     if (this.collectVaultSecretDigests(req, grant).has(tokenDigestSha256)) return false
     const store = this.options.storage ?? grant.storage

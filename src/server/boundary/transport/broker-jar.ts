@@ -316,6 +316,7 @@ export abstract class BrokerJarBase extends BrokerRecordingBase {
         for (const key of [...this.sessionJars.keys()]) this.tearDownSessionJar(key, 'run_purged')
         this.ephemeralTokenDigestsByRun.clear()
         this.redeemedTokens.clear()
+        this.retiredCredentials.clear()
         return
       case 'run':
         this.ephemeralTokenDigestsByRun.delete(scope.runId)

@@ -81,6 +81,7 @@ import {
   type WireBindingHmac,
 } from '../../boundary/transport/wire-auth-atoms.ts'
 import type { ProveCredentialVaultPort } from './prove-auth-handshake.ts'
+import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
 import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
@@ -302,6 +303,8 @@ export interface CodingProveHostOptions {
   readonly sendWebsocket: ProveWebsocketPort
   /** Round-end session-jar disposal (`NO_SESSION_JARS` when the transport owns every jar). */
   readonly endSession: ProveSessionEnd
+  /** Run broker redeemed-bearer registration of a `credential_redemption` round (`NO_REDEEMED_TOKEN_BROKER` => none). */
+  readonly redeemedTokens: ProveRedeemedTokenPort
   /** The run's broker-proxied rendered browser (`kovo.browser`); `unavailable` => every call fails closed. */
   readonly browserPort: ProveBrowserBinding
   /** Host OOB custody: real broker canaries for `kovo.mint('oobCanary')` + fact-log OOB events (`unavailable` => none). */
@@ -396,6 +399,7 @@ export interface ProveHostCore {
   readonly wire: {
     readonly byteBodies: boolean
     readonly endSession: ProveSessionEnd
+    readonly redeemedTokens: ProveRedeemedTokenPort
   }
 }
 
@@ -427,7 +431,11 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     guardAnchors: opts.guardAnchors,
     sourceRepo: opts.sourceRepo,
     kernelSnapshots: opts.kernelSnapshots,
-    wire: { byteBodies: opts.send.byteBodies === true, endSession: opts.endSession },
+    wire: {
+      byteBodies: opts.send.byteBodies === true,
+      endSession: opts.endSession,
+      redeemedTokens: opts.redeemedTokens,
+    },
     personaMap: new Map(opts.personas.map(p => [p.id, p])),
     hostPersonaSessions,
     evidence: opts.evidence,

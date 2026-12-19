@@ -52,6 +52,7 @@ import { UNGUARDED_REQUESTS } from '../src/server/boundary/browser/wire-tap-requ
 import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { unexpectedHandleLivePage } from './helpers/live-page-test-fakes.ts'
 import { OOB_DIRECT_TARGET } from '../src/server/verify/coding-prove/oob-round-drain.ts'
+import { NO_REDEEMED_TOKEN_BROKER } from '../src/server/verify/coding-prove/prove-redeemed-token-custody.ts'
 
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
@@ -244,6 +245,7 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
         evidence: recording.evidence,
         kernel: createProveHostKernel(),
         endSession: NO_SESSION_JARS,
+        redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
         oobCustody: stalePort,
         guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
         sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },

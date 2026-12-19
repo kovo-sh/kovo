@@ -21,6 +21,10 @@
  * The persona's own `POST` answered `201` with a new record of integer id `N` (not named by the request, not echoing
  * the identity) refutes the posted collection too: row `N` there was just created, so it is never the principal.
  */
+import {
+  type SharedPrincipalAddress,
+  UNADDRESSED_SHARED_PRINCIPAL,
+} from './broker-session-generations.ts'
 import { BrokerDenied } from './broker-types.ts'
 import { PERSONA_SESSION_KEEPER_LIMITS } from '../../core/budgets/run-safety-budgets-auth.ts'
 import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
@@ -355,11 +359,8 @@ export class PersonaSelfPrincipalLedger {
     pathname: string,
   ): string | null {
     if (SAFE_METHODS.has(method.toUpperCase())) return null
-    const principals = this.selfIds.get(`${runKey}\0${handle}`)
-    if (!principals) return null
-    for (const [id, own] of principals) {
-      const named = collectionsNaming(pathname, id)
-      if (named.length === 0 || !targetsOwnRecord(id, own, named)) continue
+    const id = this.ownPrincipalNamedBy(`${runKey}\0${handle}`, pathname)
+    if (id !== null)
       return (
         `${OWN_PRINCIPAL_REFUSAL_TAG}: ${method.toUpperCase()} ${pathname} mutates persona "${handle}"'s OWN principal (principal id ` +
         `${id}, attested by its own responses). Every session of the persona (shared, \`kovo-run --prove\` round ` +
@@ -367,6 +368,29 @@ export class PersonaSelfPrincipalLedger {
         'change there would brick or skew it for every worker for the rest of the run. Target another principal id ' +
         'for IDOR / BFLA evidence.'
       )
+    return null
+  }
+
+  /**
+   * Whether `pathname` names ANY shared persona's attested own principal id of run `runKey` in a collection its record
+   * may live in: a hop riding no persona (anonymous or a round-owned wire-minted account) that ends or tears down that
+   * principal's sessions reaches the shared persona's account even though it carries no persona credential.
+   */
+  sharedPrincipalAddressedBy(runKey: string, pathname: string): SharedPrincipalAddress {
+    const prefix = `${runKey}\0`
+    for (const selfKey of this.selfIds.keys()) {
+      if (!selfKey.startsWith(prefix)) continue
+      if (this.ownPrincipalNamedBy(selfKey, pathname) !== null)
+        return { kind: 'addressed', handle: selfKey.slice(prefix.length) }
+    }
+    return UNADDRESSED_SHARED_PRINCIPAL
+  }
+
+  /** The attested own principal id of `selfKey` that `pathname` names in a collection its record may live in. */
+  private ownPrincipalNamedBy(selfKey: string, pathname: string): string | null {
+    for (const [id, own] of this.selfIds.get(selfKey) ?? []) {
+      const named = collectionsNaming(pathname, id)
+      if (named.length > 0 && targetsOwnRecord(id, own, named)) return id
     }
     return null
   }

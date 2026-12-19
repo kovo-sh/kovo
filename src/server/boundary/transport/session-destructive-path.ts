@@ -112,10 +112,12 @@ export function sessionGuardOutcome(input: SessionGuardInput): SessionGuardOutco
     case 'unbound_declared':
       return ADMITTED // no persona at admission; every wire hop re-judges its account against host custody
     case 'round_owned_rotatable': {
-      const owned = roundOwnedHopAccountOf(input)
+      const owned = roundOwnedHopAccountOf(input, input.account)
       switch (owned.kind) {
         case 'round_owned_account':
           return { kind: 'round_owned_admitted', effect: classification.kind }
+        case 'shared_principal':
+          return BLOCKED // ends / tears down a shared persona's own principal: its account, whatever the caller
         case 'round_owned_generation':
           break // a persona login generation shares the persona's account: judged as `shared_immutable` below
         default:
@@ -151,6 +153,9 @@ function judgedSessionCustody(input: SessionGuardInput): SessionEndCustody {
 
 /**
  * Which account a `round_owned_rotatable` hop's carriers address:
+ *  - `shared_principal`: the target names a shared scan persona's attested own principal id (`DELETE
+ *    /users/<sharedId>/sessions`): whatever the hop authenticates, the effect lands on that persona's account, so every
+ *    destructive effect is refused (an anonymous / round-owned caller reaching it is the target's bug, never custody);
  *  - `round_owned_account`: no carrier holds any credential value of the caller round's own isolated login
  *    generations, so the hop authenticates only a wire-minted account of the round: every effect is admitted;
  *  - `round_owned_generation`: a carrier holds a round-owned generation's credential value. A generation is a login of
@@ -158,10 +163,22 @@ function judgedSessionCustody(input: SessionGuardInput): SessionEndCustody {
  *    `shared_immutable` (account teardown stays blocked; a single-session end only as an isolated revocation).
  */
 type RoundOwnedHopAccount =
+  | { readonly kind: 'shared_principal' }
   | { readonly kind: 'round_owned_account' }
   | { readonly kind: 'round_owned_generation' }
 
-function roundOwnedHopAccountOf(input: SessionGuardInput): RoundOwnedHopAccount {
+function roundOwnedHopAccountOf(
+  input: SessionGuardInput,
+  account: Extract<AccountCustody, { kind: 'round_owned_rotatable' }>,
+): RoundOwnedHopAccount {
+  switch (account.sharedPrincipal.kind) {
+    case 'addressed':
+      return { kind: 'shared_principal' }
+    case 'unaddressed':
+      break
+    default:
+      return assertNever(account.sharedPrincipal, 'SharedPrincipalAddress')
+  }
   const { revocation } = input
   switch (revocation.kind) {
     case 'unheld':
