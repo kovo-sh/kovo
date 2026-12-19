@@ -30,7 +30,7 @@ import type {
   PersonaTenancy,
   SingleDimension,
 } from './neg-control.ts'
-import type { CanaryCustody } from './cross-tenant-control.ts'
+import type { CanaryCustody, ThirdTenantControl } from './cross-tenant-control.ts'
 import { calibratedArms, type CalibratedSubmitterField } from './calibrated-submitter-custody.ts'
 import { crossTenantControlArms } from './cross-tenant-control.ts'
 import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
@@ -141,9 +141,11 @@ export interface SmallDomainTransitionEffect {
     | CalibratedSubmitterField<CustodyArm>
   /** A credential-free control of the probe's own request (wire-denied). */
   readonly anonControl: CustodyArm
-  /** A principal of another tenant than the actor and the owner, wire-denied the probe's own request. */
-  readonly outsiderControl: CustodyArm
-  readonly outsiderTenancy: PersonaTenancy
+  /**
+   * A principal of another tenant than the actor and the owner, wire-denied the probe's own request: the stage
+   * discharges exactly this control (`peer_denied` or `canonical_op_denied`), never a re-built one.
+   */
+  readonly outsider: ThirdTenantControl
   /** Every other host-recorded write on the origin (host-declared, never model-picked). */
   readonly otherWrites: readonly string[]
 }
@@ -511,7 +513,7 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
         e.write,
         e.ownerAfter,
         e.anonControl,
-        e.outsiderControl,
+        ...crossTenantControlArms(e.outsider),
         ...linked,
         ...rehomed,
       ]

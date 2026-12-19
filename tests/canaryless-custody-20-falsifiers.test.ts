@@ -437,8 +437,7 @@ function rehome(c: CorpusBase, xs: readonly CorpusExchange[], pin: RehomePin): (
       ownerAfter: armOf(a.ownerAfter),
       probeField: { kind: 'none' },
       anonControl: write,
-      outsiderControl: write,
-      outsiderTenancy: 'cross_tenant',
+      outsider: { kind: 'peer_denied', ctrl: write, tenancy: 'cross_tenant' },
       otherWrites: [],
     }
     const r = judgeRehomeMove(p, write, e)

@@ -203,8 +203,7 @@ function cascade(f: Fixture = {}): CausalProofEvaluation {
     ownerAfter: at(n - 2),
     probeField: f.probeField ?? { kind: 'request_path', path: key('project_id') },
     anonControl: at(anon),
-    outsiderControl: at(outsider),
-    outsiderTenancy: 'cross_tenant',
+    outsider: { kind: 'peer_denied', ctrl: at(outsider), tenancy: 'cross_tenant' },
     otherWrites: betweenIds,
   }
   const spec: CausalProofSpec<'cross_tenant', DimensionBoundedEffect> = {

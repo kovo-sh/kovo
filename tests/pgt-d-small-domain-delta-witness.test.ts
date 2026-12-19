@@ -168,8 +168,7 @@ function transition(f: Fixture) {
     ownerAfter: arms[n - 1]!,
     probeField: f.probeField ?? { kind: 'none' },
     anonControl: arms[1]!,
-    outsiderControl: arms[2]!,
-    outsiderTenancy: 'cross_tenant',
+    outsider: { kind: 'peer_denied', ctrl: arms[2]!, tenancy: 'cross_tenant' },
     otherWrites: facts.slice(probeAt + 1, n - 1).map(x => x.exchangeId),
   }
   const spec: CausalProofSpec<'cross_tenant', DimensionBoundedEffect> = {

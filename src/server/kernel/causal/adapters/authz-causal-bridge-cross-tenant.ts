@@ -340,7 +340,7 @@ export function settleCrossTenantSmallDomain(
   const evaluation = evaluateCausalProof(
     {
       claim: { dimension: 'cross_tenant', probe },
-      control: { kind: 'peer_denied', ctrl: e.outsiderControl, tenancy: e.outsiderTenancy },
+      control: e.outsider,
       entitlement: {
         kind: 'victim_tenancy',
         victim: e.create,
@@ -354,7 +354,7 @@ export function settleCrossTenantSmallDomain(
   )
   if (!evaluation.ok) return evaluation
   const reads = [e.ownerBefore, e.stability.arm, e.ownerAfter]
-  const cited = [probe, e.create, ...reads, e.anonControl, e.outsiderControl]
+  const cited = [probe, e.create, ...reads, e.anonControl, e.outsider.ctrl]
   const named = new Set(cited.map(a => a.fact.exchangeId))
   const poison = [...input.arms.values()]
     .filter(arm => !named.has(arm.fact.exchangeId) && poisons(p, arm))
@@ -377,7 +377,7 @@ export function settleCrossTenantSmallDomain(
       [],
     )
   return (
-    staleControlMiss(p, probe, [e.outsiderControl, e.anonControl], window, poison) ??
+    staleControlMiss(p, probe, [e.outsider.ctrl, e.anonControl], window, poison) ??
     effectWindowMiss(p, window, poison) ??
     reads.map(ownerRead).find(miss => miss !== null) ??
     // R3-05: this arm confirms alone (no legacy canary kernel behind it), so principal tenancy never credits by itself:
