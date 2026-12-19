@@ -36,12 +36,14 @@ import {
 import { ANONYMOUS_PERSONA, canonicalPersonaId } from './persona-aliases.ts'
 import { declaredPersonaRank } from './prove-persona-privilege.ts'
 import {
+  hostPersonaIncarnationAt,
   hostPersonaSessionSend,
   isForeignRoundPersona,
   roundPersonasOf,
   type HostPersonaSessions,
 } from './prove-host-persona-sessions.ts'
 import type { RoundState } from './prove-round-state.ts'
+import { openDisposableRunPool, type DisposableRunPool } from './prove-disposable-pool.ts'
 import type {
   CodingProveRejection,
   RecordedProveExchange as RecordedRoundExchange,
@@ -364,6 +366,8 @@ export interface ProveHostCore {
   readonly bindWireValue: (value: string) => WireBindingHmac
   /** Run-scoped `persona_login` generation ordinal of `persona` (`<persona>#g<n>`): fresh on every call, never reused. */
   readonly nextHandshakeGenerationOrdinal: (persona: string) => number
+  /** Run-scoped `kovo.users.disposable()` pool: lease ordinals (`d<n>`, never shared by rounds) + retired leases. */
+  readonly disposablePool: DisposableRunPool
   readonly wire: {
     readonly byteBodies: boolean
     readonly endSession: ProveSessionEnd
@@ -420,6 +424,7 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
       generationOrdinals.set(persona, ordinal + 1)
       return ordinal
     },
+    disposablePool: openDisposableRunPool(),
   }
 }
 
@@ -520,7 +525,11 @@ export function priorRunGrantsOf(
   exchanges: readonly RecordedRoundExchange[],
 ): ReturnType<typeof provePriorRunGrants> {
   return provePriorRunGrants(core.evidence, exchanges, {
-    personaInfoOf: p => personaInfoOf(core, p),
+    personaInfoOf: (p, fact) => {
+      // RSR-W0 P1 #6: an ended (tombstoned) or re-occupied host sign-in keeps the tenant of the incarnation that rode.
+      const inc = fact && hostPersonaIncarnationAt(core.hostPersonaSessions, p, fact)
+      return inc ? { tenant: inc.tenant, role: inc.role } : personaInfoOf(core, p)
+    },
     onCounter: (name, delta) => core.onCounter?.(name, delta),
   })
 }

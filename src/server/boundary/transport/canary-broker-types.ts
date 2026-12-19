@@ -202,7 +202,11 @@ export interface CanaryServedSecretEcho {
 }
 
 /** Plane-1 run secret kinds the callback capture watches for (beyond the broker's own served secrets). */
-export type WatchedRunSecretKind = 'fs_sentinel' | 'oidc_code' | 'principal_b_canary'
+export type WatchedRunSecretKind =
+  | 'fs_sentinel'
+  | 'oidc_code'
+  | 'principal_b_canary'
+  | 'ephemeral_credential'
 
 /** One host-held Plane-1 run secret registered for pre-redaction callback matching (raw value never stored). */
 export interface WatchedRunSecret {

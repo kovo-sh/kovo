@@ -500,6 +500,7 @@ export function openRoundSandbox(
           const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
           return view!
         }),
+      disposable: handshake.disposable,
     }),
     principals: kovoPrincipalsApi(scopeMetadata.personas, choreography),
     seed: kovoSeedApi({

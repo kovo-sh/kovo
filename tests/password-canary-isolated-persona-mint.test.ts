@@ -60,6 +60,7 @@ function registered(
 ): HostPersonaSlot {
   return {
     kind: 'registered',
+    incarnation: { tenant: null, role: null, fingerprint: null, creationSeq: 0, previous: null },
     rides: rideOf(rides),
     jarKey: `jar:${rides}`,
     headerOrigin: 'https://qa-host.invalid',
@@ -77,7 +78,7 @@ function fixture() {
     [GENERATION, registered(state, 'vault_persona')],
     [CARRIER, registered(state, 'carrier_isolated')],
     ['auth-handshake:peer', registered(other, 'anonymous_jar')],
-    ['auth-handshake:pending', { kind: 'pending', owner: state }],
+    ['auth-handshake:pending', { kind: 'pending', owner: state, previous: null }],
   ])
   const counters: string[] = []
   const core = {

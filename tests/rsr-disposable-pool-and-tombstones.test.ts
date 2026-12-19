@@ -102,7 +102,9 @@ describe('RSR-W0 round-end tombstones', () => {
     await core.sendFn(g0.id, { method: 'GET', url: `${ORIGIN}/me` }, r1.state.signal)
     assert.equal(sent.length, before + 1, 'live in its own round')
     r1.teardown()
-    assert.deepEqual(core.hostPersonaSessions.get(g0.id), { kind: 'tombstone' })
+    const tomb = core.hostPersonaSessions.get(g0.id)
+    assert.equal(tomb?.kind, 'tombstone')
+    assert.equal(tomb.incarnation.tenant, 't-a', 'the tombstone keeps the ended incarnation tenant')
     assert.ok(!core.personaMap.has(g0.id))
 
     const r2 = openRound()
@@ -127,15 +129,17 @@ describe('RSR-W0 round-end tombstones', () => {
     const { core, openRound } = harness()
     // The allocator's next id is already tombstoned (an ended round's sign-in of the same id).
     core.nextHandshakeGenerationOrdinal('alice')
-    core.hostPersonaSessions.set('alice#g1', { kind: 'tombstone' })
+    const ended = { tenant: 't-a', role: 'member', fingerprint: 'fp-old', creationSeq: 0, previous: null }
+    core.hostPersonaSessions.set('alice#g1', { kind: 'tombstone', incarnation: ended })
     const r = openRound()
     const fresh = await r.api.loginAs(ALICE, r.state.signal)
     assert.equal(fresh.id, 'alice#g1')
     const slot = core.hostPersonaSessions.get('alice#g1')
     assert.ok(slot?.kind === 'registered' && slot.owner === r.state)
+    assert.equal(slot.incarnation.previous, ended, 're-occupying chains the ended incarnation')
     // A still-pending reservation of another round keeps failing closed (never re-occupied).
     const other = openRound()
-    core.hostPersonaSessions.set('alice#g2', { kind: 'pending', owner: other.state })
+    core.hostPersonaSessions.set('alice#g2', { kind: 'pending', owner: other.state, previous: null })
     await assert.rejects(r.api.loginAs(ALICE, r.state.signal), /already registered/)
     r.teardown()
     other.teardown()
