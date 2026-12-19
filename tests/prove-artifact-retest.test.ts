@@ -40,6 +40,7 @@ import {
   ProveHttpTransportError,
   settlementTransportRejection,
 } from '../src/server/verify/coding-prove/prove-transport-error.ts'
+import { disposeRunVaultPoolSlots } from '../src/server/verify/coding-prove/prove-disposable-pool.ts'
 import { retestProveScript } from '../src/server/verify/coding-prove/retest-prove-script.ts'
 import { createHostFactLog } from '../src/server/verify/coding-prove/support/host-tenancy-helpers.ts'
 import type { ConfirmedOutcome } from '../src/server/verify/finding-sink.ts'
@@ -290,6 +291,32 @@ test('confirmed proof script persists its artifact, retests reproduced -> fixed 
   }
   const drift = await retestProveScript(drifted, deps)
   assert.deepEqual([drift.verdict, drift.reasonCode], ['inconclusive', 'role_binding_drift'])
+
+  // pmr-586b7ec0bf3b: a run with one vault pool persona. The script never reads `kovo.users.disposableUser`, so no round
+  // of any retest drains the pool: the retests settle on the kernel verdict, never `retest_disposable_pool_exhausted`.
+  const poolRunId = `${runId}-pool`
+  const poolDeps = {
+    ...deps,
+    runId: poolRunId,
+    personas: [
+      ...deps.personas,
+      { ...deps.personas[0]!, id: 'pool-1', lifecycle: 'round_owned_disposable' as const },
+    ],
+  }
+  const vaultCountersFrom = counters.size
+  const poolFixed = await retestProveScript(artifact, poolDeps)
+  assert.deepEqual([poolFixed.verdict, poolFixed.reasonCode], ['fixed', fixed.reasonCode])
+  target.state.patched = false
+  const poolReproduced = await retestProveScript(artifact, poolDeps)
+  assert.equal(poolReproduced.verdict, 'reproduced', JSON.stringify(poolReproduced))
+  assert.deepEqual(
+    [...counters.keys()]
+      .slice(vaultCountersFrom)
+      .filter(c => c.startsWith('coding_prove.disposable.vault_')),
+    [],
+    'no pool slot allocated, retired or found empty without a disposableUser read',
+  )
+  disposeRunVaultPoolSlots(poolRunId)
 })
 
 test('Gate-4/6 baseline decision truth table: before/after replay decides caller compatibility', () => {
