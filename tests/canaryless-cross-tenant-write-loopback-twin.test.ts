@@ -10,10 +10,14 @@
  *  - public twin: carol may make the same write -> `causal_write_unarmed` (no third-tenant denial to cite);
  *  - no script re-read: the host's post-control owner re-read is the stability check (the claim reaches the kernel;
  *    still fail closed on the C104a gap below).
- * Recall-gap pin (fail closed, flip when C104a lands): the round ledger's broker wire-auth custody plane is not yet
- * converted into the kernel's sealed `wireAuthCustody` fact (`prove-identity-binding-settlement.ts`), so the kernel
- * never sees the vault-injected credential as one (a custom header reads as `header_plane_drift`, a cookie as
- * `principal_unchanged`) and the vulnerable twin's controls refuse at `causal_boundary_uncontrolled`.
+ * Each hop is recorded as `broker-prove-hop.ts` records it: with its broker wire-auth custody (`hostWireAuthCustodyOf`),
+ * and the round ledger (`roundFactExchanges`) names the hop's attested vault header, so the vault-injected custom
+ * header is the principal's credential (never `header_plane_drift`) and round 1 of the vulnerable twin confirms.
+ * Recall-gap pin (fail closed): round 2 re-runs the script on the same run ledger, where round 1's served probe already
+ * volunteered the owner entity's tenant handle to the prober. The kernel's cross-tenant grant-window link rule
+ * (`grant_window_unattested_link`) reads that as a possible pre-run link and vetoes round 2. The tenant handle is the
+ * same value the kernel needs on the owner's body to bind the entity's tenant (`entity_tenant_unattested` without it).
+ * That exemption is kernel-lane work.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -24,6 +28,7 @@ import type { ResolvedPersona } from '../src/server/boundary/custody/vault.ts'
 import { RequestBroker } from '../src/server/boundary/transport/broker.ts'
 import type { BrokerHttpRequest, Grant } from '../src/server/boundary/transport/broker.ts'
 import { responseWireRequestAttestationOf } from '../src/server/boundary/transport/broker-response-custody.ts'
+import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { listenDisposable } from './helpers/disposable.ts'
@@ -150,7 +155,11 @@ async function prove(
       }
       const ex = await broker.executeHttp(brokerReq, grant, signal)
       const exchangeId = `k6-write-twin:x${++seq}`
-      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      // As `broker-prove-hop.ts` records a hop: its broker wire-auth custody, persona-bound by the broker's provenance.
+      const custody = ex.wireAuth
+        ? { wireAuthCustody: hostWireAuthCustodyOf(ex.wireAuth, ex.wireCredentialProvenance ?? null) }
+        : {}
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex, custody)
       recordedIds.add(exchangeId)
       return {
         status: ex.status,
@@ -187,17 +196,19 @@ async function prove(
 }
 
 describe('PGT5-K6 canary-less cross-tenant write: loopback twin', () => {
-  it('vulnerable twin: the canary-less flip reaches the causal kernel (C104a recall gap, fail closed)', async t => {
+  it('vulnerable twin: round 1 confirms, round 2 holds on the grant-window link rule (recall gap, fail closed)', async t => {
     const out = await prove(t, 'vulnerable')
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    // Gap 2A W1: the boolean `archived` flip is a small-domain transition, judged effect-first (still unconfirmed).
+    // Round 1 confirmed on the causal kernel (a round-1 refusal settles as `round: 1`).
+    assert.equal(out.round, 2, JSON.stringify(out))
     assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
+    assert.match(out.hint ?? '', /grant_window_unattested_link/, JSON.stringify(out))
   })
 
   it(
     'vulnerable twin: the cross-tenant boolean flip confirms through the causal kernel',
     {
-      todo: 'needs the C104a cutover: roundFactExchanges wireAuthCustodyPlane -> kernel wireAuthCustody',
+      todo: 'kernel lane: the cross-tenant grant-window link rule vetoes round 2 on the round-1 probe tenant handle',
     },
     async t => {
       const out = await prove(t, 'vulnerable')
@@ -220,7 +231,8 @@ describe('PGT5-K6 canary-less cross-tenant write: loopback twin', () => {
   it('no script re-read: the host post-control owner re-read is the stability check (fail closed)', async t => {
     const out = await prove(t, 'vulnerable', false)
     assert.equal(out.confirmed, false, JSON.stringify(out))
-    // Gap 2A W1: the boolean `archived` flip is a small-domain transition, judged effect-first (still unconfirmed).
+    // Round 1 confirms on the host re-read; round 2 holds on the grant-window link rule (recall gap above).
+    assert.equal(out.round, 2, JSON.stringify(out))
     assert.equal(out.reasonCode, 'causal_effect_unwitnessed', JSON.stringify(out))
     const steps = (out.trace ?? []).map(line => line.split(' ').slice(1, 3).join(' '))
     assert.deepEqual(steps.slice(4, 8), [

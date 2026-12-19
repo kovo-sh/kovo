@@ -219,6 +219,33 @@ describe('C104a W0-A2: broker wire-auth custody plumbing (Edge E1)', () => {
     assert.ok((counters.get(COUNTER) ?? 0) > 0)
   })
 
+  test('roundFactExchanges names each hop\'s broker-attested credential headers (names only)', () => {
+    const log = new HostFactLog()
+    const custody = new BrokerWireAuthCustody()
+    const res = {
+      ...brokerResult(custody, VAULT_TOKEN, 'alice'),
+      wireCredentialProvenance: {
+        ...provenance('alice'),
+        vaultHeaderNames: ['x-custom-session'],
+        callerAuthHeaderNames: ['x-api-key'],
+      },
+    } as BrokerExchangeResult
+    recordHop(log, 'ex-a', res, true)
+    recordHop(log, 'ex-anon', brokerResult(custody, CALLER_TOKEN, null), false)
+    const { core, state } = round(log, ['ex-a', 'ex-anon', 'ex-missing'])
+    const rows = roundFactExchanges(core, state)
+    assert.deepEqual(
+      rows.map(r => r.attestedAuthHeaders),
+      [['x-api-key', 'x-custom-session'], null, null],
+      'the host-signed provenance names; an unattested or unrecorded hop names none',
+    )
+    const graph = buildEvidenceFactGraph({ exchanges: rows })
+    assert.deepEqual([...graph.exchanges[0]!.attestedAuthHeaders].sort(), [
+      'x-api-key',
+      'x-custom-session',
+    ])
+  })
+
   test('an unbound fact log plumbs fail-closed and never bumps the counter', () => {
     const { core, state, counters } = round(null, ['ex-a'])
     const rows = roundFactExchanges(core, state)
