@@ -6,7 +6,8 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
-      "src/server/kernel/support/tenancy-graph-binding.ts"
+      "src/server/kernel/support/tenancy-graph-binding.ts",
+      "src/server/kernel/support/binding-ledger-types.ts"
     ],
     "classes": [
       "bola",

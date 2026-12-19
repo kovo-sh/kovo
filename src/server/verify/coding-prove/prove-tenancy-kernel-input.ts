@@ -46,12 +46,16 @@ export interface TenancyKernelRoundFacts {
   readonly afterRead: RecordedRoundExchange | undefined
 }
 
-/** The assembled kernel input, the anchor exchange the kernel judges the claim against (read: setup; else before), and
- * the round's sealed host binding ledger (handed to the KIS tap beside the input). */
-export interface TenancyKernelInput {
-  readonly input: TenancyCanaryInput
-  readonly kernelAnchor: RecordedRoundExchange | undefined
+/** A live settlement's kernel input: the round's sealed host binding ledger always rides on it (OB-W1D). */
+type LedgeredTenancyInput = TenancyCanaryInput & {
   readonly bindingLedger: SealedHostBindingLedger
+}
+
+/** The assembled kernel input (with its sealed binding ledger) and the anchor exchange the kernel judges the claim
+ * against (read: setup; else before). */
+export interface TenancyKernelInput {
+  readonly input: LedgeredTenancyInput
+  readonly kernelAnchor: RecordedRoundExchange | undefined
 }
 
 /** The settlement's bound victim hops a round's binding claims are taken over (the ledger re-checks each one). */
@@ -143,7 +147,13 @@ export function tenancyKernelInputOf(
   const toKernel = roundKernelView(core.evidence, state, n => core.onCounter?.(n))
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
   const quiesce = roundQuiesceWindowOf(core, state, window, mode, 'tenancy')
-  const input: TenancyCanaryInput = {
+  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+    ...facts,
+    victimSetup,
+    beforeRead,
+    afterRead,
+  })
+  const input: LedgeredTenancyInput = {
     mode,
     victimCanary: facts.victimCanary,
     ...(mutationMint ? { mutationCanary: mutationMint.plaintext } : {}),
@@ -159,25 +169,17 @@ export function tenancyKernelInputOf(
     ...priorRunGrantsOf(core, state.exchanges),
     ...originQuiesceInputOf(quiesce),
     ...(peerIsolation ? { peerIsolation: true } : {}),
+    bindingLedger,
   }
-  const bindingLedger = tenancyBindingLedgerOf(core, state, {
-    ...facts,
-    victimSetup,
-    beforeRead,
-    afterRead,
-  })
-  return { input, kernelAnchor, bindingLedger }
+  return { input, kernelAnchor }
 }
 
 /**
  * Every host tenancy kernel evaluation, confirmed AND rejected, hands its exact input + verdict to the run's KIS tap
- * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule.
+ * (the same contract as the RBAC settlement), so a confirmed finding's probe exchange always has a replayable capsule;
+ * the input's own sealed binding ledger rides into the capsule beside it.
  */
-export function evaluateTenancyCanaryWithKis(
-  core: ProveHostCore,
-  settled: TenancyCanaryInput,
-  bindingLedger: SealedHostBindingLedger,
-) {
+export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: LedgeredTenancyInput) {
   // The host's fresh-tenant premise overrides any input key (never script- or wire-borne).
   const input: HostTenancySettlementInput = {
     ...settled,
@@ -185,7 +187,7 @@ export function evaluateTenancyCanaryWithKis(
   }
   const verdict = core.kernel.evaluateTenancyCanary(input)
   if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict, bindingLedger)
+    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict, settled.bindingLedger)
   else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
   return verdict
 }

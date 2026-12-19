@@ -22,6 +22,7 @@ import type { RecordedProveExchange } from '../src/server/verify/coding-prove/pr
 import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
 import {
   captureTenancyCanarySnapshot,
+  hydrateTenancyCanaryInput,
   inlineKernelInputSnapshot,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
@@ -631,6 +632,25 @@ describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', 
     const resealed = sealHostBindingLedger({ kind: 'replay', recorded: scrambled })
     assert.deepEqual(resealed, sealed)
     assert.ok(Object.isFrozen(resealed.entries))
+  })
+
+  it('OB-W1D: replay hydration puts the re-sealed ledger on TenancyCanaryInput (verdict unchanged)', () => {
+    const sealed = live()
+    const verdict = evaluateTenancyCanary({ ...input, bindingLedger: sealed })
+    assert.deepEqual(
+      verdict,
+      evaluateTenancyCanary(input),
+      'no kernel verdict reads the ledger yet',
+    )
+    const snapshot = captureTenancyCanarySnapshot(input, verdict, { bindingLedger: sealed })
+    const replayed = parseKernelInputSnapshot(JSON.stringify(inlineKernelInputSnapshot(snapshot)))
+    assert.ok(replayed)
+    const hydrated = hydrateTenancyCanaryInput(replayed)
+    assert.deepEqual(hydrated.bindingLedger, sealed)
+    assert.deepEqual(evaluateTenancyCanary(hydrated), verdict)
+    // A legacy capsule recorded without a ledger hydrates without one (absent, never an empty stand-in).
+    const legacy = captureTenancyCanarySnapshot(input, verdict)
+    assert.equal('bindingLedger' in hydrateTenancyCanaryInput(legacy), false)
   })
 
   it('persisted capsules scrub the raw wire credential, and a malformed ledger refuses the capsule', () => {
