@@ -219,25 +219,33 @@ function runChild(
  * Each patched CLI child drives a full Execution run, and every kernel-reaching verdict spawns its own verifier
  * child. Exhibits (plus the unpatched liar control) start only when the first museum case runs and share a pool of
  * at most 3 children: on big gate hosts an unbounded burst starved neighbouring suites past their 25s case budget.
- * In-order slots keep each case's wait to about one child run.
+ * A job takes the first free slot; the failover exhibit (it waits out its whole idle budget) starts in the first wave.
  */
 const MUSEUM_POOL = Math.max(1, Math.min(3, Math.floor(availableParallelism() / 2)))
 let museum: { control: Promise<ChildResult>; exhibits: Array<Promise<ChildResult>> } | undefined
 function startMuseum(): { control: Promise<ChildResult>; exhibits: Array<Promise<ChildResult>> } {
   if (museum) return museum
-  const runs: Array<Promise<ChildResult>> = []
-  const jobs: Array<() => Promise<ChildResult>> = [
-    () => runChild(['run', ...LIAR], {}, false),
-    ...EXHIBITS.map(
-      ex => () => runChild(ex.args, { KOVO_MUSEUM_PATCH: JSON.stringify([ex.patch]) }),
-    ),
-  ]
-  for (const [i, job] of jobs.entries()) {
-    const slot = runs[i - MUSEUM_POOL]?.catch(() => undefined) ?? Promise.resolve()
-    runs.push(slot.then(job))
-  }
+  let free = MUSEUM_POOL
+  const waiting: Array<() => void> = []
+  const pooled = (job: () => Promise<ChildResult>): Promise<ChildResult> =>
+    new Promise<void>(go => (free > 0 ? (free--, go()) : waiting.push(go))).then(() =>
+      job().finally(() => {
+        const next = waiting.shift()
+        if (next) next()
+        else free++
+      }),
+    )
+  const exhibitJob = (ex: Exhibit) => () =>
+    runChild(ex.args, { KOVO_MUSEUM_PATCH: JSON.stringify([ex.patch]) })
+  // Long-idle exhibits first (in EXHIBITS order), then the control, then the rest.
+  const longIdle = (ex: Exhibit) => ex.args.includes('--timeout-ms')
+  const exhibits: Array<Promise<ChildResult> | undefined> = EXHIBITS.map(() => undefined)
+  for (const [i, ex] of EXHIBITS.entries()) if (longIdle(ex)) exhibits[i] = pooled(exhibitJob(ex))
+  const control = pooled(() => runChild(['run', ...LIAR], {}, false))
+  for (const [i, ex] of EXHIBITS.entries()) exhibits[i] ??= pooled(exhibitJob(ex))
+  const runs = [control, ...exhibits.map(r => r!)]
   for (const r of runs) r.catch(() => undefined)
-  return (museum = { control: runs[0]!, exhibits: runs.slice(1) })
+  return (museum = { control, exhibits: runs.slice(1) })
 }
 
 /** Unpatched liar control scorecard: the veto exhibit proves its structured reject code is normally emitted. */
