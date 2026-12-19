@@ -4,6 +4,7 @@
  * identical, keeps the exact base for checks that read the base ref (argv-free `KOVO_GATE_BASE_REF` readers, directly
  * or through an import), and misses as soon as the tree changes. Pre-enqueue's typecheck PASS (GATE_TSC_MEMO, what
  * pre-enqueue-tree-memo.mts records) is the merge gate's `tsc` row hit.
+ * A PASS of the same tree + check under other installed deps stays a miss but names it: `reason=toolchain_mismatch`.
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -114,4 +115,45 @@ test("pre-enqueue's recorded typecheck PASS is the merge gate's tsc hit", () => 
     encoding: 'utf8',
   })
   assert.equal(r.stdout.trim(), 'tsc', r.stderr)
+})
+
+test('same (tree, check) under other installed deps: a fail-closed miss reporting toolchain_mismatch', () => {
+  const slot = join(root, 'toolchain-slot')
+  git(repo, 'worktree', 'add', '--quiet', '--detach', slot, 'HEAD')
+  const tcEnv = { ...env, KOVO_GATE_MEMO_DIR: join(root, 'memo-toolchain') }
+  const install = (v: string) =>
+    write(slot, 'node_modules/.package-lock.json', `{"lockfileVersion":3,"v":"${v}"}\n`)
+  const run = (mode: 'hits' | 'pass') => {
+    const r = spawnSync(process.execPath, [CLI, mode, '--base', base0], {
+      cwd: slot,
+      env: tcEnv,
+      input: 'tsc\n',
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, r.stderr)
+    return { hits: r.stdout.split('\n').filter(Boolean), stderr: r.stderr }
+  }
+  install('a')
+  assert.doesNotMatch(run('hits').stderr, /toolchain_mismatch/, 'never passed: a plain miss')
+  run('pass')
+  assert.deepEqual(run('hits').hits, ['tsc'])
+
+  install('b') // untracked: same tree, other installed-deps digest
+  const other = run('hits')
+  assert.deepEqual(other.hits, [], 'another deps digest never hits')
+  assert.match(
+    other.stderr,
+    /PRE_ENQUEUE_MEMO_MISS check=tsc-budget:tsconfig\.json scope=tree tree=\w+ reason=toolchain_mismatch memo_key_mismatch=deps\n/,
+  )
+  assert.match(other.stderr, /GATE_CHECK_MEMO_MISS check=tsc reason=no_exact_pass:tree:/)
+
+  install('a')
+  const back = run('hits')
+  assert.deepEqual(back.hits, ['tsc'], 'the original toolchain still hits its own entry')
+  assert.doesNotMatch(back.stderr, /toolchain_mismatch/)
+
+  write(slot, 'docs.md', 'four\n')
+  git(slot, 'commit', '--quiet', '-am', 'c4')
+  install('b')
+  assert.doesNotMatch(run('hits').stderr, /toolchain_mismatch/, 'another tree is a plain miss')
 })

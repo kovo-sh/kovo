@@ -16,6 +16,11 @@
  * `{ key, passedAt }`, written tmp + rename. A FAIL is never recorded; a checkout with tracked changes,
  * `KOVO_GATE_NO_MEMO=1`, an unresolvable ref, a missing / corrupt / foreign / expired (> GATE_MEMO_WINDOW_MS) entry
  * all run the check fresh (fail closed to the real check).
+ *
+ * Toolchain sidecar (diagnostics only, never a hit): each PASS also writes `<dir>/toolchains/<sha256 of the key minus
+ * node/ts/deps>.json` = `{ node, ts, deps, passedAt }`. An `absent` lookup whose sidecar holds a fresh PASS of the same
+ * (scope, tree, [base], check) under another toolchain logs `PRE_ENQUEUE_MEMO_MISS ... reason=toolchain_mismatch
+ * memo_key_mismatch=node|ts|deps` (the differing fields) instead of staying a silent miss; the check still runs.
  */
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -48,6 +53,8 @@ const NO_MEMO_ENV = 'KOVO_GATE_NO_MEMO'
 const MEMO_DIR_ENV = 'KOVO_GATE_MEMO_DIR'
 const MEMO_FILE_RE = /^[0-9a-f]{64}\.json$/
 const SHA_RE = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+const TOOLCHAIN_SUBDIR = 'toolchains'
+const TOOLCHAIN_FIELDS = ['node', 'ts', 'deps'] as const
 
 /** What a check's verdict reads besides the tree + toolchain (see the module doc). */
 export type MemoScope = 'tree' | 'base'
@@ -122,6 +129,10 @@ export function openGateMemo(
       ? { v: GATE_MEMO_VERSION, scope: c.scope, tree, node, ts, deps, kind: c.id }
       : { v: GATE_MEMO_VERSION, scope: c.scope, tree, base: baseSha, node, ts, deps, kind: c.id }
   const fileOf = (c: MemoCheck) => join(dir, `${sha256(JSON.stringify(keyOf(c)))}.json`)
+  const toolchainFileOf = (c: MemoCheck) => {
+    const { node: _n, ts: _t, deps: _d, ...rest } = keyOf(c)
+    return join(dir, TOOLCHAIN_SUBDIR, `${sha256(JSON.stringify(rest))}.json`)
+  }
   const tag = (c: MemoCheck) =>
     `check=${c.id} scope=${c.scope} tree=${tree.slice(0, 12)}` +
     (c.scope === 'base' ? ` base=${baseSha.slice(0, 12)}` : '')
@@ -130,12 +141,21 @@ export function openGateMemo(
     hit: c => {
       const why = memoMiss(fileOf(c), JSON.stringify(keyOf(c)), now())
       if (why === 'unreadable') memoLog(`PRE_ENQUEUE_MEMO_MISS ${tag(c)} reason=${why}`)
+      if (why === 'absent') {
+        const fields = toolchainMismatch(toolchainFileOf(c), { node, ts, deps }, now())
+        if (fields.length > 0)
+          memoLog(
+            `PRE_ENQUEUE_MEMO_MISS ${tag(c)} reason=toolchain_mismatch memo_key_mismatch=${fields.join('|')}`,
+          )
+      }
       if (why === null) memoLog(`PRE_ENQUEUE_MEMO_HIT ${tag(c)}`)
       return why === null
     },
     pass: c => {
       const at = now()
-      const wrote = writeEntry(dir, keyOf(c), at, at)
+      const wrote =
+        writeEntry(dir, keyOf(c), at, at) ??
+        writeToolchainSidecar(toolchainFileOf(c), { node, ts, deps, passedAt: at })
       if (wrote !== null) memoLog(`PRE_ENQUEUE_MEMO_WRITE_FAILED ${tag(c)} error=${wrote}`)
     },
   }
@@ -154,6 +174,45 @@ function writeEntry(dir: string, key: object, passedAt: number, now: number): st
   } catch (err) {
     return (err as Error).message
   }
+}
+
+type Toolchain = Readonly<Record<(typeof TOOLCHAIN_FIELDS)[number], string>>
+
+/** Record the toolchain of a PASS beside it (diagnostics only); the error message, or null when written. */
+function writeToolchainSidecar(
+  file: string,
+  entry: Toolchain & { passedAt: number },
+): string | null {
+  try {
+    const sub = join(file, '..')
+    mkdirSync(sub, { recursive: true })
+    const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
+    writeFileSync(tmp, `${JSON.stringify(entry)}\n`)
+    renameSync(tmp, file)
+    pruneGateMemo(sub, entry.passedAt)
+    return null
+  } catch (err) {
+    return (err as Error).message
+  }
+}
+
+/**
+ * The toolchain fields under which the sidecar `file` records a fresh PASS of this check on this tree, where they
+ * differ from `current` (empty: no sidecar, unreadable, expired, or the same toolchain). Never makes a hit.
+ */
+function toolchainMismatch(file: string, current: Toolchain, now: number): string[] {
+  let entry: Record<string, unknown>
+  try {
+    entry = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  } catch (err) {
+    // No sidecar (never passed / pruned) is the common plain `absent`; anything else is surfaced, still a miss.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT')
+      memoLog(`PRE_ENQUEUE_MEMO_SIDECAR_UNREADABLE error=${JSON.stringify(String(err))}`)
+    return []
+  }
+  const age = typeof entry?.passedAt === 'number' ? now - entry.passedAt : -1
+  if (!(age >= 0 && age <= GATE_MEMO_WINDOW_MS)) return []
+  return TOOLCHAIN_FIELDS.filter(f => typeof entry[f] === 'string' && entry[f] !== current[f])
 }
 
 /** Why `file` is no fresh PASS of exactly `key` (null: a hit). */

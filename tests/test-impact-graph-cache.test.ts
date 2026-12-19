@@ -5,8 +5,9 @@
  *     and the decoded graph iterates exactly like the built one (selection stays byte-identical).
  *  2. Fail closed: a modified, untracked, assume-unchanged, or stray git-ignored file, or a non-root directory,
  *     bypasses the cache (recomputes, writes nothing); a new commit re-keys it.
- *  3. A repo-guard scan with fresh (possibly failed) derivations is never stored.
- *  4. End to end: the real `test-impact.ts` CLI selects identically cold vs warm over a git fixture repo.
+ *  3. A repo-guard scan with a FAILED derivation is never stored; a cold-cache scan (fresh, successful) is.
+ *  4. The machinery slot keys on the selector's `scripts/` subtree: identical machinery hits across different trees.
+ *  5. End to end: the real `test-impact.ts` CLI selects identically cold vs warm over a git fixture repo.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -86,6 +87,21 @@ function lookups(root: string, store: string) {
       ),
     builds: () => builds,
     entries: () => readdirSync(join(store, 'test-impact-graph-cache')).length,
+  }
+}
+
+/** Run `fn`, returning its value and the `test-impact: graph_cache` lines it wrote to stderr. */
+function captureStderr<T>(fn: () => T): { value: T; stderr: string } {
+  const lines: string[] = []
+  const write = process.stderr.write.bind(process.stderr)
+  process.stderr.write = ((chunk: string | Uint8Array) => {
+    lines.push(String(chunk))
+    return true
+  }) as typeof process.stderr.write
+  try {
+    return { value: fn(), stderr: lines.join('') }
+  } finally {
+    process.stderr.write = write
   }
 }
 
@@ -177,28 +193,77 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     hits('the new tree, warm')
   })
 
-  test('a repo-guard scan with fresh derivations is never stored; a fully content-cached one is', t => {
+  test('a repo-guard scan with a failed derivation is never stored; a cold-cache scan (misses > 0) is', t => {
     const root = gitFixture(t)
     const store = cacheDir(t)
-    const scan = (misses: number): RepoGuardScan => ({
+    const scan = (misses: number, failed: number): RepoGuardScan => ({
       tests: ['tests/other.test.ts'],
       edges: new Map([['tests/a.test.ts', [['src/a.ts', 'path']] as const]]),
       unresolvedWalks: [],
-      cache: { path: join(store, 'guards.json'), hits: 3 - misses, misses },
+      cache: { path: join(store, 'guards.json'), hits: 3 - misses, misses, failed },
     })
     let scans = 0
-    const guards = (misses: number): RepoGuardScan =>
-      treeGraphCache({ ...process.env, KOVO_CACHE_DIR: store }, root).guards(root, () => {
-        scans++
-        return scan(misses)
-      })
-    guards(1)
-    guards(1)
-    assert.equal(scans, 2, 'a scan that derived a test (it may have failed) is recomputed')
-    guards(0)
-    const read = guards(0)
-    assert.equal(scans, 3)
-    assert.deepEqual(read, scan(0))
+    const guards = (misses: number, failed: number) =>
+      captureStderr(() =>
+        treeGraphCache({ ...process.env, KOVO_CACHE_DIR: store }, root).guards(root, () => {
+          scans++
+          return scan(misses, failed)
+        }),
+      )
+    assert.match(guards(1, 1).stderr, /slot=guards outcome=uncacheable/)
+    guards(1, 1)
+    assert.equal(scans, 2, 'a scan whose derivation failed (a fail-closed guard) is recomputed')
+    assert.match(
+      guards(2, 0).stderr,
+      /slot=guards outcome=miss/,
+      'a cold content-hash cache persists',
+    )
+    const read = guards(2, 0)
+    assert.equal(scans, 3, 'the cold-cache scan is read back')
+    assert.match(read.stderr, /slot=guards outcome=hit/)
+    assert.deepEqual(read.value, scan(2, 0))
+  })
+
+  test('machinery keys on the scripts/ subtree: identical machinery hits across different trees', t => {
+    const store = cacheDir(t)
+    const withMachinery = (src: string, sel = 'export const sel = 1\n'): string => {
+      const root = gitFixture(t)
+      write(root, 'scripts/lib/sel.ts', sel)
+      write(root, 'src/a.ts', src)
+      git(root, 'add', '-A')
+      git(root, 'commit', '-qm', 'machinery')
+      return root
+    }
+    let scans = 0
+    const machinery = (selectorRoot: string) =>
+      captureStderr(() =>
+        treeGraphCache({ ...process.env, KOVO_CACHE_DIR: store }, selectorRoot).machinery(() => {
+          scans++
+          return new Set(['scripts/lib/sel.ts'])
+        }),
+      )
+    const a = withMachinery('export const a = 10\n')
+    const b = withMachinery('export const a = 20\n')
+    assert.notEqual(git(a, 'rev-parse', 'HEAD^{tree}'), git(b, 'rev-parse', 'HEAD^{tree}'))
+    assert.match(machinery(a).stderr, /slot=machinery outcome=miss/)
+    const hit = machinery(b)
+    assert.match(hit.stderr, /slot=machinery outcome=hit/, 'another tree, same machinery: a hit')
+    assert.deepEqual([...hit.value], ['scripts/lib/sel.ts'])
+    assert.equal(scans, 1)
+    const changed = withMachinery('export const a = 20\n', 'export const sel = 2\n')
+    assert.match(
+      machinery(changed).stderr,
+      /slot=machinery outcome=miss/,
+      'changed machinery re-keys',
+    )
+    write(changed, 'scripts/lib/sel.ts', 'export const sel = 3\n')
+    assert.match(
+      machinery(changed).stderr,
+      /slot=machinery outcome=bypass/,
+      'a dirty selector bypasses',
+    )
+    assert.match(machinery(gitFixture(t)).stderr, /outcome=bypass reason=".*no scripts\/ subtree/)
+    assert.equal(scans, 4)
   })
 
   test('real CLI: test-impact.ts selects byte-identically cold vs warm over a git fixture', t => {
