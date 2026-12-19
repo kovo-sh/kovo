@@ -114,7 +114,10 @@ test('real process: restoring superseded content fails the hygiene step with STA
   const r = selfCheck(dir)
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.equal(failedSteps(r.stdout), HYGIENE)
-  assert.match(r.stdout, /^STALE_REVERT tests\/x\.test\.ts \(reintroduces [0-9a-f]{12} content, superseded by /m)
+  assert.match(
+    r.stdout,
+    /^STALE_REVERT tests\/x\.test\.ts \(reintroduces [0-9a-f]{12} content, superseded by /m,
+  )
   assert.match(r.stdout, /add `Revert-of: [0-9a-f]{12}` to a branch commit/)
   assert.match(r.stdout, /git checkout main -- tests\/x\.test\.ts/)
 })
@@ -151,16 +154,25 @@ test('real process: a zero-contention / legacy-oracle-freeze failure is surfaced
   const r = selfCheck(dir, { ZC_RC: '1' })
   assert.equal(r.status, 1, r.stdout + r.stderr)
   assert.equal(failedSteps(r.stdout), HYGIENE)
-  assert.match(r.stdout, /^ {3}\| legacy-oracle-freeze FAIL: x\.ts has 1937 non-blank lines > 1935$/m)
+  assert.match(
+    r.stdout,
+    /^ {3}\| legacy-oracle-freeze FAIL: x\.ts has 1937 non-blank lines > 1935$/m,
+  )
 })
 
 test('real process: a stale-revert exit 75 is INCONCLUSIVE in the self-check, never OK nor FAILED', t => {
   const { dir, commit } = checkout(t)
   commit({ 'src/a.ts': 'export const a = 1\n' }, 'feat: a')
-  writeFileSync(join(dir, 'scripts/lib/stale-revert-guard.mts'), stub(['stale-revert: INCONCLUSIVE'], 75))
+  writeFileSync(
+    join(dir, 'scripts/lib/stale-revert-guard.mts'),
+    stub(['stale-revert: INCONCLUSIVE'], 75),
+  )
   const r = selfCheck(dir)
   assert.equal(r.status, 0, r.stdout + r.stderr)
-  assert.match(r.stdout, new RegExp(`^worker-self-check: INCONCLUSIVE_STEPS=${HYGIENE.replace(/[()]/g, '\\$&')}`, 'm'))
+  assert.match(
+    r.stdout,
+    new RegExp(`^worker-self-check: INCONCLUSIVE_STEPS=${HYGIENE.replace(/[()]/g, '\\$&')}`, 'm'),
+  )
   assert.doesNotMatch(r.stdout, /FAILED/)
   assert.match(r.stdout, /worker-self-check: INCONCLUSIVE in \d+s\s*$/)
 })

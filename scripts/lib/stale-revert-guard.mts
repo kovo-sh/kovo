@@ -337,7 +337,9 @@ function cliMain(argv: readonly string[]): number {
   const target = arg('--target')
   const tip = arg('--tip') ?? 'HEAD'
   if (!repo || !target) {
-    process.stderr.write('usage: stale-revert-guard.mts --repo <checkout> --target <ref> [--tip <ref>]\n')
+    process.stderr.write(
+      'usage: stale-revert-guard.mts --repo <checkout> --target <ref> [--tip <ref>]\n',
+    )
     return 2
   }
   const v = findStaleReverts({ repo, target, tip })
