@@ -1,7 +1,7 @@
 /**
  * The merge gate's static ratchets on the pre-enqueue merged tree, in parallel with its typecheck. The check list is
  * worker-gate.sh's own registry (`--print-static-checks --with-unwired`, the same specs the gate launches), so the
- * two cannot drift. Like the gate (`scripts/lib/gate-static.sh`), DEFAULT_STATIC_LANES parallel
+ * two cannot drift. Like the gate (`scripts/lib/gate-static.sh`), STATIC_LANE_CONCURRENCY parallel
  * `scripts/run-static-checks.ts --shard k/n` lanes run them, each on its own shared per-tree program cache, split by the
  * runner's one longest-first partitioner (`static-check-lanes.mts`), beside one parse of the branch's changed scripts
  * through the node-local gate daemon (`gate-daemon-client.mts`: warm blob ASTs, its own cold fallback on liveness
@@ -51,7 +51,7 @@ import {
   specId,
   type StaticCheckSpec,
 } from './static-check-specs.mts'
-import { DEFAULT_STATIC_LANES, staticCheckLanes } from './static-check-lanes.mts'
+import { STATIC_LANE_CONCURRENCY, staticCheckLanes } from './static-check-lanes.mts'
 
 type Env = NodeJS.ProcessEnv
 type Run = (cmd: string, args: string[], env: Env, timeout?: number) => SpawnSyncReturns<string>
@@ -374,9 +374,12 @@ export function startPreEnqueueStaticRatchets(
   writeFileSync(join(root, 'specs.tsv'), `${tsv}\n`)
   // Sibling lanes share one log dir: each check's files carry its registry index (`static-<i>.rc`).
   const logs = join(root, 'logs')
-  const n = Math.min(DEFAULT_STATIC_LANES, specs.length)
+  const n = Math.min(STATIC_LANE_CONCURRENCY, specs.length)
   const laneOf = staticCheckLanes(specs, n)
-  const lanes = Array.from({ length: n }, (_, k) => ({ k: k + 1, dir: join(root, `lane-${k + 1}`) }))
+  const lanes = Array.from({ length: n }, (_, k) => ({
+    k: k + 1,
+    dir: join(root, `lane-${k + 1}`),
+  }))
   const runnerArgs = ['--specs', join(root, 'specs.tsv'), '--log-dir', logs]
   const timeout = ['--check-timeout-ms', String(CHECK_TIMEOUT_MS)]
   const steps: Array<{ dir: string; argv: string[] }> = lanes.map(({ k, dir }) => ({
@@ -492,7 +495,9 @@ function settleLanes(
     if (lane.kind === 'inconclusive') return lane
     failed.push(...lane.value)
   }
-  return conclusive(failed.sort((a, b) => a.index - b.index).map(({ spec, output }) => ({ spec, output })))
+  return conclusive(
+    failed.sort((a, b) => a.index - b.index).map(({ spec, output }) => ({ spec, output })),
+  )
 }
 
 /**

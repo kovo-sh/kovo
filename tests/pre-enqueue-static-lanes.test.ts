@@ -2,7 +2,7 @@
  * Real-process E2E for pre-enqueue's parallel static lanes (`scripts/lib/pre-enqueue-static-ratchets.mts`, its
  * worker self-check CLI): a fixture git checkout whose stub `worker-gate.sh` prints a 5-check registry runs the real
  * `run-static-checks.ts --shard k/4` lanes. Every check runs exactly once, checks share a runner process iff the
- * shared partitioner puts them in one lane, and failures from different lanes report in registry order.
+ * runner's `--print-lanes 4` plan puts them in one lane, and failures from different lanes report in registry order.
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
@@ -11,23 +11,40 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { DEFAULT_STATIC_LANES, staticCheckLanes } from '../scripts/lib/static-check-lanes.mts'
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const CLI = join(REPO, 'scripts/lib/pre-enqueue-static-ratchets.mts')
+/** Pre-enqueue's lane count (pinned equal to the gate's default by tests/static-check-lanes.test.ts). */
+const LANES = 4
 const scratch = mkdtempSync(join(tmpdir(), 'kovo-pre-enqueue-static-lanes-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
 
-const ids = ['check-a', 'check-lossless-binding-firewall', 'check-b', 'check-test-signal', 'check-c']
+const ids = [
+  'check-a',
+  'check-lossless-binding-firewall',
+  'check-b',
+  'check-test-signal',
+  'check-c',
+]
 /** Fail on demand (FIXTURE_FAIL=<id>,<id>): two failures land in different lanes. */
 const FAILING = ['check-b', 'check-a']
-const specs = ids.map(id => ({ label: `label ${id}`, script: `scripts/${id}.mts`, args: [] as string[] }))
+const specs = ids.map(id => ({
+  label: `label ${id}`,
+  script: `scripts/${id}.mts`,
+  args: [] as string[],
+}))
 
 const root = join(scratch, 'wt')
 mkdirSync(join(root, 'scripts'), { recursive: true })
 symlinkSync(join(REPO, 'scripts/run-static-checks.ts'), join(root, 'scripts/run-static-checks.ts'))
-writeFileSync(join(root, 'specs.tsv'), specs.map(s => `${s.label}\tnode\t${s.script}`).join('\n') + '\n')
-writeFileSync(join(root, 'scripts/worker-gate.sh'), '[[ "$1" == --print-static-checks ]] && cat specs.tsv\n')
+writeFileSync(
+  join(root, 'specs.tsv'),
+  specs.map(s => `${s.label}\tnode\t${s.script}`).join('\n') + '\n',
+)
+writeFileSync(
+  join(root, 'scripts/worker-gate.sh'),
+  '[[ "$1" == --print-static-checks ]] && cat specs.tsv\n',
+)
 for (const id of ids) {
   writeFileSync(
     join(root, `scripts/${id}.mts`),
@@ -48,6 +65,12 @@ const git = (...args: string[]) => {
 git('init', '-q')
 git('add', '.')
 git('commit', '-qm', 'fixture')
+const plan = spawnSync(process.execPath, ['scripts/run-static-checks.ts', '--specs', 'specs.tsv', '--print-lanes', `${LANES}`], {
+  cwd: root,
+  encoding: 'utf8',
+})
+assert.equal(plan.status, 0, plan.stderr)
+const lanes = plan.stdout.trim().split('\n').map(Number)
 
 function run(name: string, fail: string[]) {
   const ran = join(scratch, `${name}.ran`)
@@ -55,20 +78,36 @@ function run(name: string, fail: string[]) {
   const r = spawnSync(process.execPath, [CLI, '--root', root, '--base', 'HEAD'], {
     cwd: root,
     encoding: 'utf8',
-    env: { ...env, KOVO_GATE_NO_MEMO: '1', FIXTURE_RAN: ran, FIXTURE_FAIL: fail.join(','), TMPDIR: scratch },
+    env: {
+      ...env,
+      KOVO_GATE_NO_MEMO: '1',
+      FIXTURE_RAN: ran,
+      FIXTURE_FAIL: fail.join(','),
+      TMPDIR: scratch,
+    },
   })
-  const rows = readFileSync(ran, 'utf8').trim().split('\n').map(l => l.split(' ') as [string, string])
+  const rows = readFileSync(ran, 'utf8')
+    .trim()
+    .split('\n')
+    .map(l => l.split(' ') as [string, string])
   return { r, rows }
 }
 
 function assertLanes(rows: Array<[string, string]>) {
   assert.deepEqual(rows.map(([id]) => id).sort(), [...ids].sort(), 'every check ran exactly once')
-  const lanes = staticCheckLanes(specs, Math.min(DEFAULT_STATIC_LANES, specs.length))
   const pidOf = new Map(rows)
   for (const [i, a] of ids.entries())
     for (const [j, b] of ids.entries())
-      assert.equal(pidOf.get(a) === pidOf.get(b), lanes[i] === lanes[j], `${a} / ${b} share a runner iff one lane`)
-  assert.equal(new Set(pidOf.values()).size, DEFAULT_STATIC_LANES, 'the lanes run in parallel processes')
+      assert.equal(
+        pidOf.get(a) === pidOf.get(b),
+        lanes[i] === lanes[j],
+        `${a} / ${b} share a runner iff one lane`,
+      )
+  assert.equal(
+    new Set(pidOf.values()).size,
+    LANES,
+    'the lanes run in parallel processes',
+  )
 }
 
 test('pre-enqueue static lanes: a clean tree passes every check across the --shard k/4 lanes', () => {
@@ -79,8 +118,11 @@ test('pre-enqueue static lanes: a clean tree passes every check across the --sha
 })
 
 test('pre-enqueue static lanes: failures from two lanes report in registry order', () => {
-  const lanes = staticCheckLanes(specs, Math.min(DEFAULT_STATIC_LANES, specs.length))
-  assert.notEqual(lanes[ids.indexOf(FAILING[0]!)], lanes[ids.indexOf(FAILING[1]!)], 'fixture: failures in two lanes')
+  assert.notEqual(
+    lanes[ids.indexOf(FAILING[0]!)],
+    lanes[ids.indexOf(FAILING[1]!)],
+    'fixture: failures in two lanes',
+  )
   const { r, rows } = run('fail', FAILING)
   assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`)
   assert.match(r.stdout, /static ratchets: FAILED: label check-a: check-a drifted/)
