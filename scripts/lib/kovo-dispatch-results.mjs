@@ -688,7 +688,12 @@ export async function runJobDone(argv, deps = {}) {
     const runReview = () =>
       (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
     // A critical job's pre-enqueue picks take the P0 placement path (pool-scheduler-priority `withPlacementLane`).
-    const preDeps = { repoRoot: ctx.repoRoot, git, say, env: withPlacementLane(env, job.mergePriority) }
+    const preDeps = {
+      repoRoot: ctx.repoRoot,
+      git,
+      say,
+      env: withPlacementLane(env, job.mergePriority),
+    }
     // $0 isolated retry of untouched fast-test files: a transient flake enqueues instead of AUTO_REPAIR. One
     // verdict per failed result: the R3-05 overlap's pre-review recheck and failPre never re-run the same files.
     const recheckFn = deps.recheckPreEnqueueFlake ?? recheckPreEnqueueFlake
