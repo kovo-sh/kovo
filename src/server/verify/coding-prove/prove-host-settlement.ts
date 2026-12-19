@@ -8,7 +8,6 @@ import { normalizePathTemplate } from '../../core/url/path-shape.ts'
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
 import type { QueryDiffVulnClass } from '../../kernel/oracles/query-differential.ts'
 import { isValidBaselineObjectId } from '../../kernel/oracles/tenancy-secondary-fk.ts'
-import { isAnonExchange } from '../../kernel/support/tenant-identity.ts'
 import { adoptedBaselineIneligibleHint } from '../inline/live-tenancy-baseline-helpers.ts'
 import {
   dispatchNonAuthzCustody,
@@ -85,7 +84,7 @@ import {
   type GrantSeedBinding,
   unadoptableSeedFactLine,
 } from './prove-grant-seed-binding.ts'
-import { armSmallIntFkControl } from './prove-secondary-fk-int-control.ts'
+import { armPlannedNegControls } from './prove-neg-control-planner.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import {
   withTenantPersonaHint,
@@ -128,7 +127,7 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import { dispatchExchange, ensureAnonControl } from './prove-host-dispatch.ts'
+import { dispatchExchange } from './prove-host-dispatch.ts'
 import { completeTenancyCausalArms } from './prove-causal-arm-broker.ts'
 import {
   dispatchCanarylessRound,
@@ -367,14 +366,14 @@ async function settleTenancy(
     baseline?.anchor ?? state.exchanges.find(e => e.exchangeId === victimMint?.mintedInExchangeId)
   const mutationMint = bindMutationCanary(state.canaries, probe, victimTenant)
   const victimCanary = victimMint ? victimMint.plaintext : baseline!.canary
-  // Same-object control: the victim id stays in the anon body; delete judges the pre-probe control (dispatch-time).
-  // A credential-free anonymous read probe (CWE-306 unauth) IS that request: a byte-equal replay could only self-veto.
-  const anonRead = mode === 'read' && isAnonExchange(probe) && probe.credentialFingerprint === null
-  if (!victimMint || !anonRead)
-    await ensureAnonControl(core, state, probe, {
-      placement: mode === 'delete' ? 'before_probe' : 'after_probe',
-      keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
-    })
+  // Same-object anon control (victim id kept verbatim; never a self-vetoing replay of an anonymous read probe).
+  await armPlannedNegControls(core, state, {
+    family: 'tenancy_canary',
+    mode,
+    probe,
+    victimMinted: victimMint !== undefined,
+    keepSecrets: [victimCanary, ...(mutationMint ? [mutationMint.plaintext] : [])],
+  })
   // The bound victim owner's own readbacks only: a same-tenant peer's read never stands in for the owner's.
   const readbacks = selectOwnerReadbacks(
     state.exchanges,
@@ -486,7 +485,7 @@ function settleHandleSquatRound(
     // run-axis stamps: the axis `priorRunGrants` share
     toKernel: roundKernelView(core.evidence, state, n => core.onCounter?.(n)),
     ensureAnonControl: (probe, keepSecrets) =>
-      ensureAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets }),
+      armPlannedNegControls(core, state, { family: 'handle_squat', probe, keepSecrets }),
     originQuiesce: (window, mode) => roundQuiesceWindowOf(core, state, window, mode, 'tenancy'),
     priorRunGrants: exchanges => priorRunGrantsOf(core, exchanges).priorRunGrants,
   }
@@ -516,9 +515,9 @@ async function settleSecondaryFk(
             credentialCustodyOf: ex => roundHopCredentialCustody(core.evidence, ex),
           })
   if (!('probe' in plan)) return rejectedSettlement(pathTemplate, plan.reasonCode, plan.hint)
-  // Canary-blank post-probe anon replay (the kernel's same-operation anon control; never a pre-probe anon call).
-  await ensureAnonControl(core, state, plan.probe, { placement: 'after_probe', keepSecrets: [] })
-  await armSmallIntFkControl(core, state, plan) // small-int FK id: the unissued-id control (kernel leg c)
+  // Canary-blank post-probe anon replay, then the small-int FK unissued-id control (kernel leg c).
+  const { probe, fkControl } = plan
+  await armPlannedNegControls(core, state, { family: 'secondary_fk', probe, fkControl })
   const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
   const verdict = evaluateTenancyCanaryWithKis(
     core,
