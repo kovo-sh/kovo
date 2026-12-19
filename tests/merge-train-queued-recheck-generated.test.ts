@@ -84,7 +84,8 @@ function fixture(t: { after: (fn: () => void) => void }) {
       [KERNEL_MANIFEST_PATH]: manifest(['a.ts']),
       [`${KERNEL}/a.ts`]: 'export const a = 1\n',
       'scripts/check-clones.ts': 'process.exit(0)\n',
-      'scripts/check-oxfmt-changed.mjs': 'process.stdin.resume().on("end", () => process.exit(0))\n',
+      'scripts/check-oxfmt-changed.mjs':
+        'process.stdin.resume().on("end", () => process.exit(0))\n',
     },
     'base',
   )
@@ -135,7 +136,10 @@ test('manifest-only conflict passes the queued re-check and compose emits the re
   assert.match(line('agents/manifest-only'), /^QUEUED_RECHECK CLEAN /, rc.stdout)
   // (b) manifest + a source conflict: still CONFLICT_DEFERRED, naming both paths.
   const mixed = line('agents/mixed')
-  assert.match(mixed, new RegExp(`^QUEUED_RECHECK FAILED .* settled=${MERGE_STATUS.CONFLICT_DEFERRED}`))
+  assert.match(
+    mixed,
+    new RegExp(`^QUEUED_RECHECK FAILED .* settled=${MERGE_STATUS.CONFLICT_DEFERRED}`),
+  )
   assert.ok(mixed.includes(KERNEL_MANIFEST_PATH) && mixed.includes(`${KERNEL}/a.ts`), mixed)
   const states = Object.fromEntries(
     readQueue(queue).entries.map((e: { branch: string; state: string; status?: string }) => [
@@ -148,11 +152,15 @@ test('manifest-only conflict passes the queued re-check and compose emits the re
 
   // Compose: the composed tip carries the conflicted manifest (merge-tree's markers); the final normalization resets
   // it to base and emits the regenerated file.
-  const mt = spawnSync('git', ['merge-tree', '--write-tree', '--name-only', '--no-messages', base, onlySha], {
-    cwd: f.repo,
-    encoding: 'utf8',
-    env: f.env,
-  })
+  const mt = spawnSync(
+    'git',
+    ['merge-tree', '--write-tree', '--name-only', '--no-messages', base, onlySha],
+    {
+      cwd: f.repo,
+      encoding: 'utf8',
+      env: f.env,
+    },
+  )
   assert.equal(mt.status, 1, mt.stderr)
   const [tree, ...conflicted] = mt.stdout.trim().split('\n')
   assert.deepEqual(conflicted, [KERNEL_MANIFEST_PATH])
@@ -176,6 +184,9 @@ test('manifest-only conflict passes the queued re-check and compose emits the re
   assert.equal(reset.status, 0, `generated-reset: ${reset.stdout}\n${reset.stderr}`)
   const out = reset.stdout.trim()
   assert.notEqual(out, tip, reset.stderr)
-  assert.equal(f.git('show', `${out}:${KERNEL_MANIFEST_PATH}`) + '\n', manifest(['a.ts', 'x.ts', 'y.ts']))
+  assert.equal(
+    f.git('show', `${out}:${KERNEL_MANIFEST_PATH}`) + '\n',
+    manifest(['a.ts', 'x.ts', 'y.ts']),
+  )
   assert.match(reset.stderr, new RegExp(`GENERATED_RESET ${out} .*files=${KERNEL_MANIFEST_PATH}`))
 })
