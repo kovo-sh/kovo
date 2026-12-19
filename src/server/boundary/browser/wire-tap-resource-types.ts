@@ -15,6 +15,7 @@
  */
 import { CREDENTIAL_HEADERS } from '../../core/http/credential-headers.ts'
 import { HOP_BY_HOP_HEADERS } from '../../core/http/hop-by-hop.ts'
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import { isRfcRequestCredentialHeader } from '../transport/request-admission-headers.ts'
 import { BROWSER_PLACEHOLDER_MARKER } from './scoped-browser-wire-vault.ts'
 import { assertNever } from '../../../shared/run-status.ts'
@@ -35,11 +36,14 @@ export function isStaticResourceType(resourceType: string): boolean {
   return STATIC_RESOURCE_TYPES.has(resourceType)
 }
 
-/** RFC 9110 §13.1 cache validators a page hop never forwards (the target must answer with the full representation). */
-export const CONDITIONAL_CACHE_HEADERS: ReadonlySet<string> = new Set([
-  'if-none-match',
-  'if-modified-since',
-])
+/**
+ * RFC 9110 §13.1.2 / §13.1.3 cache validators (`If-None-Match`, `If-Modified-Since`), lower-cased: a page hop never
+ * forwards one, so the target answers with the full representation. Write preconditions (`If-Match`,
+ * `If-Unmodified-Since`) are request semantics and always ride.
+ */
+export function isCacheValidatorHeader(lower: string): boolean {
+  return lower === 'if-none-match' || lower === 'if-modified-since'
+}
 
 /**
  * Who a hop speaks for: `credentialed` = a persona hop (the broker injects persona custody); `credentialless` = an
@@ -70,18 +74,17 @@ export function browserForwardedHeaders(
   headers: Readonly<Record<string, string>>,
   hop: { readonly assetHydration: boolean; readonly principal: HopPrincipal },
 ): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [name, value] of Object.entries(headers)) {
+  const forwarded = Object.entries(headers).filter(([name, value]) => {
     const lower = name.toLowerCase()
     // Host placeholders (wire-vault) never travel to the broker: it injects the persona's real credentials itself.
-    if (isBrowserForwardForbidden(lower) || value.includes(BROWSER_PLACEHOLDER_MARKER)) continue
-    if (CONDITIONAL_CACHE_HEADERS.has(lower)) continue
-    if (hop.principal === 'credentialless' && CREDENTIAL_HEADERS.has(lower)) continue
+    if (isBrowserForwardForbidden(lower) || value.includes(BROWSER_PLACEHOLDER_MARKER)) return false
+    if (isCacheValidatorHeader(lower)) return false
+    if (hop.principal === 'credentialless' && CREDENTIAL_HEADERS.has(lower)) return false
     // Passive asset hydration never carries persona/tenant context (`x-*`) headers to a CDN origin.
-    if (hop.assetHydration && lower.startsWith('x-')) continue
-    out[name] = value
-  }
-  return out
+    return !(hop.assetHydration && lower.startsWith('x-'))
+  })
+  // Chromium hands one value per (unique) header name, so the projection is the identity on the kept entries.
+  return Object.fromEntries(forwarded)
 }
 
 /**
@@ -100,16 +103,16 @@ export interface TappedBodySource {
   postDataBuffer?(): Buffer | null
 }
 
-/** Methods whose request carries no body by RFC 9110 semantics (a stray body is still forwarded when present). */
-const BODYLESS_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS'])
-
 /** A request that declares a body (`content-type`, or a non-zero `content-length`) on a body-bearing method. */
 function declaresBody(method: string, headers: Readonly<Record<string, string>>): boolean {
-  if (BODYLESS_METHODS.has(method)) return false
+  // A replay-safe read carries no body by RFC 9110 semantics (a stray body Chromium exposes is still forwarded).
+  if (isReplaySafeReadMethod(method)) return false
   for (const [name, value] of Object.entries(headers)) {
     const lower = name.toLowerCase()
     if (lower === 'content-type' && value.trim() !== '') return true
-    if (lower === 'content-length' && /^\s*[0-9]+\s*$/.test(value) && Number(value) > 0) return true
+    // A malformed length reads as declared (fail closed): `Number('')` is 0, `Number('x')` NaN.
+    const length = Number(value.trim())
+    if (lower === 'content-length' && (Number.isNaN(length) || length > 0)) return true
   }
   return false
 }
@@ -144,9 +147,10 @@ export function tappedBodyText(body: TappedBody): string | null {
 }
 
 /** The broker request body fields of a tapped body: the exact bytes, never a re-encoded decode. */
-export function brokerBodyFieldsOf(
-  body: TappedBody,
-): { readonly body?: string; readonly bodyBase64?: string } {
+export function brokerBodyFieldsOf(body: TappedBody): {
+  readonly body?: string
+  readonly bodyBase64?: string
+} {
   switch (body.kind) {
     case 'none':
       return {}
@@ -167,7 +171,10 @@ function cacheControlDirectives(value: string): Map<string, string> {
     const name = (eq < 0 ? part : part.slice(0, eq)).trim().toLowerCase()
     if (!name || out.has(name)) continue
     const raw = eq < 0 ? '' : part.slice(eq + 1).trim()
-    out.set(name, raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw)
+    out.set(
+      name,
+      raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw,
+    )
   }
   return out
 }
@@ -176,10 +183,12 @@ function cacheControlDirectives(value: string): Map<string, string> {
 export function isImmutableCacheControl(value: string): boolean {
   if (!value) return false
   const directives = cacheControlDirectives(value)
-  if (directives.has('private') || directives.has('no-store') || directives.has('no-cache')) return false
+  if (directives.has('private') || directives.has('no-store') || directives.has('no-cache'))
+    return false
   if (directives.has('immutable')) return true
   // RFC 9111 §1.2.2 delta-seconds: ASCII digits only (no sign, exponent, or fraction).
   const maxAge = directives.get('max-age') ?? ''
+  // @syntactic-regex: rfc9111-delta-seconds
   return directives.has('public') && /^[0-9]+$/.test(maxAge) && Number(maxAge) > 0
 }
 

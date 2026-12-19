@@ -52,7 +52,10 @@ import type { RoundState } from '../src/server/verify/coding-prove/prove-round-s
 
 const APP = 'https://app.example'
 
-function exchangeOf(req: BrokerHttpRequest, extra: Partial<BrokerExchangeResult> = {}): BrokerExchangeResult {
+function exchangeOf(
+  req: BrokerHttpRequest,
+  extra: Partial<BrokerExchangeResult> = {},
+): BrokerExchangeResult {
   return {
     origin: req.origin,
     finalOrigin: req.origin,
@@ -95,7 +98,11 @@ function harness(opts: { persona?: string; control?: boolean } = {}): Harness {
     },
     sessionCookiesForBrowser: () => [],
   } as unknown as RequestBroker
-  const grant = { tier: 2, canRead: (o: string) => o === APP, audit: () => undefined } as unknown as Grant
+  const grant = {
+    tier: 2,
+    canRead: (o: string) => o === APP,
+    audit: () => undefined,
+  } as unknown as Grant
   const site: WireTapSite = {
     broker,
     grant,
@@ -188,7 +195,11 @@ describe('WireTap B4/B5 bedrock', () => {
     const anon = harness()
     await tap(anon.site, { headers: PAGE_HEADERS })
     assert.equal(anon.sent[0]!.headers!['x-api-key'], undefined)
-    assert.equal(anon.sent[0]!.headers!['x-trace'], 't-1', 'non-credential context headers still ride')
+    assert.equal(
+      anon.sent[0]!.headers!['x-trace'],
+      't-1',
+      'non-credential context headers still ride',
+    )
     const control = harness({ persona: 'owner', control: true })
     await tap(control.site, { headers: PAGE_HEADERS })
     assert.equal(control.sent[0]!.headers!['x-api-key'], undefined)
@@ -205,7 +216,12 @@ describe('WireTap B4/B5 bedrock', () => {
     ])
     const h = harness({ persona: 'owner' })
     const headers = { 'content-type': 'multipart/form-data; boundary=b' }
-    await tap(h.site, { method: 'POST', headers, postData: bytes.toString('utf8'), postDataBuffer: bytes })
+    await tap(h.site, {
+      method: 'POST',
+      headers,
+      postData: bytes.toString('utf8'),
+      postDataBuffer: bytes,
+    })
     assert.equal(h.sent[0]!.body, undefined)
     assert.ok(Buffer.from(h.sent[0]!.bodyBase64!, 'base64').equals(bytes), 'byte-exact upload')
     assert.equal(h.events[0]!.hop.body.kind, 'bytes')
@@ -231,11 +247,18 @@ describe('WireTap B4/B5 bedrock', () => {
     })
     assert.deepEqual(out, ['abort:blockedbyclient'])
     assert.equal(h.sent.length, 0, 'zero egress')
-    assert.deepEqual(h.denied[0]!.reason, { kind: 'policy', code: 'request_body_unavailable', offGrant: false })
+    assert.deepEqual(h.denied[0]!.reason, {
+      kind: 'policy',
+      code: 'request_body_unavailable',
+      offGrant: false,
+    })
     // A lossy decode with no raw bytes is refused the same way; a body-less GET is not.
     const lossy = tappedBodyOf('PUT', {}, { postData: () => 'a\uFFFDb' })
     assert.equal(lossy.kind, 'unavailable')
-    assert.equal(tappedBodyOf('GET', { 'content-type': 'text/plain' }, { postData: () => null }).kind, 'none')
+    assert.equal(
+      tappedBodyOf('GET', { 'content-type': 'text/plain' }, { postData: () => null }).kind,
+      'none',
+    )
   })
 
   test('TAP: the hop event carries the very admission object quiesceOf resolved', async () => {
@@ -247,7 +270,8 @@ describe('WireTap B4/B5 bedrock', () => {
   test('STA: passive static resource types are never operation-bearing', () => {
     for (const t of ['image', 'stylesheet', 'font', 'media', 'script', 'manifest', 'texttrack'])
       assert.equal(isStaticResourceType(t), true, t)
-    for (const t of ['document', 'xhr', 'fetch', 'websocket', 'other']) assert.equal(isStaticResourceType(t), false, t)
+    for (const t of ['document', 'xhr', 'fetch', 'websocket', 'other'])
+      assert.equal(isStaticResourceType(t), false, t)
   })
 })
 
@@ -258,7 +282,16 @@ function roundOf(): { core: ProveHostCore; state: RoundState; counters: string[]
     runId: 'run-round-bridge',
     targetOrigin: APP,
     personaMap: new Map([
-      ['owner', { id: 'owner', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} }],
+      [
+        'owner',
+        {
+          id: 'owner',
+          tenant: 'tenant-a',
+          role: 'member',
+          authenticated: true,
+          routingHeaders: {},
+        },
+      ],
     ]),
     attestedCredentials: new Map(),
     hostPersonaSessions: new Map(),
@@ -271,7 +304,10 @@ function roundOf(): { core: ProveHostCore; state: RoundState; counters: string[]
     exchanges: [] as RecordedProveExchange[],
     canaries: [],
     mints: new Map([
-      ['__KOVO_MINT_0123456789abcdef__', { handle: '__KOVO_MINT_0123456789abcdef__', plaintext: 'canary-plain-42' }],
+      [
+        '__KOVO_MINT_0123456789abcdef__',
+        { handle: '__KOVO_MINT_0123456789abcdef__', plaintext: 'canary-plain-42' },
+      ],
     ]),
     mathChallenges: [],
     seq: 0,
@@ -280,10 +316,16 @@ function roundOf(): { core: ProveHostCore; state: RoundState; counters: string[]
 }
 
 /** One `kovo.http` hop committed the way `recordPreparedExchange` commits it. */
-function commitHttpHop(core: ProveHostCore, state: RoundState, setCookie: boolean): RecordedProveExchange {
+function commitHttpHop(
+  core: ProveHostCore,
+  state: RoundState,
+  setCookie: boolean,
+): RecordedProveExchange {
   const sentOrder = nextHostTick(state)
   const doneOrder = nextHostTick(state)
-  const responseHeaders: Record<string, string> = setCookie ? { 'set-cookie': 'sid=rotated; Path=/' } : {}
+  const responseHeaders: Record<string, string> = setCookie
+    ? { 'set-cookie': 'sid=rotated; Path=/' }
+    : {}
   return commitRoundExchange(core, state, {
     recorderExchangeId: null,
     persona: 'owner',
@@ -321,7 +363,12 @@ function commitHttpHop(core: ProveHostCore, state: RoundState, setCookie: boolea
 
 const browserExchange = (persona: string | null, extra: Partial<BrokerExchangeResult> = {}) =>
   exchangeOf(
-    { origin: APP, method: 'POST', pathAndQuery: '/api/notes', ...(persona ? { persona } : {}) } as BrokerHttpRequest,
+    {
+      origin: APP,
+      method: 'POST',
+      pathAndQuery: '/api/notes',
+      ...(persona ? { persona } : {}),
+    } as BrokerHttpRequest,
     extra,
   )
 
@@ -354,13 +401,23 @@ describe('round exchange ledger bridge', () => {
     const page = state.exchanges[1]!
     assert.equal(page.exchangeId, 'run-ex-browser-1', 'the run recorder id is the ledger id')
     const o = (id: string) => roundHostOrder(state, id)
-    assert.ok(o(http.exchangeId).doneOrder! < o(page.exchangeId).sentOrder!, 'page sent after HTTP landed')
-    assert.ok(o(page.exchangeId).doneOrder! < o(after.exchangeId).sentOrder!, 'next HTTP sent after page landed')
+    assert.ok(
+      o(http.exchangeId).doneOrder! < o(page.exchangeId).sentOrder!,
+      'page sent after HTTP landed',
+    )
+    assert.ok(
+      o(page.exchangeId).doneOrder! < o(after.exchangeId).sentOrder!,
+      'next HTTP sent after page landed',
+    )
     assert.equal(page.actorPersona, 'owner')
     assert.equal(page.credentialFingerprint, 'fp-owner')
     assert.equal(page.pathAndQuery, '/api/notes?x=1')
     assert.equal(page.requestBody, '{"title":"canary-plain-42"}', 'resolved wire body')
-    assert.equal(page.rawRequestBody, '{"title":"__KOVO_MINT_0123456789abcdef__"}', 'masked back to its handle')
+    assert.equal(
+      page.rawRequestBody,
+      '{"title":"__KOVO_MINT_0123456789abcdef__"}',
+      'masked back to its handle',
+    )
     assert.deepEqual(page.usedHandles, ['__KOVO_MINT_0123456789abcdef__'])
   })
 
@@ -378,12 +435,17 @@ describe('round exchange ledger bridge', () => {
     assert.deepEqual(rotated, [APP], 'unsubscribed')
   })
 
-  test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes hops are never committed', () => {
+  test('FP: a clean anonymous twin can never stand in for a principal; raw-bytes / repeated-query hops are never committed', () => {
     const { core, state, counters } = roundOf()
     const tapRound = openPlaywrightRoundRecorder(core, state)
     tapRound.commit({
       url: new URL(`${APP}/api/notes/1`),
-      request: { method: 'GET', resourceType: 'fetch', headers: { accept: 'application/json' }, body: { kind: 'none' } },
+      request: {
+        method: 'GET',
+        resourceType: 'fetch',
+        headers: { accept: 'application/json' },
+        body: { kind: 'none' },
+      },
       exchange: browserExchange(null),
       exchangeRef: null,
       sentOrder: tapRound.tick(),
@@ -394,7 +456,10 @@ describe('round exchange ledger bridge', () => {
     assert.equal(anon.credentialFingerprint, null)
     assert.equal(anon.actorTenant, null)
     assert.equal(anon.requestBody, undefined)
-    assert.ok(anon.exchangeId.startsWith('run-round-bridge:r1:7:'), 'host-minted id when no run recorder')
+    assert.ok(
+      anon.exchangeId.startsWith('run-round-bridge:r1:7:'),
+      'host-minted id when no run recorder',
+    )
     tapRound.commit({
       url: new URL(`${APP}/api/upload`),
       request: {
@@ -410,5 +475,15 @@ describe('round exchange ledger bridge', () => {
     })
     assert.equal(state.exchanges.length, 1, 'no re-encoded body ever enters the ledger')
     assert.ok(counters.includes('coding_prove.live_round.bytes_body_unrecorded'))
+    tapRound.commit({
+      url: new URL(`${APP}/api/notes?id=1&id=2`),
+      request: { method: 'GET', resourceType: 'fetch', headers: {}, body: { kind: 'none' } },
+      exchange: browserExchange('owner'),
+      exchangeRef: 'run-ex-repeated',
+      sentOrder: tapRound.tick(),
+      doneOrder: tapRound.tick(),
+    })
+    assert.equal(state.exchanges.length, 1, 'a repeated query key is never folded last-wins into the ledger')
+    assert.ok(counters.includes('coding_prove.live_round.repeated_query_unrecorded'))
   })
 })

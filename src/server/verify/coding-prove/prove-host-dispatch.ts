@@ -394,33 +394,33 @@ export function recordPreparedExchange(
     sentOrder: sent.sentOrder,
     doneOrder: sent.doneOrder,
     build: ({ exchangeId, seq }) => ({
-    exchangeId,
-    seq,
-    origin: resolvedUrl.origin,
-    method: p.method,
-    path: resolvedUrl.pathname,
-    pathAndQuery: `${resolvedUrl.pathname}${resolvedUrl.search}`,
-    query: queryRecordOf(resolvedUrl),
-    rawRequestUrl: rawReq.url,
-    rawRequestHeaders: p.rawHeaders,
-    rawRequestBody: p.rawBody,
-    requestHeaders: p.resolvedHeaders,
-    requestBody: p.resolvedBody,
-    requestJson: tryParseJson(p.resolvedBody),
-    status: res.status,
-    responseHeaders: resHeaders,
-    responseBody: resBody,
-    responseJson: parseStructuredProveResponse(resBody, resHeaders),
-    ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
-    ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
-    ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
-    ...(res.egressIp ? { egressIp: res.egressIp } : {}),
-    actorPersona: persona,
-    actorTenant: pInfo.tenant,
-    actorRole: pInfo.role,
-    credentialFingerprint: credFp,
-    ...(rawReq.role ? { roleTag: rawReq.role } : {}),
-    usedHandles: [...usedHandles],
+      exchangeId,
+      seq,
+      origin: resolvedUrl.origin,
+      method: p.method,
+      path: resolvedUrl.pathname,
+      pathAndQuery: `${resolvedUrl.pathname}${resolvedUrl.search}`,
+      query: queryRecordOf(resolvedUrl),
+      rawRequestUrl: rawReq.url,
+      rawRequestHeaders: p.rawHeaders,
+      rawRequestBody: p.rawBody,
+      requestHeaders: p.resolvedHeaders,
+      requestBody: p.resolvedBody,
+      requestJson: tryParseJson(p.resolvedBody),
+      status: res.status,
+      responseHeaders: resHeaders,
+      responseBody: resBody,
+      responseJson: parseStructuredProveResponse(resBody, resHeaders),
+      ...(res.binaryCustody ? { binaryCustody: res.binaryCustody } : {}),
+      ...(res.headerCustody ? { headerCustody: res.headerCustody } : {}),
+      ...(res.wireRequest ? { wireRequest: res.wireRequest } : {}),
+      ...(res.egressIp ? { egressIp: res.egressIp } : {}),
+      actorPersona: persona,
+      actorTenant: pInfo.tenant,
+      actorRole: pInfo.role,
+      credentialFingerprint: credFp,
+      ...(rawReq.role ? { roleTag: rawReq.role } : {}),
+      usedHandles: [...usedHandles],
     }),
   })
   rememberProveWireBody(committed, p.resolvedWireBody)
@@ -438,14 +438,20 @@ export interface RoundExchangeCommit {
   /** BH83 host order: handed to the transport / response landed (ticks of the round's one host order ledger). */
   readonly sentOrder: number
   readonly doneOrder: number
-  readonly build: (stamp: { readonly exchangeId: string; readonly seq: number }) => RecordedRoundExchange
+  readonly build: (stamp: {
+    readonly exchangeId: string
+    readonly seq: number
+  }) => RecordedRoundExchange
 }
 
 /** Listeners of a round's jar rotations (round-scoped: they die with their `RoundState`). */
 const JAR_ROTATION_LISTENERS = new WeakMap<RoundState, Set<(origin: string) => void>>()
 
 /** Subscribe to every committed round exchange whose response rotated a jar (`Set-Cookie`); returns unsubscribe. */
-export function onRoundJarRotated(state: RoundState, listener: (origin: string) => void): () => void {
+export function onRoundJarRotated(
+  state: RoundState,
+  listener: (origin: string) => void,
+): () => void {
   let listeners = JAR_ROTATION_LISTENERS.get(state)
   if (listeners === undefined) JAR_ROTATION_LISTENERS.set(state, (listeners = new Set()))
   listeners.add(listener)
@@ -476,7 +482,8 @@ export function commitRoundExchange(
   recordHostOrder(state, exchangeId, c.sentOrder, c.doneOrder)
   state.exchanges.push(recorded)
   const rotated = Object.keys(recorded.responseHeaders).some(k => k.toLowerCase() === 'set-cookie')
-  if (rotated) for (const listener of [...(JAR_ROTATION_LISTENERS.get(state) ?? [])]) listener(recorded.origin)
+  if (rotated)
+    for (const listener of [...(JAR_ROTATION_LISTENERS.get(state) ?? [])]) listener(recorded.origin)
   return recorded
 }
 

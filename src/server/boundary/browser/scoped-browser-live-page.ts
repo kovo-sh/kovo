@@ -141,7 +141,9 @@ function tapContextOf(context: BrowserContext, entry: LiveEntryCustody): WireTap
 async function disableHttpCache(
   context: unknown,
   page: unknown,
-): Promise<{ readonly kind: 'disabled' } | { readonly kind: 'unavailable'; readonly reason: string }> {
+): Promise<
+  { readonly kind: 'disabled' } | { readonly kind: 'unavailable'; readonly reason: string }
+> {
   const session = await openCdpEventSession(context, page)
   if (session === null) return { kind: 'unavailable', reason: 'page_exposes_no_cdp_session' }
   await session.send('Network.enable')
@@ -312,11 +314,23 @@ export async function openIsolatedLivePage(
         if (exchange === null || event.assetHydration) return
         const exchangeRef = req.onExchange?.(exchange) ?? null
         // Round ledger: operation-bearing hops only, stamped on the round's clock before Chromium is fulfilled.
-        const sentOrder = event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
-        if (round !== null && !isStaticResourceType(record.resourceType) && sentOrder !== undefined) {
+        const sentOrder =
+          event.hop.admission === null ? undefined : sentTicks.get(event.hop.admission)
+        if (
+          round !== null &&
+          !isStaticResourceType(record.resourceType) &&
+          sentOrder !== undefined
+        ) {
           const { method, resourceType, headers, body } = event.hop
           const request = { method, resourceType, headers, body }
-          round.commit({ url: event.url, request, exchange, exchangeRef, sentOrder, doneOrder: round.tick() })
+          round.commit({
+            url: event.url,
+            request,
+            exchange,
+            exchangeRef,
+            sentOrder,
+            doneOrder: round.tick(),
+          })
         }
         if (isTopLevelDocumentExchange(exchange) && commitsDocument(exchange.status)) {
           witness.noteRootDocument(event.url.href, exchange.status)
@@ -484,12 +498,20 @@ export async function openIsolatedLivePage(
       )
     const cache = await disableHttpCache(context, rootPage).catch(
       (err: unknown) =>
-        ({ kind: 'unavailable', reason: err instanceof Error ? err.message : String(err) }) as const,
+        ({
+          kind: 'unavailable',
+          reason: err instanceof Error ? err.message : String(err),
+        }) as const,
     )
     if (cache.kind === 'unavailable')
-      storage?.event(req.runId, LIVE_CACHE_DISABLE_UNAVAILABLE, 'Live page HTTP cache not disabled.', {
-        reason: cache.reason,
-      })
+      storage?.event(
+        req.runId,
+        LIVE_CACHE_DISABLE_UNAVAILABLE,
+        'Live page HTTP cache not disabled.',
+        {
+          reason: cache.reason,
+        },
+      )
     if (round !== null) {
       const ctx = context
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
@@ -512,7 +534,11 @@ export async function openIsolatedLivePage(
             .map(c => ({ value: c.value, placeholder: `[redacted:cookie:${c.name}]` })),
         )
         const seeded = cookies.flatMap(
-          c => toPlaywrightSeedCookie({ ...alignSeedCookieDomain(c, origin), httpOnly: false }, origin) ?? [],
+          c =>
+            toPlaywrightSeedCookie(
+              { ...alignSeedCookieDomain(c, origin), httpOnly: false },
+              origin,
+            ) ?? [],
         )
         if (seeded.length > 0) ctx.addCookies(seeded).catch((error: unknown) => latch.record(error))
       })

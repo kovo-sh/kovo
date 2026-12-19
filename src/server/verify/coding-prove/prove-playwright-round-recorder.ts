@@ -7,15 +7,23 @@
  * one exchange id (the run recorder's), canary attribution, and host order ticks on the round's one causal axis (sent
  * when the hop was admitted to the broker, done when its response landed, before Chromium was fulfilled).
  *
- * Fail closed: a hop whose request body is not lossless UTF-8 (raw bytes, e.g. a binary multipart upload) has no
- * faithful text projection in the ledger and is never committed (counted), so no kernel ever reads a re-encoded body.
+ * Fail closed: a hop whose request body is not lossless UTF-8 (raw bytes, e.g. a binary multipart upload), or whose
+ * query repeats a key (the ledger's single-value `query` record would fold it last-wins), has no faithful projection in
+ * the ledger and is never committed (counted), so no kernel ever reads a re-encoded body or a folded query.
  */
-import type { LiveRoundHop, LiveRoundTap } from '../../boundary/browser/scoped-browser-live-page-types.ts'
+import type {
+  LiveRoundHop,
+  LiveRoundTap,
+} from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
-import { queryRecordOf } from './prove-exchange-views.ts'
+import { queryPairsOf } from './prove-exchange-views.ts'
 import { extractHandles, tryParseJson } from './prove-handle-subst.ts'
-import { exchangeCredentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
+import {
+  exchangeCredentialFingerprintOf,
+  personaInfoOf,
+  type ProveHostCore,
+} from './prove-host-core.ts'
 import { commitRoundExchange, onRoundJarRotated } from './prove-host-dispatch.ts'
 import { nextHostTick } from './prove-host-order.ts'
 import { scrubMintedSecretsFromBody, type RoundState } from './prove-round-state.ts'
@@ -23,6 +31,8 @@ import { parseStructuredProveResponse } from './prove-sandbox-api.ts'
 
 /** Counter: a round-bound page hop carried a non-UTF-8 request body and was kept out of the round ledger. */
 const LIVE_ROUND_BYTES_BODY_UNRECORDED = 'coding_prove.live_round.bytes_body_unrecorded'
+/** Counter: a round-bound page hop's query repeated a key and was kept out of the round ledger. */
+const LIVE_ROUND_REPEATED_QUERY_UNRECORDED = 'coding_prove.live_round.repeated_query_unrecorded'
 /** Counter: one page hop committed into the round's exchange ledger. */
 const LIVE_ROUND_HOP_COMMITTED = 'coding_prove.live_round.hop_committed'
 
@@ -39,9 +49,18 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
         core.onCounter?.(LIVE_ROUND_BYTES_BODY_UNRECORDED)
         return
       }
+      const pairs = queryPairsOf(url)
+      if (new Set(pairs.map(([k]) => k)).size !== pairs.length) {
+        core.onCounter?.(LIVE_ROUND_REPEATED_QUERY_UNRECORDED)
+        return
+      }
+      // Every key is unique: the single-value record holds every wire pair (lossless).
+      const query: Readonly<Record<string, string>> = Object.fromEntries(pairs)
       const body = request.body.kind === 'text' ? request.body.text : undefined
       const rawUrl = mask(url.href)
-      const rawHeaders = Object.fromEntries(Object.entries(request.headers).map(([k, v]) => [k, mask(v)]))
+      const rawHeaders = Object.fromEntries(
+        Object.entries(request.headers).map(([k, v]) => [k, mask(v)]),
+      )
       const rawBody = body === undefined ? undefined : mask(body)
       const usedHandles = new Set([
         ...extractHandles(rawUrl, state.mints),
@@ -52,7 +71,10 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
       const persona = exchange.personaHandle ?? ANONYMOUS_PERSONA
       const pInfo = personaInfoOf(core, persona)
       const attested = exchange.credentialFingerprint
-      const credentialFingerprint = exchangeCredentialFingerprintOf(core, persona, { kind: 'http', attested })
+      const credentialFingerprint = exchangeCredentialFingerprintOf(core, persona, {
+        kind: 'http',
+        attested,
+      })
       commitRoundExchange(core, state, {
         recorderExchangeId: hop.exchangeRef,
         persona,
@@ -68,7 +90,7 @@ export function openPlaywrightRoundRecorder(core: ProveHostCore, state: RoundSta
           method: request.method,
           path: url.pathname,
           pathAndQuery: `${url.pathname}${url.search}`,
-          query: queryRecordOf(url),
+          query,
           rawRequestUrl: rawUrl,
           rawRequestHeaders: rawHeaders,
           rawRequestBody: rawBody,
