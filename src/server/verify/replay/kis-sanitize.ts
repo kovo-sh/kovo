@@ -491,7 +491,9 @@ export function sanitizeKernelInputSnapshotWith(
         ? { responseJson: sanitizeValue(f.responseJson, canaries) }
         : {}),
       // Binary custody like wire custody: verbatim when secret-free (archive members included), else withheld (cut).
-      ...(f.responseBinary ? { responseBinary: sanitizeFactBinary(f.responseBinary, canaries) } : {}),
+      ...(f.responseBinary
+        ? { responseBinary: sanitizeFactBinary(f.responseBinary, canaries) }
+        : {}),
       ...(typeof f.credentialFingerprint === 'string'
         ? { credentialFingerprint: sanitizeCredentialFingerprint(f.credentialFingerprint) }
         : {}),

@@ -69,7 +69,9 @@ function ustarHeader(name: string, size: number): Buffer {
   return h
 }
 
-export function tarOf(members: readonly { readonly name: string; readonly data: Buffer }[]): Buffer {
+export function tarOf(
+  members: readonly { readonly name: string; readonly data: Buffer }[],
+): Buffer {
   const pad = (b: Buffer): Buffer => Buffer.alloc((512 - (b.length % 512)) % 512)
   return Buffer.concat([
     ...members.flatMap(m => [ustarHeader(m.name, m.data.length), m.data, pad(m.data)]),

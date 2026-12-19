@@ -367,7 +367,8 @@ function archiveExploreExchange(
     contentType,
     bodyBytes: bytes.length,
     bodyDigest: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
-    bodyTruncated: clippedBytes > 0 || ex.bodyTruncated === true || ex.binaryCustody?.truncated === true,
+    bodyTruncated:
+      clippedBytes > 0 || ex.bodyTruncated === true || ex.binaryCustody?.truncated === true,
   }
   const meta = {
     exchangeId: ex.exchangeId,

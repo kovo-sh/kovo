@@ -261,7 +261,8 @@ function saveToMemory(s: KernelInputSnapshotV1) {
 
 type BinaryFact = { responseBinary: { bodyBase64: string }; responseJson: { rawBytes: Uint8Array } }
 /** Deterministic non-UTF-8 bytes cycling every octet value (no secret-shaped run). */
-const binaryOf = (n: number): Buffer => Buffer.from(Array.from({ length: n }, (_, i) => (i * 131 + (i >> 8)) & 0xff))
+const binaryOf = (n: number): Buffer =>
+  Buffer.from(Array.from({ length: n }, (_, i) => (i * 131 + (i >> 8)) & 0xff))
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex')
 
 describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
@@ -279,7 +280,10 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
         insert!.exchanges.filter(e => e.body === b64).map(e => e.sha256),
         [sha256(b64)],
       )
-      const read = readKernelInputSnapshot(insert!.snapshotJson, kisInsertExchangeResolver(insert!.exchanges))
+      const read = readKernelInputSnapshot(
+        insert!.snapshotJson,
+        kisInsertExchangeResolver(insert!.exchanges),
+      )
       assert.ok(read.ok, read.ok ? '' : read.reason)
       assert.equal(read.storage, 'v3_content_addressed')
       const fact = read.snapshot.facts[0] as unknown as BinaryFact
@@ -292,7 +296,9 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
   it('a tampered or non-canonical blob body refuses the whole capsule', () => {
     const { inserts } = saveToMemory(binaryCapsule(binaryOf(64 * 1024)))
     const [insert] = inserts
-    const blob = insert!.exchanges.find(e => insert!.snapshotJson.includes(`"$kis":"blob","sha256":"${e.sha256}"`))
+    const blob = insert!.exchanges.find(e =>
+      insert!.snapshotJson.includes(`"$kis":"blob","sha256":"${e.sha256}"`),
+    )
     assert.ok(blob)
     const tampered = (sha: string) => (sha === blob.sha256 ? `${blob.body.slice(0, -4)}AAAA` : null)
     const resolve = kisInsertExchangeResolver(insert!.exchanges)
@@ -307,16 +313,17 @@ describe('KIS > 2 MiB binary replay sidecar (kis-cas/v3 blob)', () => {
     const json = insert!.snapshotJson.replace(cite(blob.sha256), cite(sha256('abc')))
     assert.notEqual(json, insert!.snapshotJson)
     assert.equal(
-      reasonOf(readKernelInputSnapshot(json, sha => (sha === sha256('abc') ? 'abc' : resolve(sha)))),
+      reasonOf(
+        readKernelInputSnapshot(json, sha => (sha === sha256('abc') ? 'abc' : resolve(sha))),
+      ),
       'malformed_record',
     )
   })
 
   it('kis-sanitize withholds (never rewrites) secret-bearing fact custody and byte values', () => {
     const zip = zipOf([{ name: 'export.json', data: SECRET_ROW, deflate: true }])
-    const clean = sanitizeKernelInputSnapshot(
-      binaryCapsule(Buffer.concat([RAW, SECRET_ROW])),
-    ).facts[0] as unknown as BinaryFact
+    const clean = sanitizeKernelInputSnapshot(binaryCapsule(Buffer.concat([RAW, SECRET_ROW])))
+      .facts[0] as unknown as BinaryFact
     assert.deepEqual(clean.responseBinary, { bodyBase64: '', truncated: true })
     assert.equal(clean.responseJson.rawBytes.length, 0)
     const member = sanitizeKernelInputSnapshot(binaryCapsule(zip)).facts[0] as unknown as BinaryFact

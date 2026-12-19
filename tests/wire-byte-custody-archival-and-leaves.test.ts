@@ -29,7 +29,11 @@ const SECRET_CSV = Buffer.from(`id,token\n1,${SECRET}\n`)
 /** Broker custody of `bytes` whose text plane is their exact UTF-8 decode (the text redaction found nothing). */
 const custodyOf = (bytes: Buffer) => {
   const rawBody = bytes.toString('utf8')
-  return projectResponseBodyCustody(bytes, { rawBody, safeBody: rawBody, effectiveSecrets: SECRETS })
+  return projectResponseBodyCustody(bytes, {
+    rawBody,
+    safeBody: rawBody,
+    effectiveSecrets: SECRETS,
+  })
 }
 
 describe('broker binary custody by media bytes + archive member scan', () => {
@@ -45,7 +49,10 @@ describe('broker binary custody by media bytes + archive member scan', () => {
 
   test('plain text (tabs, newlines, CR) stays a text body', () => {
     const text = Buffer.from('a\tb\r\nc\n')
-    assert.deepEqual(custodyOf(text), { outcome: 'utf8', bodySha256: sha256(text.toString('utf8')) })
+    assert.deepEqual(custodyOf(text), {
+      outcome: 'utf8',
+      bodySha256: sha256(text.toString('utf8')),
+    })
   })
 
   test('a secret only inside a deflated ZIP / gzip / tar.gz member fails closed (no base64)', () => {
@@ -134,6 +141,9 @@ describe('kernel response leaves over binary custody', () => {
     assert.deepEqual(responseLeaves({ body, json: undefined, binary: binary(true) }, 'exact'), {
       kind: 'truncated',
     })
-    assert.notEqual(responseLeaves({ body, json: undefined, binary: binary(false) }, 'exact').kind, 'truncated')
+    assert.notEqual(
+      responseLeaves({ body, json: undefined, binary: binary(false) }, 'exact').kind,
+      'truncated',
+    )
   })
 })

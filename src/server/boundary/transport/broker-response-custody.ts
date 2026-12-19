@@ -217,7 +217,9 @@ export function projectResponseBodyCustody(
   }
   const exact = secrets.filter(s => s.value.length >= EXACT_SECRET_MIN_CHARS)
   const carriesSecret = (view: Uint8Array): boolean =>
-    exact.some(s => Buffer.from(view.buffer, view.byteOffset, view.byteLength).indexOf(s.value) !== -1)
+    exact.some(
+      s => Buffer.from(view.buffer, view.byteOffset, view.byteLength).indexOf(s.value) !== -1,
+    )
   const members = archiveMemberBytes(rawBytes, KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES)
   if (
     carriesSecret(rawBytes) ||

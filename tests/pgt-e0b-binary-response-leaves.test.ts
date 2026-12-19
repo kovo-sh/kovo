@@ -101,7 +101,12 @@ const xlsx = (shared: string, image = false): Buffer =>
       data: Buffer.from('<worksheet><c t="s"><v>1</v></c></worksheet>'),
     },
     ...(image
-      ? [{ name: 'xl/media/image1.png', data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]) }]
+      ? [
+          {
+            name: 'xl/media/image1.png',
+            data: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0xff, 0xfe, 0x00]),
+          },
+        ]
       : []),
   ])
 
