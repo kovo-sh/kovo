@@ -12,7 +12,10 @@
  * arm) when the canary origin is unparsable, the variant carries a structured body, no parameter carries the canary, or
  * the rewritten request still carries it anywhere (path, header, any other body).
  */
-import { parseDecodedFormUrlEncodedPlane, parseDecodedQueryPlane } from '../../core/http/decoded-param-plane.ts'
+import {
+  parseDecodedFormUrlEncodedPlane,
+  parseDecodedQueryPlane,
+} from '../../core/http/decoded-param-plane.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
@@ -90,7 +93,11 @@ export function planRedirectBenignTwin(
     return skipped('structured_body')
   const at = variant.pathAndQuery.indexOf('?')
   const path = at === -1 ? variant.pathAndQuery : variant.pathAndQuery.slice(0, at)
-  const query = rewritePlane(at === -1 ? '' : variant.pathAndQuery.slice(at + 1), parseDecodedQueryPlane, carries)
+  const query = rewritePlane(
+    at === -1 ? '' : variant.pathAndQuery.slice(at + 1),
+    parseDecodedQueryPlane,
+    carries,
+  )
   const sent = variant.requestBody // the resolved wire text (the raw script body still carries mint handles)
   const form =
     typeof sent === 'string' &&

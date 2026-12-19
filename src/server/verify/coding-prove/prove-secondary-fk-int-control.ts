@@ -311,7 +311,10 @@ export function planSmallIntFkControl(
   return {
     kind: 'send',
     persona: probe.actorPersona,
-    request: { ...controlBodyOf(replayRequestOf(probe, []), rewritten.body, blank), role: 'control' },
+    request: {
+      ...controlBodyOf(replayRequestOf(probe, []), rewritten.body, blank),
+      role: 'control',
+    },
     unissuedId,
   }
 }

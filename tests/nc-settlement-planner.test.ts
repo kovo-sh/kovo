@@ -326,7 +326,10 @@ describe('secondary-FK unissued-id control: form and multipart bodies', () => {
   })
 
   test('an opaque text body (neither JSON, form nor structured multipart) is skipped', () => {
-    const probe = exchange({ requestHeaders: { 'content-type': 'text/plain' }, requestBody: 'team_id 42' })
+    const probe = exchange({
+      requestHeaders: { 'content-type': 'text/plain' },
+      requestBody: 'team_id 42',
+    })
     const plan = planSmallIntFkControl(premise, probe, [probe], mintState([]), draw)
     assert.deepEqual(plan, { kind: 'skipped', reason: 'unrewritable_body' })
   })
@@ -363,12 +366,17 @@ describe("HTTP open-redirect benign '/' twin (pure plan)", () => {
 
   test('a canary in the path, a header or no parameter at all sends no twin (fail closed)', () => {
     const inPath = planRedirectBenignTwin(
-      redirect({ pathAndQuery: `/go/${encodeURIComponent(canary)}?next=${encodeURIComponent(canary)}` }),
+      redirect({
+        pathAndQuery: `/go/${encodeURIComponent(canary)}?next=${encodeURIComponent(canary)}`,
+      }),
       canary,
     )
     assert.deepEqual(inPath, { kind: 'skipped', reason: 'canary_residual' })
     const inHeader = planRedirectBenignTwin(
-      redirect({ pathAndQuery: `/go?next=${encodeURIComponent(canary)}`, rawRequestHeaders: { 'x-to': canary } }),
+      redirect({
+        pathAndQuery: `/go?next=${encodeURIComponent(canary)}`,
+        rawRequestHeaders: { 'x-to': canary },
+      }),
       canary,
     )
     assert.deepEqual(inHeader, { kind: 'skipped', reason: 'canary_residual' })

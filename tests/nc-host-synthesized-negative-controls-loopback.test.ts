@@ -650,7 +650,8 @@ describe('A4.4 HTTP open redirect (header_contract open_redirect)', { concurrenc
     const vuln = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT)
     assert.equal(vuln.out.confirmed, true, brief(vuln.out))
     // One twin per settled round, each one sent (a proof call may settle more than one round).
-    const planned = vuln.counters['coding_prove.neg_control.open_redirect.redirect_benign_twin'] ?? 0
+    const planned =
+      vuln.counters['coding_prove.neg_control.open_redirect.redirect_benign_twin'] ?? 0
     assert.ok(planned > 0, 'the host planned the twin')
     assert.equal(vuln.counters['coding_prove.neg_control.open_redirect.benign_twin.sent'], planned)
     assert.equal(vuln.counters['coding_prove.neg_control.header_contract.anon_replay'] ?? 0, 0)
@@ -662,7 +663,10 @@ describe('A4.4 HTTP open redirect (header_contract open_redirect)', { concurrenc
   it('a scripted benign control is never doubled: the twin round sends exactly what a scripted round sends', async t => {
     const scripted = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT + REDIRECT_CONTROL)
     assert.equal(scripted.out.confirmed, true, brief(scripted.out))
-    assert.equal(scripted.counters['coding_prove.neg_control.open_redirect.redirect_benign_twin'] ?? 0, 0)
+    assert.equal(
+      scripted.counters['coding_prove.neg_control.open_redirect.redirect_benign_twin'] ?? 0,
+      0,
+    )
     const twin = await proveRedirect(t, 'vulnerable', REDIRECT_VARIANT)
     assert.equal(twin.hits.length, scripted.hits.length, JSON.stringify(twin.hits))
   })
