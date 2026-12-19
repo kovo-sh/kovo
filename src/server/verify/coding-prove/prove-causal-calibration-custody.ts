@@ -6,10 +6,11 @@
  * identical declared submitter on an independent, owner-created calibration entity; this module only cites it:
  *  - `body_field`: the probe's form body names the target control (or carries no declared submitter): the existing
  *    `request_path` intent, unchanged;
- *  - `calibrated_submitter`: the probe's form body carries exactly one submitter the baseline's target form declares,
- *    and the owner's calibration cycle (a create of the claim's own create line, a read of another page, the owner's
- *    submission of that exact submitter, the owner's re-read of that page) sits strictly before the probe in host
- *    order, with the owner's re-read of the readback after it (`after === after'`);
+ *  - `calibrated_submitter`: the probe's form body carries exactly one submitter a baseline form declares (the field's
+ *    own form or a sibling action-button form), and the owner's calibration cycle (a create of the claim's own create
+ *    line, a read of another page, the owner's submission of that exact submitter, the owner's re-read of that page)
+ *    sits strictly before the probe in host order, with the owner's re-read of the readback after it
+ *    (`after === after'`);
  *  - `refused`: an action-button probe whose custody is incomplete or not the owner's (typed reason).
  * Every cited exchange is a host-recorded fact selected by host persona custody (never a script-named id), so a
  * calibration submitted by any other principal, or carrying another submitter value, is never selected. The host never
@@ -113,11 +114,15 @@ export function probeIntentCustodyOf(
   if (baseline.kind !== 'html_form' || body === null) return { kind: 'body_field' }
   const named = readFormBodyField(body.codec, body.text, control.key)
   if (named.ok || named.reason !== 'field_absent') return { kind: 'body_field' }
-  const declared = baseline.forms.find(f => f.key === form.key)?.submitters ?? []
-  const carried = declared.filter(s => carries(claim.probe, s))
+  // The submitter may sit in any form the baseline declares (an action-button form beside the field's edit form): the
+  // kernel binds the probe's request line to the cited form key and judges it.
+  const carried = baseline.forms.flatMap(f =>
+    f.submitters.filter(s => carries(claim.probe, s)).map(submitter => ({ formKey: f.key, submitter })),
+  )
   if (carried.length === 0) return { kind: 'body_field' }
-  const [submitter] = carried
-  if (submitter === undefined || carried.length !== 1) return refused('submitter_ambiguous')
+  const [only] = carried
+  if (only === undefined || carried.length !== 1) return refused('submitter_ambiguous')
+  const { formKey, submitter } = only
   const owner = claim.create.actorPersona
   if (owner === claim.probe.actorPersona) return refused('calibration_not_owner')
   const ownerBefore = (e: RecordedProveExchange, seq: number) =>
@@ -137,7 +142,7 @@ export function probeIntentCustodyOf(
       ownerBefore(e, submission.seq) &&
       isBodilessReadMethod(e.method) &&
       !sameRequest(e, claim.baseline) &&
-      declares(decode(e), form.key, submitter),
+      declares(decode(e), formKey, submitter),
   )
   if (before === undefined) return refused('calibration_before_missing')
   const after = exchanges.find(
@@ -163,7 +168,7 @@ export function probeIntentCustodyOf(
   if (afterAgain === undefined) return refused('readback_re_read_missing')
   return {
     kind: 'calibrated_submitter',
-    formKey: form.key,
+    formKey,
     submitter,
     calibration: { create, before, submission, after },
     afterAgain,
