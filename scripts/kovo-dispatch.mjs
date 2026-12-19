@@ -1141,6 +1141,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
   const leaseByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.lease]))
   const allowLedgersByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.allowLedgers !== false]))
+  const originByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.leaseOrigin])) // owner / derived
   const jobs = opts.jobs.map((job) => {
     let prompt
     try {
@@ -1197,7 +1198,8 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     })
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (landWithLeaseGate)
-    const leased = lease ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream) } : built
+    const leased = lease
+      ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream), leaseOrigin: originByStream.get(job.stream) } : built
     const jp = wideLease ? { ...leased, wideLease } : leased
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }

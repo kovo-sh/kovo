@@ -20,6 +20,7 @@
  */
 
 import { KERNEL_DIR_PREFIX } from './pre-enqueue-static-ratchets.mts'
+import type { LeaseSource } from './merge-train-lease-source.mts'
 
 /** The per-job DAG opt-in into hard pre-dispatch serialization. */
 export const EXCLUSIVE_KEY = 'exclusive'
@@ -103,12 +104,12 @@ export function softLeaseWidenedLine(stream: string, files: readonly string[]): 
 }
 
 /** The merge-train ticket with its lease hint widened by the files the landing admitted (no lease: unchanged). */
-export function widenTicketLease<T extends { lease?: readonly string[] | undefined }>(
+export function widenTicketLease<T extends { lease?: LeaseSource | undefined }>(
   ticket: T,
   widened: readonly string[],
 ): T {
   if (!ticket.lease || !widened.length) return ticket
-  return { ...ticket, lease: [...new Set([...ticket.lease, ...widened])] }
+  return { ...ticket, lease: { ...ticket.lease, globs: [...new Set([...ticket.lease.globs, ...widened])] } }
 }
 
 interface OrderableNode {

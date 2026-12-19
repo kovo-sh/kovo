@@ -16,15 +16,17 @@
  */
 import { posix } from 'node:path'
 import { changedFiles, git } from './merge-train-orphan-lock.mts'
-import type { DerivedLease, QueueEntry, TicketLease } from './merge-train-orphan-sweep.mts'
+import type { DerivedLease, QueueEntry } from './merge-train-orphan-sweep.mts'
 import type { EscalateDecision } from './kovo-dispatch-gate-repair.mts'
+import type { DerivedLeaseSource } from './merge-train-lease-source.mts'
 
-type DerivedEntry = QueueEntry & { readonly lease: TicketLease }
-
-/** The repair scope of one ticket: its recorded lease, one derived from its branch diff, or an escalation. */
+/**
+ * The repair scope of one ticket: its recorded lease, one derived from its branch diff (a typed `derived` source,
+ * merge-train-lease-source.mts: never written into `entry.lease`), or an escalation.
+ */
 type OrphanTicketScope =
   | { readonly kind: 'recorded'; readonly entry: QueueEntry }
-  | { readonly kind: 'derived'; readonly entry: DerivedEntry }
+  | { readonly kind: 'derived'; readonly entry: QueueEntry; readonly lease: DerivedLeaseSource }
   | { readonly kind: 'underivable'; readonly escalation: EscalateDecision }
 
 /** The ticket records no enqueue lease of its own (a derived one lives apart in `derivedLease`, re-derived per sha). */
@@ -67,8 +69,8 @@ export function scopeOrphanTicket(repo: string, entry: QueueEntry): OrphanTicket
   if (listing === null)
     return underivable(`test listing of ${sha} unreadable: no lease can be derived`)
   const globs = derivedLeaseGlobs(changed, listing.split('\0').filter(Boolean))
-  const lease: TicketLease = { globs, allowLedgers: false }
-  return { kind: 'derived', entry: { ...entry, lease } } // in-memory repair scope only: never persisted as `lease`
+  const lease: DerivedLeaseSource = { kind: 'derived', globs, allowLedgers: false, fromSha: entry.sha }
+  return { kind: 'derived', entry, lease } // the repair scope rides apart from `entry.lease` (the owner's)
 }
 
 /**
@@ -76,11 +78,15 @@ export function scopeOrphanTicket(repo: string, entry: QueueEntry): OrphanTicket
  * `lease` null: only while the ticket is still at the derived sha and records no lease of its own. False when the
  * ticket moved on or took an explicit lease meanwhile.
  */
-export function recordDerivedLease(entries: QueueEntry[], derived: DerivedEntry): boolean {
-  const e = entries.find(x => x.branch === derived.branch)
-  if (!e || e.sha !== derived.sha || !unleased(e)) return false
-  const { globs, allowLedgers } = derived.lease
-  const recorded: DerivedLease = { sha: derived.sha, globs: [...globs], allowLedgers }
+export function recordDerivedLease(
+  entries: QueueEntry[],
+  branch: string,
+  lease: DerivedLeaseSource,
+): boolean {
+  const e = entries.find(x => x.branch === branch)
+  if (!e || e.sha !== lease.fromSha || !unleased(e)) return false
+  const { globs, allowLedgers } = lease
+  const recorded: DerivedLease = { sha: lease.fromSha, globs: [...globs], allowLedgers }
   e.derivedLease = recorded
   return true
 }
