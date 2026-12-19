@@ -175,7 +175,8 @@ const seedCanary = (value: string): HostCanary => ({
 // @syntactic-regex: wire-grammar
 const EMAIL_MINT_RE = /(?<![\w.-])([0-9a-f]{32}(?:[0-9a-f]{2})?)@kovo-mint\.invalid(?![\w.-])/g
 // @syntactic-regex: wire-grammar
-const URL_MINT_RE = /(?<![\w.-])https:\/\/([0-9a-f]{32}(?:[0-9a-f]{2})?)\.kovo-mint\.invalid\/cb(?![\w.-])/g
+const URL_MINT_RE =
+  /(?<![\w.-])https:\/\/([0-9a-f]{32}(?:[0-9a-f]{2})?)\.kovo-mint\.invalid\/cb(?![\w.-])/g
 
 /**
  * Every high-entropy `email` / `url` formatted mint in a decoded request plane ({@link decodedPlaneSpellings}). The hex

@@ -157,7 +157,10 @@ describe('missing_authentication PRG readback: host formatted mints (CWE-306)', 
     rejected(prg(shapeCanaryFormat('email', HEX32.slice(0, 31))), 'short hex body')
     rejected(prg(`${HEX32}@example.invalid`), 'email on another domain')
     rejected(prg(`https://${HEX32}.example.invalid/cb`), 'url on another domain')
-    rejected(prg(`https://${HEX32}.kovo-mint.invalid.example.invalid/cb`), 'url under a longer host')
+    rejected(
+      prg(`https://${HEX32}.kovo-mint.invalid.example.invalid/cb`),
+      'url under a longer host',
+    )
   })
 
   test('clean twin: another exchange planted a window of the mint body -> REJECTED', () => {
