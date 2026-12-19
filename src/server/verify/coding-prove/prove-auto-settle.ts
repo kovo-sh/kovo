@@ -8,6 +8,10 @@
  *   - `promote`: the round's ONE diff is a cross-principal `2xx` match (owner control `2xx`, another persona's probe
  *     `2xx`) that exactly one registry `(oracle, mode)` fits. The worker replays the round's script through its
  *     untouched `kovo-run --prove` path (two rounds, kernel verdict); this module never confirms.
+ *   - `held_destructive`: a `promote` whose explore round already left state a replay would mutate again (explore +
+ *     two proof rounds = the script's writes 3x): its `afterEach` restores reported failures, or it committed a `2xx`
+ *     state-changing request while no diff bound a committed `victimSetup` create. Fail closed: nothing replays; the
+ *     one fit is rendered for an explicit `--prove`.
  *   - `ambiguous`: a match with several diff calls in the round, or with zero / several fitting registry modes. Fail
  *     closed: the candidate list is rendered for an explicit `--prove <oracle> --mode <mode>`.
  *   - `none`: anything else (no diff, a failed round, a same-persona diff, a non-`2xx` control, any other status).
@@ -21,10 +25,11 @@ import type {
   AutoSettleCandidate,
   CrossPrincipalMatch,
   DeniedProbeStatus,
+  DestructiveHoldCause,
   ExploreAutoSettle,
 } from '../../core/ports/explore-auto-settle.ts'
 import { NO_AUTO_SETTLE } from '../../core/ports/explore-auto-settle.ts'
-import { canonicalMethod } from '../../core/http/method-semantics.ts'
+import { canonicalMethod, isStateChangingMethod } from '../../core/http/method-semantics.ts'
 import { kernelRoute } from '../../core/url/route-shape.ts'
 import {
   witnessedPersonaPairings,
@@ -48,6 +53,8 @@ interface AutoSettleRoundFacts {
   readonly mintKindOf: (handle: string) => string | undefined
   /** The run's attested persona facts (`capabilityPersonaFactsOf`). */
   readonly personas: readonly CapabilityPersonaFact[]
+  /** How many of the round's `afterEach` restores reported a failure (`cleanup_warnings`). */
+  readonly cleanupWarnings: number
 }
 
 type CallReading =
@@ -126,6 +133,22 @@ function readCall(call: DiffCallRecord, f: AutoSettleRoundFacts): CallReading {
   return { kind: 'match', match, candidates }
 }
 
+/** A recorded request the target committed: a state-changing method answered `2xx`. */
+const committedWrite = (ex: RecordedProveExchange): boolean =>
+  isStateChangingMethod(ex.method) && is2xx(ex.status)
+
+/**
+ * Why replaying the round would repeat a state mutation it did not own (`null`: safe to promote). Read from host facts
+ * only: the cleanup failure count, the recorded methods / statuses, and the diff calls' bound `victimSetup` arms.
+ */
+function destructiveHoldOf(f: AutoSettleRoundFacts): DestructiveHoldCause | null {
+  if (f.cleanupWarnings > 0) return 'cleanup_warnings'
+  if (!f.exchanges.some(committedWrite)) return null
+  const setupIds = new Set(f.calls.flatMap(c => (c.victimSetup === null ? [] : [c.victimSetup])))
+  const createdOwnState = f.exchanges.some(e => setupIds.has(e.exchangeId) && committedWrite(e))
+  return createdOwnState ? null : 'preexisting_state_mutation'
+}
+
 /** The round's auto-settlement reading (see the module doc). */
 function autoSettleOfRound(f: AutoSettleRoundFacts): ExploreAutoSettle {
   if (!f.ok || f.calls.length === 0) return NO_AUTO_SETTLE
@@ -140,7 +163,9 @@ function autoSettleOfRound(f: AutoSettleRoundFacts): ExploreAutoSettle {
   const only = matches.length === 1 && f.calls.length === 1 ? matches[0]! : null
   if (only !== null && only.candidates.length === 1) {
     const [c] = only.candidates as [AutoSettleCandidate]
-    return { kind: 'promote', oracle: c.oracle, mode: c.mode, op: c.op, match: only.match }
+    const fit = { oracle: c.oracle, mode: c.mode, op: c.op, match: only.match }
+    const cause = destructiveHoldOf(f)
+    return cause === null ? { kind: 'promote', ...fit } : { kind: 'held_destructive', cause, ...fit }
   }
   const seen = new Set<string>()
   const candidates = matches
@@ -157,15 +182,19 @@ function autoSettleOfRound(f: AutoSettleRoundFacts): ExploreAutoSettle {
   }
 }
 
-/** The reading of an explore round the host opened: its exchanges, mint ledger and the run's attested personas. */
+/**
+ * The reading of an explore round the host opened: its exchanges, mint ledger, `afterEach` cleanup failures and the
+ * run's attested personas.
+ */
 export function autoSettleOfExploreRound(
   core: Pick<ProveHostCore, 'personaMap'>,
   state: Pick<RoundState, 'exchanges' | 'mints'>,
-  ok: boolean,
+  round: { readonly ok: boolean; readonly cleanupWarnings: number },
   calls: readonly DiffCallRecord[],
 ): ExploreAutoSettle {
   return autoSettleOfRound({
-    ok,
+    ok: round.ok,
+    cleanupWarnings: round.cleanupWarnings,
     calls,
     exchanges: state.exchanges,
     mintKindOf: handle => state.mints.get(handle)?.kind,

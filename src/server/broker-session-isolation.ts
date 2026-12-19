@@ -180,7 +180,9 @@ export function roundSessionBrokerHandle(sessionKey: string): string {
  *  - an explicit distinct named `session` without `sessionGroupRole` (structural only: the label text is never read).
  *
  * Skips anonymous requests, explicit `authMutation` probes, `cleanup` requests, synchronized race bursts, and
- * round-scoped jar handles (`roundJarSessionHandle`): those isolate only the jar, never the upstream login.
+ * round-scoped jar handles (`roundJarSessionHandle`): those isolate only the jar, never the upstream login. An
+ * `authMutation` probe thus rides the shared persona session, which the session shield keeps closed to every
+ * session-destructive route (`sessionGuardOutcome`: a mutated credential is never a shield opt-in).
  */
 export function resolveIsolatedSessionKey(
   req: {
