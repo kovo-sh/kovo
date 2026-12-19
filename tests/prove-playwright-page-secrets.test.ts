@@ -303,7 +303,10 @@ describe('owner.secret(...) in user.newPage() fills', () => {
       })
     })
     await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-    t.after(() => server.close())
+    t.after(() => {
+      server.closeAllConnections()
+      server.close()
+    })
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     const submit = async (fields: URLSearchParams) => {
       const res = await fetch(`${origin}/login`, { method: 'POST', body: fields })
