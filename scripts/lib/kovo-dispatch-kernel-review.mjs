@@ -199,10 +199,14 @@ export function branchChangedFiles(
   branch,
   { base = KERNEL_REVIEW_BASE, spawnSync = nodeSpawnSync } = {},
 ) {
-  const r = spawnSync('git', ['-C', repoRoot, 'diff', '--no-renames', '--name-only', `${base}...${branch}`], {
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  })
+  const r = spawnSync(
+    'git',
+    ['-C', repoRoot, 'diff', '--no-renames', '--name-only', `${base}...${branch}`],
+    {
+      encoding: 'utf8',
+      maxBuffer: 64 << 20,
+    },
+  )
   if (r.status !== 0) return null
   return String(r.stdout ?? '')
     .split('\n')
