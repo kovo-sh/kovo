@@ -26,7 +26,11 @@ test('a burst of 121 live suites receipts within the 60m window is kept whole', 
 
 test('under the high-water mark expired rows stay (the no_ticket_attestation:expired diagnosis)', () => {
   const rows = [row(1, ATTESTATION_WINDOW_MS + 1), row(2, 1000)]
-  assert.deepEqual(retainReceiptRows(rows, window(511)), { kept: rows, evicted: 0, liveOverflow: 0 })
+  assert.deepEqual(retainReceiptRows(rows, window(511)), {
+    kept: rows,
+    evicted: 0,
+    liveOverflow: 0,
+  })
 })
 
 test('past the high-water mark only expired rows go; live rows of every coverage survive, even past it', () => {

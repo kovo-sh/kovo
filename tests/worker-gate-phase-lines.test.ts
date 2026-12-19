@@ -11,10 +11,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { extractMergeErrorSummary } from '../scripts/lib/kovo-dispatch-results.mjs'
 import { classifyGatePhases, parseFailedPhases } from '../scripts/lib/merge-gate-phases.mts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const { extractMergeErrorSummary } = (await import(
+  '../scripts/lib/kovo-dispatch-results.mjs' as string
+)) as { extractMergeErrorSummary: (text: string, maxLines?: number) => string }
 
 /** worker-gate.sh's `step` + `phase_secs` .. `phase_summary` definitions, verbatim. */
 function phaseFunctions(): string {
@@ -23,7 +25,10 @@ function phaseFunctions(): string {
   const start = lines.findIndex(l => l === 'phase_secs() {')
   const summary = lines.findIndex(l => l === 'phase_summary() {')
   const end = lines.findIndex((l, i) => i > summary && l === '}')
-  assert.ok(step && start >= 0 && summary > start && end > summary, 'worker-gate.sh phase functions found')
+  assert.ok(
+    step && start >= 0 && summary > start && end > summary,
+    'worker-gate.sh phase functions found',
+  )
   return [step, ...lines.slice(start, end + 1)].join('\n')
 }
 

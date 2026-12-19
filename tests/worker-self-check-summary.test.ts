@@ -25,18 +25,34 @@ function checkout(t: { after(fn: () => void): void }, o: { oxfmt: number; ratche
     writeFileSync(join(dir, rel), body)
   }
   mkdirSync(join(dir, 'scripts'), { recursive: true })
-  copyFileSync(join(ROOT, 'scripts/worker-self-check.sh'), join(dir, 'scripts/worker-self-check.sh'))
+  copyFileSync(
+    join(ROOT, 'scripts/worker-self-check.sh'),
+    join(dir, 'scripts/worker-self-check.sh'),
+  )
   put('scripts/lib/prefer-mise-node.sh', 'prefer_mise_node() { :; }\n')
   const fmt = Array.from({ length: 20 }, (_, i) => `oxfmt line ${i + 1}`)
   put('scripts/check-oxfmt-changed.mjs', stub(o.oxfmt ? fmt : ['oxfmt-changed: OK'], o.oxfmt))
   put('scripts/lib/pre-enqueue-static-ratchets.mts', stub(['ratchet: check-x drifted'], o.ratchets))
   put('node_modules/typescript/bin/tsc', stub([], 0))
-  put('scripts/lib/preflight-test-select.ts', stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0))
+  put(
+    'scripts/lib/preflight-test-select.ts',
+    stub([JSON.stringify({ mode: 'scoped', deferredTests: [], selectedTests: [] })], 0),
+  )
   put('scripts/kernel-manifest.json', JSON.stringify({ files: [] }))
   put('scripts/self-check-kernel-parity.sh', 'cat >/dev/null\n')
   const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
   git('init', '-q', '-b', 'main')
-  git('-c', 'user.email=t@example.test', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base')
+  git(
+    '-c',
+    'user.email=t@example.test',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  )
   put('src/changed.ts', 'export const x = 1\n')
   return dir
 }
@@ -64,7 +80,10 @@ test('real process: failed steps are named in FAILED_STEPS= with the last 15 lin
   assert.match(tail, /^ {3}\| oxfmt line 20$/m)
   assert.match(tail, /^ {3}\| oxfmt line 6$/m)
   assert.doesNotMatch(tail, /\| oxfmt line 5$/m, 'only the last 15 lines')
-  assert.match(tail, /^-- static ratchets \(pre-enqueue registry\) \(last 15 log lines\)\n {3}\| ratchet: check-x drifted$/m)
+  assert.match(
+    tail,
+    /^-- static ratchets \(pre-enqueue registry\) \(last 15 log lines\)\n {3}\| ratchet: check-x drifted$/m,
+  )
   assert.match(tail, /worker-self-check: FAILED in \d+s\s*$/)
 })
 

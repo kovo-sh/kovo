@@ -106,7 +106,10 @@ test('selectQuarantined: the tripped remote is quarantined; every remote tripped
     infra('b', 2),
     infra('b', 1),
   ]
-  const all = selectQuarantined([remote('a'), remote('b'), { name: 'local', local: true }], computeBreaker(rows, NOW))
+  const all = selectQuarantined(
+    [remote('a'), remote('b'), { name: 'local', local: true }],
+    computeBreaker(rows, NOW),
+  )
   assert.deepEqual(
     all.quarantined.map(q => q.node),
     ['a'],
@@ -127,14 +130,20 @@ test('drainUnhealthyGateNodes: drops gateDisabled nodes and quarantined hosts wi
     kept.map(n => n.name),
     ['b'],
   )
-  assert.match(lines.join('\n'), /^POOL_HOST_QUARANTINED node=a failures=3\/3 \(100%\) consecutive=3 window_ms=1800000 /m)
+  assert.match(
+    lines.join('\n'),
+    /^POOL_HOST_QUARANTINED node=a failures=3\/3 \(100%\) consecutive=3 window_ms=1800000 /m,
+  )
   const onlyA = drainUnhealthyGateNodes([remote('a')], { env, say: l => lines.push(l), now: NOW })
   assert.deepEqual(
     onlyA.map(n => n.name),
     ['a'],
     'the only remote fails open',
   )
-  assert.match(lines.at(-1) ?? '', /^POOL_HOST_QUARANTINE_FAIL_OPEN node=a .*reason=every_gate_host_tripped/)
+  assert.match(
+    lines.at(-1) ?? '',
+    /^POOL_HOST_QUARANTINE_FAIL_OPEN node=a .*reason=every_gate_host_tripped/,
+  )
 })
 
 interface Sandbox {
@@ -203,7 +212,12 @@ test('real process: a degraded host is quarantined from gate picks; all hosts de
       reason: 'gate_infra_setup',
     }))
   const ledger = join(sb.gate, 'gate-worker-health.jsonl')
-  writeFileSync(ledger, rows('kovo-test-a').map(r => `${JSON.stringify(r)}\n`).join(''))
+  writeFileSync(
+    ledger,
+    rows('kovo-test-a')
+      .map(r => `${JSON.stringify(r)}\n`)
+      .join(''),
+  )
   for (const job of ['merge-gate', 'pre-enqueue-check']) {
     const r = pick(sb, job, ['--node-name', 'kovo-test-a'])
     assert.notEqual(r.out.action, 'place', `${job} never places on the quarantined host`)

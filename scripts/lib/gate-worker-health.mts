@@ -335,8 +335,7 @@ export function computeBreaker(rows: readonly HealthRow[], now: number): Breaker
       const consecutive = ordered.length - 1 - lastPass
       const tripped =
         fails.length >= BREAKER_TRIP_FAILURES &&
-        (consecutive >= BREAKER_TRIP_FAILURES ||
-          fails.length / ordered.length >= BREAKER_TRIP_RATE)
+        (consecutive >= BREAKER_TRIP_FAILURES || fails.length / ordered.length >= BREAKER_TRIP_RATE)
       return {
         node,
         events: ordered.length,
@@ -372,7 +371,8 @@ export function selectQuarantined(
     const health = breaker.find(b => b.tripped && matchesNode(n, b.node))
     return health ? [{ node: n.name, health }] : []
   })
-  if (!tripped.length || tripped.length < remotes.length) return { quarantined: tripped, failOpen: null }
+  if (!tripped.length || tripped.length < remotes.length)
+    return { quarantined: tripped, failOpen: null }
   const failOpen = tripped.toSorted((a, b) => healthier(a.health, b.health))[0]
   return { quarantined: tripped.filter(q => q !== failOpen), failOpen }
 }
@@ -418,10 +418,19 @@ export function drainUnhealthyGateNodes<N extends GateNodeLike>(
 export function recordGateHostFault(
   res: { readonly fallbackLocal: boolean; readonly reason: string },
   node: string,
-  { env = process.env, say = stderrSay, now = Date.now() }: { env?: Env; say?: Say; now?: number } = {},
+  {
+    env = process.env,
+    say = stderrSay,
+    now = Date.now(),
+  }: { env?: Env; say?: Say; now?: number } = {},
 ): boolean {
   if (!res.fallbackLocal || !isHostInfraReason(res.reason)) return false
-  const row: HealthRow = { kind: 'gate_infra', at: new Date(now).toISOString(), node, reason: res.reason }
+  const row: HealthRow = {
+    kind: 'gate_infra',
+    at: new Date(now).toISOString(),
+    node,
+    reason: res.reason,
+  }
   appendHealthRows(gateStateDir(env), [row], say)
   return true
 }

@@ -69,7 +69,11 @@ export function withoutInventoryLines(text: string): string {
     .join('\n')
 }
 
-const splitLabels = (list: string) => list.split(';').map(l => l.trim()).filter(Boolean)
+const splitLabels = (list: string) =>
+  list
+    .split(';')
+    .map(l => l.trim())
+    .filter(Boolean)
 
 /**
  * worker-gate output -> failing phases: the last FAILED_PHASES line (status FAIL when unknown) plus the first
