@@ -6,6 +6,8 @@
  * address as an ancestor of the node, and a cross-origin reference or an ambiguous ledger chain claims nothing.
  * OB-W2A prep 5: `selectBoundObjectLeg` picks the ONE object the probe binds (the node, or one promoted owner-minted
  * container) and names its leg; two addressed containers, a foreign-held container id or an unaddressed node veto.
+ * OB-W2A prep 6: a slot-free collection read whose listing holds the canary ON the node selects it (`listed_read`); a
+ * canary riding another record, a node-naming / canary-sending / non-read / refused / early or foreign-held listing never.
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -398,4 +400,67 @@ test('selector: a probe addressing two leg-named containers binds neither (ambig
   const arms: Arm[] = [org, boardMint, mint, probe('/orgs/org5/boards/brd9k2x')]
   const { leg } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
   assert.equal(leg.kind === 'vetoed' ? leg.veto : leg.leg, 'ambiguous')
+})
+
+const cardMint: Arm = {
+  id: 'mint',
+  who: 'alice',
+  method: 'POST',
+  target: '/cards',
+  status: 201,
+  response: JSON.stringify({ id: 'crd4m7q', text: CANARY }),
+}
+const listing = (records: readonly unknown[], over: Partial<Arm> = {}): Arm => ({
+  ...probe('/cards'),
+  response: JSON.stringify(records),
+  ...over,
+})
+const OWN = { id: 'mlr1x', text: 'own card' }
+const LISTED = { id: 'crd4m7q', text: CANARY }
+const vetoOf = (arms: readonly Arm[]): string => {
+  const { leg } = pick(arms, { node: 'crd4m7q', mint: 'mint', shows: ['mint'] })
+  return leg.kind === 'vetoed' ? leg.veto : leg.leg
+}
+
+test('prep 6 selector: a slot-free collection read listing the node canary record selects the node (listed_read)', () => {
+  const { leg, row } = pick([cardMint, listing([OWN, LISTED])], {
+    node: 'crd4m7q',
+    mint: 'mint',
+    shows: ['mint'],
+  })
+  assert.equal(leg.kind, 'selected')
+  if (leg.kind !== 'selected') return
+  assert.deepEqual(
+    [leg.leg, leg.node, leg.nodeMint, leg.address, leg.anchors],
+    ['listed_read', key('crd4m7q'), row('mint'), { plane: 'listing' }, []],
+  )
+})
+
+test('prep 6 selector: an id-less listed row whose node is the canary itself selects it', () => {
+  const page = `<table><tr><td>own lead</td></tr><tr><td>${CANARY}</td></tr></table>`
+  const create: Arm = { id: 'mint', who: 'alice', method: 'POST', target: '/leads', status: 302 }
+  const read: Arm = { ...probe('/leads'), response: page, contentType: 'text/html' }
+  const { leg } = pick([create, read], { node: CANARY, mint: 'mint', shows: ['mint'] })
+  assert.equal(leg.kind === 'selected' ? leg.leg : leg.veto, 'listed_read')
+})
+
+test('prep 6 selector: a listing whose canary rides another record never selects the node', () => {
+  const swapped = [
+    { id: 'oth7', text: CANARY },
+    { id: 'crd4m7q', text: 'card' },
+  ]
+  assert.equal(vetoOf([cardMint, listing(swapped)]), 'not_addressed')
+})
+
+test('prep 6 selector: a listing read that names the node, sends the canary or is not a read never selects it', () => {
+  assert.equal(vetoOf([cardMint, listing([LISTED], { target: '/cards?q=crd4m7q-x' })]), 'not_addressed')
+  assert.equal(vetoOf([cardMint, listing([LISTED], { target: `/cards?q=${CANARY}` })]), 'not_addressed')
+  assert.equal(vetoOf([cardMint, listing([LISTED], { method: 'POST' })]), 'not_addressed')
+  assert.equal(vetoOf([cardMint, listing([LISTED], { status: 403 })]), 'not_addressed')
+})
+
+test('prep 6 selector: a listing before the owner mint, or a node a non-owner holds, never selects it', () => {
+  assert.equal(vetoOf([listing([LISTED]), cardMint]), 'not_addressed')
+  const peek: Arm = { ...listing([LISTED]), id: 'peek', target: '/cards/feed' }
+  assert.equal(vetoOf([cardMint, listing([OWN, LISTED]), peek]), 'not_addressed')
 })

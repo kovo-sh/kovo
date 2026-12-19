@@ -3509,6 +3509,15 @@ const replayChunkCases = (chunk: number): readonly Case[] =>
   replayCases.slice(chunk * REPLAY_CHUNK_SIZE, (chunk + 1) * REPLAY_CHUNK_SIZE)
 /** Worker-thread entry (`ModuleWorkerPool`): replay chunk `chunk` (first pass + FP second pass) in this thread. */
 export const replayParityChunk = (chunk: number): ReturnType<typeof replayChunk> => replayChunk(replayChunkCases(chunk))
+/**
+ * OB-W2A prep 6 worker entry (`tests/kernel-graph-shadow-parity.test.ts`): every pinned tenancy-canary TP case and a
+ * thunk replaying it through `tenancyVerdict` (the same input this suite pins), so a worker can observe the canary's
+ * bound-object selections case by case.
+ */
+export const tenancyTpReplays = (): readonly { readonly id: string; readonly replay: () => boolean }[] =>
+  replayCases
+    .filter(c => c.side === 'tp' && (TENANCY_CASE_RE.test(c.id) || hasTenancyPin(c, TENANCY_PINS)))
+    .map(c => ({ id: c.id, replay: () => tenancyVerdict(c).confirmed }))
 
 test('mk-c0 parity pin: every FP signature pin names a pinned FP corpus case', () => {
   const fpIds = new Set(replayCases.filter(c => c.side === 'fp').map(c => c.id))

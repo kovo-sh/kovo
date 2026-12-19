@@ -12,11 +12,16 @@
  *   3. 0 false positives: no clean-twin `fp` pin binds, and every `tp` twin still binds (no recall bought or lost);
  *   4. 0 pin diff: every shadow case keeps its legacy rejection pinned, and every pin-signature file still names a
  *      live corpus case with a non-empty signature (`tests/kernel-parity-pin.test.ts` replays the signatures).
+ * OB-W2A prep 6: beyond the synthetic pins, every REAL tenancy-canary TP of the corpus is replayed through the live
+ * canary (`tenancyTpReplays`) with its `selectBoundObjectLeg` calls recorded (`helpers/bound-leg-spy.ts`): every
+ * confirmed TP whose node reaches the graph selects that very node (0 `not_addressed` / `ambiguous` / `foreign_held`
+ * vetoes, 0 other-object selections), so an exclusive cutover onto the selector loses no real TP.
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
+import { Worker } from 'node:worker_threads'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import {
   dbPlantedObjectHandle,
@@ -488,4 +493,58 @@ test('OB-W2A prep 5 selector: the selection binds 0 clean twins (strict 0.0% FP)
 test('OB-W2A prep 5 selector: every selection replays byte-identically (pure)', () => {
   const drift = selectedRows.filter(d => selectedOf(d.row) !== d.graph)
   assert.deepEqual(drift.map(fmtSelected), [])
+})
+
+interface RealTpRow {
+  readonly id: string
+  readonly confirmed: boolean
+  readonly selections: readonly { readonly outcome: string; readonly legacyNode: boolean }[]
+}
+
+/**
+ * Replays every real tenancy TP in a worker whose `object-binding-legs` import from the canary is the spy: the worker
+ * registers the resolve hook first (a worker never runs `--import` preloads), then loads the canary through it.
+ */
+function replayRealTenancyTps(): Promise<readonly RealTpRow[]> {
+  const boot = `const { parentPort, workerData } = require('node:worker_threads')
+import(workerData.hooks).then(() => Promise.all([import(workerData.spy), import(workerData.parity)])).then(([spy, parity]) => {
+  parentPort.postMessage(parity.tenancyTpReplays().map(({ id, replay }) => {
+    spy.takeBoundLegSelections()
+    const confirmed = replay()
+    return { id, confirmed, selections: spy.takeBoundLegSelections() }
+  }))
+})`
+  const worker = new Worker(boot, {
+    eval: true,
+    execArgv: [],
+    workerData: {
+      hooks: new URL('./helpers/bound-leg-spy-hooks.ts', import.meta.url).href,
+      spy: new URL('./helpers/bound-leg-spy.ts', import.meta.url).href,
+      parity: new URL('./kernel-parity-pin.test.ts', import.meta.url).href,
+    },
+  })
+  return new Promise<readonly RealTpRow[]>((resolveRows, reject) => {
+    worker.once('message', (rows: readonly RealTpRow[]) => resolveRows(rows))
+    worker.once('error', reject)
+    worker.once('exit', code => reject(new Error(`real-TP replay worker exited with code ${code}`)))
+  }).finally(() => worker.terminate())
+}
+
+const selectionTag = (s: RealTpRow['selections'][number]): string =>
+  s.outcome.startsWith('vetoed:') || s.legacyNode ? s.outcome : `${s.outcome} (other node)`
+
+test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the graph selects its own node (0 lost)', async () => {
+  const rows = await replayRealTenancyTps()
+  assert.ok(rows.length > 0, 'no real tenancy TP was replayed')
+  assert.deepEqual(
+    rows.filter(r => !r.confirmed).map(r => r.id),
+    [],
+    'every replayed real tenancy TP confirms',
+  )
+  const reached = rows.filter(r => r.selections.length > 0)
+  assert.ok(reached.length > 0, 'no real tenancy TP reached the bound-object selector')
+  const lost = reached
+    .filter(r => r.selections.some(s => s.outcome.startsWith('vetoed:') || !s.legacyNode))
+    .map(r => `${r.id}: ${r.selections.map(selectionTag).join(', ')}`)
+  assert.deepEqual(lost, [], `${lost.length} of ${reached.length} real tenancy TPs lose their node`)
 })
