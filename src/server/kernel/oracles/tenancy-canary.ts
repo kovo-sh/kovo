@@ -58,7 +58,6 @@ import { priorRunGrantVeto, windowGrantVetoes } from './tenancy-prior-grant-scop
 import {
   createdObjectBinding,
   createdParentSubresourceId,
-  plantedRowPk,
   type AnchorBinding,
   withOwnIdAlias,
 } from './tenancy-created-id.ts'
@@ -1464,7 +1463,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const uc = unauth ? assessUnauthClaim(anchor, anchorFact, probe, probeFact, input) : null
   if (uc?.kind === 'reject') return fail(uc.code, 'unauth', ev)
   const made = unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input, peer) // W10
-  const fallbackId = subId ?? made?.id ?? uc?.id ?? plantedRowPk(graph, input, victimMint, anchor) // SWEEP2 / W5-L3
+  const fallbackId = subId ?? made?.id ?? uc?.id // CC-W1D: no seed-planted row pk custody
   const anchorBound = anchorBinding(graph, anchor, input, isBaseline, fallbackId, pending, peer) // R3-05
   const bind = withOwnIdAlias(graph, input, anchor, isBaseline || unauth || peer, anchorBound) // GEN10-W2
   const victimId = bind.id

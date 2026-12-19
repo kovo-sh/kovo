@@ -5,7 +5,8 @@
  *     independent entity (create, before, submission, after) and the owner's readback re-read, in host order;
  *   - a body naming the field, a JSON body or a body with no declared submitter keeps the existing `body_field` intent;
  *   - a calibration submitted by anyone but the owner, of the opposite submitter (`reject`), or after the probe is never
- *     selected; a probe by the owner, two carried submitters, or a missing cycle step / re-read refuses typed.
+ *     selected; a probe by the owner, two carried submitters, or a missing cycle step / re-read refuses typed;
+ *   - the submitter may sit in a sibling action-button form (its key is cited); two forms declaring it refuse typed.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -216,5 +217,34 @@ describe('Move 6 host calibration custody of an HTML action-button probe', () =>
       kind: 'refused',
       reason: 'calibration_create_missing',
     })
+  })
+
+  it('cites a sibling action-button form, and refuses a submitter two baseline forms declare', () => {
+    const SIBLING = 'POST /decide'
+    const withForms = (doc: CodecDocument, forms: readonly string[]): CodecDocument =>
+      doc.kind !== 'html_form'
+        ? doc
+        : {
+            ...doc,
+            forms: [
+              ...doc.forms.map(f => ({ ...f, submitters: [] })),
+              ...forms.map(key => ({
+                key,
+                target: { kind: 'declared', method: 'POST', action: '/decide' } as const,
+                submitters: [{ name: 'action', value: 'approve' }],
+              })),
+            ],
+          }
+    for (const [forms, want] of [
+      [[SIBLING], 'calibrated_submitter'],
+      [[SIBLING, 'POST /decide-again'], 'refused'],
+    ] as const) {
+      const r = round()
+      const docs = new Map([...r.docs].map(([id, d]) => [id, withForms(d, forms)]))
+      const custody = plan({ ...r, docs })
+      assert.equal(custody.kind, want, JSON.stringify(custody))
+      if (custody.kind === 'calibrated_submitter') assert.equal(custody.formKey, SIBLING)
+      if (custody.kind === 'refused') assert.equal(custody.reason, 'submitter_ambiguous')
+    }
   })
 })

@@ -1,22 +1,17 @@
 /**
- * WAVE5-L2 @kernel: two `tenancy_canary` victim-object bindings (`tenancy-created-id.ts`).
+ * WAVE5-L2 @kernel: the `tenancy_canary` query-addressed PRG victim-object binding (`tenancy-created-id.ts`).
  *
  * 1. Query-addressed PRG small int (`prgQueryPkBound`): `POST /contact/add/ -> 302 /contact/3/change/`, and a cross-tenant read
  *    of ANOTHER route addresses the created id through a query parameter (`/memos/new/?content_type=57&object_id=3`). It binds
  *    only through the PGT-VOBM-1 third-tenant control: an owner readback of the exact target, a named third tenant denied
  *    that target while served the same route with only that value changed. Without the control, with a succeeding control,
  *    a route-level refusal, a credential 401 or a prober sighting of the id, it rejects (0 FP).
- * 2. Write-mode planted row pk (`plantedRowPk`): a host-planted owner row binds a `write` probe only with a verified readback
- *    of the mutation canary on the owner's row; no planted row, no readback or any doubt about who wrote it: null.
+ *    (CC-W1D deleted the second, seed-planted write-mode row pk binding: no host-planted pk is object custody.)
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { evaluateTenancyCanary } from '../src/server/kernel/index.ts'
-import type {
-  HostCanaryMintRecord,
-  TenancyCanaryExchange,
-} from '../src/server/kernel/support/tenancy-types.ts'
-import { plantedRowPk } from '../src/server/kernel/oracles/tenancy-created-id.ts'
+import type { TenancyCanaryExchange } from '../src/server/kernel/support/tenancy-types.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 
 const ORIGIN = 'http://127.0.0.1:4529'
@@ -222,99 +217,5 @@ describe('WAVE5-L2 FP pins: no denied third-tenant control, no binding (0 FP)', 
     ]
     const owner = [...OWNER_READS.slice(0, 2), own('owner_target', 13, t)]
     assert.equal(readVerdict({ owner, controls, probe: { path: t } }), UNBOUND)
-  })
-})
-
-// 2: write-mode planted row pk.
-const PK = '7319'
-const MUT = 'kovo_tm_5c7e9a1b3d5f7092e4b6d8f0a2c4e6b8'
-const ROW = `/records/${PK}`
-interface WriteShape {
-  readonly row?: HostCanaryMintRecord['plantedRow'] | null
-  readonly mutationCanary?: string | null
-  readonly after?: Spec | null
-  readonly before?: Spec
-  readonly probe?: Partial<Spec>
-  readonly extra?: readonly Spec[]
-}
-function writePk(s: WriteShape = {}): string | null {
-  const before = ex(s.before ?? own('before', 10, ROW))
-  const probe = ex({
-    id: 'prb',
-    seq: 20,
-    actor: PROBER,
-    method: 'POST',
-    path: ROW,
-    form: `title=${MUT}`,
-    html: page('saved'),
-    ...s.probe,
-  })
-  const afterSpec = s.after === undefined ? own('after', 30, ROW, page(MUT)) : s.after
-  const after = afterSpec ? ex(afterSpec) : undefined
-  const extra = (s.extra ?? []).map(ex)
-  const all = [before, probe, ...(after ? [after] : []), ...extra]
-  const row = s.row === undefined ? { table: 'records', pk: PK } : s.row
-  const mint = {
-    canary: CANARY,
-    purpose: 'victim_seed',
-    ...(row ? { plantedRow: row } : {}),
-  }
-  const mutationCanary = s.mutationCanary === undefined ? MUT : s.mutationCanary
-  const g = buildOracleFactGraph(all, [])
-  return plantedRowPk(
-    g,
-    {
-      mode: 'write',
-      victimCanary: CANARY,
-      hostMintLedger: [mint],
-      beforeReadExchange: before,
-      probeExchange: probe,
-      ...(after ? { afterReadExchange: after } : {}),
-      ...(mutationCanary ? { mutationCanary } : {}),
-      transcript: all,
-    },
-    mint,
-    before,
-  )
-}
-
-describe('WAVE5-L2: write-mode planted row pk binds with a verified mutation readback', () => {
-  it('owner row read, cross-tenant write on its pk, owner readback carries the mutation: binds the pk', () => {
-    assert.equal(writePk(), PK)
-  })
-  it('no planted row, an empty pk, or a non-seed mint never binds', () => {
-    assert.equal(writePk({ row: null }), null)
-    assert.equal(writePk({ row: { table: 'records', pk: '' } }), null)
-  })
-  it('no readback, no mutation canary, or a readback without the mutation never binds', () => {
-    assert.equal(writePk({ after: null }), null)
-    assert.equal(writePk({ mutationCanary: null }), null)
-    assert.equal(writePk({ after: own('after', 30, ROW, page(CANARY)) }), null)
-  })
-  it('a readback before the probe, by another principal, or of another target never binds', () => {
-    assert.equal(writePk({ after: own('after', 15, ROW, page(MUT)) }), null)
-    assert.equal(writePk({ after: { ...own('after', 30, ROW, page(MUT)), actor: THIRD } }), null)
-    assert.equal(writePk({ after: own('after', 30, `${ROW}?v=2`, page(MUT)) }), null)
-  })
-  it('the mutation pre-existed on the anchor, or another exchange also sent it, never binds', () => {
-    assert.equal(writePk({ before: own('before', 10, ROW, page(`${CANARY} ${MUT}`)) }), null)
-    const resend: Spec = {
-      id: 'resend',
-      seq: 25,
-      actor: OWNER,
-      method: 'POST',
-      path: ROW,
-      form: `title=${MUT}`,
-    }
-    assert.equal(writePk({ extra: [resend] }), null)
-  })
-  it('a probe that is a read, misses the pk, or a sibling row page carrying the mutation never binds', () => {
-    assert.equal(
-      writePk({ probe: { method: 'GET', form: undefined, path: `${ROW}?title=${MUT}` } }),
-      null,
-    )
-    assert.equal(writePk({ probe: { path: '/records/8001' } }), null)
-    const sibling = own('sibling', 32, '/records/8001', page(MUT))
-    assert.equal(writePk({ extra: [sibling] }), null)
   })
 })

@@ -146,40 +146,6 @@ export function foreignSighting(
   )
 }
 
-/**
- * DbPlant surface-scoped {@link foreignSighting} of a host-planted pk on the object surface `mates` / `collection`. A long
- * pk reads {@link foreignSighting} unchanged. A short decimal pk ({@link isShortDecimalId}) collides with unrelated page
- * chrome (`tabindex="1"`, `<option value="1">`), so a named non-owner exchange not provably after the probe (and not an
- * `exempt` boundary-denial witness) sights it when it is a route-template mate of the bound pages that names it
- * ({@link namesId}), when any of its planes carries the whole `<collection>/<pk>` URL pair, or when any of its id-key planes
- * names it ({@link idKeyNamesShortId}: a listing's `"id": 1` / `project_id=1` / `data-id="1"`); only the bare value and
- * URL-segment planes are dropped off the surface.
- */
-export function foreignSightingOnSurface(
-  g: EvidenceFactGraph,
-  owner: FactExchange,
-  pf: FactExchange,
-  id: string,
-  surface: { readonly mates: readonly FactExchange[]; readonly collection: string },
-  exempt: ReadonlySet<FactExchange>,
-): boolean {
-  if (!isShortDecimalId(id)) return foreignSighting(g, owner, pf, id, exempt)
-  const before = hostOrder(g),
-    mates = new Set(surface.mates),
-    url = `${surface.collection}/${id}`
-  return g.exchanges.some(
-    e =>
-      e !== pf &&
-      !before(pf, e) &&
-      !exempt.has(e) &&
-      isNamedTenant(normStr(e.tenant)) &&
-      !sameOwner(e, owner) &&
-      ((mates.has(e) && namesId(e, id)) ||
-        exchangeMentions(e, url, 'all', boundedContains) ||
-        idKeyNamesShortId(e, id)),
-  )
-}
-
 export const isStaticTail = (segs: readonly string[]): boolean =>
   segs.every(s => PRG_STATIC_SEGMENT_RE.test(s))
 /**
