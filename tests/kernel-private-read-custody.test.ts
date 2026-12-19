@@ -49,7 +49,12 @@ const get = (who: string | null, path: string, status: number, body: unknown): R
 
 /** Seals `raws` in host order and returns the projection plus one arm per exchange. */
 function seal(raws: readonly Raw[]) {
-  const exchanges = raws.map((r, i) => ({ origin: ORIGIN, ...r, exchangeId: `ex-${i + 1}`, seq: i + 1 }))
+  const exchanges = raws.map((r, i) => ({
+    origin: ORIGIN,
+    ...r,
+    exchangeId: `ex-${i + 1}`,
+    seq: i + 1,
+  }))
   const facts = buildEvidenceFactGraph({ exchanges }).exchanges
   const p = projectFactEvidence(facts, sealLiveEvidenceView)
   assert.ok(p)
@@ -157,7 +162,9 @@ describe('private-read custody R2: non-owner-only taint', () => {
   })
 
   test('FP: a custodian credential with an extra atom never binds (shared atom is unobserved, fail closed)', () => {
-    const mixed = read({ cookie: 'sid=admin; tz=utc' }, '/api/payroll', 200, { rows: [{ pay: 91000 }] })
+    const mixed = read({ cookie: 'sid=admin; tz=utc' }, '/api/payroll', 200, {
+      rows: [{ pay: 91000 }],
+    })
     rejects(staffCase([mixed]), 'value_held_by_non_owner')
   })
 })

@@ -26,20 +26,10 @@ import {
   compoundTenantParentSwap,
   type CompoundSwapMode,
   type CompoundSwapPorts,
-  parentTenantSwapSlot,
   type ParentTenantPorts,
-  plantedRowIdentity,
-  type PlantedRowMint,
   queryPkKey,
-  queryPkValue,
   queryPkWitnesses,
   type QueryPkPorts,
-  scopeSwappedTarget,
-  swappedSegments,
-  templateMates,
-  targetSegments,
-  terminalOnlySegment,
-  terminalSegment,
 } from '../support/planted-row-target.ts'
 import { exchangeNamesCreatedLocation, foldStatus } from '../support/typed-outcome.ts'
 import {
@@ -56,7 +46,6 @@ import {
   createsInto,
   filledPrgObject,
   foreignSighting,
-  foreignSightingOnSurface,
   hostOrder,
   htmlAnchorReadId,
   htmlReadbackHolds,
@@ -73,19 +62,13 @@ import {
   queryParams,
   responseCarries,
   responseMayCarry,
-  responseText,
   sealedRef,
   type CreatedObjectBinding,
   type PrgBindingInput,
   type PrgObject,
   wizardCommitPrgObject,
 } from './tenancy-created-id-html-read.ts'
-import {
-  PUBLIC_TENANTS,
-  isAnonExchange,
-  isNamedTenant,
-  normStr,
-} from '../support/tenant-identity.ts'
+import { PUBLIC_TENANTS, isNamedTenant, normStr } from '../support/tenant-identity.ts'
 import {
   ambiguousTarget,
   isMethodOverridden,
@@ -813,154 +796,6 @@ function sealedQueryPairs(f: FactExchange): readonly (readonly [string, string])
   return q?.ok ? q.value : null
 }
 
-/** The {@link plantedRowPk} input: the PRG binding input plus the mint ledger and the write probe's mutation canary. */
-type PlantedRowInput = PrgBindingInput & {
-  readonly hostMintLedger: readonly PlantedRowMint[]
-  readonly mutationCanary?: string
-}
-
-/**
- * SWEEP2-PLANT-ROW-PK-CUSTODY / C99 M1: a `victim_seed`'s host-planted row pk, the last-resort object id of an id-less
- * HTML / non-JSON record (after any in-round create id). Null on any doubt (pure wire facts only):
- *   1. another ledger record names the same `(table, pk)` row ({@link plantedRowIdentity}; another table's equal pk is no clash
- *      by itself, it is settled on the wire by 3);
- *   2. composite page: the owner anchor, the probe or the write's readback may carry ANY other ledger canary (planted or
- *      wire-minted), or its sealed body is unobservable (truncated / unsealed);
- *   3. template exclusivity: an exchange on the anchor's origin + template ({@link templateMates}) may carry another planted
- *      table's canary;
- *   4. sibling-pk exclusivity: an exchange there addressing another terminal pk may carry this mint's canary (or, `write`,
- *      the mutation canary);
- *   5. the pk is not the terminal (and only) segment of a >= 2-segment target the anchor and the authenticated probe share
- *      (path + query, only an attested `tenant_ref` scope may swap: {@link scopeSwappedTarget}; `targetsExactObject`), or a
- *      named non-owner principal saw it no later than the probe ({@link foreignSighting}).
- * `read` may also bind a PGT-VOBM-1 query pk or a VOBM-3 parent-tenant slot. WAVE5-L2 `write` binds only the path pk of 5
- * and only with a verified readback of the mutation on the owner's planted row ({@link mutationReadback}). Both may bind a
- * compound `tenant_ref` + parent-container swap ({@link compoundTenantParentSwap}); its short pk is foreign-sighted only on
- * its object surface ({@link foreignSightingOnSurface}: template mates and `<collection>/<pk>` URLs).
- * Invariants 3 and 4 read the route templates of the anchor, the probe (and the readback), and a sibling route wildcards the
- * swapped tenant-scope segments (a third tenant's scoped sibling page is page chrome too).
- */
-export function plantedRowPk(
-  graph: EvidenceFactGraph,
-  w: PlantedRowInput,
-  mint: PlantedRowMint,
-  anchor: OracleExchangeLike,
-): string | null {
-  const read = w.mode === 'read'
-  const row =
-    (read || w.mode === 'write') && mint.purpose === 'victim_seed' ? mint.plantedRow : undefined
-  const probe = w.probeExchange,
-    af = graph.exchangesById.get(oracleFactId(anchor)),
-    pf = graph.exchangesById.get(oracleFactId(probe))
-  if (!row || row.pk === '' || !af || !pf || isAnonExchange(probe)) return null
-  const pk = row.pk
-  const at = (x: OracleExchangeLike, f: FactExchange, terminal = true): boolean =>
-    targetSegments(x.path).length >= 2 &&
-    (!terminal || terminalOnlySegment(x.path, pk)) &&
-    targetsExactObject(x, pk, f, true)
-  const swap = (own: readonly string[], prb: readonly string[]) =>
-    tenantRefSegmentsMatch(own, prb, af, pf) // C101: J-N1 attested tenant-scope swap only
-  const pathBound =
-    scopeSwappedTarget(anchor.path, probe.path, swap) && at(anchor, af) && at(probe, pf)
-  const readback = read ? null : mutationReadback(graph, w, af, pf)
-  if (!read && !readback) return null // WAVE5-L2: a write binds its path pk (or compound swap) + readback only
-  const compound =
-    pathBound || !at(anchor, af, false) || !at(probe, pf, false)
-      ? null
-      : compoundSwap(
-          graph,
-          af,
-          pf,
-          pk,
-          read ? 'read' : 'write',
-          readback ? [readback] : [],
-          mint.canary,
-        )
-  if (!read && !pathBound && !compound) return null
-  const qk = read ? queryPkKey(af, pf, pk, sealedQueryPairs) : null // PGT-VOBM-1: `?<key>=<pk>`
-  const denials =
-    qk === null
-      ? null
-      : queryPkWitnesses(graph.exchanges, af, pf, qk, qPorts(graph, mint.canary, pk))
-  const nest =
-    pathBound || denials || compound
-      ? null
-      : parentTenantSwapSlot(graph.exchanges, af, pf, pk, ptPorts(graph, mint.canary, pk))
-  if (!pathBound && !denials && !nest && !compound) return null // VOBM-3: `/<tenantRef>/…/<pk>/<tail>` slot
-  const idSlot = nest?.idIndex ?? compound?.idIdx ?? null
-  const slot = (e: FactExchange) =>
-    qk !== null
-      ? queryPkValue(e, qk, sealedQueryPairs)
-      : idSlot !== null
-        ? (targetSegments(e.pathAndQuery)[idSlot] ?? null)
-        : terminalSegment(e.pathAndQuery)
-  const others = w.hostMintLedger.filter(r => r.canary !== mint.canary)
-  const id = plantedRowIdentity(row)
-  if (others.some(r => r.plantedRow !== undefined && plantedRowIdentity(r.plantedRow) === id))
-    return null
-  const pages = readback ? [af, pf, readback] : [af, pf]
-  const composite = (f: FactExchange): boolean =>
-    responseText(f) === null || others.some(r => responseMayCarry(f, r.canary))
-  if (pages.some(composite)) return null
-  const carries = (e: FactExchange, c: string): boolean =>
-    requestContainsLiteral(e, c) || responseMayCarry(e, c)
-  const foreignTable = others.filter(
-    r => r.plantedRow !== undefined && r.plantedRow.table !== row.table,
-  )
-  const scope = nest
-    ? new Set([nest.tenantIndex, nest.idIndex])
-    : compound
-      ? new Set([compound.tIdx, compound.idIdx, ...(compound.pIdx === null ? [] : [compound.pIdx])])
-      : swappedSegments(anchor.path, probe.path) // a third tenant's scope is a sibling too
-  const mates = [...new Set(pages.flatMap(f => templateMates(graph.exchanges, f, scope)))]
-  const owned = [mint.canary, ...(readback && w.mutationCanary ? [w.mutationCanary] : [])]
-  if (mates.some(e => foreignTable.some(r => carries(e, r.canary)))) return null
-  if (mates.some(e => slot(e) !== pk && owned.some(c => carries(e, c)))) return null
-  if (compound) {
-    const collection = targetSegments(af.pathAndQuery)[compound.idIdx - 1]!
-    const surface = { mates, collection }
-    return foreignSightingOnSurface(graph, af, pf, pk, surface, compound.witnesses) ? null : pk
-  }
-  return foreignSighting(graph, af, pf, pk, denials ?? undefined) ? null : pk
-}
-
-/**
- * WAVE5-L2: the verified readback of a `write` probe's mutation on the owner's planted row, else null. The probe is a
- * non-read whose request carries the mutation canary, host-ordered after the anchor; the after-read is an owner
- * ({@link sameOwner} with the anchor) substantive 2xx read of the anchor's exact origin and target, host-ordered after the
- * probe, whose sealed response carries the mutation canary the anchor may not carry. No exchange but the probe sent that
- * canary and no third principal (neither the owner nor the prober) was ever served it, so only the probe's write put it on
- * principal_b's row.
- */
-function mutationReadback(
-  graph: EvidenceFactGraph,
-  w: PlantedRowInput,
-  af: FactExchange,
-  pf: FactExchange,
-): FactExchange | null {
-  const mut = w.mutationCanary,
-    a = w.afterReadExchange,
-    rf = a && graph.exchangesById.get(oracleFactId(a)),
-    before = hostOrder(graph)
-  if (!mut || !rf || pf.isReadOperation || !requestContainsLiteral(pf, mut)) return null
-  const verified =
-    sameOwner(rf, af) &&
-    before(af, pf) &&
-    before(pf, rf) &&
-    rf.isReadOperation &&
-    isSubstantiveSuccess(rf) &&
-    rf.origin === af.origin &&
-    rf.pathAndQuery === af.pathAndQuery &&
-    responseCarries(rf, mut) &&
-    !responseMayCarry(af, mut) &&
-    !graph.exchanges.some(
-      e =>
-        (e !== pf && requestContainsLiteral(e, mut)) ||
-        (!sameOwner(e, af) && !sameOwner(e, pf) && exchangeMentions(e, mut, 'response')),
-    )
-  return verified ? rf : null
-}
-
 /**
  * WAVE5-L2 query-addressed PRG id (`read`): the probe carries the server-minted PRG id `o.id` (a small int included) as the
  * ONE whole value of a query parameter of any route ({@link queryPkKey}: never a path segment, no stray copy), corroborated
@@ -1040,7 +875,7 @@ const swapPorts = (
   idSegment: isIdSegment,
   staticSegment: s => isStaticTail([s]),
 })
-/** VOBM-3: {@link qPorts} plus the {@link parentTenantSwapSlot} surface, anonymous-refusal, commit and tenant-ref ports. */
+/** VOBM-3: {@link qPorts} plus the compound-swap surface, anonymous-refusal, commit and tenant-ref ports. */
 const ptPorts = (
   g: EvidenceFactGraph,
   canary: string,
