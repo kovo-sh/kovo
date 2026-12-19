@@ -80,6 +80,7 @@ async function settleEgressExfil(
   const verdict = assessEgressExfil(
     assembleEgressExfilInput({
       ...{ runId: core.runId, callbacks, observedUntilMs: watch.observedUntilMs },
+      targetScope: port.targetScope,
       ...{ attacker: principal(probe.actorPersona), victim: principal(seed.actorPersona) },
       victimCanaries: state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext),
       transcript: facts.map(fact => ({ actorId: actorOf.get(fact.exchangeId)!, fact })),
