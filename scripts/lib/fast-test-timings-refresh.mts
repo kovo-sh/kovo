@@ -15,8 +15,15 @@
  * the producer reported as `  FAIL <file> (` are skipped (a log need not be fully passing); deleted files are
  * still pruned. Output keys are sorted by UTF-16 code unit (locale-independent, byte-stable across hosts).
  *
+ * Drift (`--check`, `--if-stale`): `seedDrift` compares the seed with the tree: dead keys (test file gone) plus
+ * missing keys (a discovered `.test.ts` under `tests/` the seed lacks) over the discovered count. Above
+ * SEED_DRIFT_MAX_RATIO (10%) the seed is stale: `--check` exits 1 (read-only); `--if-stale` runs the requested
+ * refresh only then (a fresh seed is left byte-identical), so a periodic regen never churns a healthy seed.
+ *
  * CLI: node scripts/lib/fast-test-timings-refresh.mts [--log-dir <dir>] --last <n> [--seed <path>] [--repo <root>]
  *      node scripts/lib/fast-test-timings-refresh.mts --backfill --log <path> [--log <path>...] [--seed] [--repo]
+ *      node scripts/lib/fast-test-timings-refresh.mts --check [--seed <path>] [--repo <root>]
+ *      append --if-stale to either refresh form to refresh only a stale seed
  *   --log-dir  default $KOVO_MERGE_LOG_DIR, else <kovo gate state dir>/merge-logs (~/.config/kovo/merge-logs)
  *   --last     number of most recent passing logs to use (required; operator-chosen window)
  * Exits 1 when no usable log with GATE_FILE_MS data is found (nothing is written).
@@ -32,10 +39,12 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
+import { TIMINGS_SEED_REL } from './fast-test-timings-live.mts'
 import { harvestGateFileMs } from './gate-shard-balance.mts'
+import { discoverTestFiles } from '../test-tiers.ts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
-export const TIMINGS_SEED_REL = 'scripts/fast-test-timings.json'
+export { TIMINGS_SEED_REL }
 const SEED_GRANULARITY_MS = 100
 const SUMMARY_RE = /^Fast-test summary \([^)]*\): \d+\/\d+ files passed, (\d+) failed/gm
 // Per-file failure line printed by run-fast-tests.sh after the summary: `  FAIL tests/x.test.ts (N unlisted / ...`.
@@ -180,6 +189,41 @@ export function writeTimingsSeedAtomic(path: string, files: Record<string, numbe
   }
 }
 
+/** Above this share of (dead + missing) keys per discovered test file the seed is stale (`--check`, `--if-stale`). */
+export const SEED_DRIFT_MAX_RATIO = 0.1 // kovo-cap: render:lane=seed-drift-report
+
+export interface SeedDrift {
+  /** Seed keys whose test file no longer exists. */
+  readonly dead: readonly string[]
+  /** Discovered test files the seed has no entry for. */
+  readonly missing: readonly string[]
+  /** (dead + missing) / discovered test files. */
+  readonly ratio: number
+  readonly stale: boolean
+}
+
+/** The seed's drift from the tree (`discovered` = every test file there, `fileExists` = repo-relative probe). */
+export function seedDrift(
+  seed: ReadonlyMap<string, number>,
+  discovered: readonly string[],
+  fileExists: (file: string) => boolean,
+): SeedDrift {
+  const dead = [...seed.keys()].filter(f => !fileExists(f)).sort(byCodeUnit)
+  const missing = discovered.filter(f => !seed.has(f)).sort(byCodeUnit)
+  const ratio = (dead.length + missing.length) / Math.max(1, discovered.length)
+  return { dead, missing, ratio, stale: ratio > SEED_DRIFT_MAX_RATIO }
+}
+
+function treeSeedDrift(seedPath: string, repoRoot: string): SeedDrift {
+  return seedDrift(readTimingsSeed(seedPath), discoverTestFiles(join(repoRoot, 'tests')), f =>
+    existsSync(join(repoRoot, f)),
+  )
+}
+
+const driftLine = (d: SeedDrift): string =>
+  `${d.dead.length} dead, ${d.missing.length} missing (${(100 * d.ratio).toFixed(1)}% drift, ` +
+  `stale above ${100 * SEED_DRIFT_MAX_RATIO}%)`
+
 export interface RefreshResult {
   logs: string[]
   measured: number
@@ -259,8 +303,21 @@ function main(argv: string[]): number {
   }
   try {
     const repoRoot = resolve(arg('--repo') ?? process.cwd())
-    const source = resolveSource(argv, arg)
     const seedPath = resolve(arg('--seed') ?? join(repoRoot, TIMINGS_SEED_REL))
+    if (argv.includes('--check')) {
+      const drift = treeSeedDrift(seedPath, repoRoot)
+      console.log(`${drift.stale ? 'STALE' : 'FRESH'}: ${seedPath}: ${driftLine(drift)}`)
+      return drift.stale ? 1 : 0
+    }
+    const source = resolveSource(argv, arg)
+    if (argv.includes('--if-stale')) {
+      const drift = treeSeedDrift(seedPath, repoRoot)
+      if (!drift.stale) {
+        console.log(`FRESH: ${seedPath} left as is: ${driftLine(drift)}`)
+        return 0
+      }
+      console.log(`STALE: refreshing ${seedPath}: ${driftLine(drift)}`)
+    }
     const r = refreshTimingsSeed({ source, seedPath, repoRoot })
     console.log(
       `Updated ${seedPath} from ${r.logs.length} log(s): ${r.measured} measured, ${r.kept} kept, ${r.pruned} pruned`,

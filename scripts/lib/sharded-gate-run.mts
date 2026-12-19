@@ -37,7 +37,7 @@
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { BATCH_POLL_MS, createBatchDispatch, type BatchDispatch } from './gate-batch-dispatch.mts'
-import { medianExpectedMs, readGateTimings } from './gate-shard-balance.mts'
+import { medianExpectedMs, readPlacementTimings } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { nodeRole } from './pool-profiles.mjs'
@@ -168,7 +168,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   let exited = 0
   let pumpFault: string | null = null
   const joins: number[] = []
-  const msOf = medianExpectedMs(readGateTimings(req.timingsPath))
+  const msOf = medianExpectedMs(readPlacementTimings(req.timingsPath, req.repo, process.env))
   const batchMs = (b: readonly string[]) => b.reduce((ms, f) => ms + msOf(f), 0)
   const failFast = (i: number) => {
     if (first >= 0) return
