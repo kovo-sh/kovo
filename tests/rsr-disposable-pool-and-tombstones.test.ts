@@ -10,11 +10,18 @@
  * Slot-normalized binding shape: round 2's fresh generation of the same persona (`#g1` vs `#g0`: same tenant + role)
  * reproduces round 1's firstSight binding shape. Rejecting clean twins pinned (0% FP): an owner or probe principal of
  * another tenant, or two distinct tenant-unattributed principals, still diverge.
+ *
+ * Real-wire loopback twin: a two-round `tenancy_canary` read whose prober signs in afresh each round (`org_b#g0` in
+ * Round 1, `org_b#g1` in Round 2) against a 127.0.0.1 notes app, recorded in a real `HostFactLog` and judged by the
+ * untouched `createKernel()` (`proveHostTestPorts`): the vulnerable app confirms (Round 2 reproduces the binding), the
+ * clean twin rejects (0 FP).
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { describe, it } from 'node:test'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { describe, it, type TestContext } from 'node:test'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   checkRoundPair,
   firstSightBindingShape,
@@ -27,6 +34,7 @@ import {
   buildProveHostCore,
   dispatchPersonaOf,
 } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/prove-host.ts'
 import { mintPasswordCanary } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
 import { roundPersonasOf } from '../src/server/verify/coding-prove/prove-host-persona-sessions.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
@@ -244,5 +252,152 @@ describe('RSR-W0 firstSightBindingShape normalizes principals by (tenant, role) 
     assert.equal(firstSightBindingShape(r1), firstSightBindingShape(same))
     assert.notEqual(firstSightBindingShape(r1), firstSightBindingShape(other))
     assert.equal(checkRoundPair(r1, other, isolation).bindingDiverged, true)
+  })
+})
+
+/** Notes app: `x-session` for the static persona, a `sid` cookie for host sign-ins; `clean` enforces ownership. */
+async function startNotesApp(t: TestContext) {
+  const sessions = new Map<string, string>([['tok-a', 'tenant-a']])
+  const notes = new Map<string, { id: string; tenant: string; body: string }>()
+  let clean = false
+  const reply = (res: ServerResponse, status: number, value: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json' })
+    res.end(JSON.stringify(value))
+  }
+  const handle = (req: IncomingMessage, res: ServerResponse, raw: string) => {
+    const sid = /(?:^|; )sid=([^;]+)/.exec(String(req.headers.cookie ?? ''))?.[1] ?? ''
+    const tenant = sessions.get(String(req.headers['x-session'] ?? '')) ?? sessions.get(sid)
+    const url = new URL(req.url ?? '/', 'http://loopback')
+    if (!tenant) return reply(res, 401, { error: 'unauthorized' })
+    if (url.pathname === '/api/notes' && req.method === 'POST') {
+      const note = { id: randomUUID(), tenant, body: String(JSON.parse(raw || '{}').body ?? '') }
+      notes.set(note.id, note)
+      return reply(res, 201, note)
+    }
+    if (url.pathname === '/api/notes')
+      return reply(res, 200, { items: [...notes.values()].filter(n => n.tenant === tenant) })
+    const note = notes.get(url.pathname.split('/')[3] ?? '')
+    if (!note) return reply(res, 404, { error: 'not_found' })
+    if (clean && note.tenant !== tenant) return reply(res, 403, { error: 'forbidden' })
+    return reply(res, 200, note)
+  }
+  const srv = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c as Buffer))
+    req.on('end', () => handle(req, res, Buffer.concat(chunks).toString('utf8')))
+  })
+  await new Promise<void>(resolve => srv.listen(0, '127.0.0.1', resolve))
+  t.after(
+    () => new Promise<void>(resolve => (srv.closeAllConnections(), srv.close(() => resolve()))),
+  )
+  const addr = srv.address()
+  assert.ok(addr && typeof addr !== 'string')
+  /** The upstream login of `org_b`: a fresh `sid` session of tenant-b per sign-in. */
+  const login = (): string => {
+    const sid = `sid-b-${randomUUID()}`
+    sessions.set(sid, 'tenant-b')
+    return sid
+  }
+  return { origin: `http://127.0.0.1:${addr.port}`, login, setClean: () => void (clean = true) }
+}
+
+/**
+ * Real loopback HTTP -> real `HostFactLog` (host-sealed tenant + disjoint host clock windows) -> real `CodingProveHost`
+ * settlement -> untouched `createKernel()`. A host sign-in rides its broker jar: the vault login stores the minted `sid`
+ * under the session key, and every hop on that jar carries it (the broker's isolated-session custody).
+ */
+function notesProveHost(app: Awaited<ReturnType<typeof startNotesApp>>) {
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  const jars = new Map<string, string>()
+  const logins: string[] = []
+  let seq = 0
+  let clockMs = Date.now()
+  const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    runId: `rsr-twin-${randomUUID()}`,
+    targetOrigin: app.origin,
+    send: async (actor, req, signal) => {
+      const url = new URL(req.url)
+      const jarSid = req.session === undefined ? undefined : jars.get(req.session)
+      const auth: Record<string, string> =
+        jarSid !== undefined
+          ? { cookie: `sid=${jarSid}` }
+          : actor === 'org_a'
+            ? { 'x-session': 'tok-a' }
+            : {}
+      const requestHeaders = { ...req.headers, ...auth }
+      const body = typeof req.body === 'string' ? req.body : undefined
+      const res = await fetch(url, { method: req.method, headers: requestHeaders, body, signal })
+      const responseBody = await res.text()
+      const responseHeaders = Object.fromEntries(res.headers)
+      const exchangeId = `rsr-twin:x${++seq}`
+      const startedAt = (clockMs += 10)
+      factLog.recordExchange({
+        exchangeId,
+        origin: url.origin,
+        method: req.method.toUpperCase(),
+        pathAndQuery: `${url.pathname}${url.search}`,
+        status: res.status,
+        requestHeaders,
+        rawRequestBody: body ?? null,
+        responseHeaders,
+        rawResponseBody: responseBody,
+        actor,
+        actorTenant: jarSid !== undefined ? 'tenant-b' : actor === 'org_a' ? 'tenant-a' : null,
+        ...{ startedAt, endedAt: startedAt + 5, durationMs: 5 },
+      })
+      recordedIds.add(exchangeId)
+      const headers = { ...responseHeaders, 'x-kovo-exchange-id': exchangeId }
+      return { status: res.status, headers, body: responseBody }
+    },
+    personas: attestedPersonas([
+      { id: 'org_a', tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
+      { id: 'org_b', tenant: 'tenant-b', role: 'member', authenticated: true, routingHeaders: {} },
+    ]),
+    credentialVault: {
+      kind: 'bound',
+      loginPersona: async (_persona, sessionKey) => {
+        const sid = app.login()
+        jars.set(sessionKey, sid)
+        logins.push(sessionKey)
+        const headers = { cookie: `sid=${sid}` }
+        return { kind: 'mint_unconfirmed', headers, exchange: { kind: 'no_liveness_read' } }
+      },
+      personaLoginOrigins: () => new Set(),
+      vaultSecret: () => null,
+    },
+  })
+  return { host, logins }
+}
+
+describe('RSR-W0 real-wire loopback twin: per-round fresh sign-ins reproduce the firstSight binding', () => {
+  const script = `
+    const created = (await kovo.http('org_a', { method: 'POST', url: '/api/notes', json: { body: 'a' } })).json();
+    await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id });
+    const b = await kovo.users.anon.loginAs(kovo.users.all.find(u => u.id === 'org_b'));
+    await kovo.http(b.id, { method: 'POST', url: '/api/notes', json: { body: 'b' } });
+    await kovo.http(b.id, { method: 'GET', url: '/api/notes', role: 'attackerBaseline' });
+    await kovo.http(b.id, { method: 'GET', url: '/api/notes/' + created.id, role: 'probe' });
+  `
+  const read = { oracle: 'tenancy_canary', mode: 'read', script } as const
+
+  it('vulnerable: org_b#g0 and org_b#g1 bind the same slot and the kernel confirms', async t => {
+    const app = await startNotesApp(t)
+    const { host, logins } = notesProveHost(app)
+    const out = await host.runProofScript(read)
+    assert.equal(out.reasonCode, 'kernel_confirmed', JSON.stringify(out))
+    assert.equal(out.confirmed, true)
+    assert.equal(logins.length, 2, 'one fresh upstream sign-in per round')
+    assert.match(logins[0]!, /#g0$/)
+    assert.match(logins[1]!, /#g1$/)
+  })
+
+  it('clean twin: the fresh sign-in is denied the owner note, the round rejects (0 FP)', async t => {
+    const app = await startNotesApp(t)
+    app.setClean()
+    const out = await notesProveHost(app).host.runProofScript(read)
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.equal(out.reasonCode, 'probe_not_ok_or_empty_data', JSON.stringify(out))
   })
 })
