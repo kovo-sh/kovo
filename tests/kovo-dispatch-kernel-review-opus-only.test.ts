@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { test } from 'node:test'
-import {
-  REVIEW_MODEL_CHOICES,
-  selectKernelReviewer,
-} from '../scripts/lib/kovo-dispatch-kernel-review.mjs'
+
+const { REVIEW_MODEL_CHOICES, selectKernelReviewer } = (await import(
+  new URL('../scripts/lib/kovo-dispatch-kernel-review.mjs', import.meta.url).href
+)) as {
+  REVIEW_MODEL_CHOICES: readonly string[]
+  selectKernelReviewer: (o?: string) => { kind: string; model: string; node: unknown }
+}
 
 test('pre-merge kernel review always selects regular Opus, never Gemini Neon', () => {
   assert.deepEqual([...REVIEW_MODEL_CHOICES], ['opus'])
