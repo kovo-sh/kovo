@@ -1,9 +1,10 @@
 /**
  * Rung-1 guard (<5s) for two tenancy settlement diagnostic classes:
- *   a) CFVC: a 128-bit formatted (slug) `victimCanary` binds in every mode; only a uuid (below the 128-bit seed bar)
- *      stays read-only, so write / delete hints never advise a uuid: write hints name the canary-less recipe (never a
- *      required canary), delete names the seed pair with slug / email / httpsUrl strict formats, and read mode keeps
- *      the `{ format }` strict-field advice;
+ *   a) CFVC: a formatted (slug / email / httpsUrl, and since sign-off R2 a 122-bit uuid) `victimCanary` binds in
+ *      every mode, so no hint calls a uuid victim read-only; only a formatted mint below the seed bar stays read-only:
+ *      write hints name the canary-less recipe (never a required canary), delete names the seed pair with slug /
+ *      email / httpsUrl strict formats (a uuid never fits a mutationCanary), and read mode keeps the `{ format }`
+ *      strict-field advice;
  *   b) a minted `mutationCanary` sent on a non-probe exchange is named hop-by-hop, the kernel rejection intact (0 FP);
  *   d) a `mutationCanary` planted on `victimSetup` with no `victimCanary` names the `kind: 'owner'` fix, and a
  *      `canary_reflected_from_request` rejection carries its two-line recovery (the kernel rejection intact).
@@ -111,16 +112,32 @@ const UUID = '3f9a1c7e-5b2d-4086-a1e9-c3b75d20f4e8'
 const UUID_ADVICE = /format:\s*["']uuid/
 
 describe('a) formatted victimCanary hints follow the settlement mode', () => {
-  it('write / delete never advise a uuid (below the seed bar); read keeps { format }', () => {
-    const formatted: ProveCanaryMint[] = [
+  it('write / delete never advise a uuid mutation; a sub-bar formatted victim stays read-only; read keeps { format }', () => {
+    // CFVC sign-off R2: a uuid victimCanary (122 bits) is a victim seed in every mode, never called read-only.
+    const uuidMint: ProveCanaryMint[] = [
       { handle: UUID, kind: 'victimCanary', plaintext: UUID, format: 'uuid' },
     ]
-    const sent = [ex({ roleTag: 'victimSetup', usedHandles: [UUID] })]
+    const uuidSent = [ex({ roleTag: 'victimSetup', usedHandles: [UUID] })]
+    for (const mode of ['write', 'delete'] as const)
+      assert.doesNotMatch(
+        missingVictimCanaryDiagnostic(uuidMint, uuidSent, mode).hint,
+        /never binds/,
+        mode,
+      )
+    // A periodic slug draw misses the seed bar: the one formatted victim that stays a read-mode baseline id.
+    const PERIODIC = 'ab'.repeat(17)
+    const formatted: ProveCanaryMint[] = [
+      { handle: PERIODIC, kind: 'victimCanary', plaintext: PERIODIC, format: 'slug' },
+    ]
+    const sent = [ex({ roleTag: 'victimSetup', usedHandles: [PERIODIC] })]
     for (const mode of ['write', 'delete'] as const) {
       const out = missingVictimCanaryDiagnostic(formatted, sent, mode)
       assert.equal(out.reasonCode, 'missing_host_victim_canary', mode)
       assert.doesNotMatch(out.hint, UUID_ADVICE, mode)
-      assert.match(out.hint, new RegExp(`uuid victimCanary never binds in ${mode} mode`))
+      assert.match(
+        out.hint,
+        new RegExp(`formatted victimCanary below the seed bar never binds in ${mode} mode`),
+      )
       const seedPair = /kovo\.mint\("victimCanary"\) \/ kovo\.mint\("mutationCanary"\)/
       if (mode === 'delete') {
         assert.match(out.hint, seedPair)

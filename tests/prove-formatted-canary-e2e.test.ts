@@ -2,8 +2,8 @@
  * CFVC W0 host choreography cut (<5s, 127.0.0.1 loopback twins over the production `createSeamScanRuntime` spine ->
  * `CodingProveHost` -> untouched tenancy kernel): a formatted `kovo.mint('victimCanary' | 'mutationCanary', { format })`
  * secret flows through read / write / delete settlement as a host-attested formatted-draw `victim_seed` (no
- * read-only cage), while a uuid (below the 128-bit seed bar) stays a read-mode baseline id and a read probe that itself
- * addresses the secret settles it as a baseline id. Every vulnerable confirmation has a clean twin that rejects (0 FP),
+ * read-only cage; since CFVC sign-off R2 a 122-bit uuid victim seed too: only a mutationCanary needs 128 bits), and a
+ * read probe that itself addresses the secret settles it as a baseline id. Every vulnerable confirmation has a clean twin that rejects (0 FP),
  * and every confirmation re-proves in round 2 on a freshly minted secret (re-anchored on the new object).
  *
  * The fixture's strict validator refuses the default `kovo_tc_` token (an `_` in a slug field), so only a formatted mint
@@ -262,16 +262,17 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
       assert.notEqual(out.reasonCode, 'canary_reflected_from_request', JSON.stringify(out))
   })
 
-  it('write: a uuid victimCanary (below the 128-bit seed bar) never binds as a seed (fail closed)', async () => {
+  it('write: a uuid victimCanary (122 bits clear the victim_seed bar) binds as the seed; the clean twin rejects', async () => {
     const script = `${RETRIED_CREATE('uuid')}
       const mutation = kovo.mint('mutationCanary', { format: 'slug' });
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'PUT', url: '/api/notes/' + created.id, json: { body: mutation } }) });
       kovo.bind({ afterRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
-    const { vulnerable, clean } = await twins(script, 'write')
-    for (const out of [vulnerable, clean]) {
-      assert.equal(out.confirmed, false, JSON.stringify(out))
-      assert.notEqual(out.reasonCode, 'canary_entropy_insufficient', JSON.stringify(out))
-    }
+    const { vulnerable, clean, slugs } = await twins(script, 'write')
+    assert.equal(vulnerable.confirmed, true, JSON.stringify(vulnerable))
+    // Round 2 re-proves on a freshly minted uuid: two distinct secrets reached the store (one per round).
+    assert.equal(new Set(slugs).size, 2, JSON.stringify(slugs))
+    assert.equal(clean.confirmed, false, JSON.stringify(clean))
+    assert.notEqual(clean.reasonCode, 'canary_entropy_insufficient', JSON.stringify(clean))
   })
 })
