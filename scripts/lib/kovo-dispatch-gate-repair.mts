@@ -450,7 +450,10 @@ function deriveRepairLease(
   branch: BranchFiles,
 ): { readonly kind: 'derived'; readonly files: readonly string[] } | EscalateDecision {
   if (branch.kind === 'unknown')
-    return escalate('unleased_branch', 'the job declares no lease and its branch diff is unreadable')
+    return escalate(
+      'unleased_branch',
+      'the job declares no lease and its branch diff is unreadable',
+    )
   const kernel = branch.files.filter(isKernelFencedPath)
   if (kernel.length > 0)
     return escalate(
@@ -459,7 +462,10 @@ function deriveRepairLease(
     )
   const files = [...new Set(branch.files.filter(f => !isAutofixOwnedLeasePath(f)))].sort()
   if (files.length === 0)
-    return escalate('unleased_branch', 'the job declares no lease and its branch diff names no leasable file')
+    return escalate(
+      'unleased_branch',
+      'the job declares no lease and its branch diff names no leasable file',
+    )
   return { kind: 'derived', files }
 }
 

@@ -10,7 +10,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import type { QueueEntry } from '../scripts/lib/merge-train-orphan-sweep.mts'
-import { handOffMovedHead, type HandOffCaller } from '../scripts/lib/merge-train-requeue-moved-head.mts'
+import {
+  handOffMovedHead,
+  type HandOffCaller,
+} from '../scripts/lib/merge-train-requeue-moved-head.mts'
 
 const q = await import(new URL('../scripts/lib/merge-train-queue.mjs', import.meta.url).href)
 const BRANCH = 'agents/rewritten'
@@ -55,7 +58,9 @@ function rewrittenTicket(t: TestContext) {
   git('reset', '-q', '--hard', base)
   const b = commit('src/b.ts')
   git('checkout', '-q', 'main')
-  const ticket = q.readQueue(file).entries.find((e: QueueEntry) => e.branch === BRANCH) as QueueEntry
+  const ticket = q
+    .readQueue(file)
+    .entries.find((e: QueueEntry) => e.branch === BRANCH) as QueueEntry
   const ledger = join(state, 'dispatch-rejections.jsonl')
   const handOff = (as: HandOffCaller) => {
     const says: string[] = []
@@ -73,14 +78,19 @@ test('an orphan-sweep rewrite coalesces: no REQUEUE_MOVED_HEAD_FAILED row', t =>
   const { out, says } = handOff({ kind: 'moved_head', by: 'orphan-sweep' })
   assert.equal(out.kind, 'unqueued')
   assert.equal(out.kind === 'unqueued' && out.why, 'branch_rewritten')
-  assert.deepEqual(says, [`merge-train: REQUEUE_MOVED_HEAD_COALESCED branch=${BRANCH} by=orphan-sweep`])
+  assert.deepEqual(says, [
+    `merge-train: REQUEUE_MOVED_HEAD_COALESCED branch=${BRANCH} by=orphan-sweep`,
+  ])
   assert.deepEqual(rows(), [], 'no failure row is ledgered')
 })
 
 test('another mover rewriting the branch keeps the REQUEUE_MOVED_HEAD_FAILED row', t => {
   const { handOff, rows } = rewrittenTicket(t)
   const { says } = handOff({ kind: 'moved_head', by: 'target-branch' })
-  assert.ok(says.some(l => l.includes('REQUEUE_MOVED_HEAD_FAILED')), says.join('\n'))
+  assert.ok(
+    says.some(l => l.includes('REQUEUE_MOVED_HEAD_FAILED')),
+    says.join('\n'),
+  )
   assert.ok(!says.some(l => l.includes('COALESCED')), says.join('\n'))
   const ledgered = rows().map(r => JSON.parse(r) as { reason: string; message: string })
   assert.equal(ledgered.length, 1)

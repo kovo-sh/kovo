@@ -81,7 +81,11 @@ describe('unleased bounded repair: lease derived from the branch diff', () => {
     assert.deepEqual(tier, { model: 'opus', effort: null })
     assert.match(brief, /- `src\/widget\/shape\.ts`/)
     assert.match(brief, /- `tests\/widget-shape\.test\.ts`/)
-    assert.doesNotMatch(brief, /kernel-manifest\.json/, 'train-regenerated artifacts are never leased')
+    assert.doesNotMatch(
+      brief,
+      /kernel-manifest\.json/,
+      'train-regenerated artifacts are never leased',
+    )
   })
 
   it('an unleased branch touching src/server/kernel/** still escalates unleased_branch', async t => {
