@@ -9,7 +9,7 @@
  *             (Slice 1's node-local PASSes stay flat `<key>.json` files in the same dir: names never collide.)
  *   custody:  the HMAC key (`hmac.key`, mode 0o600) and the dispatch ledger (`dispatch/<runId>.json`, one file per
  *             dispatched gate run naming its role) live under `$KOVO_DATA_DIR/gate-unit-cache/` (else
- *             `~/.config/kovo/gate-unit-cache/`), mode 0o700, refused inside the repo, never shipped to a node.
+ *             `${KOVO_STATE_DIR:-~/.config/kovo}/gate-unit-cache/`), mode 0o700, refused inside the repo, never shipped to a node.
  *   read:     every coordinator read verifies the MAC (`GATE_UNIT_REJECT reason=mac`), the JSON
  *             (`reason=unreadable`), the body shape (`reason=unrecognized`) and the filing (`reason=misfiled`).
  *   admit:    a pulled-back node entry is signed and installed ONLY when its `producer.runId` is in the dispatch ledger
@@ -37,6 +37,7 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import type { GatePriorityLane } from './gate-priority-lane.mts'
 import type { GateToolchain } from './gate-tree-cache.mts'
 import type { UnitEntry } from './gate-unit-cache.mts'
+import { resolveKovoStateDir } from './kovo-state-dir.mts'
 
 export const ENTRY_VERSION = 'gate-unit-v2'
 
@@ -58,7 +59,12 @@ export type Producer =
 export const GATE_UNIT_PRODUCER_ENV = 'KOVO_GATE_UNIT_PRODUCER'
 const RUN_ID_RE = /^[0-9A-Za-z][0-9A-Za-z._-]*$/
 const HEX64_RE = /^[0-9a-f]{64}$/
-const TOOLCHAIN_FIELDS = ['node', 'ts', 'deps', 'day'] as const satisfies readonly (keyof GateToolchain)[]
+const TOOLCHAIN_FIELDS = [
+  'node',
+  'ts',
+  'deps',
+  'day',
+] as const satisfies readonly (keyof GateToolchain)[]
 
 export function isGateUnitRole(v: unknown): v is GateUnitRole {
   return typeof v === 'string' && Object.hasOwn(ROLES, v)
@@ -83,7 +89,8 @@ function assertNever(x: never): never {
 }
 
 export function producerEnvValue(runId: string, role: GateUnitRole): string {
-  if (!RUN_ID_RE.test(runId)) throw new Error(`gate-unit-cache-store: invalid runId ${JSON.stringify(runId)}`)
+  if (!RUN_ID_RE.test(runId))
+    throw new Error(`gate-unit-cache-store: invalid runId ${JSON.stringify(runId)}`)
   return `${role}:${runId}`
 }
 
@@ -119,14 +126,21 @@ export function toolchainSkew(recorded: GateToolchain, current: GateToolchain): 
 
 function isToolchain(x: unknown): x is GateToolchain {
   const t = x as Record<string, unknown> | null
-  return typeof t === 'object' && t !== null && TOOLCHAIN_FIELDS.every(f => typeof t[f] === 'string')
+  return (
+    typeof t === 'object' && t !== null && TOOLCHAIN_FIELDS.every(f => typeof t[f] === 'string')
+  )
 }
 
 function isProducer(x: unknown): x is Producer {
   const p = x as Record<string, unknown> | null
   if (typeof p !== 'object' || p === null) return false
   if (p.kind === 'local') return true
-  return p.kind === 'dispatched' && typeof p.runId === 'string' && RUN_ID_RE.test(p.runId) && isGateUnitRole(p.role)
+  return (
+    p.kind === 'dispatched' &&
+    typeof p.runId === 'string' &&
+    RUN_ID_RE.test(p.runId) &&
+    isGateUnitRole(p.role)
+  )
 }
 
 /** A `gate-unit-v2` PASS body (reads are re-derived by the reader, so only their container is checked here). */
@@ -151,10 +165,15 @@ export function isUnitBody(x: unknown): x is UnitEntry {
 }
 
 export type RejectReason = 'unreadable' | 'unrecognized' | 'mac' | 'misfiled' | 'producer'
-type Parsed = { readonly kind: 'ok'; readonly body: UnitEntry } | { readonly kind: 'reject'; readonly reason: RejectReason }
+type Parsed =
+  | { readonly kind: 'ok'; readonly body: UnitEntry }
+  | { readonly kind: 'reject'; readonly reason: RejectReason }
 
 /** A signed record's text -> its body when `verify` accepts the MAC over the body text. */
-function parseRecord(text: string, verify: ((body: string, mac: string) => boolean) | null): Parsed {
+function parseRecord(
+  text: string,
+  verify: ((body: string, mac: string) => boolean) | null,
+): Parsed {
   let rec: unknown
   try {
     rec = JSON.parse(text)
@@ -162,10 +181,19 @@ function parseRecord(text: string, verify: ((body: string, mac: string) => boole
     return { kind: 'reject', reason: 'unreadable' }
   }
   const r = rec as { body?: unknown; mac?: unknown } | null
-  if (typeof r !== 'object' || r === null || typeof r.body !== 'object' || r.body === null || typeof r.mac !== 'string')
+  if (
+    typeof r !== 'object' ||
+    r === null ||
+    typeof r.body !== 'object' ||
+    r.body === null ||
+    typeof r.mac !== 'string'
+  )
     return { kind: 'reject', reason: 'unreadable' }
-  if (verify !== null && !verify(JSON.stringify(r.body), r.mac)) return { kind: 'reject', reason: 'mac' }
-  return isUnitBody(r.body) ? { kind: 'ok', body: r.body } : { kind: 'reject', reason: 'unrecognized' }
+  if (verify !== null && !verify(JSON.stringify(r.body), r.mac))
+    return { kind: 'reject', reason: 'mac' }
+  return isUnitBody(r.body)
+    ? { kind: 'ok', body: r.body }
+    : { kind: 'reject', reason: 'unrecognized' }
 }
 
 const rejectLine = (reason: RejectReason, where: string, detail = ''): string =>
@@ -236,7 +264,7 @@ export interface CoordinatorStore {
 export function gateUnitCustodyDir(env: NodeJS.ProcessEnv): string {
   return env.KOVO_DATA_DIR
     ? join(env.KOVO_DATA_DIR, 'gate-unit-cache')
-    : join(homedir(), '.config', 'kovo', 'gate-unit-cache')
+    : join(resolveKovoStateDir(env), 'gate-unit-cache')
 }
 
 /** Load (or create once, exclusively) the mode-0o600 HMAC key; a group/other-accessible key fails closed. */
@@ -258,9 +286,12 @@ function custodyKey(dir: string): Buffer {
   }
   const mode = statSync(path).mode & 0o777
   if ((mode & 0o077) !== 0)
-    throw new Error(`gate-unit-cache-store: ${path} is mode ${mode.toString(8)}; the HMAC key must be 0600`)
+    throw new Error(
+      `gate-unit-cache-store: ${path} is mode ${mode.toString(8)}; the HMAC key must be 0600`,
+    )
   const hex = readFileSync(path, 'utf8').trim()
-  if (!/^[0-9a-f]{64}$/.test(hex)) throw new Error(`gate-unit-cache-store: ${path} holds no 32-byte hex key`)
+  if (!/^[0-9a-f]{64}$/.test(hex))
+    throw new Error(`gate-unit-cache-store: ${path} holds no 32-byte hex key`)
   return Buffer.from(hex, 'hex')
 }
 
@@ -302,12 +333,18 @@ export function openCoordinatorStore(o: {
     recordDispatch(runId, role) {
       producerEnvValue(runId, role)
       mkdirSync(ledger, { recursive: true, mode: 0o700 })
-      writeAtomic(join(ledger, `${runId}.json`), JSON.stringify({ role, at: new Date().toISOString() }), 0o600)
+      writeAtomic(
+        join(ledger, `${runId}.json`),
+        JSON.stringify({ role, at: new Date().toISOString() }),
+        0o600,
+      )
     },
     seedRecords() {
       if (!existsSync(root)) return []
       const out: SeedRecord[] = []
-      for (const index of readdirSync(root).filter(d => HEX64_RE.test(d)).sort()) {
+      for (const index of readdirSync(root)
+        .filter(d => HEX64_RE.test(d))
+        .sort()) {
         const dir = join(root, index)
         if (!statSync(dir).isDirectory()) continue
         for (const path of recordsNewestFirst(dir)) {
@@ -343,7 +380,10 @@ export function openCoordinatorStore(o: {
       const p = body.producer
       const role = p.kind === 'dispatched' ? ledgerRole(p.runId) : null
       if (p.kind !== 'dispatched' || role === null || role !== p.role) {
-        const who = p.kind === 'dispatched' ? `run=${p.runId} role=${p.role} ledger=${role ?? 'absent'}` : 'run=local'
+        const who =
+          p.kind === 'dispatched'
+            ? `run=${p.runId} role=${p.role} ledger=${role ?? 'absent'}`
+            : 'run=local'
         o.log(rejectLine('producer', 'pull', who))
         return 'producer'
       }
@@ -351,7 +391,11 @@ export function openCoordinatorStore(o: {
       const digest = sha256(text)
       const dir = join(root, body.index)
       mkdirSync(dir, { recursive: true })
-      writeAtomic(join(dir, `${digest}.json`), JSON.stringify({ body, mac: mac(text).toString('hex') }), 0o644)
+      writeAtomic(
+        join(dir, `${digest}.json`),
+        JSON.stringify({ body, mac: mac(text).toString('hex') }),
+        0o644,
+      )
       return 'installed'
     },
   }

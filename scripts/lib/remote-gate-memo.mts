@@ -182,7 +182,9 @@ export function openRemoteGateUnit(o: {
     store.recordDispatch(o.runId, o.role)
     records = shippable(store.seedRecords())
   } catch (err) {
-    o.log(`GATE_UNIT_STORE_UNAVAILABLE role=${o.role} run=${o.runId} error=${(err as Error).message}`)
+    o.log(
+      `GATE_UNIT_STORE_UNAVAILABLE role=${o.role} run=${o.runId} error=${(err as Error).message}`,
+    )
     return null
   }
   const pulled = { installed: 0, rejected: [] as string[] }
