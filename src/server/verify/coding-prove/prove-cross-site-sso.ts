@@ -26,6 +26,7 @@ import type {
   CrossSiteRecordedWireExchange,
   CrossSiteWireExchange,
 } from '../../boundary/browser/cross-site-wire-recorder.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -96,12 +97,14 @@ function collectStructuredText(text: string, out: Set<string>): void {
   if (trimmed.length === 0) return
   if (!/\s/.test(trimmed)) addCandidate(out, trimmed)
   if (trimmed.startsWith('{') || trimmed.startsWith('[') || trimmed.startsWith('"')) {
-    try {
-      collectJsonStrings(JSON.parse(trimmed), out)
-      return
-    } catch {
-      // Not valid JSON; continue to URL / form parameter parsing.
+    // Lossless decode: a repeated key contributes both readings as candidates (each one is re-judged by the kernel).
+    const wire = parseWireJsonText(trimmed)
+    if (wire.kind === 'unique') return void collectJsonStrings(wire.value, out)
+    if (wire.kind === 'duplicate_key') {
+      collectJsonStrings(wire.firstWins, out)
+      return void collectJsonStrings(wire.lastWins, out)
     }
+    // Not valid JSON; continue to URL / form parameter parsing.
   }
   const parsedUrl = URL.parse(trimmed)
   if (parsedUrl !== null && (parsedUrl.protocol === 'http:' || parsedUrl.protocol === 'https:')) {
@@ -342,7 +345,10 @@ export function judgeCrossSiteSso3A(
             exchangeIds: [baseline.recorded.exchangeId, redeem.recorded.exchangeId],
           }
           if (outcome.judgement.confirmed) return outcome
-          if (bestRejection === null || isMoreSpecific3A(outcome.judgement, bestRejection.judgement))
+          if (
+            bestRejection === null ||
+            isMoreSpecific3A(outcome.judgement, bestRejection.judgement)
+          )
             bestRejection = outcome
         }
       }
@@ -409,9 +415,10 @@ function collectAttackerCallbacks(
     if (ex.actorPersona === ANONYMOUS_PERSONA) continue
     const ctxId = `ctx_attacker_${ex.actorPersona}_${state.session}`
     const base = new URL(ex.pathAndQuery, ex.origin).href
-    const loc =
-      ex.headerCustody?.location ??
-      Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
+    // The folded header record carries one `Location`: read it only when custody attests exactly one untruncated line.
+    const custody = ex.headerCustody
+    if (custody === undefined || custody.headerTruncated || custody.locationCount !== 1) continue
+    const loc = Object.entries(ex.responseHeaders).find(([k]) => k.toLowerCase() === 'location')?.[1]
     if (loc !== undefined) push(ctxId, loc.trim(), base, ex.exchangeId)
   }
   return out

@@ -225,10 +225,13 @@ function hostFor(app: App) {
         body: req.body,
         redirect: 'manual',
       })
+      // Broker header custody (production: `gateway-http1.ts` counts raw `Location` lines).
+      const locationCount = res.headers.get('location') === null ? 0 : 1
       return {
         status: res.status,
         headers: Object.fromEntries(res.headers.entries()),
         body: await res.text(),
+        headerCustody: { locationCount, headerTruncated: false },
       }
     },
   })
