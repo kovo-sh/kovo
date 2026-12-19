@@ -3,6 +3,9 @@
  *   - Reviewer, any other `--reviewer-model` (default `claude-opus-5-5`): a fresh dispatch-worker session on the regular Opus
  *     standard route (host login) in implement mode with the reviewer-only args. Opus Cyber (the proxy custody route)
  *     is never picked automatically.
+ *   - Reviewer, `--reviewer-route cyber`: the same session on Opus Cyber (dispatch-worker `--model opus-cyber`, which
+ *     pins its model from the node's cyber custody file). Only the post-merge route ladder asks for it, after this
+ *     review's standard-route session safety-stopped (kernel-review-route.mts).
  *   - Reviewer, `--reviewer-model gemini-4-neon-high --reviewer-node <node>`: the AgY review CLI the pre-merge
  *     spillover uses (`node scripts/lib/dispatch-agy.mts review --model neon --expected-model gemini-4-neon-high`),
  *     pinned to that one non-coordinator AgY node (kernel-review-route.mts picked it). It never runs unplaced on the
@@ -13,6 +16,7 @@
  */
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { OPUS_CYBER_MODEL } from './dispatch-cyber-env.mts'
 import { KERNEL_REVIEW_NEON_MODEL } from './kernel-review-spillover-fallback.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
 
@@ -34,7 +38,7 @@ export type SessionPlacement =
 
 /** One redblue session: the repo-relative program, its flags before `--worktree`, its tail after `--log`. */
 export interface SessionLaunch {
-  readonly route: 'opus' | 'neon'
+  readonly route: 'opus' | 'cyber' | 'neon'
   readonly program: string
   readonly flags: readonly string[]
   readonly tail: readonly string[]
@@ -53,7 +57,20 @@ export const AUTHOR_LAUNCH: SessionLaunch = Object.freeze<SessionLaunch>({
 export function reviewerLaunch(o: {
   readonly reviewerModel: string
   readonly reviewerNode: string | undefined
+  readonly reviewerRoute: string | undefined
 }): SessionLaunch | string {
+  if (o.reviewerRoute !== undefined) {
+    if (o.reviewerRoute !== 'cyber') return `--reviewer-route must be cyber, got "${o.reviewerRoute}"`
+    if (o.reviewerModel === KERNEL_REVIEW_NEON_MODEL || o.reviewerNode !== undefined)
+      return '--reviewer-route cyber is an Opus reviewer: no Neon --reviewer-model or --reviewer-node'
+    return {
+      route: 'cyber',
+      program: DISPATCH_WORKER,
+      flags: [...OPUS_FLAGS, '--model', OPUS_CYBER_MODEL],
+      tail: REVIEW_ARGS,
+      placement: { kind: 'pool' },
+    }
+  }
   if (o.reviewerModel === KERNEL_REVIEW_NEON_MODEL) {
     if (!o.reviewerNode)
       return `--reviewer-model ${KERNEL_REVIEW_NEON_MODEL} needs --reviewer-node <non-coordinator AgY node>`

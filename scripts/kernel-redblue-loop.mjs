@@ -108,6 +108,7 @@ Options:
                           while the worktree is exactly <sha> and clean (needs --max-rounds 1 --max-fuzz-fixes 0).
   --reviewer-model <id>   Concrete reviewer model id for the Reviewed-by trailer (default ${DEFAULT_REVIEWER_MODEL}).
                           gemini-4-neon-high runs the AgY review CLI on --reviewer-node <node> (pool placement only).
+  --reviewer-route cyber  Run the Opus reviewer on Opus Cyber (dispatch-worker --model opus-cyber; post-merge safety-stop ladder).
   --review-id <id>        Close this open post-review (Post-review: pending <id>, or expedited-<sha12> for an
                           Expedited-kernel-fix: commit): the reviewer commit must also carry Closes-post-review: <id>,
                           and approval requires check-kernel-review.ts --list-pending to report it closed.
@@ -138,7 +139,7 @@ export class RedBlueUsageError extends Error {
 const VALUE_FLAGS = new Map([
   ['--worktree', 'worktree'], ['--base', 'base'], ['--bypass-id', 'bypassId'], ['--max-rounds', 'maxRounds'], ['--recut-from', 'recutFrom'],
   ['--fuzz-test', 'fuzzTest'], ['--max-fuzz-fixes', 'maxFuzzFixes'], ['--reviewer-model', 'reviewerModel'], ['--log-dir', 'logDir'],
-  ['--reviewer-node', 'reviewerNode'],
+  ['--reviewer-node', 'reviewerNode'], ['--reviewer-route', 'reviewerRoute'],
   ['--review-id', 'reviewId'], ['--dispatch-timeout-ms', 'dispatchTimeoutMs'], ['--step-timeout-ms', 'stepTimeoutMs'],
   ['--fuzz-attested', 'fuzzAttested'], ['--verdict-grace-ms', 'verdictGraceMs'], ['--prior-gate-failures', 'priorGateFailures'],
 ])
@@ -156,7 +157,7 @@ export function parseArgs(argv) {
     worktree: undefined, base: undefined, bypassId: undefined, maxRounds: DEFAULT_MAX_ROUNDS, fuzzTest: DEFAULT_FUZZ_TEST,
     maxFuzzFixes: DEFAULT_MAX_FUZZ_FIXES, reviewerModel: DEFAULT_REVIEWER_MODEL, logDir: undefined, reviewId: undefined,
     dispatchTimeoutMs: DEFAULT_DISPATCH_TIMEOUT_MS, stepTimeoutMs: DEFAULT_STEP_TIMEOUT_MS, fuzzAttested: undefined,
-    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined, reviewerNode: undefined,
+    verdictGraceMs: DEFAULT_VERDICT_GRACE_MS, priorGateFailures: [], recutFrom: undefined, reviewerNode: undefined, reviewerRoute: undefined,
     dryRun: false, help: false,
   }
   for (let i = 0; i < argv.length; i++) {
@@ -549,7 +550,7 @@ export async function runRedBlueLoop(options, deps = {}) {
     if (code === HANDOFF_EXIT_CODE) {
       return finish('handoff', HANDOFF_EXIT_CODE, [
         `${role} dispatch exited ${HANDOFF_EXIT_CODE} (safety stop / model handoff) in round ${round}; worktree preserved untouched.`,
-        `next: coordinator escalates to Gemini Neon (gemini-4-neon-high) on ${worktree}, then re-runs this loop.`,
+        `next: the reviewer route escalates (Opus Cyber, then Gemini Neon gemini-4-neon-high) on ${worktree} and re-runs this loop.`,
         ...(res.summary.handoff ? [res.summary.handoff] : []),
       ])
     }
