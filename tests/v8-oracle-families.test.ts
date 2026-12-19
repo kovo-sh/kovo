@@ -421,10 +421,10 @@ describe('v8 oracle family 2: temporal_revocation', () => {
 /* ─────────────────── 3. Economic Conservation Tests ─────────────────────── */
 
 describe('v8 oracle family 3: economic_conservation', () => {
-  const base = rec({ id: 'base', status: 200, timestampMs: T0 })
+  const base = rec({ id: 'base', status: 200, timestampMs: T0, actorId: 'member_a' })
   const act1 = rec({ id: 'act-1', method: 'POST', status: 200, timestampMs: T0 + 50 })
   const act2 = rec({ id: 'act-2', method: 'POST', status: 200, timestampMs: T0 + 60 })
-  const fin = rec({ id: 'final', status: 200, timestampMs: T0 + 150 })
+  const fin = rec({ id: 'final', status: 200, timestampMs: T0 + 150, actorId: 'member_a' })
 
   test('confirms all 4 conservation violations (over_refund, balance_minting, underpaid_fulfillment, ineligible_discount)', () => {
     const r1 = evaluateEconomicConservation({
@@ -840,9 +840,9 @@ describe('v8 unified dispatcher and host-signature verification', () => {
   test('evaluateV8OracleFamily dispatches all 6 families and rejects invalid signatures or unknown families', () => {
     const dispatched = evaluateV8OracleFamily('economic_conservation', {
       equation: 'over_refund',
-      baselineReadback: rec({ id: 'd-base', status: 200, timestampMs: T0 }),
+      baselineReadback: rec({ id: 'd-base', status: 200, timestampMs: T0, actorId: 'member_a' }),
       actions: [rec({ id: 'd-act', method: 'POST', status: 200, timestampMs: T0 + 50 })],
-      finalReadback: rec({ id: 'd-fin', status: 200, timestampMs: T0 + 100 }),
+      finalReadback: rec({ id: 'd-fin', status: 200, timestampMs: T0 + 100, actorId: 'member_a' }),
       paidAmount: 25,
       refundedAmounts: [30],
     })
@@ -852,9 +852,9 @@ describe('v8 unified dispatcher and host-signature verification', () => {
     // Custom signature verifier rejects tampered transcript seal
     const rejectedSig = evaluateV8OracleFamily('economic_conservation', {
       equation: 'over_refund',
-      baselineReadback: rec({ id: 'd-base', status: 200, timestampMs: T0 }),
+      baselineReadback: rec({ id: 'd-base', status: 200, timestampMs: T0, actorId: 'member_a' }),
       actions: [rec({ id: 'd-act', method: 'POST', status: 200, timestampMs: T0 + 50 })],
-      finalReadback: rec({ id: 'd-fin', status: 200, timestampMs: T0 + 100 }),
+      finalReadback: rec({ id: 'd-fin', status: 200, timestampMs: T0 + 100, actorId: 'member_a' }),
       paidAmount: 25,
       refundedAmounts: [30],
       verifySignature: (r) => r.id !== 'd-fin',
@@ -1129,9 +1129,9 @@ describe('Cut C5m: fail-closed batch envelopes, dual-polarity headers, and proto
     const protoBal = JSON.parse('{"__proto__": 1000, "wallet": 10}') as Record<string, number>
     const econProto = evaluateEconomicConservation({
       equation: 'balance_minting',
-      baselineReadback: rec({ id: 'eb', status: 200, timestampMs: T0 }),
+      baselineReadback: rec({ id: 'eb', status: 200, timestampMs: T0, actorId: 'member_a' }),
       actions: [rec({ id: 'ea', method: 'POST', status: 200, timestampMs: T0 + 10 })],
-      finalReadback: rec({ id: 'ef', status: 200, timestampMs: T0 + 20 }),
+      finalReadback: rec({ id: 'ef', status: 200, timestampMs: T0 + 20, actorId: 'member_a' }),
       balancesBefore: { wallet: 10 },
       balancesAfter: protoBal,
       authorizedDeposits: 0,
