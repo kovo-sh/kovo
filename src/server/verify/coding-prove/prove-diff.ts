@@ -48,6 +48,11 @@
  * third-tenant controls armed before the probe, the post-probe anonymous control) and the call returns
  * `control: null`; its `DiffCallRecord.control` is `null`, which auto-settlement never promotes.
  *
+ * Cross-site pages: a `kovo.crossSite` page opened inside a phase belongs to it like a `user.newPage()` page (closed
+ * when the phase ends); once closed, its target-origin CDP exchanges are committed to the round ledger
+ * (`DiffCrossSitePort.enrol`, `prove-cross-site-enrol.ts`) under their own browser-context actor and the `crossSiteCdp`
+ * tag: never a phase's attributed exchange, never a bound slot.
+ *
  * Owner canary setup: when exactly one `setup` exchange carries a `victimCanary` handle (`kovo.mint.canary({ kind:
  * 'owner' })`) and the owner sent it (the control's own persona; without a control, the planting persona itself),
  * that exchange is bound as `victimSetup` (the owner's planting write a tenancy settlement anchors on); any other
@@ -224,6 +229,8 @@ export type DiffCrossSitePort =
       readonly kind: 'bound'
       readonly hasOrigin: () => boolean
       readonly record: (input: CrossSiteDiffInput) => CrossSiteDiffViews
+      /** Commit the target-origin CDP exchanges of a finished phase's (closed) cross-site pages to the round ledger. */
+      readonly enrol: (pages: readonly CrossSitePageRecord[]) => Promise<void>
     }
 
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
@@ -396,10 +403,17 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     countPrimitiveCall(deps, 'diff')
     let setupValue: unknown = undefined
     const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
+    // Every phase's closed cross-site pages enrol their target-origin CDP exchanges before the next phase runs.
+    const runPhase = async (...args: Parameters<typeof runDiffPhase>): Promise<DiffPhaseRun> => {
+      const run = await runDiffPhase(...args)
+      if (run.crossSitePages.length > 0 && deps.crossSite.kind === 'bound')
+        await deps.crossSite.enrol(run.crossSitePages)
+      return run
+    }
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
       if (setup !== null) {
-        const ran = await runDiffPhase('setup', call(setup), () => {}, null)
+        const ran = await runPhase('setup', call(setup), () => {}, null)
         setupValue = ran.value
         planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
       }
@@ -411,7 +425,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         staged = {}
       }
       const runObserve = async (label: 'beforeRead' | 'afterRead') =>
-        attributedExchange(label, await runDiffPhase(label, call(observe!), () => {}, null))
+        attributedExchange(label, await runPhase(label, call(observe!), () => {}, null))
       const crossSiteActive =
         deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
       const twinBefore =
@@ -422,7 +436,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       let controlCrossSitePages: readonly CrossSitePageRecord[] = []
       let twinAfter: RecordedProveExchange | null = null
       if (control !== null) {
-        const controlRun = await runDiffPhase('control', call(control), bindStaged, null)
+        const controlRun = await runPhase('control', call(control), bindStaged, null)
         if (controlRun.crossSitePages.length > 0) {
           controlCrossSitePages = controlRun.crossSitePages
           if (observe !== null) twinAfter = await runObserve('afterRead')
@@ -449,7 +463,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
               preClickStabilityReadback ??= await runObserve('beforeRead')
             }
           : null
-      const probeRun = await runDiffPhase('probe', call(probe), bindStaged, beforeCrossSiteClick)
+      const probeRun = await runPhase('probe', call(probe), bindStaged, beforeCrossSiteClick)
       if (probeRun.crossSitePages.length > 0) {
         if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
         if (control !== null && controlCrossSitePages.length === 0)

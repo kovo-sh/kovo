@@ -94,6 +94,7 @@ import { crossSiteHostNow } from '../../boundary/browser/cross-site-wire-recorde
 import { roundMintApi } from './prove-host-mints.ts'
 import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-diff.ts'
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
+import { enrolCrossSitePageExchanges } from './prove-cross-site-enrol.ts'
 import {
   buildCrossSiteDiffRecord,
   recordCrossSiteClickjackingRound,
@@ -545,6 +546,7 @@ export function openRoundSandbox(
             probe: crossSiteDiffResponseView(built.victimExchange, mask),
           }
         },
+        enrol: pages => enrolCrossSitePageExchanges(core, state, pages),
       },
     }),
     crossSite: kovoCrossSiteApi({
