@@ -6,7 +6,9 @@
  *    kovo-dispatch-velocity.mjs `runConcurrentChecks`);
  *  - `flakeRecheck`: the isolated merged-tree `node --test` retry (kovo-dispatch-auto-merge.mts
  *    `rerunIsolatedOnMergedTree`, through `jobDoneHeavyPlacer`: it waits out a `capacity` miss via
- *    post-job-capacity-wait.mts before folding the outcome).
+ *    post-job-capacity-wait.mts before folding the outcome);
+ *  - `deliverableExitCmd`: the brief's `## Deliverable Check` with `exit_commands` (host-deliverable-gate.mts
+ *    `runHostDeliverableGate`, `scripts/check-cutover-manifest.mts --manifest-b64` in a branch-tip scratch worktree).
  * `gen-kernel-manifest.ts --write` (enqueue autofix) routes through the generated-JSON registry's own `post-job`
  * host (merge-train-manifest-conflict.mts `runGeneratedJsonRegen`), and `check-layer-boundaries.ts` runs only inside
  * the placed pre-enqueue check (post-job-placement.mts), so neither is re-routed here.
@@ -34,6 +36,7 @@ type Env = Record<string, string | undefined>
 export const JOB_DONE_HEAVY = Object.freeze({
   salvageChecks: Object.freeze({ label: 'salvage-checks', jobKind: 'pre-enqueue-check' }),
   flakeRecheck: Object.freeze({ label: 'flake-recheck', jobKind: 'tsc' }),
+  deliverableExitCmd: Object.freeze({ label: 'deliverable-exit-cmd', jobKind: 'pre-enqueue-check' }),
 })
 export type JobDoneHeavyKind = keyof typeof JOB_DONE_HEAVY
 

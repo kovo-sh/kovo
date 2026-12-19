@@ -13,7 +13,8 @@
 #   5. per-commit `Parity-case:` trailers (scripts/self-check-kernel-parity.sh -> the merge gate's own
 #      scripts/check-contract-change.ts against the same resolved base), only when the diff touches
 #      src/server/kernel/** or a manifest file;
-#   6. the brief's `## Deliverable Check` manifest (scripts/check-cutover-manifest.mts) when $KOVO_WORKER_BRIEF names
+#   6. the brief's `## Deliverable Check` manifest incl. argv-only exit_commands (scripts/check-cutover-manifest.mts
+#      --allow-override: a valid .kovo/gate-override.json receipt passes) when $KOVO_WORKER_BRIEF names
 #      the dispatched brief (kovo-dispatch worker-exec exports it; a cutover-shaped $KOVO_WORKER_STREAM requires one);
 #   7. the pre-enqueue static ratchets (scripts/lib/pre-enqueue-static-ratchets.mts: worker-gate.sh's own registry,
 #      diff-scoped by --base, minus its pre-enqueue skips), launched after oxfmt beside steps 2-5, reported last.
@@ -162,8 +163,10 @@ run bash scripts/self-check-kernel-parity.sh --base "$BASE" < <(printf '%s\n' "$
 
 step "deliverable check (dispatched brief manifest)"
 if [[ -n "${KOVO_WORKER_BRIEF:-}" ]]; then
+  # --allow-override: a valid uncommitted .kovo/gate-override.json (scripts/kovo-gate-override.mts) passes as
+  # HANDOFF_OVERRIDE_RECORDED; the host job-done never honours it here (the job settles state=handoff_override).
   run node scripts/check-cutover-manifest.mts --brief "$KOVO_WORKER_BRIEF" --repo "$ROOT" \
-    --stream "${KOVO_WORKER_STREAM:-}"
+    --stream "${KOVO_WORKER_STREAM:-}" --allow-override
 else
   echo "no dispatched brief (\$KOVO_WORKER_BRIEF unset)"
 fi

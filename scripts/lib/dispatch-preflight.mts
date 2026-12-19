@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process'
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process'
 import { basename, dirname, extname } from 'node:path'
+import { formatGateOverrideChecklist } from './gate-override.mts'
 import { formatStopMarkerChecklist } from './no-commits-outcome.mts'
 
 /** One backticked repo path cited in a brief, with the brief line it came from. */
@@ -218,5 +219,6 @@ export function formatPreExitChecklist(): string {
       `pass. Only the dispatcher's preflight for a non-main \`--target-branch\` (cutover) defers it ` +
       `(\`${DEFER_UNWIRED_FLAG}\`); \`--promote-main\` and every main merge enforce it strictly.`,
     formatStopMarkerChecklist(),
+    formatGateOverrideChecklist(),
   ].join('\n')
 }

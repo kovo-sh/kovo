@@ -26,6 +26,7 @@ import { basename, join, resolve } from 'node:path'
 import {
   DELIVERABLE_CHECK_HEADING,
   deliverableCheckRequirement,
+  findDuplicateGateExitCommands,
   parseDeliverableCheck,
 } from './lib/cutover-manifest-check.mts'
 import { fileURLToPath } from 'node:url'
@@ -219,10 +220,12 @@ export const EXECUTION_CONTEXT_PATTERN =
 /** Unwaivable findings: `allowRawSecurityTerms` never downgrades these to `allowed`. */
 const DELIVERABLE_SCHEMA_RULE_ID = 'deliverable-schema-invalid'
 const DELIVERABLE_REQUIRED_RULE_ID = 'deliverable-check-required'
+const DELIVERABLE_DUPLICATE_GATE_RULE_ID = 'deliverable-exit-cmd-duplicate-gate'
 const UNWAIVABLE_RULE_IDS = new Set([
   HOME_REPO_PATH_RULE.id,
   DELIVERABLE_SCHEMA_RULE_ID,
   DELIVERABLE_REQUIRED_RULE_ID,
+  DELIVERABLE_DUPLICATE_GATE_RULE_ID,
 ])
 
 /**
@@ -241,6 +244,17 @@ function deliverableCheckFindings(brief, requireDeliverableCheck) {
       matched: e,
       replacement: 'a schema-valid Deliverable Check manifest',
       rationale,
+    }))
+  }
+  if (parsed.kind === 'present') {
+    return findDuplicateGateExitCommands(parsed.manifest.exit_commands).map(d => ({
+      id: DELIVERABLE_DUPLICATE_GATE_RULE_ID,
+      line: parsed.line,
+      matched: `exit_commands "${d.id}" ${d.why}`,
+      replacement: 'a targeted exit command (e.g. node --test <file>, a proof script) or no exit command',
+      rationale:
+        'The pre-enqueue check already runs worker-gate.sh, tsc --noEmit and the impacted test suites once on the ' +
+        'branch; a Deliverable Check exit command re-running them only doubles wall time.',
     }))
   }
   if (parsed.kind === 'absent' && requireDeliverableCheck) {

@@ -13,6 +13,7 @@
  *
  * Real TypeScript (`.mts`), run natively by Node's type stripping: no enums, no parameter properties.
  */
+import { isGateOverrideReason, type JobDoneGateOverride } from './gate-override.mts'
 import { BATCH_STATUSES, isMergeStatus, MERGE_STATUS, type MergeStatus } from './merge-status.mts'
 
 /** Kernel prove tools dispatched directly (not through bash `kovo-run --prove`). */
@@ -46,6 +47,8 @@ export interface JobDoneResultV1 {
   salvaged?: string
   /** The 40-hex head every pre-merge lane (R3-05 / preflight / target gate) passed on; landings merge exactly it. */
   attestedHead?: string
+  /** A valid worker `handoff_override` receipt (detail `handoff_override`): the branch is preserved, never merged. */
+  gateOverride?: JobDoneGateOverride
 }
 
 export type CellRole = 'app' | 'twin'
@@ -104,6 +107,8 @@ export function parseJobDoneResultV1(raw: unknown): ContractResult<JobDoneResult
     !(typeof r.attestedHead === 'string' && SHA40.test(r.attestedHead))
   )
     return reject('attestedHead')
+  const gate = r.gateOverride
+  if (gate !== undefined && !isJobDoneGateOverride(gate)) return reject('gateOverride')
   const value: JobDoneResultV1 = {
     schema: JOB_DONE_RESULT_SCHEMA,
     stream: r.stream,
@@ -118,7 +123,25 @@ export function parseJobDoneResultV1(raw: unknown): ContractResult<JobDoneResult
   if (typeof r.mergePending === 'boolean') value.mergePending = r.mergePending
   if (typeof r.salvaged === 'string') value.salvaged = r.salvaged
   if (typeof r.attestedHead === 'string') value.attestedHead = r.attestedHead
+  if (gate !== undefined) value.gateOverride = gate
   return { ok: true, value }
+}
+
+const GATE_OVERRIDE_KEYS = ['ruleId', 'reason', 'evidence', 'sha']
+
+function isJobDoneGateOverride(v: unknown): v is JobDoneGateOverride {
+  if (!isRecord(v)) return false
+  const keys = Object.keys(v)
+  return (
+    keys.length === GATE_OVERRIDE_KEYS.length &&
+    keys.every(k => GATE_OVERRIDE_KEYS.includes(k)) &&
+    typeof v.ruleId === 'string' &&
+    v.ruleId !== '' &&
+    isGateOverrideReason(v.reason) &&
+    typeof v.evidence === 'string' &&
+    v.evidence.trim() !== '' &&
+    (v.sha === null || (typeof v.sha === 'string' && SHA40.test(v.sha)))
+  )
 }
 
 /**

@@ -53,6 +53,8 @@ import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
 import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
+import { GATE_OVERRIDE_MARKER, HANDOFF_OVERRIDE_DETAIL, settleGateOverride } from './gate-override.mts'
+import { runHostDeliverableGate } from './host-deliverable-gate.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { fileInLease } from './kovo-dispatch-greening.mjs'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
@@ -413,10 +415,12 @@ const decodeB64 = s => (s && s !== '-' ? Buffer.from(s, 'base64').toString('utf8
 
 /** Parse the kovo-dispatch markers a worker-exec job leaves in its run-batch log. */
 export function parseJobLog(text) {
-  const out = { resultText: null, rescue: null, done: null }
+  const out = { resultText: null, rescue: null, done: null, gateOverrideRaw: null }
   for (const line of String(text ?? '').split('\n')) {
     if (line.startsWith(RESULT_MARKER))
       out.resultText = decodeB64(line.slice(RESULT_MARKER.length).trim())
+    else if (line.startsWith(GATE_OVERRIDE_MARKER))
+      out.gateOverrideRaw = decodeB64(line.slice(GATE_OVERRIDE_MARKER.length).trim())
     else if (line.startsWith(RESCUE_MARKER)) {
       const kv = Object.fromEntries(
         line
@@ -660,6 +664,11 @@ export async function runJobDone(argv, deps = {}) {
   const headAt = { node, repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, say }
   if (result.exit === 0 && !syncLocalJobHead(job, headAt).ok)
     Object.assign(result, { exit: 1, detail: TARGET_REF_NOT_FF_DETAIL })
+  // handoff_override (gate-override.mts): a committed receipt fails closed; a valid one preserves the branch and
+  // skips every gate below + the merge train (never auto-merged); an invalid one fails closed.
+  const override = settleGateOverride(job, markers.gateOverrideRaw, result.exit === 0, headAt)
+  if (override) Object.assign(result, override)
+  if (override?.detail === HANDOFF_OVERRIDE_DETAIL) return writeJobDoneResult(ctx, job, result)
 
   // An exit-0 implement job with no own content is a typed NoCommitsOutcome (no-commits-outcome.mts): only a
   // host-verified `already-on-main` settles exit 0 (no merge: the tree is already there); the rest fail closed (BH43).
@@ -688,6 +697,15 @@ export async function runJobDone(argv, deps = {}) {
     )
     say(formatNoCommitsLine(job.stream, outcome))
     Object.assign(result, noCommitsResult(outcome))
+  }
+  // The brief's `## Deliverable Check` (static rules + exit_commands) on the branch tip, fail closed before any gate.
+  if (result.exit === 0 && job.mode === 'implement' && job.branch && !branchMissing) {
+    const gateDeps = { repoRoot: ctx.repoRoot, env, git: deps.git ?? defaultGit, say }
+    const verdict = (deps.hostDeliverableGate ?? runHostDeliverableGate)(job, {
+      ...gateDeps,
+      runHeavy: jobDoneHeavyRunner(),
+    })
+    if (!verdict.ok) Object.assign(result, { exit: 1, detail: verdict.detail })
   }
 
   // Warm-farm sniper check (sniperVerify): the branch head must confirm live BEFORE R3-05 / pre-enqueue / merge.
@@ -833,7 +851,12 @@ export async function runJobDone(argv, deps = {}) {
       `[kovo-dispatch] MERGE_DEFERRED job=${job.stream} branch=${job.branch} (lands with the batch via ${MERGE_BATCH_SCRIPT})`,
     )
   }
-  const checked = parseJobDoneResultV1(result) // writer-side contract check: never emit an off-contract file
+  return writeJobDoneResult(ctx, job, result)
+}
+
+/** Writer-side contract check (never emit an off-contract file), then the job's result file; returns 0. */
+function writeJobDoneResult(ctx, job, result) {
+  const checked = parseJobDoneResultV1(result)
   if (!checked.ok)
     throw new Error(
       `job-done: result for ${job.stream} violates JobDoneResultV1 (${checked.reason})`,
@@ -864,19 +887,26 @@ function outcomeFields(r) {
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
 export function formatSummary(rows, exitCode) {
-  const ok = rows.filter(r => r.exit === 0).length
+  const overridden = r => r.exit === 0 && r.detail === HANDOFF_OVERRIDE_DETAIL
+  const handoffOverride = rows.filter(overridden).length
+  const ok = rows.filter(r => r.exit === 0).length - handoffOverride
   const handoff = rows.filter(r => r.exit === HANDOFF_EXIT_CODE).length
   const merged = rows.filter(r => r.merge?.exit === 0).length
+  const failed = rows.length - ok - handoff - handoffOverride
   const lines = [
-    `[kovo-dispatch] DONE exit=${exitCode} jobs=${rows.length} ok=${ok} handoff=${handoff} failed=${rows.length - ok - handoff} merged=${merged}`,
+    `[kovo-dispatch] DONE exit=${exitCode} jobs=${rows.length} ok=${ok} handoff=${handoff} ` +
+      `handoff_override=${handoffOverride} failed=${failed} merged=${merged}`,
   ]
   lines.push('STREAM | MODE | MODEL | NODE | EXIT | STATUS | LOG')
   for (const r of rows) {
     const tail = String(r.tail ?? '')
       .split('\n')
       .filter(l => l.trim() && !l.startsWith(RESULT_MARKER) && !l.startsWith(RESCUE_MARKER))
+    const g = overridden(r) ? r.gateOverride : null
     const status = [
-      r.detail ?? statusForExit(r.exit),
+      g
+        ? `state=${HANDOFF_OVERRIDE_DETAIL} rule_id=${g.ruleId} reason=${g.reason} sha=${String(g.sha ?? '-').slice(0, 8)}`
+        : (r.detail ?? statusForExit(r.exit)),
       rootCauseField({ ...r, tail: tail.join('\n') }, l => extractMergeErrorSummary(l, 1)), // 1st: clip-safe
       ...outcomeFields(r), // compact facts: merge=landed|queued|failed checks=ok|fail branch=<b> sha=<sha8>
       r.repaired ? `repaired=${r.repaired}` : '',
