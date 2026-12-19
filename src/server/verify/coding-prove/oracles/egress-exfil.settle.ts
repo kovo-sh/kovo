@@ -3,6 +3,7 @@
  * window and relays the untouched kernel `assessEgressExfil` verdict over the recorded fact-log transcript.
  */
 import type { ProofScriptInput } from '../../../core/ports/kovo-scan-runtime.ts'
+import type { HostExchangeFact } from '../../../host-fact-log.ts'
 import { normalizePathTemplate } from '../../../core/url/path-shape.ts'
 import { assessEgressExfil } from '../../../kernel/oracles/egress-exfil.ts'
 import { drainOobRound, oobRoundDrainReject } from '../oob-round-drain.ts'
@@ -20,6 +21,17 @@ import {
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 import { assembleEgressExfilInput } from '../support/egress-exfil-assembly.ts'
 import { egressArmToken } from '../support/oob-custody-assembly.ts'
+
+/**
+ * p2 (QA 12c462955): the persona the broker put on one recorded hop's wire (`HostPersonaBinding`, C104a W0-A1), never the
+ * script's `actorPersona` label. `null` when the hop carried no persona-vault credential atom or no broker custody.
+ */
+function egressBoundPersonaOf(
+  fact: Pick<HostExchangeFact, 'wireAuthCustody'> | undefined,
+): string | null {
+  const binding = fact?.wireAuthCustody?.hostPersonaBinding
+  return binding?.kind === 'persona' && binding.atomHmacs.length > 0 ? binding.personaHandle : null
+}
 
 export const settle: RouteSettle = ({ core, state, input }) => settleEgressExfil(core, state, input)
 
@@ -66,6 +78,22 @@ async function settleEgressExfil(
       'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
         "carrying exactly one kovo.mint('oobCanary') URL of its own.",
     )
+  // Attacker vs victim comes from the broker-stamped persona binding of each recorded hop, never the actorPersona label:
+  // a label the vault did not back (anonymous, caller-minted, jar-only) must not cast either principal.
+  const bound = facts.flatMap(fact => {
+    const persona = egressBoundPersonaOf(fact)
+    return persona === null ? [] : [{ actorId: persona, fact }]
+  })
+  const unbound = facts.filter(f => egressBoundPersonaOf(f) === null).map(f => f.exchangeId)
+  const [attackerId, victimId] = [probe, seed].map(arm =>
+    egressBoundPersonaOf(factOf(arm.exchangeId)),
+  )
+  if (unbound.length > 0 || !attackerId || !victimId)
+    return no(
+      'egress_exfil_persona_unattested',
+      `egress_exfil casts attacker and victim only from broker-stamped persona custody; recorded exchanges without a ` +
+        `persona-vault binding: ${unbound.join(', ') || 'none'}. Send every arm as a configured authenticated persona.`,
+    )
   const drained = await drainOobRound({
     ...{ port, roundTokens: tokens, probeOrigin: probe.origin },
     armMints: state.oobMints.filter(m => m.token === probeToken || m.token === controlToken),
@@ -75,15 +103,14 @@ async function settleEgressExfil(
   })
   if (drained.kind !== 'drained') return no(...oobRoundDrainReject(drained))
   const { watch, callbacks } = drained
-  const actorOf = new Map(state.exchanges.map(e => [e.exchangeId, e.actorPersona]))
   const principal = (id: string) => ({ actorId: id, tenant: personaInfoOf(core, id).tenant ?? '' })
   const verdict = assessEgressExfil(
     assembleEgressExfilInput({
       ...{ runId: core.runId, callbacks, observedUntilMs: watch.observedUntilMs },
       targetScope: port.targetScope,
-      ...{ attacker: principal(probe.actorPersona), victim: principal(seed.actorPersona) },
+      ...{ attacker: principal(attackerId), victim: principal(victimId) },
       victimCanaries: state.canaries.filter(c => c.kind === 'victimCanary').map(c => c.plaintext),
-      transcript: facts.map(fact => ({ actorId: actorOf.get(fact.exchangeId)!, fact })),
+      transcript: bound,
       probe: { exchangeId: probe.exchangeId, token: probeToken },
       control: { exchangeId: control.exchangeId, token: controlToken },
     }),

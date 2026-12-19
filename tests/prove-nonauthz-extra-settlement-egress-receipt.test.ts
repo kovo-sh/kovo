@@ -10,11 +10,16 @@
  * (control end = probe send, probe callback = watch close) settle deterministically as a typed control-window rejection.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, it } from 'node:test'
 import { CanaryBroker } from '../src/server/boundary/transport/canary-broker.ts'
 import { labEgressPreambleHeaderLine } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
@@ -130,7 +135,31 @@ after(async () => {
   await new Promise<void>(resolve => target.close(() => resolve()))
 })
 
-function loopbackSend(factLog: HostFactLog, clock: HostClock): CodingProveHostOptions['send'] {
+/**
+ * Which vault persona the broker stamps on a hop sent under a script persona label (`null` = no persona-vault atom on the
+ * wire: anonymous, caller-minted or jar-only). `honest` binds every label to its own vault persona.
+ */
+type BrokerBinding = (label: string) => string | null
+const honest: BrokerBinding = label => label
+
+const custodyOf = (bound: string | null): HostWireAuthCustody => {
+  const atom = createHash('sha256').update(`atom:${bound}`).digest('hex') as WireBindingHmac
+  return {
+    wireCredentialAtoms: [{ carrier: 'header', name: 'authorization', valueHmac: atom }],
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding:
+      bound === null
+        ? { kind: 'unbound' }
+        : { kind: 'persona', personaHandle: bound, atomHmacs: [atom] },
+  }
+}
+
+function loopbackSend(
+  factLog: HostFactLog,
+  clock: HostClock,
+  binding: BrokerBinding,
+): CodingProveHostOptions['send'] {
   let seq = 0
   return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
@@ -158,7 +187,11 @@ function loopbackSend(factLog: HostFactLog, clock: HostClock): CodingProveHostOp
         bodyTruncated: false,
         durationMs: clock.sendEnd() - startedAt,
       } as never,
-      { actorTenant: TENANT[persona] ?? null, startedAt },
+      {
+        actorTenant: TENANT[persona] ?? null,
+        startedAt,
+        wireAuthCustody: custodyOf(binding(persona)),
+      },
     )
     return {
       status: res.status,
@@ -168,12 +201,12 @@ function loopbackSend(factLog: HostFactLog, clock: HostClock): CodingProveHostOp
   }
 }
 
-async function proveOnClock(clock: HostClock) {
+async function proveOnClock(clock: HostClock, binding: BrokerBinding = honest) {
   const broker = new CanaryBroker({ now: clock.receipt })
   await broker.startListener({ host: '127.0.0.1', port: 0 })
   try {
     const factLog = createProveHostFactLog()
-    const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, clock))
+    const recording = bindRecordedEvidence(factLog, loopbackSend(factLog, clock, binding))
     const ports = proveHostTestPorts()
     const host = createCodingProveHost({
       ...{ runId: RUN_ID, targetOrigin, personas: attestedPersonas([...PERSONAS]) },
@@ -232,4 +265,25 @@ describe('settleEgressExfil receipt: only host-checkable wire facts', () => {
       assert.equal(rejection['reasonCode'], 'egress_exfil_control_window', JSON.stringify(outcome))
     })
   }
+
+  // p2 (QA 12c462955): attacker vs victim is cast from the broker-stamped HostPersonaBinding, never the persona label.
+  it('a label the broker bound to the victim persona never casts the attacker (label swap is no confirmation)', async () => {
+    const outcome = await proveOnClock(hostClock('none'), () => 'bob')
+    assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
+    assert.equal((outcome as unknown as Record<string, unknown>)['failedStage'], 'egress_exfil')
+  })
+
+  it('hops with no persona-vault binding fail closed as egress_exfil_persona_unattested', async () => {
+    const outcome = await proveOnClock(hostClock('none'), label =>
+      label === 'alice' ? null : label,
+    )
+    assert.equal(outcome.confirmed, false, JSON.stringify(outcome))
+    const rejection = outcome as unknown as Record<string, unknown>
+    assert.equal(rejection['failedStage'], 'egress_exfil', JSON.stringify(outcome))
+    assert.equal(
+      rejection['reasonCode'],
+      'egress_exfil_persona_unattested',
+      JSON.stringify(outcome),
+    )
+  })
 })
