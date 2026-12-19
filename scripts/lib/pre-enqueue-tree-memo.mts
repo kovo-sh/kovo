@@ -16,6 +16,7 @@ import { preEnqueueCommand } from './gate-batch-dispatch.mts'
 import { ensureKovoTmpEnv } from './kovo-tmpdir.mjs'
 import { conclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueDeps, PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
+import { addPhaseMs } from './pre-enqueue-phase-ms.mts'
 import { startPreEnqueueStaticRatchets } from './pre-enqueue-static-ratchets.mts'
 import { GATE_TSC_MEMO, openGateMemo } from './gate-memo.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
@@ -49,11 +50,16 @@ export function memoCheckMergedTree(
   }
   const { NODE_TEST_CONTEXT: _parent, ...env } = ensureKovoTmpEnv(deps.env ?? process.env)
   const spawn = deps.spawnSync ?? (spawnSync as NonNullable<PreEnqueueDeps['spawnSync']>)
+  const staticStart = performance.now()
   const statics = seams.statics(wt, prep.main, env, preEnqueueCommand(wt, env, spawn))
   if (statics.kind === 'inconclusive') return statics
   const settled = statics.value?.settle() ?? conclusive(null)
   if (settled.kind === 'inconclusive') return settled
   if (settled.value) return conclusive({ ok: false, ...settled.value, ...stats(0, 0, 'static') })
+  const staticMs = Math.round(performance.now() - staticStart)
   const r = seams.check(wt, prep, stats, { ...deps, shard: 'tests' })
-  return r.kind === 'conclusive' && r.value.ok ? conclusive({ ...r.value, tsc: 'memo-hit' }) : r
+  if (r.kind !== 'conclusive' || !r.value.ok) return r
+  const { phasesMs } = r.value
+  const phases = phasesMs ? { phasesMs: addPhaseMs(phasesMs, { static: staticMs }) } : {}
+  return conclusive({ ...r.value, tsc: 'memo-hit', ...phases })
 }

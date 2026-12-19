@@ -29,6 +29,7 @@ writeFileSync(
 const checks = process.argv.includes('--checks-only')
 const { FAKE_DIR: dir, FAKE_CHECKS: c, FAKE_TESTS: t } = process.env
 const stats = { elapsedMs: 1, selected: 0, deferredBuild: 0, selection: 'fake' }
+const phases = (plan, tsc, statics, tests) => ({ phasesMs: { plan, setup: 0, tsc, static: statics, tests } })
 const result = v => console.log('${RESULT_MARKER}' + JSON.stringify({ ...stats, ...v }))
 const fail = reason => result({ ok: false, reason, detail: reason + ' detail', failedFiles: [reason + '.ts'], firstError: reason })
 const sleep = ms => new Promise(r => setTimeout(r, ms))
@@ -39,12 +40,13 @@ if (checks) {
   for (let i = 0; i < 150 && !existsSync(dir + '/tests-started'); i++) await sleep(10)
   if (!existsSync(dir + '/tests-started')) { console.log('PRE_ENQUEUE_INCONCLUSIVE fault=no_verdict serial'); process.exit(75) }
   console.log('PRE_ENQUEUE_CHECKS_PASSED ok')
-  result({ ok: true, tsc: 'ok' })
+  result({ ok: true, tsc: 'ok', ...phases(7, 300, 200, 0) })
 } else {
   writeFileSync(dir + '/tests-started', '')
   if (t === 'hang') await sleep(10_000)
   if (t === 'fail') { fail('fast-test'); process.exit(1) }
-  result({ ok: true, tsc: 'skipped:shard', ran: JSON.parse(process.argv[process.argv.indexOf('--files') + 1]) })
+  const ran = JSON.parse(process.argv[process.argv.indexOf('--files') + 1])
+  result({ ok: true, tsc: 'skipped:shard', ran, ...phases(0, 0, 0, 900) })
 }
 `,
 )
@@ -84,6 +86,8 @@ test('checks and suites run concurrently; both green fold into one receipt with 
   assert.equal(r.receipt.tsc, 'ok')
   assert.deepEqual(r.receipt.ran, ['tests/x.test.ts'])
   assert.ok(r.lines.includes('PRE_ENQUEUE_CHECKS_PASSED ok'), 'CHECKS_PASSED is relayed')
+  // Per-phase timings: the checks half's plan / tsc / static beside the suites half's tests.
+  assert.deepEqual(r.receipt.phasesMs, { plan: 7, setup: 0, tsc: 300, static: 200, tests: 900 })
 })
 
 test('a checks failure cancels the running suites and wins the receipt', async () => {
