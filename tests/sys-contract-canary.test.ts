@@ -44,6 +44,7 @@ import { parseAgentEnvelope } from '../src/shared/agent-contract/index.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import test, { after, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { runInContext } from 'node:vm'
 import ts from 'typescript-v6'
 
 import { coordinatorInstructions } from '../src/server/runtime/agent/agent-prompts.ts'
@@ -134,6 +135,10 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
+import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import {
   KOVO_MATRIX_PLANTED_EXAMPLE,
@@ -2074,4 +2079,36 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
   const docs = renderProveSdkDocs()
   assert.ok(docs.find(d => d.file === '02-users-and-fetch.md')?.markdown.includes('await kovo.diff({'))
   for (const d of docs) assert.doesNotMatch(d.markdown, /\.fetch\([^\n]*\brole\s*:/, d.file)
+})
+
+/** The closed-world `kovo.*` surface: v2 members plus the v1 keys still live (adding a key edits this pin). */
+const KOVO_SANDBOX_MEMBERS = [
+  ...['round', 'origin', 'origins', 'users', 'user', 'mint', 'sync', 'diff'],
+  ...['args', 'bind', 'bindFromHop', 'browser', 'chain', 'fetchPageBundles', 'hop', 'http', 'matrix'],
+  ...['personas', 'principals', 'seed', 'settle', 'state', 'ws'],
+].sort()
+
+test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d.ts `kovo.*` keys', () => {
+  const core = buildProveHostCore({
+    ...proveHostTestPorts(),
+    runId: 'sdk-surface-parity',
+    targetOrigin: 'https://sdk-surface.example',
+    personas: attestedPersonas([{ id: 'alice', tenant: 't1', role: 'member', authenticated: true, routingHeaders: {} }]),
+    send: async () => ({ status: 200, headers: {}, body: '{}' }),
+  })
+  const { state, vmContext } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
+  const runtime = [...(runInContext('Object.keys(kovo)', vmContext) as string[])].sort()
+  state.clock.end()
+  const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
+  let sandbox: ts.InterfaceDeclaration | undefined
+  const visit = (n: ts.Node): void => {
+    if (ts.isInterfaceDeclaration(n) && n.name.text === 'KovoSandbox') sandbox = n
+    else ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  assert.ok(sandbox, 'kovo.d.ts declares interface KovoSandbox')
+  const declared = sandbox.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])).sort()
+  assert.deepEqual(runtime, KOVO_SANDBOX_MEMBERS, 'runtime kovo.* keys == the closed-world member pin')
+  assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), runtime, 'SDK_SURFACE_SPEC.members == runtime')
+  assert.deepEqual(declared, runtime, 'kovo.d.ts interface KovoSandbox == runtime')
 })

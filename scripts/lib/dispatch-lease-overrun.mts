@@ -27,7 +27,6 @@ const KERNEL_REVIEWED_COMPANION_FILES: ReadonlySet<string> = new Set([
 const MERGE_TRAIN_RECONCILED_SHARED_FILES: ReadonlySet<string> = new Set([
   KERNEL_MANIFEST_PATH,
   ...KERNEL_REVIEWED_COMPANION_FILES,
-  'scripts/size-baseline.json',
   'tests/kernel-parity-pin.test.ts',
 ])
 
