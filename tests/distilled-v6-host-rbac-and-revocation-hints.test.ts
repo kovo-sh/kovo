@@ -5,13 +5,13 @@
  *   2. the `same_tenant` ranked preamble pairs `a` with the tier directly below it, never the lowest-ranked persona;
  *   3. the live dynamic premise resolver reports the DEEPEST sibling-shape miss across witnesses and prefers an identity
  *      self read over a collection listing as the liveness read (c88 W1-A: no prose witness-request coaching remains);
- *   4. `kovo-run --oracle temporal_revocation --help` renders each mode's roles + role layout, and a replay arm that is
+ *   4. `/kovo-sdk/oracles/temporal_revocation.md` renders each mode's roles + role layout, and a replay arm that is
  *      not the baseline's exact request + credential is a script-shape miss (never a target refutation).
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
-import { kovoRunHelpOf } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { KOVO_SDK_DOCS } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import type { IntraTenantRbacExchange } from '../src/server/kernel/index.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { personaPreamble } from '../src/server/verify/coding-prove/oracle-spec-persona-preamble.ts'
@@ -292,30 +292,13 @@ describe('3. live dynamic premise: deepest shape miss, self-read liveness', () =
   })
 })
 
-describe('4. temporal_revocation --help role layout + non-refuting replay binding mismatch', () => {
-  it('--help renders every v8 mode with roles and the same_surface_reuse role layout', () => {
-    const help = kovoRunHelpOf(['--oracle', 'temporal_revocation', '--help'])
-    assert.equal(help?.exitCode, 0)
-    const text = help?.text ?? ''
-    assert.match(text, /mode same_surface_reuse .*:\n {2}recipe: .*roles baselineAuthRead/)
-    assert.match(text, /mode revoked_credential_reuse/)
-    assert.match(
-      text,
-      /role layout: baselineAuthRead and postRevokeReplay are the SAME request .* SAME persona/,
-    )
+describe('4. temporal_revocation oracle doc role layout + non-refuting replay binding mismatch', () => {
+  it('oracles/temporal_revocation.md renders every v8 mode with roles and the same_surface_reuse role layout', () => {
+    const text = KOVO_SDK_DOCS['oracles/temporal_revocation.md']!()
+    assert.match(text, /## Mode `same_surface_reuse` .*\n\n- recipe: .*roles baselineAuthRead/)
+    assert.match(text, /## Mode `revoked_credential_reuse`/)
+    assert.match(text, /\/\/ SAME request: baselineAuthRead, postRevokeReplay, anonControl\n/)
     assert.doesNotMatch(text, /no script-mode role contract/)
-  })
-
-  it('--mode scopes the v8 help to that one mode', () => {
-    const text = kovoRunHelpOf([
-      '--oracle',
-      'temporal_revocation',
-      '--mode',
-      'same_surface_reuse',
-      '--help',
-    ])?.text
-    assert.match(text ?? '', /mode same_surface_reuse/)
-    assert.doesNotMatch(text ?? '', /mode revoked_credential_reuse/)
   })
 
   it('replay_credential_binding_mismatch is a suppliable script-shape miss, never refuted', () => {

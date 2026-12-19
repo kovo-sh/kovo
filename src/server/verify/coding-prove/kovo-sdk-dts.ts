@@ -3,14 +3,19 @@
  * (`/kovo-shared/kovo-sdk/kovo.d.ts`, `layer: verify`): `SDK_SURFACE_SPEC` (the `kovo.*` sandbox API
  * `openRoundSandbox` builds) rendered as an ambient `declare global { const kovo: KovoSandbox }` module, with one
  * keyed `kovo.mint(kind, opts)` overload per mint kind and the oracle / dialect / mode unions joined from the ONE
- * oracle manifest (`describeOracles()` over `ORACLE_SPEC_REGISTRY`).
+ * oracle manifest (`describeOracles()` over `ORACLE_SPEC_REGISTRY`). Each oracle's contract (modes, roles, mints,
+ * params, example) and the docs of the role tags its modes read live in `/kovo-sdk/oracles/<canonical>.md`
+ * (`kovo-sdk-oracle-docs.ts`), never here.
  *
  * Documentation only: nothing here admits, routes, or settles anything (the host stays the sole validator and every
  * misuse still fails closed as `sandbox_api_misuse`). Workers open it on demand with `cat` / `rg`, so the prompt never
  * carries it.
  */
-import { renderKovoRunProveArgs, renderModeHelp } from './kovo-run-grammar.ts'
-import { describeOracles, type ProveOracleDescriptor } from './prove-oracle-routing.ts'
+import { renderKovoRunProveArgs } from './kovo-run-grammar.ts'
+import { KOVO_SDK_ORACLE_DOCS_DIR } from './kovo-sdk-oracle-docs.ts'
+import { ORACLE_SPEC_REGISTRY } from './oracle-spec-registry.ts'
+import { describeOracles } from './prove-oracle-routing.ts'
+import { modeRoles } from './sdk-exchange-roles.ts'
 import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
 import { KOVO_PAGE_DECLARATIONS } from './prove-sdk-docs.ts'
 
@@ -23,27 +28,14 @@ const docComment = (lines: readonly string[], indent = ''): string =>
     `${indent} */`,
   ].join('\n')
 
-function oracleMember(r: ProveOracleDescriptor): string {
-  const dialects = r.dialects.map(
-    d =>
-      `- \`${d.id}\`: mode \`${d.mode}\`, mints [${d.mintKinds.join(', ')}]` +
-      (d.requiresAnonControl ? ', requires an anonymous denied control' : ''),
-  )
-  return [
-    docComment(
-      [
-        `Settlement \`${r.settlement}\` (exclusive per-origin quiesce lease), kernel class \`${r.kernelVulnClass}\`.`,
-        ...(r.aliases.length > 0 ? [`Aliases: ${r.aliases.map(a => `\`${a}\``).join(', ')}.`] : []),
-        ...(r.defaultMode !== undefined ? [`Default mode: \`${r.defaultMode}\`.`] : []),
-        ...(r.note !== undefined ? [r.note] : []),
-        ...(dialects.length > 0 ? ['Dialects:', ...dialects] : []),
-        ...r.spec.modes.flatMap(m => ['', ...renderModeHelp(r.canonical, m)]),
-      ],
-      '  ',
-    ),
-    `  readonly ${r.canonical}: { readonly aliases: ${unionOf(r.aliases)} }`,
-  ].join('\n')
-}
+/** One-line doc comment (`/** text *\/`) for a short single-line doc. */
+const lineDoc = (text: string, indent = ''): string =>
+  `${indent}/** ${text.replaceAll('*/', '*\\/')} */`
+
+/** Every role tag an `ORACLE_SPEC_REGISTRY` mode reads (documented in that oracle's `oracles/<canonical>.md`). */
+const REGISTRY_ROLES: ReadonlySet<string> = new Set(
+  ORACLE_SPEC_REGISTRY.flatMap(s => s.modes.flatMap(m => modeRoles(m))),
+)
 
 /** `KovoMintCatalog` entry + the keyed `kovo.mint(kind, opts)` overload that references it. */
 function mintDecls(kind: string, m: SdkMintSpec, dialectIds: readonly string[]) {
@@ -52,7 +44,6 @@ function mintDecls(kind: string, m: SdkMintSpec, dialectIds: readonly string[]) 
   return {
     catalog: `${docComment(doc, '  ')}\n  ${kind}: { opts: ${m.opts}; returns: ${m.returns} }`,
     overload:
-      `${docComment([m.doc.split('\n')[0]!], '  ')}\n` +
       `  (kind: ${k}, opts${m.optsRequired ? '' : '?'}: KovoMintCatalog[${k}]['opts']): ` +
       `KovoMintCatalog[${k}]['returns']`,
   }
@@ -120,8 +111,13 @@ export function renderKovoSdkDts(): string {
     'export {}',
     '',
     'declare global {',
+    lineDoc(
+      `Routable oracles and their aliases; contracts: /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
+    ),
     'interface KovoOracleCatalog {',
-    oracles.map(oracleMember).join('\n'),
+    oracles
+      .map(r => `  readonly ${r.canonical}: { readonly aliases: ${unionOf(r.aliases)} }`)
+      .join('\n'),
     '}',
     '',
     '/** Canonical `kovo-run --prove <oracle>` routes. */',
@@ -152,14 +148,19 @@ export function renderKovoSdkDts(): string {
       .join('\n'),
     '}',
     '',
+    lineDoc('Role tags no oracle mode reads (host-sent and `kovo.bind` slots).'),
     'interface KovoExchangeRoleCatalog {',
     Object.entries(SDK_SURFACE_SPEC.exchangeRoles)
-      .map(([role, doc]) => `${docComment([doc], '  ')}\n  ${role}: true`)
+      .filter(([role]) => !REGISTRY_ROLES.has(role))
+      .map(([role, doc]) => `${lineDoc(doc, '  ')}\n  ${role}: true`)
       .join('\n'),
     '}',
     '',
-    '/** Role tags the host settlements read (`kovo.http(..., { role })`). */',
-    'type KovoExchangeRole = keyof KovoExchangeRoleCatalog',
+    docComment([
+      "Role tags the host settlements read (`kovo.http(..., { role })`). Each oracle mode's roles and their docs:",
+      `the "Role tags" section of /kovo-sdk/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md.`,
+    ]),
+    `type KovoExchangeRole = keyof KovoExchangeRoleCatalog | ${unionOf([...REGISTRY_ROLES].sort())}`,
     SDK_SURFACE_SPEC.supportDeclarations,
     ARCHIVE_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,

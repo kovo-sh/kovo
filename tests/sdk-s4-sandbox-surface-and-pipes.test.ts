@@ -271,12 +271,13 @@ describe('S4 last-run.out + exit taxonomy (real worker loop, no workspace)', () 
 describe('S4 bash schema discovery line', () => {
   it('surfaces help, the SDK docs and the exit taxonomy in ONE generated line (no --dry-run step)', () => {
     const lines = CODING_SWARM_TOOLS[0]!.function.description.split('\n')
-    const hits = lines.filter(l => l.includes('kovo-run --oracle <o> --help'))
+    const hits = lines.filter(l => l.includes('kovo-run --help'))
     assert.equal(hits.length, 1)
+    assert.equal(hits[0]!.includes('--oracle'), false, 'no scoped oracle help')
     for (const needle of [
       'kovo-run --help',
       '/kovo-sdk/kovo.d.ts',
-      '/kovo-sdk/recipes.md',
+      '/kovo-sdk/oracles/<oracle>.md',
       '0 confirmed',
       '1 settled rejection',
       '2 usage/preflight refusal',

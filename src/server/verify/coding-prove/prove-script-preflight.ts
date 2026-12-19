@@ -599,7 +599,7 @@ function unregisteredModeRejection(input: ProofScriptInput): ProveDiagnostic | n
     expected: `--mode one of: ${modes.join(' | ')} (or omit --mode)`,
     fix: [
       `kovo-run --prove ${route.canonical} --mode ${modes[0]!}`,
-      `kovo-run --oracle ${route.canonical} --help lists every mode contract`,
+      `cat /kovo-sdk/oracles/${route.canonical}.md lists every mode contract`,
     ],
   }
 }
@@ -725,7 +725,7 @@ function compositeOnlyGap(family: string, via: '--prove' | '--mode'): string {
     `settlement gap: ${via} ${name} is composite-only — the kernel settles ${name} solely from a host composite DAG ` +
     'receipt (>= 2 host-signed hops on distinct surfaces) and rejects every single-hop kovo-run --prove as ' +
     `${name}_requires_composite_dag. Fix: prove the terminal hop's own impact with that surface's oracle ` +
-    '(kovo-run --help lists them; kovo-run --oracle <oracle> --help prints its roles + recipe).'
+    '(kovo-run --help lists them; /kovo-sdk/oracles/<oracle>.md holds its roles + recipe).'
   )
 }
 
@@ -749,7 +749,7 @@ function compositeOnlyRejection(
     expected: compositeOnlyGap(family, via),
     fix: [
       "prove the terminal hop's own impact with that surface's oracle",
-      'kovo-run --help lists the oracles; kovo-run --oracle <oracle> --help prints its roles + recipe',
+      'kovo-run --help lists the oracles; /kovo-sdk/oracles/<oracle>.md holds its roles + recipe',
     ],
   }
 }
@@ -785,7 +785,7 @@ function uncheckableModeGap(
   return (
     `settlement gap: --mode ${JSON.stringify(mode)} is not a registered ${family} mode, so settlement would not ` +
     `forward it to the kernel (fail closed). Fix: --mode one of ${modes.join(' | ')} (or omit --mode); ` +
-    `kovo-run --oracle ${family} --help prints each mode's recipe.`
+    `cat /kovo-sdk/oracles/${family}.md lists each mode's recipe.`
   )
 }
 

@@ -16,9 +16,9 @@
  *     only (no round, no request; one JSON document); the session's first contract miss of an (oracle, mode) carries
  *     a one-line registry `recipe` and the first hit of a witness family its `/kovo-sdk/errors/<kind>.md` card
  *     (`KovoRunRecipeCards`).
- *   - help (`kovo-run --help`, `kovo-run --oracle <id> --help`): zero-LLM, zero-round text rendered straight from
- *     `ORACLE_SPEC_REGISTRY`; the same renderers feed `/kovo-sdk/recipes.md` beside `/kovo-sdk/kovo.d.ts`
- *     (`KOVO_SDK_DOCS`).
+ *   - help (`kovo-run --help`): zero-LLM, zero-round flag usage + oracle catalog rendered straight from
+ *     `ORACLE_SPEC_REGISTRY`; each oracle's full contract is `/kovo-sdk/oracles/<oracle>.md` beside
+ *     `/kovo-sdk/kovo.d.ts` (`KOVO_SDK_DOCS`).
  *
  * Every preview, console line and return value arrives already bounded and secret-scrubbed by the prove host's
  * registered IO budgets (`PROVE_SCRIPT_IO_BUDGETS`): this module only lays them out, it never re-clips.
@@ -37,14 +37,10 @@ import { renderKovoSdkDts } from '../../verify/coding-prove/kovo-sdk-dts.ts'
 import { KOVO_SDK_ERROR_DOCS } from '../../verify/coding-prove/kovo-sdk-error-cards/index.ts'
 import { KOVO_SDK_EXAMPLE_DOCS } from '../../verify/coding-prove/kovo-sdk-examples.ts'
 import {
-  ORACLE_SPEC_REGISTRY,
-  type V8FamilyOracleSpec,
-} from '../../verify/coding-prove/oracle-spec-registry.ts'
-import {
-  explicitModesOf,
-  oracleModeContractsOf,
-  resolveOracleRoute,
-} from '../../verify/coding-prove/prove-oracle-routing.ts'
+  KOVO_SDK_ORACLE_DOCS,
+  KOVO_SDK_ORACLE_DOCS_DIR,
+} from '../../verify/coding-prove/kovo-sdk-oracle-docs.ts'
+import { ORACLE_SPEC_REGISTRY } from '../../verify/coding-prove/oracle-spec-registry.ts'
 import type { KovoRunProveOutput } from '../../verify/coding-prove/kovo-run-grammar.ts'
 import { inlineScriptAt, KOVO_RUN_INLINE_FLAG, KOVO_RUN_INLINE_USAGE } from './kovo-run-inline.ts'
 import type { KovoRunRecipeCards } from './kovo-run-prove-render.ts'
@@ -65,9 +61,16 @@ import {
   renderKovoRunExploreArgs,
   renderKovoRunPremiseArgs,
   renderKovoRunProveArgs,
-  renderModeHelp,
   strayKovoRunFlagReason,
 } from '../../verify/coding-prove/kovo-run-grammar.ts'
+
+/** Where the generated SDK types + per-oracle docs are readable inside every workspace (and the read-only fallback). */
+export const KOVO_SDK_DIR = '/kovo-sdk'
+/** File names of the generated SDK docs under `KOVO_SDK_DIR`. */
+export const KOVO_SDK_DTS_FILE = 'kovo.d.ts'
+const KOVO_SDK_EXAMPLES_INDEX = 'examples/index.md'
+/** The per-oracle contract doc path pattern every help / discovery line names. */
+const KOVO_SDK_ORACLE_DOC = `${KOVO_SDK_DIR}/${KOVO_SDK_ORACLE_DOCS_DIR}/<oracle>.md`
 
 /** Parsed `kovo-run` arguments. An absent `prove` selects explore mode. */
 export interface KovoRunArgs {
@@ -133,8 +136,7 @@ export function renderKovoRunUsage(): string {
   ].join('\n')
 }
 
-const KOVO_RUN_HELP_SYNOPSIS =
-  'kovo-run --help (flags + oracle catalog) | kovo-run --oracle <oracle> [--mode <mode>] --help (contract + recipe)'
+const KOVO_RUN_HELP_SYNOPSIS = `kovo-run --help (flags + oracle catalog) | cat ${KOVO_SDK_ORACLE_DOC} (one oracle's contract)`
 const KOVO_RUN_USAGE = renderKovoRunUsage()
 const isKovoRunFlag = (name: string): name is KovoRunFlag =>
   (KOVO_RUN_FLAGS as readonly string[]).includes(name)
@@ -206,7 +208,7 @@ const isOracleAlias = (a: string | undefined): boolean =>
   a !== undefined && (a === ORACLE_ALIAS || a.startsWith(`${ORACLE_ALIAS}=`))
 
 /**
- * `--oracle <o>` (the help synopsis' oracle flag) outside `--help` is the `--prove <o>` alias, and `--prove --oracle
+ * `--oracle <o>` is the `--prove <o>` alias, and `--prove --oracle
  * <o>` names the oracle once; every other token is left to the strict grammar (a second oracle still fails closed).
  */
 function withOracleAlias(argv: readonly string[]): readonly string[] {
@@ -613,69 +615,8 @@ const proveDocument = (doc: object): string => JSON.stringify(doc, null, 2)
 /** The prove host's `dryRun` outcome ready reason code (`CodingProveHost.dryRunProofScript`). */
 const DRY_RUN_READY = 'dry_run_ready'
 // ---------------------------------------------------------------------------------------------------------------
-// Zero-LLM help + recipes, rendered straight from `ORACLE_SPEC_REGISTRY` (no host call, no round, no request).
+// Zero-LLM help, rendered straight from `ORACLE_SPEC_REGISTRY` (no host call, no round, no request).
 // ---------------------------------------------------------------------------------------------------------------
-
-const V8_FAMILY_SPECS = ORACLE_SPEC_REGISTRY.filter(
-  (s): s is V8FamilyOracleSpec => s.kind === 'v8_family',
-)
-
-/**
- * `kovo-run --oracle <id> [--mode <m>] --help`: the oracle's registry contract + recipe per mode (only mode `m` when
- * scoped; the caller has validated it); `null` = unknown oracle.
- */
-export function renderOracleHelp(name: string, scopeMode: string | null = null): string | null {
-  const route = resolveOracleRoute(name)
-  if (route !== null) {
-    const { spec } = route
-    const modes = scopeMode === null ? spec.modes : oracleModeContractsOf(name, scopeMode)
-    const flags = [
-      `settlement ${spec.settlement}`,
-      ...(spec.defaultMode !== undefined ? [`default mode ${spec.defaultMode}`] : []),
-      'exclusive per-origin quiesce lease',
-    ]
-    const aliasText = spec.aliases.length > 0 ? ` (aliases: ${spec.aliases.join(', ')})` : ''
-    return [
-      `oracle ${spec.canonicalName}${aliasText}: ${flags.join(', ')}`,
-      spec.summary,
-      ...(spec.note !== undefined ? [`note: ${spec.note}`] : []),
-      ...modes.flatMap(m => renderModeHelp(spec.canonicalName, m)),
-      `recipe: kovo-run --prove ${spec.canonicalName} <<'EOF' ... EOF`,
-    ].join('\n')
-  }
-  const key = name.trim().toLowerCase()
-  const v8 = V8_FAMILY_SPECS.find(s => s.canonicalName === key)
-  if (v8 === undefined) return null
-  const scoped = v8.modes.filter(m => scopeMode === null || m.mode === scopeMode)
-  const v8Modes = scoped.length > 0 ? scoped : v8.modes
-  return [
-    `oracle ${v8.canonicalName}: kernel v8 family${v8.modes.length > 0 ? '' : ' (no script-mode role contract)'}`,
-    v8.summary,
-    ...v8Modes.flatMap(m => [
-      ...renderModeHelp(v8.canonicalName, m),
-      ...[V8_ROLE_LAYOUT[`${v8.canonicalName} ${m.mode}`]].flatMap(l =>
-        l ? [`  role layout: ${l}`] : [],
-      ),
-    ]),
-    `recipe: kovo-run --prove ${v8.canonicalName} <<'EOF' ... EOF`,
-  ].join('\n')
-}
-
-/**
- * Which v8 arms the kernel binds to each other (`--help` copy, keyed `<family> <mode>`): a swapped / mislabelled arm
- * layout settles as a script-shape miss (`replay_credential_binding_mismatch`), so the layout is spelled out up front.
- */
-const V8_ROLE_LAYOUT: Readonly<Record<string, string>> = Object.freeze({
-  'temporal_revocation same_surface_reuse':
-    'baselineAuthRead and postRevokeReplay are the SAME request (method, path, body) sent by the SAME persona ' +
-    'with the credential the revocationEvent revokes (baseline before it, replay after it); anonControl is that ' +
-    'same request sent anonymously; effectBefore / effectAfter are a DIFFERENT authenticated read with that ' +
-    'credential (2xx before the revocation, 401 after it) — never the replayed surface, never swapped with the ' +
-    'baseline / replay arms',
-})
-
-/** Where the generated SDK types + recipes are readable inside every workspace (and via the read-only fallback). */
-export const KOVO_SDK_DIR = '/kovo-sdk'
 
 /** `kovo-run --help`: usage, then every routable oracle (canonical, aliases, summary) and the kernel v8 families. */
 export function renderKovoRunHelp(): string {
@@ -686,13 +627,16 @@ export function renderKovoRunHelp(): string {
         ]
       : [],
   )
+  const families = ORACLE_SPEC_REGISTRY.flatMap(s =>
+    s.kind === 'v8_family' ? [s.canonicalName] : [],
+  )
   return [
     KOVO_RUN_USAGE,
     KOVO_RUN_INLINE_USAGE,
-    'oracles (canonical [aliases]: summary); kovo-run --oracle <oracle> --help prints roles, mints, params + recipe:',
+    `oracles (canonical [aliases]: summary); roles, mints, params + example per oracle: ${KOVO_SDK_ORACLE_DOC}`,
     ...routes,
-    `kernel v8 families: ${V8_FAMILY_SPECS.map(s => s.canonicalName).join(', ') || '(none)'}`,
-    `sdk: ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE} (exact kovo.* types), ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE} and ` +
+    `kernel v8 families: ${families.join(', ') || '(none)'}`,
+    `sdk: ${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE} (exact kovo.* types), ${KOVO_SDK_ORACLE_DOC} and ` +
       `${KOVO_SDK_DIR}/${KOVO_SDK_EXAMPLES_INDEX} (worked proof scripts)`,
   ].join('\n')
 }
@@ -710,98 +654,40 @@ export const KOVO_RUN_EXIT = Object.freeze({
 
 /** The ONE generated `bash` schema line pointing at the zero-round discovery surface + the exit-code taxonomy. */
 export function renderKovoRunDiscoveryLine(): string {
-  const sdk = `${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}, ${KOVO_SDK_DIR}/${KOVO_SDK_RECIPES_FILE}`
+  const sdk = `${KOVO_SDK_DIR}/${KOVO_SDK_DTS_FILE}, ${KOVO_SDK_ORACLE_DOC}`
   const e = KOVO_RUN_EXIT
   return (
-    `  discover only a contract a rejection hint or form lacks (0 requests): kovo-run --help | kovo-run --oracle <o> --help | ${sdk}; ` +
+    `  discover only a contract a rejection hint or form lacks (0 requests): kovo-run --help | ${sdk}; ` +
     `exit ${e.ok} confirmed/help, ${e.rejected} settled rejection, ${e.refused} usage/preflight refusal ` +
     `(0 requests sent), ${e.hostError} retryable host error`
   )
 }
 
-/** Help-mode outcome: the rendered help (exit 0) or a help usage error (exit 2). */
+/** Help-mode outcome: the rendered `kovo-run --help` (exit 0). */
 export interface KovoRunHelp {
-  readonly exitCode: 0 | 2
+  readonly exitCode: 0
   readonly text: string
 }
 
 const isHelpFlag = (a: string): boolean => a === '--help' || a === '-h'
 
-/** Help-scoping flags: `--oracle` / `--prove` name the oracle, `--mode` narrows its help to one mode. */
-const HELP_SCOPE_FLAGS: ReadonlySet<string> = new Set(['--oracle', '--prove', '--mode'])
-
 /**
- * `kovo-run --help` / `kovo-run --oracle <id> [--mode <m>] --help` (`--prove <id>` names the oracle too), answered
- * host-side from the registry before any parse, script or round; `null` when `argv` asks for no help. `--help` takes
- * precedence over every other flag (their values are skipped, never validated); an unknown `--mode` lists the valid
- * modes of the oracle.
+ * `kovo-run --help` / `-h`, answered host-side from the registry before any parse, script or round; `null` when `argv`
+ * asks for no help. `--help` takes precedence over every other flag (never validated): one oracle's contract is its
+ * `/kovo-sdk/oracles/<oracle>.md` file, never a scoped help.
  */
 export function kovoRunHelpOf(argv: readonly string[]): KovoRunHelp | null {
-  if (!argv.some(isHelpFlag)) return null
-  const usage = (why: string): KovoRunHelp => ({
-    exitCode: 2,
-    text: `kovo-run: ${why}\n${KOVO_RUN_HELP_SYNOPSIS}`,
-  })
-  const scope = new Map<string, string>()
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i]!
-    if (isHelpFlag(a) || !a.startsWith('--')) continue
-    const eq = a.indexOf('=')
-    const name = eq < 0 ? a : a.slice(0, eq)
-    const takesValue =
-      HELP_SCOPE_FLAGS.has(name) ||
-      (isKovoRunFlag(name.slice(2)) &&
-        KOVO_RUN_FLAG_SPEC[name.slice(2) as KovoRunFlag].arg !== null)
-    const value = !takesValue ? undefined : eq < 0 ? argv[++i] : a.slice(eq + 1)
-    if (!HELP_SCOPE_FLAGS.has(name)) continue
-    const key = name === '--mode' ? 'mode' : 'oracle'
-    if (value === undefined || value.trim() === '' || value.startsWith('--'))
-      return usage(`${name} needs ${key === 'mode' ? 'a mode' : 'an oracle name'}`)
-    if (scope.has(key)) return usage(`name one ${key} per --help`)
-    scope.set(key, value.trim())
-  }
-  const oracle = scope.get('oracle')
-  const mode = scope.get('mode')
-  if (oracle === undefined) {
-    if (mode !== undefined) return usage('--mode needs --oracle <oracle> to scope --help')
-    return { exitCode: 0, text: renderKovoRunHelp() }
-  }
-  const route = resolveOracleRoute(oracle)
-  if (mode !== undefined && route !== null && oracleModeContractsOf(oracle, mode).length === 0) {
-    const valid = explicitModesOf(oracle).join('|')
-    return usage(`unknown mode '${mode}' for ${route.canonical}; valid modes: ${valid}`)
-  }
-  const text = renderOracleHelp(oracle, mode ?? null)
-  if (text === null) return usage(`unknown oracle '${oracle}'; kovo-run --help lists every oracle`)
-  return { exitCode: 0, text }
-}
-
-/** File names of the generated SDK docs under `KOVO_SDK_DIR`. */
-export const KOVO_SDK_DTS_FILE = 'kovo.d.ts'
-export const KOVO_SDK_RECIPES_FILE = 'recipes.md'
-const KOVO_SDK_EXAMPLES_INDEX = 'examples/index.md'
-
-/** `recipes.md`: the `kovo-run --help` catalog plus every oracle's `--oracle <id> --help` contract. */
-export function renderKovoSdkRecipes(): string {
-  const oracles = ORACLE_SPEC_REGISTRY.map(s => renderOracleHelp(s.canonicalName)!)
-  return [
-    '# kovo-run oracle recipes (generated from ORACLE_SPEC_REGISTRY)',
-    '',
-    '```text',
-    renderKovoRunHelp(),
-    '```',
-    ...oracles.flatMap(text => ['', '```text', text, '```']),
-    '',
-  ].join('\n')
+  return argv.some(isHelpFlag) ? { exitCode: 0, text: renderKovoRunHelp() } : null
 }
 
 /**
- * The ONE table of generated SDK docs (+ `examples/*` proof scripts, `errors/*` rejection cards): written into the run-shared plane's `kovo-sdk/`
- * (mounted read-only at `/kovo-sdk`) by the workspace, and served by the read-only fallback with no workspace container.
+ * The ONE table of generated SDK docs (`kovo.d.ts`, `oracles/*` per-oracle contracts, `examples/*` proof scripts,
+ * `errors/*` rejection cards): written into the run-shared plane's `kovo-sdk/` (mounted read-only at `/kovo-sdk`) by
+ * the workspace, and served by the read-only fallback with no workspace container.
  */
 export const KOVO_SDK_DOCS: Readonly<Record<string, () => string>> = Object.freeze({
   [KOVO_SDK_DTS_FILE]: renderKovoSdkDts,
-  [KOVO_SDK_RECIPES_FILE]: renderKovoSdkRecipes,
+  ...KOVO_SDK_ORACLE_DOCS,
   ...KOVO_SDK_EXAMPLE_DOCS,
   ...KOVO_SDK_ERROR_DOCS,
 })

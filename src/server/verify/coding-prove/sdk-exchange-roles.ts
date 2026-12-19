@@ -16,7 +16,7 @@ import {
 import { ARRAY_SLOTS, SINGLE_SLOTS } from './prove-explicit-bindings.ts'
 
 /** Every role tag one registry mode reads (v8 rows add their control / probe role fields). */
-function modeRoles(m: OracleModeSpec | V8FamilyModeSpec): string[] {
+export function modeRoles(m: OracleModeSpec | V8FamilyModeSpec): string[] {
   const v8 = 'probeRole' in m ? [m.probeRole, ...m.controlRoles] : []
   return [
     ...m.requiredRoles,

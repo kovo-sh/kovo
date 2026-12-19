@@ -20,8 +20,8 @@ import {
 import {
   isZeroEgressKovoRun,
   renderKovoRunDiscoveryLine,
+  KOVO_SDK_DOCS,
   renderKovoRunHelp,
-  renderOracleHelp,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
@@ -168,18 +168,22 @@ describe('F-E2: real preflight errors are still refused with 0 requests', () => 
 })
 
 describe('F-E2: no --dry-run ceremony nudge; --help + historical PROVE_DRY_RUN_STAGE intact', () => {
-  it('the discovery line, kovo-run --help and every oracle help name no --dry-run step', () => {
+  it('the discovery line, kovo-run --help and every oracle doc name no --dry-run step', () => {
     assert.doesNotMatch(renderKovoRunDiscoveryLine(), /dry-run/)
     for (const oracle of [
-      'tenancy_canary',
+      'cross_tenant_read',
       'compute_expr',
       'dual_tenant_abac',
       'cross_surface_pivot',
     ]) {
-      const help = renderOracleHelp(oracle)
-      assert.ok(help !== null, oracle)
-      assert.doesNotMatch(help, /--dry-run/, oracle)
-      assert.match(help, /\nrecipe: kovo-run --prove \w+ <<'EOF' \.\.\. EOF$/, oracle)
+      const doc = KOVO_SDK_DOCS[`oracles/${oracle}.md`]?.()
+      assert.ok(doc !== undefined, oracle)
+      assert.doesNotMatch(doc, /--dry-run/, oracle)
+      assert.match(
+        doc,
+        /\n- submit: `kovo-run --prove \w+ \[--mode <mode>\] <<'EOF' \.\.\. EOF`\n/,
+        oracle,
+      )
     }
     const flagLine = renderKovoRunHelp()
       .split('\n')

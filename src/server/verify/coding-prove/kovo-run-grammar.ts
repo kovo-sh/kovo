@@ -1,7 +1,7 @@
 /**
- * The ONE canonical `kovo-run` CLI grammar + per-mode registry help (`layer: verify`): the flag table every parser,
- * usage line, tool schema and generated SDK doc (`kovo.d.ts`, `recipes.md`) renders from, plus the per-mode recipe /
- * help renderers over `ORACLE_SPEC_REGISTRY`. Lives in the verify layer so `renderKovoSdkDts` and the engine's
+ * The ONE canonical `kovo-run` CLI grammar (`layer: verify`): the flag table every parser, usage line, tool schema and
+ * generated SDK doc (`kovo.d.ts`, `oracles/<oracle>.md`) renders from, plus the one-line per-mode recipe over
+ * `ORACLE_SPEC_REGISTRY`. Lives in the verify layer so `renderKovoSdkDts`, the per-oracle docs and the engine's
  * `kovo-run` parser (`engine/coding-swarm/kovo-run-render.ts`) share it without a layer inversion.
  */
 import type { ProofScriptMatrixCell } from '../../core/ports/kovo-scan-runtime.ts'
@@ -182,26 +182,4 @@ export function renderOracleRecipe(canonical: string, m: OracleModeSpec): string
       : []),
   ]
   return parts.join(' | ')
-}
-
-const syntaxLine = (m: OracleModeSpec): string | undefined => {
-  const { syntax } = m
-  if (syntax.kind === 'delimiters')
-    return `syntax: delimiters ${syntax.openDelim} ${syntax.closeDelim}`
-  if (syntax.kind === 'boolean_style') return `syntax: boolean style ${syntax.booleanStyle}`
-  return undefined
-}
-
-/** One registry mode's help block: recipe (roles / chronology / mints / params), role synonyms, syntax, example. */
-export function renderModeHelp(canonical: string, m: OracleModeSpec): string[] {
-  const aliases = Object.entries(m.roleAliases).map(([r, syn]) => `${r} <- ${syn.join(', ')}`)
-  return [
-    `mode ${m.mode} (${m.dialectId}):`,
-    `  recipe: ${renderOracleRecipe(canonical, m)}`,
-    ...(aliases.length > 0 ? [`  role synonyms: ${aliases.join('; ')}`] : []),
-    ...m.requiredParams.map(x => `  param ${x.name} (${x.type}): ${x.summary}`),
-    ...[syntaxLine(m)].flatMap(l => (l ? [`  ${l}`] : [])),
-    '  example:',
-    ...m.exampleScript.split('\n').map(l => `    ${l}`),
-  ]
 }

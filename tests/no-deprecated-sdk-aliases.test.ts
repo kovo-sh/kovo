@@ -8,13 +8,22 @@
  * (-> `kovo.diff` / role-tagged `kovo.http`), `kovo.oob` (host settlement drains OOB callbacks itself), `kovo.login`
  * and `kovo.authHandshake` (-> `anon.loginAs(owner)` / `anon.loginAs({ label, steps })`) and the top-level
  * `kovo.secret(persona, slot)` (-> per-user `user.secret(slot)`). The linear SDK module (`prove-linear-sdk.ts`) stays
- * deleted. Scanned: the materialized `/kovo-shared/kovo.d.ts` and topic docs, the surface spec's member table, and the
- * source of every script-facing surface / example / registry file.
+ * deleted. Scanned: the materialized `/kovo-shared/kovo.d.ts` and topic docs, every `/kovo-sdk/*` doc (per-oracle
+ * contracts, examples, error cards), the plane README, the tool schemas, the proof preamble and `kovo-run --help` (no
+ * positive or negative mention), the surface spec's member table, and the source of every script-facing surface /
+ * example / registry file.
  */
 import assert from 'node:assert/strict'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import {
+  KOVO_SDK_DOCS,
+  renderKovoRunHelp,
+} from '../src/server/engine/coding-swarm/kovo-run-render.ts'
+import { renderSharedPlaneReadme } from '../src/server/engine/coding-swarm/shared-plane-readme.ts'
+import { codingSwarmProofApiPreamble } from '../src/server/engine/coding-swarm/swarm-floor.ts'
+import { CODING_SWARM_TOOLS } from '../src/server/engine/coding-swarm/tool-surface.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
@@ -100,6 +109,31 @@ describe('SDK v2: deleted SDK v1 aliases stay deleted', () => {
       'the oracle-spec registry files are scanned',
     )
     const hits = files.flatMap(f => hitsOf(f, readFileSync(join(PROVE_DIR, f), 'utf8')))
+    assert.deepEqual(hits, [])
+  })
+
+  it('no rendered LLM-facing surface names a deleted alias, not even as a negative warning', () => {
+    const texts: ReadonlyArray<readonly [string, string]> = [
+      ...Object.entries(KOVO_SDK_DOCS).map(([f, render]) => [`/kovo-sdk/${f}`, render()] as const),
+      ['/kovo-shared/README.md', renderSharedPlaneReadme()],
+      ...CODING_SWARM_TOOLS.map(
+        t =>
+          [
+            `tool:${t.function.name}`,
+            `${t.function.description}\n${JSON.stringify(t.function.parameters)}`,
+          ] as const,
+      ),
+      ['preamble', codingSwarmProofApiPreamble('bash')],
+      ['kovo-run --help', renderKovoRunHelp()],
+    ]
+    assert.ok(
+      texts.some(([f]) => f.startsWith('/kovo-sdk/oracles/')),
+      'the per-oracle docs are scanned',
+    )
+    const hits = texts.flatMap(([where, text]) => [
+      ...hitsOf(where, text),
+      ...DELETED_TYPES.filter(t => text.includes(t)).map(t => `${where}: ${t}`),
+    ])
     assert.deepEqual(hits, [])
   })
 
