@@ -12,7 +12,9 @@
  *      several columns adopts the first of them by column name (one row, one owner: the column is only the readback
  *      cell). Several rows (`row_ambiguous`) narrow to one only from host-read facts: EVERY located row is proven the
  *      owner's (rules 3-6 each) and ONE of them is the declared FK parent every other located row reaches through FK
- *      edges among their own cells (an object and its owner-only dependents); anything else stays ambiguous. Only when
+ *      edges among their own cells (an object and its owner-only dependents), or the owner's own host-`2xx` readback of
+ *      an operator-declared route shows the marker on exactly ONE of them (`lab-db-seed-adoption-owner-readback.ts`);
+ *      anything else stays ambiguous. Only when
  *      NO row of that
  *      database holds it whole, the one fallback is a binary containment lookup (`lookupContainingKeys`) under the
  *      same uniqueness rules: exactly one row may contain it at all, and in exactly one column it must stand as a
@@ -62,6 +64,10 @@ import {
 } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import { fkDominantRoot, resolveIdentities, type IdentityOutcome } from './lab-db-plant-identity.ts'
+import {
+  narrowByOwnerReadback,
+  type OwnerReadbackPort,
+} from './lab-db-seed-adoption-owner-readback.ts'
 import {
   rowKey,
   walkOwnership,
@@ -180,6 +186,8 @@ export interface LabSeedAdoptionInput {
   /** Every bundle persona (the owner AND the foreign-reference witnesses). */
   readonly personas: readonly LabPlantPersona[]
   readonly requests: readonly LabSeedAdoptionRequest[]
+  /** The operator's per-marker owner readback route (`row_ambiguous` host-`2xx` narrowing), or none declared. */
+  readonly ownerReadback: OwnerReadbackPort
   readonly signal: AbortSignal
 }
 
@@ -440,9 +448,13 @@ interface Hit<V> {
 /**
  * A request's verdict over its located hits: none is absent, one is its own verdict, several narrow (rule 2) only when
  * EVERY hit is an owned row and one hit FK-dominates the rest (the ONE hit every other hit reaches through declared FK
- * edges among the hits' own cells, `fkDominantRoot`); any other multi-hit set refuses `row_ambiguous`.
+ * edges among the hits' own cells, `fkDominantRoot`), else when the owner's host-`2xx` readback shows the marker on
+ * exactly one hit (`narrowByOwnerReadback`); any other multi-hit set refuses `row_ambiguous`.
  */
-function requestVerdict(hits: readonly Hit<DbVerdict>[]): DbVerdict {
+async function requestVerdict(
+  hits: readonly Hit<DbVerdict>[],
+  wire: (owned: readonly Hit<DbVerdict>[]) => Promise<Hit<DbVerdict> | null>,
+): Promise<DbVerdict> {
   const [only, ...more] = hits
   if (only === undefined) return ABSENT
   if (more.length === 0) return only.verdict
@@ -455,7 +467,9 @@ function requestVerdict(hits: readonly Hit<DbVerdict>[]): DbVerdict {
       const parent = byKey.get(rowKey({ table: e.parentTable, pk: e.parentPk }))
       return parent === undefined || parent === h ? [] : [parent]
     })
-  return fkDominantRoot(hits, parentsOf)?.verdict ?? ambiguous
+  const root = fkDominantRoot(hits, parentsOf)
+  if (root !== null) return root.verdict
+  return (await wire(hits))?.verdict ?? ambiguous
 }
 
 /** Every request's verdict over ONE lab database (batched: one lookup read, one select read, one identity walk). */
@@ -464,6 +478,7 @@ async function adoptInDatabase(
   graph: DbSchemaGraph,
   personas: readonly LabPlantPersona[],
   requests: readonly { readonly owner: LabPlantPersona; readonly plaintext: string }[],
+  ownerReadback: OwnerReadbackPort,
   signal: AbortSignal,
 ): Promise<DbVerdict[]> {
   const tables = [...graph.tables].filter(([table]) => markerColumns(graph, table).length > 0)
@@ -557,7 +572,18 @@ async function adoptInDatabase(
     ...s,
     verdict: s.verdict.kind === 'walk' ? walkedVerdict(s.verdict, walkedOf(s.verdict)) : s.verdict,
   }))
-  return requests.map((_, i) => requestVerdict(hits.filter((_h, at) => targets[at]!.i === i)))
+  const verdicts: DbVerdict[] = []
+  for (const [i, { owner, plaintext }] of requests.entries()) {
+    const wire = (owned: readonly Hit<DbVerdict>[]) =>
+      narrowByOwnerReadback(ownerReadback, { persona: owner.handle, plaintext }, owned, signal)
+    verdicts.push(
+      await requestVerdict(
+        hits.filter((_h, at) => targets[at]!.i === i),
+        wire,
+      ),
+    )
+  }
+  return verdicts
 }
 
 /**
@@ -663,7 +689,9 @@ export async function runLabSeedAdoption(
   const databases = await adoptionDatabases(exec, found.conns, found.unreachable, signal)
   const perDb: DbVerdict[][] = []
   for (const db of databases)
-    perDb.push(await adoptInDatabase(db.plant, db.graph, personas, admitted, signal))
+    perDb.push(
+      await adoptInDatabase(db.plant, db.graph, personas, admitted, input.ownerReadback, signal),
+    )
   const adoptedRowsByPersona = new Map<string, PersonaPlantedRow[]>()
   const rows = requests.map((r): LabSeedAdoptionRow => {
     if (!byHandle.has(r.persona))

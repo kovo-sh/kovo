@@ -134,6 +134,7 @@ async function adopt(
     scope: { kind: 'compose_project', project: 'lab', runtime: 'docker' },
     personas,
     requests: marks.map(k => ({ persona: 'alice', plaintext: M[k] })),
+    ownerReadback: { kind: 'undeclared' },
     signal,
   })
   if (outcome.kind !== 'adopted') throw new Error(`adoption skipped: ${outcome.detail}`)
