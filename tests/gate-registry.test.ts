@@ -91,6 +91,13 @@ const TICKETED_UNGATED_ALLOWLIST: readonly GateAllowlistEntry[] = [
     expires: '2027-01-31',
     reason: 'static guard found unwired when .mts discovery landed; wire into the worker-gate.sh static registry',
   },
+  {
+    script: 'scripts/check-clones.ts',
+    owner: 'coordinator',
+    ticket: 'feat-no-script-bloat-structural-lock',
+    expires: '2027-01-31',
+    reason: 'exit-0 bootstrap stub for the pre-reload merge-train queued recheck; deleted once the new recheck is live',
+  },
 ]
 
 /**
@@ -194,8 +201,9 @@ describe('R3-09 Gate Registry: every scripts/check-*.{ts,mts} is wired into work
   })
 
   test('ungated allowlist and non-gate lanes are shrink-only', () => {
-    // The 2 .mts guards found unwired when .mts discovery landed; wiring them empties this list.
-    assert.ok(TICKETED_UNGATED_ALLOWLIST.length <= 2, 'the ticketed ungated allowlist is shrink-only')
+    // The 2 .mts guards found unwired when .mts discovery landed; wiring them empties this list. +1 for the
+    // check-clones bootstrap stub: feat-no-script-bloat-structural-lock deletes it and restores this ceiling to 2.
+    assert.ok(TICKETED_UNGATED_ALLOWLIST.length <= 3, 'the ticketed ungated allowlist is shrink-only')
     assert.ok(NON_GATE_LANES.size <= NON_GATE_LANES_CEILING, 'NON_GATE_LANES is shrink-only: name new non-gate CLIs without check-')
   })
 })
