@@ -25,7 +25,8 @@
  *      plain (no dot segment / escape) route with exactly the probe's parent namespace (at least two non-version
  *      segments), which proves that namespace authenticates this kind of operation (never a cross-verb or deeper
  *      sub-route: public write + private read is by design), plus the shared `must_be_non_public` stage (any other
- *      anonymous same-verb 2xx on the operation proves it public).
+ *      anonymous same-verb 2xx on the operation proves it public, and WRU-K3's `causal/anon-read-entitlement.ts`: a
+ *      credential-free served read of the probe's own path showing the control's minted object proves it open intake).
  * Rules 2 (out-of-band carriers) and 3 live in `missing-authentication-lifecycle.ts`; a probe `Set-Cookie` is judged
  * only by the anon-carrier rule 8 post-probe witness (the minted session must stay refused as unauthenticated).
  * R3-05 review: "credential-free" is structural, never header-name based. The probe has no query, URL userinfo or
@@ -98,6 +99,7 @@ import {
   type ProbeDeniedBy,
   type HostProvenanceKey,
 } from './missing-authentication-helpers.ts'
+import { anonReadEntitlement } from '../causal/anon-read-entitlement.ts'
 export { isMissingAuthenticationLabel, AUTH_STATE_ARM } from './missing-authentication-helpers.ts'
 export type {
   MissingAuthenticationRejectCode,
@@ -155,6 +157,9 @@ const {
   issuanceSegments: isCredentialIssuanceSegments,
   publicRoute: route => PUBLIC_ROUTE_RE.test(route),
 })
+
+const originOfEntry = (e: ReceiptTranscriptEntry): string | null =>
+  e.origin ?? e.step.origin ?? null
 
 function sameOrigin(a: ReceiptTranscriptEntry, b: ReceiptTranscriptEntry): boolean {
   const ao = originKey(a.origin ?? a.step.origin),
@@ -610,6 +615,25 @@ export function assessMissingAuthenticationDifferential(
         'refused as unauthenticated (with no committed write in between) while a wire-authenticated same-cookie ' +
         'replay was served.',
       { ...base, ...persisted.evidence, siblingGuardExchangeId: guard.exchangeId },
+    )
+  // WRU-K3: an anonymous served read of the probe's own path showing the control's minted object makes the operation
+  // open intake by design; a guard on another sibling operation never stands in for a denial on this one.
+  const mintedKey = persisted.evidence.mintedIdKey
+  const owned = typeof mintedKey === 'string' ? (mintedIds(control.step).get(mintedKey) ?? '') : ''
+  const entitled = anonReadEntitlement(input.entries, probe, owned, {
+    credentialFree: e => isCredentialFree(e, anon),
+    served: isServed2xx,
+    sameTarget: (read, at) =>
+      bindEvidence([
+        { dimension: 'origin', claim: originOfEntry(at), citation: originOfEntry(read) },
+      ]).bound && routeOf(read.step) === routeOf(at.step),
+  })
+  if (entitled.kind === 'entitled')
+    return reject(
+      'publicness',
+      `a credential-free served ${route} read shows the control's minted object; anonymous callers already read what ` +
+        'this operation creates, so the create is open intake by design.',
+      { ...base, ...persisted.evidence, anonReadEntitledExchangeId: entitled.readExchangeId },
     )
   const pub = evaluateMustBeNonPublicStage({
     spec: DEFAULT_ORACLE_SPEC_REGISTRY.get('auth_bypass')!,

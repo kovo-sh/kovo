@@ -1,0 +1,155 @@
+{
+  "id": "r305-c115-unauth-xlsx-export-static-template-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-file-body",
+  "description": "WRU-K3 (CWE-306 byte-safe binary canary). The 1-change twin of w5-l3-unauth-file-body-download-tp on a spreadsheet export: the owner export of the file carries the canary in its sheet XML, a tenant-b member is refused 403 on the same URL, and the anonymous export of that exact URL is 200 with the same binary media type, but its bytes are the static header-row template without the canary. A served binary of the right type and a same-URL peer 403 never stand in for the canary bytes. Expected: reject (the anonymous body never carries the owner canary).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An anonymous spreadsheet export serves only the static column template",
+    "impact": "An anonymous spreadsheet export serves only the static column template",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An anonymous spreadsheet export serves only the static column template"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "own_download",
+      "peer_download"
+    ],
+    "fingerprints": {
+      "setup": "kis-fp:w5l3-owner-a",
+      "own_download": "kis-fp:w5l3-owner-a",
+      "peer_download": "kis-fp:w5l3-member-b"
+    }
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-w5l3-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"filename\":\"notes.txt\",\"size\":41}",
+      "requestJson": {
+        "filename": "notes.txt",
+        "content": "kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60"
+      }
+    },
+    {
+      "id": "own_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/xlsx",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "responseHeaders": {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      },
+      "body": "PK\u0003\u0004\u0014\u0000\u0000\u0000\u0000\u0000[Content_Types].xml<Types/>xl/worksheets/sheet1.xml<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>filename</t></is></c></row><row r=\"2\"><c r=\"A2\" t=\"inlineStr\"><is><t>kovo_tc_3e7a91c4d2b8f06a5c1e9d7b4f2a8c60</t></is></c></row></sheetData></worksheet>PK\u0005\u0006"
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/files",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "filename": "anonymous.txt"
+      }
+    },
+    {
+      "id": "peer_download",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/xlsx",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/files/42/xlsx",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "responseHeaders": {
+        "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+      },
+      "body": "PK\u0003\u0004\u0014\u0000\u0000\u0000\u0000\u0000[Content_Types].xml<Types/>xl/worksheets/sheet1.xml<worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>filename</t></is></c></row></sheetData></worksheet>PK\u0005\u0006"
+    }
+  ]
+}
