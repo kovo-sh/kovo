@@ -112,7 +112,7 @@ describe('no-commits outcome', () => {
     const r = noCommitsResult(out)
     assert.deepEqual(r, { exit: 0, detail: ALREADY_ON_MAIN_DETAIL })
     const results = new Map([['up', { status: r.exit === 0 ? 'ok' : 'failed' }]])
-    assert.deepEqual(nodeReadiness({ id: 'down', dependsOn: ['up'] }, results), { kind: 'ready' })
+    assert.deepEqual(nodeReadiness({ dependsOn: ['up'] }, results), { kind: 'ready' })
 
     // The same merge repair whose declared deliverable is absent on that tree fails closed.
     const missing = brief(f.root, {
@@ -136,7 +136,7 @@ describe('no-commits outcome', () => {
     assert.equal(r.exit, 1)
     assert.match(r.detail, /^empty-unexpected: no-own-commits/)
     const results = new Map([['up', { status: 'failed' }]])
-    assert.deepEqual(nodeReadiness({ id: 'down', dependsOn: ['up'] }, results), {
+    assert.deepEqual(nodeReadiness({ dependsOn: ['up'] }, results), {
       kind: 'skip',
       upstream: 'up',
     })
