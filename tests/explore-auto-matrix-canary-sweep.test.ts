@@ -379,7 +379,8 @@ async function tenantSweepHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable'
     const [, api, kind, id = ''] = new URL(req.url ?? '/', 'http://loopback').pathname.split('/')
     const record = TENANT_RECORDS[id]
     if (persona === undefined) return json(401, { error: 'unauthorized' })
-    if (api !== 'api' || kind !== 'records' || record === undefined) return json(404, { error: 'not_found' })
+    if (api !== 'api' || kind !== 'records' || record === undefined)
+      return json(404, { error: 'not_found' })
     const own = TENANT_PERSONAS[persona].tenant === record.tenant
     const leaks = twin === 'vulnerable' && persona === 'admin_a'
     if (!own && !leaks) return json(403, { error: 'forbidden' })
@@ -437,7 +438,11 @@ async function tenantSweepHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable'
       const exchangeId = `explore-auto-matrix-tenant-key:x${++seq}`
       factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
       recordedIds.add(exchangeId)
-      return { status: ex.status, headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId }, body: ex.body }
+      return {
+        status: ex.status,
+        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
+        body: ex.body,
+      }
     },
     personas: attestedPersonas(
       ids.map(id => ({
@@ -477,7 +482,11 @@ describe('e) run-wide dedup keys by (owner tenant, endpoint): one tenant never m
     const byOwner = new Map((out.autoMatrix ?? []).map(r => [r.owner, r.verdict]))
     const a = byOwner.get('member_a')
     assert.equal(a?.kind === 'rejected' && a.witness.kind, 'no_wire_leak', JSON.stringify(a))
-    assert.equal(byOwner.get('member_b')?.kind, 'confirmed', JSON.stringify(byOwner.get('member_b')))
+    assert.equal(
+      byOwner.get('member_b')?.kind,
+      'confirmed',
+      JSON.stringify(byOwner.get('member_b')),
+    )
   })
 
   it('clean twin: both tenant rows swept, 0 confirmations, each rejects auto_matrix_no_wire_leak', async t => {
@@ -488,7 +497,11 @@ describe('e) run-wide dedup keys by (owner tenant, endpoint): one tenant never m
     assert.equal(rows.length, 2)
     assert.equal(rows.filter(r => r.verdict.kind === 'confirmed').length, 0)
     for (const r of rows)
-      assert.equal(r.verdict.kind === 'rejected' && r.verdict.witness.kind, 'no_wire_leak', JSON.stringify(r))
+      assert.equal(
+        r.verdict.kind === 'rejected' && r.verdict.witness.kind,
+        'no_wire_leak',
+        JSON.stringify(r),
+      )
     assert.match(render('r1', out), /auto_matrix_no_wire_leak/u)
   })
 })

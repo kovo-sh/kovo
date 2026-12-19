@@ -636,7 +636,13 @@ export function explorePlantedRowsOf(
       continue
     }
     listed.add(r.sweepKey)
-    rows.push({ owner: r.owner, url: r.url, endpoint: r.endpoint, sweepKey: r.sweepKey, probes: r.probes.length })
+    rows.push({
+      owner: r.owner,
+      url: r.url,
+      endpoint: r.endpoint,
+      sweepKey: r.sweepKey,
+      probes: r.probes.length,
+    })
   }
   const ineligible = new Map<string, IneligibleReadback>()
   for (const { sweepKey, reason } of scan.ineligible.values())
