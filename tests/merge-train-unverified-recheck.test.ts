@@ -96,7 +96,9 @@ test('(b) a re-check pass turns a ticket verified and it batches on the next cla
   })
   assert.equal(tally.verified, 1)
   assert.equal(factOf(file, branches[0]!), 'verified')
-  assert.ok(lines.includes(`PRE_ENQUEUE_RECHECK verified branch=agents/t0 sha=${shaOf(1).slice(0, 12)}`))
+  assert.ok(
+    lines.includes(`PRE_ENQUEUE_RECHECK verified branch=agents/t0 sha=${shaOf(1).slice(0, 12)}`),
+  )
   assert.deepEqual(claim(file), branches, 'the re-verified lead batches with the verified tickets')
 })
 
@@ -128,10 +130,17 @@ test('(d) a re-check FAIL refuses the ticket with a --status ledger row', t => {
   assert.equal(tally.refused, 1)
   const e = entries(file).find(x => x.branch === branches[0])!
   assert.equal(e.state, 'failed')
-  assert.ok(lines.some(l => /^PRE_ENQUEUE_RECHECK refused branch=agents\/t0 .*ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL/.test(l)))
+  assert.ok(
+    lines.some(l =>
+      /^PRE_ENQUEUE_RECHECK refused branch=agents\/t0 .*ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL/.test(l),
+    ),
+  )
   const rows = readFileSync(join(dir, 'dispatch-rejections.jsonl'), 'utf8').trim().split('\n')
   const row = JSON.parse(rows.at(-1)!)
-  assert.deepEqual([row.kind, row.branch, row.sha], ['ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL', branches[0], shaOf(1)])
+  assert.deepEqual(
+    [row.kind, row.branch, row.sha],
+    ['ENQUEUE_REFUSED_PRE_ENQUEUE_FAIL', branches[0], shaOf(1)],
+  )
   assert.deepEqual(claim(file), [branches[1]], 'the refused ticket is never claimed')
 })
 
