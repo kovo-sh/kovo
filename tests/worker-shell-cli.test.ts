@@ -27,6 +27,7 @@ import {
   type ShellExecRequest as HostShellExecRequest,
   type ShellExecResult as HostShellExecResult,
 } from '../src/server/runtime/sandbox/worker-backend.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const ROOT = join(import.meta.dirname, '..')
 const BRIDGE = join(ROOT, 'worker', 'bridge.ts')
@@ -176,7 +177,8 @@ describe('worker shell_exec session op', () => {
     const res = await run({ command: 'sleep 99 & echo $!' })
     const pid = Number(res.stdout.trim())
     assert.ok(pid > 0)
-    assert.ok(res.durationMs < 5_000, 'bash return must not wait for the background child')
+    // bash return must not wait for the background child (`sleep 99`).
+    checkPerfBudget({ file: import.meta.filename, name: 'background-child-return', ms: res.durationMs, budgetMs: 5_000 })
     await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(pidAlive(pid), false, 'backgrounded child survived turn return')
 

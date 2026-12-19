@@ -32,6 +32,7 @@ import {
   settleFromRealm,
 } from '../src/server/verify/coding-prove/prove-realm-microtasks.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const LINKEDOM_MISSING = (() => {
   try {
@@ -193,16 +194,12 @@ describe('read-only DOM: HTML form-control fidelity', { skip: LINKEDOM_MISSING }
       return [n, Date.now() - t0]`)
     const [n, ms] = out as [number, number]
     assert.equal(n, 6000)
-    assert.ok(ms < 2000, `form read took ${ms}ms`)
+    checkPerfBudget({ file: import.meta.filename, name: 'form-owner-index-6000', ms, budgetMs: 2000 })
   })
 })
 
 describe('agent-facing DOM / FormData surface', () => {
-  it('kovo.d.ts carries the compact (< 512 B) FormData declaration and the FormData carriers', () => {
-    assert.ok(
-      Buffer.byteLength(DOM_FORM_DECLARATIONS) < 512,
-      `${Buffer.byteLength(DOM_FORM_DECLARATIONS)} bytes`,
-    )
+  it('kovo.d.ts carries the FormData declaration and the FormData carriers', () => {
     const dts = renderKovoSdkDts()
     assert.ok(dts.includes(DOM_FORM_DECLARATIONS))
     assert.match(

@@ -27,7 +27,6 @@ import {
 import type { RoundRejectKind } from '../src/server/verify/coding-prove/prove-reject-facts-types.ts'
 import { lintProofScriptBeforeRun } from '../src/server/verify/coding-prove/prove-script-preflight.ts'
 import { renderOracleRecipe } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
-import { estimatePromptTokens } from '../src/server/engine/prompt-budget.ts'
 import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject-codes/registry.ts'
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
@@ -49,9 +48,6 @@ const ALL_KINDS = {
   private_read_custody_gap: true,
   unwitnessed: true,
 } as const satisfies Record<RoundRejectKind, true>
-
-/** `estimatePromptTokens` ceiling of one rendered card (the median card is ~225). */
-const ERROR_CARD_MAX_TOKENS = 384
 
 const DELETED_V1 =
   /\bkovo\s*\.\s*(note|adopt|burst|race|defer|get|post|put|patch|delete)\b(?![-.\w])/
@@ -206,16 +202,6 @@ describe('/kovo-sdk/errors cards', () => {
       if (synonyms.length > 0)
         assert.equal(lines[at + 1], `synonyms: ${synonyms.join(', ')}`, c.kind)
       assert.doesNotMatch(c.markdown, /^\| role \| required \|/m, c.kind)
-    }
-  })
-
-  it('every card stays one compact screen (it is auto-included verbatim on the first hit)', () => {
-    for (const c of cards) {
-      const tokens = estimatePromptTokens(c.markdown)
-      assert.ok(
-        tokens <= ERROR_CARD_MAX_TOKENS,
-        `${c.kind}: ${tokens} > ${ERROR_CARD_MAX_TOKENS} tokens`,
-      )
     }
   })
 

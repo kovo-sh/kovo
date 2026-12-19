@@ -10,6 +10,7 @@ import { test } from 'node:test'
 import { JWT_RE, KNOWN_CREDENTIAL_TOKEN_RE } from '../src/secret-redaction.ts'
 import { secretMask } from '../worker/bridge.ts'
 import { cpuTimed } from './helpers/cpu-time.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const body = (n: number): string => 'Ab3dE5gH7jK9mN2pQ4sT6vW8yZ0'.repeat(4).slice(0, n)
 
@@ -135,6 +136,7 @@ test('secretMask masks PEM private keys linearly: closed blocks whole, unclosed 
   assert.equal(secretMask(cert), cert, 'public certificate blocks stay readable')
   const unclosed = '-----BEGIN EC PRIVATE KEY-----\n'.repeat(100_000)
   const { value: masked, cpuMs } = cpuTimed(() => secretMask(unclosed))
-  assert.ok(cpuMs < 1_000, `unclosed BEGIN markers must not rescan the input (${cpuMs}ms CPU)`)
+  // Unclosed BEGIN markers must not rescan the input (linear CPU).
+  checkPerfBudget({ file: import.meta.filename, name: 'secretMask-unclosed-pem', ms: cpuMs, budgetMs: 1_000 })
   assert.equal(masked, '[masked:private-key]\n'.repeat(100_000))
 })
