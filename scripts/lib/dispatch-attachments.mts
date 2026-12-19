@@ -39,19 +39,30 @@ const defaultIo = (): AttachIo => ({ realpath: realpathSync, stat: statSync, hom
 
 function secretRoot(path: string, home: string): string | null {
   if (path.split(sep).includes(SECRET_SEGMENT)) return `a ${SECRET_SEGMENT}/ directory`
-  const root = SECRET_HOME_ROOTS.map(r => join(home, r)).find(r => path === r || path.startsWith(`${r}${sep}`))
+  const root = SECRET_HOME_ROOTS.map(r => join(home, r)).find(
+    r => path === r || path.startsWith(`${r}${sep}`),
+  )
   return root ?? null
 }
 
 /** Validate `--attach` / `"attach"` into absolute real paths (unique basenames); throws `UsageError` otherwise. */
 export function normalizeAttachments(
   value: unknown,
-  o: { readonly baseDir: string; readonly where: string; readonly UsageError: UsageErrorClass; readonly io?: AttachIo },
+  o: {
+    readonly baseDir: string
+    readonly where: string
+    readonly UsageError: UsageErrorClass
+    readonly io?: AttachIo
+  },
 ): string[] {
   const { where, UsageError } = o
   const io = o.io ?? defaultIo()
   const list = typeof value === 'string' ? [value] : value
-  if (!Array.isArray(list) || list.length === 0 || !list.every(p => typeof p === 'string' && p.trim())) {
+  if (
+    !Array.isArray(list) ||
+    list.length === 0 ||
+    !list.every(p => typeof p === 'string' && p.trim())
+  ) {
     throw new UsageError(`${where}: attach must be a non-empty path or list of paths`)
   }
   const byName = new Map<string, string>()
@@ -66,19 +77,31 @@ export function normalizeAttachments(
       size = st.size
     } catch (err) {
       if (err instanceof UsageError) throw err
-      throw new UsageError(`${where}: attach ${raw} is unreadable (${(err as NodeJS.ErrnoException)?.code ?? err})`)
+      throw new UsageError(
+        `${where}: attach ${raw} is unreadable (${(err as NodeJS.ErrnoException)?.code ?? err})`,
+      )
     }
     const secret = secretRoot(abs, io.home) ?? secretRoot(real, io.home)
-    if (secret) throw new UsageError(`${where}: attach ${raw} is under ${secret}; credential files are never shipped`)
+    if (secret)
+      throw new UsageError(
+        `${where}: attach ${raw} is under ${secret}; credential files are never shipped`,
+      )
     if (size > ATTACH_MAX_BYTES) {
-      throw new UsageError(`${where}: attach ${raw} is ${size} bytes (max ${ATTACH_MAX_BYTES}); point the brief at a summary`)
+      throw new UsageError(
+        `${where}: attach ${raw} is ${size} bytes (max ${ATTACH_MAX_BYTES}); point the brief at a summary`,
+      )
     }
     const name = basename(real)
     if (!ATTACH_NAME_RE.test(name)) {
-      throw new UsageError(`${where}: attach ${raw}: basename ${JSON.stringify(name)} must match ${ATTACH_NAME_RE.source}`)
+      throw new UsageError(
+        `${where}: attach ${raw}: basename ${JSON.stringify(name)} must match ${ATTACH_NAME_RE.source}`,
+      )
     }
     const clash = byName.get(name)
-    if (clash) throw new UsageError(`${where}: attach ${raw} and ${clash} share the basename ${name} (rename one)`)
+    if (clash)
+      throw new UsageError(
+        `${where}: attach ${raw} and ${clash} share the basename ${name} (rename one)`,
+      )
     byName.set(name, raw)
   }
   return list.map(p => io.realpath(resolve(o.baseDir, p)))
@@ -92,7 +115,9 @@ export function attachedFilesSection(localPaths: readonly string[], env: Env): s
   if (localPaths.length === 0) return ''
   const shipped = env[ATTACHMENTS_DIR_ENV]?.trim()
   if (!shipped && env.KOVO_POOL_REMOTE === '1') {
-    throw new Error(`${ATTACH_FLAG}: remote node has no ${ATTACHMENTS_DIR_ENV} (attachments were not shipped)`)
+    throw new Error(
+      `${ATTACH_FLAG}: remote node has no ${ATTACHMENTS_DIR_ENV} (attachments were not shipped)`,
+    )
   }
   const paths = localPaths.map(p => (shipped ? join(shipped, basename(p)) : p))
   return [
@@ -108,7 +133,11 @@ export function withAttachedFiles(prompt: string, localPaths: readonly string[],
   return section ? `${prompt.trimEnd()}\n\n${section}\n` : prompt
 }
 
-type ExecResult = { readonly code: number | null; readonly stderr?: string; readonly error?: string }
+type ExecResult = {
+  readonly code: number | null
+  readonly stderr?: string
+  readonly error?: string
+}
 
 /**
  * Copy `files` into `<remoteTmp>/attachments/` on `host` (one `mkdir -p` over ssh, one scp). `remoteTmp` is the
@@ -124,12 +153,18 @@ export async function shipAttachments(o: {
   readonly scpBin: string
   readonly env: Env
   readonly execCmd: (cmd: string, args: string[], opts: { env: Env }) => Promise<ExecResult>
-}): Promise<{ readonly ok: true; readonly dir: string } | { readonly ok: false; readonly detail: string }> {
+}): Promise<
+  { readonly ok: true; readonly dir: string } | { readonly ok: false; readonly detail: string }
+> {
   const dir = `${o.remoteTmp}/${ATTACHMENTS_SUBDIR}`
   const ssh = ['-o', `ConnectTimeout=${o.connectSec}`, '-o', 'BatchMode=yes']
   const mk = await o.execCmd(o.sshBin, [...ssh, '--', o.host, `mkdir -p '${dir}'`], { env: o.env })
-  if (mk.code !== 0) return { ok: false, detail: `attachments mkdir: ${mk.stderr || mk.error || `exit ${mk.code}`}` }
-  const cp = await o.execCmd(o.scpBin, ['-q', ...ssh, '--', ...o.files, `${o.host}:${dir}/`], { env: o.env })
-  if (cp.code !== 0) return { ok: false, detail: `attachments scp: ${cp.stderr || cp.error || `exit ${cp.code}`}` }
+  if (mk.code !== 0)
+    return { ok: false, detail: `attachments mkdir: ${mk.stderr || mk.error || `exit ${mk.code}`}` }
+  const cp = await o.execCmd(o.scpBin, ['-q', ...ssh, '--', ...o.files, `${o.host}:${dir}/`], {
+    env: o.env,
+  })
+  if (cp.code !== 0)
+    return { ok: false, detail: `attachments scp: ${cp.stderr || cp.error || `exit ${cp.code}`}` }
   return { ok: true, dir }
 }

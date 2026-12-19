@@ -288,7 +288,17 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
   // pool `local` (--pool local, KOVO_POOL_OFF=1, CI) against a parked `local`: fail closed before any brief is read.
   if (opts.pool === 'local' && ports.localPoolLocked()) {
     const message = localPoolDisabledMessage('pool local (--pool local / KOVO_POOL_OFF=1 / CI)')
-    return { ok: false, errors: [{ code: 'LOCAL_POOL_DISABLED', field: 'argv', message, fixHint: FIX_HINTS.LOCAL_POOL_DISABLED }] }
+    return {
+      ok: false,
+      errors: [
+        {
+          code: 'LOCAL_POOL_DISABLED',
+          field: 'argv',
+          message,
+          fixHint: FIX_HINTS.LOCAL_POOL_DISABLED,
+        },
+      ],
+    }
   }
   const read = memoReader(ports.readFile)
   const errors: PreflightError[] = []

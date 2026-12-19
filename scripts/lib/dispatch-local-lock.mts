@@ -48,7 +48,10 @@ export function localEmergencyLine(what: string): string {
 
 interface PlannedJob {
   readonly stream: string
-  readonly placement: { readonly candidates: readonly string[]; readonly pinnedLocal: string | null }
+  readonly placement: {
+    readonly candidates: readonly string[]
+    readonly pinnedLocal: string | null
+  }
 }
 
 /** `<stream> (<why>)` for every planned job that may only run on `local`. */

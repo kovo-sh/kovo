@@ -30,7 +30,9 @@ const liveGroups = new Set<number>()
 let exitSweepBound = false
 
 /** SIGTERM every still-registered group now (the `exit` listener; exported for the in-process test). */
-export function sweepLiveGroups(signal: (pid: number) => boolean = pid => signalGroup(pid, 'SIGTERM')): number[] {
+export function sweepLiveGroups(
+  signal: (pid: number) => boolean = pid => signalGroup(pid, 'SIGTERM'),
+): number[] {
   const hit = [...liveGroups].filter(pid => signal(pid))
   liveGroups.clear()
   return hit

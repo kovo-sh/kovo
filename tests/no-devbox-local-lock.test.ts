@@ -9,6 +9,7 @@ import { EventEmitter } from 'node:events'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import {
   ATTACH_MAX_BYTES,
@@ -24,7 +25,11 @@ import {
   localOnlyJobs,
   readLocalPoolLock,
 } from '../scripts/lib/dispatch-local-lock.mts'
-import { installHangupAsTerm, sweepGroupOnExit, sweepLiveGroups } from '../scripts/lib/dispatch-teardown.mts'
+import {
+  installHangupAsTerm,
+  sweepGroupOnExit,
+  sweepLiveGroups,
+} from '../scripts/lib/dispatch-teardown.mts'
 import {
   isPreflightOnlyError,
   validateDispatchInvocation,
@@ -32,9 +37,17 @@ import {
   type PreflightParsedOpts,
 } from '../scripts/lib/kovo-dispatch-preflight.mts'
 import { signalGroup } from '../scripts/lib/process-group-reaper.mts'
-import { buildRemoteExecArgs, resolveRemoteBundleConfig } from '../scripts/run-batch.mjs'
 
-const PARKED = JSON.stringify({ nodes: [{ name: 'local', disabled: true }, { name: 'w1', host: 'w1' }] })
+const REPO_ROOT = join(import.meta.dirname, '..')
+const load = (rel: string) => import(pathToFileURL(join(REPO_ROOT, rel)).href)
+const { buildRemoteExecArgs, resolveRemoteBundleConfig } = await load('scripts/run-batch.mjs')
+
+const PARKED = JSON.stringify({
+  nodes: [
+    { name: 'local', disabled: true },
+    { name: 'w1', host: 'w1' },
+  ],
+})
 const OPEN = JSON.stringify({ nodes: [{ name: 'local' }, { name: 'w1', host: 'w1' }] })
 class UsageError extends Error {}
 
@@ -64,23 +77,51 @@ function ports(pool: PreflightParsedOpts['pool'], locked: boolean): DispatchPref
 }
 
 test('--validate: pool local against a parked local is a preflight-only LOCAL_POOL_DISABLED', () => {
-  const res = validateDispatchInvocation({ argv: [], cwd: '/', env: {}, ports: ports('local', true) })
+  const res = validateDispatchInvocation({
+    argv: [],
+    cwd: '/',
+    env: {},
+    ports: ports('local', true),
+  })
   assert.equal(res.ok, false)
   const [err] = res.ok ? [] : res.errors
   assert.equal(err?.code, 'LOCAL_POOL_DISABLED')
   assert.equal(err?.fixHint, LOCAL_POOL_DISABLED_FIX_HINT)
   assert.ok(err && isPreflightOnlyError(err))
-  assert.equal(validateDispatchInvocation({ argv: [], cwd: '/', env: {}, ports: ports('auto', true) }).ok, true)
-  assert.equal(validateDispatchInvocation({ argv: [], cwd: '/', env: {}, ports: ports('local', false) }).ok, true)
+  assert.equal(
+    validateDispatchInvocation({ argv: [], cwd: '/', env: {}, ports: ports('auto', true) }).ok,
+    true,
+  )
+  assert.equal(
+    validateDispatchInvocation({ argv: [], cwd: '/', env: {}, ports: ports('local', false) }).ok,
+    true,
+  )
 })
 
 test('real process: kovo-dispatch --validate --pool local exits 2 with LOCAL_POOL_DISABLED', () => {
   const home = mkdtempSync(join(tmpdir(), 'kovo-local-lock-'))
   try {
     writeFileSync(join(home, 'brief.md'), 'Summarize the attached report.\n')
-    const argv = ['--validate', '--stream', 'lock-probe', '--prompt-file', join(home, 'brief.md'), '--pool', 'local']
-    const env = { PATH: process.env.PATH ?? '', HOME: home, KOVO_STATE_DIR: join(home, 'state'), KOVO_COMPUTE_POOL: PARKED }
-    const r = spawnSync(process.execPath, ['scripts/kovo-dispatch.mjs', ...argv], { env, encoding: 'utf8', timeout: 20_000 })
+    const argv = [
+      '--validate',
+      '--stream',
+      'lock-probe',
+      '--prompt-file',
+      join(home, 'brief.md'),
+      '--pool',
+      'local',
+    ]
+    const env = {
+      PATH: process.env.PATH ?? '',
+      HOME: home,
+      KOVO_STATE_DIR: join(home, 'state'),
+      KOVO_COMPUTE_POOL: PARKED,
+    }
+    const r = spawnSync(process.execPath, [join(REPO_ROOT, 'scripts/kovo-dispatch.mjs'), ...argv], {
+      env,
+      encoding: 'utf8',
+      timeout: 20_000,
+    })
     assert.equal(r.status, 2, r.stderr)
     assert.match(r.stdout, /"code":"LOCAL_POOL_DISABLED"/)
     assert.match(r.stderr, /PREFLIGHT_FAIL code=LOCAL_POOL_DISABLED/)
@@ -102,34 +143,64 @@ function fakeIo(files: Record<string, number>, links: Record<string, string> = {
 }
 
 test('--attach validation: missing, duplicate basename, credential paths (incl. via symlink), size cap', () => {
-  const at = (value: unknown, io: AttachIo) => normalizeAttachments(value, { baseDir: '/w', where: 'job (s)', UsageError, io })
+  const at = (value: unknown, io: AttachIo) =>
+    normalizeAttachments(value, { baseDir: '/w', where: 'job (s)', UsageError, io })
   const io = fakeIo({ '/w/a.csv': 10, '/x/a.csv': 10, '/w/big.json': ATTACH_MAX_BYTES + 1 })
   assert.deepEqual(at(['a.csv'], io), ['/w/a.csv'])
   assert.throws(() => at(['nope.csv'], io), /unreadable \(ENOENT\)/)
   assert.throws(() => at(['a.csv', '/x/a.csv'], io), /share the basename a\.csv/)
   assert.throws(() => at('big.json', io), /max 5242880/)
   assert.throws(() => at([], io), /non-empty/)
-  const secrets = fakeIo({ '/h/.config/guardian-fixtures/k.txt': 1, '/d/credentials/p': 1 }, { '/w/ok.txt': '/d/credentials/p' })
-  assert.throws(() => at('/h/.config/guardian-fixtures/k.txt', secrets), /credential files are never shipped/)
+  const secrets = fakeIo(
+    { '/h/.config/guardian-fixtures/k.txt': 1, '/d/credentials/p': 1 },
+    { '/w/ok.txt': '/d/credentials/p' },
+  )
+  assert.throws(
+    () => at('/h/.config/guardian-fixtures/k.txt', secrets),
+    /credential files are never shipped/,
+  )
   assert.throws(() => at('ok.txt', secrets), /under a credentials\/ directory/)
 })
 
 test('--attach prompt section: shipped remote paths, local originals, fail closed when a remote lacks them', () => {
-  const remote = withAttachedFiles('Brief.\n', ['/w/a.csv'], { [ATTACHMENTS_DIR_ENV]: '/r/tmp/attachments' })
-  assert.equal(remote, 'Brief.\n\n## Attached Input Files\nRead-only input files shipped with this job (not in the repo); read them at these exact paths:\n- `/r/tmp/attachments/a.csv`\n')
+  const remote = withAttachedFiles('Brief.\n', ['/w/a.csv'], {
+    [ATTACHMENTS_DIR_ENV]: '/r/tmp/attachments',
+  })
+  assert.equal(
+    remote,
+    'Brief.\n\n## Attached Input Files\nRead-only input files shipped with this job (not in the repo); read them at these exact paths:\n- `/r/tmp/attachments/a.csv`\n',
+  )
   assert.match(withAttachedFiles('Brief.', ['/w/a.csv'], {}), /- `\/w\/a\.csv`/)
   assert.equal(withAttachedFiles('Brief.', [], {}), 'Brief.')
-  assert.throws(() => withAttachedFiles('B', ['/w/a.csv'], { KOVO_POOL_REMOTE: '1' }), /were not shipped/)
+  assert.throws(
+    () => withAttachedFiles('B', ['/w/a.csv'], { KOVO_POOL_REMOTE: '1' }),
+    /were not shipped/,
+  )
 })
 
 test('--attach transport: run-batch forwards remote-exec --attach; shipAttachments mkdirs + scps into attachments/', async () => {
-  const cfg = resolveRemoteBundleConfig({ remoteBundle: true, remoteAttach: ['/w/a.csv'], repoDir: '/repo' })
+  const cfg = resolveRemoteBundleConfig({
+    remoteBundle: true,
+    remoteAttach: ['/w/a.csv'],
+    repoDir: '/repo',
+  })
   assert.deepEqual(cfg?.attach, ['/w/a.csv'])
   const argv = buildRemoteExecArgs({ name: 'j', cmd: 'true' }, { name: 'w1', host: 'w1' }, cfg)
-  assert.deepEqual(argv.slice(argv.indexOf('--attach'), argv.indexOf('--attach') + 2), ['--attach', '/w/a.csv'])
+  assert.deepEqual(argv.slice(argv.indexOf('--attach'), argv.indexOf('--attach') + 2), [
+    '--attach',
+    '/w/a.csv',
+  ])
   const calls: string[][] = []
   const execCmd = async (cmd: string, args: string[]) => (calls.push([cmd, ...args]), { code: 0 })
-  const io = { host: 'w1', remoteTmp: '/r/tmp', connectSec: '5', sshBin: 'ssh', scpBin: 'scp', env: {}, execCmd }
+  const io = {
+    host: 'w1',
+    remoteTmp: '/r/tmp',
+    connectSec: '5',
+    sshBin: 'ssh',
+    scpBin: 'scp',
+    env: {},
+    execCmd,
+  }
   const res = await shipAttachments({ ...io, files: ['/w/a.csv', '/w/b.json'] })
   assert.deepEqual(res, { ok: true, dir: '/r/tmp/attachments' })
   assert.equal(calls[0]?.at(-1), "mkdir -p '/r/tmp/attachments'")
@@ -143,7 +214,10 @@ test('--attach transport: run-batch forwards remote-exec --attach; shipAttachmen
 
 test('teardown: SIGHUP re-delivers SIGTERM to self; exit sweep SIGTERMs live groups; signalGroup uses -pid + ESRCH', t => {
   const kills: [number, string][] = []
-  const proc = Object.assign(new EventEmitter(), { pid: 4242, kill: (pid: number, sig: string) => kills.push([pid, sig]) })
+  const proc = Object.assign(new EventEmitter(), {
+    pid: 4242,
+    kill: (pid: number, sig: string) => kills.push([pid, sig]),
+  })
   const unbind = installHangupAsTerm(proc)
   proc.emit('SIGHUP')
   unbind()
@@ -153,8 +227,14 @@ test('teardown: SIGHUP re-delivers SIGTERM to self; exit sweep SIGTERMs live gro
   const unregister = sweepGroupOnExit(990001)
   sweepGroupOnExit(990002)
   unregister()
-  assert.deepEqual(sweepLiveGroups(() => true), [990002])
-  assert.deepEqual(sweepLiveGroups(() => true), [])
+  assert.deepEqual(
+    sweepLiveGroups(() => true),
+    [990002],
+  )
+  assert.deepEqual(
+    sweepLiveGroups(() => true),
+    [],
+  )
 
   const seen: [number, unknown][] = []
   t.mock.method(process, 'kill', (pid: number, sig: unknown) => {
@@ -171,15 +251,41 @@ test('kovo-dispatch: --attach rides the job + worker-exec argv; --dag rejects th
     mkdirSync(join(dir, 'in'))
     writeFileSync(join(dir, 'brief.md'), 'Read the report.\n')
     writeFileSync(join(dir, 'in', 'report.csv'), 'a,b\n')
-    const { buildJobCommand, parseDispatchArgs } = await import('../scripts/kovo-dispatch.mjs')
-    const opts = parseDispatchArgs(['--stream', 's', '--prompt-file', 'brief.md', '--mode', 'research', '--attach', 'in/report.csv'], {
-      cwd: dir,
-    })
+    const { buildJobCommand, parseDispatchArgs } = await load('scripts/kovo-dispatch.mjs')
+    const opts = parseDispatchArgs(
+      [
+        '--stream',
+        's',
+        '--prompt-file',
+        'brief.md',
+        '--mode',
+        'research',
+        '--attach',
+        'in/report.csv',
+      ],
+      {
+        cwd: dir,
+      },
+    )
     assert.deepEqual(opts.jobs[0].attach, [join(dir, 'in', 'report.csv')])
-    const cmd = buildJobCommand({ stream: 's', mode: 'research', model: 'opus', baseSha: 'a'.repeat(40), localWorktree: null, promptB64: 'eA==', attach: opts.jobs[0].attach })
+    const cmd = buildJobCommand({
+      stream: 's',
+      mode: 'research',
+      model: 'opus',
+      baseSha: 'a'.repeat(40),
+      localWorktree: null,
+      promptB64: 'eA==',
+      attach: opts.jobs[0].attach,
+    })
     assert.match(cmd, new RegExp(`'--attach' '${join(dir, 'in', 'report.csv')}'`))
-    writeFileSync(join(dir, 'dag.json'), JSON.stringify([{ stream: 's', promptFile: 'brief.md', mode: 'research' }]))
-    assert.throws(() => parseDispatchArgs(['--dag', 'dag.json', '--attach', 'in/report.csv'], { cwd: dir }), /--dag cannot be combined with --attach/)
+    writeFileSync(
+      join(dir, 'dag.json'),
+      JSON.stringify([{ stream: 's', promptFile: 'brief.md', mode: 'research' }]),
+    )
+    assert.throws(
+      () => parseDispatchArgs(['--dag', 'dag.json', '--attach', 'in/report.csv'], { cwd: dir }),
+      /--dag cannot be combined with --attach/,
+    )
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
