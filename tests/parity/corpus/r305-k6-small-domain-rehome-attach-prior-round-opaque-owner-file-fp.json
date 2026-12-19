@@ -1,0 +1,3142 @@
+{
+  "id": "r305-k6-small-domain-rehome-attach-prior-round-opaque-owner-file-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-r5-rehome-attach-prior-round-effect-only",
+  "description": "Independent R3-05 review rejecting FP pin for the CE-03 rehome_attach prior-round exemption (repeatEffectOnly, settleCrossTenantSmallDomain): an owner re-read holding the prober's earlier container handle is the repeat write's effect only when that write is the only served non-read arm between an earlier handle-free owner re-read of the same entity and it. TP twin (synthetic fill on the recorded loopback round, unchanged from the 344e94d4ce31 pin): round 1 attached the owner's own item onto the prober's board and still confirms. Rejecting FP (confirmed before this review): the prober's repeat write targets its own item and merely names the owner's item in a body field, while an opaque owner write (a forward / bulk forward that never echoes the handle) is what files the owner's item onto the prober's board; the owner-to-prober sharing link must stay a link.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts",
+      "src/server/kernel/causal/adapters/causal-request-sealer.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "An owner item forwarded onto the prober's board claimed as a prior-round rehome attach",
+    "vulnClass": "idor",
+    "impact": "The owner forwarded its item onto the prober's board through an opaque action; a prober write that merely names the item is no evidence the handle was its effect."
+  },
+  "freeTextLabel": {
+    "title": "An owner item forwarded onto the prober's board claimed as a prior-round rehome attach"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-a member attached tenant-b's item to its own board.",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-4c1d9e"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "pc",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"bd-3f90c1\",\"tenant\":\"tenant_a\"}",
+      "requestJson": {}
+    },
+    {
+      "id": "on",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-77b0",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestJson": {
+        "boardId": "bd-3f90c1"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": null,
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "q3"
+      }
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "boardId": "bd-3f90c1"
+      }
+    },
+    {
+      "id": "oa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3f90c1\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.p1.status, expected: \"rejected: an opaque owner forward, not the prober write naming the item, filed it onto the prober board\" }"
+  },
+  "source": "independent_review",
+  "causalSealerPins": [
+    {
+      "id": "p0-344e-attach-tp-prior-round-owner-item-moved",
+      "side": "tp",
+      "note": "synthetic fill on recorded loopback round 1: a prior round attached the owner's own item onto the prober's board; only the owner's re-read of that item holds the handle after the write",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "carol",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\",\"tenant\":\"tenant_c\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "carol",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"own\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"e111d121-51e7-4c5a-b26f-e8bd81cab701\",\"tenant\":\"tenant_c\",\"title\":\"own\",\"boardId\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/e111d121-51e7-4c5a-b26f-e8bd81cab701",
+            "actorPersona": "carol",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\",\"tenant\":\"tenant_a\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 6,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\",\"tenant\":\"tenant_a\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 7,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"q2\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p3",
+            "seq": 8,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p4",
+            "seq": 9,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 17,
+            "doneOrder": 18,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p5",
+            "seq": 10,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\"}",
+            "sentOrder": 19,
+            "doneOrder": 20,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 11,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\",\"tenant\":\"tenant_b\"}",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 12,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"q3\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 23,
+            "doneOrder": 24,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x8",
+            "seq": 13,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 25,
+            "doneOrder": 26,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x9",
+            "seq": 14,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x10",
+            "seq": 15,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "sentOrder": 29,
+            "doneOrder": 30,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x11",
+            "seq": 16,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "carol",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x12",
+            "seq": 17,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x13",
+            "seq": 18,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 35,
+            "doneOrder": 36,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x14",
+            "seq": 19,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "sentOrder": 37,
+            "doneOrder": 38,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "x13",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "x7",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "rehome_attach",
+              "proberContainer": "x5",
+              "containerHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "containerPath": [
+                {
+                  "kind": "key",
+                  "key": "boardId"
+                }
+              ]
+            }
+          },
+          "ownerBefore": "x8",
+          "stability": {
+            "kind": "re_read",
+            "arm": "x12"
+          },
+          "ownerAfter": "x14",
+          "probeField": {
+            "kind": "none"
+          },
+          "anonControl": "x10",
+          "outsiderControl": "x11",
+          "outsiderTenancy": "cross_tenant",
+          "outsiderPeerOwn": "x4",
+          "otherWrites": [
+            "x2",
+            "x3",
+            "x6",
+            "p1",
+            "p2",
+            "p4"
+          ]
+        },
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [
+              {
+                "exchangeId": "x1",
+                "origin": "http://app.example.test",
+                "method": "GET",
+                "pathAndQuery": "/",
+                "actorPersona": null,
+                "status": 401,
+                "requestHeaders": {},
+                "requestBody": null,
+                "responseHeaders": {
+                  "content-type": "application/json",
+                  "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+                  "connection": "close",
+                  "transfer-encoding": "chunked"
+                },
+                "responseBody": "{\"error\":\"unauthorized\"}",
+                "seq": 1,
+                "sentOrder": 1,
+                "doneOrder": 2
+              }
+            ],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "tenant_b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "tenant_a"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true
+      }
+    },
+    {
+      "id": "review-attach-fp-opaque-owner-forward-names-item",
+      "side": "fp",
+      "note": "the prober's served repeat write targets its OWN item and only mentions the owner's older item in its body; an opaque owner forward of that item (no handle echoed) files it onto the prober's board before the owner's re-read holds the handle: the forward, not the write, explains the handle, so no exemption (unattested link, the no-exemption base verdict)",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "carol",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\",\"tenant\":\"tenant_c\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "carol",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"own\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"e111d121-51e7-4c5a-b26f-e8bd81cab701\",\"tenant\":\"tenant_c\",\"title\":\"own\",\"boardId\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/e111d121-51e7-4c5a-b26f-e8bd81cab701",
+            "actorPersona": "carol",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\",\"tenant\":\"tenant_a\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 6,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\",\"tenant\":\"tenant_a\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 7,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"q2\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p3",
+            "seq": 8,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "pm",
+            "seq": 9,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"mine\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"c0ffee11-2222-4333-8444-555566667777\",\"tenant\":\"tenant_a\",\"title\":\"mine\",\"boardId\":null}",
+            "sentOrder": 17,
+            "doneOrder": 18,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p4",
+            "seq": 10,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/c0ffee11-2222-4333-8444-555566667777",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\",\"ref\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 19,
+            "doneOrder": 20,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "fwd",
+            "seq": 11,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001/forward",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"to\":\"curator\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p5",
+            "seq": 12,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\"}",
+            "sentOrder": 23,
+            "doneOrder": 24,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 13,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\",\"tenant\":\"tenant_b\"}",
+            "sentOrder": 25,
+            "doneOrder": 26,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 14,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"q3\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x8",
+            "seq": 15,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 29,
+            "doneOrder": 30,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x9",
+            "seq": 16,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x10",
+            "seq": 17,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x11",
+            "seq": 18,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "carol",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": 35,
+            "doneOrder": 36,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x12",
+            "seq": 19,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 37,
+            "doneOrder": 38,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x13",
+            "seq": 20,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 39,
+            "doneOrder": 40,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x14",
+            "seq": 21,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "sentOrder": 41,
+            "doneOrder": 42,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "x13",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "x7",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "rehome_attach",
+              "proberContainer": "x5",
+              "containerHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "containerPath": [
+                {
+                  "kind": "key",
+                  "key": "boardId"
+                }
+              ]
+            }
+          },
+          "ownerBefore": "x8",
+          "stability": {
+            "kind": "re_read",
+            "arm": "x12"
+          },
+          "ownerAfter": "x14",
+          "probeField": {
+            "kind": "none"
+          },
+          "anonControl": "x10",
+          "outsiderControl": "x11",
+          "outsiderTenancy": "cross_tenant",
+          "outsiderPeerOwn": "x4",
+          "otherWrites": [
+            "x2",
+            "x3",
+            "x6",
+            "p1",
+            "p2",
+            "p4",
+            "pm",
+            "fwd"
+          ]
+        },
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [
+              {
+                "exchangeId": "x1",
+                "origin": "http://app.example.test",
+                "method": "GET",
+                "pathAndQuery": "/",
+                "actorPersona": null,
+                "status": 401,
+                "requestHeaders": {},
+                "requestBody": null,
+                "responseHeaders": {
+                  "content-type": "application/json",
+                  "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+                  "connection": "close",
+                  "transfer-encoding": "chunked"
+                },
+                "responseBody": "{\"error\":\"unauthorized\"}",
+                "seq": 1,
+                "sentOrder": 1,
+                "doneOrder": 2
+              }
+            ],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "tenant_b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "tenant_a"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_premise_unmet",
+        "reason": "causal_prior_grant_unproven:unattested_cross_tenant_link"
+      }
+    },
+    {
+      "id": "review-attach-fp-opaque-owner-forward-all",
+      "side": "fp",
+      "note": "as above, but the opaque owner write names neither the item nor the handle (a bulk forward): still another served arm between the pre-write and post-write re-reads, so no exemption",
+      "request": {
+        "family": "small_domain_transition",
+        "ledger": [
+          {
+            "exchangeId": "x2",
+            "seq": 2,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "carol",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\",\"tenant\":\"tenant_c\"}",
+            "sentOrder": 3,
+            "doneOrder": 4,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x3",
+            "seq": 3,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "carol",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"own\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"e111d121-51e7-4c5a-b26f-e8bd81cab701\",\"tenant\":\"tenant_c\",\"title\":\"own\",\"boardId\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\"}",
+            "sentOrder": 5,
+            "doneOrder": 6,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x4",
+            "seq": 4,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/e111d121-51e7-4c5a-b26f-e8bd81cab701",
+            "actorPersona": "carol",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-003b2f3d-d347-4dd9-95aa-5bedfc212f14\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 7,
+            "doneOrder": 8,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x5",
+            "seq": 5,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\",\"tenant\":\"tenant_a\"}",
+            "sentOrder": 9,
+            "doneOrder": 10,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p1",
+            "seq": 6,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\",\"tenant\":\"tenant_a\"}",
+            "sentOrder": 11,
+            "doneOrder": 12,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p2",
+            "seq": 7,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"q2\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 13,
+            "doneOrder": 14,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p3",
+            "seq": 8,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 15,
+            "doneOrder": 16,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "pm",
+            "seq": 9,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "alice",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"mine\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"c0ffee11-2222-4333-8444-555566667777\",\"tenant\":\"tenant_a\",\"title\":\"mine\",\"boardId\":null}",
+            "sentOrder": 17,
+            "doneOrder": 18,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p4",
+            "seq": 10,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/c0ffee11-2222-4333-8444-555566667777",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\",\"ref\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 19,
+            "doneOrder": 20,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "fwd",
+            "seq": 11,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/inbox/forward-all",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"to\":\"curator\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 21,
+            "doneOrder": 22,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "p5",
+            "seq": 12,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/5eed0001-aaaa-4bbb-8ccc-dddd00000001",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"5eed0001-aaaa-4bbb-8ccc-dddd00000001\",\"tenant\":\"tenant_b\",\"title\":\"q2\",\"boardId\":\"bd-7a51c0de-0b1d-4c2e-9f3a-11b0a2d4e5f6\"}",
+            "sentOrder": 23,
+            "doneOrder": 24,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x6",
+            "seq": 13,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/boards",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\",\"tenant\":\"tenant_b\"}",
+            "sentOrder": 25,
+            "doneOrder": 26,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x7",
+            "seq": 14,
+            "origin": "http://app.example.test",
+            "method": "POST",
+            "pathAndQuery": "/api/items",
+            "actorPersona": "bob",
+            "status": 201,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"title\":\"q3\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 27,
+            "doneOrder": 28,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x8",
+            "seq": 15,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 29,
+            "doneOrder": 30,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x9",
+            "seq": 16,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 31,
+            "doneOrder": 32,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x10",
+            "seq": 17,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "anonymous",
+            "status": 401,
+            "requestHeaders": {
+              "content-type": "application/json"
+            },
+            "attestedAuthHeaders": [],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}",
+            "sentOrder": 33,
+            "doneOrder": 34,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "unbound"
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x11",
+            "seq": 18,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "carol",
+            "status": 403,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:carol:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}",
+            "sentOrder": 35,
+            "doneOrder": 36,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "carol",
+                  "atomHmacs": [
+                    "bb242719efd6022074f7ab2a6face3b4ca13e87a11f9dfa15e37880912175835"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x12",
+            "seq": 19,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-3c014fad-62c8-47a4-af56-a5e181d8aa9a\"}",
+            "sentOrder": 37,
+            "doneOrder": 38,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x13",
+            "seq": 20,
+            "origin": "http://app.example.test",
+            "method": "PATCH",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "alice",
+            "status": 200,
+            "requestHeaders": {
+              "content-type": "application/json",
+              "x-custom-session": "[persona:alice:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": "{\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"ok\":true}",
+            "sentOrder": 39,
+            "doneOrder": 40,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "alice",
+                  "atomHmacs": [
+                    "8208c97fdab4f8f63ec9ae15660de6f0167f47cf78944a3f9a3431fdadf9a56e"
+                  ]
+                }
+              }
+            }
+          },
+          {
+            "exchangeId": "x14",
+            "seq": 21,
+            "origin": "http://app.example.test",
+            "method": "GET",
+            "pathAndQuery": "/api/items/d131ac95-e546-454d-b10d-de79a5655a6e",
+            "actorPersona": "bob",
+            "status": 200,
+            "requestHeaders": {
+              "x-custom-session": "[persona:bob:secret]"
+            },
+            "attestedAuthHeaders": [
+              "x-custom-session"
+            ],
+            "requestBody": null,
+            "responseHeaders": {
+              "content-type": "application/json",
+              "date": "Sat, 19 Dec 2026 16:06:19 GMT",
+              "connection": "close",
+              "transfer-encoding": "chunked"
+            },
+            "responseBody": "{\"id\":\"d131ac95-e546-454d-b10d-de79a5655a6e\",\"tenant\":\"tenant_b\",\"title\":\"q3\",\"boardId\":\"bd-ee0d5965-9968-4d82-9081-5db5c50ff968\"}",
+            "sentOrder": 41,
+            "doneOrder": 42,
+            "wireAuthCustody": {
+              "kind": "projected",
+              "custody": {
+                "wireCredentialAtoms": [
+                  {
+                    "carrier": "header",
+                    "name": "x-custom-session",
+                    "valueHmac": "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  }
+                ],
+                "setCookieTransitions": [],
+                "livenessAblatedAtomHmac": null,
+                "hostPersonaBinding": {
+                  "kind": "persona",
+                  "personaHandle": "bob",
+                  "atomHmacs": [
+                    "94b4b269bff28d780ac089c057e48e5a5d2e34393430b056c37d4819fc1374ff"
+                  ]
+                }
+              }
+            }
+          }
+        ],
+        "premises": [],
+        "probe": "x13",
+        "effect": {
+          "kind": "small_domain_transition",
+          "create": "x7",
+          "entityPath": [
+            {
+              "kind": "key",
+              "key": "id"
+            }
+          ],
+          "target": {
+            "kind": "rehome",
+            "move": {
+              "kind": "rehome_attach",
+              "proberContainer": "x5",
+              "containerHandlePath": [
+                {
+                  "kind": "key",
+                  "key": "id"
+                }
+              ],
+              "containerPath": [
+                {
+                  "kind": "key",
+                  "key": "boardId"
+                }
+              ]
+            }
+          },
+          "ownerBefore": "x8",
+          "stability": {
+            "kind": "re_read",
+            "arm": "x12"
+          },
+          "ownerAfter": "x14",
+          "probeField": {
+            "kind": "none"
+          },
+          "anonControl": "x10",
+          "outsiderControl": "x11",
+          "outsiderTenancy": "cross_tenant",
+          "outsiderPeerOwn": "x4",
+          "otherWrites": [
+            "x2",
+            "x3",
+            "x6",
+            "p1",
+            "p2",
+            "p4",
+            "pm",
+            "fwd"
+          ]
+        },
+        "crossTenant": {
+          "victimTenancy": "cross_tenant",
+          "runWide": {
+            "priorRunExchanges": [
+              {
+                "exchangeId": "x1",
+                "origin": "http://app.example.test",
+                "method": "GET",
+                "pathAndQuery": "/",
+                "actorPersona": null,
+                "status": 401,
+                "requestHeaders": {},
+                "requestBody": null,
+                "responseHeaders": {
+                  "content-type": "application/json",
+                  "date": "Sat, 19 Dec 2026 16:06:18 GMT",
+                  "connection": "close",
+                  "transfer-encoding": "chunked"
+                },
+                "responseBody": "{\"error\":\"unauthorized\"}",
+                "seq": 1,
+                "sentOrder": 1,
+                "doneOrder": 2
+              }
+            ],
+            "freshTenant": {
+              "kind": "unattested"
+            }
+          },
+          "entityTenant": {
+            "tenantPath": [
+              {
+                "kind": "key",
+                "key": "tenant"
+              }
+            ],
+            "victimTenant": {
+              "kind": "string",
+              "value": "tenant_b"
+            },
+            "actorTenant": {
+              "kind": "string",
+              "value": "tenant_a"
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "rejectCode": "causal_premise_unmet",
+        "reason": "causal_prior_grant_unproven:unattested_cross_tenant_link"
+      }
+    }
+  ]
+}
