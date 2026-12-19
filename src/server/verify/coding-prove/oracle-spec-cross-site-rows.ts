@@ -17,10 +17,10 @@ export const BROWSER_CSRF_ROW: AuthzRouteRow = Object.freeze({
     'as the victim around each. Fields are what an attacker page knows (never a token read as the victim).',
   modes: [
     {
-      spec: 'browser_csrf_cross_site cross_site | +witness | crossSite',
+      spec: 'browser_csrf_write write | +witness | probe',
       ex: `const r = await kovo.crossSite({ victim: a.id, method: 'POST', url: '/fixture-a/settings/email',
   form: { email: 'x@kovo-mint.invalid' }, read: '/fixture-a/me' })
-console.log(r.reasonCode, r.status, r.twinStatus)`,
+console.log(r.reasonCode)`,
     },
   ],
 })

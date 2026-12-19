@@ -26,7 +26,7 @@ import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { KOVO_MATRIX_DECLARATIONS } from './prove-matrix-surface-doc.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
-import { CROSS_SITE_DECLARATIONS, CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
+import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
@@ -746,5 +746,5 @@ export const SDK_SURFACE_SPEC: KovoSdkSurfaceSpec = {
   typedMints: TYPED_MINT_SPECS,
   members: MEMBERS,
   exchangeRoles: EXCHANGE_ROLE_CATALOG,
-  supportDeclarations: SUPPORT_DECLARATIONS + CROSS_SITE_DECLARATIONS,
+  supportDeclarations: SUPPORT_DECLARATIONS,
 }
