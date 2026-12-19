@@ -343,8 +343,8 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })` (`kovo.http`',
     'refuses a placeholder). A rate-limit proof (`anti_abuse_parity`, `app_stated_limits`) keeps ONE account for both',
     'rounds and never rotates it on a `429`.',
-    '`kovo.users.disposableUser`: closed registration (no sign-up)? This round\'s vault-custodied pool `KovoUser`',
-    '(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1\'s.',
+    "`kovo.users.disposableUser`: closed registration (no sign-up)? This round's vault-custodied pool `KovoUser`",
+    "(`undefined` when none is configured or left); round 2 gets the next one, a rate-limit proof keeps round 1's.",
   ),
   fetchPageBundles: member(
     '(persona: KovoPersonaId, pagePath: string, opts?: { match?: string | RegExp; maxBundles?: number; ' +

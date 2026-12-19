@@ -170,8 +170,8 @@ export function grantProvePersonaAttestationsOf(
  * The `CodingProvePersonaInfo.lifecycle` spread of a grant persona: only a vault pool persona carries the key, so every
  * `shared` projection (live seam and retests alike) stays byte-identical to its pre-pool shape.
  */
-export function disposableLifecycleOf(
-  lifecycle: PersonaLifecycle,
-): { readonly lifecycle?: 'round_owned_disposable' } {
+export function disposableLifecycleOf(lifecycle: PersonaLifecycle): {
+  readonly lifecycle?: 'round_owned_disposable'
+} {
   return lifecycle === 'round_owned_disposable' ? { lifecycle } : {}
 }

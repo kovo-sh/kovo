@@ -11,7 +11,10 @@ import { personaLifecycles, type PersonaLifecycle } from '../../../domain.ts'
 export const PERSONA_LIFECYCLE_SUFFIX = '.lifecycle'
 
 /** Persist `lifecycle` for the credential at `credentialPath` (owner-only); `shared` = no sidecar. */
-export function writePersonaLifecycleFile(credentialPath: string, lifecycle: PersonaLifecycle): void {
+export function writePersonaLifecycleFile(
+  credentialPath: string,
+  lifecycle: PersonaLifecycle,
+): void {
   if (lifecycle === 'shared') return
   const path = credentialPath + PERSONA_LIFECYCLE_SUFFIX
   writeFileSync(path, JSON.stringify({ v: 1, lifecycle }), { mode: 0o600, flag: 'wx' })
@@ -33,7 +36,8 @@ export function readPersonaLifecycleFile(credentialPath: string): PersonaLifecyc
   }
   const raw = (JSON.parse(readFileSync(path, 'utf8')) as { lifecycle?: unknown }).lifecycle
   const lifecycle = personaLifecycles.find(l => l === raw)
-  if (lifecycle === undefined) throw new Error('Persona lifecycle file declares an unknown lifecycle.')
+  if (lifecycle === undefined)
+    throw new Error('Persona lifecycle file declares an unknown lifecycle.')
   return lifecycle
 }
 

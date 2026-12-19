@@ -399,7 +399,10 @@ export function openRoundAuthHandshake(
     signal: AbortSignal,
   ): Promise<CodingProvePersonaInfo> => {
     // A vault pool user another round holds (or one retired) never signs in here: zero hops.
-    if (target.kind === 'persona_login' && !disposableUserVisible(core.disposablePool, state, target.persona))
+    if (
+      target.kind === 'persona_login' &&
+      !disposableUserVisible(core.disposablePool, state, target.persona)
+    )
       throw misuse(`user.loginAs: ${target.persona} is not this round's disposable user`)
     const raw = handshakeSpecOf(target)
     const label = raw['mode'] === 'external_flow' ? raw['label'] : undefined

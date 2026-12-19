@@ -31,7 +31,10 @@ import {
   DISPOSABLE_VAULT_PINNED_REUSED_COUNTER,
   DISPOSABLE_VAULT_RETIRED_COUNTER,
 } from '../src/server/verify/coding-prove/prove-disposable-pool.ts'
-import { compileProveScript, PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.ts'
+import {
+  compileProveScript,
+  PROOF_ROUND_IO,
+} from '../src/server/verify/coding-prove/prove-explore.ts'
 import {
   buildProveHostCore,
   releaseRoundQuiesce,
@@ -151,7 +154,11 @@ function harness() {
         ...(vault === undefined ? {} : { authorization: `Bearer ${vault.secret}` }),
       }
       const res = await fetch(new URL(req.url, origin), { method: req.method, headers, signal })
-      return { status: res.status, headers: Object.fromEntries(res.headers), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers),
+        body: await res.text(),
+      }
     },
   })
   let seq = 0
@@ -178,7 +185,10 @@ function harness() {
     state.clock.arm(60_000, () => {})
     try {
       const { script } = compileProveScript(body, 'rsr-5a.js', false)
-      const out = await settleFromRealm(vmContext, script.runInContext(vmContext) as Promise<string>)
+      const out = await settleFromRealm(
+        vmContext,
+        script.runInContext(vmContext) as Promise<string>,
+      )
       return JSON.parse(out) as Record<string, unknown>
     } finally {
       state.clock.end()
@@ -231,7 +241,10 @@ describe('RSR P1 #5a: vault custody of the round_owned_disposable lifecycle', ()
         ['pool-2', 'round_owned_disposable'],
       ],
     )
-    assert.ok(!Object.hasOwn(projected[0]!, 'lifecycle'), 'a shared projection stays byte-identical')
+    assert.ok(
+      !Object.hasOwn(projected[0]!, 'lifecycle'),
+      'a shared projection stays byte-identical',
+    )
   })
 })
 
@@ -271,8 +284,14 @@ describe('RSR P1 #5a: kovo.users.disposableUser rotates through the vault pool',
       ['pool-2', r2],
     ] as const) {
       const secret = grant.get(round)!.secret
-      assert.ok(sent.some(x => x.auth === `Bearer ${secret}`), `${round} rode its vault credential`)
-      assert.ok(!JSON.stringify(out).includes(secret), `${round} credential never reaches the script`)
+      assert.ok(
+        sent.some(x => x.auth === `Bearer ${secret}`),
+        `${round} rode its vault credential`,
+      )
+      assert.ok(
+        !JSON.stringify(out).includes(secret),
+        `${round} credential never reaches the script`,
+      )
     }
   })
 
