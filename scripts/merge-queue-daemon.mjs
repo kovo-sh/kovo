@@ -79,6 +79,8 @@ import { attemptRedRevert, defaultRedRevertDeps, readRedRevertRecord, redRevertS
 import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
+import { kernelReviewRouteStatusLines } from './lib/kernel-review-route.mts'
+import { resolveStateDir as gateStateDir } from './lib/post-merge-review-ledger.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
 import { pidAlive } from './lib/pid-claim.mts'
 import { readFileTextOrNull } from './lib/file-lock.mts'
@@ -953,6 +955,7 @@ export function collectStatus(opts) {
     postMergeP0: collectP0Status(p.dir), // per open P0: age, owner stream, claim state, last dispatch error
     p0Retry: p0RetryRows(p.dir, { now: Date.now(), isAlive: pidAlive, env: process.env }), // unowned P0 backoff
     flakyTests: collectFlakyStatus(p.dir), // FLAKY-TESTS ledger: per test occurrences, fix owner
+    kernelReviewRoute: kernelReviewRouteStatusLines(gateStateDir(process.env)), // R305-GEMINI-SPILLOVER route
     // fix-p0 tickets the train dropped because their P0 closed elsewhere (post-merge-p0-superseded.mts)
     superseded: entries.filter((e) => e.state === 'superseded').map((e) => ({ branch: e.branch, status: e.status, reason: e.reason })),
     ...silent,
@@ -991,6 +994,7 @@ function printStatus(s) {
     : '  last_train:          -')
   lines.push(`  superseded:          ${s.superseded.length ? s.superseded.map((e) => `${e.branch} [${e.status}]`).join(', ') : '-'}`)
   lines.push(...p0StatusLines(s.postMergeP0), ...p0RetryStatusLines(s.p0Retry), ...flakyStatusLines(s.flakyTests))
+  lines.push(...s.kernelReviewRoute)
   lines.push(`  silent_failures:     ${s.silentFailureCount}`, ...silentFailureLines(s), firstE2lStatusLine(s.firstE2l))
   lines.push(groupPrecheckStatusLine(s.groupPrecheck))
   const stallLine = trainStallLine(s.stall)
