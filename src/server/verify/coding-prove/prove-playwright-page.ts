@@ -58,7 +58,10 @@ import {
   type PageIoDeps,
 } from './prove-playwright-page-io.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { PLAYWRIGHT_DEFAULT_TIMEOUT_MS, waitForUrlPredicate } from './prove-playwright-page-wait-url.ts'
+import {
+  PLAYWRIGHT_DEFAULT_TIMEOUT_MS,
+  waitForUrlPredicate,
+} from './prove-playwright-page-wait-url.ts'
 import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const ROUTE_USAGE =
@@ -545,8 +548,7 @@ function pageOf(
     isClosed: () => live.isClosed(),
     url: () => io.mask(live.url()),
     content: () => io.gate(async () => io.mask(await live.content())),
-    waitForURL: (m: unknown, o?: unknown) =>
-      io.gate(() => waitForUrlOf(live, m, o, io)),
+    waitForURL: (m: unknown, o?: unknown) => io.gate(() => waitForUrlOf(live, m, o, io)),
     waitForLoadState: (state?: unknown, o?: unknown) =>
       io.gate(async () => {
         if (state !== undefined && !LOAD_STATES.includes(String(state)))

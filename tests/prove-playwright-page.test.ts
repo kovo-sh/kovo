@@ -144,7 +144,8 @@ function fakePage(persona: string, fake: Fake, root: boolean): ScopedLivePage {
       if (typeof matcher !== 'function') return
       const deadline = Date.now() + (o?.timeout || Infinity)
       while (!matcher(new URL(url))) {
-        if (Date.now() >= deadline) throw new Error(`fake waitForURL: Timeout ${o?.timeout}ms exceeded.`)
+        if (Date.now() >= deadline)
+          throw new Error(`fake waitForURL: Timeout ${o?.timeout}ms exceeded.`)
         await new Promise<void>(r => {
           urlWaiters.push(r)
           if (deadline !== Infinity) setTimeout(r, deadline - Date.now())
@@ -425,7 +426,11 @@ describe('user.newPage(): live Playwright pages bound to a kovo.users persona', 
     })
     assert.equal(out.ok, true, JSON.stringify(out.error))
     const r = out.returnValue as Record<string, unknown>
-    assert.deepEqual(r.tested, ['blank', '/login', '/cb'], 'the predicate is re-tested on each new URL')
+    assert.deepEqual(
+      r.tested,
+      ['blank', '/login', '/cb'],
+      'the predicate is re-tested on each new URL',
+    )
     assert.equal(r.method, 'POST')
     assert.equal(r.url, `${ORIGIN}/api/clicked`)
     assert.equal(r.postData, `posted ${ORIGIN}/api/clicked`)
