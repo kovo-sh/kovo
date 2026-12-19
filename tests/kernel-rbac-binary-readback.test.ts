@@ -13,8 +13,8 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { readBflaReadbackParity } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
-import { NO_CALIBRATION } from '../src/server/kernel/support/rbac-premise-helpers.ts'
+import { readBflaReadbackParity } from '../src/server/kernel/support/rbac-wire-readback.ts'
+import { NO_CALIBRATION } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import {
   assessExactByteReadback,
   EXACT_BYTE_READBACK_MIN_BODY_BYTES,

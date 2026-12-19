@@ -1,8 +1,9 @@
 /**
- * C111-W1 freeze-preserving extraction (budget in `scripts/legacy-oracle-freeze.json`): pure, k2-safe helpers
- * moved verbatim out of the frozen `oracles/intra-tenant-rbac-helpers.ts` and
- * `oracles/intra-tenant-rbac-premises.ts` monoliths, which re-export them until the
- * c111 cutover. Shrink-only: new behavior belongs on the causal replacement, never here.
+ * Pure, k2-safe wire helpers of the intra-tenant RBAC premises (JSON state / caller calibration `D_cal`, resource path
+ * segments, premise ADTs, query / form / primary-id readers). WRU-K4b: renamed verbatim from the retired
+ * `support/rbac-premise-helpers.ts` (C111-W1 freeze-preserving extraction, frozen at 603 non-blank lines in
+ * `scripts/legacy-oracle-freeze.json`; that ceiling transfers here in wru-k4c). Shrink-only: new premise behavior
+ * belongs on `causal/rbac-dynamic-premise-eval.ts`, never here.
  */
 import {
   parseDecodedFormUrlEncodedPlane,

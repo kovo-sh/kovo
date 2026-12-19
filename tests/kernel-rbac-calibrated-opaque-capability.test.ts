@@ -17,7 +17,7 @@ import {
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { resourceLeafSegment } from '../src/server/kernel/oracles/intra-tenant-rbac-helpers.ts'
+import { resourceLeafSegment } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { withWireText } from './helpers/wire-text-fixtures.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'

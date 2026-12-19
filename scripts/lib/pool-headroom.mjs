@@ -403,12 +403,24 @@ export function leaseInflight(leases, now = Date.now()) {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * The ONE gate-demand eligibility rule (pool-gate-demand): the remotes a merge gate could drain to (non-local, online
- * and admitted for the billed merge-gate profile). pool-scheduler `pickWithLeases` and the sharded gate's
+ * The ONE gate-demand eligibility rule (pool-gate-demand): the remotes a merge gate could drain to (non-local, not
+ * gateDisabled, online and admitted for the billed merge-gate profile). pool-scheduler `pickWithLeases` and the sharded gate's
  * `placeHeadlessNodes` both record demand only over this set, so offline / refused remotes never renew the pause.
  */
 export function gateDemandRemotes(nodes) {
-  return nodes.filter(n => n && !n.local && admissionRefusal(n, MERGE_GATE_PROFILE) === null)
+  return nodes.filter(
+    n =>
+      n && !n.local && n.gateDisabled !== true && admissionRefusal(n, MERGE_GATE_PROFILE) === null,
+  )
+}
+
+/**
+ * The waiting merge gate can only drain to `gateDemandRemotes`: a pick is held (`gate_priority`) only when one of its
+ * own candidate nodes is among them, so a pick only a gateDisabled (or local) node could take never parks pool-wide.
+ */
+function sharesGateDemandNode(nodes, prof) {
+  const waiter = new Set(gateDemandRemotes(nodes).map(n => n.name))
+  return nodes.some(n => waiter.has(n.name) && admissionRefusal(n, prof) === null)
 }
 
 /**
@@ -600,8 +612,8 @@ function remoteWorkerRamFits(node, inflight, headroom, needRamGb, minRatio) {
  * Pick the node for one resolved job profile. `inflightByNode` maps node name -> { cores, ramGb, jobs }.
  * `lastPlacedAt` maps node name -> epoch ms of its last placement (LRP tie-break).
  * `gateDemand`: the ledger's fresh merge-gate demand. pool-admission-order `priorityHold` turns it into a
- * `gate_priority` wait for `worker`-class jobs (never `lightweight` ones); `admitByPriorityReservation` refuses gate
- * classes per node (`gates_saturated`: hot `io` PSI, or a static check eating the merge-gate reservation).
+ * `gate_priority` wait for `worker`-class jobs (never `lightweight` ones) whose candidate nodes overlap the gate's
+ * (`sharesGateDemandNode`); `admitByPriorityReservation` refuses gate classes per node (`gates_saturated`: hot `io` PSI, or a static check eating the merge-gate reservation).
  * Returns { action: 'place', node, ... } or { action: 'wait', reason, bestHeadroom, bestNode, rejected }.
  */
 export function selectNodeForProfile(
@@ -612,7 +624,7 @@ export function selectNodeForProfile(
 ) {
   const workloadClass = prof.workloadClass ?? 'worker'
   const gateHold = priorityHold({ workloadClass, gateDemand, lightweight })
-  if (gateHold) {
+  if (gateHold && sharesGateDemandNode(nodes, prof)) {
     const pause = { reason: GATE_PRIORITY_REASON, bestHeadroom: null, bestNode: null, rejected: [] }
     return { action: 'wait', ...pause, gateDemand: gateHold }
   }

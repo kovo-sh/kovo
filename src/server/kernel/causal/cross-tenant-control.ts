@@ -146,6 +146,14 @@ export type PeerDeniedControl<A = CustodyArm> = Extract<
   CrossTenantControl<A>,
   { readonly kind: 'peer_denied' }
 >
+/**
+ * The 3-tenant outsider of a small-domain effect: every sound same-request third-tenant denial (`peer_denied` or its
+ * capability-witnessed `canonical_op_denied`). A 2-tenant `scope_partition` is unrepresentable here (Bedrock hold).
+ */
+export type ThirdTenantControl<A = CustodyArm> = Extract<
+  CrossTenantControl<A>,
+  { readonly kind: 'peer_denied' | 'canonical_op_denied' }
+>
 
 const PEER_CAPABILITY = all(
   need(

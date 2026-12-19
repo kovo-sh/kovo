@@ -21,7 +21,7 @@ import {
   jsonStatesDiffer,
   NO_CALIBRATION,
   withinCalibration,
-} from '../src/server/kernel/support/rbac-premise-helpers.ts'
+} from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 
 interface Pin {
   readonly id: string

@@ -21,7 +21,7 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
-import { serializedState } from '../src/server/kernel/support/rbac-premise-helpers.ts'
+import { serializedState } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { sealFactTranscript } from '../src/server/kernel/oracles/tenancy-location-id.ts'
 import { isReadbackOfAnchor } from '../src/server/kernel/oracles/tenancy-probe-window.ts'
 import {

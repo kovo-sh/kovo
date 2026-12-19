@@ -256,9 +256,17 @@ export interface CoordinatorStore {
   recordDispatch(runId: string, role: GateUnitRole): void
   /** The newest MAC-valid record of every index (rejected records are logged and skipped). */
   seedRecords(): SeedRecord[]
-  /** Verify, admit (dispatch ledger) and sign one pulled-back node entry: 'installed' or the reject reason. */
-  admit(entryJson: string): 'installed' | RejectReason
+  /**
+   * Verify, admit (dispatch ledger) and sign one pulled-back node entry: 'installed', the reject reason, or
+   * `shadow_fault` (a ledger read / store write fault, logged as one `GATE_UNIT_SHADOW_FAULT` line). Never throws:
+   * it runs inside the remote gate's stderr listener, and the gate verdict never depends on shadow telemetry.
+   */
+  admit(entryJson: string): 'installed' | RejectReason | 'shadow_fault'
 }
+
+/** The one log line of a shadow-path fault (the caller continues; no gate verdict depends on it). */
+export const shadowFaultLine = (kind: string, err: unknown): string =>
+  `GATE_UNIT_SHADOW_FAULT kind=${kind} detail=${JSON.stringify(err instanceof Error ? err.message : String(err))}`
 
 /** The custody dir of the HMAC key and the dispatch ledger (never inside the repo, never shipped). */
 export function gateUnitCustodyDir(env: NodeJS.ProcessEnv): string {
@@ -328,6 +336,39 @@ export function openCoordinatorStore(o: {
     const role = (JSON.parse(readFileSync(path, 'utf8')) as { role?: unknown }).role
     return isGateUnitRole(role) ? role : null
   }
+  function admitEntry(entryJson: string): 'installed' | RejectReason {
+    let body: unknown
+    try {
+      body = JSON.parse(entryJson)
+    } catch {
+      o.log(rejectLine('unreadable', 'pull'))
+      return 'unreadable'
+    }
+    if (!isUnitBody(body)) {
+      o.log(rejectLine('unrecognized', 'pull'))
+      return 'unrecognized'
+    }
+    const p = body.producer
+    const role = p.kind === 'dispatched' ? ledgerRole(p.runId) : null
+    if (p.kind !== 'dispatched' || role === null || role !== p.role) {
+      const who =
+        p.kind === 'dispatched'
+          ? `run=${p.runId} role=${p.role} ledger=${role ?? 'absent'}`
+          : 'run=local'
+      o.log(rejectLine('producer', 'pull', who))
+      return 'producer'
+    }
+    const text = JSON.stringify(body)
+    const digest = sha256(text)
+    const dir = join(root, body.index)
+    mkdirSync(dir, { recursive: true })
+    writeAtomic(
+      join(dir, `${digest}.json`),
+      JSON.stringify({ body, mac: mac(text).toString('hex') }),
+      0o644,
+    )
+    return 'installed'
+  }
   return {
     root,
     recordDispatch(runId, role) {
@@ -366,37 +407,12 @@ export function openCoordinatorStore(o: {
       return out
     },
     admit(entryJson) {
-      let body: unknown
       try {
-        body = JSON.parse(entryJson)
-      } catch {
-        o.log(rejectLine('unreadable', 'pull'))
-        return 'unreadable'
+        return admitEntry(entryJson)
+      } catch (err) {
+        o.log(shadowFaultLine('admit', err))
+        return 'shadow_fault'
       }
-      if (!isUnitBody(body)) {
-        o.log(rejectLine('unrecognized', 'pull'))
-        return 'unrecognized'
-      }
-      const p = body.producer
-      const role = p.kind === 'dispatched' ? ledgerRole(p.runId) : null
-      if (p.kind !== 'dispatched' || role === null || role !== p.role) {
-        const who =
-          p.kind === 'dispatched'
-            ? `run=${p.runId} role=${p.role} ledger=${role ?? 'absent'}`
-            : 'run=local'
-        o.log(rejectLine('producer', 'pull', who))
-        return 'producer'
-      }
-      const text = JSON.stringify(body)
-      const digest = sha256(text)
-      const dir = join(root, body.index)
-      mkdirSync(dir, { recursive: true })
-      writeAtomic(
-        join(dir, `${digest}.json`),
-        JSON.stringify({ body, mac: mac(text).toString('hex') }),
-        0o644,
-      )
-      return 'installed'
     },
   }
 }

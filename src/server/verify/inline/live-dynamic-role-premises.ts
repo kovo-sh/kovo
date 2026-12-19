@@ -5,7 +5,7 @@ import type { DynamicRolePremise } from '../../kernel/index.ts'
 import {
   collectCollectionItemPrimaryIds,
   isSerialEntityId,
-} from '../../kernel/support/rbac-premise-helpers.ts'
+} from '../../kernel/support/rbac-wire-premise-kit.ts'
 import { differentialSelfIdentity } from '../../kernel/support/rbac-wire-principal.ts'
 import {
   responseTemplate,

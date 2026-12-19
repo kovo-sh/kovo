@@ -52,3 +52,9 @@ export function resolveMergeGateHangBudget(
   const ceiling = MERGE_GATE_HANG_BUDGETS[key]
   return resolveBoundedBudgetCap(undefined, MERGE_GATE_HANG_ENV_KEYS[key], ceiling, ceiling, env)
 }
+/**
+ * Physical read ceiling (OOM guard) of the gate-unit shadow p50 history: `scripts/lib/gate-unit-cache.mts` summary
+ * reads only this tail of the append-only `shadow-runs.jsonl` (the partial first line dropped) and reports
+ * `history_truncated_bytes=<n>` when it bounds the read.
+ */
+export const GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES = 4 * 1024 * 1024

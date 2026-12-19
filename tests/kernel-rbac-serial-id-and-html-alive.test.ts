@@ -19,7 +19,7 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import {
   collectCollectionItemPrimaryIds,
   isSerialEntityId,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-premises.ts'
+} from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,

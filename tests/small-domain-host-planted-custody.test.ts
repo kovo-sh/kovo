@@ -335,7 +335,7 @@ describe('K6 host_planted small-domain custody (kernel.evaluateCausalProof)', ()
       assert.ok(a)
       return a
     }
-    const e = req.effect
+    const { outsiderControl: _cited, outsiderTenancy, ...e } = req.effect
     const { probeField } = e
     assert.notEqual(probeField.kind, 'calibrated_submitter')
     if (probeField.kind === 'calibrated_submitter') return
@@ -350,7 +350,7 @@ describe('K6 host_planted small-domain custody (kernel.evaluateCausalProof)', ()
       write: arm('probe'),
       ownerAfter: arm('after'),
       anonControl: arm('anon'),
-      outsiderControl: arm('outsider'),
+      outsider: { kind: 'peer_denied', ctrl: arm('outsider'), tenancy: outsiderTenancy },
     }
     const spec: CausalProofSpec<'intra_tenant_role', DimensionBoundedEffect> = {
       claim: { dimension: 'intra_tenant_role', probe: arm('probe') },
