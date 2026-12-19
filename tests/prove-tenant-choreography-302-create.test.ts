@@ -120,6 +120,7 @@ const prgWriteScript = (status: 302 | 303) => `
 const failedSetupScript = (setup: string, reads: string) => `
   const v = kovo.mint('victimCanary');
   const created = await kovo.http('org_a', ${setup});
+  kovo.bind({ victimSetup: created });
   ${reads}
   kovo.bind({ beforeRead: await kovo.http('org_a', { method: 'GET', url: '/api/notes' }) });
   const m = kovo.mint('mutationCanary');
@@ -144,20 +145,20 @@ describe('fail closed: a 302 with no readback proving the created canary never b
   const cases: readonly (readonly [string, string, string, string])[] = [
     [
       'login redirect',
-      `{ method: 'POST', url: '/form/expired', form: { title: 't', body: v }, role: 'victimSetup' }`,
+      `{ method: 'POST', url: '/form/expired', form: { title: 't', body: v } }`,
       `await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });`,
       'setup_rejected_non2xx',
     ],
     [
       'failed create, flashed input read once',
-      `{ method: 'POST', url: '/form/notes', form: { body: v }, role: 'victimSetup' }`,
+      `{ method: 'POST', url: '/form/notes', form: { body: v } }`,
       `await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });
        await kovo.http('org_a', { method: 'GET', url: '/form/new' });`,
       'setup_rejected_non2xx',
     ],
     [
       'failed create, Location reflects the input',
-      `{ method: 'POST', url: '/form/echo', form: { title: 't', body: v }, role: 'victimSetup' }`,
+      `{ method: 'POST', url: '/form/echo', form: { title: 't', body: v } }`,
       `await kovo.http('org_a', { method: 'GET', url: '/api/notes' });
        await kovo.http('org_a', { method: 'GET', url: created.headers['location'] });`,
       'victim_anchor_unverified',

@@ -1701,8 +1701,10 @@ test('Check 18: C53 SE-53-10/11 — prove-host carrier guard unwraps JSON-in-str
       script: `
         const opts = ${mintOpts}; // non-literal: the host mint parser, not the kovo.d.ts preflight, judges it
         const bp = kovo.mint('booleanPair', opts);
-        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]])
-          await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h), ...(role ? { role } : {}) });
+        for (const [h, role] of [[bp.base, 'baseline'], [bp.trueArm], [bp.falseArm]]) {
+          const res = await kovo.http('anonymous', { method: 'GET', url: '/rows?id=' + encodeURIComponent(h) });
+          if (role) kovo.bind({ [role]: res });
+        }
       `,
     })
   const framed = await run(`{ baseValue: '1', style: 'single_quote', sqlBreakout: { closeParens: ')', castType: 'text' } }`)
@@ -2144,9 +2146,11 @@ test('Check 31: the kovo.diff cutover is ONE contract across the member table, k
         'Promise<KovoDiffResult<S>>; <S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
     ),
   )
-  // user.fetch has no `role` (kovo.diff / kovo.bind attribute slots); kovo.http keeps its send-time `role` tag.
-  assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>)"))
-  assert.ok(dts.includes('role?: KovoExchangeRole | (string & {})'))
+  // Neither user.fetch nor kovo.http takes a `role`: kovo.diff arms / kovo.bind attribute every slot.
+  assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>)"))
+  const httpOptions = /interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? ''
+  assert.match(httpOptions, /csrf\?: 'auto' \| 'omit'/)
+  assert.doesNotMatch(httpOptions, /\brole\?:/)
   assert.ok(dts.includes('function afterEach(fn: () => unknown): void'))
   assert.ok(dts.includes('redirect(opts?: { format?: "url" | "protocolRelative" | "host" })'))
   const docs = renderProveSdkDocs()

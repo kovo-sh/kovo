@@ -157,7 +157,11 @@ kovo.bind({ actorBaselineDenied: await kovo.http('cc', '/clients') })
 kovo.bind({ anonControl: await kovo.http('anonymous', '/clients') })
 const w = await kovo.http('cc', '/clients', { method: 'POST', json: { id: 'kovo-own-client-77' } })
 kovo.bind({ leakWrite: w })
-const tok = (id, secret, role) => kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: secret }, role })
+const tok = async (id, secret, role) => {
+  const res = await kovo.http('anonymous', '/token', { method: 'POST', form: { client_id: id, client_secret: secret } })
+  kovo.bind({ [role]: res })
+  return res
+}
 await tok('app:owner', 'wrong-secret-0000000', 'wrongSecretControl')
 const r = await tok('app:owner', String(w.json()?.items?.[0]?.secret ?? 'none'), 'redeem')
 const o = await tok('app:kovo-own-client-77', String(w.json()?.items?.[1]?.secret ?? 'none'), 'ownRedeem')
