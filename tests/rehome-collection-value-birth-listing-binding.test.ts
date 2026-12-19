@@ -178,3 +178,43 @@ describe('C95 collection_birth: every listing arm addresses the probe FK parent'
     rejects(listingsAt('/api/tasks?projectId=41'), 'birth_listing_parent_unbound')
   })
 })
+
+const VIEW_ID = 'r305-causal-collection-birth-owner-view-listing-fp'
+const VIEW = readRepoJson(`tests/parity/corpus/${VIEW_ID}.json`) as BirthCorpus
+const VIEW_SIG = readRepoJson(`tests/parity/pin-signatures/${VIEW_ID}.json`) as {
+  readonly id: string
+}
+/** The view pin's clean twin: the prober's served drop-box read dropped. */
+const VIEW_TWIN = VIEW.exchanges.filter(x => !VIEW.rehomePin.cleanTwin.drop.includes(x.id))
+
+describe(`C95 R3-05: ${VIEW_ID} corpus pin (@kernel)`, () => {
+  test('is a rejecting FP pin on the same arms as the aggregate pin', () => {
+    assert.equal(VIEW.id, VIEW_ID)
+    assert.equal(VIEW_SIG.id, VIEW_ID)
+    assert.equal(VIEW.side, 'fp')
+    assert.equal(VIEW.expected.confirmed, false)
+    assert.deepEqual(VIEW.rehomePin.arms, PIN.arms)
+    assert.deepEqual(VIEW.rehomePin.move, PIN.move)
+  })
+  test(`FP: a denied owner-only view of the parent never refutes a served parent listing (${VIEW.rehomePin.expectedReason})`, () => {
+    assert.equal(VIEW.rehomePin.expectedReason, 'collection_shared_with_prober')
+    rejects(VIEW.exchanges, VIEW.rehomePin.expectedReason)
+  })
+  test('clean twin: without the served prober read the owner-only view confirms', () => {
+    assert.deepEqual(judge(VIEW_TWIN), { ok: true, target: 'rehome', move: 'collection_birth' })
+    assert.equal(confirmed(VIEW_TWIN), true)
+  })
+  test('a served prober read at the parent slot after the probe never refutes the birth', () => {
+    const at = VIEW_TWIN.findIndex(x => x.id === 'pr')
+    const served = VIEW.exchanges.find(x => x.id === 'ps')
+    assert.ok(served)
+    const late = [...VIEW_TWIN.slice(0, at + 1), served, ...VIEW_TWIN.slice(at + 1)]
+    assert.deepEqual(judge(late), { ok: true, target: 'rehome', move: 'collection_birth' })
+  })
+  test('a served prober read at the parent slot showing no member never refutes the birth', () => {
+    const blind = VIEW.exchanges.map(x =>
+      x.id === 'ps' ? { ...x, pathAndQuery: '/api/projects/41', body: '{"id":41,"name":"alpha"}' } : x,
+    )
+    assert.deepEqual(judge(blind), { ok: true, target: 'rehome', move: 'collection_birth' })
+  })
+})
