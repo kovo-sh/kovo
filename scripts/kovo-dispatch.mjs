@@ -269,7 +269,8 @@ export const USAGE = `Usage:
       before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
-      [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>] [--any-room]   (latest = newest live run of this repo + room)
+      [${ALLOW_PROACTIVE_CYBER_FLAG}] [${ALLOW_DEEP_DAG_FLAG} <reason>] [--repo <dir>] [--any-room]   (latest = newest live run of
+      this repo + room; the live DAG plus appended nodes passes the same DAG_PARALLELISM_VIOLATION gate)
 
 One declarative Claude Code dispatcher for the compute pool (local + the headless workers). Every job (a
 single job too) is placed by scripts/pool-scheduler.mjs on the node with the most headroom and runs
@@ -393,7 +394,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --sync-kernel-review-reason <text>  Required with --sync-kernel-review (>= 8 chars, e.g. the human approval or
                          release-cut gate); per job: "syncKernelReviewReason". Missing: SYNC_KERNEL_REVIEW_REQUIRES_REASON
                          exits ${USAGE_EXIT_CODE} (AGENTS.md R3-05 defaults to the async post-merge review: --kernel-review alone).
-  --allow-deep-dag <reason>  --dag only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
+  --allow-deep-dag <reason>  --dag / --append only: launch despite a DAG_PARALLELISM_VIOLATION (critical path > 3 hops, a > 5
                          src/scripts-file blocker with >= 2 waiters, or a CLI-wide --after-branch barrier); >= 8 chars,
                          logged as DAG_PARALLELISM_OVERRIDE. Manifest object: "allowDeepDagReason". Else exits ${USAGE_EXIT_CODE}.
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
