@@ -27,6 +27,14 @@ export type RequeueCause =
   | { readonly kind: 'operator' }
   /** A new head replaced a ticket still queued / in flight: no verdict on the old head yet. */
   | { readonly kind: 'new_head' }
+  /** Same head re-queued at settle (`settleRequeue`): a RETRY_STATUSES verdict (conflict deferral, base moved, a
+   *  binary split's unresolved member, ...), a neutral verdict (red main, dry run), a refunded infra fault, a
+   *  consumer's released claims, or a dead claim reclaimed. */
+  | { readonly kind: 'retry' }
+  | { readonly kind: 'neutral' }
+  | { readonly kind: 'infra_retry' }
+  | { readonly kind: 'released' }
+  | { readonly kind: 'reclaimed' }
 
 export type RequeueCauseKind = RequeueCause['kind']
 
@@ -105,6 +113,46 @@ export function carryFirstEnqueue(
     firstEnqueuedAt: prev.firstEnqueuedAt ?? prev.enqueuedAt ?? req.at, // legacy ticket: its enqueuedAt
     requeues: [...(prev.requeues ?? []), row],
   }
+}
+
+/** The settle-time re-queue causes (the same head goes back to `queued` without a new enqueue). */
+export type SettleRequeueKind = 'retry' | 'neutral' | 'infra_retry' | 'released' | 'reclaimed'
+
+/**
+ * Re-queue a claimed ticket at its same head (under the queue flock): appends one `requeues` row stamped `at`, so
+ * every latest-enqueue reader (merge-train-e2l.mts `latestEnqueueMs`, pressure, critpath) counts the wait from this
+ * re-queue, never the earlier claim. The claim moves into the row (`prevClaimedAt`) and `claimedAt` clears, so the
+ * attempt split reads claim -> verdict (`at`) for the settled attempt and the next claim for the next one.
+ */
+export function settleRequeue(
+  e: {
+    sha?: unknown
+    state?: unknown
+    claimedAt?: unknown
+    firstEnqueuedAt?: unknown
+    enqueuedAt?: unknown
+    requeues?: unknown
+  },
+  kind: SettleRequeueKind,
+  status: string | null,
+  at: string,
+): void {
+  const sha = String(e.sha ?? '')
+  const row: RequeueRow = {
+    sha,
+    at,
+    prevSha: sha,
+    prevState: String(e.state ?? ''),
+    prevStatus: status,
+    cause: { kind },
+    prevClaimedAt: typeof e.claimedAt === 'string' ? e.claimedAt : null,
+    prevSettledAt: at,
+  }
+  const prior = Array.isArray(e.requeues) ? (e.requeues as RequeueRow[]) : []
+  if (typeof e.firstEnqueuedAt !== 'string' && typeof e.enqueuedAt === 'string')
+    e.firstEnqueuedAt = e.enqueuedAt // legacy ticket: its enqueuedAt starts the first attempt
+  e.requeues = [...prior, row]
+  e.claimedAt = null
 }
 
 /** A head refused at the pre-enqueue check while `cur` is live: the next admitted enqueue names it as its cause. */

@@ -119,7 +119,7 @@ import {
 } from './merge-train-head-refusal.mts'
 import { gateLogFailedTests } from './pre-enqueue-refail.mts'
 import { preEnqueueStanding } from './pre-enqueue-deferral.mts'
-import { carryFirstEnqueue, noteRefusedHead } from './merge-train-first-enqueue.mts'
+import { carryFirstEnqueue, noteRefusedHead, settleRequeue } from './merge-train-first-enqueue.mts'
 import { dropSupersededP0Tickets } from './post-merge-p0-superseded.mts'
 import {
   describeRedLock,
@@ -673,7 +673,12 @@ export function coalesceSingleTicket({ file = queuePath(), ...opts } = {}) {
 
 const CLAIMED = ['in_flight'] // settle CAS `from`: a consumer's claim (dequeueReadyBatch) ...
 const LIVE = ['queued', 'in_flight'] // ... or any live ticket (a pushed landing, the stall sweeper)
-function settle(q, landed, branch, sha, patch, from) {
+/** `requeue` (settleRequeue kind): required when `patch` re-queues the ticket, so every re-queue stamps requeues[].at. */
+function settle(q, landed, branch, sha, patch, from, requeue = null) {
+  if ((patch.state === 'queued') !== (requeue !== null))
+    throw new Error(
+      `settle ${branch}: a re-queue needs a requeue kind (state=${patch.state} requeue=${requeue})`,
+    )
   const e = q.entries.find(x => x.branch === branch)
   if (!e || e.sha !== sha) return false // re-enqueued at a newer head while in flight: leave it queued
   if (e.state === 'landed' && patch.state === 'landed') return true // settled at its push: cycle end is a no-op
@@ -681,7 +686,9 @@ function settle(q, landed, branch, sha, patch, from) {
     log(`SETTLE_SKIPPED branch=${branch} state=${e.state} want=${patch.state}`)
     return false
   }
-  Object.assign(e, patch, { claimedBy: null, updatedAt: new Date().toISOString() })
+  const at = new Date().toISOString()
+  if (requeue) settleRequeue(e, requeue, patch.status ?? null, at)
+  Object.assign(e, patch, { claimedBy: null, updatedAt: at })
   delete e.claimStop // settled: no claim left for a stop record to describe
   for (const line of reslice.retireSettledSlices(q, e, e.updatedAt)) log(line)
   if (patch.state === 'landed') landed.push(branch)
@@ -747,7 +754,11 @@ function verdictPatch(r, attempts, infraFaults) {
     return [{ ...base, state: 'landed', landedSha }, 'landed']
   }
   if (NEUTRAL_STATUSES.includes(r.status))
-    return [{ ...base, state: 'queued', attempts: Math.max(0, attempts - 1) }, 'requeued']
+    return [
+      { ...base, state: 'queued', attempts: Math.max(0, attempts - 1) },
+      'requeued',
+      'neutral',
+    ]
   // An infra fault named no verdict: re-queued with the attempt refunded, until a head fault spends RETRY_BUDGET.
   const infra = settleRow(r, infraFaults)
   switch (infra.kind) {
@@ -762,6 +773,7 @@ function verdictPatch(r, attempts, infraFaults) {
           infraFaults: infra.infraFaults,
         },
         'requeued',
+        'infra_retry',
       ]
     case 'infra_exhausted':
       return [
@@ -779,7 +791,7 @@ function verdictPatch(r, attempts, infraFaults) {
   // A terminal real verdict clears an earlier attempt's infra faults (a re-queued one keeps the head's budget).
   if (!RETRY_STATUSES.includes(r.status))
     return [{ ...base, state: 'failed', infraFaults: 0 }, 'failed']
-  if (attempts < MAX_ATTEMPTS) return [{ ...base, state: 'queued' }, 'requeued']
+  if (attempts < MAX_ATTEMPTS) return [{ ...base, state: 'queued' }, 'requeued', 'retry']
   return [
     {
       ...base,
@@ -827,14 +839,18 @@ export function applyBatchResults(claimed, results, { file = queuePath(), mainSh
         : { status: MERGE_STATUS.UNRESOLVED, note: 'no valid merge-batch verdict' }
       const cur = q.entries.find(x => x.branch === c.branch)
       const attempts = cur ? cur.attempts || 0 : 0
-      const [patch, bucket] = verdictPatch(r, attempts, cur ? cur.infraFaults || 0 : 0)
+      const [patch, bucket, requeue = null] = verdictPatch(
+        r,
+        attempts,
+        cur ? cur.infraFaults || 0 : 0,
+      )
       patch.failedMainSha = bucket === 'failed' ? mainSha : null // fix-on-sight: re-gate once main moves
       const failure =
         bucket === 'landed'
           ? size.earlierGateFailure(cur, c.sha)
           : failureRecord(c, patch, bucket, mainSha, rowBaseRedTests(r))
       if (failure !== undefined) patch.failure = failure
-      if (settle(q, landed, c.branch, c.sha, patch, CLAIMED)) out[bucket].push(c.branch)
+      if (settle(q, landed, c.branch, c.sha, patch, CLAIMED, requeue)) out[bucket].push(c.branch)
       else out.stale.push(c.branch)
     }
     const adapt = size.recordBatchOutcome(q, claimed, results || [])
@@ -849,7 +865,7 @@ export function releaseClaims(claimed, { file = queuePath() } = {}) {
     for (const c of claimed) {
       const e = q.entries.find(x => x.branch === c.branch)
       const attempts = Math.max(0, (e?.attempts || 1) - 1)
-      settle(q, landed, c.branch, c.sha, { state: 'queued', attempts }, CLAIMED)
+      settle(q, landed, c.branch, c.sha, { state: 'queued', attempts }, CLAIMED, 'released')
     }
     return true
   })

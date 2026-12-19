@@ -64,7 +64,7 @@ test('(a) target tip already on main with no live ticket releases; a queued targ
   assert.equal(holds(twin.file).length, 1)
 })
 
-test('(b) held branch landed or dropped, or without a ticket: released', t => {
+test('(b) held branch landed or dropped: released; a pre-ticket hold is kept', t => {
   for (const [state, reason] of [
     ['landed', 'held_landed'],
     ['superseded', 'held_dropped'],
@@ -78,9 +78,7 @@ test('(b) held branch landed or dropped, or without a ticket: released', t => {
   }
   const { file, at } = queueWithHold(t)
   q.setHold('agents/never-enqueued', Y, '', file)
-  assert.deepEqual(hs.sweepHolds(q.readQueue(file), facts(at)), [
-    'HOLD_AUTO_RELEASED branch=agents/never-enqueued reason=no_ticket',
-  ])
+  assert.deepEqual(hs.sweepHolds(q.readQueue(file), facts(at)), [])
 })
 
 test('(c) a 30 h hold with a dead target is stale, not expired; at 73 h it expires', t => {
