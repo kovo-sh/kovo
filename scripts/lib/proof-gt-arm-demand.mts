@@ -56,7 +56,7 @@ export function auditSnapshotArmDemands(cases: readonly ArmDemandCase[]): ArmDem
   const unrouted = new Set<string>()
   for (const c of cases) {
     const plan = resolveAutoArmerPlan({ oracle: c.oracleId }, onCounter)
-    const key: ArmerDispatchKey = plan.kind === 'resolved' ? plan.route.arm : 'unrouted'
+    const key: ArmerDispatchKey = plan.kind === 'resolved' ? plan.route.settlement : 'unrouted'
     if (plan.kind === 'unrouted') unrouted.add(plan.oracle)
     const b = arms.get(key) ?? emptyBucket()
     arms.set(key, b)

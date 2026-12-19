@@ -1,9 +1,9 @@
 /**
  * `compute_expr` round settlement (`layer: verify`): same-exchange and stored/workflow (`mode: 'stored'`) custody
- * assembly for the untouched `compute_expr` kernel, plus the verbatim handle-swapping replay the prove-host settlements
- * share. A stored step's render is the whole `kovo.settle` series that re-reads it: earlier (pending) reads ride as the
- * kernel's `pendingReads`, the settled last read is the eval witness; series selection, order and same-request checks
- * stay in the kernel.
+ * assembly for the untouched `compute_expr` kernel (the verbatim handle-swapping replay is `prove-control-replay.ts`
+ * `replayExchange`). A stored step's render is the whole `kovo.settle` series that re-reads it: earlier (pending)
+ * reads ride as the kernel's `pendingReads`, the settled last read is the eval witness; series selection, order and
+ * same-request checks stay in the kernel.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { normalizePathTemplate } from '../../core/url/path-shape.ts'
@@ -16,12 +16,11 @@ import {
 import { attestComputeExprActorBoundary } from './prove-compute-expr-actor-boundary.ts'
 import {
   replayDifferentialArm,
-  replayRequestOf,
+  replayExchange,
   type ControlReplayOutcome,
 } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { dispatchExchange } from './prove-host-dispatch.ts'
 import { mintMathChallenge } from './prove-host-mints.ts'
 import { settledKernelClass } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -219,16 +218,6 @@ async function replayedControlArms(
   if (replayed.kind === 'refused') return replayed
   const [benignEx, aEx, secondEx] = replayed.arms
   return { kind: 'arms', benignEx, aEx, secondMc, secondEx }
-}
-
-/** Re-send `src` verbatim (same persona, method, headers, wire body, CSRF binding) with each `[from, to]` handle swapped. */
-export function replayExchange(
-  core: ProveHostCore,
-  state: RoundState,
-  src: RecordedRoundExchange,
-  swaps: readonly (readonly [string, string])[],
-): Promise<RecordedRoundExchange> {
-  return dispatchExchange(core, state, src.actorPersona, replayRequestOf(src, swaps))
 }
 
 /**

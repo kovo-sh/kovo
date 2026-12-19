@@ -46,7 +46,7 @@ import { ProveHttpTransportError } from './prove-transport-error.ts'
 export const QUIET_WINDOW_RACE_REJECT = 'foreign_mutations_in_window'
 
 /**
- * The `missing_authentication`-kind route whose settlement (`oracles/anti-abuse-parity.settle.ts`) window-guards its burst ->
+ * The `missing_authentication`-kind route whose settlement (`oracles/anti-abuse-parity.variant.ts`) window-guards its burst ->
  * control span against ANY foreign target-origin exchange (`foreign_exchange_in_burst_window`).
  */
 const ANTI_ABUSE_PARITY_ROUTE = 'anti_abuse_parity'

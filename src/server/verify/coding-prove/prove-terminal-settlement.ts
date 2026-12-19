@@ -1,5 +1,5 @@
 /**
- * Terminal / OOB settlement (`layer: verify`; the `terminal` fallback of `prove-host-settlement.ts`): a round no richer
+ * Terminal / OOB settlement (`layer: verify`; the `terminal` fallback of `oracles/terminal.settle.ts`): a round no richer
  * arm owns settles through the kernel's terminal oracle, after the host's OOB custody attestation (with host arms) and
  * the auth-bypass causal ablation replays. The script's own return value is never consulted.
  */
