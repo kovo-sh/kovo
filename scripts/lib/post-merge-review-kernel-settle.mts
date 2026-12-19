@@ -25,7 +25,7 @@ import {
   resolveStateDir,
 } from './post-merge-review-ledger.mts'
 import { fileP0FixForward } from './post-merge-review-health.mts'
-import type { RedblueFinding } from './post-merge-review-redblue-log.mts'
+import type { RedblueFinding } from './post-merge-review-loop-log.mts'
 
 const SCRIPTS_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 const R305_APPROVED = 'R305_APPROVED'

@@ -1,5 +1,5 @@
 /**
- * Host-executed base-vs-HEAD FP repro gate of the kernel red-blue loop (`scripts/kernel-redblue-loop.mjs`).
+ * Host-executed base-vs-HEAD FP repro gate of the kernel red-blue loop (`scripts/kernel-review-loop.mjs`).
  *
  * A reviewer-typed P0 finding (`blocking_fp_regression` / `new_oracle_fp`) must carry an inline `reproScript` (the
  * verdict file is the only artifact that crosses a pool-placed reviewer session). The host materializes it as
@@ -12,7 +12,7 @@
  *   - HEAD confirms and a detached `base` worktree also confirms -> `pre_existing_monotone` P1 (verified, $0 LLM);
  *   - HEAD confirms and base refutes, crashes, or cannot be checked out -> stays P0 verified (fail closed), with the
  *     repro path for the author.
- * Legacy unclassified findings stay fail-closed P0 and are never run (redblue-verdict.mts).
+ * Legacy unclassified findings stay fail-closed P0 and are never run (kernel-review-verdict.mts).
  */
 import { existsSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -30,7 +30,7 @@ import {
   withFindings,
   type ParsedVerdict,
   type RedblueFinding,
-} from './redblue-verdict.mts'
+} from './kernel-review-verdict.mts'
 
 export const REPRO_TIMEOUT_MS = 5_000
 export const MAX_REPRO_BYTES = 64 * 1024
@@ -138,7 +138,7 @@ function parseRepro(output: string): ReproRun {
 
 const reproText = (r: ReproRun): string => (r.kind === 'failed' ? `failed (${r.detail})` : r.kind)
 
-/** Gate every reviewer-typed P0 finding of `verdict`; returns the re-derived verdict (redblue-verdict.mts `withFindings`). */
+/** Gate every reviewer-typed P0 finding of `verdict`; returns the re-derived verdict (kernel-review-verdict.mts `withFindings`). */
 export async function gateRepros(
   verdict: ParsedVerdict,
   input: ReproGateInput,

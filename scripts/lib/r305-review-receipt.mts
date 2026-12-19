@@ -8,7 +8,7 @@
  *   - pre-merge lane (`kovo-dispatch-kernel-review.mjs`): the clean-twin fuzz pre-check verdict plus the kernel fast
  *     guard (`runKernelFastGuard`: the guard registry checks + `kernel-parity-pin` / TP-scenario / binding suites) at
  *     the pre-review head; the host re-runs the same guard on the reviewer's commits after it exits;
- *   - post-merge red-blue lane (`kernel-redblue-loop.mjs`): the pre-round fuzz gate (pool-attested or run by the loop
+ *   - post-merge red-blue lane (`kernel-review-loop.mjs`): the pre-round fuzz gate (pool-attested or run by the loop
  *     at HEAD); the pool preflight + `check-kernel-review.ts` approval gates run after the reviewer commits.
  * The receipt never restricts testing: the reviewer stays free to run targeted short `node --test` pins for every
  * bypass probe it builds. It only forbids long `sleep` / polling inside a review turn.

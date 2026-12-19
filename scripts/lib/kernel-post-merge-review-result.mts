@@ -5,7 +5,7 @@
  * outage: only a `reviewer` verdict may touch post-merge-review-health.json or kernel-review-route.json.
  */
 import type { ReviewErrorClass } from './post-merge-review-ledger.mts'
-import type { RedblueFinding } from './post-merge-review-redblue-log.mts'
+import type { RedblueFinding } from './post-merge-review-loop-log.mts'
 
 export type ErrorClass = Exclude<ReviewErrorClass, 'review_orphaned'>
 /** Who reached a verdict: a reviewer session that started at `startedAt` (epoch ms), or the host alone. */
@@ -16,12 +16,12 @@ export type ReviewResult =
   | { readonly kind: 'approved'; readonly branch: string; readonly source: VerdictSource }
   | {
       readonly kind: 'rejected'
-      /** P0 findings the host repro gate did not mark unverified (redblue-log `settleLoopVerdict`). */
+      /** P0 findings the host repro gate did not mark unverified (loop-log `settleLoopVerdict`). */
       readonly blocking: readonly RedblueFinding[]
       readonly advisories: readonly RedblueFinding[]
       readonly source: VerdictSource
     }
-  /** Final-round P1-only verdict: settled once, P1 backlog, no fix-forward (redblue-log `settleLoopVerdict`). */
+  /** Final-round P1-only verdict: settled once, P1 backlog, no fix-forward (loop-log `settleLoopVerdict`). */
   | {
       readonly kind: 'advisory'
       readonly advisories: readonly RedblueFinding[]

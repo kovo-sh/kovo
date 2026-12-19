@@ -19,7 +19,7 @@
     "scripts/check-oxfmt-changed.mjs": { "COUNT-CAP-CONST": 1 },
     "scripts/ci-auto-heal.mjs": { "COUNT-CAP-CONST": 5 },
     "scripts/dispatch-worker.mjs": { "ALIASED-CAP-CONST": 2 },
-    "scripts/kernel-redblue-loop.mjs": { "COUNT-CAP-CONST": 5, "ALIASED-CAP-CONST": 1 },
+    "scripts/kernel-review-loop.mjs": { "COUNT-CAP-CONST": 5, "ALIASED-CAP-CONST": 1 },
     "scripts/kovo-why.ts": { "COUNT-CAP-CONST": 3 },
     "scripts/lib/cgroup-memcap.mts": { "ALIASED-CAP-CONST": 1 },
     "scripts/lib/dispatch-branch-changes.mts": { "COUNT-CAP-CONST": 1, "ALIASED-CAP-CONST": 1 },

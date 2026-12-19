@@ -1,6 +1,6 @@
 /**
  * Node-side driver of one pool-placed R3-05 reviewer session (kernel-post-review-pool-session.mts ships this file,
- * with redblue-dispatch-process.mts and merge-infra-verdict.mts, to the placed node; it never runs on the dispatch
+ * with kernel-review-dispatch-process.mts and merge-infra-verdict.mts, to the placed node; it never runs on the dispatch
  * host). It runs the dispatch-worker argv after `--` in the node's remote worktree under the SAME runner the local
  * loop uses (`runProcess`: process group, wall clock, verdict-file reap), reaps worktree orphans, then prints ONE
  * nonce-framed line carrying the run's typed result and the session's files back to the host:
@@ -15,7 +15,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { reapWorktreeOrphans, runProcess } from './redblue-dispatch-process.mts'
+import { reapWorktreeOrphans, runProcess } from './kernel-review-dispatch-process.mts'
 
 /** The result frame's marker (the host parses `<marker> <nonce> <base64>`; the nonce makes it unforgeable). */
 export const SESSION_FRAME = 'KOVO_R305_SESSION'

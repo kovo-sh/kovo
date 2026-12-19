@@ -1,5 +1,5 @@
 /**
- * Session launch specs of `scripts/kernel-redblue-loop.mjs` (`DECISION: R305-OPUS-ONLY`: every session is an Opus
+ * Session launch specs of `scripts/kernel-review-loop.mjs` (`DECISION: R305-OPUS-ONLY`: every session is an Opus
  * dispatch-worker session; no Gemini reviewer exists).
  *   - Reviewer (default): a fresh dispatch-worker session on the regular Opus standard route (host login) in implement
  *     mode with the reviewer-only args. Opus Cyber (the proxy custody route) is never picked automatically.
@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url'
 import { OPUS_CYBER_MODEL, loadCyberEnv } from './dispatch-cyber-env.mts'
 import { KERNEL_REVIEW_MODEL } from './kernel-review-spillover-fallback.mts'
 import { R305_PROMPT_CACHE_TTL } from './r305-review-receipt.mts'
-import { sanitizeText } from './redblue-verdict.mts'
+import { sanitizeText } from './kernel-review-verdict.mts'
 
 const REPO_ROOT = dirname(dirname(dirname(fileURLToPath(import.meta.url))))
 const DISPATCH_WORKER = 'scripts/dispatch-worker.mjs'

@@ -17,9 +17,9 @@
  *          parity-corpus files, a clean tree, `node scripts/check-kernel-review.ts --base <base>`, with `--review-id`
  *          that `check-kernel-review.ts --list-pending --json` reports the review CLOSED, and
  *          `bash scripts/worker-gate.sh --preflight` ON A POOL NODE at HEAD (`--recut-from M`: M..HEAD recut onto main,
- *          lib/redblue-closer-preflight.mts; no pool node = inconclusive, never a local run). All green -> exit 0.
- *        - REJECTED: typed findings (classification -> P0/P1, lib/redblue-verdict.mts). The host runs each P0's inline
- *          repro against HEAD and base (lib/redblue-repro-gate.mts) and rewrites the verdict file host-gated; P0s left
+ *          lib/kernel-review-closer-preflight.mts; no pool node = inconclusive, never a local run). All green -> exit 0.
+ *        - REJECTED: typed findings (classification -> P0/P1, lib/kernel-review-verdict.mts). The host runs each P0's inline
+ *          repro against HEAD and base (lib/kernel-review-repro-gate.mts) and rewrites the verdict file host-gated; P0s left
  *          are SANITIZED (code refs kept; payload-shaped spans, URLs, credentials redacted) and feed an Author Opus
  *          dispatch, then Round N+1. P1-only (ADVISORY) never dispatches the author. An APPROVED that fails ONLY the
  *          format gates (corpus / pin / trailers) gets FORMAT_RETRY_BUDGET in-round reviewer retries.
@@ -50,17 +50,17 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { INFRA_FAULT_EXIT, childVerdict, gateVerdict } from './lib/merge-infra-verdict.mts'
-import { reapWorktreeOrphans, runProcess } from './lib/redblue-dispatch-process.mts'
+import { reapWorktreeOrphans, runProcess } from './lib/kernel-review-dispatch-process.mts'
 import { gitTrailerLines, isConcreteReviewId, isRejectingFpCase } from './lib/kernel-post-review.ts'
-import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-redblue-reviewer-launch.mts'
-import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/redblue-pool-preflight.mts'
-import { recutCloserPreflightTip } from './lib/redblue-closer-preflight.mts'
+import { AUTHOR_LAUNCH, proxyModelRefusal, resolveDispatchCommand, reviewerLaunch } from './lib/kernel-review-launcher.mts'
+import { POOL_PREFLIGHT_GATE, runPoolPreflight } from './lib/kernel-review-pool-preflight.mts'
+import { recutCloserPreflightTip } from './lib/kernel-review-closer-preflight.mts'
 import { redblueReceiptLines } from './lib/r305-review-receipt.mts'
-import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/redblue-verdict.mts'
-import { REPRO_TIMEOUT_MS, gateRepros } from './lib/redblue-repro-gate.mts'
+import { formatFinding, gatedVerdictDoc, parseVerdict, renderFindings, sanitizeText, summarizeTestFailure } from './lib/kernel-review-verdict.mts'
+import { REPRO_TIMEOUT_MS, gateRepros } from './lib/kernel-review-repro-gate.mts'
 export { resolveDispatchCommand }
 export { MAX_FINDINGS, MAX_FINDING_CHARS, formatFinding, parseVerdict, sanitizeFinding, sanitizeText, summarizeTestFailure }
-  from './lib/redblue-verdict.mts'
+  from './lib/kernel-review-verdict.mts'
 
 export const HANDOFF_EXIT_CODE = 42
 export const USAGE_EXIT_CODE = 2
@@ -87,11 +87,11 @@ export const GIT_STEP_TIMEOUT_MS = 2 * 60_000
 export const TIMEOUT_CEILING_MS = 24 * 60 * 60_000
 /** A reviewer that wrote a parseable verdict gets this long to exit before its group is stopped; `--verdict-grace-ms`. */
 export const DEFAULT_VERDICT_GRACE_MS = 2 * 60_000
-export { OUTPUT_TAIL_BYTES, PROCESS_KILL_GRACE_MS, TIMEOUT_EXIT_CODE, runProcess } from './lib/redblue-dispatch-process.mts'
+export { OUTPUT_TAIL_BYTES, PROCESS_KILL_GRACE_MS, TIMEOUT_EXIT_CODE, runProcess } from './lib/kernel-review-dispatch-process.mts'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const DONE_PREFIX = '[kernel-redblue] DONE'
 
-export const USAGE = `Usage: node scripts/kernel-redblue-loop.mjs --worktree <dir> --base <ref> --bypass-id <id> [options]
+export const USAGE = `Usage: node scripts/kernel-review-loop.mjs --worktree <dir> --base <ref> --bypass-id <id> [options]
 
 Autonomous dual-session review loop for confirmation-kernel branches: Pre-R1 soundness fuzz gate, then up to
 --max-rounds fresh independent Reviewer Opus rounds; REJECTED findings (sanitized) feed an Author Opus fix.
@@ -438,7 +438,7 @@ export function formatDone({ status, exitCode, rounds, head, logPath, lines = []
  * Run the loop. `deps.run(command, args, { cwd, env, logPath, timeoutMs })` -> `Promise<{ code, output, timedOut? }>` is
  * injectable for tests;
  * `deps.readFile` / `deps.now` / `deps.stdout` / `deps.stderr` / `deps.env` likewise; `deps.preflight` replaces the pool
- * placement of the approval preflight (lib/redblue-pool-preflight.mts `runPoolPreflight`); `deps.dispatch` places every
+ * placement of the approval preflight (lib/kernel-review-pool-preflight.mts `runPoolPreflight`); `deps.dispatch` places every
  * dispatch-worker session (the async post-merge lane: a pool node, lib/kernel-post-review-pool-session.mts).
  */
 export async function runRedBlueLoop(options, deps = {}) {
@@ -668,7 +668,7 @@ export async function runRedBlueLoop(options, deps = {}) {
 
   /**
    * One reviewer session of `round` (`attempt` 0 = the round's review, >= 1 = a format-only approval retry): dispatch,
-   * parse, host repro gate (lib/redblue-repro-gate.mts), then write the host-gated verdict over the verdict file (the
+   * parse, host repro gate (lib/kernel-review-repro-gate.mts), then write the host-gated verdict over the verdict file (the
    * reviewer's raw file is kept as `<tag>.reviewer-verdict.json`). Returns `{ kind: 'stop' | 'retry_unusable' | 'verdict' }`.
    */
   const reviewOnce = async (round, attempt, preReviewHead, notes) => {

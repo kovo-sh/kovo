@@ -60,7 +60,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { unwrapExpressionUntil } from './lib/ts-unwrap-expression.mts'
-import { comparePooledRuleCounts, loadLiveShimPooling, pooledGroupLabel } from './lib/path-aliases.ts'
+import { comparePooledRuleCounts, loadLiveShimPooling, loadRepoMoveLedger, pooledGroupLabel } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 import {
   ARBITRARY_CAP_RULES,
@@ -742,7 +742,8 @@ export function main(argv: readonly string[] = process.argv.slice(2)): number {
     return 2
   }
   if (!update) {
-    const compare = compareBaselineToBase
+    const ledger = loadRepoMoveLedger(root)
+    const compare = (b: ArbitraryCapBaseline, c: ArbitraryCapBaseline) => compareBaselineToBase(b, c, ledger)
     const gate = enforceBaseRatchet({ root, baselineRel: relative(root, baselinePath), candidate: baseline, parse: parseBaseline, compare })
     for (const m of gate.messages) console.error(`${TAG}: ${m}`)
     if (gate.exitCode !== 0) return gate.exitCode

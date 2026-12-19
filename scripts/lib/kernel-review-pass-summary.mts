@@ -13,7 +13,7 @@ export function optimisticPostMergePassLine(r: OptimisticPassInput): string {
   return [
     `check-kernel-review [${r.sourceLabel}]: PASS — OPTIMISTIC POST-MERGE REVIEW (${r.kernelFileCount} kernel file(s);`,
     `postReviewPending: [${r.postReviewPending.join(', ')}]). REQUIRED next: async independent kernel-review hardening`,
-    '(scripts/kernel-redblue-loop.mjs) landing "Closes-post-review: <review-id>" + concrete "Reviewed-by: <model-id> <case-id>"',
+    '(scripts/kernel-review-loop.mjs) landing "Closes-post-review: <review-id>" + concrete "Reviewed-by: <model-id> <case-id>"',
     '+ a rejecting FP corpus pin within 24h; "check-kernel-review.ts --fail-on-pending" blocks every default-ON flip and',
     'release cut until then.',
   ].join(' ')

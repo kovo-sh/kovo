@@ -6,7 +6,7 @@
  *      "absent" / "not-a-checkout" (exit 0); a genuinely absent baseline and a non-git root still pass, a raise fails.
  *   2. post-merge-p0-stall `p0BranchProgress`: a faulted rev-parse / merge-base throws (the callers' fail-closed
  *      "progress unreadable" path), never `none`; a missing branch is still `none`.
- *   3. redblue-repro-gate `gateRepros`: a `worktree add` that registered the tree and then faulted leaves no registered
+ *   3. kernel-review-repro-gate `gateRepros`: a `worktree add` that registered the tree and then faulted leaves no registered
  *      worktree behind (shared temp-worktree helper); the finding stays P0 verified with the base unavailable.
  *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
  *      verdict), never throws.
@@ -23,8 +23,8 @@ import { p0BranchProgress } from '../scripts/lib/post-merge-p0-stall.mts'
 import { runPlacedPreEnqueueCheck } from '../scripts/lib/pre-enqueue-check.mts'
 import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
 import { enforceBaseRatchet } from '../scripts/lib/ratchet-base-compare.ts'
-import { gateRepros } from '../scripts/lib/redblue-repro-gate.mts'
-import { parseVerdict } from '../scripts/lib/redblue-verdict.mts'
+import { gateRepros } from '../scripts/lib/kernel-review-repro-gate.mts'
+import { parseVerdict } from '../scripts/lib/kernel-review-verdict.mts'
 
 const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const FAIL_ENV = 'KOVO_TEST_GIT_FAIL'

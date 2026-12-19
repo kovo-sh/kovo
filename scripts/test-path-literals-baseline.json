@@ -7,7 +7,7 @@
     "scripts/check-worker-brief.mjs": 2,
     "scripts/check-zero-contention-registries.ts": 1,
     "scripts/golden-arch-scorecard.mts": 2,
-    "scripts/kernel-redblue-loop.mjs": 6,
+    "scripts/kernel-review-loop.mjs": 6,
     "scripts/lib/dispatch-lease-overrun.mts": 2,
     "scripts/lib/gate-graph-select.mts": 1,
     "scripts/lib/kernel-review-memo.mts": 1,

@@ -15,6 +15,8 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { EMPTY_MOVE_LEDGER, loadRepoMoveLedger, resolveHistoricalSources } from './lib/path-aliases.ts'
+import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 
 const TAG = 'check-no-new-mjs'
@@ -86,13 +88,23 @@ function loadBaseline(path: string): string[] {
   return parseBaseline(readFileSync(path, 'utf8'), path)
 }
 
-/** Baseline entries the candidate lists but the base ref's baseline does not (the base-relative ratchet). */
+/**
+ * Baseline entries the candidate lists but the base ref's baseline does not (the base-relative ratchet). A
+ * ledger-recorded move (`scripts/path-moves.d`) is not new: its historical source is in the base baseline and has
+ * left the candidate, so the entry count is conserved.
+ */
 export function addedMjsBaselineEntries(
   base: readonly string[],
   candidate: readonly string[],
+  ledger: PathMoveLedger = EMPTY_MOVE_LEDGER,
 ): string[] {
   const known = new Set(base)
-  return candidate.filter(f => !known.has(f)).map(f => `${f} added to the legacy .mjs baseline`)
+  const listed = new Set(candidate)
+  const moved = (f: string): boolean =>
+    resolveHistoricalSources(f, ledger).some(src => known.has(src) && !listed.has(src))
+  return candidate
+    .filter(f => !known.has(f) && !moved(f))
+    .map(f => `${f} added to the legacy .mjs baseline`)
 }
 
 export function buildMjsBaseline(files: readonly string[]): MjsBaseline {
@@ -158,12 +170,13 @@ function main(): void {
   let report: MjsReport
   try {
     const baselinePath = resolve(rootDir, DEFAULT_BASELINE)
+    const ledger = loadRepoMoveLedger(rootDir)
     const gate = enforceBaseRatchet({
       root: rootDir,
       baselineRel: DEFAULT_BASELINE,
       candidate: existsSync(baselinePath) ? loadBaseline(baselinePath) : null,
       parse: parseBaseline,
-      compare: addedMjsBaselineEntries,
+      compare: (base, candidate) => addedMjsBaselineEntries(base, candidate, ledger),
     })
     for (const m of gate.messages) process.stderr.write(`${TAG}: ${m}\n`)
     if (gate.exitCode !== 0) process.exit(gate.exitCode)

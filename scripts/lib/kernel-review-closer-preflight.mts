@@ -1,5 +1,5 @@
 /**
- * Where an R3-05 post-merge closer's approval preflight runs (kernel-redblue-loop.mjs `verifyApproval`,
+ * Where an R3-05 post-merge closer's approval preflight runs (kernel-review-loop.mjs `verifyApproval`,
  * `--recut-from <M>`). The closer never lands from the immutable landing commit M: kernel-post-merge-review.mts
  * replays the reviewer's `M..HEAD` commits onto main (`recutCloserOnMain`) and enqueues that tip. So the pool
  * preflight gates that same replay onto the current main tip, under main's current tooling and static checks, and

@@ -8,7 +8,7 @@
     "scripts/check-worker-brief.mjs",
     "scripts/ci-auto-heal.mjs",
     "scripts/dispatch-worker.mjs",
-    "scripts/kernel-redblue-loop.mjs",
+    "scripts/kernel-review-loop.mjs",
     "scripts/kovo-dispatch-greening.mjs",
     "scripts/kovo-dispatch.mjs",
     "scripts/kovo-pool-sync.mjs",

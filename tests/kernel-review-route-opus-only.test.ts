@@ -30,7 +30,7 @@ import { appendLedger, ledgerPath } from '../scripts/lib/post-merge-review-ledge
 import { schedulerPool } from '../scripts/lib/post-land-pool-verifier.mts'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const LOOP = join(ROOT, 'scripts', 'kernel-redblue-loop.mjs')
+const LOOP = join(ROOT, 'scripts', 'kernel-review-loop.mjs')
 const FAKE_POOL = join(ROOT, 'tests', 'helpers', 'fake-pool-scheduler.mts')
 const T0 = Date.parse('2026-12-19T12:00:00.000Z')
 const OUTAGE: ReviewerSessionEnd = { kind: 'quota_outage', detail: 'http=503 type=x' }
@@ -184,8 +184,8 @@ test('a route doc and a ledger row written by the retired Gemini-spillover code 
 test('static: no Gemini / Neon reviewer launch is left in the post-merge route files', () => {
   const files = [
     'scripts/lib/kernel-review-route.mts',
-    'scripts/lib/kernel-redblue-reviewer-launch.mts',
-    'scripts/kernel-redblue-loop.mjs',
+    'scripts/lib/kernel-review-launcher.mts',
+    'scripts/kernel-review-loop.mjs',
     'scripts/lib/kernel-post-merge-review.mts',
     'scripts/lib/kernel-post-review-pool-session.mts',
   ]
