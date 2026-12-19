@@ -1,0 +1,180 @@
+/**
+ * merge-train-pressure PRESSURE-FRESH-STATS (a): admission is decided by the LIVE wait of the oldest non-held queued
+ * ticket (20 min ceiling), never by the lagging landed-e2l window: nothing queued always admits, there is no queue-count
+ * cap, and the pressure clears the moment the old ticket is claimed or lands. In-process `admit` against a sandboxed
+ * state dir (queue file, landing bus, real ledger) plus one real-process `status` run.
+ */
+import { describe, test, type TestContext } from 'node:test'
+import assert from 'node:assert/strict'
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { admit, type AdmitRequest } from '../scripts/lib/merge-train-pressure.mts'
+import { measureNormalE2l } from '../scripts/lib/merge-train-e2l.mts'
+import { spawnAsync } from './helpers/spawn-async.ts'
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const PRESSURE = join(REPO_ROOT, 'scripts', 'lib', 'merge-train-pressure.mts')
+const MIN = 60_000
+const iso = (ms: number) => new Date(ms).toISOString()
+type Entry = Record<string, unknown>
+
+/** A normal ticket that landed `agoMin` minutes ago after `e2lMin` minutes in the queue. */
+const landed = (i: number, e2lMin: number, agoMin = 2, extra: Entry = {}): Entry => {
+  const land = Date.now() - agoMin * MIN
+  return {
+    branch: `agents/l${i}`,
+    state: 'landed',
+    priority: 'normal',
+    enqueuedAt: iso(land - e2lMin * MIN),
+    updatedAt: iso(land),
+    ...extra,
+  }
+}
+/** A ticket in `state` enqueued `waitMin` minutes ago. */
+const ticket = (branch: string, waitMin: number, state = 'queued', extra: Entry = {}): Entry => ({
+  branch,
+  state,
+  enqueuedAt: iso(Date.now() - waitMin * MIN),
+  ...extra,
+})
+
+function sandbox(t: TestContext, entries: Entry[], holds: Entry[] = []) {
+  const root = mkdtempSync(join(tmpdir(), 'mtp-qwait-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const state = join(root, 'state')
+  mkdirSync(state, { recursive: true })
+  mkdirSync(join(root, 'gate'), { recursive: true })
+  const writeQueue = (es: Entry[]) =>
+    writeFileSync(
+      join(state, 'merge-train-queue.json'),
+      JSON.stringify({ schema: 'kovo.merge-train-queue/v1', updatedAt: null, entries: es, holds }),
+    )
+  writeQueue(entries)
+  const event = {
+    schemaVersion: 1,
+    sha: '1'.padStart(40, '0'),
+    branch: 'agents/last',
+    stream: 'last',
+    priority: 'normal',
+    changedFiles: ['a.txt'],
+    touchesKernel: false,
+    mergedAt: iso(Date.now() - 30 * MIN),
+  }
+  appendFileSync(join(state, 'main-landings.jsonl'), `${JSON.stringify(event)}\n`)
+  const env = { HOME: root, KOVO_STATE_DIR: state, KOVO_GATE_STATE_DIR: join(root, 'gate') }
+  return { env, writeQueue }
+}
+
+const REQ: AdmitRequest = {
+  stream: 'feat',
+  priority: 'normal',
+  mode: 'implement',
+  criticalReason: null,
+  lease: [],
+  repair: null,
+}
+
+describe('merge-train-pressure live oldest-queued-wait admission', { concurrency: true }, () => {
+  test('(a) nothing queued admits at once, even right after three 75 min landings and with tickets in flight', async t => {
+    const slow = [0, 1, 2].map(i => landed(i, 75))
+    const inFlight = [ticket('agents/f0', 90, 'in_flight'), ticket('agents/f1', 40, 'in_flight')]
+    const { env } = sandbox(t, [...slow, ...inFlight])
+    assert.equal(measureNormalE2l(slow, Date.now()).samplesMin.length, 3, 'the landings are in the window')
+    const d = await admit(REQ, env, process.pid)
+    assert.deepEqual(d, {
+      kind: 'admit',
+      stream: 'feat',
+      why: {
+        kind: 'under_target',
+        prediction: { kind: 'drained', inFlight: 2 },
+        maxQueuedWaitMin: 20,
+      },
+    })
+  })
+
+  test('(b) 15 queued tickets all waiting under 20 min admit: no queue-count cap', async t => {
+    const queued = Array.from({ length: 15 }, (_, i) => ticket(`agents/q${i}`, i + 1))
+    const { env } = sandbox(t, [...queued, ...[0, 1, 2].map(i => landed(i, 75))])
+    const d = await admit(REQ, env, process.pid)
+    assert.deepEqual(d.kind === 'admit' && d.why, {
+      kind: 'under_target',
+      prediction: { kind: 'waiting', queued: 15, oldestWaitMin: 15, inFlight: 0 },
+      maxQueuedWaitMin: 20,
+    })
+  })
+
+  test('(c) one non-held queued ticket waiting over 20 min parks; held, own and requeued tickets do not', async t => {
+    const { env } = sandbox(t, [ticket('agents/old', 25), ticket('agents/new', 2)])
+    const d = await admit(REQ, env, process.pid)
+    assert.equal(d.kind, 'park')
+    assert.deepEqual(d.kind === 'park' && [d.prediction, d.maxQueuedWaitMin, d.position], [
+      { kind: 'waiting', queued: 2, oldestWaitMin: 25, inFlight: 0 },
+      20,
+      1,
+    ])
+    // An operator-held ticket waits on purpose: never a parking trigger (its hold target has not landed).
+    const hold = { branch: 'agents/held', untilLanded: 'agents/dep', reason: 'r', at: iso(Date.now()) }
+    const held = sandbox(t, [ticket('agents/held', 90), ticket('agents/dep', 3)], [hold])
+    const h = await admit(REQ, held.env, process.pid)
+    assert.deepEqual(h.kind === 'admit' && h.why.kind === 'under_target' && h.why.prediction, {
+      kind: 'waiting',
+      queued: 1,
+      oldestWaitMin: 3,
+      inFlight: 0,
+    })
+    // The run's own re-dispatched ticket is never waiting ahead of it.
+    const own = await admit(REQ, sandbox(t, [ticket('agents/feat', 90)]).env, process.pid)
+    assert.equal(own.kind === 'admit' && own.why.kind === 'under_target' && own.why.prediction.kind, 'drained')
+    // A requeued ticket waits since its latest requeue.
+    const requeued = ticket('agents/rq', 60, 'queued', { requeues: [{ at: iso(Date.now() - 4 * MIN) }] })
+    const rq = await admit(REQ, sandbox(t, [requeued]).env, process.pid)
+    assert.equal(rq.kind, 'admit')
+    // A queued ticket with no parseable enqueue time is an input failure: fail open, never guessed.
+    const bad = await admit(REQ, sandbox(t, [{ branch: 'agents/x', state: 'queued' }]).env, process.pid)
+    assert.equal(bad.kind === 'admit' && bad.why.kind, 'fail_open')
+  })
+
+  test('(d) the pressure clears with zero lag once the old ticket is claimed, and stays clear after it lands', async t => {
+    const s = sandbox(t, [ticket('agents/old', 30), ticket('agents/new', 5)])
+    assert.equal((await admit(REQ, s.env, process.pid)).kind, 'park')
+    s.writeQueue([ticket('agents/old', 30, 'in_flight'), ticket('agents/new', 5)])
+    const claimed = await admit(REQ, s.env, process.pid)
+    assert.deepEqual(claimed.kind === 'admit' && claimed.why, {
+      kind: 'under_target',
+      prediction: { kind: 'waiting', queued: 1, oldestWaitMin: 5, inFlight: 1 },
+      maxQueuedWaitMin: 20,
+    })
+    s.writeQueue([landed(0, 30, 0), ticket('agents/new', 5)])
+    const other = await admit({ ...REQ, stream: 'feat-2' }, s.env, process.pid)
+    assert.equal(other.kind === 'admit' && other.why.kind, 'under_target')
+  })
+
+  test('status (real process) prints the live queued wait, the ceiling and the landed e2l telemetry', async t => {
+    const entries = [ticket('agents/q0', 25), ticket('agents/f0', 40, 'in_flight')]
+    const { env } = sandbox(t, [...entries, ...[20, 33, 35].map((m, i) => landed(i, m))])
+    const r = await spawnAsync(t, process.execPath, [PRESSURE, 'status'], {
+      cwd: REPO_ROOT,
+      env: { ...env, PATH: process.env.PATH ?? '' },
+      signal: t.signal,
+    })
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(
+      r.stdout,
+      /^queued=1 oldest_queued_wait_min=25 in_flight=1 max_queued_wait_min=20 over_target=true$/m,
+    )
+    assert.match(r.stdout, /^e2l_median_min=33 e2l_samples=3 excluded_e2l_tickets=0 main_red=false$/m)
+  })
+
+  test('a requeued landed ticket measures its e2l from its latest requeue; bad stamps are excluded', () => {
+    const land = Date.now() - 5 * MIN
+    const requeued = landed(9, 50, 5, {
+      updatedAt: iso(land),
+      requeues: [{ at: iso(land - 30 * MIN) }, { at: iso(land - 8 * MIN) }],
+    })
+    assert.deepEqual(measureNormalE2l([requeued], Date.now()), { samplesMin: [8], excluded: 0 })
+    const bad = [landed(1, 5, 5, { enqueuedAt: 'x' }), landed(2, -3)]
+    assert.deepEqual(measureNormalE2l(bad, Date.now()), { samplesMin: [], excluded: 2 })
+  })
+})
