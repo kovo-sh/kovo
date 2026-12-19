@@ -75,7 +75,8 @@ const WALL_CAP_CASE = '<timeout>'
 const TIMEOUT_SIGNAL_RE =
   /\bTIMEOUT \(>\s*\d+|\btest timed out after \d+\s*ms\b|\bspawnSync\b.*\bETIMEDOUT\b/
 /** Any of these anywhere in the log is a real failure: no timeout evidence counts (FLAKY_PASS still does). */
-const HARD_FAIL_RE = /AssertionError|ERR_ASSERTION|\bENOBUFS\b|\bmaxBuffer\b|\berror TS\d+|<process-error>/
+const HARD_FAIL_RE =
+  /AssertionError|ERR_ASSERTION|\bENOBUFS\b|\bmaxBuffer\b|\berror TS\d+|<process-error>/
 const FAST_TEST_PHASE_RE = /^fast behavioral suites\b/
 
 /** Log lines with ANSI codes and the phase-tail `| ` prefix stripped. */
@@ -170,7 +171,9 @@ export function rootCauseFastOnly(phases: readonly GatePhase[]): boolean {
 
 /** The failing files (the log's FAIL lines + `named`) when each has flake evidence and none a hard fail, else null. */
 function flakyFailingFiles(text: string, named: readonly string[]): readonly string[] | null {
-  const failing = [...new Set([...failingTestFilesFromGateLog(logLines(text).join('\n')), ...named])].sort()
+  const failing = [
+    ...new Set([...failingTestFilesFromGateLog(logLines(text).join('\n')), ...named]),
+  ].sort()
   const { flaky, hardFail } = fileEvidence(text)
   return failing.length > 0 && failing.every(f => flaky.has(f) && !hardFail.has(f)) ? failing : null
 }
@@ -226,7 +229,8 @@ function preEnqueueFlake(
   branchFiles: () => BranchFiles,
 ): UnrelatedGateFlakeVerdict | null {
   const named = pre.failedFiles ?? []
-  if (pre.reason !== 'fast-test' || typeof pre.detail !== 'string' || named.length === 0) return null
+  if (pre.reason !== 'fast-test' || typeof pre.detail !== 'string' || named.length === 0)
+    return null
   const failing = flakyFailingFiles(pre.detail, named)
   if (!failing || failing.length !== new Set(named).size) return null
   return untouchedBy(failing, pre.detail, branchFiles)
@@ -288,7 +292,7 @@ interface FlakeRemergeRequest {
 const FLAKE_REMERGE: FlakeRemergeRequest = Object.freeze({ flakeRetry: true })
 
 /** $0 unchanged flake re-merges one auto-repair row may spend before AUTO_REPAIR_STOP (operator brief bound). */
-export const MAX_UNRELATED_FLAKE_REMERGES = 2
+export const MAX_UNRELATED_FLAKE_REMERGES = 2 // kovo-cap: physical:UNRELATED_FLAKE_REMERGES_2
 
 interface FlakeStepDeps<R> {
   /** The row spent its MAX_UNRELATED_FLAKE_REMERGES flake re-merges: a repeat flake stops instead of re-merging. */

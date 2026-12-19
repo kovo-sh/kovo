@@ -699,7 +699,8 @@ export async function runJobDone(argv, deps = {}) {
     const failPre = pre => {
       if (!pre || pre.ok) return
       const v = recheckFlake(pre)
-      if (v.kind !== 'recovered' && !deferCapacityTimeoutFlake(job.stream, pre, v, say)) mergeFailedRow(pre)
+      if (v.kind !== 'recovered' && !deferCapacityTimeoutFlake(job.stream, pre, v, say))
+        mergeFailedRow(pre)
     }
     const mergeFailedRow = pre =>
       Object.assign(result, {

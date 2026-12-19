@@ -180,12 +180,12 @@ describe('runAutoRepair: unrelated gate flake', () => {
     assert.deepEqual([h.calls.remerge, h.calls.redispatch], [0, 2])
   })
 
-  it('(e) the same flake after the remerge -> AUTO_REPAIR_STOP with the reason', async () => {
+  it('(e) the same flake after MAX_UNRELATED_FLAKE_REMERGES (2) remerges -> AUTO_REPAIR_STOP with the reason', async () => {
     const row = { stream: 's', branch: 'agents/s', ...bounce(flakeSummary(FLAKY)) }
-    const h = harness(row, known([]), [bounce(flakeSummary(FLAKY))])
+    const h = harness(row, known([]), [bounce(flakeSummary(FLAKY)), bounce(flakeSummary(FLAKY))])
     const out = await h.run()
     assert.equal(out.exit, 1)
-    assert.deepEqual([h.calls.remerge, h.calls.redispatch], [1, 0])
+    assert.deepEqual([h.calls.remerge, h.calls.redispatch], [2, 0])
     assert.equal(
       h.said.at(-1),
       '[kovo-dispatch] AUTO_REPAIR_STOP job=s reason=unrelated_gate_flake (owned by de-flake; not branch-repairable)',
