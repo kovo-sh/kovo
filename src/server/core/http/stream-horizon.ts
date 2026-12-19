@@ -99,6 +99,8 @@ export function streamExtentIsCut(extent: StreamCaptureExtent): boolean {
 export const BROKER_CUT_MARK_HEADER = 'x-kovo-truncated'
 
 /** True when a recorded header record names the reserved broker cut mark (RFC 9110 field names: any case; any value). */
-export function carriesBrokerCutMark(headers: Readonly<Record<string, unknown>> | null | undefined): boolean {
+export function carriesBrokerCutMark(
+  headers: Readonly<Record<string, unknown>> | null | undefined,
+): boolean {
   return Object.keys(headers ?? {}).some(k => k.trim().toLowerCase() === BROKER_CUT_MARK_HEADER)
 }
