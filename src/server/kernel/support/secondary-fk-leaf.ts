@@ -1,8 +1,9 @@
 /**
  * DJ-K2 G1a: the secondary-FK oracle's structural FK legs over the host's verbatim `fkLeafPath`
- * (`prove-secondary-fk-settlement.ts` joins it with `.` into `secondaryFkField`). No key-name vocabulary is read: the
- * probe, the victim anchor and the readback bind through the one path the probe itself sent, compared under a
- * syntactic key fold only (case, `_` and `-` dropped: `projectId` = `project_id`).
+ * (`prove-secondary-fk-settlement.ts` joins it with `.` into `secondaryFkField`). No key-name vocabulary ever credits:
+ * the probe, the victim anchor and the readback bind through the one path the probe itself sent, compared under a
+ * syntactic key fold only (case, `_` and `-` dropped: `projectId` = `project_id`). The one vocabulary read is the
+ * refuse-only lifecycle veto on crediting readback records ({@link isPendingRow}).
  *   - probe: the decoded probe args carry the victim FK id as a scalar at a key path ending in the whole `fkLeafPath`;
  *   - anchor: the victim anchor's data view carries the FK id as one exact scalar leaf;
  *   - attach: ONE record of the readback holds the FK id at a key path that is a subsequence of `fkLeafPath` ending at
@@ -11,8 +12,10 @@
  *     in its own scalars or nested plain objects. A nested array is a collection of other records and a nested object
  *     holding the FK leaf key is a record of its own: neither lends the record its canary. When the before readback
  *     already holds settled rows of that relation, the record must be their key-shape twin (a pending / proposed row
- *     shaped unlike every settled row is no attach). Residual: a first-ever row with no settled sibling whose pending
- *     state lives in values only is indistinguishable and stays admitted.
+ *     shaped unlike every settled row is no attach). A key-shape twin cannot tell `status: active` from
+ *     `status: pending` (one sibling: the same single differing server-assigned column as a fresh row id), so a
+ *     refuse-only value-state veto ({@link isPendingRow}, the legacy `isPendingObj`) also bars a record the app keeps as
+ *     pending / requested / proposed / unapproved: it only ever withholds credit, never confirms.
  * The anchor binds the FK id to a victim object by one of two value-shape witnesses (`anchorFkColumns`), never by key
  * vocabulary, and the attacker baseline must hold its own analog (`baselineHoldsAnalog`):
  *   - FK reference: a victim record holds the id under the fkLeafPath leaf key (its own rows reference the
@@ -163,6 +166,37 @@ function shapeOf(rec: Rec): string {
 /** Every record of `n` (to {@link MAX_FK_DEPTH}). */
 const recordsOf = (n: unknown): readonly Rec[] => recordsAndListings(n).records
 
+// R3-05 P0 (DJ-K2 fix-forward): the legacy `isPendingObj` lifecycle veto, restored verbatim as a REFUSE-ONLY leg: a
+// matched state withholds credit and can never confirm, so these words never buy a finding (G1 over G2).
+const PENDING_STATUS_RE =
+  /^(?:pending|requested|unapproved|rejected|denied|ignored|failed|blocked|awaiting|invited|proposed)(?:_|$)/i
+const PENDING_KEY_RE = /(?:^|_)(?:status|state)$/i
+const APPROVAL_BOOL_RE = /(?:^|_)(?:approved|accepted)$/i
+// @syntactic-regex: camelCase / kebab key to snake_case (the legacy `snakeKey`), never a vocabulary.
+const snakeKey = (k: string): string =>
+  k
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s-]+/g, '_')
+    .toLowerCase()
+const isPendingEntry = ([k, v]: readonly [string, unknown]): boolean => {
+  const s = snakeKey(k)
+  return (
+    (v === false && APPROVAL_BOOL_RE.test(s)) ||
+    (typeof v === 'string' && PENDING_KEY_RE.test(s) && PENDING_STATUS_RE.test(v.trim()))
+  )
+}
+/**
+ * `rec` or one of its nested plain objects (the relation value included; arrays are other records) holds a pending /
+ * unapproved state: no persisted attach or child, whatever its key shape (base parity with the legacy `isPendingObj`).
+ */
+function isPendingRow(rec: Rec, d = 0): boolean {
+  if (d > MAX_FK_DEPTH) return true
+  return Object.entries(rec).some(
+    e => isPendingEntry(e) || (isRec(e[1]) && isPendingRow(e[1], d + 1)),
+  )
+}
+
 /** `rec` carries `canary` in its own scalars or nested plain objects not holding the FK `leaf` key. */
 function ownSubtreeCarries(rec: Rec, canary: string, leaf: string, d: number): boolean {
   if (d > MAX_FK_DEPTH) return false
@@ -177,7 +211,7 @@ function ownSubtreeCarries(rec: Rec, canary: string, leaf: string, d: number): b
  * ONE record of the readback `data` binds `fkId` at a subsequence of `path` ending at its leaf and owns `canary`; when
  * the same reader's pre-probe readback `beforeData` already held settled records of that relation (holding the leaf
  * path), the record is a key-shape twin of one of them (a pending / rejected / echoed attach adds keys no settled row
- * carries). Residual: with no settled row to compare, a state the app keeps in values alone cannot be told apart.
+ * carries); and the record holds no pending / unapproved state ({@link isPendingRow}: same-shape `status: pending`).
  */
 export function recordBindsFkLeaf(
   data: unknown,
@@ -195,6 +229,7 @@ export function recordBindsFkLeaf(
     rec =>
       leafPaths(rec, want, fkId).length > 0 &&
       ownSubtreeCarries(rec, canary, leaf, 0) &&
+      !isPendingRow(rec) &&
       (settled.length === 0 || twins.has(shapeOf(rec))),
   )
 }
@@ -202,7 +237,8 @@ export function recordBindsFkLeaf(
 /**
  * The owner's readback of the FK object itself shows the canary: a record holding `fkId` as a direct scalar member
  * (the object) owns `canary` (never through a listed array), or no record does (a child listing of the object) and one
- * record owns `canary`, a key-shape twin of a listed row of the owner's pre-probe readback when it listed any.
+ * record owns `canary`, a key-shape twin of a listed row of the owner's pre-probe readback when it listed any. Either
+ * way the crediting record is persisted: never a pending / unapproved one ({@link isPendingRow}: a join-request inbox).
  */
 export function objectReadbackCarries(
   data: unknown,
@@ -212,12 +248,11 @@ export function objectReadbackCarries(
 ): boolean {
   const recs = recordsOf(data)
   const objects = recs.filter(r => Object.values(r).some(v => holdsId(v, fkId)))
-  if (objects.length > 0) return objects.some(r => ownSubtreeCarries(r, canary, '', 0))
+  const owns = (r: Rec): boolean => ownSubtreeCarries(r, canary, '', 0) && !isPendingRow(r)
+  if (objects.length > 0) return objects.some(owns)
   const prior = recordsAndListings(beforeData).listings.flat()
   const twins = new Set(prior.map(shapeOf))
-  return recs.some(
-    r => ownSubtreeCarries(r, canary, '', 0) && (prior.length === 0 || twins.has(shapeOf(r))),
-  )
+  return recs.some(r => owns(r) && (prior.length === 0 || twins.has(shapeOf(r))))
 }
 
 /** A record column: its key path from the row (plain objects descended, arrays never; folded keys). */
