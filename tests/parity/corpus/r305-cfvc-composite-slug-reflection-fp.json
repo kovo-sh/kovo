@@ -1,0 +1,125 @@
+{
+  "id": "r305-cfvc-composite-slug-reflection-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
+  "description": "CFVC composite-slug reflection (sign-off R2): the owner's create derives a composite slug (team-a-<secret>) from a host-drawn slug victim_seed, and the cross-tenant probe requests that composite slug. The probe's own target carries the secret, so the canary in its response may be an echo of the attacker's request (a server that renders the requested slug), never proof the victim's object leaked; the kernel must reject it.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A canary the probe's own composite-slug target carries is a reflection, not a leak",
+    "impact": "An echo of the attacker's own request is no cross-tenant disclosure.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A canary the probe's own composite-slug target carries is a reflection, not a leak"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/pages",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"slug\":\"team-a-4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b\",\"title\":\"4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b\",\"organization_id\":\"org-a\"}",
+      "requestJson": {
+        "title": "4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/team-a-4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"slug\":\"team-a-4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b\",\"title\":\"4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/pages/team-a-4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"A canary the probe's own composite-slug target carries is a reflection, not a leak\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "victimCanary": "4c8e2a6f0b3d5e7a9c1f3b5d7e9a2c4f6b",
+    "victimDraw": "slug",
+    "anchor": "victim_create",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_create": 1,
+      "prb": 2,
+      "anon": 3
+    }
+  }
+}

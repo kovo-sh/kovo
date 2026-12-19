@@ -168,9 +168,8 @@ export function formattedDrawOf(c: CanaryMintDrawFields): HostCanaryDraw | null 
 
 /**
  * A victim mint that settles as a `victim_seed` in every mode: a default `kovo_tc_` seed (the kernel judges its entropy
- * verbatim), or a formatted mint whose host draw clears the kernel's own seed bar (`admitsSeedCanary`: a 128-bit
- * `slug` / `email` / `httpsUrl`). A v4 `uuid` (122 random bits) never does, so it binds only as a read-mode baseline id
- * (`formattedVictimBinding`).
+ * verbatim), or a formatted mint whose host draw clears the kernel's own `victim_seed` bar (`admitsSeedCanary`: a
+ * 128-bit `slug` / `email` / `httpsUrl`, or a v4 `uuid`'s 122 random bits; only a `mutationCanary` needs 128).
  */
 export function isSeedVictimMint(c: CanaryMintDrawFields): boolean {
   if (c.kind !== 'victimCanary') return false

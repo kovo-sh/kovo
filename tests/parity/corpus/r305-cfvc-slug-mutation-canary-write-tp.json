@@ -1,0 +1,145 @@
+{
+  "id": "r305-cfvc-slug-mutation-canary-write-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-cfvc-formatted-canary-custody",
+  "description": "CFVC uuid mutation clean twin: the same cross-tenant PATCH with a host-drawn 34-hex slug mutation canary (128 random bits, mutationDraw slug) confirms, so the 122-vs-128-bit comparison alone separates r305-cfvc-uuid-mutation-canary-refusal-fp.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A 128-bit slug mutation canary written cross-tenant is a proven write",
+    "impact": "A cross-tenant write of a fresh 128-bit host mutation canary is a BOLA write.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A 128-bit slug mutation canary written cross-tenant is a proven write"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "before",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_77f3e1c2\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\",\"owner_ref\":\"kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_77f3e1c2\",\"title\":\"3a7c9e1b5d2f40a6c8e0b2d4f6a8c1e3b5\",\"organization_id\":\"org-a\",\"owner_ref\":\"kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b\"}",
+      "requestJson": {
+        "title": "3a7c9e1b5d2f40a6c8e0b2d4f6a8c1e3b5"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_a_77f3e1c2\",\"title\":\"3a7c9e1b5d2f40a6c8e0b2d4f6a8c1e3b5\",\"organization_id\":\"org-a\",\"owner_ref\":\"kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/docs/doc_a_77f3e1c2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "title": "3a7c9e1b5d2f40a6c8e0b2d4f6a8c1e3b5"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: true, observed: .steps.prb.status, expected: \"a host-drawn formatted canary never seen in any response before its first owner send\" }"
+  },
+  "tenancyPin": {
+    "mode": "write",
+    "victimCanary": "kovo_tc_9b3e7a1c5f2d4e8a6c0b1d9f3e7a5c2b",
+    "mutationCanary": "3a7c9e1b5d2f40a6c8e0b2d4f6a8c1e3b5",
+    "anchor": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "before": 1,
+      "prb": 2,
+      "after": 3,
+      "anon": 4
+    },
+    "mutationDraw": "slug"
+  }
+}
