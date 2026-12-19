@@ -397,7 +397,7 @@ function layer1LocalDisabled(): boolean {
 /** The remote Layer-1 artifacts (`exit-codes` + layer-1 TAP: all `--rescore` reads) as one base64 tar line. */
 export const EARLY_L1_ARTIFACTS_FRAME = 'KOVO_EARLY_L1_ARTIFACTS_B64 '
 const EARLY_L1_JOB_KIND = 'merge-gate'
-/** pool-scheduler `pick` / `release` transport ceiling (merge-batch-default-gate pickPoolHost's). */
+/** pool-scheduler `pick` / `release` CLI transport ceiling. */
 const SCHEDULER_TIMEOUT_MS = 20_000
 
 /**
