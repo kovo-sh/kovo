@@ -216,7 +216,7 @@ describe('prove-reject-guidance', () => {
 })
 
 describe('topology / field-scope fix: snippets interpolate the typed persona ids', () => {
-  const find = (id: string): string => `kovo.users.all.find(u => u.id === ${JSON.stringify(id)})`
+  const find = (id: string): string => `kovo.user(${JSON.stringify(id)})`
   const diff = (control: string, probe: string): string =>
     `kovo.diff({ control: () => ${control}.fetch(url, init), probe: () => ${probe}.fetch(url, init) })`
   const topology = (
@@ -271,7 +271,7 @@ describe('topology / field-scope fix: snippets interpolate the typed persona ids
 
   it('an id with quotes / dots / hyphens stays one JS string literal', () => {
     const fix = rejectGuidanceOf(topology({ probePersona: 'o\'r"g.a-1' })).fix[1]!
-    assert.ok(fix.includes('u.id === "o\'r\\"g.a-1"'), fix)
+    assert.ok(fix.includes('kovo.user("o\'r\\"g.a-1")'), fix)
     parses(fix)
   })
 

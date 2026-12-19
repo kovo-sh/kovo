@@ -2,9 +2,10 @@
  * PROVE-DX W1: the typed shape and renderer of one `/kovo-sdk/errors/<kind>.md` card (`layer: verify`, pure). A card
  * documents one `RoundRejectFacts` family (`rejectionDiff.witness.fact.kind`) with exactly three parts: a field
  * glossary keyed by the ADT's own fields (a new field fails to compile until glossed), the recipe line of its example's
- * registry contract (rendered from `oracleModeContractsOf`, never hand-kept), and one SDK v2 proof-script example that
+ * registry contract (rendered from `oracleModeContractsOf`, never hand-kept), and one tag-free SDK v2 proof-script
+ * example (`kovo.users` / `kovo.user(id)` jars, `user.fetch`, slots named only by `kovo.bind` / `kovo.diff` keys) that
  * the contract test type-checks against `kovo.d.ts` and the host preflight. A family's first hit auto-includes its
- * card verbatim in the verdict, so the card stays compact (the contract test pins its token ceiling).
+ * card verbatim in the verdict, so the card stays compact (`tests/asj-c4-rejection-dx-cards.test.ts` snapshots it).
  */
 import { renderOracleRecipe } from '../kovo-run-grammar.ts'
 import { resolveOracleRoute, oracleModeContractsOf } from '../prove-oracle-routing.ts'

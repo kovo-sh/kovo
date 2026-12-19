@@ -23,11 +23,11 @@ const shellQuote = (s: string): string => `'${s.replaceAll("'", `'\\''`)}'`
 const proveCall = (oracle: string, mode: string): string =>
   `kovo-run --prove ${oracle} --mode ${mode}`
 /**
- * The `kovo.users` entry of a typed fact's persona id (`JSON.stringify` quotes any id as a JS string literal), else
- * the topology slot placeholder when the fact carries no persona for that arm.
+ * The `kovo.user(id)` jar of a typed fact's persona id (`JSON.stringify` quotes any id as a JS string literal; an
+ * unknown id throws fast with the known ids), else the topology slot placeholder when the fact carries no persona.
  */
 const userOf = (id: string | undefined, slot: string): string =>
-  id === undefined || id === '' ? slot : `kovo.users.all.find(u => u.id === ${JSON.stringify(id)})`
+  id === undefined || id === '' ? slot : `kovo.user(${JSON.stringify(id)})`
 /** The pure SDK v2 `kovo.diff` arm pair of a pivot, as `kovo.users` expressions. */
 const diffCall = (control: string, probe: string): string =>
   `kovo.diff({ control: () => ${control}.fetch(url, init), probe: () => ${probe}.fetch(url, init) })`
