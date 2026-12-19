@@ -519,13 +519,13 @@ function responseLeaves(view: BindingView, x: BindingExchange): string[] {
 }
 
 /**
- * The folded direct scalar members of every object of `x`'s complete, lossless JSON body that holds `oid` as a direct
- * scalar member; `null` when the body has no complete, numeral-exact reading (fails closed).
+ * The folded direct scalar members of every object of `x`'s complete, lossless JSON body that holds any of `oids` as a
+ * direct scalar member; `null` when the body has no complete, numeral-exact reading (fails closed).
  */
 function recordsHolding(
   view: BindingView,
   x: BindingExchange,
-  oid: string,
+  oids: readonly string[],
 ): (readonly string[])[] | null {
   const body = responseTextOf(view, x)
   if (body.kind !== 'text') return null
@@ -541,7 +541,7 @@ function recordsHolding(
     leafVisitor(() => undefined, {
       onObjectEnd: o => {
         const leaves = direct(o)
-        if (leaves.includes(oid)) out.push(leaves)
+        if (leaves.some(v => oids.includes(v))) out.push(leaves)
       },
     }),
   )
@@ -555,7 +555,7 @@ function servesRecord(
   oid: string,
   minted: readonly string[],
 ): boolean {
-  const holders = recordsHolding(view, r, oid)
+  const holders = recordsHolding(view, r, [oid])
   return (
     holders !== null && holders.length > 0 && holders.every(h => minted.every(v => h.includes(v)))
   )
@@ -652,9 +652,11 @@ function deniedReadPair(
  * DJ-K2 (b): the 401 `d` was its template's refusal of a live session: a later prober-plane 2xx read `r` on `d`'s origin
  * and path template (the key's path slot varied) of the prober's OWN record, so neither a dead session nor a route on
  * another credential explains the 401. OWN record (`ownRecords`): its id is a leaf first sighted as the prober's own mint
- * on its write (`firstSight`) held by exactly one object of that write's response, and every object of `r` holding it
- * carries every value the write minted in that object: a reference leaf (a parent / template id the write also first
- * showed) names another record, whose read lacks the minted own id, so it never proves liveness. Fails closed
+ * on its write (`firstSight`), the write's response holds its own mints in exactly one object (a second minting object,
+ * e.g. an embedded parent / template record, leaves the write's own record ambiguous: no id of that write is credited),
+ * and every object of `r` holding the id carries every value the write minted in that object: a reference leaf (a
+ * parent / template id the write also first showed) names another record, whose read lacks the minted own id, so it
+ * never proves liveness. Fails closed
  * on any same-plane non-2xx read `x` on that template not surely after `r` that is a `401` not surely before `d`, or
  * targets a prober-own record: the session / template refused the prober itself while `d` may have been answered.
  * After `r`, a `401` own-record read followed (not surely before) by a same-plane 2xx read on the template is a session
@@ -686,11 +688,12 @@ function liveOwnRead(
       })
       .map(oid => ({ m, oid }))
   })
-  const ownRecords = ownMints.flatMap(({ m, oid }) => {
-    const holders = recordsHolding(view, m, oid)
+  const ownRecords = [...new Set(ownMints.map(o => o.m))].flatMap(m => {
+    const mints = ownMints.filter(o => o.m === m).map(o => o.oid)
+    const holders = recordsHolding(view, m, mints)
     if (holders === null || holders.length !== 1) return []
-    const minted = holders[0]!.filter(v => ownMints.some(o => o.m === m && o.oid === v))
-    return [{ m, oid, minted }]
+    const minted = mints.filter(v => holders[0]!.includes(v))
+    return minted.map(oid => ({ m, oid, minted }))
   })
   const targetsOwn = (x: BindingExchange): boolean =>
     ownMints.some(({ m, oid }) => m.origin === x.origin && targetOf(x) === oid)
