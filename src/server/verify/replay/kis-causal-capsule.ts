@@ -368,6 +368,20 @@ const isSmallDomainTarget = (v: unknown): boolean => {
   )
 }
 /** Gap 2A: an action-button probe's calibration custody (`CalibratedSubmitterField` of cited ids), every field required. */
+/** CC-R3 `P_cal` / `P_cal2`: a REST/JSON command's calibration custody (two owner command cycles), every field required. */
+const isCalibratedCommand = (v: Record<string, unknown>): boolean => {
+  const c = v.calibration
+  const cycle = (x: unknown) => isRec(x) && isStr(x.submission) && isStr(x.after)
+  return (
+    isStr(v.afterAgain) &&
+    isRec(c) &&
+    isStr(c.create) &&
+    isStr(c.before) &&
+    Array.isArray(c.cycles) &&
+    c.cycles.length === 2 &&
+    c.cycles.every(cycle)
+  )
+}
 const isCalibratedSubmitter = (v: Record<string, unknown>): boolean => {
   const c = v.calibration
   return (
@@ -386,6 +400,8 @@ function isProbeField(v: unknown): boolean {
       return isCodecPath(v.path)
     case 'calibrated_submitter':
       return isCalibratedSubmitter(v)
+    case 'calibrated_command':
+      return isCalibratedCommand(v)
     default:
       return false
   }

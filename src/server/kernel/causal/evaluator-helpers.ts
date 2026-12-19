@@ -31,9 +31,14 @@ import type {
   SingleDimension,
 } from './neg-control.ts'
 import type { CanaryCustody, ThirdTenantControl } from './cross-tenant-control.ts'
-import { calibratedArms, type CalibratedSubmitterField } from './calibrated-submitter-custody.ts'
+import {
+  calibratedArms,
+  type CalibratedCommandField,
+  type CalibratedSubmitterField,
+} from './calibrated-submitter-custody.ts'
+import { calibratedProbeIntent } from './calibrated-probe-intent.ts'
 import { crossTenantControlArms } from './cross-tenant-control.ts'
-import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
+import { codecDocumentOf, sealedRequestBody } from './sealed-owner-read.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
 import { rehomeArms } from './rehome-move.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
@@ -133,12 +138,14 @@ export interface SmallDomainTransitionEffect {
   readonly ownerAfter: CustodyArm
   /**
    * Where a body-bearing probe carries the intended value (`none`: the probe must carry no body), or (Gap 2A W2 Move 6)
-   * the owner's calibration of the action-button submitter it carries (`./calibrated-submitter-custody.ts`).
+   * the owner's calibration of the action-button submitter it carries, or (CC-R3) of the REST/JSON command it sends
+   * (`P_cal` / `P_cal2`, `./calibrated-submitter-custody.ts`).
    */
   readonly probeField:
     | { readonly kind: 'request_path'; readonly path: CodecPath }
     | { readonly kind: 'none' }
     | CalibratedSubmitterField<CustodyArm>
+    | CalibratedCommandField<CustodyArm>
   /** A credential-free control of the probe's own request (wire-denied). */
   readonly anonControl: CustodyArm
   /**
@@ -506,7 +513,9 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
       const rehomed = e.target.kind === 'rehome' ? rehomeArms(e.target.move) : []
       const f = e.probeField
       return [
-        ...(f.kind === 'calibrated_submitter' ? calibratedArms(f) : []),
+        ...(f.kind === 'calibrated_submitter' || f.kind === 'calibrated_command'
+          ? calibratedArms(f)
+          : []),
         e.create,
         e.ownerBefore,
         ...check,
@@ -586,8 +595,8 @@ export const ROUND_REQUEST = ['origin', 'object', 'operation', 'principal', 'req
 /**
  * The probe's sealed request body as intent: absent / empty is bodyless; any other body binds a declared path, read
  * through the codec its single sealed `content-type` names (an unobserved, repeated or unreadable form media type
- * binds nothing), or (Gap 2A W2 Move 6) a form body judged against the owner's cited calibration cycle, whose
- * principals are the sealed arms' attested actors (an anonymous arm attests none).
+ * binds nothing), or an owner-calibrated body (`./calibrated-probe-intent.ts`): a Gap 2A W2 Move 6 form submitter, or a
+ * CC-R3 `P_cal` / `P_cal2` REST/JSON command (bodyless or JSON) judged against the owner's two identical commands.
  */
 export function probeIntent(
   p: FactEvidenceProjection,
@@ -595,42 +604,13 @@ export function probeIntent(
   e: Pick<SmallDomainTransitionEffect, 'create' | 'probeField'>,
 ): SmallDomainProbeIntent {
   const [body, field] = [sealedRequestBody(p, probe), e.probeField]
+  if (field.kind === 'calibrated_command') return calibratedProbeIntent(p, body, e.create, field)
   if (body.kind === 'bodyless') return body
   if (body.kind === 'unread' || body.codec === null || field.kind === 'none')
     return { kind: 'body_unbound' }
-  const { codec, text } = body
-  if (field.kind === 'request_path') return { kind: 'body_text', codec, text, path: field.path }
-  const cal = field.calibration
-  const calBody = sealedRequestBody(p, cal.submission)
-  if (
-    codec.kind === 'json' ||
-    calBody.kind !== 'text' ||
-    !calBody.codec ||
-    calBody.codec.kind === 'json'
-  )
-    return { kind: 'body_unbound' }
-  const actor = ({ fact }: CustodyArm) => (fact.isAnonymous ? '' : (fact.canonicalActor ?? ''))
-  const { origin, method, pathAndQuery } = cal.submission.fact
-  return {
-    kind: 'calibrated_form_submitter',
-    body: { codec, text },
-    formKey: field.formKey,
-    submitterName: field.submitterName,
-    submitterValue: field.submitterValue,
-    calibration: {
-      principals: {
-        targetOwner: actor(e.create),
-        calibrationCreator: actor(cal.create),
-        calibrationSubmitter: actor(cal.submission),
-      },
-      createResponse: codecDocumentOf(p, cal.create),
-      before: ownerRead(p, cal.before),
-      submission: { origin, method: method.trim().toUpperCase(), pathAndQuery },
-      body: { codec: calBody.codec, text: calBody.text },
-      after: ownerRead(p, cal.after),
-    },
-    afterAgain: ownerRead(p, field.afterAgain),
-  }
+  if (field.kind === 'request_path')
+    return { kind: 'body_text', codec: body.codec, text: body.text, path: field.path }
+  return calibratedProbeIntent(p, body, e.create, field)
 }
 
 /** The sealed readings `./role-entitlement.ts` judges, built on this projection (its structural port). */

@@ -5,6 +5,7 @@
   "description": "Gap 2A/2B sign-off Gap 1 (Move 6 kernel bridge) R3-05 rejecting FP: a third-tenant POST of an HTML action-button form (`action=approve`) whose body never names the status it flips, claimed as the pending -> rejected flip of a cross-tenant request (wrong direction). The probe field cites the owner's own calibration cycle (create, read, approve, re-read of an independent request, all before the victim's create) and the owner's re-read of the readback; the sealer maps the cited arms, `probeIntent` builds the `calibrated_form_submitter` intent, `calibrated-submitter-custody.ts` binds the arms in host order and `judgeCalibratedTransition` rejects approve -> rejected (calibration_value_mismatch). causalSealerPins are the exact sealed requests of tests/kernel-calibrated-form-submitter.test.ts, replayed through createKernel().evaluateCausalProof: the one confirming twin is the directional owner-calibrated approve; a calibration of another button, an inert calibration, an unchanged victim, a calibration submitted by another principal, on the victim itself, after the round or inside the victim's window, an unstable after', and the uncalibrated field-path shape all reject.",
   "covers": {
     "files": [
+      "src/server/kernel/causal/calibrated-probe-intent.ts",
       "src/server/kernel/causal/calibrated-submitter-custody.ts",
       "src/server/kernel/causal/sealed-owner-read.ts",
       "src/server/kernel/causal/evaluator-helpers.ts",

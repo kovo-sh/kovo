@@ -11,6 +11,8 @@
  *    line, a read of another page, the owner's submission of that exact submitter, the owner's re-read of that page)
  *    sits strictly before the probe in host order, with the owner's re-read of the readback after it
  *    (`after === after'`);
+ *  - `calibrated_command` (CC-R3 `P_cal` / `P_cal2`): a REST/JSON command naming no field, cited by
+ *    `./prove-causal-command-calibration.ts`;
  *  - `refused`: an action-button probe whose custody is incomplete or not the owner's (typed reason).
  * Every cited exchange is a host-recorded fact selected by host persona custody (never a script-named id), so a
  * calibration submitted by any other principal, or carrying another submitter value, is never selected. The host never
@@ -24,6 +26,10 @@ import {
   type FormBodyCodec,
 } from '../../kernel/causal/form-request-body.ts'
 import type { SmallDomainFieldTarget } from './prove-transition-target-derivation.ts'
+import {
+  commandCalibrationOf,
+  type CommandCalibrationCustody,
+} from './prove-causal-command-calibration.ts'
 import { latestRecorded } from './prove-causal-disclosure-producer.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { headerOf } from './prove-wire-diff.ts'
@@ -63,6 +69,7 @@ export type ProbeIntentCustody =
       /** The owner's re-read of the readback's exact request after it (`after === after'`). */
       readonly afterAgain: RecordedProveExchange
     }
+  | CommandCalibrationCustody
   | { readonly kind: 'refused'; readonly reason: CalibrationCustodyRefusal }
 
 const refused = (reason: CalibrationCustodyRefusal): ProbeIntentCustody => ({
@@ -99,8 +106,23 @@ const declares = (doc: CodecDocument, formKey: string, s: HtmlSubmitter): boolea
     f => f.key === formKey && f.submitters.some(d => d.name === s.name && d.value === s.value),
   )
 
-/** Plans the probe's intent custody (module doc); `decode` is the settlement's sealed decode of a recorded response. */
+/**
+ * Plans the probe's intent custody (module doc); `decode` is the settlement's sealed decode of a recorded response. A
+ * probe left on `body_field` by the form custody cites the owner's CC-R3 `P_cal` / `P_cal2` REST/JSON command cycle
+ * when one is recorded (`./prove-causal-command-calibration.ts`).
+ */
 export function probeIntentCustodyOf(
+  exchanges: readonly RecordedProveExchange[],
+  claim: CalibrationClaim,
+  target: SmallDomainFieldTarget,
+  decode: (exchange: RecordedProveExchange) => CodecDocument,
+): ProbeIntentCustody {
+  const form = formIntentCustodyOf(exchanges, claim, target, decode)
+  if (form.kind !== 'body_field') return form
+  return commandCalibrationOf(exchanges, claim, target, decode) ?? form
+}
+
+function formIntentCustodyOf(
   exchanges: readonly RecordedProveExchange[],
   claim: CalibrationClaim,
   target: SmallDomainFieldTarget,

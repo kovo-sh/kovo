@@ -116,12 +116,16 @@ export function smallDomainStage(
   const owner = [e.ownerBefore, ...reads].map(arm => ownerRead(p, arm))
   // Move 6: a calibrated action-button probe binds its own declared form (`judgeCalibratedTransition`), never the field's.
   const f = e.probeField
-  const form =
-    f.kind === 'calibrated_submitter'
+  // CC-R3: a `P_cal` / `P_cal2` command binds its calibration custody AND any HTML read's form (fail closed on both).
+  const calibration =
+    f.kind === 'calibrated_submitter' || f.kind === 'calibrated_command'
       ? calibrationCustodyMiss(p, { ...e, write: probe }, f)
-      : e.target.kind === 'field'
-        ? htmlFormBindingMiss([...owner, after], e.target.fieldPath, submission)
-        : null
+      : null
+  const form =
+    calibration ??
+    (f.kind !== 'calibrated_submitter' && e.target.kind === 'field'
+      ? htmlFormBindingMiss([...owner, after], e.target.fieldPath, submission)
+      : null)
   if (form !== null) return miss(form)
   const addressed = linked ? [] : [probe, e.ownerBefore, e.ownerAfter, ...reads]
   const { create, entityOrigin, entityPath, ownerBefore } = e

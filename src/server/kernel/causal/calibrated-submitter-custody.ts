@@ -41,10 +41,49 @@ export interface CalibratedSubmitterField<A> {
   readonly afterAgain: A
 }
 
+/**
+ * CC-R3 `P_cal` / `P_cal2`: one owner command on the calibration entity and the owner's whole read of it after.
+ */
+export interface CommandCycleArms<A> {
+  readonly submission: A
+  readonly after: A
+}
+
+/**
+ * CC-R3 `P_cal` / `P_cal2`: where a REST/JSON command probe (bodyless or JSON, naming no value it sets) is calibrated:
+ * the owner's create and read of an independent calibration entity, then two identical owner commands on it, each
+ * followed by the owner's read (`COMMAND_CUSTODY`), plus the owner's re-read of the readback after the probe.
+ */
+export interface CalibratedCommandField<A> {
+  readonly kind: 'calibrated_command'
+  readonly calibration: {
+    readonly create: A
+    readonly before: A
+    readonly cycles: readonly [CommandCycleArms<A>, CommandCycleArms<A>]
+  }
+  readonly afterAgain: A
+}
+
+/** Every owner-calibrated probe field (an HTML action-button submitter or a REST/JSON command). */
+export type CalibratedProbeField<A> = CalibratedSubmitterField<A> | CalibratedCommandField<A>
+
 export function mapCalibratedArms<A, B>(
-  f: CalibratedSubmitterField<A>,
+  f: CalibratedProbeField<A>,
   arm: (a: A) => B,
-): CalibratedSubmitterField<B> {
+): CalibratedProbeField<B> {
+  if (f.kind === 'calibrated_command') {
+    const { create, before, cycles } = f.calibration
+    const cycle = (c: CommandCycleArms<A>) => ({
+      submission: arm(c.submission),
+      after: arm(c.after),
+    })
+    const calibration = {
+      create: arm(create),
+      before: arm(before),
+      cycles: [cycle(cycles[0]), cycle(cycles[1])] as const,
+    }
+    return { kind: f.kind, calibration, afterAgain: arm(f.afterAgain) }
+  }
   const { create, before, submission, after } = f.calibration
   const calibration = {
     create: arm(create),
@@ -56,7 +95,12 @@ export function mapCalibratedArms<A, B>(
 }
 
 /** Every arm the field cites (each must be minted by the projection). */
-export function calibratedArms<A>(f: CalibratedSubmitterField<A>): readonly A[] {
+export function calibratedArms<A>(f: CalibratedProbeField<A>): readonly A[] {
+  if (f.kind === 'calibrated_command') {
+    const { create, before, cycles } = f.calibration
+    const turns = cycles.flatMap(c => [c.submission, c.after])
+    return [create, before, ...turns, f.afterAgain]
+  }
   const { create, before, submission, after } = f.calibration
   return [create, before, submission, after, f.afterAgain]
 }
@@ -94,6 +138,52 @@ const CALIBRATION_CUSTODY = all(
   need({ kind: 'whole', a: 'afterAgain' }, 'readback_re_read_not_whole'),
 )
 
+/**
+ * CC-R3 `P_cal` / `P_cal2` custody: strict host order
+ * `calCreate < calBefore < cmd1 < after1 < cmd2 < after2 < write < readback < afterAgain`; the calibration create is
+ * the victim create's own operation by the same principal on the same origin; both commands are that principal's
+ * identical request (origin, object, operation, principal, header plane) on one entity; every calibration read is the
+ * owner's identical request on the victim's origin, read whole; `afterAgain` is the readback's identical request.
+ */
+const COMMAND_CUSTODY = all(
+  need({ kind: 'before', a: 'calCreate', b: 'calBefore' }, 'calibration_unordered'),
+  need({ kind: 'before', a: 'calBefore', b: 'cmd1' }, 'calibration_unordered'),
+  need({ kind: 'before', a: 'cmd1', b: 'after1' }, 'calibration_unordered'),
+  need({ kind: 'before', a: 'after1', b: 'cmd2' }, 'calibration_unordered'),
+  need({ kind: 'before', a: 'cmd2', b: 'after2' }, 'calibration_unordered'),
+  need({ kind: 'before', a: 'after2', b: 'write' }, 'calibration_after_probe'),
+  need(
+    { kind: 'same', a: 'create', b: 'calCreate', axis: ['origin', 'operation', 'principal'] },
+    'calibration_create_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'create', b: 'cmd1', axis: ['origin', 'principal'] },
+    'calibration_not_owner',
+  ),
+  need({ kind: 'same', a: 'cmd1', b: 'cmd2', axis: OWNER_REQUEST }, 'calibration_command_unbound'),
+  need(
+    { kind: 'same', a: 'baseline', b: 'calBefore', axis: ['origin', 'principal'] },
+    'calibration_not_owner',
+  ),
+  need(
+    { kind: 'same', a: 'calBefore', b: 'after1', axis: OWNER_REQUEST },
+    'calibration_read_unbound',
+  ),
+  need(
+    { kind: 'same', a: 'calBefore', b: 'after2', axis: OWNER_REQUEST },
+    'calibration_read_unbound',
+  ),
+  need({ kind: 'whole', a: 'calBefore' }, 'calibration_read_not_whole'),
+  need({ kind: 'whole', a: 'after1' }, 'calibration_read_not_whole'),
+  need({ kind: 'whole', a: 'after2' }, 'calibration_read_not_whole'),
+  need({ kind: 'before', a: 'readback', b: 'afterAgain' }, 'readback_re_read_unordered'),
+  need(
+    { kind: 'same', a: 'readback', b: 'afterAgain', axis: OWNER_REQUEST },
+    'readback_re_read_unbound',
+  ),
+  need({ kind: 'whole', a: 'afterAgain' }, 'readback_re_read_not_whole'),
+)
+
 /** The victim arms the calibration binds against. */
 export interface CalibratedVictimArms {
   readonly create: CustodyArm
@@ -102,23 +192,41 @@ export interface CalibratedVictimArms {
   readonly ownerAfter: CustodyArm
 }
 
-/** `null` when the cited calibration arms hold `CALIBRATION_CUSTODY` (module doc), else the first failed obligation. */
+/**
+ * `null` when the cited calibration arms hold their custody tree (`CALIBRATION_CUSTODY` for an action-button submitter,
+ * `COMMAND_CUSTODY` for a REST/JSON command), else the first failed obligation.
+ */
 export function calibrationCustodyMiss(
   p: FactEvidenceProjection,
   e: CalibratedVictimArms,
-  f: CalibratedSubmitterField<CustodyArm>,
+  f: CalibratedProbeField<CustodyArm>,
 ): string | null {
   const id = (arm: CustodyArm) => arm.fact.exchangeId
-  const arms = {
+  const victim = {
     create: id(e.create),
     baseline: id(e.ownerBefore),
     write: id(e.write),
     readback: id(e.ownerAfter),
     calCreate: id(f.calibration.create),
     calBefore: id(f.calibration.before),
+    afterAgain: id(f.afterAgain),
+  }
+  if (f.kind === 'calibrated_command') {
+    const [first, second] = f.calibration.cycles
+    const arms = {
+      ...victim,
+      cmd1: id(first.submission),
+      after1: id(first.after),
+      cmd2: id(second.submission),
+      after2: id(second.after),
+    }
+    const r = evaluateObligationTree(COMMAND_CUSTODY, p.view, { arms, groups: {} })
+    return r.ok ? null : r.code
+  }
+  const arms = {
+    ...victim,
     calSubmission: id(f.calibration.submission),
     calAfter: id(f.calibration.after),
-    afterAgain: id(f.afterAgain),
   }
   const r = evaluateObligationTree(CALIBRATION_CUSTODY, p.view, { arms, groups: {} })
   return r.ok ? null : r.code
