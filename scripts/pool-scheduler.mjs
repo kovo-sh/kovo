@@ -124,8 +124,8 @@ import { codexAffinityCandidates } from './lib/codex-headroom-spill.mts'
 import {
   PRIORITY_YIELD_REASON, criticalPlacement, placementLane, withoutGateCoreFold, yieldToCritical,
 } from './lib/pool-scheduler-priority.mts'
-import { boardWaiters, postCriticalWait, priorityBoard } from './lib/pool-critical-waiter.mjs'
-export { dropCriticalWait } from './lib/pool-critical-waiter.mjs'
+import { boardWaiters, postCriticalWait, priorityBoard } from './lib/pool-critical-waiter.mts'
+export { dropCriticalWait } from './lib/pool-critical-waiter.mts'
 import { HEAVY_PS_ARGS, PGID_PS_ARGS, REMOTE_HEAVY_PROC_AWK, countHeavyProcesses, parseHeavyField } from './lib/pool-heavy-procs.mjs'
 import {
   REMOTE_CMD_PID_LINE,
