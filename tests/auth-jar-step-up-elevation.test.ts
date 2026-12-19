@@ -139,6 +139,7 @@ type LoopbackMode =
   | 'pending_second_factor'
   | 'no_mint'
   | 'other_principal'
+  | 'other_principal_id'
   | 'uniform_500'
 
 /**
@@ -155,6 +156,7 @@ type LoopbackMode =
  *  - `pending_second_factor`: factor-less login mints a `pending` cookie, but `/api/v1/account/security` stays `401`.
  *  - `no_mint`: factor-less login returns `200` without setting any cookie.
  *  - `other_principal`: factor-less login mints a fresh cookie for `bob` (`account: 'bob'`), not enrolled `alice`.
+ *  - `other_principal_id`: like `other_principal`, but reads serve only an opaque numeric `id` (never the persona label).
  *  - `uniform_500`: every endpoint returns `500`.
  */
 async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: LoopbackMode) {
@@ -211,10 +213,11 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
           mode === 'vulnerable' ||
           mode === 'vulnerable_password' ||
           mode === 'factor_500' ||
-          mode === 'other_principal'
+          mode === 'other_principal' ||
+          mode === 'other_principal_id'
         ) {
           const token = `elev-${++seq}-${Date.now().toString(36)}`
-          elevatedTokens.set(token, mode === 'other_principal' ? 'bob' : 'alice')
+          elevatedTokens.set(token, mode.startsWith('other_principal') ? 'bob' : 'alice')
           res.writeHead(200, {
             'content-type': 'application/json',
             'set-cookie': `sid=${token}; Path=/; HttpOnly`,
@@ -238,6 +241,15 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       const vaultCookie = mode === 'vault_reissue' && sidMatch?.[1] === VAULT_CREDENTIAL
       const vaultHeader =
         mode === 'vault_session' && req.headers['x-vault-session'] === VAULT_CREDENTIAL
+      if (mode === 'other_principal_id') {
+        const account =
+          req.headers.authorization === `Bearer ${VAULT_CREDENTIAL}` ? 'alice' : cookieAccount
+        res.writeHead(account ? 200 : 401, { 'content-type': 'application/json' })
+        if (!account) return res.end('{"error":"unauthenticated"}')
+        return res.end(
+          JSON.stringify({ id: account === 'alice' ? 101 : 202, mfa: { enrolled: true } }),
+        )
+      }
       if (
         req.headers.authorization === `Bearer ${VAULT_CREDENTIAL}` ||
         vaultCookie ||
@@ -272,6 +284,13 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
 /** `alice`'s vault credential: her bearer session (its `secret` slot) and, in `vulnerable_password`, her first factor. */
 const VAULT_CREDENTIAL = 'alice-vault-session'
 
+/** `session_elevation` args: `identityPath` names where `alice`'s own reads serve her principal id. */
+const ELEVATION_ARGS = {
+  effect: 'session_elevation',
+  statePath: '/mfa/enrolled',
+  identityPath: '/account',
+}
+
 const JAR_ELEVATION_SCRIPT = `
   kovo.bind({ enrollmentWitness: await kovo.http('alice', '/api/v1/account/security') })
   const wrongJar = kovo.jar()
@@ -299,13 +318,12 @@ test('(c) confirms login-stage session_elevation end to end over a host-attested
   const rt = await loopbackRuntime(t, 'vulnerable')
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    args: ELEVATION_ARGS,
     script: JAR_ELEVATION_SCRIPT,
   })
   assert.equal(out.confirmed, true, JSON.stringify(out))
 })
 
-const ELEVATION_ARGS = { effect: 'session_elevation', statePath: '/mfa/enrolled' }
 const runElevation = (
   rt: { kernel: Awaited<ReturnType<typeof loopbackRuntime>>['kernel'] },
   script: string,
@@ -359,7 +377,7 @@ test('(a) pending second-factor cookie clean twin on kovo.jar() is rejected by t
   const rt = await loopbackRuntime(t, 'pending_second_factor')
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    args: ELEVATION_ARGS,
     script: JAR_ELEVATION_SCRIPT,
   })
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -370,7 +388,7 @@ test('(a) no-mint clean twin on kovo.jar() fails closed on missing probe credent
   const rt = await loopbackRuntime(t, 'no_mint')
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    args: ELEVATION_ARGS,
     script: JAR_ELEVATION_SCRIPT,
   })
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -381,7 +399,31 @@ test('(a) other-principal elevation clean twin on kovo.jar() is rejected by the 
   const rt = await loopbackRuntime(t, 'other_principal')
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
+    args: ELEVATION_ARGS,
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.match(out.reasonCode ?? '', /after_readback_persona_mismatch/, JSON.stringify(out))
+})
+
+test('(a) session_elevation without params.identityPath fails closed before any kernel credit', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable')
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
     args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    script: JAR_ELEVATION_SCRIPT,
+  })
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+  assert.ok(out.hint?.includes('params.identityPath'), String(out.hint))
+})
+
+test('(a) other-principal clean twin whose reads never echo the persona label is rejected', async t => {
+  const rt = await loopbackRuntime(t, 'other_principal_id')
+  const args = { ...ELEVATION_ARGS, identityPath: '/id' }
+  const out = await rt.kernel.runProofScript({
+    oracle: 'step_up_bypass',
+    args,
     script: JAR_ELEVATION_SCRIPT,
   })
   assert.equal(out.confirmed, false, JSON.stringify(out))
@@ -462,7 +504,7 @@ test('(d) kovo.jar().fetch refuses forged manual Cookie or Authorization headers
   const rt = await loopbackRuntime(t, 'vulnerable')
   const out = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
+    args: ELEVATION_ARGS,
     script: `
       const jar = kovo.jar()
       await jar.fetch('/api/v1/account/security', { headers: { Authorization: 'Bearer alice-vault-session' } })

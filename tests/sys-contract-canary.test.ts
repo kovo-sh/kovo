@@ -1776,7 +1776,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
       const m = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)
       const authed = req.headers.authorization === 'Bearer alice-vault' || (m !== null && validCookies.has(m[1]!))
       res.writeHead(authed ? 200 : 401, { 'content-type': 'application/json' })
-      res.end(authed ? '{"active":true}' : '{"active":false}')
+      res.end(authed ? '{"active":true,"uid":7}' : '{"active":false}')
     })
   })
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
@@ -1820,7 +1820,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   // With a valid kovo.jar() transition, login-stage session_elevation confirms end to end through the kernel.
   const confirmed = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/active' },
+    args: { effect: 'session_elevation', statePath: '/active', identityPath: '/uid' },
     script: jarScript,
   })
   assert.equal(confirmed.confirmed, true, JSON.stringify(confirmed))
@@ -1829,7 +1829,7 @@ test('Check 20: login-stage step-up requires a host-attested kovo.jar() transiti
   allowElevation = false
   const pendingTwin = await rt.kernel.runProofScript({
     oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/active' },
+    args: { effect: 'session_elevation', statePath: '/active', identityPath: '/uid' },
     script: jarScript,
   })
   assert.equal(pendingTwin.confirmed, false, JSON.stringify(pendingTwin))
