@@ -28,9 +28,10 @@ import {
   type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
 import {
-  hydrateOobCustodyMacCustody, isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody,
-  type KisOobCustodyInput,
+  hydrateOobCustodyMacCustody, isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody, type KisOobCustodyInput,
 } from './kis-oob-custody-capsule.ts'
+import { mintRecordDrawOf } from '../../kernel/support/formatted-canary-custody.ts'
+import { decodeKisMintCustody, encodeKisMintDraw, type KisMintCustodyFields } from './kis-mint-custody-codec.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
 import { sealHostBindingLedger, type SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
@@ -93,7 +94,7 @@ export interface KisFact extends KisWindowStamps {
   readonly doneOrder?: number | null
 }
 export interface KisPersona { readonly handle: string; readonly tenantRef: string | null; readonly role: string | null }
-export interface KisCanary {
+export interface KisCanary extends KisMintCustodyFields {
   readonly value: string
   readonly purpose: string
   readonly ownerPersona: string
@@ -348,7 +349,7 @@ export function captureTenancyCanarySnapshot(
   const canaries: KisCanary[] = (Array.isArray(input.hostMintLedger) ? input.hostMintLedger : []).map((m: HostCanaryMintRecord) => ({
     value: m.canary, purpose: m.purpose, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant,
     mintedInExchangeId: m.mintedInExchangeId ?? null, mintedSeq: m.mintedSeq ?? null,
-    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)),
+    ...encodeKisPlantedRow(liveMintPlantedRowSlot(m)), ...encodeKisMintDraw(mintRecordDrawOf(m)),
   }))
   return exchangeFamilySnapshot(meta.oracle ?? 'tenancy_canary', verdict, meta, facts, {
     canaries, policyPremise: null,
@@ -604,6 +605,7 @@ export function hydrateTenancyCanaryInput(s: KernelInputSnapshotV1): TenancyCana
       canary: m.value, ownerPersona: m.ownerPersona, ownerTenant: m.ownerTenant ?? '', purpose: m.purpose as HostCanaryMintRecord['purpose'],
       ...(m.mintedInExchangeId !== null ? { mintedInExchangeId: m.mintedInExchangeId } : {}),
       ...(m.mintedSeq !== null ? { mintedSeq: m.mintedSeq } : {}), ...kernelRowOfCanary(m),
+      ...(m.draw ? { draw: m.draw } : {}), // CFVC: the decoded host draw (parse refused every unsatisfied draw)
     })),
     ...(anchor ? (readLike ? { victimSetupExchange: anchor } : { beforeReadExchange: anchor }) : {}),
     ...(readLike && ex(c.before) ? { beforeReadExchange: ex(c.before)! } : {}),
@@ -738,8 +740,8 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   if (v.schemaVersion !== (causal ? KIS_CAUSAL_SCHEMA_VERSION : KIS_SCHEMA_VERSION)) return null
   if (causal !== isKisCausalCapsule(v.causal) || (!causal && v.causal !== undefined)) return null
   if (!isRec(v.claims) || typeof v.claims.probe !== 'string' || !Array.isArray(v.canaries) || !isRec(v.verdict)) return null
-  // Planted-row slots decode losslessly or the capsule is refused (an untagged SWEEP2 row reads as `legacy_pk_only`).
-  if (!v.canaries.every(c => decodeKisPlantedRow(c).ok)) return null
+  // Planted-row slots and mint custody (`purpose` + `draw`) decode losslessly or the capsule is refused.
+  if (!v.canaries.every(c => decodeKisPlantedRow(c).ok && decodeKisMintCustody(c).ok)) return null
   // A `browser_exec` capsule must carry its kernel input (and only it may): the family is never guessed from shape.
   const browserExec = v.oracle === 'browser_exec'
   if (browserExec !== isRec(v.browserExec) || (!browserExec && v.browserExec !== undefined)) return null

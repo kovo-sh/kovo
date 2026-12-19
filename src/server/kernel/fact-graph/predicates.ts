@@ -25,6 +25,10 @@ import {
 } from '../support/typed-outcome.ts'
 import type { UnobservedFact } from '../evidence-view/types.ts'
 import { precedes } from '../support/host-window.ts'
+import {
+  CANARY_REFLECTION_MIN_SECRET_CHARS,
+  MIN_SLIDING_WINDOW,
+} from '../support/formatted-canary-custody.ts'
 import type {
   EvidenceFactGraph,
   FactExchange,
@@ -32,7 +36,6 @@ import type {
   PublicAccessVetoQuery,
 } from './types.ts'
 
-const MIN_SLIDING_WINDOW = 12
 /** Window count above which one linear set scan beats per-window `includes` (algorithm choice only; both are exact). */
 const SET_SCAN_MIN_WINDOWS = 32
 // Request-JSON reflection walk ceilings; a clipped walk falls back to the full JSON serialization (never silently dropped).
@@ -240,7 +243,7 @@ function sharesSlidingWindow(text: string, needle: string): boolean {
  */
 export function hasReflectionInRequest(exchange: FactExchange, needle: string): boolean {
   const trimmed = needle.trim()
-  if (trimmed.length < 4) return false
+  if (trimmed.length < CANARY_REFLECTION_MIN_SECRET_CHARS) return false
   const { parts, clipped } = collectRequestParts(exchange)
   if (clipped) return true
   if (parts.length === 0) return false

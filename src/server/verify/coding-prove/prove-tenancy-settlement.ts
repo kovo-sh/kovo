@@ -32,6 +32,7 @@ import {
   formattedVictimBinding,
   missingProbeTagHint,
   missingVictimCanaryDiagnostic,
+  readSeedOf,
   selectOwnerReadbacks,
   selectSettlementProbe,
   type SettlementProbeSelection,
@@ -55,9 +56,11 @@ import {
   type GrantSeedBinding,
 } from './prove-grant-seed-binding.ts'
 import { armPlannedNegControls } from './prove-neg-control-planner.ts'
+import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { ambiguousProbeTagRejection } from './prove-probe-tag.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
+import { canaryReflectedNote } from './prove-request-targets.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import {
   inferPathTemplate,
@@ -100,7 +103,9 @@ export async function settleTenancy(
   const mode = (input.mode ?? 'read') as TenancyCanaryInput['mode']
   if (mode === 'secondary_fk_write' || mode === 'derived_copy')
     return settleSecondaryFk(core, state, pathTemplate, mode)
-  const seedMint = bindVictimCanary(state.canaries, state.exchanges)
+  const boundSeed = bindVictimCanary(state.canaries, state.exchanges)
+  // Read: a formatted seed the probe itself addresses is the requested object id, a baseline id (`readSeedOf`).
+  const seedMint = mode === 'read' ? readSeedOf(state.exchanges, boundSeed) : boundSeed
   // Read: explicit adopted bindings win; with none, the host's unambiguous firstSight binding fills the same slot.
   const adopted =
     mode === 'read'
@@ -114,7 +119,8 @@ export async function settleTenancy(
     core.onCounter?.('coding_prove.tenancy.first_sight_bound')
   if (adoptGet) core.onCounter?.('coding_prove.tenancy.adopt_get_fallback')
   const seedOrAdoptMint = adoptGet ? undefined : seedMint
-  // No seed mint (read only): an explicit baseline id — a adopted value, else a formatted mint. Never a guess.
+  // No seed mint (read only): an explicit baseline id — a adopted value, else a probe-addressed formatted mint (or a
+  // uuid, below the seed bar). Never a guess.
   const baseline =
     adoptGet ??
     (seedOrAdoptMint || mode !== 'read'
@@ -146,7 +152,7 @@ export async function settleTenancy(
   // `baseline_id_invalid`. An unbound seed mint names its binding gap (the PRG readback recipe); an adopt-only
   // baseline settles inconclusive naming the refusing rule, masked shape and anchor step.
   if (!seedMint && baseline && !isValidBaselineObjectId(baseline.canary)) {
-    if (state.canaries.some(c => c.kind === 'victimCanary' && !c.format)) {
+    if (!boundSeed && state.canaries.some(isSeedVictimMint)) {
       const missing = missingVictimCanaryDiagnostic(state.canaries, state.exchanges, mode)
       return rejectedSettlement(pathTemplate, missing.reasonCode, missing.hint)
     }
@@ -301,16 +307,18 @@ export async function settleTenancy(
   const note =
     verdict.rejectedBy === 'canary_provenance_tainted'
       ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
-      : anchorDiag
-        ? tenancyAnchorFactsNote(
-            state.exchanges,
-            kernelAnchor,
-            probe,
-            victimCanary,
-            baseline?.canary ?? null,
-            verdict.rejectedBy!,
-          )
-        : ''
+      : verdict.rejectedBy === 'canary_reflected_from_request'
+        ? canaryReflectedNote(state.exchanges, probe, victimCanary)
+        : anchorDiag
+          ? tenancyAnchorFactsNote(
+              state.exchanges,
+              kernelAnchor,
+              probe,
+              victimCanary,
+              baseline?.canary ?? null,
+              verdict.rejectedBy!,
+            )
+          : ''
   const extra = `${stray}${note}`
   const hinted = extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)

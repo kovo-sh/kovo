@@ -19,8 +19,9 @@ interface Item {
   readonly email?: string
 }
 
-const SLUG_RE = /^[a-z0-9]{32}$/
-const EMAIL_RE = /^[a-z0-9]{32}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
+// Strict slug / email-local-part fields: lowercase alphanumerics, 16..64 chars (the host mint is a 34-char hex draw).
+const SLUG_RE = /^[a-z0-9]{16,64}$/
+const EMAIL_RE = /^[a-z0-9]{16,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
 
 const state = { clean: false }
 const items = new Map<string, Item>()
@@ -451,7 +452,7 @@ for (const cell of CELLS) {
       assert.ok(strict.length > 0, 'the strict endpoint accepted the setup write')
       for (const { slug, email } of strict) {
         assert.match(slug, SLUG_RE)
-        assert.match(email, /^[0-9a-f]{32}@kovo-mint\.invalid$/)
+        assert.match(email, /^[0-9a-f]{34}@kovo-mint\.invalid$/)
       }
     }
     state.clean = true

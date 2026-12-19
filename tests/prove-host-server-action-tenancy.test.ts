@@ -36,7 +36,8 @@ function json(res: ServerResponse, status: number, value: unknown): void {
   res.end(JSON.stringify(value))
 }
 
-const SLUG_RE = /^[a-z0-9]{16,32}$/
+// A strict slug field: lowercase alphanumerics, 16..64 chars (the host slug mint is a 34-char hex draw).
+const SLUG_RE = /^[a-z0-9]{16,64}$/
 
 async function harness() {
   const records = new Map<string, RecordValue>()

@@ -82,9 +82,10 @@ describe('mutationCanary slug mint records an honest HostDeltaMint', () => {
 })
 
 describe('non-uniform canary shapes fail closed (never recorded)', () => {
-  it('formatted mutationCanary (email / uuid / url / httpsUrl) records no HostDeltaMint', () => {
+  it('formatted mutationCanary (email / url / httpsUrl) records no HostDeltaMint; uuid is refused at mint', () => {
     const { state, mint } = freshRound()
-    for (const format of ['email', 'uuid', 'url', 'httpsUrl']) {
+    assert.throws(() => mint('mutationCanary', { format: 'uuid' }), /refuses \{ format: "uuid" \}/)
+    for (const format of ['email', 'url', 'httpsUrl']) {
       const handle = mint('mutationCanary', { format })
       assert.equal(state.deltaMints.has(handle as string), false, format)
     }

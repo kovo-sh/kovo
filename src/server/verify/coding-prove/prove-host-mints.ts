@@ -5,7 +5,7 @@
  * directory snapshots, CORS / redirect canary origins, timing dose schedules) live on a round-keyed ledger disposed at
  * round close.
  */
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import {
   booleanPairBaseValueRejection,
@@ -116,9 +116,12 @@ const REFLECTION_WINDOW_CHARS = 12
 
 /**
  * `candidate` sits whole inside, or shares a reflection window with, a plaintext the round already minted. `scaffold` is
- * the format shaped around two disjoint bodies (a window equal in both is fixed format text). A format whose fixed text
- * spans a whole window (`@kovo-mint.invalid`) reflects every same-format draw whatever its bytes, so re-drawing cannot
- * help it: only the whole-plaintext rule applies there.
+ * the format shaped around two disjoint bodies, so a position equal in both is fixed format text. A fixed run spanning
+ * a whole window (`@kovo-mint.invalid`) is immovable: every same-format pair already shares its windows whatever the
+ * draw, so a window overlapping such a run is never compared (re-drawing cannot clear it). Every other window is: the
+ * random body's own windows and the windows straddling a SHORT fixed run (`kovo_exp_` + 3 hex chars, `https://` + 4)
+ * re-draw on a hit. The kernel decodes `%40` / `%2F` before its window scan, so the decoded plaintext is the one
+ * spelling to compare.
  */
 function reflectsMinted(
   candidate: string,
@@ -128,14 +131,21 @@ function reflectsMinted(
   const low = candidate.toLowerCase()
   const others = minted.map(m => m.toLowerCase())
   if (others.some(o => o.includes(low))) return true
-  const at = (s: string, i: number): string => s.slice(i, i + REFLECTION_WINDOW_CHARS)
-  const starts = Array.from(
-    { length: Math.max(0, low.length - REFLECTION_WINDOW_CHARS + 1) },
-    (_, i) => i,
-  )
   const [zero, full] = scaffold
-  if (starts.some(i => at(zero, i) === at(full, i))) return false
-  return starts.some(i => others.some(o => o.includes(at(low, i))))
+  // `immovable[i]`: position `i` sits in a fixed run at least one reflection window long.
+  const immovable = new Array<boolean>(low.length).fill(false)
+  for (let i = 0; i < low.length;) {
+    let j = i
+    while (j < low.length && zero[j] === full[j]) j += 1
+    if (j - i >= REFLECTION_WINDOW_CHARS) immovable.fill(true, i, j)
+    i = j + 1
+  }
+  for (let i = 0; i + REFLECTION_WINDOW_CHARS <= low.length; i += 1) {
+    if (immovable.slice(i, i + REFLECTION_WINDOW_CHARS).includes(true)) continue
+    const window = low.slice(i, i + REFLECTION_WINDOW_CHARS)
+    if (others.some(o => o.includes(window))) return true
+  }
+  return false
 }
 
 /**
@@ -147,7 +157,7 @@ function mintUniqueSecret(
   usedPlaintexts: Set<string>,
   state: RoundState,
   format: ProveCanaryFormat = 'slug',
-  /** Candidates the caller cannot use (re-drawn; a rejected fallback fails closed). */
+  /** Candidates the caller cannot use (re-drawn; exhausting every re-draw fails closed). */
   reject: (candidate: string) => boolean = () => false,
   secretBytes = 16,
 ): string {
@@ -155,22 +165,17 @@ function mintUniqueSecret(
   const shape = (body: string): string =>
     prefix ? `${prefix}_${body}` : shapeCanaryFormat(format, body)
   const minted = [...usedPlaintexts, ...[...state.mints.values()].map(m => m.plaintext)]
-  const usable = (c: string, hexChars: number): boolean => {
-    const scaffold = [shape('0'.repeat(hexChars)), shape('f'.repeat(hexChars))] as const
-    return !reject(c) && !reflectsMinted(c, scaffold, minted)
-  }
+  const hexChars = secretBytes * 2
+  const scaffold = [shape('0'.repeat(hexChars)), shape('f'.repeat(hexChars))] as const
+  // Every candidate is a full `secretBytes` draw: a re-draw never falls back to a narrower secret.
   for (let i = 0; i < 64; i += 1) {
     const candidate = shape(randomBytes(secretBytes).toString('hex'))
-    if (usable(candidate, secretBytes * 2)) {
+    if (!reject(candidate) && !reflectsMinted(candidate, scaffold, minted)) {
       usedPlaintexts.add(candidate)
       return candidate
     }
   }
-  const fallback = shape(randomUUID().replace(/-/g, ''))
-  if (!usable(fallback, 32))
-    throw new Error(`CodingProveHost failed to mint a usable ${prefix || format} secret`)
-  usedPlaintexts.add(fallback)
-  return fallback
+  throw new Error(`CodingProveHost failed to mint a usable ${prefix || format} secret`)
 }
 
 export function mintMathChallenge(

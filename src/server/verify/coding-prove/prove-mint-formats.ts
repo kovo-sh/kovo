@@ -2,19 +2,30 @@
  * Strict-field shapes for host-minted canary secrets (`kovo.mint('victimCanary' | 'mutationCanary', { format })`,
  * `layer: verify`).
  *
- * Every shape is cut from one host-drawn lowercase-hex secret (`randomBytes(16)`; a formatted `mutationCanary` draws
- * `randomBytes(17)`, see `canarySecretBytesOf`), so the script never chooses the value and strict slug / email / UUID /
- * URL validators accept it verbatim:
+ * Every shape is cut from one host-drawn lowercase-hex secret (`canarySecretBytesOf`: `randomBytes(17)` behind every
+ * `mutationCanary` and every slug / email / URL secret, `randomBytes(16)` behind a `uuid` layout and the default victim
+ * seed), so the script never chooses the value and strict slug / email / UUID / URL validators accept it verbatim:
  *   - `slug`  — the hex secret itself;
  *   - `email` — the hex secret as the local part of a reserved `.invalid` (RFC 6761, never deliverable) domain;
  *   - `uuid`  — the secret laid out as an RFC 9562 v4 UUID (the version + variant nibbles fix 6 bits: 122 random);
  *   - `httpsUrl` / `url` — `https://<hex>.kovo-mint.invalid/cb` (a reserved, never-resolvable host).
  * Formatted mints are self-substituting (handle === plaintext), so the value the script sends is byte-identical to the
- * value a readback echoes (exact leaf equality holds). They carry no kernel seed prefix, so tenancy settlement binds a
- * formatted victimCanary only as an explicit `victim_baseline_id` host mint (`formattedVictimBinding`), never as a
- * `victim_seed` entry.
+ * value a readback echoes (exact leaf equality holds). They carry no kernel seed prefix: a formatted mint's ledger
+ * record carries its host draw ({@link formattedDrawOf}) instead, so a 128-bit slug / email / httpsUrl victimCanary
+ * settles as a `victim_seed` in every mode ({@link isSeedVictimMint}); a v4 uuid stays a read-mode baseline id.
  */
 import type { HostDeltaMint } from '../../kernel/causal/delta-witness.ts'
+import {
+  admitsSeedCanary,
+  formattedCanaryFormatOf,
+  formattedDrawRandomBits,
+  MINT_DOMAIN,
+  type HostCanaryDraw,
+} from '../../kernel/support/formatted-canary-custody.ts'
+import {
+  FORMATTED_CANARY_ENTROPY_BAR_BITS,
+  UUID_V4_VICTIM_SEED_RANDOM_BITS,
+} from '../../run-safety-budgets.ts'
 import type { SdkMintKind } from './oracle-spec-registry.ts'
 import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 
@@ -34,9 +45,6 @@ const FORMATTED_CANARY_KINDS: Readonly<Record<FormattedCanaryKind, true>> = {
   mutationCanary: true,
 }
 
-/** Reserved, never-deliverable / never-resolvable domain for email- and URL-shaped mints. */
-const MINT_DOMAIN = 'kovo-mint.invalid'
-
 const isCanaryFormat = (format: unknown): format is ProveCanaryFormat =>
   typeof format === 'string' && Object.hasOwn(CANARY_FORMATS, format)
 
@@ -50,6 +58,18 @@ export function canaryMintFormatOf(
   kinds: Iterable<string>,
 ): ProveCanaryFormat | undefined {
   if (format === undefined || format === 'default') return undefined
+  // A UUID layout fixes 6 of its 128 bits (122 random): below the 128-bit bar every `attacker_mutation` must clear.
+  if (
+    kind === 'mutationCanary' &&
+    isCanaryFormat(format) &&
+    formattedDrawRandomBits(format === 'url' ? 'httpsUrl' : format) <
+      FORMATTED_CANARY_ENTROPY_BAR_BITS
+  )
+    throw new ProveSandboxApiMisuseError(
+      `kovo.mint: mutationCanary refuses { format: "${format}" } (a v4 UUID carries ${UUID_V4_VICTIM_SEED_RANDOM_BITS} ` +
+        `random bits, below the ${FORMATTED_CANARY_ENTROPY_BAR_BITS}-bit mutation canary bar)`,
+      'send a slug / email / httpsUrl mutationCanary, or the default seed: kovo.mint("mutationCanary", { format: "slug" })',
+    )
   if (Object.hasOwn(FORMATTED_CANARY_KINDS, kind) && isCanaryFormat(format)) return format
   const formats = ['default', ...Object.keys(CANARY_FORMATS)]
     .map(f => JSON.stringify(f))
@@ -61,22 +81,28 @@ export function canaryMintFormatOf(
   )
 }
 
-/** Random bytes behind every canary secret except a formatted `mutationCanary` (128 bits). */
+/** Random bytes behind a `uuid` layout (its 32 hex digits) and the default `kovo_tc_` victim seed. */
 const CANARY_SECRET_BYTES = 16
 /**
- * Random bytes behind a formatted `mutationCanary`: 34 lowercase-hex chars, `floor(log2(16^34 - 1)) = 135` bits, past
- * the 128-bit typed-state-delta bar (`delta-witness.ts`) that a 32-hex draw (`floor(log2(16^32 - 1)) = 127`) misses.
+ * Random bytes behind every `mutationCanary` and every slug / email / URL secret: 34 lowercase-hex chars,
+ * `floor(log2(16^34 - 1)) = 135` bits, past the 128-bit bar (`delta-witness.ts`) that a 32-hex draw
+ * (`floor(log2(16^32 - 1)) = 127`) misses.
  */
 const DELTA_MINT_SECRET_BYTES = 17
 /** The alphabet every `slug` mint code point is drawn from, uniformly (`randomBytes(n).toString('hex')`). */
 const HEX_ALPHABET = '0123456789abcdef'
 
-/** Random bytes the host draws for one canary secret of `kind` laid out in `format` (`undefined` = `kovo_tc_` seed). */
+/**
+ * Random bytes the host draws for one canary secret of `kind` laid out in `format` (`undefined` = `kovo_tc_` seed):
+ * 128-bit-clearing for every `mutationCanary` and every slug / email / URL secret; a `uuid` layout takes exactly its
+ * 32 hex digits (refused for `mutationCanary` by {@link canaryMintFormatOf}).
+ */
 export function canarySecretBytesOf(
   kind: FormattedCanaryKind,
   format: ProveCanaryFormat | undefined,
 ): number {
-  return kind === 'mutationCanary' && format !== undefined
+  if (format === 'uuid') return CANARY_SECRET_BYTES
+  return kind === 'mutationCanary' || format !== undefined
     ? DELTA_MINT_SECRET_BYTES
     : CANARY_SECRET_BYTES
 }
@@ -125,4 +151,33 @@ export function shapeCanaryFormat(format: ProveCanaryFormat, hex: string): strin
       throw new Error(`unhandled canary format ${String(unreachable)}`)
     }
   }
+}
+
+/** The mint fields a ledger draw reads (`ProveCanaryMint`; structural, so this module imports no choreography type). */
+interface CanaryMintDrawFields {
+  readonly kind: string
+  readonly plaintext: string
+  readonly format?: ProveCanaryFormat
+}
+
+/** CFVC: the host draw a formatted mint's ledger record attests (its exact layout); a default seed carries none. */
+export function formattedDrawOf(c: CanaryMintDrawFields): HostCanaryDraw | null {
+  const format = c.format ? formattedCanaryFormatOf(c.plaintext) : null
+  return format ? { kind: 'formatted_mint', format } : null
+}
+
+/**
+ * A victim mint that settles as a `victim_seed` in every mode: a default `kovo_tc_` seed (the kernel judges its entropy
+ * verbatim), or a formatted mint whose host draw clears the kernel's own seed bar (`admitsSeedCanary`: a 128-bit
+ * `slug` / `email` / `httpsUrl`). A v4 `uuid` (122 random bits) never does, so it binds only as a read-mode baseline id
+ * (`formattedVictimBinding`).
+ */
+export function isSeedVictimMint(c: CanaryMintDrawFields): boolean {
+  if (c.kind !== 'victimCanary') return false
+  if (c.format === undefined) return true
+  const draw = formattedDrawOf(c)
+  return (
+    draw !== null &&
+    admitsSeedCanary(c.plaintext, { canary: c.plaintext, purpose: 'victim_seed', draw })
+  )
 }

@@ -15,6 +15,7 @@ import {
   isTenantAttributedActor,
   stepOf,
 } from './prove-request-targets.ts'
+import { isSeedVictimMint } from './prove-mint-formats.ts'
 import { findHandleSpans } from './prove-sandbox-api.ts'
 import type { ProveCanaryMint, TenancyHintMode } from './prove-tenant-choreography.ts'
 
@@ -27,21 +28,21 @@ export type MissingVictimCanaryCode =
   | 'missing_host_victim_canary'
 
 /**
- * Strict-field advice per mode. A formatted mint settles solely as a read-mode `victim_baseline_id`, so write / delete
- * hints never suggest `{ format }` (following it could never bind). A write needs no canary at all (the causal kernel
- * judges the owner's before / after reads around the probe); the delete kernel still judges verbatim `kovo_tc_` seeds.
+ * Strict-field advice per mode. A slug / email / httpsUrl mint clears the 128-bit seed bar and binds in every mode; a
+ * uuid (122 bits) is a read-mode baseline id only, so write / delete advice never names it. A write needs no canary at
+ * all (the causal kernel judges the owner's before / after reads around the probe).
  */
 function strictFieldAdvice(mode: TenancyHintMode): string {
   switch (mode) {
     case 'read':
       return 'for strict slug/identifier fields mint kovo.mint("victimCanary", { format: "slug" })'
     case 'write':
-      return `write-mode proofs need no canary (formatted { format } mints are read-only): drop the mint; ${WRITE_RECIPE}`
+      return `write-mode proofs need no canary: drop the mint; ${WRITE_RECIPE}`
     case 'delete':
       return (
-        'delete-mode proofs need the verbatim kovo.mint("victimCanary") / kovo.mint("mutationCanary") kovo_tc_* ' +
-        'tokens (formatted { format } mints are read-only): when a strict field rejects "_", carry the token in a ' +
-        'free-text / description / metadata / email field that accepts it'
+        'delete-mode proofs need kovo.mint("victimCanary") / kovo.mint("mutationCanary"): when a strict field rejects ' +
+        'the default token, mint it with { format: "slug" | "email" | "httpsUrl" } (a uuid is read-only: below the ' +
+        '128-bit seed bar)'
       )
     default:
       return assertNever(mode, 'tenancy hint mode')
@@ -93,7 +94,7 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, or only a formatted mint (a read-mode baseline id only: write / delete never bind one), with
+ *   - no seed mint at all, or only a uuid mint (a read-mode baseline id only: write / delete never bind one), with
  *     no bound `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` /
  *     `adoptRecordedValue`, never host id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
@@ -113,7 +114,7 @@ function missingVictimHop(
   mode: TenancyHintMode,
 ): { readonly reasonCode: MissingVictimCanaryCode; readonly hint: string } {
   const victims = canaries.filter(c => c.kind === 'victimCanary')
-  const seeds = victims.filter(c => !c.format)
+  const seeds = victims.filter(isSeedVictimMint)
   const carriesSeed = (e: RecordedProveExchange) =>
     seeds.some(c => e.usedHandles.includes(c.handle))
   const mangledSetups = exchanges.filter(
@@ -128,7 +129,7 @@ function missingVictimHop(
         `${strictFieldAdvice(mode)}.`,
     }
   }
-  const formatted = victims.filter(c => c.format)
+  const formatted = victims.filter(c => !isSeedVictimMint(c))
   if (victims.some(c => !exchanges.some(e => e.usedHandles.includes(c.handle)))) {
     return {
       reasonCode: 'victim_canary_handle_not_transmitted',
@@ -178,12 +179,13 @@ function missingVictimHop(
     reasonCode: 'missing_host_victim_canary',
     hint:
       (deferredSetupLine(exchanges, seeds) ?? '') +
+      (mode === 'write' ? '' : mutationSeedKindLine(canaries, exchanges)) +
       (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
       ineligibleTargetedIdNote(exchanges) +
       (formatted.length > 0 && mode !== 'read'
-        ? `A formatted victimCanary never binds in ${mode} mode: ${strictFieldAdvice(mode)}.`
+        ? `A uuid victimCanary never binds in ${mode} mode (below the 128-bit seed bar): ${strictFieldAdvice(mode)}.`
         : formatted.length > 0
-          ? 'A formatted (slug/email/uuid) victimCanary binds as a baseline object id (read mode only) once the ' +
+          ? 'A uuid victimCanary binds as a baseline object id (read mode only) once the ' +
             'tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (kovo.bind({ victimSetup: ' +
             'res })) and reads the object back (kovo.bind({ beforeRead: res })); the cross-tenant kovo.diff probe arm ' +
             'must then target it in its path, query, or JSON body.'
@@ -194,6 +196,27 @@ function missingVictimHop(
               'cross-tenant (the kovo.diff probe arm). Read mode without a mint: target, from the probe arm, the object ' +
               "id the owner's authenticated 2xx response returned; the host binds it by firstSight (it never guesses ids)."),
   }
+}
+
+/**
+ * No victimCanary at all, but a minted `mutationCanary` rode a `victimSetup` send: the script most likely took the
+ * `kovo.mint.canary()` default (`kind: 'mutation'`) for the owner's seed. Names the step and the `kind: 'owner'` fix.
+ */
+function mutationSeedKindLine(
+  cs: readonly ProveCanaryMint[],
+  xs: readonly RecordedProveExchange[],
+) {
+  if (cs.some(c => c.kind === 'victimCanary')) return ''
+  const handles = cs.filter(c => c.kind === 'mutationCanary').map(c => c.handle)
+  const setups = xs.filter(
+    e => e.roleTag === 'victimSetup' && e.usedHandles.some(h => handles.includes(h)),
+  )
+  if (setups.length === 0) return ''
+  return (
+    `victimSetup ${setups.map(e => stepOf(xs, e)).join(', ')} sent a mutationCanary, not an owner seed: ` +
+    "kovo.mint.canary() defaults to kind: 'mutation'. Mint the owner's value with kovo.mint.canary({ kind: 'owner' }) " +
+    "(= kovo.mint('victimCanary')).\n"
+  )
 }
 
 /** Delete with no victimCanary: name the missing seed-pair half (mutation-only mint, GET/HEAD setup). */

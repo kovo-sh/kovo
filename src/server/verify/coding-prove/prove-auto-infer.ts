@@ -55,7 +55,11 @@ import {
 } from './prove-request-targets.ts'
 import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { rejectedSettlement } from './prove-terminal-evidence.ts'
-import { adoptGetFallbackBinding, bindVictimCanary } from './prove-tenant-choreography.ts'
+import {
+  adoptGetFallbackBinding,
+  bindVictimCanary,
+  readSeedOf,
+} from './prove-tenant-choreography.ts'
 
 /** The response plane whose exact slot first showed the id. */
 export type FirstSightSourcePlane = 'json_leaf' | 'location' | 'html_attr'
@@ -434,9 +438,12 @@ function firstSightSuppliesBaseline(
   state: Pick<RoundState, 'exchanges' | 'canaries'>,
   fed: readonly ProveAdoptedValue[],
 ): boolean {
-  const seedMint = bindVictimCanary(
-    state.canaries.map(c => ({ ...c })),
+  const seedMint = readSeedOf(
     state.exchanges,
+    bindVictimCanary(
+      state.canaries.map(c => ({ ...c })),
+      state.exchanges,
+    ),
   )
   return !seedMint || adoptGetFallbackBinding(state.exchanges, fed, seedMint) !== null
 }

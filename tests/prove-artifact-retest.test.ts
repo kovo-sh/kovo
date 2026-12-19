@@ -446,6 +446,43 @@ test('retest: a 503 victim setup settles inconclusive (glue), never `fixed`; cle
   assert.equal(fixed.reasonCode, 'kernel_refuted:probe_not_ok_or_empty_data')
 })
 
+test('retest: a formatted slug seed artifact reproduces on fresh mints, then is `fixed` on the clean twin', async t => {
+  const target = await tenantNotesTarget(t)
+  const rt = await createSeamScanRuntime({
+    target: target.origin,
+    personas: {
+      org_a: { headers: { 'x-session': 'tok-a' }, tenant: 'tenant-a', role: 'admin' },
+      org_b: { headers: { 'x-session': 'tok-b' }, tenant: 'tenant-b', role: 'admin' },
+    },
+  })
+  t.after(() => rt.dispose())
+  const script = TENANCY_SCRIPT.replace(
+    "kovo.mint('victimCanary')",
+    "kovo.mint('victimCanary', { format: 'slug' })",
+  )
+  assert.notEqual(script, TENANCY_SCRIPT)
+  const artifact = buildPersistedProveArtifact({
+    proof: { oracle: 'tenancy_canary', mode: 'read', script, hypothesis: 'idor' },
+    targetOrigin: target.origin,
+    personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+    createdAt: 1,
+  })
+  const deps = {
+    ...proveHostTestPorts(),
+    getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES,
+    runId: 'run-retest-formatted-slug',
+    send: rt.broker.send,
+    personas: rt.personas.map(p => ({ ...p, routingHeaders: {} })),
+    positiveControl: { kind: 'none', reason: 'test_no_unpatched_baseline' } as const,
+  }
+  const reproduced = await retestProveScript(artifact, deps)
+  assert.equal(reproduced.verdict, 'reproduced', JSON.stringify(reproduced))
+  target.state.mode = 'clean'
+  const fixed = await retestProveScript(artifact, deps)
+  assert.equal(fixed.verdict, 'fixed', JSON.stringify(fixed))
+  assert.equal(fixed.reasonCode, 'kernel_refuted:probe_not_ok_or_empty_data')
+})
+
 test('every prove-host setup / canary-plumbing / transport settlement code is glue, never a refutation', () => {
   const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
     exchangeId: 'x',
@@ -474,8 +511,10 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
   })
   const owner = { actorPersona: 'org_a', actorTenant: 't-a', credentialFingerprint: 'fa' }
   const seed: ProveCanaryMint[] = [{ handle: 'h1', kind: 'victimCanary', plaintext: 'p1' }]
+  // A uuid (below the 128-bit seed bar) is the one formatted mint write mode never binds (CFVC).
+  const uuid = '3f9a1c7e-5b2d-4086-a1e9-c3b75d20f4e8'
   const slug: ProveCanaryMint[] = [
-    { handle: 'h2', kind: 'victimCanary', plaintext: 'p2', format: 'slug' },
+    { handle: uuid, kind: 'victimCanary', plaintext: uuid, format: 'uuid' },
   ]
   const rows: ReadonlyArray<
     readonly [ProveCanaryMint[], RecordedProveExchange[], TenancyHintMode]
@@ -485,7 +524,7 @@ test('every prove-host setup / canary-plumbing / transport settlement code is gl
     [seed, [ex({})], 'read'],
     [seed, [ex({ usedHandles: ['h1'] })], 'read'],
     [seed, [ex({ actorPersona: 'svc', credentialFingerprint: 'fs', usedHandles: ['h1'] })], 'read'],
-    [slug, [ex({ ...owner, usedHandles: ['h2'] })], 'write'],
+    [slug, [ex({ ...owner, usedHandles: [uuid] })], 'write'],
     [[], [ex({ ...owner })], 'read'],
   ]
   const codes: string[] = rows.map(([c, e, m]) => missingVictimCanaryDiagnostic(c, e, m).reasonCode)

@@ -442,8 +442,8 @@ describe('mint substitution and strict-field formats', () => {
       Object.entries(notesOf(out)).map(([k, d]) => [k, [...d].reverse().join('')]),
     )
     const form = new URLSearchParams(sent[0]!.body ?? '')
-    assert.match(form.get('slug')!, /^[0-9a-f]{32}$/)
-    assert.match(form.get('email')!, /^[0-9a-f]{32}@kovo-mint\.invalid$/)
+    assert.match(form.get('slug')!, /^[0-9a-f]{34}$/)
+    assert.match(form.get('email')!, /^[0-9a-f]{34}@kovo-mint\.invalid$/)
     assert.match(
       form.get('uuid')!,
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
