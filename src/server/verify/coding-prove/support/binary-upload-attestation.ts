@@ -11,7 +11,7 @@
  * window of each view's decoded spellings (the kernel's own `decodedPlaneSpellings`), never the bytes themselves.
  */
 import { inflateRawSync } from 'node:zlib'
-import { isHighEntropyTenancyCanary } from '../../../kernel/support/entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from '../../../kernel/support/value-provenance.ts'
 import {
   CANARY_WINDOW_CHARS,
   canaryWindowDigest,
