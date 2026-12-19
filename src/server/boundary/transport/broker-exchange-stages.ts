@@ -85,11 +85,10 @@ import {
   type SessionEndCustody,
   type SessionEndRequest,
   sessionEndBodyOf,
-  unboundRequestAccountCustody,
   UNHELD_ISOLATED_REVOCATION,
 } from './session-end-carriers.ts'
 import type { AccountCustody } from './broker-session-generations.ts'
-import { personaHopAccountCustody } from './isolated-login-provenance.ts'
+import { brokerHopAccountCustody } from './broker-hop-account-custody.ts'
 import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -386,41 +385,18 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     request: SessionEndRequest,
     carriesPersona: boolean,
   ): AccountCustody {
-    const runKey = this.resolveScopeRunKey(req, grant)
     const { isolatedKey, personaHeaders: sessionHeaders } = s.effectivePersona
-    const personaHandle = s.personaHandle ?? ''
-    if (carriesPersona)
-      return personaHopAccountCustody({
-        generation:
-          isolatedKey && personaHandle
-            ? this.isolatedSessions.generationOf(
-                runKey,
-                isolatedKey,
-                personaHandle,
-                s.initialOrigin,
-              )
-            : null,
-        ...{ personaHandle, sessionHeaders, hostCustody: this.hopHostCustody(s, req, grant) },
-        sharedPrincipalIds: this.authCustody.selfPrincipals.attestedPrincipalIds(runKey),
-        roundGenerations: isolatedKey
-          ? [...(grant.personas?.keys() ?? [])]
-              .filter(handle => handle !== personaHandle)
-              .flatMap(handle => {
-                const g = this.isolatedSessions.generationOf(
-                  runKey,
-                  isolatedKey,
-                  handle,
-                  s.initialOrigin,
-                )
-                return g === null ? [] : [g]
-              })
-          : [],
-      })
-    const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(
-      runKey,
-      s.url.pathname,
-    )
-    return unboundRequestAccountCustody(request, this.hopHostCustody(s, req, grant), shared)
+    const hop = {
+      ...{ runKey: this.resolveScopeRunKey(req, grant), isolatedKey, sessionHeaders },
+      ...{
+        personaHandle: s.personaHandle ?? '',
+        origin: s.initialOrigin,
+        pathname: s.url.pathname,
+      },
+      hostCustody: this.hopHostCustody(s, req, grant),
+    }
+    const deps = { isolatedSessions: this.isolatedSessions, authCustody: this.authCustody }
+    return brokerHopAccountCustody(deps, grant, hop, request, carriesPersona)
   }
 
   /**
