@@ -20,7 +20,13 @@
  */
 
 /** Probed node state (pool-scheduler probeLocal / probeRemote); only the fields read here are typed. */
-export type PoolNode = { name: string; benchmarkProcs?: number | null; [field: string]: unknown }
+export type PoolNode = {
+  name: string
+  benchmarkProcs?: number | null
+  /** Phantom live leases of a soft placement affinity (codex-headroom-spill `withCodexSoftAffinity`). */
+  softAffinityLeases?: number
+  [field: string]: unknown
+}
 /** In-flight fold of one node (pool-headroom leaseInflight). */
 export type Inflight = { cores: number; ramGb: number; jobs: number }
 type Headroom = { usableCores: number; usableRamGb: number; effectiveFreeRatio: number }
@@ -146,7 +152,8 @@ export function parseBenchmarkField(value: number): number | null {
 
 /**
  * Rank penalty (headroom ratio) of `node` for `jobKind` given its live in-flight fold `{ jobs }` among `nodeCount`
- * candidates: lease spread + container occupancy (every kind) + benchmark aversion (BENCHMARK_AVERSE_KINDS).
+ * candidates: lease spread (live leases plus the node's soft-affinity `softAffinityLeases`) + container occupancy
+ * (every kind) + benchmark aversion (BENCHMARK_AVERSE_KINDS).
  */
 export function placementRankPenalty(
   node: PoolNode,
@@ -154,7 +161,7 @@ export function placementRankPenalty(
   inflight: Inflight | undefined,
   nodeCount: number,
 ): number {
-  const leases = Number(inflight?.jobs) || 0
+  const leases = (Number(inflight?.jobs) || 0) + (finiteNum(node?.softAffinityLeases) ?? 0)
   const bench = BENCHMARK_AVERSE_KINDS.some(k => k === jobKind)
     ? Number(node?.benchmarkProcs) || 0
     : 0
