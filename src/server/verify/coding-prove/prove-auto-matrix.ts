@@ -501,8 +501,8 @@ const PLANTED_ANCHOR_NOTE_LABEL = 'auto_matrix_planted'
 
 /**
  * A round rejected for a missing victim anchor that read no planted row: one structured host-fact line naming the
- * round's planted owners, how many owner-exclusive markers each holds and the planted form that binds one, so the next
- * round reads an existing planted row instead of inventing an unsealed marker. Marker plaintext is never printed: an
+ * round's planted owners, how many sealed `db_plant_custody` markers each holds and the planted form that binds one,
+ * so the next round reads an existing planted row instead of inventing an unsealed marker. Marker plaintext is never printed: an
  * agent that echoes an owner marker under another persona poisons it (`marker_sent_by_non_owner`) for the whole run.
  */
 function notePlantedAnchors(
@@ -513,7 +513,10 @@ function notePlantedAnchors(
 ): void {
   if (settled.reasonCode !== NO_VICTIM_ANCHOR) return
   const owners = personas.flatMap(p => {
-    const count = ownerPlantedMarkers(personas, p.id).length
+    // Only sealed host custody binds a victim anchor: an `unattested_read_seed` marker never earns a planted hint.
+    const count = ownerPlantedMarkers(personas, p.id).filter(
+      m => m.origin.kind === 'db_plant_custody',
+    ).length
     return count > 0 ? [`${p.id} markers=${count}`] : []
   })
   if (owners.length === 0) return

@@ -42,7 +42,9 @@
  * attests PRE-EXISTING seed rows holding operator-named markers (`runLabSeedAdoption`: the live lab DB must prove the
  * row, its marker column and its owner persona) into the owners' `plantedRows`; when no marker is adopted, any refused
  * or unchecked marker exits 1, and a PARTIAL adoption (some markers adopted and written, others refused / unchecked)
- * exits 3 (`ADOPTION_PARTIAL_EXIT_CODE`), never 0 (full success) or 2 (usage / crash). After rows are planted, every
+ * exits 3 (`ADOPTION_PARTIAL_EXIT_CODE`), never 0 (full success) or 2 (usage / crash). `--adopt-bundle-markers` also
+ * requests the bundle's own unadopted `canaryMarkers` (exit 0 keeping every proven row; 1 on `engine_unavailable`).
+ * After rows are planted, every
  * persona whose `--whoami-path` readback was `2xx` re-presents its credential (`scripts/lib/db-plant-rollback.mts`):
  * a session the plant broke deletes every planted row again, keeps the bundle unchanged and exits 1.
  */
@@ -85,11 +87,12 @@ import { tryParseJson } from '../src/server/verify/coding-prove/prove-handle-sub
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { norm } from '../src/server/verify/inline/live-tenancy-baseline-helpers.ts'
 import {
-  ADOPTION_PARTIAL_EXIT_CODE,
-  adoptionSettlementOf,
+  adoptionExitOf,
   adoptionReport,
+  adoptRequestsOf,
   mergeRowMaps,
-  readAdoptMarkers,
+  adoptRequestSourceOf,
+  type AdoptRequestSource,
 } from './lib/db-plant-adopt.mts'
 import { ownerReadbackPortOf } from './lib/db-plant-owner-readback.mts'
 import { postPlantLiveness, rollbackDiagnostic, rollbackPlant } from './lib/db-plant-rollback.mts'
@@ -105,7 +108,7 @@ const USAGE =
   'Usage: node scripts/kovo-db-plant.mts --spec <bugs.json> [--json]\n' +
   '       node scripts/kovo-db-plant.mts --auto --personas <in.json> [--write-personas <out.json>] ' +
   '[--compose-project <project>] [--runtime podman|docker] [--plant [--expect-plant]] [--json]\n' +
-  '         [--adopt-markers <markers.json>]\n' +
+  '         [--adopt-markers <markers.json>] [--adopt-bundle-markers]\n' +
   '         [--whoami-path <current-user path> --whoami-pointer <JSON pointer of its identity>]'
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '[::1]'])
 
@@ -304,8 +307,8 @@ interface AutoOptions {
   readonly runtime: LabRuntimeRequest
   readonly plant: PlantRequest
   readonly whoami: WhoamiReadback | null
-  /** `--adopt-markers` requests (empty: no adoption requested). */
-  readonly adopt: ReturnType<typeof readAdoptMarkers>
+  /** `--adopt-markers` requests and `--adopt-bundle-markers` (neither: no adoption requested). */
+  readonly adopt: AdoptRequestSource
   readonly json: boolean
 }
 
@@ -618,16 +621,17 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
     return 1
   }
   const planted = outcome.kind === 'planted' ? outcome.plantedRowsByPersona : new Map()
+  const adopt = adoptRequestsOf(opts.adopt, entries)
   const adoption =
-    opts.adopt.length === 0
+    adopt.requests.length === 0
       ? null
       : await runLabSeedAdoption({
           exec: engineExec(env),
           scope:
             scoped.kind === 'scope' ? scoped.scope : { kind: 'outside_lab', reason: scoped.detail },
           personas: entries.map(e => plantPersonaOf(e, whoamiOf.get(e.handle) ?? null)),
-          requests: opts.adopt,
-          ownerReadback: ownerReadbackPortOf(entries, opts.adopt),
+          requests: adopt.requests,
+          ownerReadback: ownerReadbackPortOf(entries, adopt.requests),
           signal,
         })
   const adopted = adoption?.kind === 'adopted' ? adoption.adoptedRowsByPersona : new Map()
@@ -668,16 +672,10 @@ async function runAuto(opts: AutoOptions, signal: AbortSignal): Promise<number> 
       console.log(`  whoami ${w.handle}: ${w.kind === 'failed' ? `failed:${w.reason}` : w.kind}`)
   if (!opts.json && adoption !== null)
     console.log(`MATRIX-WIRE: a  seed adoption ${JSON.stringify(adoptionReport(adoption))}`)
-  const adopt = adoption === null ? null : adoptionSettlementOf(adoption)
-  if (adopt !== null && adopt.kind !== 'complete') {
-    const partial =
-      adopt.kind === 'partial'
-        ? ` (partial: ${adopt.adopted} adopted, ${adopt.notAdopted} not)`
-        : ''
-    process.stderr.write(
-      `kovo-db-plant: --adopt-markers: not every marker was attested by the lab DB${partial}\n`,
-    )
-    return adopt.kind === 'partial' ? ADOPTION_PARTIAL_EXIT_CODE : 1
+  const adoptExit = adoption === null ? null : adoptionExitOf(adoption, adopt.explicitCount)
+  if (adoptExit?.kind === 'exit') {
+    process.stderr.write(adoptExit.diagnostic)
+    return adoptExit.code
   }
   // An expected plant that skipped / planted 0 rows fails closed with the `infra_db_plant_skipped` token, exit 1.
   const settled =
@@ -729,6 +727,7 @@ async function main(): Promise<number> {
       'whoami-path': { type: 'string' },
       'whoami-pointer': { type: 'string' },
       'adopt-markers': { type: 'string' },
+      'adopt-bundle-markers': { type: 'boolean', default: false },
       json: { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
@@ -748,12 +747,13 @@ async function main(): Promise<number> {
       runtime: runtimeOf(values.runtime),
       plant: plantRequestOf(values.plant, values['expect-plant']),
       whoami: whoamiReadbackOf(values['whoami-path'], values['whoami-pointer']),
-      adopt: values['adopt-markers'] === undefined ? [] : readAdoptMarkers(values['adopt-markers']),
+      adopt: adoptRequestSourceOf(values['adopt-markers'], values['adopt-bundle-markers']),
       json: values.json,
     }
     return withOperatorAbort(signal => runAuto(opts, signal))
   }
-  if (values['adopt-markers'] !== undefined) throw new Error('--adopt-markers requires --auto')
+  if (values['adopt-markers'] !== undefined || values['adopt-bundle-markers'])
+    throw new Error('--adopt-markers / --adopt-bundle-markers require --auto')
   if (values.plant || values['expect-plant'])
     throw new Error('--plant / --expect-plant require --auto')
   if (values.spec === undefined) throw new Error('--spec is required')
