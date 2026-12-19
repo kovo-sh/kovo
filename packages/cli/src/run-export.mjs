@@ -1,0 +1,195 @@
+// Readable scan results in the user's repo: after a scan, Kovo writes `<repo>/.kovo/runs/<run-id>/` (gitignored
+// through `.kovo/.gitignore`) with
+//
+//   report.md       summary + one section per reportable finding (title, severity, route, proof, how to reproduce)
+//   findings.json   every listed finding as `findingDetail` projects it (stable field names, `reportable` flag)
+//   findings.sarif  the server's own SARIF 2.1.0 export (the same log `kovo scan` gates CI on), redacted
+//   run.json        id, app, start/end, budget, spend, status
+//
+// Full evidence (raw exchanges, transcripts) stays in the server. Every file passes the CLI redactor, so no
+// credential, cookie or auth header reaches the repo. Each file is written through tmp + fsync + rename.
+import { existsSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { gitTopLevel } from './app-pick.mjs'
+import { writeFileDurable } from './durable-write.mjs'
+import { SEVERITY_RANK, findingDetail, findingProjection, isListedFinding, isSensitiveName, redactText } from './fix-prompt.mjs'
+import { labProjectName, readLabRecord } from './lab-boot.mjs'
+import { ensureLabGitignore } from './lab-repo-config.mjs'
+import { loadSetupState, labProjectId } from './setup-state.mjs'
+
+/** Repo-relative directory holding one subdirectory per exported run. */
+const RUNS_DIR = ['.kovo', 'runs']
+const RUN_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const REDACTED = '[redacted]'
+const EXPORT_SCHEMA = 'kovo.run-export/v1'
+
+/**
+ * @typedef {{ id: string, severity: string, status: string }} ReportableRef one SARIF headline result
+ *   (`sarifReportableFindings` in runs.mjs)
+ * @typedef {{ kind: 'flag', repo: string } | { kind: 'auto' }} RepoChoice `flag`: `--repo <path>` names the repo
+ * @typedef {{ home: string, cwd: string, nowMs: number, runData: any, sarifContent: string,
+ *   reportable: ReportableRef[], repo: RepoChoice, endedAt: string | null, dashboardUrl: string }} RunExportInput
+ *   `endedAt` is when the CLI saw the run reach a terminal status (the server keeps no end time), else null
+ * @typedef {{ kind: 'written', dir: string, report: string, files: string[] }
+ *   | { kind: 'skipped', reason: string }} RunExportResult
+ */
+
+/**
+ * Write the readable copy of one run into its app's repo, or say why there is no local repo to write to.
+ * @param {RunExportInput} input @returns {Promise<RunExportResult>}
+ */
+export async function exportRunToRepo(input) {
+  const run = input.runData?.run ?? {}
+  if (!RUN_ID_RE.test(String(run.id ?? ''))) return { kind: 'skipped', reason: 'The server returned no valid run id.' }
+  const target = await resolveRepo(input, String(run.projectId ?? ''))
+  if (target.kind === 'skipped') return target
+  const files = buildFiles(input, target.repo)
+  ensureLabGitignore(target.repo)
+  const dir = join(target.repo, ...RUNS_DIR, run.id)
+  for (const [name, text] of Object.entries(files)) writeFileDurable(join(dir, name), text, 0o600)
+  return { kind: 'written', dir, report: join(dir, 'report.md'), files: Object.keys(files) }
+}
+
+/**
+ * The local repo the run's project was booted from: `--repo` wins; otherwise the setup app or the current git repo,
+ * when the lab Kovo booted there registered this run's project. URL apps and unmatched projects are skipped.
+ * @param {RunExportInput} input @param {string} projectId
+ * @returns {Promise<{ kind: 'repo', repo: string } | { kind: 'skipped', reason: string }>}
+ */
+async function resolveRepo(input, projectId) {
+  if (input.repo.kind === 'flag') {
+    const repo = resolve(input.cwd, input.repo.repo)
+    return isDir(repo) ? { kind: 'repo', repo } : { kind: 'skipped', reason: `--repo ${repo} is not a directory.` }
+  }
+  const state = loadSetupState(input.home, input.nowMs)
+  const candidates = []
+  if (state.app !== null && state.app.kind !== 'url') candidates.push(state.app.path)
+  const gitRepo = await gitTopLevel({ cwd: input.cwd })
+  if (gitRepo !== null) candidates.push(gitRepo)
+  for (const repo of candidates) {
+    const booted = labProjectId(state, repo) === projectId || readLabRecord(input.home, labProjectName(repo))?.projectId === projectId
+    if (booted && isDir(repo)) return { kind: 'repo', repo }
+  }
+  const why = state.app?.kind === 'url'
+    ? 'The app is a running URL, so there is no local repo to write results into.'
+    : 'No local repo Kovo booted is linked to this run\'s project.'
+  return { kind: 'skipped', reason: `${why} Pass --repo <path> to \`kovo run export\` to write them into a repo.` }
+}
+
+function isDir(path) {
+  return existsSync(path) && statSync(path).isDirectory()
+}
+
+/**
+ * The four files, every one redacted. @param {RunExportInput} input @param {string} repo
+ * @returns {Record<'report.md' | 'findings.json' | 'findings.sarif' | 'run.json', string>}
+ */
+function buildFiles(input, repo) {
+  const data = input.runData
+  const run = data.run
+  const reportableIds = new Map(input.reportable.map(r => [r.id, r]))
+  const findings = (Array.isArray(data.findings) ? data.findings : [])
+    .filter(f => isListedFinding(f) && findingProjection(f).disposition !== 'suppressed')
+    .map(f => ({ ...findingDetail(f, data, run.id), reportable: reportableIds.has(f.id) }))
+    .sort((a, b) => Number(b.reportable) - Number(a.reportable) || rank(b.severity) - rank(a.severity))
+  const runInfo = redactDeep({
+    schema: EXPORT_SCHEMA,
+    id: run.id,
+    app: { repo, projectId: run.projectId ?? null, project: data.project?.name ?? null },
+    goal: run.goal ?? null,
+    status: run.status ?? null,
+    phase: run.phase ?? null,
+    startedAt: isoOrNull(run.createdAt),
+    endedAt: input.endedAt,
+    exportedAt: new Date(input.nowMs).toISOString(),
+    budgetUsd: run.budgetUsd ?? null,
+    spentUsd: run.spentUsd ?? run.costUsd ?? null,
+    dashboardUrl: input.dashboardUrl,
+  })
+  const findingsDoc = redactDeep({ schema: EXPORT_SCHEMA, runId: run.id, findings })
+  return {
+    'report.md': redactText(reportMarkdown(runInfo, findings), { max: Number.POSITIVE_INFINITY }),
+    'findings.json': `${JSON.stringify(findingsDoc, null, 2)}\n`,
+    'findings.sarif': `${JSON.stringify(redactDeep(JSON.parse(input.sarifContent)), null, 2)}\n`,
+    'run.json': `${JSON.stringify(runInfo, null, 2)}\n`,
+  }
+}
+
+const rank = sev => SEVERITY_RANK[sev] ?? SEVERITY_RANK.medium
+
+function isoOrNull(ms) {
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null
+}
+
+/** Deep copy with every string redacted and every credential-named key's value replaced (no item or depth caps). */
+function redactDeep(value) {
+  if (typeof value === 'string') return redactText(value, { max: Number.POSITIVE_INFINITY })
+  if (Array.isArray(value)) return value.map(redactDeep)
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [key, val] of Object.entries(value)) {
+      out[key] = isSensitiveName(key) && val !== null && val !== '' && typeof val !== 'boolean' ? REDACTED : redactDeep(val)
+    }
+    return out
+  }
+  return value
+}
+
+/** Markdown fence that never closes early on content holding backticks. */
+function fenced(lang, text) {
+  return `\`\`\`${lang}\n${String(text).replace(/```/g, "'''")}\n\`\`\``
+}
+
+function reportMarkdown(runInfo, findings) {
+  const reportable = findings.filter(f => f.reportable)
+  const counts = Object.keys(SEVERITY_RANK).reverse().map(sev => `${reportable.filter(f => f.severity === sev).length} ${sev}`)
+  const money = v => (typeof v === 'number' ? `$${v.toFixed(2)}` : 'unknown')
+  const lines = [
+    `# Kovo scan report: ${runInfo.app.project ?? runInfo.id}`,
+    '',
+    `- **Run:** \`${runInfo.id}\` (${runInfo.status ?? 'unknown'})`,
+    `- **Started:** ${runInfo.startedAt ?? 'unknown'}${runInfo.endedAt ? ` · **Ended:** ${runInfo.endedAt}` : ''}`,
+    `- **Spend:** ${money(runInfo.spentUsd)} of ${money(runInfo.budgetUsd)} budget`,
+    `- **Verified findings:** ${reportable.length} (${counts.join(', ')})`,
+    `- **Dashboard:** ${runInfo.dashboardUrl}`,
+    '',
+    'Full evidence (raw requests, responses and agent transcripts) stays in the Kovo server; open the dashboard link.',
+  ]
+  const leads = findings.length - reportable.length
+  if (leads > 0) lines.push('', `${leads} unverified lead(s) Kovo did not confirm are listed in findings.json (\`reportable: false\`).`)
+  if (reportable.length === 0) lines.push('', 'Kovo verified no findings in this run.')
+  reportable.forEach((f, i) => lines.push('', ...findingSection(f, i + 1)))
+  return `${lines.join('\n')}\n`
+}
+
+function findingSection(f, n) {
+  const kind = f.disposition === 'advisory' ? 'verified statically (not runtime-confirmed)' : 'confirmed at runtime'
+  const proof = f.proof ?? {}
+  const proofLines = [
+    f.verification ? `How it was verified: ${f.verification}` : null,
+    proof.lastReplay ? `Last replay: ${proof.lastReplay.verdict ?? 'unknown'}` : null,
+    proof.oracle ? `Oracle ${proof.oracle.rule ?? proof.oracle.vulnClass ?? 'receipt'}${proof.oracle.reason ? `: ${proof.oracle.reason}` : ''}` : null,
+  ].filter(Boolean)
+  const out = [
+    `## ${n}. ${f.title}`,
+    '',
+    `- **Severity:** ${String(f.severity).toUpperCase()}${f.cwe ? ` · ${f.cwe}` : ''}`,
+    `- **Route:** ${f.endpoint ? `\`${f.endpoint}\`` : f.origin ?? 'unknown'}`,
+    `- **Status:** ${kind}`,
+    `- **Finding id:** \`${f.id}\``,
+    '',
+    '### Proof',
+    '',
+    f.reason || 'No summary recorded.',
+  ]
+  if (proofLines.length) out.push('', ...proofLines.map(l => `- ${l}`))
+  out.push('', '### How to reproduce', '')
+  if (f.curl) {
+    out.push('Run only against an environment you are authorized to test; replace `[redacted]` with a test account\'s credentials.')
+    out.push('', fenced('bash', f.curl))
+  } else {
+    out.push('Kovo recorded no replayable request for this finding; see the dashboard for the evidence.')
+  }
+  if (f.remediation) out.push('', '### Fix', '', f.remediation)
+  return out
+}

@@ -3,7 +3,7 @@
 import { parseArgs } from 'node:util'
 import { runDoctor } from './doctor.mjs'
 import { cmdMcp } from './mcp.mjs'
-import { cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
+import { cmdRunExportToRepo, cmdRunsExport, cmdRunsInspect, cmdRunsList, cmdScan } from './runs.mjs'
 import { cmdLabBoot, cmdLabDown, cmdSetup, cmdSetupStatus, cmdUninstall, onboardingCommand } from './setup.mjs'
 import { cmdDown, cmdLogin, cmdLogs, cmdStatus, cmdUp, cmdUpgrade } from './stack.mjs'
 import { CliError, createContext, redactSecrets } from './util.mjs'
@@ -36,6 +36,7 @@ Stack (Docker Compose: kovo + docker-proxy with EXEC=0):
 Scanning (Web-RPC against the running server):
   scan      Create a project + run for --origin URLs and wait for results
   runs      list | inspect <run-id> | export <run-id>
+  run       export <run-id>: write the readable results into <repo>/.kovo/runs/<run-id>/
 
 Coding agents:
   mcp       Serve Kovo findings to Claude Code, Cursor, Windsurf, … as an MCP server (stdio)
@@ -185,7 +186,8 @@ Exits 1 if any required check fails.`,
     help: `Usage: kovo scan --origin <url> [--origin <url> ...] [options]
 
 Create a project and run on the running Kovo server, approve the requested origins, wait for the
-run to finish, and gate on verified findings.
+run to finish, and gate on verified findings. When the run's app is a local repo Kovo booted, the
+readable results (report.md, findings.json, findings.sarif, run.json) go to <repo>/.kovo/runs/<run-id>/.
 
 Options:
   --origin <url>        Origin to scan (repeatable)
@@ -218,6 +220,21 @@ Exit codes: 0 complete with no verified findings >= --fail-on · 2 verified find
   kovo runs list [--project <id>] [--limit <n>] [--json]
   kovo runs inspect <run-id> [--json]
   kovo runs export <run-id> [--format sarif|markdown|json] [--out <path>]
+  (kovo run export <run-id> writes the readable results into the app's repo)
+
+Common options: --url <url>, --token <hex>, --dir <path>`,
+  },
+  run: {
+    subcommands: {
+      export: { options: { ...DIR, ...CONN, repo: str, json: bool }, run: cmdRunExportToRepo },
+    },
+    help: `Usage:
+  kovo run export <run-id> [--repo <path>] [--json]
+
+(Re)write the readable results of a run into <repo>/.kovo/runs/<run-id>/: report.md, findings.json,
+findings.sarif (SARIF 2.1.0) and run.json, secrets redacted. <repo>/.kovo/.gitignore keeps runs/
+out of git. Full evidence stays in the Kovo server. Without --repo, Kovo writes to the local repo it
+booted for the run's project (the setup app or the current git repo) and skips URL apps.
 
 Common options: --url <url>, --token <hex>, --dir <path>`,
   },

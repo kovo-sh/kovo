@@ -255,7 +255,8 @@ file instead of asking the user to export them.
 
 On every `kovo lab boot`, Kovo:
 
-- writes `.kovo/.gitignore` with a `.env` line if it has none (the repo's root `.gitignore` is never touched);
+- writes `.kovo/.gitignore` with `.env` and `runs/` lines if they are missing (the repo's root `.gitignore` is never
+  touched);
 - never copies `.kovo/.env` into Kovo's copy of the code, and replaces its values with `[NAME from .kovo/.env]` in
   everything it reports;
 - refuses to boot (`data.stage` `validate`, `data.fixBy` `compose_file`) when a file under `.kovo/` that git would
@@ -466,6 +467,14 @@ answer: pick the matching `Quick`, `Standard` or `Deep` budget chip in the dashb
 `--budget quick|standard|deep` to `kovo scan` (a custom amount is `--budget-usd <n>`, never with `--budget`). The
 `kovo scan --json` output reports the choice in `budget` (`preset` and `usd`). To fix findings with you, add Kovo's MCP server (`kovo mcp`) to
 this coding agent; it lists findings and re-checks each fix.
+
+When a scan of the lab app finishes, Kovo writes readable results into the repo, in `.kovo/runs/<run-id>/`
+(gitignored): `report.md` (summary and one section per finding: severity, route, proof, how to reproduce),
+`findings.json`, `findings.sarif` (SARIF 2.1.0) and `run.json` (status, budget, spend). Secrets are redacted; the
+full evidence stays in the dashboard. `kovo scan --json` reports the result in `export`: when `export.kind` is
+`written`, give the user the `export.report` path in your reply. To (re)write any run, use
+`kovo run export <run-id> --json` (its `data.export.report` is the path); add `--repo <path>` when `export.kind` is
+`skipped` and the user names the repo.
 
 **What the user will see:** the Kovo dashboard, signed in, with their app ready to scan.
 
