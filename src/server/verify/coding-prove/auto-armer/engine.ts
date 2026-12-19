@@ -30,8 +30,8 @@ export function dispatchArmedSettlement<R>(
   switch (plan.kind) {
     case 'resolved':
       onCounter('coding_prove.auto_armer.settlement_dispatched')
-      onCounter(`coding_prove.auto_armer.settlement_dispatched.${plan.route.arm}`)
-      return table[plan.route.arm](plan)
+      onCounter(`coding_prove.auto_armer.settlement_dispatched.${plan.route.settlement}`)
+      return table[plan.route.settlement](plan)
     case 'unrouted':
       onCounter('coding_prove.auto_armer.settlement_dispatched')
       onCounter('coding_prove.auto_armer.settlement_dispatched.unrouted')

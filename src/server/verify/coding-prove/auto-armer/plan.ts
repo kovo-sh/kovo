@@ -1,7 +1,7 @@
 /**
  * Auto-armer plan resolution (`layer: verify`, pure apart from its required counter sink). A proof call's DECLARED
  * oracle resolves to its canonical route (near-miss names to the route-table name their taxonomy class maps to), the
- * route to its generated registry arm, and the (oracle, mode) registry contracts (`oracleModeContractsOf`) gate the
+ * route to its settlement-kind arm, and the (oracle, mode) registry contracts (`oracleModeContractsOf`) gate the
  * host anonymous control: a call none of whose mode contracts reads `+anon` is `declined`, so a kernel that consumes no
  * anonymous control (blind-exec sentinel, egress, OOB custody, timing dose, compute expression, query differential)
  * never receives one.
@@ -14,7 +14,6 @@ import {
   settlementOracleName,
   type ProveOracleDescriptor,
 } from '../prove-oracle-routing.ts'
-import { RESOLVED_ROUTE_ARM_REGISTRY } from './registry.ts'
 import type { AnonControlGate, ArmerCounterSink, AutoArmerPlan } from './types.ts'
 
 const PLAN_RESOLVED_COUNTER = 'coding_prove.auto_armer.plan_resolved'
@@ -49,13 +48,12 @@ export function resolveAutoArmerPlan(
 ): AutoArmerPlan {
   const oracle = settlementOracleName(call.oracle)
   const route = resolveOracleRoute(oracle)
-  const row = route === null ? undefined : RESOLVED_ROUTE_ARM_REGISTRY.get(route.canonical)
   const anonControl = anonControlGateOf(oracle, call.mode, route)
   onCounter(PLAN_RESOLVED_COUNTER)
   onCounter(`coding_prove.auto_armer.anon_control.${anonGateTag(anonControl)}`)
-  return row === undefined
-    ? { kind: 'unrouted', oracle, mode: call.mode, anonControl }
-    : { kind: 'resolved', route: row, mode: call.mode, anonControl }
+  if (route === null) return { kind: 'unrouted', oracle, mode: call.mode, anonControl }
+  const resolved = Object.freeze({ canonical: route.canonical, settlement: route.settlement })
+  return { kind: 'resolved', route: resolved, mode: call.mode, anonControl }
 }
 
 const anonGateTag = (g: AnonControlGate): string =>

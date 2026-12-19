@@ -14,12 +14,22 @@
  *   cookie are dropped, never repaired); credential values never leave this module;
  * - wire facts: the CDP witness (`cross-site-cdp-witness.ts`) records the cookie names Chromium itself attached.
  */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import type { ResolvedPersona } from '../custody/vault-types.ts'
+import type { VirtualUpstreamMap } from '../egress/gateway-virtual-upstream.ts'
 import { parseCookieHeaderPairs } from '../transport/broker-jar.ts'
 import type { Grant } from '../transport/broker.ts'
 import { attachCrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
 import type { CrossSiteCdpWitness } from './cross-site-cdp-witness.ts'
+import {
+  attestedCrossSiteCookies,
+  openCrossSiteOriginPage,
+  openCrossSiteOriginServer,
+  type CrossSiteCapturedRequest,
+  type CrossSiteOriginPageSession,
+  type CrossSiteServedRoute,
+  type CrossSiteSessionCookie,
+} from './cross-site-origin-server.ts'
 import {
   crossSiteVirtualScheme,
   mintCrossSiteVirtualHost,
@@ -36,6 +46,8 @@ import type { BrowserSeedCookie } from './scoped-browser.ts'
 import { scopedContextOptions } from './scoped-browser-isolated-visit.ts'
 import { assertBrowserTierEnabled } from './scoped-browser-visit-validation.ts'
 import { filterCookiesForOrigin, toPlaywrightSeedCookie } from './session-seed.ts'
+
+export type { CrossSiteOriginPageSession, CrossSiteSessionCookie }
 
 // kovo-cap: physical:BROWSER_CSWSH_WITNESS_FRAMES — per-probe received-frame digests (surplus counted, never kept).
 export const CSWSH_WITNESS_MAX_FRAMES = 256
@@ -535,5 +547,136 @@ export async function runCrossSiteWsProbe(
     }
   } finally {
     await session.close()
+  }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Script-drivable Mode 2 cross-site origin (`kovo.crossSite(routes?)`)
+// ---------------------------------------------------------------------------------------------
+
+export interface CrossSiteLiveOriginRequest {
+  readonly targetOrigin: string
+  /** Extra loopback virtual upstreams the run's browser reaches (lab aliases); empty when none. */
+  readonly upstreams: VirtualUpstreamMap
+  readonly signal: AbortSignal
+}
+
+export interface CrossSiteLiveOrigin {
+  readonly kind: 'open'
+  readonly origin: string
+  readonly targetOrigin: string
+  setRoutes(routes: ReadonlyMap<string, CrossSiteServedRoute>): void
+  requests(): readonly CrossSiteCapturedRequest[]
+  onRequest(listener: (req: CrossSiteCapturedRequest) => void): () => void
+  newPage(persona: string | null, signal: AbortSignal): Promise<CrossSiteOriginPageSession>
+  close(): Promise<void>
+}
+
+export type CrossSiteLiveOriginOutcome =
+  | CrossSiteLiveOrigin
+  | { readonly kind: 'unavailable'; readonly reason: string }
+
+/**
+ * Open one script-drivable Mode 2 cross-site origin on the target's scheme: a host-owned virtual origin server
+ * (`kovo-xs-<hex>.invalid`) with default `200 OK` capture and an isolated hardened Chromium instance whose
+ * `newPage(persona)` creates a fresh BrowserContext per call (cookie-less for `null`, else strictly seeded with ONLY
+ * `persona`'s own cookies). Routing is forbidden on every page and context; every wire request is CDP-sealed.
+ */
+export async function openCrossSiteLiveOrigin(
+  req: CrossSiteLiveOriginRequest,
+  grant: Grant,
+  launcher?: CrossSiteLauncher,
+): Promise<CrossSiteLiveOriginOutcome> {
+  assertBrowserTierEnabled(grant)
+  if (!URL.canParse(req.targetOrigin))
+    return { kind: 'unavailable', reason: 'cross_site_url_invalid' }
+  const target = new URL(new URL(req.targetOrigin).origin)
+  if (target.protocol !== 'http:' && target.protocol !== 'https:')
+    return { kind: 'unavailable', reason: 'cross_site_url_invalid' }
+  if (!grant.canRead(target.origin)) {
+    grant.audit('denied', target.origin)
+    return { kind: 'unavailable', reason: 'cross_site_target_out_of_grant' }
+  }
+  req.signal.throwIfAborted()
+  const scheme = target.protocol === 'https:' ? 'https:' : 'http:'
+  const server = await openCrossSiteOriginServer(target, mintCrossSiteVirtualHost(), {
+    scheme,
+    extraUpstreams: req.upstreams,
+  })
+  let browser: PlaywrightBrowser
+  try {
+    const pin = server.tls.scheme === 'https:' ? server.tls.pin : null
+    browser = await launchPlaywrightChromium(
+      buildCrossSitePlaywrightChromiumLaunchOptions(pin),
+      launcher,
+    )
+  } catch (err) {
+    await server.close()
+    return {
+      kind: 'unavailable',
+      reason: `browser_launch_unavailable: ${err instanceof Error ? err.message : String(err)}`,
+    }
+  }
+  const sessionKey = randomBytes(32)
+  const openPages = new Set<CrossSiteOriginPageSession>()
+  let closed = false
+  let closing: Promise<void> | null = null
+  const close = (): Promise<void> => {
+    req.signal.removeEventListener('abort', onAbort)
+    closed = true
+    return (closing ??= (async () => {
+      const sessions = [...openPages]
+      openPages.clear()
+      await Promise.allSettled(sessions.map(s => s.close()))
+      await browser.close().finally(() => server.close())
+    })())
+  }
+  const onAbort = (): void => {
+    close().catch(err =>
+      process.emitWarning(`cross-site live origin teardown failed: ${String(err)}`),
+    )
+  }
+  req.signal.addEventListener('abort', onAbort, { once: true })
+
+  const newPage = async (
+    persona: string | null,
+    pageSignal: AbortSignal,
+  ): Promise<CrossSiteOriginPageSession> => {
+    if (closed) throw new Error('cross_site_origin_closed')
+    const resolved = persona === null ? undefined : grant.personas?.get(persona)
+    const { seeds } =
+      persona === null
+        ? { seeds: [] as readonly BrowserSeedCookie[] }
+        : crossSiteSeedCookies(personaCrossSiteCookies(resolved, target), target)
+    const sessionCookies =
+      persona === null
+        ? []
+        : attestedCrossSiteCookies(resolved?.session?.bundle?.cookies ?? [], sessionKey)
+    const session = await openCrossSiteOriginPage({
+      browser,
+      server,
+      grant,
+      persona,
+      seeds,
+      sessionCookies,
+      sessionKey,
+      originSignal: req.signal,
+      pageSignal,
+      forbidRouting,
+      onClose: s => openPages.delete(s),
+    })
+    openPages.add(session)
+    return session
+  }
+
+  return {
+    kind: 'open',
+    origin: server.origin,
+    targetOrigin: target.origin,
+    setRoutes: routes => server.setRoutes(routes),
+    requests: () => server.requests(),
+    onRequest: listener => server.onRequest(listener),
+    newPage,
+    close,
   }
 }

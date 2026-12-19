@@ -2,7 +2,7 @@
  * Per-oracle module contract (`layer: verify`, types only; Golden Architecture Law #8 zero-contention registries).
  *
  * A new oracle family is ONE directory `oracles/<id>/` holding two files, never a new arm in the prove-host settlement
- * table nor a hand-edited hub:
+ * table (there is none) nor a hand-edited hub:
  *   - `oracles/<id>/spec.ts`   `export const spec: OracleModuleSpec = { canonicalName: '<id>', aliases: [...] }`
  *   - `oracles/<id>/settle.ts` `export const settle: OracleModuleSettle = async (core, state, input) => ...`
  * `scripts/gen-oracle-module-index.mts --write` discovers every module (AST only, fail closed) and regenerates
@@ -10,13 +10,15 @@
  * a conflict, so parallel oracle lanes never contend on one file. `oracle-module-dispatch.ts` is the one reader.
  *
  * A module settles strictly through the untouched confirmation kernel over the round's recorded exchanges (the script's
- * return value is never consulted), exactly like every built-in settlement arm.
+ * return value is never consulted), exactly like every flat route settlement.
  *
- * A resolved settlement arm (`auto-armer/types.ts` `SettlementArm`) moves out of the prove-host arm table the same way:
- * one flat `oracles/<name>.settle.ts` (`export const settle: RouteSettle`; `<name>` is `[a-z][a-z0-9_-]*`, its arm key
+ * Every resolved settlement arm (`auto-armer/types.ts` `SettlementArm`, a route row's settlement kind) settles the same
+ * way: one flat `oracles/<name>.settle.ts` (`export const settle: RouteSettle`; `<name>` is `[a-z][a-z0-9_-]*`, its arm key
  * is `<name>` with `-` -> `_`), optionally beside `oracles/<name>.variant.ts` and a companion helper directory
  * `oracles/<name>/{*.obligation.ts,*.variant.ts,owner-binding.ts,reject-notes.ts}`. The generator lists it in
- * `GENERATED_ROUTE_SETTLEMENTS`; `route-settlement-dispatch.ts` settles the arm there ahead of any built-in handler.
+ * `GENERATED_ROUTE_SETTLEMENTS`; `route-settlement-dispatch.ts` settles the arm there (there is no built-in handler). A
+ * canonical sub-route that orders its own kernel choreography inside a shared kind is a `<name>.variant.ts` its kind's
+ * route settlement selects on `plan.route.canonical`, never an arm of its own.
  */
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import type { ResolvedAutoArmerPlan, SettlementArm } from './auto-armer/types.ts'
@@ -50,7 +52,7 @@ export type OracleModuleSettlementIndex<Id extends string> = {
 }
 
 /**
- * The round a flat route settlement `oracles/<name>.settle.ts` settles: the same host-owned state every built-in arm of
+ * The round a flat route settlement `oracles/<name>.settle.ts` settles: the host-owned round state
  * `prove-host-settlement.ts` closes over, plus the resolved plan that dispatched it.
  */
 export interface RouteSettlementContext {
@@ -63,9 +65,12 @@ export interface RouteSettlementContext {
 
 /**
  * A flat route settlement (`oracles/<name>.settle.ts`, `export const settle: RouteSettle = async ctx => ...`): settles a
- * resolved arm through the untouched confirmation kernel over the round's recorded exchanges, exactly like a built-in arm.
+ * resolved arm through the untouched confirmation kernel over the round's recorded exchanges.
  */
 export type RouteSettle = (ctx: RouteSettlementContext) => Promise<RoundExecutionResult>
 
-/** The generated route-settlement index: keyed by snake_case settlement arm (a non-arm key is a tsc error). */
-export type RouteSettlementIndex = Partial<Readonly<Record<SettlementArm, RouteSettle>>>
+/**
+ * The generated route-settlement index: exactly one route settlement per snake_case settlement arm (a non-arm key or a
+ * missing `oracles/<kind>.settle.ts` is a tsc error), so the prove host keeps no built-in arm table.
+ */
+export type RouteSettlementIndex = Readonly<Record<SettlementArm, RouteSettle>>

@@ -154,6 +154,7 @@ describe('kovo.diff cleanup is the global afterEach (no teardown option)', () =>
       view: () => assert.fail('nothing views'),
       isOwnerCanary: () => false,
       record: () => assert.fail('nothing records'),
+      crossSite: { kind: 'none' },
     })
     assert.throws(
       () => diff({ control: () => 1, probe: () => 1, teardown: () => 1 }),

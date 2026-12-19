@@ -10,16 +10,22 @@ import type {
   RouteSettlementIndex,
 } from '../oracle-module-contract.ts'
 import type { OracleModuleId } from './generated-oracle-specs.ts'
-import { settle as anti_abuse_parity_settle } from './anti-abuse-parity.settle.ts'
 import { settle as auth_state_machine_settle } from './auth-state-machine.settle.ts'
+import { settle as blind_exec_sentinel_settle } from './blind-exec-sentinel.settle.ts'
+import { settle as browser_exec_settle } from './browser-exec.settle.ts'
+import { settle as compute_expr_settle } from './compute-expr.settle.ts'
 import { settle as egress_exfil_settle } from './egress-exfil.settle.ts'
+import { settle as field_scope_rls_settle } from './field-scope-rls.settle.ts'
 import { settle as file_boundary_settle } from './file-boundary.settle.ts'
 import { settle as header_contract_settle } from './header-contract.settle.ts'
 import { settle as intra_tenant_rbac_settle } from './intra-tenant-rbac.settle.ts'
 import { settle as missing_authentication_settle } from './missing-authentication.settle.ts'
 import { settle as protocol_state_settle } from './protocol-state.settle.ts'
+import { settle as query_differential_settle } from './query-differential.settle.ts'
 import { settle as signed_url_upload_policy_settle } from './signed-url-upload-policy.settle.ts'
 import { settle as tenancy_settle } from './tenancy.settle.ts'
+import { settle as terminal_settle } from './terminal.settle.ts'
+import { settle as timing_dose_settle } from './timing-dose.settle.ts'
 
 const SETTLEMENTS = {}
 type Settlements = OracleModuleSettlementIndex<OracleModuleId>
@@ -28,20 +34,23 @@ type Settlements = OracleModuleSettlementIndex<OracleModuleId>
 export const GENERATED_ORACLE_SETTLEMENTS: Settlements = Object.freeze(SETTLEMENTS)
 
 const ROUTE_SETTLEMENTS = {
-  anti_abuse_parity: anti_abuse_parity_settle,
   auth_state_machine: auth_state_machine_settle,
+  blind_exec_sentinel: blind_exec_sentinel_settle,
+  browser_exec: browser_exec_settle,
+  compute_expr: compute_expr_settle,
   egress_exfil: egress_exfil_settle,
+  field_scope_rls: field_scope_rls_settle,
   file_boundary: file_boundary_settle,
   header_contract: header_contract_settle,
   intra_tenant_rbac: intra_tenant_rbac_settle,
   missing_authentication: missing_authentication_settle,
   protocol_state: protocol_state_settle,
+  query_differential: query_differential_settle,
   signed_url_upload_policy: signed_url_upload_policy_settle,
   tenancy: tenancy_settle,
+  terminal: terminal_settle,
+  timing_dose: timing_dose_settle,
 } satisfies RouteSettlementIndex
-
-/** Every settlement arm a flat route settlement `oracles/<name>.settle.ts` claims. */
-export type RouteSettledArm = keyof typeof ROUTE_SETTLEMENTS
 
 /** The arm-keyed route settlements `route-settlement-dispatch.ts` settles a resolved arm through. */
 export const GENERATED_ROUTE_SETTLEMENTS: RouteSettlementIndex = Object.freeze(ROUTE_SETTLEMENTS)

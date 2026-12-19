@@ -59,7 +59,7 @@ function harness() {
       seam: {
         browser: null,
         v9CrossOriginRead: null,
-        v9CrossSiteCsrf: null,
+        v9CrossSiteOrigin: null,
         onEvent: (kind, _message, detail) => {
           if (kind === 'v9.option7.verify_result') verdicts.push(detail)
         },

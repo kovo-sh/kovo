@@ -27,7 +27,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { GENERATED_JSON_REGISTRY } from '../scripts/lib/merge-train-regen-registry.mts'
 import { ZERO_CONTENTION_KINDS } from '../scripts/lib/zero-contention-kinds.mts'
 import type { ArmedSettlementTable } from '../src/server/verify/coding-prove/auto-armer/engine.ts'
-import { RESOLVED_ROUTE_ARM_REGISTRY } from '../src/server/verify/coding-prove/auto-armer/registry.ts'
 import type {
   ResolvedAutoArmerPlan,
   SettlementArm,
@@ -43,11 +42,7 @@ import {
   resolveOracleModule,
 } from '../src/server/verify/coding-prove/oracle-module-dispatch.ts'
 import { resolveOracleRoute } from '../src/server/verify/coding-prove/prove-oracle-routing.ts'
-import {
-  armRouteSettlements,
-  resolveRouteSettlement,
-  type BuiltInSettlementArms,
-} from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
+import { armRouteSettlements } from '../src/server/verify/coding-prove/route-settlement-dispatch.ts'
 
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const GEN = join(REPO, 'scripts', 'gen-oracle-module-index.mts')
@@ -267,25 +262,20 @@ describe('per-oracle module index', () => {
     assert.deepEqual(Object.keys(settlements.GENERATED_ORACLE_SETTLEMENTS), [])
     const index = settlements.GENERATED_ROUTE_SETTLEMENTS
     assert.deepEqual(Object.keys(index), ['header_contract'])
-    assert.equal(resolveRouteSettlement('header_contract', index).kind, 'route_module')
-    assert.equal(resolveRouteSettlement('tenancy', index).kind, 'built_in')
 
-    // The flat module settles its arm ahead of the built-in handler; every other arm keeps its built-in handler.
-    const arms = [...new Set([...RESOLVED_ROUTE_ARM_REGISTRY.values()].map(r => r.arm))]
-    const builtIns = Object.fromEntries(
-      [...arms, 'terminal', 'unrouted'].map(a => [a, async () => ({ builtIn: a })]),
-    ) as unknown as BuiltInSettlementArms<Promise<unknown>>
+    // The flat module settles its arm (counted per arm); the table holds exactly the indexed arms + `unrouted`.
     const counted: string[] = []
     const table: ArmedSettlementTable<Promise<unknown>> = armRouteSettlements(
       index,
-      builtIns,
+      async () => ({ unrouted: true }),
       (settle: RouteSettle, plan) =>
         settle({ plan } as unknown as Parameters<RouteSettle>[0]) as Promise<unknown>,
       name => counted.push(name),
     )
-    const plan = (arm: SettlementArm) => ({ route: { arm } }) as unknown as ResolvedAutoArmerPlan
+    const plan = (arm: SettlementArm) =>
+      ({ route: { settlement: arm } }) as unknown as ResolvedAutoArmerPlan
+    assert.deepEqual(Object.keys(table).sort(), ['header_contract', 'unrouted'])
     assert.deepEqual(await table.header_contract(plan('header_contract')), { marker: 'flat' })
-    assert.deepEqual(await table.tenancy(plan('tenancy')), { builtIn: 'tenancy' })
     assert.deepEqual(counted, ['coding_prove.route_settlement.dispatched.header_contract'])
   })
 
@@ -417,6 +407,30 @@ describe('zero-contention wiring', () => {
     const text = run(ZC_CHECK, ['--root', root]).stderr
     assert.ok(text.includes(`FAIL oracle-modules ${SPECS_REL} is stale`), text)
     assert.ok(text.includes('node scripts/gen-oracle-module-index.mts --write'), text)
+  })
+
+  it('the retired prove-host arm table stays absent: re-declaring its anchor fails closed', t => {
+    const hub = 'src/server/verify/coding-prove/prove-host-settlement.ts'
+    const root = tempRoot(t, [
+      'tests/kernel-parity-pin.test.ts',
+      hub,
+      'scripts/legacy-oracle-freeze.json',
+      'scripts/gen-oracle-module-index.mts',
+      'scripts/static-invariants/no-script-bloat.mts',
+      'scripts/lib/static-check-spawn-meter.mts',
+    ])
+    const clean = run(ZC_CHECK, ['--root', root, '--json'])
+    assert.equal(clean.status, 0, clean.stderr)
+    const ok = (JSON.parse(clean.stdout) as { reports: { id: string; status: string }[] }).reports
+    assert.deepEqual(
+      ok.filter(r => r.id === 'prove-host-settlement-arms').map(r => r.status),
+      ['ok'],
+    )
+    writeFileSync(join(root, hub), `${read(root, hub)}\nconst settlementArms = { terminal: 1 }\n`)
+    const r = run(ZC_CHECK, ['--root', root])
+    assert.equal(r.status, 1, r.stdout)
+    assert.ok(r.stderr.includes('FAIL prove-host-settlement-arms 1/0'), r.stderr)
+    assert.ok(r.stderr.includes('the retired hub `settlementArms` is declared again'), r.stderr)
   })
 
   it('the merge train regenerates every per-oracle index output from the discovery root', () => {

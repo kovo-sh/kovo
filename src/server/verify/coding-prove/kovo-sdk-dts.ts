@@ -17,6 +17,7 @@ import { ORACLE_SPEC_REGISTRY } from './oracle-spec-registry.ts'
 import { describeOracles } from './prove-oracle-routing.ts'
 import { modeRoles } from './prove-explicit-binding-keys.ts'
 import { SDK_SURFACE_SPEC, unionOf, type SdkMintSpec } from './sdk-surface-spec.ts'
+import { KOVO_CROSS_SITE_DECLARATIONS } from './sdk-cross-site-spec.ts'
 import { KOVO_PAGE_DECLARATIONS } from './prove-sdk-docs.ts'
 import { KOVO_AUTH_JAR_DECLARATIONS } from './prove-auth-jar-transition.ts'
 
@@ -154,6 +155,7 @@ export function renderKovoSdkDts(): string {
     ARCHIVE_DECLARATIONS,
     DOM_FORM_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,
+    KOVO_CROSS_SITE_DECLARATIONS,
     KOVO_AUTH_JAR_DECLARATIONS,
     '/** The proof-script sandbox API (no fetch, no require, no timers, no process). */',
     'interface KovoSandbox {',

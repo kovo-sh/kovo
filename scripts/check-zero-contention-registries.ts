@@ -2,11 +2,14 @@
 /**
  * Zero-contention registry ratchet (Golden Architecture Law #8; hermetic, read-only, AST-only, <2s).
  *
- * Monolithic hand-edited registries serialize every parallel lane on one hot file. Two are frozen shrink-only:
+ * Monolithic hand-edited registries serialize every parallel lane on one hot file. One is frozen shrink-only, one is
+ * retired and pinned absent:
  *   - `TENANCY_PINS` in `tests/kernel-parity-pin.test.ts`: new tenancy corpus cases embed a typed `tenancyPin`
  *     block in their own `tests/parity/corpus/<id>.json` (validated by `tests/helpers/parity-tenancy-pin.ts`).
- *   - the `settlementArms` auto-armer dispatch table in `src/server/verify/coding-prove/prove-host-settlement.ts`:
- *     a new oracle family is its own per-oracle module (`oracles/<id>/{spec,settle}.ts`) instead of growing the table.
+ *   - the retired `settlementArms` auto-armer dispatch table of `src/server/verify/coding-prove/prove-host-settlement.ts`
+ *     (`absent_anchor`, ceiling 0): every settlement kind is a generated flat route settlement
+ *     (`oracles/<kind>.settle.ts`), a new oracle family its own per-oracle module (`oracles/<id>/{spec,settle}.ts`);
+ *     re-declaring the anchor fails.
  *
  * NO-SCRIPT-BLOAT allowlists are frozen shrink-only too (array literals): the standalone `scripts/check-*` set, the
  * `scripts/*-baseline.json` set, the `ts.createProgram` TypeChecker bedrock and the pinned AST debt in
@@ -15,7 +18,8 @@
  *
  * Entries are counted structurally with the TypeScript parser: object-literal properties, plus the array elements
  * of an `...Object.fromEntries([ids].map(...))` spread; array-literal elements for an `array_literal_elements`
- * registry. Any other entry shape fails closed (it cannot be counted).
+ * registry; declarations of the anchor for an `absent_anchor` registry (ceiling 0: a retired hub stays deleted). Any other
+ * entry shape fails closed (it cannot be counted).
  * Shrinking below a ceiling passes and prints a hint to lower the ceiling in the same diff.
  *
  * Legacy-oracle freeze (`scripts/legacy-oracle-freeze.json`): legacy oracle files superseded by a C95 causal
@@ -48,13 +52,13 @@ import {
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
-type RegistryKind = 'object_literal_entries' | 'array_literal_elements'
+type RegistryKind = 'object_literal_entries' | 'array_literal_elements' | 'absent_anchor'
 
 interface RegistrySpec {
   readonly id: string
   readonly file: string
   readonly kind: RegistryKind
-  /** Variable name of the object literal (entries) or array literal (elements). */
+  /** Variable name of the object literal (entries), array literal (elements) or retired hub (`absent_anchor`). */
   readonly anchor: string
   /** Committed shrink-only ceiling: the exact count on main when the ratchet landed. */
   readonly ceiling: number
@@ -74,14 +78,14 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
   {
     id: 'prove-host-settlement-arms',
     file: 'src/server/verify/coding-prove/prove-host-settlement.ts',
-    // C105 W0: the settlement switch became the exhaustive auto-armer arm table (every former case arm, the default's
-    // terminal + unrouted arms and the two canonical sub-routes that were inner `if`s; no new handler).
-    kind: 'object_literal_entries',
+    // ASJ-H2d: every settlement kind settles through its generated flat route settlement; the arm table is retired.
+    kind: 'absent_anchor',
     anchor: 'settlementArms',
-    ceiling: 19,
+    ceiling: 0,
     remediation:
-      'add a per-oracle handler module (src/server/verify/coding-prove/oracles/<id>/{spec,settle}.ts, then ' +
-      '`node scripts/gen-oracle-module-index.mts --write`) instead of a settlement arm',
+      'add a flat route settlement (src/server/verify/coding-prove/oracles/<kind>.settle.ts, a sub-route as its ' +
+      '<name>.variant.ts) or a per-oracle module (oracles/<id>/{spec,settle}.ts), then ' +
+      '`node scripts/gen-oracle-module-index.mts --write`, instead of a prove-host arm table',
   },
   ...noScriptBloatAllowlists(),
 ]
@@ -247,8 +251,23 @@ function countArrayLiteralElements(sf: ts.SourceFile, name: string): CountOutcom
   return { kind: 'counted', count: init.elements.length }
 }
 
+/** Declarations of a retired hub's anchor (any binding kind): 0 while it stays deleted. */
+function countAnchorDeclarations(sf: ts.SourceFile, name: string): CountOutcome {
+  const named = (n: ts.Node): boolean =>
+    (ts.isVariableDeclaration(n) ||
+      ts.isFunctionDeclaration(n) ||
+      ts.isClassDeclaration(n) ||
+      ts.isParameter(n)) &&
+    n.name !== undefined &&
+    ts.isIdentifier(n.name) &&
+    n.name.text === name
+  return { kind: 'counted', count: findNode(sf, (n): n is ts.Node => named(n)).length }
+}
+
 function countRegistry(spec: RegistrySpec, sf: ts.SourceFile): CountOutcome {
   switch (spec.kind) {
+    case 'absent_anchor':
+      return countAnchorDeclarations(sf, spec.anchor)
     case 'object_literal_entries':
       return countObjectLiteralEntries(sf, spec.anchor)
     case 'array_literal_elements':
@@ -286,7 +305,11 @@ function checkZeroContentionRegistries(
       ...base,
       status: 'over_ceiling',
       count: outcome.count,
-      error: `${spec.file}: ${spec.anchor} has ${outcome.count} entries, over the shrink-only ceiling of ${spec.ceiling}; ${spec.remediation}`,
+      error:
+        spec.kind === 'absent_anchor'
+          ? `${spec.file}: the retired hub \`${spec.anchor}\` is declared again (${outcome.count}x); ${spec.remediation}`
+          : `${spec.file}: ${spec.anchor} has ${outcome.count} entries, over the shrink-only ceiling of ` +
+            `${spec.ceiling}; ${spec.remediation}`,
     }
   })
 }

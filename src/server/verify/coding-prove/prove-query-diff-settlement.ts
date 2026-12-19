@@ -1,5 +1,5 @@
 /**
- * Query-differential settlement (`layer: verify`; the `query_differential` arm of `prove-host-settlement.ts`): the
+ * Query-differential settlement (`layer: verify`; the `query_differential` arm, `oracles/query-differential.settle.ts`): the
  * round's boolean pairs (host-replayed base / second pair / untried styles when missing) judged by the untouched
  * non-authz custody kernel. The script's own return value is never consulted.
  */
@@ -10,12 +10,12 @@ import {
   dispatchNonAuthzCustody,
   type NonAuthzCustodyOutcome,
 } from '../inline/non-authz-dispatch.ts'
-import { kernelClassUnresolved, replayExchange } from './prove-compute-expr-settlement.ts'
+import { kernelClassUnresolved } from './prove-compute-expr-settlement.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { rejectedSettlement, relayCustodyOutcome } from './prove-terminal-evidence.ts'
 import { settledKernelClass } from './prove-oracle-routing.ts'
 import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
-import { replayBooleanPairBaseline } from './prove-control-replay.ts'
+import { replayBooleanPairBaseline, replayExchange } from './prove-control-replay.ts'
 import { toOutcomeOracleExchange } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import {

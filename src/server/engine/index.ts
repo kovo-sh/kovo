@@ -4,7 +4,7 @@
  * source modules directly (no barrel re-exports).
  */
 import type { ScopedBrowserRuntime } from '../boundary/browser/scoped-browser-grant.ts'
-import type { PersonaCrossOriginReader, PersonaCrossSiteForger } from './live-seam-browser.ts'
+import type { CrossSiteOriginOpener, PersonaCrossOriginReader } from './live-seam-browser.ts'
 import type { ResolvedPersona } from '../boundary/custody/vault.ts'
 import type { RequestBroker } from '../boundary/transport/broker.ts'
 import type { KovoConcurrencyTopology, RuntimeSourceLead } from '../core/ports/kovo-scan-runtime.ts'
@@ -96,8 +96,8 @@ export interface V9Option7ExecutionSeam {
   readonly browser: ScopedBrowserRuntime | null
   /** The same run browser's persona-scoped Mode 2 cross-site CORS read (`bindLiveSeamCrossOriginRead`). */
   readonly v9CrossOriginRead: PersonaCrossOriginReader | null
-  /** The same run browser's Mode 2 `browser_csrf` forgery recorder (`bindLiveSeamCrossSiteCsrf`). */
-  readonly v9CrossSiteCsrf: PersonaCrossSiteForger | null
+  /** The same run browser's Mode 2 virtual cross-site origin opener (`bindLiveSeamCrossSiteOrigin`). */
+  readonly v9CrossSiteOrigin: CrossSiteOriginOpener | null
   readonly wireCatalog?: WireTemplateCatalog | null
   readonly frontierStore?: AssetFrontierStoreOptions
   readonly onEvent?: (kind: string, message: string, detail: Record<string, unknown>) => void

@@ -63,12 +63,17 @@ export interface CrossSiteWireExchange {
   readonly hostSpan: CrossSiteHostSpan
 }
 
+/** One recorded exchange plus whether CDP created it as a redirect follow-up of an earlier hop. */
+export interface CrossSiteRecordedWireExchange {
+  readonly exchange: CrossSiteWireExchange
+  readonly redirectFollowUp: boolean
+}
+
 export interface CrossSiteWireRecorder {
-  /**
-   * The one request for exactly `url` + `method` once it finished, else `null` on abort. Two such requests (or a
-   * redirect hop) resolve as an unsealed record: the host never picks one.
-   */
-  settled(url: string, method: string, signal: AbortSignal): Promise<CrossSiteWireExchange | null>
+  /** Every CDP exchange recorded so far (in insertion order, sealed iff complete + lossless). */
+  exchanges(): readonly CrossSiteRecordedWireExchange[]
+  /** Wait for every started navigation and in-flight wire request on this page to finish and seal. */
+  drain(signal: AbortSignal): Promise<void>
 }
 
 type Json = Record<string, unknown>
@@ -97,11 +102,13 @@ interface MutableRecord {
   status: number | null
   responseLines: CrossSiteHeaderLine[] | null
   sent: number | null
+  responseAt: number | null
   done: number | null
   failed: boolean
+  redirectFollowUp: boolean
 }
 
-const fresh = (): MutableRecord => ({
+const fresh = (redirectFollowUp = false): MutableRecord => ({
   url: null,
   method: null,
   frameId: null,
@@ -114,9 +121,14 @@ const fresh = (): MutableRecord => ({
   status: null,
   responseLines: null,
   sent: null,
+  responseAt: null,
   done: null,
   failed: false,
+  redirectFollowUp,
 })
+
+// kovo-cap: physical:CROSS_SITE_EXTRA_INFO_GRACE_MS — grace window for trailing CDP ExtraInfo after loadingFinished.
+const CROSS_SITE_EXTRA_INFO_GRACE_MS = 250
 
 const originOf = (url: string): string => (URL.canParse(url) ? new URL(url).origin : '')
 
@@ -154,6 +166,7 @@ function sealedOf(
   browserContextId: string,
   overflowed: boolean,
 ): CrossSiteWireExchange {
+  const doneAt = r.done ?? r.responseAt
   const complete =
     !overflowed &&
     !r.failed &&
@@ -164,7 +177,7 @@ function sealedOf(
     r.status !== null &&
     r.responseLines !== null &&
     r.sent !== null &&
-    r.done !== null
+    doneAt !== null
   const entity: CrossSiteRecordedBody =
     r.hasPostData && r.postData === null
       ? { kind: 'truncated' }
@@ -185,7 +198,7 @@ function sealedOf(
       r.responseLines === null
         ? { kind: 'truncated' }
         : { kind: 'lossless', lines: r.responseLines },
-    hostSpan: { sent: r.sent ?? Number.NaN, done: r.done ?? Number.NaN },
+    hostSpan: { sent: r.sent ?? Number.NaN, done: doneAt ?? Number.NaN },
   }
 }
 
@@ -202,19 +215,20 @@ export async function attachCrossSiteWireRecorder(
   const hmac = (v: string) => crossSiteCookieHmac(sessionKey, v)
   const records = new Map<string, MutableRecord>()
   const committed = new Map<string, string>()
+  const loadingFrames = new Set<string>()
   const waiters = new Set<() => void>()
   let overflowed = false
   const wake = () => {
     for (const w of [...waiters]) w()
   }
-  const recordOf = (requestId: string): MutableRecord | null => {
+  const recordOf = (requestId: string, redirectFollowUp = false): MutableRecord | null => {
     const known = records.get(requestId)
     if (known) return known
     if (records.size >= CROSS_SITE_CDP_MAX_RECORDS) {
       overflowed = true
       return null
     }
-    const r = fresh()
+    const r = fresh(redirectFollowUp)
     records.set(requestId, r)
     return r
   }
@@ -224,6 +238,21 @@ export async function attachCrossSiteWireRecorder(
   const on = (event: string, listener: (p: Json) => void): void => {
     Reflect.apply(cdp.on, cdp, [event, (payload: unknown) => listener(obj(payload))])
   }
+  let mainFrameId: string | null = null
+  on('Page.frameStartedLoading', p => {
+    const id = str(p.frameId)
+    if (id !== null && (mainFrameId === null || id === mainFrameId)) loadingFrames.add(id)
+  })
+  on('Page.frameStoppedLoading', p => {
+    const id = str(p.frameId)
+    if (id !== null) loadingFrames.delete(id)
+    wake()
+  })
+  on('Page.frameDetached', p => {
+    const id = str(p.frameId)
+    if (id !== null) loadingFrames.delete(id)
+    wake()
+  })
   on('Page.frameNavigated', p => {
     const frame = obj(p.frame)
     const id = str(frame.id)
@@ -235,7 +264,8 @@ export async function attachCrossSiteWireRecorder(
     if (id === null) return
     const hop = obj(p.redirectResponse)
     const prior = records.get(id)
-    if (p.redirectResponse !== undefined && prior !== undefined) {
+    const isRedirect = p.redirectResponse !== undefined && prior !== undefined
+    if (isRedirect) {
       // The finished hop keeps its own record; the follow-up request starts a fresh one under the same id.
       prior.status = num(hop.status)
       prior.responseLines = headerLines(hop.headers, hmac)
@@ -243,7 +273,7 @@ export async function attachCrossSiteWireRecorder(
       records.delete(id)
       records.set(`${id}#${records.size}`, prior)
     }
-    const r = recordOf(id)
+    const r = recordOf(id, isRedirect)
     if (r === null) return
     const request = obj(p.request)
     const headers = obj(request.headers)
@@ -280,6 +310,7 @@ export async function attachCrossSiteWireRecorder(
     if (r === null) return
     r.status = num(p.statusCode)
     r.responseLines = headerLines(p.headers, hmac)
+    r.responseAt ??= crossSiteHostNow()
     wake()
   })
   on('Network.loadingFinished', p => {
@@ -298,29 +329,46 @@ export async function attachCrossSiteWireRecorder(
   const main = obj(tree.frame)
   const mainId = str(main.id)
   const mainUrl = str(main.url)
+  mainFrameId = mainId
   if (mainId !== null && mainUrl !== null) committed.set(mainId, originOf(mainUrl))
 
-  const matching = (url: string, method: string) =>
-    [...records.values()].filter(r => r.url === url && r.method === method)
-  const settled = (url: string, method: string, signal: AbortSignal) =>
-    new Promise<CrossSiteWireExchange | null>(resolve => {
-      const check = (): void => {
-        if (signal.aborted) return finish(null)
-        const hits = matching(url, method)
-        const r = hits[0]
-        if (r === undefined || hits.some(h => h.done === null)) return
-        // ExtraInfo may trail `loadingFinished`: wait for both before sealing a lone, successful request.
-        if (hits.length > 1 || r.failed || (r.requestLines !== null && r.responseLines !== null))
-          finish(sealedOf(r, browserContextId, overflowed || hits.length > 1))
-      }
-      const finish = (out: CrossSiteWireExchange | null): void => {
+  const isForeignFrame = (r: MutableRecord): boolean =>
+    mainFrameId !== null && r.frameId !== null && r.frameId !== mainFrameId
+  const allCompleted = (): boolean =>
+    loadingFrames.size === 0 &&
+    [...records.values()].every(r => isForeignFrame(r) || r.done !== null || r.responseAt !== null)
+  const allSealed = (): boolean =>
+    loadingFrames.size === 0 &&
+    [...records.values()].every(
+      r =>
+        isForeignFrame(r) ||
+        (r.done !== null && (r.failed || (r.requestLines !== null && r.responseLines !== null))),
+    )
+  const drain = (signal: AbortSignal): Promise<void> =>
+    new Promise<void>(resolve => {
+      let graceTimer: ReturnType<typeof setTimeout> | null = null
+      const finish = (): void => {
+        if (graceTimer !== null) clearTimeout(graceTimer)
+        graceTimer = null
         waiters.delete(check)
-        signal.removeEventListener('abort', check)
-        resolve(out)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      const check = (): void => {
+        if (signal.aborted || allSealed()) return finish()
+        if (allCompleted() && graceTimer === null) {
+          // Every load finished; allow a short grace window for any trailing ExtraInfo, then settle.
+          graceTimer = setTimeout(finish, CROSS_SITE_EXTRA_INFO_GRACE_MS)
+        }
       }
       waiters.add(check)
-      signal.addEventListener('abort', check, { once: true })
+      signal.addEventListener('abort', finish, { once: true })
       check()
     })
-  return { settled }
+  const exchanges = (): readonly CrossSiteRecordedWireExchange[] =>
+    [...records.values()].map(r => ({
+      exchange: sealedOf(r, browserContextId, overflowed),
+      redirectFollowUp: r.redirectFollowUp,
+    }))
+  return { exchanges, drain }
 }

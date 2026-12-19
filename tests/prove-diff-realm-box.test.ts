@@ -47,6 +47,7 @@ function harness() {
     view: recorded => Object.freeze({ id: recorded.exchangeId }),
     isOwnerCanary: () => false,
     record: () => {},
+    crossSite: { kind: 'none' },
   }
   const sealed = (label: string): object => {
     const o: Record<string, unknown> = { label }

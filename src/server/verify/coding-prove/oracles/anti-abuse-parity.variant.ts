@@ -1,8 +1,8 @@
 /**
- * Prove-host `anti_abuse_parity` settlement (`layer: verify`, CWE-307): a burst of distinct invalid guesses
- * (role:'invalidGuess') against one auth operation, then ONE valid control (role:'validControl') at the same cadence.
- * An optional single role:'tokenReadback' read, sent after the control lands, carries a JSON-body token the control
- * minted (C107): the kernel credits that token's liveness only from this host-recorded arm plus the host's own
+ * `anti_abuse_parity` variant of the `missing_authentication` route settlement (`layer: verify`, CWE-307): a burst
+ * of distinct invalid guesses (role:'invalidGuess') against one auth operation, then ONE valid control
+ * (role:'validControl') at the same cadence. An optional single role:'tokenReadback' read, sent after the control
+ * lands, carries a JSON-body token the control minted (C107): the kernel credits that token's liveness only from this host-recorded arm plus the host's own
  * liveness bracket of it (R3-05, `prove-anti-abuse-readback-control.ts`): the readback replayed with only its token
  * slot swapped for an unissued shape-alike one (a token-bound route must refuse it), then replayed verbatim (it must
  * still answer the same principal).
@@ -22,9 +22,9 @@ import {
 } from '../../../kernel/index.ts'
 import { hostSpanOf, strictlyBeforeByHostOrder } from '../../../kernel/support/host-order.ts'
 import { assertNever } from '../../../run-status.ts'
-import type { RouteSettle } from '../oracle-module-contract.ts'
+import type { RouteSettlementContext } from '../oracle-module-contract.ts'
 import { sendReadbackBracket, type ReadbackReplay } from '../prove-anti-abuse-readback-control.ts'
-import { replayExchange } from '../prove-compute-expr-settlement.ts'
+import { replayExchange } from '../prove-control-replay.ts'
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { FACT_LOG_UNBOUND } from '../prove-host-ports.ts'
@@ -35,9 +35,19 @@ import {
 } from '../prove-round-state.ts'
 import { confirmedSettlement, machineCode, rejectedSettlement } from '../prove-terminal-evidence.ts'
 
-/** The arm: the readback bracket replays through the host's own broker (`replayExchange`), never the script. */
-export const settle: RouteSettle = ({ core, state, input }) =>
-  settleAntiAbuseParity(core, state, input, (src, swaps) => replayExchange(core, state, src, swaps))
+/**
+ * The `anti_abuse_parity` settlement of a `missing_authentication` arm routed from its canonical name; `null` for every
+ * other route. The readback bracket replays through the host's own broker (`replayExchange`), never the script.
+ */
+export function settleAntiAbuseParityVariant(
+  ctx: RouteSettlementContext,
+): Promise<RoundExecutionResult> | null {
+  if (ctx.plan.route.canonical !== ANTI_ABUSE_PARITY_ORACLE) return null
+  const { core, state, input } = ctx
+  return settleAntiAbuseParity(core, state, input, (src, swaps) =>
+    replayExchange(core, state, src, swaps),
+  )
+}
 
 interface ArmPlacement {
   readonly sent: number
@@ -53,7 +63,7 @@ const UNPLACED_ARM: ArmPlacement = Object.freeze({
   endedAtMs: Infinity,
 })
 
-/** Canonical `--prove` name of the route (route row `anti_abuse_parity.route.ts`; its own auto-armer sub-route arm). */
+/** Canonical `--prove` name of the route (route row `anti_abuse_parity.route.ts`; a `missing_authentication` variant). */
 const ANTI_ABUSE_PARITY_ORACLE = 'anti_abuse_parity'
 const BURST_ROLE = 'invalidGuess'
 const CONTROL_ROLE = 'validControl'
