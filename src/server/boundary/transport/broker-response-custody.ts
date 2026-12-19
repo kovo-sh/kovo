@@ -119,6 +119,19 @@ export function responseEgressAttestationOf(res: {
   return res.egressIp ? { egressIp: res.egressIp } : {}
 }
 
+/**
+ * The ONE projection of the broker's stale-generation tag onto engine / prove responses: spreads `evidenceInvalid`
+ * only when the broker tagged the returned hop (sent under a superseded persona credential generation), so the prove
+ * host's binding ledger refuses it as evidence (`stale_generation`); absent = no tag.
+ */
+export function responseEvidenceInvalidOf(res: {
+  readonly evidenceInvalid?: 'stale_generation' | undefined
+}): {
+  readonly evidenceInvalid?: 'stale_generation'
+} {
+  return res.evidenceInvalid ? { evidenceInvalid: res.evidenceInvalid } : {}
+}
+
 /** The single token standing in for every broker-added persona-vault header name (never the configured name). */
 const PERSONA_VAULT_HEADER_LABEL = 'persona-vault'
 

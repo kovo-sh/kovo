@@ -94,6 +94,8 @@ export interface RecordedProveExchange {
   readonly wireRequest?: RuntimeWireRequestAttestation
   /** The send port's broker-observed egress socket address; absent = unattested (an egress-keyed kernel fails closed). */
   readonly egressIp?: string
+  /** The broker's tag of a hop sent under a superseded persona credential generation; absent = no tag (veto only). */
+  readonly evidenceInvalid?: 'stale_generation'
   readonly actorPersona: string
   readonly actorTenant: string | null
   readonly actorRole: string | null

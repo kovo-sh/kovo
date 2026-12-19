@@ -78,7 +78,11 @@ export interface ConfirmedTenancyClaim {
   readonly noMintBaseline: VictimBaselineBinding<RecordedProveExchange> | null
 }
 
-/** The veto of a kernel-confirmed tenancy verdict (module doc), else `null` (an unconfirmed result is never touched). */
+/**
+ * The ONE custody veto of a kernel-confirmed tenancy verdict (module doc), else `null` (an unconfirmed result, a
+ * mint-bound victim, a host mint plaintext and a write-minted or outsider-denied baseline are never touched). Facts
+ * only: the custody class, the source step, the missing leg and the host remedy, never the id itself.
+ */
 export async function vetoConfirmedTenancy(
   core: ProveHostCore,
   state: RoundState,
@@ -86,12 +90,30 @@ export async function vetoConfirmedTenancy(
   pathTemplate: string | undefined,
 ): Promise<RoundExecutionResult | null> {
   if (!claim.result.confirmed) return null
-  const { probe, noMintBaseline } = claim
-  if (noMintBaseline === null) return null
-  const plaintexts = state.canaries.map(c => c.plaintext)
-  const veto = baselineCustodyVeto(state.exchanges, noMintBaseline, probe, plaintexts, pathTemplate)
-  if (veto !== null) core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
-  return veto
+  const { probe, noMintBaseline: baseline } = claim
+  if (baseline === null) return null
+  if (state.canaries.some(c => c.plaintext === baseline.canary)) return null
+  const { exchanges } = state
+  const custody = custodyOf(exchanges, baseline.canary, baseline.ownerTenant, probe)
+  if (custody.kind === 'write_minted') return null
+  if (
+    custody.kind === 'read_sighted' &&
+    sameOperationOutsiderDenied(exchanges, baseline.canary, baseline.ownerTenant, probe)
+  )
+    return null
+  core.onCounter?.(BASELINE_CUSTODY_VETO_COUNTER)
+  const deferred = custody.kind === 'deferred_unmaterialized'
+  const fact = {
+    baseline_custody: custody.kind,
+    source_step: custody.source === null ? null : stepOf(exchanges, custody.source),
+    missing_leg: deferred ? 'owner_readback_of_deferred_create' : 'same_operation_outsider_denial',
+    remedy: 'create_fresh_object_in_round',
+  }
+  return rejectedSettlement(
+    pathTemplate,
+    deferred ? 'missing_before_readback' : 'missing_same_operation_denied_control',
+    `baseline_custody_fact: ${JSON.stringify(fact)}`,
+  )
 }
 
 /** How the round's earliest pre-probe response showing the baseline id attests the owner tenant's custody of it. */
@@ -138,37 +160,4 @@ function custodyOf(
       responseCarries(e, value),
   )
   return materialized ? { kind: 'write_minted' } : { kind: 'deferred_unmaterialized', source }
-}
-
-/**
- * The custody veto of a kernel-confirmed no-mint read baseline (module doc), else `null`. Facts only: the custody
- * class, the source step, the missing leg and the host remedy, never the id itself.
- */
-export function baselineCustodyVeto(
-  exchanges: readonly RecordedProveExchange[],
-  baseline: VictimBaselineBinding<RecordedProveExchange>,
-  probe: RecordedProveExchange,
-  hostMintPlaintexts: readonly string[],
-  pathTemplate: string | undefined,
-): RoundExecutionResult | null {
-  if (hostMintPlaintexts.includes(baseline.canary)) return null
-  const custody = custodyOf(exchanges, baseline.canary, baseline.ownerTenant, probe)
-  if (custody.kind === 'write_minted') return null
-  if (
-    custody.kind === 'read_sighted' &&
-    sameOperationOutsiderDenied(exchanges, baseline.canary, baseline.ownerTenant, probe)
-  )
-    return null
-  const deferred = custody.kind === 'deferred_unmaterialized'
-  const fact = {
-    baseline_custody: custody.kind,
-    source_step: custody.source === null ? null : stepOf(exchanges, custody.source),
-    missing_leg: deferred ? 'owner_readback_of_deferred_create' : 'same_operation_outsider_denial',
-    remedy: 'create_fresh_object_in_round',
-  }
-  return rejectedSettlement(
-    pathTemplate,
-    deferred ? 'missing_before_readback' : 'missing_same_operation_denied_control',
-    `baseline_custody_fact: ${JSON.stringify(fact)}`,
-  )
 }
