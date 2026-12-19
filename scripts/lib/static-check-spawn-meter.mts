@@ -21,7 +21,7 @@ import { inferScriptKind, type CreateSourceFile } from './static-typescript-hook
  * git-diff check resolves its base and reads one diff (a handful of `git` calls); anything above it scales with
  * commits or files and must batch into one call instead.
  */
-export const STATIC_CHECK_SPAWN_CEILING = 4
+const STATIC_CHECK_SPAWN_CEILING = 4
 
 /**
  * Shrink-only (entry ceiling in `scripts/check-zero-contention-registries.ts`): registered checks that spawn per

@@ -25,7 +25,6 @@ import {
   createParseKeyMonitor,
   installSpawnMeter,
   spawnCeilingBreach,
-  STATIC_CHECK_SPAWN_CEILING,
 } from '../scripts/lib/static-check-spawn-meter.mts'
 import { invariant } from '../scripts/static-invariants/no-script-bloat.mts'
 
@@ -137,11 +136,14 @@ test('the spawn meter counts live ESM named bindings and resets per take()', () 
   assert.equal(meter.take(), 0)
 })
 
+/** The operator-approved structural spawn ceiling (`STATIC_CHECK_SPAWN_CEILING`). */
+const CEILING = 4
+
 test('the spawn ceiling: 0 and the constant pass, one more fails, a pinned debt check is exempt', () => {
   assert.equal(spawnCeilingBreach('scripts/check-x.ts', 0), null)
-  assert.equal(spawnCeilingBreach('scripts/check-x.ts', STATIC_CHECK_SPAWN_CEILING), null)
+  assert.equal(spawnCeilingBreach('scripts/check-x.ts', CEILING), null)
   assert.match(
-    spawnCeilingBreach('scripts/check-x.ts', STATIC_CHECK_SPAWN_CEILING + 1)!,
+    spawnCeilingBreach('scripts/check-x.ts', CEILING + 1)!,
     /SPAWN-CEILING scripts\/check-x\.ts launched 5 child processes/,
   )
   assert.equal(spawnCeilingBreach('scripts/check-oxfmt-changed.mjs', 676), null)

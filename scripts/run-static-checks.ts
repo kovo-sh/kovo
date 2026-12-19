@@ -24,16 +24,16 @@
  *   3. Mandatory in-process `main` (NO-SCRIPT-BLOAT b). A registered script without an exported `main` (or whose
  *      source cannot be read) fails closed: a silent `node <script>` fork re-loads TypeScript and re-parses the tree.
  *      `--subprocess` (A/B timing) runs every check as `node <script> <args>` with identical exit/output semantics.
- *   5. Structural spawn ceiling (NO-SCRIPT-BLOAT b; never a wall-clock threshold). Every in-process check's child
- *      processes are counted (`scripts/lib/static-check-spawn-meter.mts`); more than STATIC_CHECK_SPAWN_CEILING fails
- *      the check (0 for a pure AST check, a small constant for a git-diff one, never O(commits) / O(files)). Checks
- *      that parse a shared file with diverging parse keys (`setParentNodes` / `jsDocParsingMode`) are warned.
  *
  *   4. Hard per-check wall clock (bls-15 D-F5, `--check-timeout-ms`, default DEFAULT_CHECK_TIMEOUT_MS). A timed-out
  *      subprocess check gets SIGTERM (SIGKILL after CHECK_KILL_GRACE_MS), reports exit 124 with a diagnostic, and the
  *      run continues. An in-process check cannot be pre-empted: on timeout it reports exit 124, the run stops (the
  *      abandoned check still owns process-wide state), lists the checks that did not run, and the CLI exits hard. A
  *      CPU-bound synchronous hang never yields to the timer; `--subprocess` bounds every check unconditionally.
+ *   5. Structural spawn ceiling (NO-SCRIPT-BLOAT b; never a wall-clock threshold). Every in-process check's child
+ *      processes are counted (`scripts/lib/static-check-spawn-meter.mts`); more than STATIC_CHECK_SPAWN_CEILING fails
+ *      the check (0 for a pure AST check, a small constant for a git-diff one, never O(commits) / O(files)). Checks
+ *      that parse a shared file with diverging parse keys (`setParentNodes` / `jsDocParsingMode`) are warned.
  *
  * The authoritative check list lives in `scripts/worker-gate.sh` (`static_check "label" node
  * scripts/check-*.ts ...`); the gate writes it as TSV and passes `--specs`. Standalone runs fetch
