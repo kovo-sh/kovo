@@ -2176,20 +2176,32 @@ test('Check 32: a real round realm exposes exactly the SDK_SURFACE_SPEC / kovo.d
     send: async () => ({ status: 200, headers: {}, body: '{}' }),
   })
   const { state, vmContext } = openRoundSandbox(core, 1, 1, { args: {} }, new Set(), new Map(), [], PROOF_ROUND_IO, null)
-  const runtime = [...(runInContext('Object.keys(kovo)', vmContext) as string[])].sort()
+  const keysOf = (expr: string) => [...(runInContext(`Object.keys(${expr})`, vmContext) as string[])].sort()
+  const [runtime, runtimeUsers, runtimeUser] = [keysOf('kovo'), keysOf('kovo.users'), keysOf('kovo.users.anon')]
   state.clock.end()
   const sf = ts.createSourceFile('kovo.d.ts', renderKovoSdkDts(), ts.ScriptTarget.Latest, true)
-  let sandbox: ts.InterfaceDeclaration | undefined
+  const interfaces = new Map<string, ts.InterfaceDeclaration[]>()
   const visit = (n: ts.Node): void => {
-    if (ts.isInterfaceDeclaration(n) && n.name.text === 'KovoSandbox') sandbox = n
+    if (ts.isInterfaceDeclaration(n)) interfaces.set(n.name.text, [...(interfaces.get(n.name.text) ?? []), n])
     else ts.forEachChild(n, visit)
   }
   visit(sf)
-  assert.ok(sandbox, 'kovo.d.ts declares interface KovoSandbox')
-  const declared = sandbox.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])).sort()
+  /** Members of every (merged) top-level `interface <name>` declaration plus its `extends` interfaces. */
+  const declaredOf = (name: string): string[] => {
+    const decls = interfaces.get(name) ?? []
+    assert.ok(decls.length > 0, `kovo.d.ts declares interface ${name}`)
+    const own = decls.flatMap(d => d.members.flatMap(m => (m.name && ts.isIdentifier(m.name) ? [m.name.text] : [])))
+    const bases = decls.flatMap(d => (d.heritageClauses ?? []).flatMap(h => h.types.map(t => t.expression.getText(sf))))
+    return [...new Set([...own, ...bases.flatMap(declaredOf)])].sort()
+  }
+  const declared = declaredOf('KovoSandbox')
   assert.deepEqual(runtime, KOVO_SANDBOX_MEMBERS, 'runtime kovo.* keys == the closed-world member pin')
   assert.deepEqual(Object.keys(SDK_SURFACE_SPEC.members).sort(), runtime, 'SDK_SURFACE_SPEC.members == runtime')
   assert.deepEqual(declared, runtime, 'kovo.d.ts interface KovoSandbox == runtime')
+  // `kovo.users` parity: the collection and every entry (`anon` is always present) against the rendered types.
+  assert.ok(runtimeUsers.includes('anon') && runtimeUser.includes('loginAs'), 'kovo.users is a live realm surface')
+  assert.deepEqual(declaredOf('KovoUsers'), runtimeUsers, 'kovo.d.ts interface KovoUsers == runtime kovo.users')
+  assert.deepEqual(declaredOf('KovoUser'), runtimeUser, 'kovo.d.ts interface KovoUser == runtime kovo.users entry')
 })
 
 test('Check 33: the Web Response surface is ONE contract across the runtime view, kovo.d.ts and the topic docs', () => {

@@ -248,13 +248,13 @@ export async function settleTenancy(
       ? rejectedSettlement(
           pathTemplate,
           'missing_mutation_canary',
-          `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant role: 'probe' write`,
+          `${mode} mode needs kovo.mint('mutationCanary') carried by the cross-tenant probe write (kovo.diff probe arm)`,
         )
       : verdict.rejectedBy === 'missing_or_invalid_after_readback' && !afterRead
         ? rejectedSettlement(
             pathTemplate,
             'missing_after_readback',
-            `${mode} mode needs the victim owner's readback of the object after the probe: { role: 'afterRead' }`,
+            `${mode} mode needs the victim owner's readback of the object after the probe: kovo.bind({ afterRead: res })`,
           )
         : null
   const result = hostGap ?? tenancySettledResult(verdict, probe, state.exchanges)

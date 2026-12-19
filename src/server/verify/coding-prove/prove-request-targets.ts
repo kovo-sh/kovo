@@ -629,9 +629,9 @@ function targetMismatchRepair(
   const owner = anchor ? `${anchor.actorPersona}'s` : "the victim owner's"
   const bindUsed = source
     ? `bind the id the probe uses (${used}, returned by ${stepOf(exchanges, source)} ` +
-      `${source.actorPersona}): tag that create / readback role:'victimSetup' so it is the anchor`
-    : `bind the id the probe uses from ${owner} create / readback: tag the exchange that returned it ` +
-      "role:'victimSetup' so it is the anchor"
+      `${source.actorPersona}): kovo.bind({ victimSetup: res }) that create / readback so it is the anchor`
+    : `bind the id the probe uses from ${owner} create / readback: kovo.bind({ victimSetup: res }) the exchange ` +
+      'that returned it so it is the anchor'
   return `${head}, or ${bindUsed}`
 }
 

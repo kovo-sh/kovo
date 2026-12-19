@@ -419,7 +419,7 @@ function presentedLeaves(ex: RecordedRoundExchange, skip: ReadonlySet<string>): 
 }
 
 export const CSRF_CARRIER_GAP =
-  "role:'control' must present host-attested CSRF token carriers: values the target issued to the " +
+  'the control slot must present host-attested CSRF token carriers: values the target issued to the ' +
   "control's persona in an earlier recorded response (JSON field, Set-Cookie value, markup attribute, inline script " +
   'literal, or a response header echoed under the same request header name), each presented once, unchanged, outside ' +
   'the canary field and the written resource data; fetch them inside the script (hardcoded values and settlement ' +

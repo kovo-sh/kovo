@@ -63,8 +63,8 @@ async function settleEgressExfil(
   if (!seed || !control || !probe || !probeToken || !controlToken || !recorded)
     return no(
       'missing_egress_exfil_arms',
-      "egress_exfil needs recorded b role:'victimSetup', then a role:'control' and role:'probe', each arm carrying exactly " +
-        "one kovo.mint('oobCanary') URL of its own.",
+      'egress_exfil needs recorded b kovo.bind({ victimSetup: res }), then kovo.diff control and probe arms, each arm ' +
+        "carrying exactly one kovo.mint('oobCanary') URL of its own.",
     )
   const drained = await drainOobRound({
     ...{ port, roundTokens: tokens, probeOrigin: probe.origin },

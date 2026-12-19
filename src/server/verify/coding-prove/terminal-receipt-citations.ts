@@ -87,9 +87,9 @@ export function boundTerminalReceiptCitations(
       reasonCode: RECEIPT_CITATIONS_OVER_CAP,
       hint:
         `Oracle "${oracle}": this round recorded ${anchors.length} exchanges the receipt must cite (the probe, ` +
-        `its role:'control' twins and kernel role-field steps), but a receipt cites at most ${max}. Re-run a round ` +
-        `with at most ${max} such kovo.http / user.fetch requests: keep the role:'probe' request and one ` +
-        "role:'control' twin per arm, and drop repeated controls.",
+        `its control twins and kernel slot steps), but a receipt cites at most ${max}. Re-run a round ` +
+        `with at most ${max} such kovo.http / user.fetch requests: keep the kovo.diff probe arm and one ` +
+        'control twin per arm, and drop repeated controls.',
     }
   }
   if (oobEventIds.length > MAX_CITED.oobEventIds) {

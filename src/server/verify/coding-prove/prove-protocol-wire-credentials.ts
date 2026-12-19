@@ -252,7 +252,7 @@ export function isCredentialFreeForgedArm(
 }
 
 export const FORGED_ARM_CUSTODY_GAP =
-  "role:'probe' and role:'control' must be sent as 'anonymous' carrying only the script-presented token: the host " +
+  "the kovo.diff probe and control arms must be sent as 'anonymous' carrying only the script-presented token: the host " +
   'refuses a forged arm sent as an authenticated persona, one the broker attached a persona or session-jar ' +
   'credential to (a wire cookie the script did not set, or one named like a cookie an earlier response of the round ' +
   'set), or one whose wire-auth custody the host never recorded; send the forged arms before any other request ' +

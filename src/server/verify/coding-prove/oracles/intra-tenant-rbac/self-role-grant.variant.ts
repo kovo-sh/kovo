@@ -243,7 +243,7 @@ function causalSlotGap(role: SelfGrantRole, arm: string, r: CausalSlotRefusal): 
         return assertNever(r)
     }
   })()
-  return `${role} (${arm}): ${why}; send exactly one such request, or tag every slot`
+  return `${role} (${arm}): ${why}; send exactly one such request, or bind every slot with kovo.bind`
 }
 
 /**

@@ -523,7 +523,7 @@ describe('structured reasonCode / failedStage (never prose)', () => {
     assert.equal(out.failedStage, 'control_legitimacy')
     assert.equal(out.reasonCode, 'missing_negative_control')
     assert.match(out.hint ?? '', /Control legitimacy rejected/, 'prose stays in hint')
-    assert.ok(out.hint?.includes(`Recorded role:'control' exchanges: 0`), out.hint ?? '')
+    assert.ok(out.hint?.includes('Recorded control-slot exchanges: 0'), out.hint ?? '')
   })
 
   it('auth_state_machine rejects a declared control on a mismatched route that is not denied (kernel-owned)', async () => {

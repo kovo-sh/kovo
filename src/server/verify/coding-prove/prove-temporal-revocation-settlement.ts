@@ -92,7 +92,7 @@ function causalArmHint(role: CoreRole, arm: string, r: CausalSlotRefusal): strin
         return assertNever(r)
     }
   })()
-  return `${role} (${arm}): ${why}; send exactly one such request, or tag it role:'${role}'`
+  return `${role} (${arm}): ${why}; send exactly one such request, or bind it: kovo.bind({ ${role}: res })`
 }
 
 /**
@@ -177,7 +177,7 @@ export function settleTemporalSameSurface(
   if (typeof kind !== 'string' || kind.trim() === '') {
     return reject(
       'missing_revocation_kind',
-      "Name the revocation the role:'revocationEvent' performs: kovo.bind({ params: { revocationKind: " +
+      'Name the revocation the revocationEvent slot performs: kovo.bind({ params: { revocationKind: ' +
         `'logout' } }) or --args revocationKind (${REVOCATION_KINDS.join(' | ')}).`,
     )
   }
@@ -209,8 +209,8 @@ export function settleTemporalSameSurface(
   if (missing.length > 0 || new Set(arms.values()).size !== arms.size) {
     return reject(
       'missing_temporal_revocation_arms',
-      `${MODE} needs 6 distinct exchanges tagged ${ROLES.map(r => `role:'${r}'`).join(', ')} ` +
-        `(plus both ${FRESH_LOGIN_ROLES.map(r => `role:'${r}'`).join(' and ')} or neither)` +
+      `${MODE} needs 6 distinct exchanges bound with kovo.bind({ ${ROLES.join(', ')} }) ` +
+        `(plus both ${FRESH_LOGIN_ROLES.join(' and ')} or neither)` +
         (missing.length > 0
           ? `; missing ${missing.join(', ')}`
           : '; one exchange carries two roles') +

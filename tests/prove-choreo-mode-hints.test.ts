@@ -118,7 +118,10 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
       if (mode === 'delete') assert.match(out.hint, seedPair)
       else {
         assert.doesNotMatch(out.hint, seedPair)
-        assert.match(out.hint, /write-mode proofs need no canary .*role: 'afterRead'/)
+        assert.match(
+          out.hint,
+          /write-mode proofs need no canary .*kovo\.bind\(\{ afterRead: res \}\)/,
+        )
       }
     }
     const read = missingVictimCanaryDiagnostic(formatted, sent, 'read')

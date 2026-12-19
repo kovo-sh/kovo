@@ -385,14 +385,14 @@ function v8ControlLegitimacyHint(
   )
   const contracts = spec.modes.map(
     m =>
-      `${m.mode}: denied control ${m.controlRoles.map(r => `role:'${r}'`).join(' / ')}, probe ` +
-      `role:'${m.probeRole}' (roles ${m.chronologyGroups.map(g => g.join(' ')).join(' > ')})`,
+      `${m.mode}: denied control ${m.controlRoles.map(r => `kovo.bind({ ${r}: res })`).join(' / ')}, probe ` +
+      `kovo.bind({ ${m.probeRole}: res }) (slots ${m.chronologyGroups.map(g => g.join(' ')).join(' > ')})`,
   )
   return [
     `Kernel control-legitimacy stage rejected the round: ${reason}`,
     `Recorded exchanges tagged with a ${spec.canonicalName} control role field: ${bound.length}.`,
-    `${spec.canonicalName} binds its denied control and probe by kernel role field, not role:'control' /` +
-      ` role:'probe': ${contracts.join('; ')}.`,
+    `${spec.canonicalName} binds its denied control and probe by its own kernel slots, not the kovo.diff control /` +
+      ` probe arms: ${contracts.join('; ')}.`,
   ].join(' ')
 }
 
@@ -415,11 +415,12 @@ function controlLegitimacyHint(
   const sameRoute = probe ? controls.filter(e => routeOf(e) === routeOf(probe)).length : 0
   return [
     `Kernel control-legitimacy stage rejected the round: ${reason}`,
-    `Recorded role:'control' exchanges: ${controls.length} (denied 401/403/404 or anonymous path-leaving login-redirect` +
+    `Recorded control-slot exchanges: ${controls.length} (denied 401/403/404 or anonymous path-leaving login-redirect` +
       ` 3xx: ${ev.negativeControlIds.length};` +
       ` same method+path as the probe: ${sameRoute}).`,
-    "Send at least one negative control tagged role:'control' on the probe's exact method and path, as a persona" +
-      " (or anonymous) the target must deny, and tag the attack request role:'probe'.",
+    'Send at least one negative control as the kovo.diff control arm (or kovo.bind({ control: res })) on the' +
+      " probe's exact method and path, as a persona (or anonymous) the target must deny, and send the attack" +
+      ' request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
   ].join(' ')
 }
 
@@ -444,7 +445,7 @@ function terminalSummaryHint(
   const served = probes.filter(e => e.status >= 200 && e.status < 300).length
   const sameRoute = controls.filter(e => routeOf(e) === routeOf(target)).length
   return (
-    `Recorded arms: role:'control' ${controls.length} (denied ${ev.negativeControlIds.length}); probe ` +
+    `Recorded arms: control ${controls.length} (denied ${ev.negativeControlIds.length}); probe ` +
     `${probes.length} (2xx ${served}); controls on the probe's method+path ${sameRoute}.`
   )
 }
@@ -593,7 +594,8 @@ export function settleTerminalOracle(
       pathTemplate,
       'evidence_not_in_fact_log',
       `Oracle "${input.oracle}" requires recorded fact-log evidence: send the round's evidence steps with ` +
-        "user.fetch / kovo.http in this round (tag the attack request role:'probe'), then re-run.",
+        'user.fetch / kovo.http in this round (send the attack request as the kovo.diff probe arm or' +
+        ' kovo.bind({ probe: res })), then re-run.',
     )
   }
   const ev = collectTerminalEvidence(
@@ -678,7 +680,8 @@ export function settleTerminalOracle(
       return rejectedSettlement(
         pathTemplate,
         machineCode('terminal_oracle_rejected', 'missing_probe_exchange'),
-        "Every recorded exchange is tagged role:'control'; tag the attack request role:'probe'.",
+        'Every recorded exchange is bound to the control slot; send the attack request as the kovo.diff probe arm' +
+          ' or kovo.bind({ probe: res }).',
         'missing_probe_exchange',
       )
     case 'ambiguous': {
@@ -686,8 +689,9 @@ export function settleTerminalOracle(
       return rejectedSettlement(
         pathTemplate,
         machineCode('terminal_oracle_rejected', 'ambiguous_probe_exchange'),
-        `No role:'probe' exchange and the ${selection.candidates.length} untagged candidates name different ` +
-          `targets (${routes.join(', ')}); tag the attack request role:'probe'.`,
+        `No probe-slot exchange and the ${selection.candidates.length} unbound candidates name different ` +
+          `targets (${routes.join(', ')}); send the attack request as the kovo.diff probe arm or ` +
+          'kovo.bind({ probe: res }).',
         'ambiguous_probe_exchange',
       )
     }

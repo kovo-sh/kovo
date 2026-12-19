@@ -6,14 +6,20 @@
  *     topic doc, README, tool description, preamble or help text names either;
  *   - pure SDK v2 teaching: no live render (SDK docs, topic docs, plane README, every session's system prompt, Root /
  *     coordinator / worker tool schemas, briefs, focus lines, preamble, CLI help, `kovo.d.ts`) names the retired
- *     `kovo.matrix` / `--cell`, a shorthand `{ role }` tag, the `role:'<slot>'` prose spelling or a longhand
- *     `role: '<slot>'` option on a `kovo.http` / `kovo.ws` / `.fetch` request (slots are `kovo.diff` arms /
- *     `kovo.bind`; a JSON body field named `role` and the browser_exec visit slot are not request tags);
+ *     `kovo.matrix` / `--cell`, a shorthand `{ role }` tag, a `role:'<slot>'` / `role: '<slot>'` spelling or a
+ *     longhand `role: '<slot>'` option on a `kovo.http` / `kovo.ws` / `.fetch` request (slots are `kovo.diff` arms /
+ *     `kovo.bind`; a JSON body field named `role` and the browser_exec visit slot are not request tags), and
+ *     `KovoWsRequest` declares no `role`;
+ *   - every non-kernel `src/server/verify/coding-prove/` string literal (rejection / diagnostic hints, recipes) holds
+ *     the same pure v2 spelling: `prove-sandbox-api.ts` refuses a `role` option at runtime, so a hint teaching one is a
+ *     dead end (`src/server/kernel/**` lives outside that tree and is never scanned);
  *   - the rendered `kovo.d.ts` stays a pure-signature declaration file: concise JSDoc (no code fences, headings or
- *     multi-paragraph tutorials; prose guides live in `/kovo-sdk/*.md`) and no inlined per-oracle contract. Its member
- *     surface is held by `scripts/check-sdk-surface-allowlist.ts`, not a byte ceiling.
+ *     multi-paragraph tutorials; prose guides live in `/kovo-sdk/*.md`) and no inlined per-oracle contract. Its
+ *     `kovo.*` / `kovo.users` member surface is pinned by Check 32 of `tests/sys-contract-canary.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import {
   KOVO_SDK_DOCS,
@@ -184,17 +190,143 @@ function requestRoleOption(text: string): boolean {
   return false
 }
 
+/**
+ * `text` with every `kovo.browser.visit(` argument list and every `{ attestationNonce, ... }` visit-options literal
+ * blanked: their `role` is the browser_exec visit slot, not a request tag.
+ */
+function withoutVisitArgs(text: string): string {
+  let out = text.replace(/\{[^{}]*\battestationNonce\b[^{}]*\}/g, '{}')
+  for (const m of [...out.matchAll(/kovo\.browser\.visit\(/g)].reverse()) {
+    const open = m.index + m[0].length
+    const close = closingBracket(out, open)
+    if (close >= 0) out = out.slice(0, open) + out.slice(close)
+  }
+  return out
+}
+
+/** The closed `KovoExchangeRole` union of the rendered `kovo.d.ts` (registry-derived slot names). */
+const EXCHANGE_ROLES: ReadonlySet<string> = new Set(
+  [.../^type KovoExchangeRole = (.*)$/m.exec(renderKovoSdkDts())?.[1]!.matchAll(/"(\w+)"/g)!].map(
+    m => m[1]!,
+  ),
+)
+
+/** Placeholder a scanned source literal carries for each `${…}` interpolation (an unknown, maybe a slot name). */
+const INTERPOLATION = '\u2026'
+
+/**
+ * A `role:'<slot>'` / `role: '<slot>'` spelling: any prose `role:` quote, or an object-key `role: '<v>'` whose value
+ * is a `KovoExchangeRole` slot (or an interpolation). A JSON body `role: 'member'` and visit-slot args never match.
+ */
+function roleSlotSpelling(text: string): boolean {
+  for (const m of withoutVisitArgs(text).matchAll(/([{,]\s*)?\brole:\s*(['"])([^'"\n]*)\2/g)) {
+    const value = m[3]!
+    if (m[1] === undefined || value.includes(INTERPOLATION) || EXCHANGE_ROLES.has(value))
+      return true
+  }
+  return false
+}
+
 /** Retired SDK v1 teaching. A `role?:` property signature (browser visits) never matches. */
 const LEGACY_V1_TEACHING: ReadonlyArray<readonly [string, (text: string) => boolean]> = [
   ['kovo.matrix', t => /kovo\.matrix/.test(t)],
   ['--cell', t => /--cell\b/.test(t)],
   ['shorthand { role } tag', t => /[{,]\s*role\s*[},]/.test(t)],
-  ["role:'<slot>' prose", t => /role:['"]/.test(t)],
+  ["role: '<slot>' spelling", roleSlotSpelling],
   ["request role: '<slot>' option", requestRoleOption],
 ]
 
+/** Keywords after which a `/` opens a regex literal (else it divides). */
+const REGEX_AFTER_WORD = new Set([
+  'return',
+  'typeof',
+  'case',
+  'in',
+  'of',
+  'void',
+  'yield',
+  'await',
+  'throw',
+])
+
+/**
+ * Every string-literal body of TS source `src` (comments and regex literals skipped). A template's `${…}`
+ * interpolation becomes {@link INTERPOLATION}; literals nested inside it are returned on their own.
+ */
+function stringLiteralsOf(src: string): string[] {
+  const out: string[] = []
+  let i = 0
+  const regexMayStart = (prev: string, word: string): boolean =>
+    prev === '' || '(,=:[!&|?{};+-*%<>~^'.includes(prev) || REGEX_AFTER_WORD.has(word)
+  const code = (untilBrace: boolean): void => {
+    let depth = 0
+    let prev = ''
+    let word = ''
+    while (i < src.length) {
+      const c = src[i]!
+      const next = src[i + 1]
+      if (c === '/' && next === '/') i = src.includes('\n', i) ? src.indexOf('\n', i) : src.length
+      else if (c === '/' && next === '*')
+        i = src.includes('*/', i + 2) ? src.indexOf('*/', i + 2) + 2 : src.length
+      else if (c === "'" || c === '"') {
+        let j = i + 1
+        while (j < src.length && src[j] !== c && src[j] !== '\n') j += src[j] === '\\' ? 2 : 1
+        out.push(src.slice(i + 1, j))
+        ;[i, prev, word] = [j + 1, 'x', '']
+      } else if (c === '`') {
+        i++
+        template()
+        ;[prev, word] = ['x', '']
+      } else if (c === '/' && regexMayStart(prev, word)) {
+        let [j, inClass] = [i + 1, false]
+        for (; j < src.length && src[j] !== '\n' && (inClass || src[j] !== '/'); j++)
+          if (src[j] === '\\') j++
+          else if (src[j] === '[') inClass = true
+          else if (src[j] === ']') inClass = false
+        ;[i, prev, word] = [j + 1, 'x', '']
+      } else {
+        if (c === '{') depth++
+        else if (c === '}' && untilBrace && depth-- === 0) {
+          i++
+          return
+        }
+        if (/[\w$]/.test(c)) word = /[\w$]/.test(src[i - 1] ?? '') ? word + c : c
+        if (!/\s/.test(c)) prev = c
+        i++
+      }
+    }
+  }
+  const template = (): void => {
+    let text = ''
+    while (i < src.length && src[i] !== '`') {
+      if (src[i] === '\\') {
+        text += src.slice(i, i + 2)
+        i += 2
+      } else if (src[i] === '$' && src[i + 1] === '{') {
+        i += 2
+        code(true)
+        text += INTERPOLATION
+      } else text += src[i++]
+    }
+    i++
+    out.push(text)
+  }
+  code(false)
+  return out
+}
+
+const CODING_PROVE_ROOT = 'src/server/verify/coding-prove'
+
+/** Every non-kernel `coding-prove/` TypeScript source (the kernel lives in `src/server/kernel/**`, outside it). */
+function codingProveSources(): string[] {
+  return readdirSync(CODING_PROVE_ROOT, { recursive: true, encoding: 'utf8' })
+    .filter(f => f.endsWith('.ts'))
+    .map(f => join(CODING_PROVE_ROOT, f))
+    .sort()
+}
+
 describe('pure SDK v2 live renders', () => {
-  it("no live render teaches kovo.matrix, --cell, a { role } tag, role:'<slot>' prose or a request role option", () => {
+  it("no live render teaches kovo.matrix, --cell, a { role } tag, a role: '<slot>' spelling or a request role option", () => {
     const renders = liveRenders()
     for (const kind of [
       'system:',
@@ -215,17 +347,66 @@ describe('pure SDK v2 live renders', () => {
     assert.deepEqual(hits, [])
   })
 
+  it('KovoWsRequest declares no role property (a conversation slots through kovo.bind)', () => {
+    const ws = /^interface KovoWsRequest \{\n[\s\S]*?^\}/m.exec(renderKovoSdkDts())?.[0]
+    assert.ok(ws !== undefined, 'kovo.d.ts declares interface KovoWsRequest')
+    assert.match(ws, /\buntilFirstNext\?:/)
+    assert.doesNotMatch(ws, /\brole\??\s*:/)
+  })
+
+  it('no non-kernel coding-prove string literal (rejection / diagnostic hint) teaches a legacy role spelling', () => {
+    const files = codingProveSources()
+    assert.ok(files.length > 100, `only ${files.length} coding-prove sources`)
+    assert.ok(files.includes(join(CODING_PROVE_ROOT, 'prove-terminal-evidence.ts')))
+    assert.deepEqual(
+      files.filter(f => f.split('/').includes('kernel')),
+      [],
+    )
+    const hits = files.flatMap(f =>
+      stringLiteralsOf(readFileSync(f, 'utf8')).flatMap(lit =>
+        LEGACY_V1_TEACHING.filter(([, hit]) => hit(lit)).map(
+          ([name]) => `${f}: ${name}: ${lit.slice(0, 120)}`,
+        ),
+      ),
+    )
+    assert.deepEqual(hits, [])
+  })
+
+  it('the source literal lexer is not vacuous: hint strings, templates and nested literals, never comments', () => {
+    const src = [
+      "// role:'probe' in a comment",
+      '/* { role: "probe" } */',
+      'const re = /role:[\'"]/',
+      "const a = 'tag it role: \\'probe\\''",
+      'const b = `slot ${r.map(x => `role:\'${x}\'`).join(", ")} done`',
+      "if (n / 2 > 1) x = { json: { role: 'member' } }",
+    ].join('\n')
+    const lits = stringLiteralsOf(src)
+    assert.ok(lits.includes("tag it role: \\'probe\\'"), JSON.stringify(lits))
+    assert.ok(lits.includes(`role:'${INTERPOLATION}'`), JSON.stringify(lits))
+    assert.ok(lits.includes(`slot ${INTERPOLATION} done`), JSON.stringify(lits))
+    assert.ok(lits.includes('member'), JSON.stringify(lits))
+    assert.ok(!lits.some(l => l.includes('comment') || l === "role:['"), JSON.stringify(lits))
+    assert.deepEqual(lits.filter(roleSlotSpelling), [`role:'${INTERPOLATION}'`])
+  })
+
   it('the guard is not vacuous: every legacy spelling is caught, v2 slots and role?: signatures are not', () => {
     const caught = (text: string) =>
       LEGACY_V1_TEACHING.filter(([, hit]) => hit(text)).map(([n]) => n)
     const shorthand = ['shorthand { role } tag', "request role: '<slot>' option"]
-    const longhand = ["request role: '<slot>' option"]
+    const longhand = ["role: '<slot>' spelling", "request role: '<slot>' option"]
+    const spelling = ["role: '<slot>' spelling"]
     const v1: ReadonlyArray<readonly [string, readonly string[]]> = [
       ["await kovo.matrix({ template: '/n/1' })", ['kovo.matrix']],
       ['kovo-run --prove bola --cell 1', ['--cell']],
       ["for (const role of ['probe']) await kovo.http(a.id, url, { role })", shorthand],
       ['await kovo.http(a.id, url, { json: {}, role })', shorthand],
-      ["a role:'probe' read", ["role:'<slot>' prose"]],
+      ["a role:'probe' read", spelling],
+      ["tag the attack request role: 'probe'.", spelling],
+      ["the owner creates its object (role: 'victimSetup')", spelling],
+      ['send a role:"variant" carrying it', spelling],
+      ["Tag it as the probe: { role: 'probe' }.", spelling],
+      ["Send exactly ONE role:'\u2026' arm", spelling],
       ["await kovo.http(a.id, url, { role: 'probe' })", longhand],
       [
         'await kovo.http(a.id, { url, method: \'POST\', json: { n: 1 }, role:  "control" })',
@@ -242,6 +423,8 @@ describe('pure SDK v2 live renders', () => {
       "kovo.bind({ twinProbe: await kovo.http(t.id, url, { json: { role: 'admin' }, headers: { 'x-role': 'a' } }) })",
       "await kovo.browser.visit(b.id, '/comments', { attestationNonce: n, role: 'probe' })",
       "kovo.bind({ probe: await kovo.ws(a.id, { url: '/ws', untilFirstNext: true }) })",
+      'Send the attack request as the kovo.diff probe arm (or kovo.bind({ probe: res })).',
+      "await owner.fetch('/fixture-a/members/' + p.id, { method: 'PATCH', json: { role: 'member' } })",
     ])
       assert.deepEqual(caught(v2), [], v2)
   })

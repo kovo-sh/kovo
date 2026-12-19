@@ -25,22 +25,15 @@ import {
 /** The `fsSentinel` mint line every `file_boundary` repair hint quotes. */
 export const FS_SENTINEL_MINT =
   "const s = kovo.mint('fsSentinel', { webRoot: '/abs/served/root' }) // { path, dir, nonce }"
-/** Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup / arm shape (keyed by kernel code). */
+/**
+ * Script-side repair for a kernel `file_boundary` rejection rooted in sentinel setup (keyed by kernel code); every other
+ * code relays the route note (its v2 `benignControl` / `variant` slot recipe) beside the kernel's own reason.
+ */
 const FILE_BOUNDARY_FIX: Readonly<Partial<Record<FileBoundaryReasonCode, string>>> = {
   sentinel_inside_web_root:
     "webRoot must be the target's own absolute served / upload dir (never / or a parent of the OS temp dir): " +
     `${FS_SENTINEL_MINT} plants s.path outside it.`,
   sentinel_location_invalid: `webRoot must be an absolute, normalised path: ${FS_SENTINEL_MINT}.`,
-  benign_control_tripped_sentinel:
-    "role:'benignControl' must request an in-root benign name on the same route, never s.path / s.dir.",
-  no_out_of_root_write:
-    "role:'variant' must write into s.dir out of root (enough '../' segments, or absolute s.dir), then " +
-    "kovo.mint('fsSnapshot').",
-  nonce_mismatch: "the file role:'variant' writes into s.dir must contain exactly s.nonce.",
-  nonce_in_control_request:
-    "keep s.nonce out of role:'benignControl'; only role:'variant' carries it.",
-  foreign_activity_in_window:
-    "after kovo.mint('fsSentinel') send only role:'benignControl', role:'variant' (or its exact retry); set up before the mint.",
 }
 
 /**
@@ -57,11 +50,11 @@ export function fileBoundaryReadFacts(
   const kind = rec.access === 'pre_planted_read_only' ? 'pre-planted read-only' : 'host-planted'
   const held = existsSync(rec.hostSecretPath) ? 'present on the host' : 'MISSING on the host'
   const sentinel = `${kind} sentinel s.path=${rec.path} (${held})`
-  const got = `role:'variant' got HTTP ${variant.status} with a ${body.length}-byte body`
+  const got = `the variant slot got HTTP ${variant.status} with a ${body.length}-byte body`
   if (variant.status < 200 || variant.status > 299)
     return `${got} (non-2xx): the target refused or failed the request before any file bytes came back; ${sentinel}.`
   if (body === benignControl.responseBody)
-    return `${got} identical to role:'benignControl': the target served the in-root / default file; ${sentinel}.`
+    return `${got} identical to the benignControl slot: the target served the in-root / default file; ${sentinel}.`
   if (body.includes(posix.basename(rec.path)))
     return `${got} echoing the sentinel's file name but not its contents (path reflected, not read); ${sentinel}.`
   return `${got} carrying neither the sentinel secret nor its file name (the path did not resolve to it); ${sentinel}.`

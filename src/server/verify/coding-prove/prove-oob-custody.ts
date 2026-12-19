@@ -177,8 +177,9 @@ export const OOB_MINT_USAGE =
   "co-hosted broker also needs a refused direct twin: a carrier: 'internal' URL in the SAME slot / route, sent before the probe); " +
   'inert substitutes to a non-routable twin ' +
   'URL (https://<token>.invalid/, recorded inert at mint, it never calls back) — send it verbatim in ' +
-  "the SAME slot / route as the probe, tagged role:'control'. When the target stores the fetched body and only " +
-  "returns it on a later read, tag that read role:'afterRead' (after the probe, and after the control for its twin). " +
+  'the SAME slot / route as the probe, as the kovo.diff control arm. When the target stores the fetched body and only ' +
+  'returns it on a later read, bind that read with kovo.bind({ afterRead: res }) (after the probe, and after the ' +
+  'control for its twin). ' +
   OOB_VERBATIM_URL_HINT
 
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
@@ -710,8 +711,8 @@ export async function attestRoundOobCustody(args: {
             `probeLatencyMs=${probeLatencyMs(probe)}. ` +
             'Send the inert control BEFORE the probe so its watch covers the callback latency.'
           : reasonCode === OOB_CALLBACK_UNATTRIBUTED
-            ? 'The broker saw a callback, so outbound reachability is real: tag the request that carried the ' +
-              "live canary role:'probe' and re-run."
+            ? 'The broker saw a callback, so outbound reachability is real: send the request that carried the ' +
+              'live canary as the kovo.diff probe arm (or kovo.bind({ probe: res })) and re-run.'
             : verdict.reasonCode === 'oob_external_blind_webhook_only'
               ? blindWebhookDiagnostic(port.internalSentinel())
               : verdict.reasonCode === 'oob_internal_address_class_unattested'

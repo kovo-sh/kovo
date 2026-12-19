@@ -413,13 +413,13 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assertRejected(unbound, 'shared state', /^race_fresh_state_unbound$/)
     assert.match(
       unbound.hint ?? '',
-      /parallel twin has no role:'freshState'.*serves ONE value every arm of the twin sends/,
+      /parallel twin has no freshState exchange.*serves ONE value every arm of the twin sends/,
     )
     const noSerial = await prove('serial_twin_race', raceTwin('parallel'), 'vuln', {
       statePath: '/coupon/balance',
     })
     assertRejected(noSerial, 'no serial burst', /^race_burst_missing$/)
-    assert.match(noSerial.hint ?? '', /no role:'serial' burst exchange/)
+    assert.match(noSerial.hint ?? '', /no serial burst exchange/)
   })
 
   // RACE-FRESH-STATE-FP / RACE-ENDPOINT-ATTRIBUTION: every mixed_op_race run registers on its own served invite.
@@ -535,7 +535,7 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
     assert.match(bad.hint ?? '', /restrictedWritePath "a\.\.b": json path: segment \[1\]/)
     assert.match(
       bad.hint ?? '',
-      /authority_twin_mass_assign: role:'beforeRead' < role:'benignControl'/,
+      /authority_twin_mass_assign: kovo\.bind slots beforeRead < benignControl/,
     )
     assert.ok(sends > 0)
   })

@@ -265,7 +265,7 @@ export function causalRoleReceipts<E extends RoleBoundExchange>(
 export const causalRoleReceiptGap = (
   r: Extract<CausalRoleReceipts<RoleBoundExchange>, { kind: 'refused' }>,
 ) => ({
-  gap: causalSlotRefusalMessage(`role:'${r.role}'`, r.refusal),
+  gap: causalSlotRefusalMessage(`slot ${r.role}`, r.refusal),
   reasonCode: 'missing_protocol_state_custody' as const,
   subGap: null,
 })

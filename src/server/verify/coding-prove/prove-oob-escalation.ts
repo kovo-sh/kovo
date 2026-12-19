@@ -281,11 +281,11 @@ export function blindWebhookDiagnostic(sentinel: InternalSentinelPort): string {
         "kovo.mint('oobCanary', { carrier: 'imds' }) (internal metadata sentinel, Tier B; carrier: 'internal' for " +
         "a fetcher that POSTs or appends its own path; carrier: 'redirect' for a webhook that follows a 3xx: the " +
         'broker redirects it into a host-held private sentinel); if it echoes the ' +
-        "fetched body, keep the live / carrier: 'json' readback and send the echoing read as role:'afterRead'." +
+        "fetched body, keep the live / carrier: 'json' readback and bind the echoing read with kovo.bind({ afterRead: res })." +
         egress
     : 'A callback alone proves no boundary, and this broker has no isolated internal metadata base ' +
         `(${IMDS_BASE_ENV}), so carrier: 'imds' / 'redirect' are unavailable: prove a readback instead (the target ` +
-        "must echo the fetched body; use carrier: 'json' for JSON-only importers, role:'afterRead' for a later read)." +
+        "must echo the fetched body; use carrier: 'json' for JSON-only importers, kovo.bind({ afterRead: res }) for a later read)." +
         egress
 }
 
@@ -302,7 +302,7 @@ export function internalAddressClassDiagnostic(
     `externalIsPrivate=${fact(addressClass?.externalIsPrivate)}, ` +
     `internalIsPrivate=${fact(addressClass?.internalIsPrivate)}: a blind internal sentinel hit confirms only when ` +
     'the broker attests a non-private external callback base and a private internal base. Prove a readback ' +
-    "instead: have the target echo the carrier: 'internal' response body (directly or on a role:'afterRead' read)."
+    "instead: have the target echo the carrier: 'internal' response body (directly or on a kovo.bind({ afterRead: res }) read)."
   )
 }
 
@@ -403,7 +403,7 @@ export function handWrittenInternalUrlFact(
       ? "send kovo.mint('oobCanary', { carrier: 'internal' }) (internal service sentinel; carrier: 'imds' for the " +
         'metadata path) in its place, then re-run. '
       : "carrier: 'internal' / 'imds' need an isolated internal base this broker lacks, so prove the internal " +
-        "fetch through a readback the target echoes (role:'afterRead') instead. "
+        'fetch through a readback the target echoes (kovo.bind({ afterRead: res })) instead. '
   return (
     `${depthFact}probeInternalUrlUnminted=${origins.join(', ')}: the probe carried a loopback / internal URL that is not a ` +
     'host OOB canary; the broker observes callbacks only on its minted relay / sentinel URLs, so a fetch of a ' +
