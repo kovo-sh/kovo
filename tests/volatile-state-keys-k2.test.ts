@@ -138,7 +138,7 @@ test('snakeKey normalizes camel, kebab, and spaced keys', () => {
   assert.equal(snakeKey('Trace Id'), 'trace_id')
 })
 
-test('R3-05 review pin: UUID owner_id/account_id stay non-volatile in read-BFLA while volatile request_id strips', () => {
+test('R3-05 review pin: UUID owner_id/account_id stay non-volatile in read-BFLA; K5: request_id drift no longer strips', () => {
   const doc = JSON.parse(
     readFileSync(
       join(import.meta.dirname, 'parity/corpus/r305-c70-w1d-review-uuid-owner-id-readbfla-fp.json'),
@@ -154,7 +154,7 @@ test('R3-05 review pin: UUID owner_id/account_id stay non-volatile in read-BFLA 
   }
   assert.deepEqual(
     doc.c32Pins.map(p => p.side),
-    ['fp', 'tp'],
+    ['fp', 'tp', 'fp'],
   )
   for (const pin of doc.c32Pins) {
     const res = evaluateIntraTenantRbac(pin.input)
@@ -315,6 +315,9 @@ test('R3-05 review pin: camelCase/kebab-case volatile drift stays capability_min
   })
   assert.equal(realDeltaRes.satisfied, true)
 
-  assert.equal(jsonStatesDiffer(baseBody, volatileOnlyBody), false)
-  assert.equal(jsonStatesDiffer(baseBody, changedStateBody), true)
+  // R3-05 K5: only a leaf that changed to a value the write sent is a delta (no volatile key classifier).
+  const sent = new Set(['2500'])
+  assert.equal(jsonStatesDiffer(baseBody, volatileOnlyBody, sent), false)
+  assert.equal(jsonStatesDiffer(baseBody, changedStateBody, sent), true)
+  assert.equal(jsonStatesDiffer(baseBody, changedStateBody, new Set()), false)
 })

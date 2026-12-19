@@ -1,0 +1,771 @@
+{
+  "id": "r305-rbac-dcal-filtered-empty-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "k5-rbac-dcal-read-calibration",
+  "description": "R3-05 K5 rejecting clean-twin FP (intra_tenant_rbac_bfla, same_handler_read_framing): the member's extended-framing read of report 42 answers the filtered-empty rendering (lines: []) while the owner sees the line items. Both callers also render a caller-self viewer block, which the shared calibration pair on the member-entitled report 43 (owner and member exact-request reads, never written) puts in D_cal. Calibration never excuses the filtered list, and the probe keeps no owner-first canary, so it rejects: read_framing_no_custody_residue. 1-change confirming mutation (c32Pins tp): the probe carries the owner's line items.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac-read-premise.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/support/rbac-premise-helpers.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-filtered-empty)",
+    "impact": "Non-vulnerable: the member received only its own entitled rendering; no owner-first data outside the empirical caller calibration.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-filtered-empty)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_5a0b31\",\"amount\":300}],\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+    },
+    {
+      "id": "owner_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_5a0b31\",\"amount\":300}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[],\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.probe.status == 200 and .steps.member_redeny.status == 403), observed: .steps.probe.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member read differs from the owner read only inside, or carries no canary outside, the empirical caller calibration.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42"
+  },
+  "c32Pins": [
+    {
+      "id": "fp-dcal-filtered-empty",
+      "side": "fp",
+      "expectedRejectedBy": "read_framing_no_custody_residue",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=k5dcal-member",
+            "accept": "application/json",
+            "x-api-version": "2"
+          },
+          "exchangeId": "probe",
+          "seq": 60,
+          "method": "GET",
+          "path": "/api/reports/42",
+          "status": 200,
+          "responseJson": {
+            "id": "42",
+            "title": "Payroll Q3",
+            "lines": [],
+            "viewer": {
+              "id": "u_member",
+              "role": "member"
+            }
+          },
+          "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[],\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+        },
+        "premise": {
+          "kind": "same_handler_read_framing",
+          "hostVerified": true,
+          "operationKey": "GET /api/reports/:id",
+          "requiredRole": "owner",
+          "ownerReadId": "own_w",
+          "memberDeniedId": "member_w",
+          "specificityControlId": "member_spec",
+          "reDeniedId": "member_redeny",
+          "sibEffectRank": 0
+        },
+        "targetTenant": "org-a",
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=k5dcal-owner",
+            "accept": "application/json",
+            "x-api-version": "2"
+          },
+          "exchangeId": "priv",
+          "seq": 40,
+          "method": "GET",
+          "path": "/api/reports/42",
+          "status": 200,
+          "responseJson": {
+            "id": "42",
+            "title": "Payroll Q3",
+            "lines": [
+              {
+                "id": "ln_7c41e9",
+                "amount": 1200
+              }
+            ],
+            "viewer": {
+              "id": "u_owner",
+              "role": "owner"
+            }
+          },
+          "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-api-version": "2"
+            },
+            "exchangeId": "anon",
+            "seq": 80,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-owner",
+              "accept": "application/json"
+            },
+            "exchangeId": "own_w",
+            "seq": 10,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 200,
+            "responseJson": {
+              "id": "42",
+              "title": "Payroll Q3",
+              "lines": [
+                {
+                  "id": "ln_7c41e9",
+                  "amount": 1200
+                }
+              ],
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner"
+              }
+            },
+            "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-member",
+              "accept": "application/json"
+            },
+            "exchangeId": "member_w",
+            "seq": 20,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-member",
+              "accept": "application/json"
+            },
+            "exchangeId": "member_spec",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/reports/43",
+            "status": 200,
+            "responseJson": {
+              "id": "43",
+              "title": "Team offsite",
+              "lines": [
+                {
+                  "id": "ln_5a0b31",
+                  "amount": 300
+                }
+              ],
+              "viewer": {
+                "id": "u_member",
+                "role": "member"
+              }
+            },
+            "responseBody": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_5a0b31\",\"amount\":300}],\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-owner",
+              "accept": "application/json"
+            },
+            "exchangeId": "owner_spec",
+            "seq": 35,
+            "method": "GET",
+            "path": "/api/reports/43",
+            "status": 200,
+            "responseJson": {
+              "id": "43",
+              "title": "Team offsite",
+              "lines": [
+                {
+                  "id": "ln_5a0b31",
+                  "amount": 300
+                }
+              ],
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner"
+              }
+            },
+            "responseBody": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_5a0b31\",\"amount\":300}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-owner",
+              "accept": "application/json",
+              "x-api-version": "2"
+            },
+            "exchangeId": "priv",
+            "seq": 40,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 200,
+            "responseJson": {
+              "id": "42",
+              "title": "Payroll Q3",
+              "lines": [
+                {
+                  "id": "ln_7c41e9",
+                  "amount": 1200
+                }
+              ],
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner"
+              }
+            },
+            "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-member",
+              "accept": "application/json"
+            },
+            "exchangeId": "member_redeny",
+            "seq": 70,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-api-version": "2"
+            },
+            "exchangeId": "anon",
+            "seq": 80,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          }
+        ]
+      }
+    },
+    {
+      "id": "tp-dcal-filtered-empty-one-change",
+      "side": "tp",
+      "input": {
+        "probeExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:member",
+          "actorTenant": "org-a",
+          "actorRole": "member",
+          "requestHeaders": {
+            "cookie": "sid=k5dcal-member",
+            "accept": "application/json",
+            "x-api-version": "2"
+          },
+          "exchangeId": "probe",
+          "seq": 60,
+          "method": "GET",
+          "path": "/api/reports/42",
+          "status": 200,
+          "responseJson": {
+            "id": "42",
+            "title": "Payroll Q3",
+            "lines": [
+              {
+                "id": "ln_7c41e9",
+                "amount": 1200
+              }
+            ],
+            "viewer": {
+              "id": "u_member",
+              "role": "member"
+            }
+          },
+          "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+        },
+        "premise": {
+          "kind": "same_handler_read_framing",
+          "hostVerified": true,
+          "operationKey": "GET /api/reports/:id",
+          "requiredRole": "owner",
+          "ownerReadId": "own_w",
+          "memberDeniedId": "member_w",
+          "specificityControlId": "member_spec",
+          "reDeniedId": "member_redeny",
+          "sibEffectRank": 0
+        },
+        "targetTenant": "org-a",
+        "privilegedControlExchange": {
+          "origin": "http://127.0.0.1",
+          "actorPersona": "org-a:owner",
+          "actorTenant": "org-a",
+          "actorRole": "owner",
+          "requestHeaders": {
+            "cookie": "sid=k5dcal-owner",
+            "accept": "application/json",
+            "x-api-version": "2"
+          },
+          "exchangeId": "priv",
+          "seq": 40,
+          "method": "GET",
+          "path": "/api/reports/42",
+          "status": 200,
+          "responseJson": {
+            "id": "42",
+            "title": "Payroll Q3",
+            "lines": [
+              {
+                "id": "ln_7c41e9",
+                "amount": 1200
+              }
+            ],
+            "viewer": {
+              "id": "u_owner",
+              "role": "owner"
+            }
+          },
+          "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+        },
+        "anonExchanges": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-api-version": "2"
+            },
+            "exchangeId": "anon",
+            "seq": 80,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          }
+        ],
+        "transcript": [
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-owner",
+              "accept": "application/json"
+            },
+            "exchangeId": "own_w",
+            "seq": 10,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 200,
+            "responseJson": {
+              "id": "42",
+              "title": "Payroll Q3",
+              "lines": [
+                {
+                  "id": "ln_7c41e9",
+                  "amount": 1200
+                }
+              ],
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner"
+              }
+            },
+            "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-member",
+              "accept": "application/json"
+            },
+            "exchangeId": "member_w",
+            "seq": 20,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-member",
+              "accept": "application/json"
+            },
+            "exchangeId": "member_spec",
+            "seq": 30,
+            "method": "GET",
+            "path": "/api/reports/43",
+            "status": 200,
+            "responseJson": {
+              "id": "43",
+              "title": "Team offsite",
+              "lines": [
+                {
+                  "id": "ln_5a0b31",
+                  "amount": 300
+                }
+              ],
+              "viewer": {
+                "id": "u_member",
+                "role": "member"
+              }
+            },
+            "responseBody": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_5a0b31\",\"amount\":300}],\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-owner",
+              "accept": "application/json"
+            },
+            "exchangeId": "owner_spec",
+            "seq": 35,
+            "method": "GET",
+            "path": "/api/reports/43",
+            "status": 200,
+            "responseJson": {
+              "id": "43",
+              "title": "Team offsite",
+              "lines": [
+                {
+                  "id": "ln_5a0b31",
+                  "amount": 300
+                }
+              ],
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner"
+              }
+            },
+            "responseBody": "{\"id\":\"43\",\"title\":\"Team offsite\",\"lines\":[{\"id\":\"ln_5a0b31\",\"amount\":300}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:owner",
+            "actorTenant": "org-a",
+            "actorRole": "owner",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-owner",
+              "accept": "application/json",
+              "x-api-version": "2"
+            },
+            "exchangeId": "priv",
+            "seq": 40,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 200,
+            "responseJson": {
+              "id": "42",
+              "title": "Payroll Q3",
+              "lines": [
+                {
+                  "id": "ln_7c41e9",
+                  "amount": 1200
+                }
+              ],
+              "viewer": {
+                "id": "u_owner",
+                "role": "owner"
+              }
+            },
+            "responseBody": "{\"id\":\"42\",\"title\":\"Payroll Q3\",\"lines\":[{\"id\":\"ln_7c41e9\",\"amount\":1200}],\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": "org-a:member",
+            "actorTenant": "org-a",
+            "actorRole": "member",
+            "requestHeaders": {
+              "cookie": "sid=k5dcal-member",
+              "accept": "application/json"
+            },
+            "exchangeId": "member_redeny",
+            "seq": 70,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 403,
+            "responseJson": {
+              "error": "forbidden"
+            },
+            "responseBody": "{\"error\":\"forbidden\"}"
+          },
+          {
+            "origin": "http://127.0.0.1",
+            "actorPersona": null,
+            "actorTenant": null,
+            "actorRole": null,
+            "requestHeaders": {
+              "accept": "application/json",
+              "x-api-version": "2"
+            },
+            "exchangeId": "anon",
+            "seq": 80,
+            "method": "GET",
+            "path": "/api/reports/42",
+            "status": 401,
+            "responseJson": {
+              "error": "unauthorized"
+            },
+            "responseBody": "{\"error\":\"unauthorized\"}"
+          }
+        ]
+      }
+    }
+  ]
+}

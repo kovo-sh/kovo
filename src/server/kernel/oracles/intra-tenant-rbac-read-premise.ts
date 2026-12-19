@@ -14,8 +14,10 @@
  *  c. sandwich: the same principal is denied `W`'s exact request again strictly after `pf`, no member success on the
  *     denied target other than `pf` exists, and no possibly-committed mutation sits anywhere in the `W` .. re-denial
  *     window;
- *  d. custody-bearing state: `pf` matches the owner's 2xx on `W`'s exact request (`readBflaStatesMatch`), and the kept
- *     residue carries an object-id leaf the owner saw first (owner read precedes `pf`) that no response to the probe
+ *  d. custody-bearing state: `pf` matches the owner's 2xx on `W`'s exact request (`readBflaParityArm`; R3-05 K5: every
+ *     differing JSON path lies in the empirical caller calibration `D_cal` (`sharedCallerCalibration`: the paths where
+ *     both callers' renderings of an unwritten object both were served, e.g. the control `s`, differ; no pair: exact
+ *     equality; binary bytes carry no leaf canary and fail closed), and the residue carries, outside `D_cal`, an object-id leaf the owner saw first (owner read precedes `pf`) that no response to the probe
  *     principal (denials, login, alive, control), to a same-tenant principal below the required role or to an anonymous
  *     caller ever carried, and no request named;
  *  e. client-chosen extension: no value `pf` adds over `W` is a token any non-`pf` response carried or another
@@ -58,11 +60,17 @@ import {
 } from '../support/typed-outcome.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
 import { credKey } from '../support/request-credentials.ts'
-import { jsonStatesDiffer, custodyResponseHdrs } from '../support/rbac-premise-helpers.ts'
+import {
+  custodyResponseHdrs,
+  foldedLeafPaths,
+  jsonStatesDiffer,
+  NO_CALIBRATION,
+  sharedCallerCalibration,
+  withinCalibration,
+} from '../support/rbac-premise-helpers.ts'
 import {
   ownerMintedCustody,
   readBflaParityArm,
-  readBflaStatesMatch,
   requestTokens,
 } from './intra-tenant-rbac-helpers.ts'
 import type { DynamicCheckResult, DynamicEffectRank } from '../support/rbac-premise-helpers.ts'
@@ -686,9 +694,29 @@ export function validateSameHandlerReadFraming(
       'read_framing_minted_extension',
       'added framing value is a server-minted or foreign token',
     )
-  if (!readBflaStatesMatch(own.fact, pf, minted))
-    return fail('read_only_response_mismatch', 'probe differs from the owner read of the denial')
-  return OK
+  const dcal = sharedCallerCalibration(own.fact, pf, ctx.graph.exchanges)
+  const arm = readBflaParityArm(own.fact, pf, ctx.graph.exchanges, dcal)
+  switch (arm) {
+    case 'mismatch':
+      return fail('read_only_response_mismatch', 'probe differs from the owner read of the denial')
+    case 'binary':
+      return fail(
+        'read_framing_no_custody_residue',
+        'binary bytes carry no leaf canary outside D_cal',
+      )
+    case 'structured':
+      return pf.responseJson === undefined ||
+        residue.some(v =>
+          foldedLeafPaths(pf.responseJson, v).some(at => !withinCalibration(at, dcal)),
+        )
+        ? OK
+        : fail('read_framing_no_custody_residue', 'every owner-minted canary lies in D_cal')
+    default:
+      return assertNever(arm)
+  }
+}
+const assertNever = (x: never): never => {
+  throw new Error(`unreachable parity arm: ${String(x)}`)
 }
 
 /**
@@ -854,7 +882,7 @@ export function validateParentEntityReadGate(
       'read_framing_minted_extension',
       'added framing value is a server-minted or foreign token',
     )
-  const arm = readBflaParityArm(q.fact, pf, ctx.graph.exchanges)
+  const arm = readBflaParityArm(q.fact, pf, ctx.graph.exchanges, NO_CALIBRATION)
   if (arm === 'mismatch')
     return fail('read_only_response_mismatch', 'probe differs from the owner read')
   const member = membershipOf(view, ctx, own.fact, w.fact, r.fact, eid)
@@ -1047,8 +1075,9 @@ function binaryEntityCustody(
 
 /**
  * C68-W2-K2 (`C68-SIGNOFF: h3`): a body-less owner write (`204` / empty 2xx) is a typed success only when owner-session
- * exact-request JSON reads of its REST address bracket it (before; after it and before `pf`: gone or a concrete
- * non-volatile JSON state delta via `jsonStatesDiffer`) with no other possibly-committed mutation between them.
+ * exact-request JSON reads of its REST address bracket it (before; after it and before `pf`: gone or, R3-05 K5, a leaf
+ * that changed to a value the write's own body / query sent, via `jsonStatesDiffer`) with no other possibly-committed
+ * mutation between them.
  * Otherwise it is a `soft_2xx`.
  */
 export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, pf: FactExchange) {
@@ -1064,7 +1093,19 @@ export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, 
     hasRedirectHeader(o)
       ? null
       : sealGraph(graph)
-  if (!view) return false
+  const sent = requestTokens(o)
+  if (!view || !sent) return false
+  // Path segments address the record; only client-sent body / query values can prove the write landed.
+  for (const seg of basePath(o.pathAndQuery).split('/')) {
+    let d = seg
+    try {
+      d = decodeURIComponent(seg)
+    } catch {
+      d = seg
+    }
+    sent.delete(d.toLowerCase())
+    sent.delete(normStr(d))
+  }
   const ok = credKey(o)
   const reads = graph.exchanges.filter(
     g =>
@@ -1094,7 +1135,7 @@ export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, 
       return true
     const bj = sealedJson(b),
       gj = sealedJson(g)
-    return servedOk(g) && bj !== undefined && gj !== undefined && jsonStatesDiffer(bj, gj)
+    return servedOk(g) && bj !== undefined && gj !== undefined && jsonStatesDiffer(bj, gj, sent)
   }
   return before.some(b =>
     after.some(g => changed(b, g) && !windowMutated(view, graph, b, g, o.exchangeId)),
