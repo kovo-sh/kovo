@@ -99,8 +99,9 @@
       "src/server/kernel/oracles/self-role-grant.ts": 1,
       "src/server/kernel/oracles/tenancy-canary.ts": 2,
       "src/server/kernel/oracles/tenancy-probe-window.ts": 2,
-      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 2,
+      "src/server/kernel/oracles/tenancy-visibility-wire-control.ts": 1,
       "src/server/kernel/support/observed-operation.ts": 1,
+      "src/server/kernel/support/tenancy-visibility-defaults.ts": 1,
       "src/server/kernel/support/tenancy-visibility-helpers.ts": 1
     }
   }
