@@ -15,7 +15,11 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const KERNEL_DIRS = ['src/server/kernel/oracles', 'src/server/kernel/support', 'src/server/kernel/causal']
+const KERNEL_DIRS = [
+  'src/server/kernel/oracles',
+  'src/server/kernel/support',
+  'src/server/kernel/causal',
+]
 /** The canonical refusal module and the legacy predicate's own definition. */
 const EXEMPT = new Set([
   'src/server/kernel/support/canonical-refusal.ts',
