@@ -3,7 +3,7 @@
  * upload bytes (multipart file parts / raw `bodyBase64`) attests what they carry before the fact log records them as a
  * content digest only. Never model-claimed: the bytes are the ones the broker sent.
  *
- * A payload naming any ZIP record signature must parse as ONE strict archive through the shared kernel directory parser
+ * A payload naming any ZIP record signature must parse as ONE strict archive through the shared directory parser
  * (`parseZipDirectory`), every member stored or deflated, unencrypted, and its inflated bytes exactly the directory's
  * size and CRC-32; otherwise (truncated, spoofed `PK` header, malformed, encrypted / unknown method, corrupt, or past
  * the registered inflate / window ceilings) the upload is `opaque` (fail closed). A `scanned` upload stamps the whole
@@ -19,12 +19,12 @@ import {
   type BinaryUploadOpaqueReason,
 } from '../../../kernel/support/missing-authentication-binary-upload.ts'
 import { decodedPlaneSpellings } from '../../../kernel/support/missing-authentication-prg.ts'
+import { crc32 } from '../../../core/http/inflate.ts'
 import {
-  crc32,
   parseZipDirectory,
   strictUtf8,
   type ZipDirectoryEntry,
-} from '../../../kernel/support/zip-directory.ts'
+} from '../../../core/http/zip-directory.ts'
 import {
   BINARY_UPLOAD_INFLATE_MAX_BYTES,
   BINARY_UPLOAD_WINDOW_DIGESTS_MAX,
