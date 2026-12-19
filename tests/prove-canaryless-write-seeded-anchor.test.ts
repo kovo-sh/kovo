@@ -189,7 +189,7 @@ async function settle(t: Twin = {}) {
     onCounter: () => undefined,
   } as unknown as ProveHostCore
   const probe = exchanges.find(e => e.exchangeId === 'probe')!
-  const settled = await settleCanarylessCausalWrite(core, state, TENANCY_WRITE_CALL, probe, ITEM)
+  const settled = await settleCanarylessCausalWrite(core, state, TENANCY_WRITE_CALL, probe, ITEM, 'write')
   return { settled, captured }
 }
 
