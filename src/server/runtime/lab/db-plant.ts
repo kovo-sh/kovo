@@ -675,8 +675,16 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
       const specs = rows.map((r): SelectSpec => {
         const pk = singlePk(graph, r.table)
         if (pk === null || !graph.tables.get(r.table)?.columns.has(r.column))
-          throw new DbPlantProtocolError(`rollback ${r.table}: not a single-key table holding ${r.column}`)
-        return { table: r.table, keyColumns: [pk], keys: [r.pk], columns: [r.column], match: 'exact' }
+          throw new DbPlantProtocolError(
+            `rollback ${r.table}: not a single-key table holding ${r.column}`,
+          )
+        return {
+          table: r.table,
+          keyColumns: [pk],
+          keys: [r.pk],
+          columns: [r.column],
+          match: 'exact',
+        }
       })
       await write(
         rows.map((r, at) => {
@@ -688,7 +696,9 @@ export function createDbPlant(conn: DbConnection, executor: DbPlantExecutor): Db
       const left = await read(specs, signal)
       const kept = rows.filter((_, at) => left[at]!.some(([v]) => v === rows[at]!.plaintext))
       if (kept.length > 0)
-        throw new DbPlantProtocolError(`rollback: ${kept.length} planted row(s) survived the delete`)
+        throw new DbPlantProtocolError(
+          `rollback: ${kept.length} planted row(s) survived the delete`,
+        )
     },
   }
 }

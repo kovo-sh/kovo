@@ -103,16 +103,25 @@ export async function rollbackPlant(
       const server = found.conns.find(
         c => c.container === db.container && (c.engine !== 'sqlite' || c.file === db.database),
       )
-      const conn = found.conns.find(c => c.container === db.container && sameDatabase(c, db.engine, db.database)) ??
-        (server !== undefined && server.engine !== 'sqlite' ? { ...server, database: db.database } : undefined)
-      if (conn === undefined) throw new Error(`${db.engine}@${db.container.slice(0, 12)}: no longer discovered`)
+      const conn =
+        found.conns.find(
+          c => c.container === db.container && sameDatabase(c, db.engine, db.database),
+        ) ??
+        (server !== undefined && server.engine !== 'sqlite'
+          ? { ...server, database: db.database }
+          : undefined)
+      if (conn === undefined)
+        throw new Error(`${db.engine}@${db.container.slice(0, 12)}: no longer discovered`)
       await createDbPlant(conn, exec).deletePlantedRows(rows.reverse(), signal)
       deleted += rows.length
     }
     return { kind: 'rolled_back', rows: deleted }
   } catch (error) {
     signal.throwIfAborted()
-    return { kind: 'rollback_failed', detail: error instanceof Error ? error.message : String(error) }
+    return {
+      kind: 'rollback_failed',
+      detail: error instanceof Error ? error.message : String(error),
+    }
   }
 }
 

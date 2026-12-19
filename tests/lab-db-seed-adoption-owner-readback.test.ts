@@ -60,7 +60,11 @@ function sqliteEngine(dbFile: string): DbPlantExecutor {
       assertSandboxRuleArgv(argv, 'lab')
       if (argv[0] === 'ps') return argv.at(-1) === DOCKER_LABEL ? 'ctr-app\n' : ''
       if (argv[0] === 'inspect')
-        return JSON.stringify(['/lab-app-1', [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`], '/srv'])
+        return JSON.stringify([
+          '/lab-app-1',
+          [`DATABASE_URL=sqlite://${CONTAINER_DB_FILE}`],
+          '/srv',
+        ])
       if (argv[2] === 'find') return `${CONTAINER_DB_FILE}\n`
       const db = new DatabaseSync(dbFile)
       try {
@@ -175,7 +179,9 @@ describe('F7 real process: kovo-db-plant --auto --adopt-markers with an ownerRea
       seen.push(`${req.url} ${req.headers.cookie ?? ''}`)
       // The app shows note 64 to anna; note 61 is an archived copy it no longer serves.
       if (req.headers.cookie === cookie && req.url === '/notes/64')
-        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ text: MARK }))
+        res
+          .writeHead(200, { 'content-type': 'application/json' })
+          .end(JSON.stringify({ text: MARK }))
       else res.writeHead(404).end()
     })
     const input = join(dir, 'personas.json')
@@ -193,10 +199,20 @@ describe('F7 real process: kovo-db-plant --auto --adopt-markers with an ownerRea
     const markers = join(dir, 'markers.json')
     writeFileSync(
       markers,
-      JSON.stringify({ markers: [{ persona: 'anna', plaintext: MARK, ownerReadback: '/notes/{pk}' }] }),
+      JSON.stringify({
+        markers: [{ persona: 'anna', plaintext: MARK, ownerReadback: '/notes/{pk}' }],
+      }),
     )
     const out = join(dir, 'personas.out.json')
-    const args = ['--auto', '--personas', input, '--write-personas', out, '--adopt-markers', markers]
+    const args = [
+      '--auto',
+      '--personas',
+      input,
+      '--write-personas',
+      out,
+      '--adopt-markers',
+      markers,
+    ]
     args.push('--compose-project', 'lab', '--json')
     const res = await spawnAsync(t, process.execPath, ['scripts/kovo-db-plant.mts', ...args], {
       cwd: process.cwd(),
@@ -215,6 +231,7 @@ describe('F7 real process: kovo-db-plant --auto --adopt-markers with an ownerRea
       anna.plantedRows.map(r => [r.table, r.pk]),
       [['notizen', '64']],
     )
-    for (const needle of [MARK, cookie]) assert.ok(!res.stdout.includes(needle) && !res.stderr.includes(needle))
+    for (const needle of [MARK, cookie])
+      assert.ok(!res.stdout.includes(needle) && !res.stderr.includes(needle))
   })
 })

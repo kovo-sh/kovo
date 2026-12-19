@@ -23,7 +23,10 @@ import { spawnAsync } from './helpers/spawn-async.ts'
 process.env.KOVO_ALLOW_LOCAL_LAB = '1'
 
 const CONTAINER_DB_FILE = '/srv/app/data/app.db'
-const COOKIES = { tenant_a_member: 'sid=alpha-41c9e2', tenant_b_member: 'sid=bravo-8d07f3' } as const
+const COOKIES = {
+  tenant_a_member: 'sid=alpha-41c9e2',
+  tenant_b_member: 'sid=bravo-8d07f3',
+} as const
 type Handle = keyof typeof COOKIES
 const USER_ID: Record<Handle, number> = { tenant_a_member: 1, tenant_b_member: 2 }
 const EMAIL: Record<Handle, string> = {

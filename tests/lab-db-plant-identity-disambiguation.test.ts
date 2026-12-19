@@ -218,7 +218,11 @@ describe('F5: genuine 1:1 UNIQUE FK companions become facets on every resolution
   })
 
   test('credential principal: the catalog-key row it names gains its 1:1 companions', async () => {
-    const anna: LabPlantPersona = { handle: 'anna', tenant: 'tenant-anna', identities: [basicPrincipal('anna')] }
+    const anna: LabPlantPersona = {
+      handle: 'anna',
+      tenant: 'tenant-anna',
+      identities: [basicPrincipal('anna')],
+    }
     assert.deepEqual(await identitiesOf(companionSchema, [anna, BERND]), ['konten:11', 'konten:12'])
     assert.deepEqual(await sortedFacets(companionSchema, [anna, BERND]), [
       ['erweiterung:11', 'profile:71'],
@@ -228,8 +232,14 @@ describe('F5: genuine 1:1 UNIQUE FK companions become facets on every resolution
 
   test('no 1:1 edge (only shared / nullable FK children): facets stay empty', async () => {
     const schema = companionSchema
-      .replace('konto_id INTEGER NOT NULL UNIQUE REFERENCES', 'konto_id INTEGER NOT NULL REFERENCES')
-      .replace('CREATE TABLE erweiterung (konto_id INTEGER PRIMARY KEY', 'CREATE TABLE erweiterung (konto_id INTEGER')
+      .replace(
+        'konto_id INTEGER NOT NULL UNIQUE REFERENCES',
+        'konto_id INTEGER NOT NULL REFERENCES',
+      )
+      .replace(
+        'CREATE TABLE erweiterung (konto_id INTEGER PRIMARY KEY',
+        'CREATE TABLE erweiterung (konto_id INTEGER',
+      )
     assert.deepEqual(await facetsOf(schema), [[], []])
   })
 })

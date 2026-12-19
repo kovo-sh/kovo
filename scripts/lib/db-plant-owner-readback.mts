@@ -21,7 +21,9 @@ export function ownerReadbackPortOf(
 ): OwnerReadbackPort {
   const routes = new Map(
     markers.flatMap(m =>
-      m.ownerReadback === null ? [] : [[JSON.stringify([m.persona, m.plaintext]), m.ownerReadback] as const],
+      m.ownerReadback === null
+        ? []
+        : [[JSON.stringify([m.persona, m.plaintext]), m.ownerReadback] as const],
     ),
   )
   if (routes.size === 0) return { kind: 'undeclared' }
@@ -31,7 +33,8 @@ export function ownerReadbackPortOf(
     read: async (req, row, signal): Promise<OwnerReadbackVerdict> => {
       const route = routes.get(JSON.stringify([req.persona, req.plaintext]))
       const entry = byHandle.get(req.persona)
-      if (route === undefined || entry === undefined || entry.authKind === 'login') return { kind: 'unverifiable' }
+      if (route === undefined || entry === undefined || entry.authKind === 'login')
+        return { kind: 'unverifiable' }
       const origin = new URL(entry.originAllowlist[0]!).origin
       const url = new URL(route.replace('{pk}', encodeURIComponent(row.pk)), origin)
       if (url.origin !== origin) return { kind: 'unverifiable' }

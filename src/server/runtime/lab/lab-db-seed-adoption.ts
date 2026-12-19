@@ -64,7 +64,10 @@ import {
 } from './db-plant.ts'
 import { singlePkOf } from './db-plant-reads.ts'
 import { fkDominantRoot, resolveIdentities, type IdentityOutcome } from './lab-db-plant-identity.ts'
-import { narrowByOwnerReadback, type OwnerReadbackPort } from './lab-db-seed-adoption-owner-readback.ts'
+import {
+  narrowByOwnerReadback,
+  type OwnerReadbackPort,
+} from './lab-db-seed-adoption-owner-readback.ts'
 import {
   rowKey,
   walkOwnership,
@@ -573,7 +576,12 @@ async function adoptInDatabase(
   for (const [i, { owner, plaintext }] of requests.entries()) {
     const wire = (owned: readonly Hit<DbVerdict>[]) =>
       narrowByOwnerReadback(ownerReadback, { persona: owner.handle, plaintext }, owned, signal)
-    verdicts.push(await requestVerdict(hits.filter((_h, at) => targets[at]!.i === i), wire))
+    verdicts.push(
+      await requestVerdict(
+        hits.filter((_h, at) => targets[at]!.i === i),
+        wire,
+      ),
+    )
   }
   return verdicts
 }
