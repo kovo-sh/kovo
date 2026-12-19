@@ -18,11 +18,13 @@ import type {
   IntraTenantRbacInput, IntraTenantRbacVerdict, IntraTenantRolePremise, TenancyCanaryExchange, TenancyCanaryInput,
   TenancyCanaryMode, TenancyCanaryVerdict,
 } from '../../kernel/index.ts'
-import { credKey } from '../../kernel/support/request-credentials.ts'
 import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../../store.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
+import { credKey } from '../../kernel/support/request-credentials.ts'
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
+import { decodeCustodyPlane, encodeCustodyPlane, type KisRunGrantCustody } from './kernel-input-custody-codec.ts'
+import type { RunGrantIsolationCustody } from '../coding-prove/prove-prior-run-custody.ts'
 import {
   decodeKisPlantedRow, encodeKisPlantedRow, KIS_PLANTED_ROW_CUSTODY_TAG, kernelPlantedRowOf, liveMintPlantedRowSlot,
   type KisPlantedRowFields,
@@ -162,6 +164,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly verdict: KisKernelResult
   /** OB-W1C: the settlement's sealed host binding ledger (tenancy live settlements); absent on other / legacy capsules. */
   readonly bindingLedger?: SealedHostBindingLedger
+  /** PGI E5: the probe's run-grant custody (`pre_run_vault` atoms + prober identity); absent on legacy capsules. */
+  readonly runGrantCustody?: KisRunGrantCustody
 }
 /** Exchange-fact families (flow / tenancy / RBAC): the kernel input is hydrated from `facts` + `claims`. */
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
@@ -175,9 +179,7 @@ export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisBrowserExecSnapshotV1 extends KisSnapshotEnvelope {
   readonly browserExec: BrowserExecInput
-  readonly headerContract?: never
-  readonly oobCustody?: never
-  readonly causal?: never
+  readonly headerContract?: never; readonly oobCustody?: never; readonly causal?: never
 }
 /** Plain host witness of a persisted wire exchange (the symbol brand + seal never survive JSON; hydrate re-mints both). */
 export interface KisWireWitness {
@@ -212,9 +214,7 @@ export type KisHeaderContractInput =
  */
 export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
   readonly headerContract: KisHeaderContractInput
-  readonly browserExec?: never
-  readonly oobCustody?: never
-  readonly causal?: never
+  readonly browserExec?: never; readonly oobCustody?: never; readonly causal?: never
 }
 /**
  * C94 M6 `oob_custody` (`ssrf` / `xxe` / `blind_oob`; persisted `oracle: 'oob_custody'`, discriminated by `oobCustody`):
@@ -222,9 +222,7 @@ export interface KisHeaderContractSnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
   readonly oobCustody: KisOobCustodyInput
-  readonly browserExec?: never
-  readonly headerContract?: never
-  readonly causal?: never
+  readonly browserExec?: never; readonly headerContract?: never; readonly causal?: never
 }
 /**
  * C95-S1E `causal_authz` (`schemaVersion: 3`, discriminated by `causal`): the exact `kernel.evaluateCausalProof` request of
@@ -232,9 +230,7 @@ export interface KisOobCustodySnapshotV1 extends KisSnapshotEnvelope {
  */
 export interface KisCausalSnapshotV3 extends KisSnapshotEnvelope<typeof KIS_CAUSAL_SCHEMA_VERSION> {
   readonly causal: KisCausalProofInput
-  readonly browserExec?: never
-  readonly headerContract?: never
-  readonly oobCustody?: never
+  readonly browserExec?: never; readonly headerContract?: never; readonly oobCustody?: never
 }
 /** Every persisted capsule family (`schemaVersion: 1`, plus the `schemaVersion: 3` causal capsule). */
 export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
@@ -243,7 +239,7 @@ export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
 export interface KisCaptureMeta {
   readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[]
-  readonly bindingLedger?: SealedHostBindingLedger
+  readonly bindingLedger?: SealedHostBindingLedger; readonly runGrantCustody?: RunGrantIsolationCustody
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -326,6 +322,7 @@ function exchangeFamilySnapshot(
     schemaVersion: KIS_SCHEMA_VERSION, oracle, opId: meta.opId ?? verdict.operationKey, outcome: outcomeOf(verdict.confirmed),
     reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts, personas: personasFromFacts(facts, meta.personas),
     ...rest, ...(meta.bindingLedger ? { bindingLedger: meta.bindingLedger } : {}),
+    ...(meta.runGrantCustody ? { runGrantCustody: encodeCustodyPlane(meta.runGrantCustody) } : {}),
     verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
   }
 }
@@ -758,7 +755,10 @@ function validatedCapsule(raw: unknown): KernelInputSnapshotV1 | null {
   const oobCustody = v.oracle === 'oob_custody'
   if (oobCustody !== isKisOobCustodyCapsule(v.oobCustody) || (!oobCustody && v.oobCustody !== undefined)) return null
   if (!scenarioCapsuleParses(v)) return null
-  return v as unknown as KernelInputSnapshotV1
+  // PGI E5: a recorded run-grant custody plane decodes whole (canonically re-encoded) or the capsule is refused.
+  const custody = decodeCustodyPlane(v)
+  if (custody.kind === 'malformed') return null
+  return (custody.kind === 'recorded' ? { ...v, runGrantCustody: custody.plane } : v) as unknown as KernelInputSnapshotV1
 }
 
 /** The store allocates the per-run `attemptIndex` atomically at insert time (never a process-memory counter). */
@@ -767,13 +767,10 @@ export type SaveKernelInputSnapshotResult =
   | { readonly saved: true; readonly row: KernelInputSnapshotRow }
   | { readonly saved: false; readonly reason: 'snapshot_over_cap'; readonly bytes: number }
 
-/**
- * A credential value the kernel ALREADY treats as masked (`credKey` -> no principal key), judged by the kernel's own
- * predicate (no drift); bound into the one `kis-sanitize.ts` sanitizer below.
- */
+/** A credential the kernel ALREADY treats as masked (`credKey` -> no principal key): its own predicate, never drift. */
 const kernelMaskedCredential = (v: string): boolean =>
   credKey({ requestHeaders: { authorization: v } } as unknown as Parameters<typeof credKey>[0]) === ''
-/** Secret-free, equality-preserving copy of a capsule (`kis-sanitize.ts`). Idempotent. */
+/** Secret-free, equality-preserving copy of a capsule (`kis-sanitize.ts`, bound to that masked predicate). Idempotent. */
 export function sanitizeKernelInputSnapshot(s: KernelInputSnapshotV1): KernelInputSnapshotV1 {
   return sanitizeKernelInputSnapshotWith(kernelMaskedCredential, s)
 }

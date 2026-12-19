@@ -26,6 +26,9 @@ import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { spawnDisposable } from './helpers/disposable.ts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+/** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
+const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
 /** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
 const NO_BINDING_LEDGER = sealHostBindingLedger({
@@ -232,7 +235,7 @@ function linkedFixture(root: string, cell: string, attempts: readonly boolean[])
     const input = tenancyInput(probe, confirmed)
     const verdict = evaluateTenancyCanary(input)
     assert.equal(verdict.confirmed, confirmed, verdict.reason)
-    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER)
+    kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
     const settled = {
       confirmed: verdict.confirmed,
       oracle: 'tenancy_canary',
@@ -445,7 +448,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = tenancyInput(`probe-${i}`, confirmed)
       const verdict = evaluateTenancyCanary(input)
       const before = structuredClone(verdict)
-      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER)
+      kis.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before, 'the tap never mutates the live verdict')
       assert.deepEqual(
         evaluateTenancyCanary(input),
@@ -480,7 +483,7 @@ describe('replay-gate2-transcripts', { concurrency: true }, () => {
       const input = tenancyInput(probe, false)
       const verdict = evaluateTenancyCanary(input)
       const before = structuredClone(verdict)
-      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER)
+      clip.port.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
       assert.deepEqual(verdict, before)
     }
     assert.equal(clippedRun.rows.length, 1)
