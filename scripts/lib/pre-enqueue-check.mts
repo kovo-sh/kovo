@@ -106,10 +106,8 @@ export const DISPATCH_LOG_PREFIX = '[kovo-dispatch] '
 /** checkMergedTree's selection label of a fixed (here: empty) test list. */
 const PIN_ONLY_SELECTION = 'pin-only:'
 const runsTests = (env: Env): boolean => env[PRE_ENQUEUE_RUN_TESTS_ENV] !== '0'
-/**
- * `node-runtime`: the gate runner (scripts/run-fast-tests.sh, which selects the mise.toml-pinned node itself) still
- * ran off the pin on a host that has the pinned install (infra, never auto-repaired).
- */
+/** `node-runtime`: the gate runner (scripts/run-fast-tests.sh, which selects the mise.toml-pinned node itself) still
+ * ran off the pin on a host that has the pinned install (infra, never auto-repaired). */
 export type PreEnqueueFailReason =
   | 'tsc'
   | 'fast-test'
@@ -187,7 +185,6 @@ export interface PreEnqueueJob {
   /** `PreEnqueueInput.tests` (kovo-dispatch-kernel-overlap's pin-only fast check). */
   pinnedTests?: readonly string[]
 }
-
 /** worker-gate.sh phase labels (merge-gate-phases.mts maps them to the `tsc` / `fast-test` reasons). No gate phase:
  * `host-deps` (pre-enqueue-host-deps.mts) is a host fault like an off-pin `node-runtime`; the Proof-GT enqueue gates
  * (proof-gt-enqueue-gates.mts) run before any gate phase. */
