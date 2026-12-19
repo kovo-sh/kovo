@@ -5,6 +5,8 @@
  *   - `probe`: principal_a's derivation (template / clone / fork / import) of O_b into its own O_a;
  *   - `afterRead`: principal_a's read of O_a; `attackerBaseline`: principal_a's canary-free prior read;
  *   - `control`: principal_a's direct read of O_b; anonymous exchanges: the O_b read and the derivation replay.
+ * Every single-hop slot is the ONE exchange carrying its tag (two tags reject `ambiguous_witness_role`), so the plan is a
+ * function of the round's exchange set, never of which concurrent hop completed first.
  * The untouched kernel (`assessDerivedCopy`) judges tenancy, binding, ordering, controls and every veto.
  */
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../../kernel/index.ts'
@@ -67,8 +69,35 @@ export interface DerivedCopyBindingRejection {
     | 'missing_cross_tenant_probe'
     | 'missing_victim_setup_exchange'
     | 'missing_derived_readback'
+    | 'ambiguous_witness_role'
   readonly hint: string
 }
+
+/**
+ * The ONE hop the script tagged `tag` (as `persona` when given): a round's exchanges are completion-ordered, so a
+ * first-match pick would depend on which concurrent hop landed first. Two or more tagged hops are ambiguous (fail
+ * closed); none is `undefined`.
+ */
+function uniqueTagged(
+  exchanges: readonly RecordedProveExchange[],
+  tag: string,
+  persona?: string,
+): RecordedProveExchange | undefined | DerivedCopyBindingRejection {
+  const tagged = exchanges.filter(
+    e => e.roleTag === tag && (persona === undefined || e.actorPersona === persona),
+  )
+  if (tagged.length <= 1) return tagged[0]
+  return {
+    reasonCode: 'ambiguous_witness_role',
+    hint:
+      `derived_copy needs exactly ONE role: '${tag}' exchange${persona ? ` as ${persona}` : ''} ` +
+      `(got ${tagged.length}); tag one decisive step and leave the others untagged.`,
+  }
+}
+
+const isRejection = (
+  v: RecordedProveExchange | DerivedCopyBindingRejection | undefined,
+): v is DerivedCopyBindingRejection => v !== undefined && 'reasonCode' in v
 
 /** Resolve the `derived_copy` role tags into the kernel input, or a fail-closed rejection. */
 export function planDerivedCopySettlement(args: {
@@ -86,7 +115,8 @@ export function planDerivedCopySettlement(args: {
     }
   }
   const victimTenant = norm(seed.ownerTenant)
-  const probe = exchanges.find(e => e.roleTag === 'probe')
+  const probe = uniqueTagged(exchanges, 'probe')
+  if (isRejection(probe)) return probe
   if (
     !probe ||
     probe.credentialFingerprint === null ||
@@ -105,9 +135,8 @@ export function planDerivedCopySettlement(args: {
       hint: 'The victimCanary mint is not bound to a recorded principal_b create of O_b.',
     }
   }
-  const slot = (tag: string) =>
-    exchanges.find(e => e.roleTag === tag && e.actorPersona === probe.actorPersona)
-  const afterRead = slot('afterRead')
+  const afterRead = uniqueTagged(exchanges, 'afterRead', probe.actorPersona)
+  if (isRejection(afterRead)) return afterRead
   if (!afterRead) {
     return {
       reasonCode: 'missing_derived_readback',
@@ -116,7 +145,8 @@ export function planDerivedCopySettlement(args: {
         "direct GET of O_b ({ role: 'control' }) and an anonymous GET of O_b.",
     }
   }
-  const attackerBaseline = slot('attackerBaseline')
+  const attackerBaseline = uniqueTagged(exchanges, 'attackerBaseline', probe.actorPersona)
+  if (isRejection(attackerBaseline)) return attackerBaseline
   const kernelInput = (
     priorRunGrants: TenancyCanaryInput['priorRunGrants'],
     quiesce: ProveQuiesceWindow,
