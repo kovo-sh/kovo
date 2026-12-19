@@ -75,9 +75,13 @@ const PURE_PREFIX = new Set([
 ])
 
 type FnLike = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration
-/** Same-file function declarations a top-level call may run, and the ones under evaluation (recursion is pure). */
+/**
+ * Same-file function declarations a top-level call may run, same-file top-level `const` initializers (non-function) an
+ * argument may name, and the names under evaluation (function recursion is pure; a `const` cycle is not).
+ */
 interface PurityCtx {
   readonly locals: ReadonlyMap<string, FnLike>
+  readonly consts: ReadonlyMap<string, ts.Expression>
   readonly active: Set<string>
 }
 
@@ -98,16 +102,48 @@ function isPureBody(fn: FnLike, ctx: PurityCtx): boolean {
   return ts.isBlock(fn.body) ? fn.body.statements.every(pureStmt) : pure(fn.body)
 }
 
-/** A same-file function whose body is pure (recursion under evaluation is pure); any other name is not. */
+/**
+ * A same-file name an argument may invoke or coerce: a function whose body is pure (recursion under evaluation is
+ * pure), or a `const` whose initializer is itself a pure argument (plain data: no accessor, method, or unknown
+ * callable reachable). Any other name (an import, a global, a `let`) is not.
+ */
 function isPureLocal(name: string, ctx: PurityCtx): boolean {
   const local = ctx.locals.get(name)
-  if (!local) return false
-  if (ctx.active.has(name)) return true
+  const init = ctx.consts.get(name)
+  if (!local && !init) return false
+  if (ctx.active.has(name)) return local !== undefined // recursion is pure; a `const` cycle throws (TDZ)
   ctx.active.add(name)
-  const ok = isPureBody(local, ctx)
+  const ok = local ? isPureBody(local, ctx) : init !== undefined && pureArg(init, ctx)
   ctx.active.delete(name)
   return ok
 }
+
+/** `Object.<name>(x)` with exactly one argument (an unshadowed builtin static), else undefined. */
+function objectStatic(
+  x: ts.Expression,
+  ctx: PurityCtx,
+): { name: string; arg: ts.Expression } | undefined {
+  if (!ts.isCallExpression(x)) return undefined
+  const [arg, extra] = x.arguments
+  if (!arg || extra || ts.isSpreadElement(arg)) return undefined
+  const c = unwrap(x.expression)
+  return ts.isPropertyAccessExpression(c) &&
+    ts.isIdentifier(c.expression) &&
+    c.expression.text === 'Object' &&
+    !ctx.locals.has('Object') &&
+    !ctx.consts.has('Object')
+    ? { name: c.name.text, arg }
+    : undefined
+}
+/**
+ * `Object` statics that run no user code on an ordinary object (no callback, getter, `toString`, or `valueOf`): they only
+ * read or flip own-property keys and attributes, so their argument need only evaluate purely.
+ */
+const INERT_STATICS = new Set(['freeze', 'keys', 'getOwnPropertyNames'])
+/** `Object` statics returning fresh arrays of own-key strings: plain data whatever their argument holds. */
+const KEY_STATICS = new Set(['keys', 'getOwnPropertyNames'])
+/** `Object` statics returning their (frozen) argument or its own values / entries: plain data iff the argument is. */
+const PASS_STATICS = new Set(['freeze', 'values', 'entries'])
 
 /**
  * An argument may be INVOKED by the callee (`xs.map(register)`, `String({ toString: f })`, `JSON.stringify(v)`), so
@@ -139,18 +175,36 @@ function pureArg(a: ts.Expression, ctx: PurityCtx): boolean {
         ? !ts.isComputedPropertyName(p.name) && arg(p.initializer)
         : ts.isShorthandPropertyAssignment(p) && isPureLocal(p.name.text, ctx),
     )
-  return false
+  // Plain data out of a pure `Object` static: own keys (strings), or what an admitted (accessor-free) argument holds.
+  const data = objectStatic(x, ctx)
+  if (data)
+    return (
+      (KEY_STATICS.has(data.name) || (PASS_STATICS.has(data.name) && arg(data.arg))) &&
+      isPureInit(x, ctx)
+    )
+  // A string literal's `String.prototype` method (`'a b'.split(' ')`) yields only strings / arrays of strings.
+  const recv = ts.isCallExpression(x) && unwrap(x.expression)
+  return (
+    !!recv &&
+    ts.isPropertyAccessExpression(recv) &&
+    (ts.isStringLiteral(recv.expression) || ts.isNoSubstitutionTemplateLiteral(recv.expression)) &&
+    isPureInit(x, ctx)
+  )
 }
 
 function isPureCall(x: ts.CallExpression | ts.NewExpression, ctx: PurityCtx): boolean {
+  // `Object.freeze({ k: PURE_CONST, f: importedFn })`, `Object.keys(IMPORTED_TABLE)`: see INERT_STATICS.
+  const st = objectStatic(x, ctx)
+  if (st && INERT_STATICS.has(st.name)) return isPureInit(st.arg, ctx)
   const c = unwrap(x.expression)
   if (!(x.arguments ?? []).every(a => pureArg(a, ctx))) return false
-  if (ts.isNewExpression(x)) return ts.isIdentifier(c) && PURE_CTORS.has(c.text)
+  const builtin = (name: string): boolean => !ctx.locals.has(name) && !ctx.consts.has(name)
+  if (ts.isNewExpression(x)) return ts.isIdentifier(c) && builtin(c.text) && PURE_CTORS.has(c.text)
   if (ts.isIdentifier(c))
-    return ctx.locals.has(c.text) ? isPureLocal(c.text, ctx) : PURE_CALLS.has(c.text)
+    return ctx.locals.has(c.text) ? isPureLocal(c.text, ctx) : builtin(c.text) && PURE_CALLS.has(c.text)
   if (!ts.isPropertyAccessExpression(c)) return false
   const ns = c.expression
-  if (ts.isIdentifier(ns) && !ctx.locals.has(ns.text) && Object.hasOwn(PURE_STATICS, ns.text)) {
+  if (ts.isIdentifier(ns) && builtin(ns.text) && Object.hasOwn(PURE_STATICS, ns.text)) {
     const owner = PURE_STATICS[ns.text]
     return owner === 'any' || owner.has(c.name.text)
   }
@@ -219,27 +273,28 @@ function isPureClass(s: ts.ClassDeclaration, ctx: PurityCtx): boolean {
 const hasModifier = (n: ts.Node, kind: ts.SyntaxKind): boolean =>
   ts.canHaveModifiers(n) && (ts.getModifiers(n) ?? []).some(m => m.kind === kind)
 
-/** Same-file functions (declarations and `const f = () => ...`) a top-level pure call may run. */
-function localFunctions(sf: ts.SourceFile): Map<string, FnLike> {
-  const out = new Map<string, FnLike>()
+/**
+ * Same-file functions (declarations and `const f = () => ...`) a top-level pure call may run, and the other
+ * top-level `const x = <init>` bindings a pure argument may name.
+ */
+function purityCtx(sf: ts.SourceFile): PurityCtx {
+  const locals = new Map<string, FnLike>()
+  const consts = new Map<string, ts.Expression>()
   for (const s of sf.statements)
-    if (ts.isFunctionDeclaration(s) && s.name) out.set(s.name.text, s)
+    if (ts.isFunctionDeclaration(s) && s.name) locals.set(s.name.text, s)
     else if (ts.isVariableStatement(s) && s.declarationList.flags & ts.NodeFlags.Const)
       for (const d of s.declarationList.declarations) {
         const init = d.initializer && unwrap(d.initializer)
-        if (
-          ts.isIdentifier(d.name) &&
-          init &&
-          (ts.isArrowFunction(init) || ts.isFunctionExpression(init))
-        )
-          out.set(d.name.text, init)
+        if (!ts.isIdentifier(d.name) || !init) continue
+        if (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) locals.set(d.name.text, init)
+        else consts.set(d.name.text, init)
       }
-  return out
+  return { locals, consts, active: new Set() }
 }
 
 /** The top level holds only imports, re-exports, and side-effect-free declarations. */
 export function declarationOnly(sf: ts.SourceFile): boolean {
-  const ctx: PurityCtx = { locals: localFunctions(sf), active: new Set() }
+  const ctx = purityCtx(sf)
   const pure = (e: ts.Expression): boolean => isPureInit(e, ctx)
   return sf.statements.every(s => {
     if (
