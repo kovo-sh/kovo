@@ -51,13 +51,13 @@
     },
     {
       "file": "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "maxLines": 556,
+      "maxLines": 545,
       "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); shared helpers detangled into src/server/kernel/support/ (C108-W0)",
       "sunsetTicket": "C108-W2"
     },
     {
       "file": "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "maxLines": 1522,
+      "maxLines": 1516,
       "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); shared helpers detangled into src/server/kernel/support/ (C108-W0)",
       "sunsetTicket": "C108-W2"
     },
@@ -93,13 +93,13 @@
     },
     {
       "file": "src/server/kernel/support/rbac-role-rank.ts",
-      "maxLines": 123,
+      "maxLines": 120,
       "replacement": "evaluateCausalProof via the authz causal bridge (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C111-W1 freeze-preserving extraction from src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
       "sunsetTicket": "C108-W2"
     },
     {
       "file": "src/server/kernel/support/rbac-premise-helpers.ts",
-      "maxLines": 628,
+      "maxLines": 604,
       "replacement": "evaluateCausalProof via the authz causal bridge (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C111-W1 freeze-preserving extraction from src/server/kernel/oracles/intra-tenant-rbac-helpers.ts + src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
       "sunsetTicket": "C108-W2"
     }

@@ -79,6 +79,8 @@ export interface AliasedCountViolation {
 }
 
 export const DEFAULT_MOVE_LEDGER_PATH = 'scripts/path-moves.json'
+/** Drop-in dir of {@link DEFAULT_MOVE_LEDGER_PATH}, a literal so static readers (test-impact repo guards) fold it exactly. */
+export const DEFAULT_MOVE_LEDGER_DIR = 'scripts/path-moves.d'
 export const EMPTY_MOVE_LEDGER: PathMoveLedger = Object.freeze({ version: 1, moves: Object.freeze([]) }) as PathMoveLedger
 
 /** Repository root that owns this script (the only root where a missing ledger is never tolerated). */
@@ -276,7 +278,8 @@ export function loadMoveLedger(
     throw new Error(`move ledger not found at ${ledgerRelPath} (under ${repoRoot}); it is required by path-keyed ratchets`)
   }
   const main = existsSync(abs) ? readLedgerJson(abs, ledgerRelPath) : EMPTY_MOVE_LEDGER
-  const dirRel = `${ledgerRelPath.replace(/\.json$/, '')}.d`
+  const dirRel =
+    ledgerRelPath === DEFAULT_MOVE_LEDGER_PATH ? DEFAULT_MOVE_LEDGER_DIR : `${ledgerRelPath.replace(/\.json$/, '')}.d`
   const dirAbs = resolve(repoRoot, dirRel)
   if (!existsSync(dirAbs)) return main
   if (!statSync(dirAbs).isDirectory()) throw new Error(`${dirRel}: move-ledger drop-in path must be a directory`)

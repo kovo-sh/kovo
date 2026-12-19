@@ -5,17 +5,26 @@
  * scanner to path-keyed text nodes and attribute values (form-control values included; no tag name is interpreted).
  * Walks past a registered physical ceiling are `truncated` (never partial); an absent / empty body is `undecodable`.
  *
- * PGT-E0B binary exports: ZIP (XLSX / DOCX / ODS / CSV bundles) and PDF bodies, read from host binary custody (or a text
- * body that round-trips to bytes losslessly), project to text leaves under `!zip:"<entry>"` / `!pdf` path prefixes. ZIP
- * entries pass the shared kernel directory parser (`zip-directory.ts`) and an exact-size, CRC-32-checked pure RFC 1951
- * inflate; PDFs need a trailing `%%EOF` and yield literal / hex strings at top level and inside raw or Flate (Adler-32
+ * PGT-E0B binary exports: archive (ZIP: XLSX / DOCX / ODS / CSV bundles; gzip; ustar / pax tar) and PDF bodies, read from
+ * host binary custody (or a text body that round-trips to bytes losslessly), project to text leaves under the archive
+ * member paths of `wire-archive-leaves.ts` (`!zip:"<entry>"`, `!gzip`, `!tar:"<entry>"`) / `!pdf`. Archive members
+ * decode through the shared `core/http` codecs under one 32 MiB decoded budget; an archive nested past the depth ceiling
+ * is `undecodable`, binary (non-UTF-8) members carry no leaves, and credit from export bytes alone
+ * ({@link binaryExportCarries}) needs every member read as text. PDFs need a trailing `%%EOF` and yield literal / hex strings at top level and inside raw or Flate (Adler-32
  * checked) streams, plus `/ToUnicode` glyph-ID text of uniquely resolved fonts (`pdf-tounicode.ts`; PGT2-K3). A
  * truncated custody prefix, a missing EOCD / `%%EOF`, or a decode past the registered ceiling is
  * `truncated`; any structural doubt is `undecodable`: never a partial or guessed leaf. A decoded export is additive:
  * its leaves join (never replace) the body's markup leaves, so no token the text projection showed is ever dropped.
  */
 import { KERNEL_JSON_WALK_MAX_DEPTH, KERNEL_JSON_WALK_MAX_NODES } from './bounded-json-walk.ts'
-import { crc32, parseZipDirectory, strictUtf8, type ZipDirectoryEntry } from './zip-directory.ts'
+import { zlibInflate } from '../../core/http/inflate.ts'
+import { strictUtf8 } from '../../core/http/zip-directory.ts'
+import {
+  archiveFormat,
+  archiveMembers,
+  KERNEL_ARCHIVE_MAX_DECODED_BYTES,
+  type ArchiveFormat,
+} from '../wire-archive-leaves.ts'
 import {
   isPdfRegular,
   isPdfSpace,
@@ -259,7 +268,9 @@ export function responseLeaves(r: ResponseCarrier, mode: LeafMode): ResponseLeav
   const binary = binaryExportLeaves(r, mode)
   if (binary !== null && binary.kind !== 'markup') return binary
   const body = typeof r.body === 'string' ? r.body : ''
-  if (!body.trim()) return binary ?? { kind: 'undecodable' }
+  // Binary archive members carry no leaves here (PGT-E0B); only `binaryExportCarries` credit reads `binaryMembers`.
+  if (!body.trim())
+    return binary === null ? { kind: 'undecodable' } : { kind: 'markup', leaves: binary.leaves }
   const leaves = markupLeaves(body, mode)
   if (!leaves) return { kind: 'truncated' }
   // R3-05: export leaves only ADD to the body's markup leaves (disjoint `!` keys); seen-side vetoes keep every token.
@@ -267,13 +278,7 @@ export function responseLeaves(r: ResponseCarrier, mode: LeafMode): ResponseLeav
   return all.size > 0 ? { kind: 'markup', leaves: all } : { kind: 'undecodable' }
 }
 
-// ---- PGT-E0B binary export projection: ZIP entries and PDF strings (pure, sync, fail-closed) ----
-
-/** Decoded bytes (ZIP entries + PDF Flate streams) per binary response (kernel member, like `KERNEL_MARKUP_WALK_*`). */
-const KERNEL_BINARY_LEAF_MAX_DECODED_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: binary export inflate (zip-bomb) ceiling per response
-/** Initial inflate output allocation; it doubles up to the per-call limit. */
-const INFLATE_INITIAL_CAPACITY_BYTES = 65_536
-const U16_MAX = 0xffff
+// ---- PGT-E0B binary export projection: archive members and PDF strings (pure, sync, fail-closed) ----
 
 type BinaryVerdict = 'truncated' | 'undecodable'
 class BinaryReject extends Error {
@@ -289,7 +294,6 @@ function reject(verdict: BinaryVerdict): never {
 
 const ascii = (s: string): Uint8Array => Uint8Array.from(s, ch => ch.charCodeAt(0))
 const PDF_MAGIC = ascii('%PDF-')
-const ZIP_MAGIC = ascii('PK\u0003\u0004')
 const PDF_EOF = ascii('%%EOF')
 const PDF_STREAM = ascii('stream')
 const PDF_ENDSTREAM = ascii('endstream')
@@ -306,243 +310,31 @@ function indexOfBytes(b: Uint8Array, word: Uint8Array, from: number, end: number
   return -1
 }
 
-function adler32(bytes: Uint8Array): number {
-  let a = 1,
-    b = 0
-  for (const x of bytes) {
-    a = (a + x) % 65_521
-    b = (b + a) % 65_521
-  }
-  return ((b << 16) | a) >>> 0
+/** PDF `FlateDecode` stream: zlib-framed, under the remaining decoded budget; only whitespace may trail. */
+function pdfFlate(src: Uint8Array, start: number, end: number, limit: number): Uint8Array {
+  const z = zlibInflate(src, start, end, limit)
+  if (!z.ok) return reject(z.reason === 'malformed' ? 'undecodable' : 'truncated')
+  for (let k = z.next; k < end; k++) if (!isPdfSpace(src[k]!)) reject('undecodable')
+  return z.out
 }
-
-// RFC 1951 (DEFLATE) tables.
-const LEN_BASE = [
-  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131,
-  163, 195, 227, 258,
-]
-const LEN_EXTRA = [
-  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
-]
-const DIST_BASE = [
-  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049,
-  3073, 4097, 6145, 8193, 12289, 16385, 24577,
-]
-const DIST_EXTRA = [
-  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
-]
-const CODE_LENGTH_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
-
-/** Canonical Huffman decode table: code count per length + symbols in canonical order (over-subscribed rejects). */
-interface Huffman {
-  readonly count: Uint16Array
-  readonly symbol: Uint16Array
-}
-function huffman(lengths: ArrayLike<number>): Huffman {
-  const count = new Uint16Array(16),
-    offs = new Uint16Array(16),
-    symbol = new Uint16Array(lengths.length)
-  for (let s = 0; s < lengths.length; s++) count[lengths[s]!] = count[lengths[s]!]! + 1
-  count[0] = 0
-  let left = 1
-  for (let len = 1; len < 16; len++) {
-    left = left * 2 - count[len]!
-    if (left < 0) reject('undecodable')
-  }
-  for (let len = 1; len < 15; len++) offs[len + 1] = offs[len]! + count[len]!
-  for (let s = 0; s < lengths.length; s++) {
-    const l = lengths[s]!
-    if (l !== 0) symbol[offs[l]!] = s
-    if (l !== 0) offs[l] = offs[l]! + 1
-  }
-  return { count, symbol }
-}
-const FIXED_LIT = huffman(
-  Uint8Array.from({ length: 288 }, (_, s) => (s < 144 ? 8 : s < 256 ? 9 : s < 280 ? 7 : 8)),
-)
-const FIXED_DIST = huffman(new Uint8Array(30).fill(5))
-
-interface Inflated {
-  readonly out: Uint8Array
-  /** First input byte after the final block. */
-  readonly next: number
-}
-/** Pure RFC 1951 raw inflate of `src[start, end)`; output past `limit` rejects as `over`, input exhaustion is `truncated`. */
-function inflateRaw(
-  src: Uint8Array,
-  start: number,
-  end: number,
-  limit: number,
-  over: BinaryVerdict,
-): Inflated {
-  let pos = start,
-    bitBuf = 0,
-    bitCnt = 0,
-    len = 0,
-    out = new Uint8Array(Math.min(limit, INFLATE_INITIAL_CAPACITY_BYTES))
-  const bits = (need: number): number => {
-    let v = bitBuf
-    while (bitCnt < need) {
-      if (pos >= end) reject('truncated')
-      v |= src[pos++]! << bitCnt
-      bitCnt += 8
-    }
-    bitBuf = v >>> need
-    bitCnt -= need
-    return v & ((1 << need) - 1)
-  }
-  const room = (n: number): void => {
-    if (len + n > limit) reject(over)
-    if (len + n <= out.length) return
-    const grown = new Uint8Array(Math.min(limit, Math.max(out.length * 2, len + n)))
-    grown.set(out.subarray(0, len))
-    out = grown
-  }
-  const decode = (h: Huffman): number => {
-    let code = 0,
-      first = 0,
-      index = 0
-    for (let l = 1; l < 16; l++) {
-      code |= bits(1)
-      const count = h.count[l]!
-      if (code - count < first) return h.symbol[index + (code - first)]!
-      index += count
-      first = (first + count) << 1
-      code <<= 1
-    }
-    return reject('undecodable')
-  }
-  const codes = (lit: Huffman, dist: Huffman): void => {
-    for (let sym = decode(lit); sym !== 256; sym = decode(lit)) {
-      if (sym < 256) {
-        room(1)
-        out[len++] = sym
-        continue
-      }
-      if (sym - 257 >= LEN_BASE.length) reject('undecodable')
-      const n = LEN_BASE[sym - 257]! + bits(LEN_EXTRA[sym - 257]!)
-      const di = decode(dist)
-      if (di >= DIST_BASE.length) reject('undecodable')
-      const d = DIST_BASE[di]! + bits(DIST_EXTRA[di]!)
-      if (d > len) reject('undecodable')
-      room(n)
-      for (let k = 0; k < n; k++, len++) out[len] = out[len - d]!
-    }
-  }
-  const stored = (): void => {
-    bitBuf = bitCnt = 0
-    if (pos + 4 > end) reject('truncated')
-    const n = src[pos]! | (src[pos + 1]! << 8)
-    if ((n ^ U16_MAX) !== (src[pos + 2]! | (src[pos + 3]! << 8))) reject('undecodable')
-    pos += 4
-    if (pos + n > end) reject('truncated')
-    room(n)
-    out.set(src.subarray(pos, pos + n), len)
-    len += n
-    pos += n
-  }
-  const dynamic = (): void => {
-    const nlen = bits(5) + 257,
-      ndist = bits(5) + 1,
-      ncode = bits(4) + 4
-    if (nlen > 286 || ndist > 30) reject('undecodable')
-    const cl = new Uint8Array(19)
-    for (let k = 0; k < ncode; k++) cl[CODE_LENGTH_ORDER[k]!] = bits(3)
-    const lencode = huffman(cl),
-      all = new Uint8Array(nlen + ndist)
-    for (let k = 0; k < all.length;) {
-      const sym = decode(lencode)
-      if (sym < 16) {
-        all[k++] = sym
-        continue
-      }
-      if (sym === 16 && k === 0) reject('undecodable')
-      const val = sym === 16 ? all[k - 1]! : 0
-      const rep = sym === 16 ? 3 + bits(2) : sym === 17 ? 3 + bits(3) : 11 + bits(7)
-      if (k + rep > all.length) reject('undecodable')
-      all.fill(val, k, k + rep)
-      k += rep
-    }
-    if (all[256] === 0) reject('undecodable')
-    codes(huffman(all.subarray(0, nlen)), huffman(all.subarray(nlen)))
-  }
-  for (let last = 0; !last;) {
-    last = bits(1)
-    const type = bits(2)
-    if (type === 0) stored()
-    else if (type === 1) codes(FIXED_LIT, FIXED_DIST)
-    else if (type === 2) dynamic()
-    else reject('undecodable')
-  }
-  return { out: out.subarray(0, len), next: pos }
-}
-
-/** RFC 1950 zlib stream (PDF `FlateDecode`): header check, raw inflate, Adler-32; only whitespace may trail. */
-function zlibInflate(src: Uint8Array, start: number, end: number, limit: number): Uint8Array {
-  const cmf = src[start] ?? 0,
-    flg = src[start + 1] ?? 0
-  if (
-    end - start < 6 ||
-    (cmf & 15) !== 8 ||
-    cmf >> 4 > 7 ||
-    ((cmf << 8) | flg) % 31 !== 0 ||
-    flg & 32
-  )
-    reject('undecodable')
-  const { out, next } = inflateRaw(src, start + 2, end, limit, 'truncated')
-  if (next + 4 > end) reject('truncated')
-  const want =
-    ((src[next]! << 24) | (src[next + 1]! << 16) | (src[next + 2]! << 8) | src[next + 3]!) >>> 0
-  if (adler32(out) !== want) reject('undecodable')
-  for (let k = next + 4; k < end; k++) if (!isPdfSpace(src[k]!)) reject('undecodable')
-  return out
-}
-
 /**
- * Every entry of the archive, read through the one shared kernel ZIP directory parser (`zip-directory.ts`); a missing
- * EOCD is a truncated download. Encrypted entries, codecs other than stored / deflate, a stored entry whose sizes differ
- * and ZIP64 saturation stay out of the lossless projection.
+ * Markup leaves of every text member, keyed `<member path><leaf path>`, plus the count of binary members (no leaves);
+ * an archive nested past the depth ceiling may hide text members, so it is undecodable.
  */
-function zipEntries(b: Uint8Array): readonly ZipDirectoryEntry[] {
-  const dir = parseZipDirectory(b)
-  if (!dir.ok)
-    return reject(
-      dir.detail === 'eocd_missing' || dir.detail === 'too_short' ? 'truncated' : 'undecodable',
-    )
-  if (dir.zip64) reject('undecodable')
-  for (const e of dir.entries)
-    if (
-      e.flags & 0x41 ||
-      (e.method !== 0 && e.method !== 8) ||
-      (e.method === 0 && e.csize !== e.usize)
-    )
-      reject('undecodable')
-  return dir.entries
-}
-/** Markup leaves of every strict-UTF-8 entry (binary entries contribute none), keyed `!zip:"<entry>"<path>`. */
-function zipLeaves(b: Uint8Array, mode: LeafMode): Map<string, string> {
-  const entries = zipEntries(b)
-  if (entries.reduce((n, e) => n + e.usize, 0) > KERNEL_BINARY_LEAF_MAX_DECODED_BYTES)
-    reject('truncated')
+function archiveLeaves(b: Uint8Array, format: ArchiveFormat, mode: LeafMode): ExportLeaves {
+  const members = archiveMembers(b, format)
+  if (members.kind !== 'members') return reject(members.kind)
+  if (members.opaqueMembers.some(m => m.reason === 'nested_depth')) reject('undecodable')
   const out = new Map<string, string>()
-  for (const e of entries) {
-    let data = b.subarray(e.dataStart, e.dataEnd)
-    if (e.method === 8) {
-      const inflated = inflateRaw(b, e.dataStart, e.dataEnd, e.usize, 'undecodable')
-      if (inflated.out.length !== e.usize || inflated.next !== e.dataEnd) reject('undecodable')
-      data = inflated.out
-    }
-    if (crc32(data) !== e.crc) reject('undecodable')
-    const text = strictUtf8(data)
-    if (text === null || !text.trim()) continue
-    const leaves = markupLeaves(text, mode)
+  for (const m of members.texts) {
+    const leaves = markupLeaves(m.text, mode)
     if (leaves === null) reject('truncated')
     for (const [path, v] of leaves) {
       if (out.size >= KERNEL_MARKUP_WALK_MAX_NODES) reject('truncated')
-      out.set(`!zip:${JSON.stringify(e.name)}${path}`, v)
+      out.set(`${m.path}${path}`, v)
     }
   }
-  return out
+  return { leaves: out, binaryMembers: members.opaqueMembers.length }
 }
 
 /** UTF-16BE (BOM `FE FF`), UTF-8 (BOM `EF BB BF`), else byte-per-char text of one PDF string. */
@@ -695,7 +487,7 @@ function pdfLeaves(b: Uint8Array, mode: LeafMode): Map<string, string> {
       if (filter !== 'other') {
         data =
           filter === 'flate'
-            ? zlibInflate(src, begin, dataEnd, KERNEL_BINARY_LEAF_MAX_DECODED_BYTES - decoded)
+            ? pdfFlate(src, begin, dataEnd, KERNEL_ARCHIVE_MAX_DECODED_BYTES - decoded)
             : src.subarray(begin, dataEnd)
         decoded += filter === 'flate' ? data.length : 0
         scanPdf(data, data.length, key, false, sink)
@@ -713,14 +505,15 @@ function pdfLeaves(b: Uint8Array, mode: LeafMode): Map<string, string> {
   return out
 }
 
+type ExportFormat = ArchiveFormat | 'pdf'
 type ExportBytes = {
-  readonly format: 'zip' | 'pdf'
+  readonly format: ExportFormat
   readonly bytes: Uint8Array
   readonly truncated: boolean
 }
-const exportFormat = (b: Uint8Array): 'zip' | 'pdf' | null =>
-  bytesAt(b, 0, ZIP_MAGIC) ? 'zip' : bytesAt(b, 0, PDF_MAGIC) ? 'pdf' : null
-/** ZIP / PDF bytes from host custody, else from a text body that round-trips losslessly; `null` = not an export. */
+const exportFormat = (b: Uint8Array): ExportFormat | null =>
+  bytesAt(b, 0, PDF_MAGIC) ? 'pdf' : archiveFormat(b)
+/** Archive / PDF bytes from host custody, else from a text body that round-trips losslessly; `null` = not an export. */
 function exportBytes(r: ResponseCarrier): ExportBytes | { readonly kind: 'undecodable' } | null {
   if (r.binary !== undefined) {
     const b64 = r.binary.bodyBase64
@@ -730,26 +523,43 @@ function exportBytes(r: ResponseCarrier): ExportBytes | { readonly kind: 'undeco
     return format === null ? null : { format, bytes, truncated: r.binary.truncated !== false }
   }
   const body = typeof r.body === 'string' ? r.body : ''
-  const format = body.startsWith('PK\u0003\u0004') ? 'zip' : body.startsWith('%PDF-') ? 'pdf' : null
-  if (format === null || !body.isWellFormed() || body.includes('\uFFFD')) return null
-  return { format, bytes: Buffer.from(body, 'utf8'), truncated: false }
+  // Cheap pre-filter (same verdict): a ZIP / PDF opens with its magic; a gzip stream is never well-formed UTF-8 text.
+  if (!body.startsWith('PK\u0003\u0004') && !body.startsWith('%PDF-') && !body.includes('ustar'))
+    return null
+  if (!body.isWellFormed() || body.includes('\uFFFD')) return null
+  const bytes = Buffer.from(body, 'utf8'),
+    format = exportFormat(bytes)
+  return format === null ? null : { format, bytes, truncated: false }
 }
-/** The binary-export projection of one response; `null` when it is no ZIP / PDF export (the text path applies). */
-function binaryExportLeaves(r: ResponseCarrier, mode: LeafMode): ResponseLeaves | null {
+/** Decoded export leaves; `binaryMembers`: archive members read as no text (always `0` for a PDF). */
+interface ExportLeaves {
+  readonly leaves: ReadonlyMap<string, string>
+  readonly binaryMembers: number
+}
+type ExportProjection =
+  | ({ readonly kind: 'markup' } & ExportLeaves)
+  | { readonly kind: 'undecodable' }
+  | { readonly kind: 'truncated' }
+/** The binary-export projection of one response; `null` when it is no archive / PDF export (the text path applies). */
+function binaryExportLeaves(r: ResponseCarrier, mode: LeafMode): ExportProjection | null {
   const src = exportBytes(r)
   if (src === null || 'kind' in src) return src
   if (src.truncated) return { kind: 'truncated' }
   try {
-    const leaves = src.format === 'zip' ? zipLeaves(src.bytes, mode) : pdfLeaves(src.bytes, mode)
-    return leaves.size > 0 ? { kind: 'markup', leaves } : { kind: 'undecodable' }
+    const x =
+      src.format === 'pdf'
+        ? { leaves: pdfLeaves(src.bytes, mode), binaryMembers: 0 }
+        : archiveLeaves(src.bytes, src.format, mode)
+    return x.leaves.size > 0 ? { kind: 'markup', ...x } : { kind: 'undecodable' }
   } catch (e) {
     if (e instanceof BinaryReject) return { kind: e.verdict }
     throw e
   }
 }
 /**
- * Credit polarity of host binary custody: an untruncated, fully decoded ZIP / PDF export carries `needle` in one decoded
- * text leaf. A truncated, undecodable or non-export body never credits (its veto readers stay on the raw text view).
+ * Credit polarity of host binary custody: an untruncated, fully decoded archive / PDF export carries `needle` in one
+ * decoded text leaf. A truncated, undecodable or non-export body never credits (its veto readers stay on the raw text
+ * view), nor does an archive with a binary member: the requester-tenant veto below cannot read inside it.
  * R3-05 review: an export has no record structure for the C-7 attacker-tenant-marked carrier veto, so a decoded leaf
  * naming `requesterTenant` anywhere (case-insensitive) may mark the canary's record as the requester's own: no credit.
  */
@@ -760,7 +570,7 @@ export function binaryExportCarries(
 ): boolean {
   if (binary === undefined || needle === '') return false
   const leaves = binaryExportLeaves({ body: undefined, json: undefined, binary }, 'exact')
-  if (leaves?.kind !== 'markup') return false
+  if (leaves?.kind !== 'markup' || leaves.binaryMembers > 0) return false
   const texts = [...leaves.leaves.values()],
     t = (requesterTenant ?? '').trim().toLowerCase()
   return texts.some(v => v.includes(needle)) && !(t && texts.some(v => v.toLowerCase().includes(t)))

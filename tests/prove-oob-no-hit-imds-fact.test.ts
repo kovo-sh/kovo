@@ -67,6 +67,7 @@ function noImdsBroker(): ProveOobBroker {
     checkCanary: (token, options) => broker.checkCanary(token, options),
     carrierRoleOf: (token, runId) => broker.carrierRoleOf(token, runId),
     issueReadbackToken: (runId, label, origin) => broker.issueReadbackToken(runId, label, origin),
+    declareReadbackReply: (token, runId, reply) => broker.declareReadbackReply(token, runId, reply),
     issueInertToken: (runId, label, origin) => broker.issueInertToken(runId, label, origin),
     internalSentinelPort: () => ({ kind: 'unavailable', reason: 'not_bound' }),
     issueImdsCarrierSentinel: () => null,

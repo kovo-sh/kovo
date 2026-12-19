@@ -59,7 +59,7 @@ export function requestTargetPath(requestText: string | null): readonly string[]
   return targetSegments(nl < 0 ? requestText : requestText.slice(0, nl))
 }
 
-/** `String(Number(t)) === t` above 2^53: a JSON double that ~256 distinct wire integers all render to (`entity-id-floors`). */
+/** `String(Number(t)) === t` above 2^53: a JSON double that ~256 distinct wire integers all render to (`value-provenance` floors). */
 function isLossyDouble(t: string): boolean {
   if (t.length === 0) return false
   for (let i = 0; i < t.length; i += 1) {

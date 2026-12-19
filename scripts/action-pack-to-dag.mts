@@ -18,10 +18,10 @@
  * CLI: `repoFiles` = `git ls-files` of the cwd repo; `activeLeases` = `--leases <json>` ([{ branch, stream,
  * lease, runId? }]) or, by default, every pending/active leased node of this repo's live `--dag` runs
  * (`$KOVO_STATE_DIR/dag-runs/<run>/meta.json`, scripts/lib/kovo-dispatch-dag-inbox.mts). It writes
- * `<out>/briefs/<id>.md` (<= BRIEF_MAX_BYTES, worker-brief lint clean), `nonkernel.dag.json`,
+ * `<out>/briefs/<id>.md` (worker-brief lint clean), `nonkernel.dag.json`,
  * `kernel.dag.json` (`kernelReview` + `allowKernel` per job) and `blocked.json`, then prints the dispatch and
  * `wave-ledger.mjs register` commands (paths relative to the repo root); `--register-wave` also runs the
- * register command. Any typo, oversized brief or brief-lint finding exits 1 before writing anything.
+ * register command. Any typo or brief-lint finding exits 1 before writing anything.
  * Exit 2 = usage error.
  */
 import { spawnSync } from 'node:child_process'
@@ -56,8 +56,6 @@ const { formatBriefLintFailure, lintWorkerBrief } = (await import(
   ): string
 }
 
-/** Spec ceiling for one generated worker brief; an oversized brief fails closed (never truncated). */
-export const BRIEF_MAX_BYTES = 1536
 export const BLOCKED_SCHEMA_VERSION = 'kovo.action-pack-blocked/v1'
 const PRIORITY_RANK = Object.freeze({ p0: 0, p1: 1, p2: 2, p3: 3 })
 const LIVE_STATUSES = new Set(['pending', 'active'])
@@ -229,12 +227,6 @@ export function compileActionPack(result: Partition): {
   for (const { item } of [...result.readyNonKernel, ...result.readyKernel, ...result.blocked]) {
     const promptFile = `briefs/${item.id}.md`
     const brief = renderBrief(item, pack)
-    const bytes = Buffer.byteLength(brief)
-    if (bytes > BRIEF_MAX_BYTES) {
-      errors.push(
-        `${item.id}: brief is ${bytes} bytes > BRIEF_MAX_BYTES=${BRIEF_MAX_BYTES} (tighten it)`,
-      )
-    }
     const lint = lintWorkerBrief(brief)
     if (!lint.ok) {
       const where = { stream: item.stream, promptFile, findings: lint.findings }

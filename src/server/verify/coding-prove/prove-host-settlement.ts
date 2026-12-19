@@ -46,6 +46,7 @@ import {
   settleHeaderContract,
   settleSignedUrlUploadPolicy,
 } from './prove-nonauthz-extra-settlement.ts'
+import { SECRET_READBACK_REPLY } from '../../boundary/transport/canary-broker-readback-reply.ts'
 import { settleFileBoundary } from './prove-file-boundary-settlement.ts'
 import { settleAuthenticationRoute } from './prove-anti-abuse-settlement.ts'
 import { settleProtocolState } from './prove-protocol-state-settlement.ts'
@@ -74,7 +75,6 @@ import {
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
 } from './prove-tenant-choreography.ts'
-import { victimObjectBindingNote } from './prove-object-binding-facts.ts'
 import { evaluateTenancyCanaryWithKis, tenancyKernelInputOf } from './prove-tenancy-kernel-input.ts'
 import {
   countGrantSeedOrigin,
@@ -112,6 +112,7 @@ import {
   settlementOracleName,
 } from './prove-oracle-routing.ts'
 import { dispatchArmedSettlement, type ArmedSettlementTable } from './auto-armer/engine.ts'
+import { resolveOracleModule } from './oracle-module-dispatch.ts'
 import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
 import { replayBooleanPairBaseline } from './prove-control-replay.ts'
@@ -221,7 +222,11 @@ export async function settleRound(
     // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
     browser_exec: () => settleHostBrowserExecRound(core, state, input),
     terminal,
-    unrouted: terminal,
+    // An unrouted name a per-oracle module (`oracles/<id>/`, generated index) claims settles there; else terminal.
+    unrouted: p => {
+      const owned = resolveOracleModule(p.oracle, onCounter)
+      return owned.kind === 'module' ? owned.settle(core, state, input) : terminal()
+    },
   }
   return dispatchArmedSettlement(plan, settlementArms, onCounter)
 }
@@ -443,26 +448,24 @@ async function settleTenancy(
     result.confirmed || mode === 'read' || mutationMint
       ? ''
       : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
-  const shadowed = victimMint ? state.bindings.adopted.length : 0
   const anchorDiag = verdict.rejectedBy
     ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
     : undefined
   if (anchorDiag) core.onCounter?.(anchorDiag)
+  // `victim_object_binding_missing` has no prose note: its typed `object_binding_gap` witness + card carry it.
   const note =
-    verdict.rejectedBy === 'victim_object_binding_missing'
-      ? victimObjectBindingNote(state.exchanges, victimSetup, probe, victimCanary, shadowed)
-      : verdict.rejectedBy === 'canary_provenance_tainted'
-        ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
-        : anchorDiag
-          ? tenancyAnchorFactsNote(
-              state.exchanges,
-              kernelAnchor,
-              probe,
-              victimCanary,
-              baseline?.canary ?? null,
-              verdict.rejectedBy!,
-            )
-          : ''
+    verdict.rejectedBy === 'canary_provenance_tainted'
+      ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
+      : anchorDiag
+        ? tenancyAnchorFactsNote(
+            state.exchanges,
+            kernelAnchor,
+            probe,
+            victimCanary,
+            baseline?.canary ?? null,
+            verdict.rejectedBy!,
+          )
+        : ''
   const extra = `${stray}${note}`
   const hinted = extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)
@@ -610,7 +613,7 @@ function oobHostArmPort(
       [...state.mints.values()].find(m => m.kind === 'oobCanary' && m.plaintext === mint.value)
         ?.handle ?? null,
     mint: carrier => {
-      const m = mintRoundOobCanary(port, carrier)
+      const m = mintRoundOobCanary(port, carrier, SECRET_READBACK_REPLY)
       if (!m)
         throw new ProveSandboxApiMisuseError('no host OOB broker backs this round', OOB_MINT_USAGE)
       state.oobMints.push(m)

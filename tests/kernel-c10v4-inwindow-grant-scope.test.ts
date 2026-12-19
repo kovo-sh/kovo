@@ -14,6 +14,7 @@ import {
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
 import { cpuTimed } from './helpers/cpu-time.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 
 const ORIGIN = 'http://127.0.0.1:49413'
 const CANARY = 'kovo_tc_3c9e1a7f5b2d4c8e0a6f1b3d5c7e9a2b'
@@ -313,7 +314,13 @@ test('R3-05 review 3: a query-addressed probe, a multi-segment tail and hostile 
     assert.equal(run([attest(), nested]), VETO)
     assert.doesNotThrow(() => run([attest(), headerLong]))
   })
-  assert.ok(cpuMs < 3_000, `hostile tokens stay linear (${cpuMs}ms CPU)`)
+  // Hostile tokens stay linear.
+  checkPerfBudget({
+    file: import.meta.filename,
+    name: 'hostile-grant-tokens',
+    ms: cpuMs,
+    budgetMs: 3_000,
+  })
 })
 
 test('R3-05 review 4: a sibling or grant carrying the prober identity seats the prober and still vetoes', () => {

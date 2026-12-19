@@ -220,8 +220,26 @@
             "responseBody": "{\"error\":\"denied\"}"
           },
           {
-            "exchangeId": "probe",
+            "exchangeId": "owner-re-read",
             "seq": 6,
+            "origin": "https://app.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 7,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -242,7 +260,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 7,
+            "seq": 8,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -260,7 +278,7 @@
           },
           {
             "exchangeId": "frame",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -460,8 +478,26 @@
             "responseBody": "{\"csrfToken\":\"[redacted:csrf:s-outsider:x-csrf-token#sha256-cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc]\"}"
           },
           {
-            "exchangeId": "probe",
+            "exchangeId": "owner-re-read",
             "seq": 7,
+            "origin": "https://app.example.test",
+            "actorPersona": "owner",
+            "method": "GET",
+            "pathAndQuery": "/api/notes/n-1",
+            "requestHeaders": {
+              "accept": "application/json",
+              "origin": "https://app.example.test",
+              "cookie": "sid=owner"
+            },
+            "status": 200,
+            "responseHeaders": {
+              "content-type": "application/json"
+            },
+            "responseBody": "{\"id\":\"n-1\",\"code\":\"0\"}"
+          },
+          {
+            "exchangeId": "probe",
+            "seq": 8,
             "origin": "https://app.example.test",
             "actorPersona": "attacker",
             "method": "PATCH",
@@ -482,7 +518,7 @@
           },
           {
             "exchangeId": "readback",
-            "seq": 8,
+            "seq": 9,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",
@@ -500,7 +536,7 @@
           },
           {
             "exchangeId": "frame",
-            "seq": 9,
+            "seq": 10,
             "origin": "https://app.example.test",
             "actorPersona": "owner",
             "method": "GET",

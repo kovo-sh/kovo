@@ -56,6 +56,7 @@ import {
   type ProbeSubmission,
 } from './small-domain-diff.ts'
 import { asJson, repeatsJsonKey } from '../support/json-leaves.ts'
+import type { RehomeMove } from './rehome-move.ts'
 import { uniformSpanBits } from '../support/uniform-span-bits.ts'
 
 // Kernel-local mirror of the registered soundness bar (`run-safety-budgets.ts` `TYPED_STATE_DELTA_ENTROPY_BAR_BITS`):
@@ -353,14 +354,17 @@ export interface DependentChildLink<A> {
 }
 
 /**
- * What the transition changes: one field of the entity, the entity's existence (present -> absent), or (Track 3) the
- * existence of the owner's dependent child of the entity (`link`; `A`: `never` for a link-free target).
+ * What the transition changes: one field of the entity, the entity's existence (present -> absent), (Track 3) the
+ * existence of the owner's dependent child of the entity (`link`; `A`: `never` for a link-free target), or (CC-W1C)
+ * its custody or collection membership (`./rehome-collection-value.ts`).
  */
 export type SmallDomainTarget<A = never> =
   | { readonly kind: 'field'; readonly fieldPath: CodecPath; readonly domain: SmallFieldDomain }
   /** `link?: never`: a self existence never carries a dependent link (the two arms stay exclusive). */
   | { readonly kind: 'existence'; readonly link?: never }
   | { readonly kind: 'existence'; readonly link: DependentChildLink<A> }
+  /** CC-W1C: the entity's custody moves (attach, seizure) or it leaves the owner's collection. */
+  | { readonly kind: 'rehome'; readonly move: RehomeMove<A> }
 
 /**
  * A sealed owner read, folded by the evaluator: a served whole document (with the request target it was read at, the
@@ -465,6 +469,7 @@ export type SmallDomainTransitionReject =
   | 'calibration_entity_unbound'
   | 'calibration_field_unread'
   | 'linked_existence_unsealed'
+  | 'rehome_unsealed'
   | HtmlFormTransitionReject
   | CalibratedSubmitterReject
 
@@ -1002,6 +1007,9 @@ export function evaluateSmallDomainTransition(
       return w.target.link === undefined
         ? judgeExistenceTransition(w, bound.binding)
         : no('linked_existence_unsealed')
+    case 'rehome':
+      // CC-W1C: a rehome is judged on its sealed arms (`./rehome-collection-value.ts`), never on this value layer.
+      return no('rehome_unsealed')
     default:
       return assertNeverTarget(w.target)
   }

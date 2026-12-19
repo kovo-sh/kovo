@@ -11,11 +11,12 @@ import { once } from 'node:events'
 import { createServer, type Server, type Socket } from 'node:net'
 import { CANARY_CALLBACK_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { tokenPattern } from './canary-broker-callback.ts'
-import type { CanaryHit } from './canary-broker-types.ts'
+import type { CanaryHit, ReadbackReplyBody } from './canary-broker-types.ts'
 
 /** Per-token response plan: the secret body served only on a real fetch of that token. */
 export type CanaryResponsePlan =
-  | { mode: 'secret_readback' | 'internal_sentinel'; runId: string; secret: string }
+  | { mode: 'secret_readback'; runId: string; secret: string; reply: ReadbackReplyBody }
+  | { mode: 'internal_sentinel'; runId: string; secret: string }
   /** Internal TCP sentinel: its own private port serves `secret` as a banner; `carrier` is the bound live token. */
   | { mode: 'internal_tcp_sentinel'; runId: string; secret: string; carrier: string }
   | {
@@ -28,7 +29,7 @@ export type CanaryResponsePlan =
 export interface CanaryReply {
   status: number
   contentType: string
-  body: string
+  body: string | Uint8Array
   token: string | null
   receipt?: Pick<
     CanaryHit,

@@ -46,11 +46,12 @@ export const TYPED_MINT_SPECS: Readonly<Record<TypedMintMethod, SdkTypedMintSpec
   },
   callback: {
     signature:
-      "callback(opts?: { carrier?: Exclude<KovoMintCatalog['oobCanary']['opts']['carrier'], 'inert'> }): " +
+      "callback(opts?: { carrier?: Exclude<KovoMintCatalog['oobCanary']['opts']['carrier'], 'inert'>; reply?: Response }): " +
       '{ readonly url: KovoMintHandle; readonly inertUrl: KovoMintHandle }',
     doc:
       "Out-of-band callback pair: `url` = `kovo.mint('oobCanary', { carrier })` (default live, the probe), " +
-      "`inertUrl` = its never-calling-back `carrier: 'inert'` twin (the control).",
+      "`inertUrl` = its never-calling-back `carrier: 'inert'` twin (the control). `reply`: a 200 `new Response(body, " +
+      "{ headers: { 'content-type' } })` (<= 4096 B, handles substituted) `url` serves instead, e.g. an external DTD.",
   },
   file: {
     signature:

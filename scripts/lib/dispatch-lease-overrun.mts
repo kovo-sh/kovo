@@ -61,7 +61,7 @@ const FAST_TEST_TIMINGS_SEED = 'scripts/fast-test-timings-seed.json'
  * RELAX-LEASING (a) soft-hint bookkeeping: `tests/**` outside the kernel fence, `scripts/*-baseline.json`
  * (never a C60 kernel ratchet ledger) and the fast-test timings seed. Such a file is never a sibling claim, never a
  * held companion, and never serializes two concurrent DAG jobs: the merge train reconciles concurrent writers and its
- * merged-tree gate runs unchanged. Out of lease it lands as LEASE_SOFT_HINT_EXTENDED.
+ * merged-tree gate runs unchanged. Out of lease it lands as SOFT_LEASE_WIDENED.
  */
 export function isSoftHintPath(file: string): boolean {
   if (isKernelFencedPath(file) || KERNEL_REVIEWED_COMPANION_FILES.has(file)) return false

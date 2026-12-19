@@ -291,8 +291,8 @@ static_checks_declare() {
   if fixture_ships scripts/check-test-live-state.mts; then
     static_check "test live-state guard" node scripts/check-test-live-state.mts
   fi
-  fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts &&
-    static_check "zero-contention registries shrink-only ratchet" node scripts/check-zero-contention-registries.ts
+  fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts scripts/lib/zero-contention-kinds.mts &&
+    static_check "zero-contention registries ratchet + generated per-item indexes" node scripts/check-zero-contention-registries.ts
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
   static_check "handle-teardown 0-growth AST ratchet" node scripts/check-handle-teardown.ts
   static_check "exhaustive union switch lint" node scripts/check-exhaustive.ts

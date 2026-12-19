@@ -329,16 +329,21 @@ fi
 
 # Share the parent's V8 cache with hermetic children. When over budget, evict the least recently
 # accessed bytecode files first so a cold checkout does not flush the warm dependency cache.
-FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${XDG_CACHE_HOME:-${HOME:-/tmp}/.cache}/kovo/node-compile-cache}}"
+# ONE cache dir for workers, fast tests, gates and remote runs: $HOME/.cache/kovo/node-compile-cache (node-compile-cache.mts).
+FAST_TEST_COMPILE_CACHE_DIR="${KOVO_FAST_TEST_COMPILE_CACHE:-${NODE_COMPILE_CACHE:-${HOME:-/tmp}/.cache/kovo/node-compile-cache}}"
 if [[ "$FAST_TEST_COMPILE_CACHE_DIR" == 0 || "$FAST_TEST_COMPILE_CACHE_DIR" == off || "${KOVO_NODE_COMPILE_CACHE:-}" == 0 ]] ||
   ! mkdir -p "$FAST_TEST_COMPILE_CACHE_DIR"; then
   FAST_TEST_COMPILE_CACHE_DIR=""
 else
   export NODE_COMPILE_CACHE="$FAST_TEST_COMPILE_CACHE_DIR"
   # --check-only / --print-* spawn no test child, so they skip the prune: a du + find|sort walk over ~10^5 cache entries plus one
-  # `rm` per evicted file took ~20s on a shared host and timed out every caller of a quarantine check.
+  # `rm` per evicted file took ~20s on a shared host and timed out every caller of a quarantine check. The walk runs at
+  # most once per 30 min per cache dir (the .kovo-prune.stamp sentinel's mtime), never on every run.
   (( CHECK_ONLY == 1 )) || (
     flock -n 9 || exit 0
+    stamp="$NODE_COMPILE_CACHE/.kovo-prune.stamp"
+    [[ -n "$(find "$stamp" -maxdepth 0 -mmin -30 2>/dev/null)" ]] && exit 0
+    touch -- "$stamp" 2>/dev/null || true
     limit_mb="${KOVO_FAST_TEST_COMPILE_CACHE_MAX_MB:-2048}"
     floor_mb="${KOVO_FAST_TEST_COMPILE_CACHE_FLOOR_MB:-0}"
     [[ "$limit_mb" =~ ^[0-9]+$ && "$floor_mb" =~ ^[0-9]+$ ]] || exit 0

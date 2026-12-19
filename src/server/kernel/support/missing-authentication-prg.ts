@@ -22,7 +22,7 @@
  */
 import type { ImpactStep } from '../../oracle-invariants.ts'
 import type { ReceiptTranscriptEntry } from '../../proof-receipt.ts'
-import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import {
   exchangeNamesCreatedLocation,
   foldStatus,

@@ -29,6 +29,8 @@
  * or a branch re-enqueued at a newer head, is left alone. The branch itself is never dropped or rewritten; the
  * failed ticket goes to the orphan repair sweep or its owner. A tooling / git / transport error or a missing result
  * frame only logs (the ticket stays queued for the real gate) and makes the CLI exit 1.
+ * Last, every queued `unverified` ticket re-runs its pre-enqueue check (merge-train-unverified-recheck.mts): pending
+ * meanwhile (never leads a claim), then `verified`, `unverified` again (no verdict), or refused on a FAIL.
  *
  * CLI: node scripts/lib/merge-train-queued-recheck.mts --repo <checkout> --base <ref> [--queue <file>]
  *   stdout: one `QUEUED_RECHECK <verdict> branch=<b> sha=<sha12> ...` line per ticket + a summary line.
@@ -63,6 +65,7 @@ import {
 } from './merge-train-claim-typecheck.mts'
 import { isGeneratedJsonOnlyConflict } from './merge-train-manifest-conflict.mts'
 import { markFailed, queuePath, readQueue } from './merge-train-queue.mjs'
+import { recheckUnverifiedTickets } from './merge-train-unverified-recheck.mts'
 import { holdLeaseForWork, type PoolLeaseHold } from './pool-lease-hold.mts'
 import { underTestRunner } from './pool-leases.mjs'
 import { shellQuote } from './pool-remote-run.mts'
@@ -72,6 +75,7 @@ import {
   type SchedulerSpawn,
   spawnPoolScheduler,
 } from './post-job-remote-offload.mts'
+import { runPlacedPreEnqueueCheck } from './pre-enqueue-check.mts'
 
 type Env = Record<string, string | undefined>
 type Ticket = { readonly branch: string; readonly sha: string }
@@ -622,7 +626,22 @@ async function recheckQueue(o: {
     const detail = v.detail.replace(/\s*\n\s*/g, ' | ')
     process.stdout.write(`${head}${settle(t, v, mainSha, o.file)} ${detail}\n`)
   })
+  // Unverified tickets left queued re-run their pre-enqueue check (merge-train-unverified-recheck.mts).
+  const say = (line: string) => process.stdout.write(`${line}\n`)
+  const place = (stream: string) => ({ stream, postJobPool: null, say })
+  const rechecked = recheckUnverifiedTickets({
+    file: o.file,
+    mainSha,
+    say,
+    check: h =>
+      runPlacedPreEnqueueCheck(
+        { repoRoot: o.repo, branch: h.branch, sha: h.sha, skip: false },
+        place(h.stream),
+        { env: o.env },
+      ),
+  })
   const tally = Object.entries(counts).map(([k, n]) => `${k}=${n}`)
+  tally.push(`unverified_rechecked=${rechecked.started}`)
   const ranOn = batch === null ? 'none' : batch.kind === 'ran' ? batch.where : 'unplaced'
   const head = `queued-recheck: base=${mainSha.slice(0, 12)} queued=${queued.length} in_flight_skipped=${inFlight}`
   process.stdout.write(

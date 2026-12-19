@@ -1,6 +1,6 @@
 /**
  * Typed `kovo.mint.*` methods (`layer: verify`): `kovo.mint.canary()`, `.origin()`, `.redirect({ format })`,
- * `.password(user)`, `.callback()`, `.file({ webRoot })`, `.expr()`, `.boolean({ baseValue })`,
+ * `.password(user)`, `.callback({ reply? })`, `.file({ webRoot })`, `.expr()`, `.boolean({ baseValue })`,
  * `.membershipDecoy({ permutes })`.
  *
  * Every method is a thin, typed spelling of ONE keyed `kovo.mint(kind, opts)` call on the same round closure
@@ -95,7 +95,7 @@ const USAGE: Readonly<Record<TypedMintMethod, string>> = {
   redirect: "kovo.mint.redirect(opts?: { format?: 'url' | 'protocolRelative' | 'host' })",
   password: 'kovo.mint.password(persona: string)',
   callback:
-    'kovo.mint.callback(opts?: { carrier?: <oobCanary carrier except "inert"> }) -> { url, inertUrl }',
+    'kovo.mint.callback(opts?: { carrier?: <oobCanary carrier except "inert">; reply?: Response }) -> { url, inertUrl }',
   file: 'kovo.mint.file({ webRoot: string })',
   expr: 'kovo.mint.expr(opts?: { template?: string; openDelim?: string; closeDelim?: string; mode?: string })',
   boolean:
@@ -108,7 +108,7 @@ const USAGE: Readonly<Record<TypedMintMethod, string>> = {
 const OPTION_KEYS = {
   canary: ['kind', 'format'],
   redirect: ['format'],
-  callback: ['carrier'],
+  callback: ['carrier', 'reply'],
   file: ['webRoot'],
   expr: ['template', 'openDelim', 'closeDelim', 'mode'],
   boolean: ['baseValue', 'style', 'param', 'sqlBreakout'],
@@ -192,15 +192,15 @@ function typedMintMethods(mint: ProveKeyedMint): TypedMintMethods {
       return mint('passwordCanary', { persona })
     },
     callback: (raw?: unknown) => {
-      const { carrier = 'live' } = optionsOf('callback', raw, false)
+      const { carrier = 'live', ...reply } = optionsOf('callback', raw, false)
       if (carrier === 'inert') {
         throw new ProveSandboxApiMisuseError(
           'kovo.mint.callback: the inert twin is always minted as .inertUrl; pick a live carrier',
           USAGE.callback,
         )
       }
-      // The live carrier and its never-calling-back inert twin (the control) from the same keyed oobCanary mint.
-      const url = mint('oobCanary', { carrier })
+      // The live carrier (serving `reply` when declared) and its never-calling-back inert twin (the control).
+      const url = mint('oobCanary', { carrier, ...reply })
       const inertUrl = mint('oobCanary', { carrier: 'inert' })
       return recordResult('callback', { url, inertUrl }, '.url (probe), .inertUrl (control)')
     },

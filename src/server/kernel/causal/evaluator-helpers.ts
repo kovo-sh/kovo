@@ -36,10 +36,12 @@ import type {
   PersonaTenancy,
   SingleDimension,
 } from './neg-control.ts'
+import type { CanaryCustody } from './cross-tenant-control.ts'
 import { calibratedArms, type CalibratedSubmitterField } from './calibrated-submitter-custody.ts'
 import { crossTenantControlArms } from './cross-tenant-control.ts'
 import { codecDocumentOf, ownerRead, sealedRequestBody } from './sealed-owner-read.ts'
 import { isCreditedForbidden } from './policy-toggle.ts'
+import { rehomeArms } from './rehome-move.ts'
 import type { PremiseHandoff } from './premise-chain.ts'
 import type { VisibilityDenial } from './visibility-denial.ts'
 import {
@@ -190,6 +192,8 @@ export interface ActorEntitlementByDimension {
     readonly victim: CustodyArm
     /** The victim principal's tenant relative to the actor's. */
     readonly tenancy: PersonaTenancy
+    /** Whether an owner canary stands behind the claim (veto-only) or the causal kernel confirms it alone. */
+    readonly canaryCustody: CanaryCustody
   }
   readonly intra_tenant_role:
     | {
@@ -481,6 +485,7 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
       const check = e.stability.kind === 're_read' ? [e.stability.arm] : []
       const link = e.target.kind === 'existence' ? e.target.link : undefined
       const linked = link === undefined ? [] : [link.childCreate, ...Object.values(link.twin)]
+      const rehomed = e.target.kind === 'rehome' ? rehomeArms(e.target.move) : []
       const f = e.probeField
       return [
         ...(f.kind === 'calibrated_submitter' ? calibratedArms(f) : []),
@@ -492,6 +497,7 @@ export function effectArms(effect: DimensionBoundedEffect): readonly CustodyArm[
         e.anonControl,
         e.outsiderControl,
         ...linked,
+        ...rehomed,
       ]
     }
     case 'twin_delete': {

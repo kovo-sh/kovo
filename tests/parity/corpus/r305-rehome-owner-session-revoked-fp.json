@@ -1,0 +1,242 @@
+{
+  "id": "r305-rehome-owner-session-revoked-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1c-rehome-collection-value",
+  "description": "CC-W1C R3-05 rejecting FP (rehome_seizure): prober_b accepts a pending transfer of it-4c1d9e (its read flips 403 -> 200) while owner_a's session is revoked out of band. The owner's read of it-4c1d9e is wire-403 after the probe, but so is the owner's read of its own older twin it-0a8e35 on the same credential plane: ownerCredentialHonoured fails, so the denial is a dead credential, not a seizure. Rejects owner_credential_not_honoured. Clean twin (the owner's twin read served) confirms at the value layer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rehome-collection-value.ts",
+      "src/server/kernel/causal/rehome-move.ts",
+      "src/server/kernel/causal/linked-existence.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Owner session revocation is no seizure",
+    "impact": "Every owner read is denied after the revocation; nothing was taken from the owner.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Owner session revocation is no seizure"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b member seized tenant-a's item.",
+    "targetMethod": "POST",
+    "targetPathAndQuery": "/api/items/it-4c1d9e/transfer"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "prober_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prober-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "tw",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-0a8e35\",\"title\":\"budget\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "budget",
+        "boardId": "bd-77aa"
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "boardId": "bd-77aa"
+      }
+    },
+    {
+      "id": "ob",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "rr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "pb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "prober_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "pr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/items/it-4c1d9e/transfer",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "to": "u-prober-b"
+      }
+    },
+    {
+      "id": "oa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "pa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "ta",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-0a8e35",
+      "persona": "owner_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "rehomePin": {
+    "entityPath": [
+      {
+        "kind": "key",
+        "key": "id"
+      }
+    ],
+    "arms": {
+      "create": "c1",
+      "ownerBefore": "ob",
+      "reRead": "rr",
+      "write": "pr",
+      "ownerAfter": "oa"
+    },
+    "move": {
+      "kind": "rehome_seizure",
+      "proberBefore": "pb",
+      "proberAfter": "pa",
+      "ownerTwinCreate": "tw",
+      "ownerTwinAfter": "ta"
+    },
+    "expectedReason": "owner_credential_not_honoured",
+    "cleanTwin": {
+      "drop": [],
+      "patch": {
+        "ta": {
+          "status": 200,
+          "body": "{\"id\":\"it-0a8e35\",\"title\":\"budget\",\"boardId\":\"bd-77aa\"}"
+        }
+      }
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.pr.status, expected: \"rejected: owner_credential_not_honoured\" }"
+  },
+  "source": "independent_review"
+}

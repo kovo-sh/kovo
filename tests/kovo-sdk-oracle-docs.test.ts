@@ -4,7 +4,9 @@
  *     family), each carrying every mode's one-line recipe and example script, in the ONE mounted `KOVO_SDK_DOCS` table;
  *   - the monolithic `recipes.md` and the scoped `kovo-run --oracle <o> --help` stay retired: no generated SDK doc,
  *     topic doc, README, tool description, preamble or help text names either;
- *   - the rendered `kovo.d.ts` stays under its byte ceiling (per-oracle contracts live in `oracles/*.md`, never inline).
+ *   - the rendered `kovo.d.ts` stays a pure-signature declaration file: concise JSDoc (no code fences, headings or
+ *     multi-paragraph tutorials; prose guides live in `/kovo-sdk/*.md`) and no inlined per-oracle contract. Its member
+ *     surface is held by `scripts/check-sdk-surface-allowlist.ts`, not a byte ceiling.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -28,12 +30,6 @@ import {
   ROUTE_ORACLE_SPECS,
 } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-
-/**
- * Ratchet ceiling of the rendered `kovo.d.ts` (bytes; lower it whenever the render shrinks). The bytes are the live
- * `kovo.*` members `check-sdk-surface-allowlist` holds in key parity with the runtime `kovoApi` (`sdk-surface-spec.ts`).
- */
-const KOVO_DTS_MAX_BYTES = 58_368
 
 /** Every LLM-facing text the run renders: SDK docs, topic docs, plane README, tool schemas, preamble, help. */
 function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
@@ -120,14 +116,56 @@ describe('/kovo-sdk/oracles/<oracle>.md per-oracle contracts', () => {
   })
 })
 
-describe('kovo.d.ts size', () => {
-  it(`the rendered kovo.d.ts stays <= ${KOVO_DTS_MAX_BYTES} bytes and inlines no per-oracle contract`, () => {
+/** Every JSDoc block of a rendered declaration file, as its de-starred body lines. */
+function jsdocBlocksOf(dts: string): ReadonlyArray<readonly string[]> {
+  return [...dts.matchAll(/\/\*\*([\s\S]*?)\*\//g)].map(m =>
+    m[1]!.split('\n').map(line => line.replace(/^\s*\*/, '').trim()),
+  )
+}
+
+/** Paragraph count of a de-starred JSDoc body (blank lines separate paragraphs). */
+function paragraphsOf(lines: readonly string[]): number {
+  return lines
+    .join('\n')
+    .split(/\n\s*\n/)
+    .filter(p => p.trim() !== '').length
+}
+
+describe('kovo.d.ts structure', () => {
+  it('the rendered kovo.d.ts inlines no per-oracle contract', () => {
     const dts = renderKovoSdkDts()
-    const bytes = Buffer.byteLength(dts)
-    assert.ok(bytes <= KOVO_DTS_MAX_BYTES, `kovo.d.ts is ${bytes} bytes (> ${KOVO_DTS_MAX_BYTES})`)
     assert.match(dts, /\/kovo-sdk\/oracles\/<oracle>\.md/)
     const sample = ROUTE_ORACLE_SPECS[0]!
     assert.equal(dts.includes(renderOracleRecipe(sample.canonicalName, sample.modes[0]!)), false)
+  })
+
+  it('JSDoc stays pure-signature: no code fences, headings or multi-paragraph tutorials', () => {
+    const dts = renderKovoSdkDts()
+    const blocks = jsdocBlocksOf(dts)
+    assert.ok(blocks.length > 0)
+    assert.equal(
+      dts.includes('```'),
+      false,
+      'markdown code fence in kovo.d.ts (examples belong in /kovo-sdk/*.md)',
+    )
+    const [header, ...members] = blocks
+    assert.ok(dts.trimStart().startsWith('/**'), 'kovo.d.ts opens with its file-header JSDoc')
+    assert.ok(
+      paragraphsOf(header!) <= 2,
+      'file-header JSDoc is a summary line + one overview paragraph',
+    )
+    const offenders = blocks.flatMap((lines, i) => [
+      ...(lines.some(l => /^#{1,6}\s/.test(l)) ? [`block ${i}: markdown heading`] : []),
+      ...(i > 0 && paragraphsOf(lines) > 1
+        ? [`block ${i}: ${paragraphsOf(lines)} paragraphs`]
+        : []),
+    ])
+    assert.deepEqual(
+      offenders,
+      [],
+      'member JSDoc is one concise paragraph; prose guides live in /kovo-sdk/*.md',
+    )
+    assert.ok(members.length > 0)
   })
 
   it('declares generic kovo.mint signatures and flat oracle / role unions (no per-kind overloads or catalogs)', () => {

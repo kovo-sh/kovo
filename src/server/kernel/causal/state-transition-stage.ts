@@ -1,7 +1,8 @@
 /**
  * PGT-D: the causal evaluator's small-domain state-transition effect stage (`layer: kernel`; pure, sync, zero-I/O,
  * zero-LLM, zero-regex, zero-wordlist). It runs the custody bar of `./state-transition-types.ts` (picked by the owner
- * reads' `TransitionReadBinding`), the value layer (`./delta-witness.ts` / `./linked-existence.ts`), then both write
+ * reads' `TransitionReadBinding`), the value layer (`./delta-witness.ts` / `./linked-existence.ts` /
+ * `./rehome-collection-value.ts`), then both write
  * controls. Gap 2A W1 (Move 5): the effect is judged first, so a witnessed PRG write (`302` / `303`) is accepted
  * through its follow-up `GET` (`mintPrgAcceptance`) and a bounce that changed nothing stays `no_transition`.
  */
@@ -16,6 +17,7 @@ import {
 import { evaluateSmallDomainTransition, htmlFormBindingMiss } from './delta-witness.ts'
 import { dischargeNegControl, mintPrgAcceptance } from './neg-control.ts'
 import { judgeLinkedExistence } from './linked-existence.ts'
+import { judgeRehomeMove } from './rehome-collection-value.ts'
 import { calibrationCustodyMiss } from './calibrated-submitter-custody.ts'
 import { ownerRead } from './sealed-owner-read.ts'
 import {
@@ -27,11 +29,11 @@ import {
   type SmallDomainTransitionEffect,
 } from './evaluator-helpers.ts'
 import {
-  armOrderOf,
   boundaryMiss,
   fail,
   freshControls,
   primitiveMiss,
+  smallDomainArmOrder,
   type Fail,
 } from './evaluator-stage-kit.ts'
 import {
@@ -65,7 +67,9 @@ export function smallDomainStage(
   const after = ownerRead(p, e.ownerAfter)
   const html = after.kind === 'served' && after.document.kind === 'html_form'
   const linked = e.target.kind === 'existence' && e.target.link !== undefined
-  const binding: TransitionReadBinding = html || linked ? 'form_origin' : 'rest_resource'
+  // CC-W1C: a collection removal's probe addresses the collection; the listing reads bind it (`judgeRehomeMove`).
+  const removal = e.target.kind === 'rehome' && e.target.move.kind === 'collection_removal'
+  const binding: TransitionReadBinding = html || linked || removal ? 'form_origin' : 'rest_resource'
   const custody = evaluateObligationTree(TRANSITION_CUSTODY[binding], p.view, { arms, groups })
   if (!custody.ok) return fail('causal_effect_unwitnessed', custody)
   if (e.target.kind === 'field') {
@@ -78,7 +82,7 @@ export function smallDomainStage(
     if (!r.ok) return fail('causal_effect_unwitnessed', r)
   }
   // Gap 2A H2: both write controls precede the probe and the owner's re-read (a post-delete `404` never discharges).
-  const order = armOrderOf(e, 'cross_tenant', probe, 'host_controls')
+  const order = smallDomainArmOrder(e, 'host_controls')
   const stale = freshControls(p, probe, [e.anonControl, e.outsiderControl], e, order)
   if (stale !== null) return stale
   const miss = (reason: string): Fail =>
@@ -106,6 +110,7 @@ export function smallDomainStage(
   if (!decodedWrite(p, probe)) return miss('probe_not_decoded_write')
   const r =
     judgeLinkedExistence(p, probe, e) ??
+    judgeRehomeMove(p, probe, e) ??
     evaluateSmallDomainTransition({
       createResponse: entity.document,
       entityPath: e.entityPath,

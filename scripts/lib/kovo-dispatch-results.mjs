@@ -52,8 +52,10 @@ import { runEnqueueAutofix } from './enqueue-autofix.mts'
 import { recheckPreEnqueueFlake } from './kovo-dispatch-auto-merge.mts'
 import { gitReportingWorktreeFailures } from './merge-queue-silent-failures.mts'
 import { integrationBranch, isEmptyImplementBranch } from './empty-implement-branch.mts'
+import { classifyNoCommits, formatNoCommitsLine, noCommitsResult } from './no-commits-outcome.mts'
 import { planMarkdownFix, writeMarkdownFix } from './pre-gate-markdown-fmt.mts'
 import { detectOxfmtDrift, writeOxfmtDrift } from './oxfmt-drift-fix.mts'
+import { parsePreGateOxfmtSha, preGateOxfmtBinding } from './pre-gate-oxfmt-sha.mts'
 import {
   UNKNOWN_BRANCH_FILES,
   unrelatedGateFlakeVerdict,
@@ -647,14 +649,23 @@ export async function runJobDone(argv, deps = {}) {
   if (result.exit === 0 && !syncLocalJobHead(job, headAt).ok)
     Object.assign(result, { exit: 1, detail: TARGET_REF_NOT_FF_DETAIL })
 
-  // An exit-0 implement job with no branch (remote pulled nothing back) or zero commits ahead of its base is a
-  // silent no-op: fail closed (BH43) so the merge is never skipped as "clean" and DAG dependents never unlock.
+  // An exit-0 implement job with no own content is a typed NoCommitsOutcome (no-commits-outcome.mts): only a
+  // host-verified `already-on-main` settles exit 0 (no merge: the tree is already there); the rest fail closed (BH43).
   const branchMissing =
     job.mode === 'implement' &&
     result.exit === 0 &&
     job.branch &&
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
-  if (branchMissing) Object.assign(result, { exit: 1, detail: 'no-commits' })
+  if (branchMissing) {
+    const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
+    const outcome = await classifyNoCommits(
+      { ...job, promptFile: job.promptFile ?? null },
+      markers.resultText,
+      ncDeps,
+    )
+    say(formatNoCommitsLine(job.stream, outcome))
+    Object.assign(result, noCommitsResult(outcome))
+  }
 
   // Warm-farm sniper check (sniperVerify): the branch head must confirm live BEFORE R3-05 / pre-enqueue / merge.
   if (result.exit === 0 && job.mode === 'implement' && job.branch && job.sniperVerify) {
@@ -682,7 +693,15 @@ export async function runJobDone(argv, deps = {}) {
     }
     // Scratch-worktree failures (pre-gate oxfmt / pre-enqueue) report git's own exit + stderr, never just "failed".
     const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
-    const preGate = () => (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+    // worker-exec already formatted exactly this tip (PRE_GATE_OXFMT_SHA): no scratch worktree + oxfmt re-run here.
+    const preGate = () => {
+      const bound = preGateOxfmtBinding(job, parsePreGateOxfmtSha(logText), {
+        git,
+        repoRoot: ctx.repoRoot,
+      })
+      if (bound.kind === 'skip') return say(bound.line)
+      return (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
+    }
     const runReview = () =>
       (deps.runKernelReview ?? kernelLaneChain(job, runKernelReviewChain))(job, gateDeps)
     // A critical job's pre-enqueue picks take the P0 placement path (pool-scheduler-priority `withPlacementLane`).
