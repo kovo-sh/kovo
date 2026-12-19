@@ -152,7 +152,9 @@ function checkMergedTreeTimed(
     ? { tests: [...deps.tests], selection: `pin-only: ${deps.tests.length} file(s)` }
     : clock.time('plan', () => selectPreEnqueueTests(wt, prep.changedFiles, childEnv))
   const tscState = tscSkip ?? 'ok'
-  if (tests.length === 0) return conclusive({ ok: true, tsc: tscState, ...stats(0, 0, selection) })
+  // An empty pass still attests its suite list: `ran: []` is shard 1's checks-only receipt (its handed files are none).
+  if (tests.length === 0)
+    return conclusive({ ok: true, tsc: tscState, ran: [], ...stats(0, 0, selection) })
   const done = { ...stats(tests.length, 0, selection), sharded: 0 }
   const testsDone = clock.start('tests')
   // A selected build-artifact consumer runs, never defers: build the bundle once first (a consumer such as the bundle

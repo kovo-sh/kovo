@@ -1,8 +1,16 @@
+import { createRequire } from 'node:module'
 import type { preEnqueueTscSkip } from './incremental-tsc.mts'
 import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import type { PreEnqueueFailReason, PreEnqueueResult } from './pre-enqueue-check.mts'
 import { parsePhaseMs } from './pre-enqueue-phase-ms.mts'
 import { preEnqueueOutputTail } from './pre-enqueue-tree-check.mts'
+
+const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
+  verifyExactCover(
+    files: readonly string[],
+    shards: readonly (readonly string[])[],
+  ): { ok: boolean; missing: string[]; duplicated: string[]; extraneous: string[] }
+}
 
 export const RESULT_MARKER = 'PRE_ENQUEUE_RESULT '
 
@@ -35,6 +43,39 @@ export function remoteTreeVerdict(
   if (exit.kind === 'conclusive') return exit
   const detail = exit.fault === 'no_verdict' ? `${label} (exit ${status})` : exit.detail
   return inconclusive(exit.fault, `${detail}: ${preEnqueueOutputTail(output, 8)}`)
+}
+
+/**
+ * A fanout shard's receipt is a pass only when it attests exactly its handed `files` (`[]` for shard 1's checks half)
+ * and, on the checks shard, a typecheck it ran. Each unattested condition names itself after the shared leading text.
+ */
+export function shardVerdict(
+  status: number,
+  output: string,
+  node: string,
+  files: readonly string[],
+  testOnly: boolean,
+): InfraVerdict<PreEnqueueResult> {
+  const result = remoteTreeVerdict(status, output, node)
+  if (result.kind === 'inconclusive' || !result.value.ok) return result
+  const receipt = result.value
+  const unattested = (why: string) =>
+    inconclusive(
+      'no_verdict',
+      `pre-enqueue: shard on ${node} did not attest its complete check: ${why}`,
+    )
+  if (receipt.skipped) return unattested('skipped')
+  if (!testOnly && receipt.tsc === 'skipped:shard') return unattested('tsc_skipped_on_check_shard')
+  if (!receipt.ran) return unattested('no_ran_list')
+  const cover = verifyExactCover(files, [receipt.ran])
+  if (!cover.ok) {
+    const extra = [...cover.extraneous, ...cover.duplicated]
+    const first = cover.missing[0] ?? extra[0]
+    return unattested(
+      `cover_mismatch missing=${cover.missing.length} extra=${extra.length} first=${first}`,
+    )
+  }
+  return result
 }
 
 const FAIL_REASONS: readonly string[] = [

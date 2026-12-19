@@ -42,7 +42,7 @@ import {
   type StreamShard,
   streamToken,
 } from './pre-enqueue-shard-run.mts'
-import { parseTreeResult, readChecksPassed, remoteTreeVerdict } from './pre-enqueue-tree-result.mts'
+import { parseTreeResult, readChecksPassed, shardVerdict } from './pre-enqueue-tree-result.mts'
 
 const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-gate.mjs') as {
   verifyExactCover(
@@ -80,30 +80,6 @@ const shardPeers = (primary: Node, env: Env) =>
   )
 
 const onShardLease = <T,>(id: string, run: () => Promise<T>) => holdShardLease(id, run, say)
-
-function shardVerdict(
-  status: number,
-  output: string,
-  node: string,
-  files: readonly string[],
-  testOnly: boolean,
-): ShardResult {
-  const result = remoteTreeVerdict(status, output, node)
-  if (result.kind === 'inconclusive') return result
-  const receipt = result.value
-  if (!receipt.ok) return result
-  if (
-    receipt.skipped ||
-    (!testOnly && receipt.tsc === 'skipped:shard') ||
-    !receipt.ran ||
-    !verifyExactCover(files, [receipt.ran]).ok
-  )
-    return inconclusive(
-      'no_verdict',
-      `pre-enqueue: shard on ${node} did not attest its complete check`,
-    )
-  return result
-}
 
 const attestedRan = (r: ShardResult): string[] | null =>
   r.kind === 'conclusive' && r.value.ok ? (r.value.ran ?? []) : null
