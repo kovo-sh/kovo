@@ -7,11 +7,12 @@
  *  (a) the hop's effective persona headers are EXACTLY one cached isolated login generation's own minted headers (never
  *      a shared vault persona session, a re-auth refresh or a failed mint: those stay `shared_immutable`);
  *  (b) the value was first observed in THAT generation's own login (`SessionGeneration.loginObserved`), or it is an
- *      unsigned (`alg: none`) compact JWT whose `sub` exactly equals a principal id that generation's own login-minted
- *      JWT attests;
+ *      unsigned (`alg: none`) compact JWT whose `sub` exactly equals a principal id that generation's own login, or
+ *      another persona's isolated login generation cached under the SAME round session key and origin (a
+ *      forced-session-invalidation subject), attests;
  *  (c) no carrier holds any other host-custody credential value (shared persona, sibling round generation, registered
- *      secret) or any foreign principal id (a foreign JWT `sub`, a shared persona's attested own principal id). A login
- *      value that collides with foreign custody is never admitted as own, and a generation principal id that collides
+ *      secret) or any foreign principal id (a foreign JWT `sub` outside this round's isolated generations, a shared
+ *      persona's attested own principal id). A login value that collides with foreign custody is never admitted as own, and a generation principal id that collides
  *      with a foreign principal id never admits a JWT.
  * Anything else (an arbitrary query value, a sibling session id, `{all:true}`, a numeric user id) stays denied: the
  * shield's default-deny carrier judge (`sessionEndCarriersAreOwn`) only gains these proven values.
@@ -33,7 +34,7 @@ export type RoundLoginProvenance =
       readonly kind: 'round_isolated_login'
       /** Values first observed in the generation's own login that no foreign custody holds. */
       readonly ownValues: ReadonlySet<string>
-      /** `sub` claims of the generation's own login-minted JWTs, minus every foreign principal id. */
+      /** `sub` claims of the generation's and same-round isolated generations' login JWTs, minus foreign principal ids. */
       readonly principalIds: ReadonlySet<string>
       /** Foreign principal ids: foreign custody JWT `sub` claims and shared personas' attested own principal ids. */
       readonly foreignPrincipalIds: ReadonlySet<string>
@@ -96,7 +97,10 @@ function scalarLeaves(doc: Record<string, unknown>): string[] {
  * Account custody of a hop riding persona credentials (module doc (a)): `isolated_generation` with the generation's
  * login provenance when its effective `sessionHeaders` are exactly `generation`'s own minted headers, else
  * `shared_immutable`. `hostCustody` is every host-custody credential value of the run (the generation's own entries are
- * recognised by identity); `sharedPrincipalIds` are the shared personas' attested own principal ids.
+ * recognised by identity); `sharedPrincipalIds` are the shared personas' attested own principal ids; `roundGenerations`
+ * are the OTHER personas' isolated login generations cached under the same round session key and origin. Their
+ * credential values stay foreign carriers; only the principal ids their login JWTs attest join `principalIds`, and only
+ * when no shared persona, sibling round or other foreign custody attests the same id.
  */
 export function personaHopAccountCustody(input: {
   readonly generation: SessionGeneration | null
@@ -104,6 +108,7 @@ export function personaHopAccountCustody(input: {
   readonly sessionHeaders: HeaderBag | undefined
   readonly hostCustody: readonly NamedSecret[]
   readonly sharedPrincipalIds: ReadonlySet<string>
+  readonly roundGenerations: readonly SessionGeneration[]
 }): AccountCustody {
   const { generation } = input
   if (generation === null || input.sessionHeaders === undefined) return SHARED_IMMUTABLE_ACCOUNT
@@ -121,15 +126,26 @@ export function personaHopAccountCustody(input: {
     const value = secret.value.trim()
     if (value.length > 0 && !generationEntries.has(secret) && !minted.has(value)) foreign.add(value)
   }
+  const roundEntries = new Set<NamedSecret>(
+    input.roundGenerations.flatMap(g => [...g.ownSecrets, ...g.loginObserved]),
+  )
+  const nonRoundForeign = new Set<string>()
+  for (const secret of input.hostCustody) {
+    const value = secret.value.trim()
+    if (foreign.has(value) && !roundEntries.has(secret)) nonRoundForeign.add(value)
+  }
   const foreignPrincipalIds = new Set(input.sharedPrincipalIds)
-  for (const value of foreign) {
+  for (const value of nonRoundForeign) {
     const sub = jwsSubject(value)
     if (sub !== null) foreignPrincipalIds.add(sub)
   }
+  const roundValues = [...roundEntries]
+    .map(s => s.value.trim())
+    .filter(v => !nonRoundForeign.has(v))
   const ownValues = new Set<string>()
   for (const { value } of generation.loginObserved) if (!foreign.has(value)) ownValues.add(value)
   const principalIds = new Set<string>()
-  for (const value of [...minted, ...ownValues]) {
+  for (const value of [...minted, ...ownValues, ...roundValues]) {
     const sub = jwsSubject(value)
     if (sub !== null && !foreignPrincipalIds.has(sub) && !foreign.has(sub)) principalIds.add(sub)
   }
