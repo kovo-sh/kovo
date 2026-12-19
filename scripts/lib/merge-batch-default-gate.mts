@@ -206,7 +206,9 @@ export async function pickPoolHost({
   try {
     const state = await scheduler.probePool({ nodes: scheduler.loadPoolConfig() })
     const pin = { ...(node ? { nodeName: node } : {}), ...(excludeNode ? { excludeNode } : {}) }
-    const leaseOpts = leasesLib.leasesDisabled() ? { store: leasesLib.createMemoryLeaseStore() } : {}
+    const leaseOpts = leasesLib.leasesDisabled()
+      ? { store: leasesLib.createMemoryLeaseStore() }
+      : {}
     const pick = { job: 'merge-gate', leasePid: process.pid, ...pin }
     const { decision, lease } = scheduler.pickWithLeases(state, pick, leaseOpts)
     const leaseId = lease ? { leaseId: lease.id } : {}
