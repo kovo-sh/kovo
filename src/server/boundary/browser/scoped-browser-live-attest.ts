@@ -241,7 +241,8 @@ export class LiveExecAttestation {
     if (page !== null) await attestor.settleShortBinding(page, signal)
     // Markup only feeds the informational `reflectedInMarkup` fact: an unreadable page is recorded as `null`.
     const markup = open ? await readBeforeAbort(() => page.content(), signal) : null
-    if (signal.aborted) console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
+    if (signal.aborted)
+      console.warn('C-8 live witness seal aborted before it settled: markup recorded as null')
     const domHtml = markup?.kind === 'read' && !signal.aborted ? markup.value : null
     const finalUrl = open ? this.#scrub(page.url()) : null
     const a = attestor.snapshot()
