@@ -1,0 +1,372 @@
+/**
+ * `browser_csrf` oracle (pure, sync, fail-closed; CWE-352): a real browser holding the victim's ambient session sent
+ * ONE cross-site request initiated by the host-served canary page, that request changed the victim's protected state,
+ * and the identical cross-site request from an unauthenticated context changed nothing.
+ *
+ * Confirms only from host-sealed browser-stack facts (`browser-stack-custody.ts`):
+ *   - custody (`SealedBrowserStackCustody`): the victim context is sealed and host-attested authenticated; its session
+ *     cookie's name, value HMAC and `SameSite` were attested from the login `Set-Cookie`;
+ *   - wire (`SealedCdpWireExchange`): the sealed CDP record of the request in the victim context, whose initiator is the
+ *     canary origin (provably cross-site to the target, `schemeful-site.ts`), carrying exactly one
+ *     `Sec-Fetch-Site: cross-site` line, at most one `Origin` line equal to the canary origin, and the attested session
+ *     cookie among the browser's lossless attached-cookie list (the ambient credential really rode the request);
+ *   - two request shapes, nothing else:
+ *       mutating (`POST` / `PUT` / `PATCH` / `DELETE`): exactly one `Origin` line equal to the canary origin and an
+ *       explicit `SameSite=None` session cookie;
+ *       top-level state-changing `GET`: exactly one `Sec-Fetch-Mode: navigate` and `Sec-Fetch-Dest: document` line (a
+ *       `cors` / `no-cors` / iframe `GET` never confirms) and a session cookie that rides top-level navigation
+ *       (`None`, `Lax` or omitted); this browser path never routes through `csrf_bypass`, so its mutating-method gate
+ *       (`probe_not_mutating`) does not apply here, the causal state change below is what proves the `GET` mutates;
+ *   - strict causal host order `beforeReadback < crossSiteRequest < afterReadback`, a 2xx / 3xx response, and a lossless
+ *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
+ *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
+ *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
+ *     wholly outside the victim window, and the protected state stays unchanged. A missing twin fails closed.
+ */
+import {
+  disjointBrowserContexts,
+  headerValues,
+  httpUrlOf,
+  isCount,
+  isRecord,
+  losslessBodyText,
+  singleHeaderIs,
+  strictHostChain,
+  type ChainLink,
+  type HostSpanRecord,
+  type RecordedBody,
+  type RecordedHeaders,
+} from '../support/browser-stack-custody.ts'
+import { compareSchemefulSite } from '../support/schemeful-site.ts'
+
+/** Host-attested `SameSite` of the session cookie (`omitted`: the login `Set-Cookie` carried none). */
+export type AttestedSameSite = 'Strict' | 'Lax' | 'None' | 'omitted'
+
+/** One cookie the browser attached to a request (CDP `associatedCookies`, not blocked), value as a host HMAC. */
+export interface AttachedCookie {
+  readonly name: string
+  readonly valueHmac: string
+}
+
+/** The browser's attached-cookie list for one request, or a truncated record (proves nothing). */
+export type AttachedCookies =
+  | { readonly kind: 'lossless'; readonly cookies: readonly AttachedCookie[] }
+  | { readonly kind: 'truncated' }
+
+/** Host custody of one browser context and its attested session cookie. */
+export interface SealedBrowserStackCustody {
+  readonly sealed: boolean
+  readonly browserContextId: string
+  readonly authenticated: boolean
+  readonly sessionCookie: {
+    readonly name: string
+    readonly valueHmac: string
+    readonly sameSite: AttestedSameSite
+  }
+}
+
+/** Sealed CDP record of one browser request and its response (`Network.requestWillBeSent[ExtraInfo]`). */
+export interface SealedCdpWireExchange {
+  readonly sealed: boolean
+  readonly browserContextId: string
+  readonly initiatorOrigin: string
+  readonly method: string
+  readonly url: string
+  readonly requestHeaders: RecordedHeaders
+  readonly requestEntity: RecordedBody
+  readonly attachedCookies: AttachedCookies
+  readonly status: number
+  readonly hostSpan: HostSpanRecord
+}
+
+/** Host readback of the victim's protected state (digest of the lossless readback body). */
+export interface CsrfStateReadback {
+  readonly lossless: boolean
+  readonly stateDigest: string
+  readonly hostSpan: HostSpanRecord
+}
+
+/** The identical cross-site request from a distinct context holding no credential material. */
+export interface CsrfUnauthTwin {
+  readonly browserContextId: string
+  readonly authenticated: boolean
+  readonly beforeReadback: CsrfStateReadback
+  readonly crossSiteRequest: SealedCdpWireExchange
+  readonly afterReadback: CsrfStateReadback
+}
+
+export interface BrowserCsrfInput {
+  readonly targetOrigin: string
+  readonly canaryOrigin: string
+  readonly custody: SealedBrowserStackCustody
+  readonly beforeReadback: CsrfStateReadback
+  readonly crossSiteRequest: SealedCdpWireExchange
+  readonly afterReadback: CsrfStateReadback
+  readonly unauthTwin: CsrfUnauthTwin | null
+}
+
+export type BrowserCsrfReasonCode =
+  | 'confirmed'
+  | 'browser_csrf_malformed_input'
+  | 'browser_csrf_custody_unsealed'
+  | 'browser_csrf_canary_not_cross_site'
+  | 'browser_csrf_exchange_unsealed'
+  | 'browser_csrf_unsupported_method'
+  | 'browser_csrf_not_cross_site_request'
+  | 'browser_csrf_initiator_unbound'
+  | 'browser_csrf_get_not_top_level_navigation'
+  | 'browser_csrf_ambient_cookie_unattested'
+  | 'browser_csrf_samesite_blocks'
+  | 'browser_csrf_host_order_broken'
+  | 'browser_csrf_request_refused'
+  | 'browser_csrf_no_state_change'
+  | 'browser_csrf_missing_unauth_twin'
+  | 'browser_csrf_unauth_twin_invalid'
+  | 'browser_csrf_unauth_twin_changed_state'
+
+export interface BrowserCsrfVerdict {
+  readonly oracle: 'browser_csrf'
+  readonly confirmed: boolean
+  readonly reasonCode: BrowserCsrfReasonCode
+  readonly reason: string
+}
+
+type Issue = readonly [BrowserCsrfReasonCode, string]
+type RequestShape = 'mutating' | 'top_level_get'
+
+const reject = (reasonCode: BrowserCsrfReasonCode, reason: string): BrowserCsrfVerdict => ({
+  oracle: 'browser_csrf',
+  confirmed: false,
+  reasonCode,
+  reason,
+})
+
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0
+
+const readbackOk = (r: unknown): r is CsrfStateReadback =>
+  isRecord(r) && r.lossless === true && nonEmpty(r.stateDigest)
+
+/** Request shape of an exact upper-case method token; anything else (incl. `HEAD`, `OPTIONS`) is unsupported. */
+function shapeOf(method: unknown): RequestShape | null {
+  if (method === 'GET') return 'top_level_get'
+  return method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
+    ? 'mutating'
+    : null
+}
+
+/** A host-ordered accepted response: 2xx or a 3xx (post/redirect/get) status. */
+const accepted = (status: unknown): boolean => isCount(status) && status >= 200 && status < 400
+
+/** Every attached cookie, or `null` when the list is truncated or malformed. */
+function attachedList(attached: AttachedCookies): readonly AttachedCookie[] | null {
+  if (!isRecord(attached) || attached.kind !== 'lossless' || !Array.isArray(attached.cookies))
+    return null
+  const cookies = attached.cookies as readonly unknown[]
+  return cookies.every(c => isRecord(c) && nonEmpty(c.name) && typeof c.valueHmac === 'string')
+    ? (cookies as readonly AttachedCookie[])
+    : null
+}
+
+/** Sealed exchange in `contextId`, initiated by the canary page and sent by the browser as a cross-site request. */
+function crossSiteProvenanceIssue(
+  ex: SealedCdpWireExchange,
+  contextId: string,
+  canaryOrigin: string,
+  targetOrigin: string,
+): Issue | null {
+  if (!isRecord(ex) || ex.sealed !== true || ex.browserContextId !== contextId) {
+    return ['browser_csrf_exchange_unsealed', 'no sealed CDP record of the request in its context']
+  }
+  const url = httpUrlOf(ex.url)
+  if (url === null || url.origin !== targetOrigin) {
+    return ['browser_csrf_exchange_unsealed', 'request URL is not on the target origin']
+  }
+  if (!singleHeaderIs(ex.requestHeaders, 'sec-fetch-site', 'cross-site')) {
+    return [
+      'browser_csrf_not_cross_site_request',
+      'request lacks exactly one browser-attested Sec-Fetch-Site: cross-site line',
+    ]
+  }
+  if (ex.initiatorOrigin !== canaryOrigin) {
+    return ['browser_csrf_initiator_unbound', 'request initiator is not the canary origin']
+  }
+  const origins = headerValues(ex.requestHeaders, 'origin')
+  if (origins === null || origins.length > 1 || origins.some(o => o.trim() !== canaryOrigin)) {
+    return ['browser_csrf_initiator_unbound', 'Origin line is repeated or not the canary origin']
+  }
+  return null
+}
+
+/** Shape-specific browser delivery: mutating needs an `Origin` line, a `GET` must be a top-level navigation. */
+function deliveryIssue(shape: RequestShape, ex: SealedCdpWireExchange): Issue | null {
+  if (shape === 'mutating') {
+    // `crossSiteProvenanceIssue` already bound every `Origin` line to the canary; a mutation must carry one.
+    return headerValues(ex.requestHeaders, 'origin')?.length === 1
+      ? null
+      : ['browser_csrf_initiator_unbound', 'mutating request carries no Origin line of the canary']
+  }
+  const navigate =
+    singleHeaderIs(ex.requestHeaders, 'sec-fetch-mode', 'navigate') &&
+    singleHeaderIs(ex.requestHeaders, 'sec-fetch-dest', 'document')
+  return navigate
+    ? null
+    : [
+        'browser_csrf_get_not_top_level_navigation',
+        'GET lacks exactly one Sec-Fetch-Mode: navigate and Sec-Fetch-Dest: document line',
+      ]
+}
+
+/** The attested session cookie rode the request and its `SameSite` admits this request shape cross-site. */
+function ambientIssue(
+  shape: RequestShape,
+  ex: SealedCdpWireExchange,
+  session: SealedBrowserStackCustody['sessionCookie'],
+): Issue | null {
+  const cookies = attachedList(ex.attachedCookies)
+  const rode =
+    cookies !== null &&
+    cookies.filter(c => c.name === session.name).length === 1 &&
+    cookies.some(c => c.name === session.name && c.valueHmac === session.valueHmac)
+  if (!rode) {
+    return [
+      'browser_csrf_ambient_cookie_unattested',
+      'browser attached-cookie list does not carry exactly the attested session cookie',
+    ]
+  }
+  const admits =
+    shape === 'mutating'
+      ? session.sameSite === 'None'
+      : session.sameSite === 'None' || session.sameSite === 'Lax' || session.sameSite === 'omitted'
+  return admits
+    ? null
+    : [
+        'browser_csrf_samesite_blocks',
+        `session cookie SameSite ${String(session.sameSite)} never rides this cross-site request`,
+      ]
+}
+
+const sameEntity = (a: RecordedBody, b: RecordedBody): boolean => {
+  const [ta, tb] = [losslessBodyText(a), losslessBodyText(b)]
+  return ta !== null && ta === tb && isRecord(a) && isRecord(b) && a.mediaType === b.mediaType
+}
+
+const chain = (pre: string, b: CsrfStateReadback, ex: SealedCdpWireExchange, a: CsrfStateReadback) =>
+  [
+    { label: `${pre}beforeReadback`, hostSpan: b.hostSpan },
+    { label: `${pre}crossSiteRequest`, hostSpan: ex.hostSpan },
+    { label: `${pre}afterReadback`, hostSpan: a.hostSpan },
+  ] satisfies ChainLink[]
+
+function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null {
+  if (!disjointBrowserContexts([input.custody.browserContextId, twin.browserContextId]))
+    return 'twin shares the victim browser context'
+  if (twin.authenticated !== false) return 'twin context is not host-attested unauthenticated'
+  const tx = twin.crossSiteRequest
+  const prov = crossSiteProvenanceIssue(
+    tx,
+    twin.browserContextId,
+    input.canaryOrigin,
+    input.targetOrigin,
+  )
+  if (prov !== null) return `twin request: ${prov[1]}`
+  const vx = input.crossSiteRequest
+  if (tx.method !== vx.method || tx.url !== vx.url || !sameEntity(tx.requestEntity, vx.requestEntity))
+    return 'twin request is not the identical method, URL and request entity'
+  const cookies = attachedList(tx.attachedCookies)
+  if (cookies === null || cookies.some(c => c.name === input.custody.sessionCookie.name))
+    return 'twin request attached a session cookie (or its cookie list is truncated)'
+  if (!readbackOk(twin.beforeReadback) || !readbackOk(twin.afterReadback))
+    return 'twin readbacks are not lossless'
+  const twinLinks = chain('twin ', twin.beforeReadback, tx, twin.afterReadback)
+  const own = strictHostChain(twinLinks)
+  if (!own.ok) return own.reason
+  const victim = chain('', input.beforeReadback, vx, input.afterReadback)
+  const outside =
+    strictHostChain([...twinLinks, ...victim]).ok || strictHostChain([...victim, ...twinLinks]).ok
+  return outside ? null : 'twin is not host-ordered wholly outside the victim readback window'
+}
+
+/** Victim-side gates up to (not including) the negative control. */
+function victimIssue(input: BrowserCsrfInput): Issue | null {
+  const { custody, crossSiteRequest: ex } = input
+  const session = isRecord(custody) ? custody.sessionCookie : null
+  if (
+    !isRecord(custody) ||
+    custody.sealed !== true ||
+    custody.authenticated !== true ||
+    !nonEmpty(custody.browserContextId) ||
+    !isRecord(session) ||
+    !nonEmpty(session.name) ||
+    !nonEmpty(session.valueHmac)
+  ) {
+    return ['browser_csrf_custody_unsealed', 'victim context custody is not sealed and authenticated']
+  }
+  const site = compareSchemefulSite(input.canaryOrigin, input.targetOrigin)
+  if (site.kind !== 'cross-site') {
+    const why = site.kind === 'indeterminate' ? site.reason : site.kind
+    return ['browser_csrf_canary_not_cross_site', `canary origin is not provably cross-site (${why})`]
+  }
+  const prov = crossSiteProvenanceIssue(
+    ex,
+    custody.browserContextId,
+    input.canaryOrigin,
+    input.targetOrigin,
+  )
+  if (prov !== null) return prov
+  const shape = shapeOf(ex.method)
+  if (shape === null) {
+    return ['browser_csrf_unsupported_method', 'method is neither a top-level GET nor a mutation']
+  }
+  const delivery = deliveryIssue(shape, ex)
+  if (delivery !== null) return delivery
+  const ambient = ambientIssue(shape, ex, custody.sessionCookie)
+  if (ambient !== null) return ambient
+  if (!readbackOk(input.beforeReadback) || !readbackOk(input.afterReadback)) {
+    return ['browser_csrf_malformed_input', 'a victim readback is not lossless']
+  }
+  const order = strictHostChain(chain('', input.beforeReadback, ex, input.afterReadback))
+  if (!order.ok) return ['browser_csrf_host_order_broken', order.reason]
+  if (!accepted(ex.status)) {
+    return ['browser_csrf_request_refused', 'cross-site request was not answered 2xx / 3xx']
+  }
+  if (input.afterReadback.stateDigest === input.beforeReadback.stateDigest) {
+    return ['browser_csrf_no_state_change', 'protected state did not change after the request']
+  }
+  return null
+}
+
+/** Evaluate one recorded cross-site browser request; every gate fails closed. */
+export function evaluateBrowserCsrf(input: BrowserCsrfInput): BrowserCsrfVerdict {
+  if (!isRecord(input) || !isRecord(input.crossSiteRequest)) {
+    return reject('browser_csrf_malformed_input', 'input lacks the cross-site request record')
+  }
+  const target = httpUrlOf(input.targetOrigin)
+  if (target === null || target.origin !== input.targetOrigin) {
+    return reject('browser_csrf_malformed_input', 'target origin is not a serialised http(s) origin')
+  }
+  const canary = httpUrlOf(input.canaryOrigin)
+  if (canary === null || canary.origin !== input.canaryOrigin) {
+    return reject('browser_csrf_malformed_input', 'canary origin is not a serialised http(s) origin')
+  }
+  const victim = victimIssue(input)
+  if (victim !== null) return reject(victim[0], victim[1])
+  const twin = input.unauthTwin
+  if (!isRecord(twin)) {
+    return reject('browser_csrf_missing_unauth_twin', 'no unauthenticated cross-site negative control')
+  }
+  const invalid = twinIssue(input, twin)
+  if (invalid !== null) return reject('browser_csrf_unauth_twin_invalid', invalid)
+  if (twin.afterReadback.stateDigest !== twin.beforeReadback.stateDigest) {
+    return reject(
+      'browser_csrf_unauth_twin_changed_state',
+      'an unauthenticated cross-site request also changed the protected state (no victim authority is exercised)',
+    )
+  }
+  const shape = shapeOf(input.crossSiteRequest.method) === 'mutating' ? 'mutating' : 'top-level GET'
+  return {
+    oracle: 'browser_csrf',
+    confirmed: true,
+    reasonCode: 'confirmed',
+    reason: `cross-site ${shape} rode the victim's ambient session and changed protected state`,
+  }
+}
