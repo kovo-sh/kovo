@@ -252,6 +252,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
   assert.deepEqual(Object.keys(wire.SERVER_FNS), [
     'workspaceData', 'projectData', 'createProject', 'addProjectAsset', 'runData', 'runShellData', 'createRun', 'commandRun',
     'downloadReportMarkdown', 'exportSarifAction', 'triageFindingAction', 'saveModel', 'testModel',
+    'registerPersona', 'removePersona', 'testPersonaAuthAction', 'registerBrowserSessionPersona',
   ])
   // Every module + method is pinned to the real `export const <name> = createServerFn({ method })` in source.
   for (const [name, { module, method }] of Object.entries(wire.SERVER_FNS) as Array<[string, { module: string; method: string }]>) {
@@ -263,7 +264,7 @@ test('wire: server function ids are sha256("src/actions.ts--<name>_createServerF
     assert.equal(wire.SERVER_FN_MODULES[name], module, 'SERVER_FN_MODULES is a view of SERVER_FNS')
     assert.equal(wire.SERVER_FN_METHODS[name], method, 'SERVER_FN_METHODS is a view of SERVER_FNS')
   }
-  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction'])
+  assert.deepEqual(Object.keys(rpc.EXTRA_SERVER_FNS), ['triageFindingAction', 'registerBrowserSessionPersona'])
   assert.equal(rpc.resolveServerFn('__proto__'), null)
   assert.throws(() => wire.serverFnId('notAServerFn'), /Unknown Kovo server function/)
 })

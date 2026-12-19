@@ -1,0 +1,319 @@
+/**
+ * `kovo persona add|list|remove|test` and `kovo scan --persona` (hermetic: loopback fake Web-RPC server, temp dirs):
+ *   - persona secrets come only from stdin or the hidden prompt, never argv, and never reach stdout or errors;
+ *   - without a secret source the agent gets `needs_human` with the exact `--secret-prompt` command for the user;
+ *   - `--storage-state` registers a browser-session persona and never echoes the file;
+ *   - `persona test` maps the server verdict to ok / inconclusive / error with a next step;
+ *   - `scan --persona` resolves handles to ids, approves them at create and scope time, and raises the tier to 2;
+ *   - a scan in a lab repo defaults to the lab project and lists its personas in the envelope.
+ */
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const load = (rel: string): Promise<any> => import(pathToFileURL(join(ROOT, 'packages', 'cli', rel)).href)
+const { runCli } = await load('src/cli.mjs')
+const wire = await load('src/wire.mjs')
+const { cmdPersonaAdd } = await load('src/persona.mjs')
+const { labProjectName } = await load('src/lab-boot.mjs')
+const { createContext } = await load('src/util.mjs')
+
+const TOKEN = 'a'.repeat(64)
+const PROJECT_ID = '11111111-1111-4111-8111-111111111111'
+const RUN_ID = '22222222-2222-4222-8222-222222222222'
+const ALICE_ID = '33333333-3333-4333-8333-333333333333'
+const BOB_ID = '44444444-4444-4444-8444-444444444444'
+const ASSET_ID = '55555555-5555-4555-8555-555555555555'
+const LAB_ORIGIN = 'http://shop-0123abcd-web:3000'
+const SECRET = 'hunter2-correct-horse'
+type T = { after: (fn: () => unknown) => void }
+type Call = { name: string; data: any }
+
+const PERSONAS = [
+  {
+    id: ALICE_ID, projectId: PROJECT_ID, handle: 'alice', roleLabel: 'member', tenantRef: 'org-a', privilege: 'member',
+    originAllowlist: [LAB_ORIGIN], authKind: 'login', headerName: null,
+    loginConfig: { adapter: 'browser_session', email: 'alice@app-a.test' }, canaryMarkers: [], createdAt: 1,
+  },
+  {
+    id: BOB_ID, projectId: PROJECT_ID, handle: 'bob', roleLabel: 'member', tenantRef: 'org-b', privilege: null,
+    originAllowlist: [LAB_ORIGIN], authKind: 'cookie', headerName: null, loginConfig: null, canaryMarkers: [], createdAt: 2,
+  },
+]
+
+async function fakeKovo(t: T) {
+  const calls: Call[] = []
+  const byId = new Map(Object.keys(wire.SERVER_FNS).map((name: string) => [wire.serverFnId(name), name]))
+  let scoped = false
+  const handlers: Record<string, (data: any) => unknown> = {
+    workspaceData: () => ({ recentRuns: [] }),
+    projectData: () => ({ assets: [{ origin: LAB_ORIGIN, thirdParty: false }], personas: PERSONAS }),
+    createRun: () => ({ id: RUN_ID }),
+    commandRun: (data: any) => {
+      if (data.action === 'scope') scoped = true
+      return { ok: true }
+    },
+    runData: () =>
+      scoped
+        ? { run: { id: RUN_ID, projectId: PROJECT_ID, status: 'running', phase: 'testing' } }
+        : {
+          run: {
+            id: RUN_ID, projectId: PROJECT_ID, status: 'waiting', phase: 'review', scopeRevision: 0,
+            candidates: [{ id: ASSET_ID, origin: LAB_ORIGIN, thirdParty: false }],
+          },
+        },
+    registerPersona: (data: any) => ({ ...PERSONAS[0], id: '66666666-6666-4666-8666-666666666666', handle: data.handle }),
+    registerBrowserSessionPersona: (data: any) => ({
+      ...PERSONAS[1], id: '77777777-7777-4777-8777-777777777777', handle: data.handle, authKind: 'login',
+      loginConfig: { adapter: 'browser_session' },
+    }),
+    removePersona: () => ({ ok: true }),
+    testPersonaAuthAction: () => ({
+      ok: true, outcome: 'ok', origin: LAB_ORIGIN, path: '/account', status: 200, durationMs: 5, authHint: '',
+    }),
+  }
+  const server: Server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const chunks: Buffer[] = []
+    req.on('data', c => chunks.push(c))
+    req.on('end', () => {
+      const url = new URL(req.url ?? '/', 'http://x')
+      const name = byId.get(/^\/_serverFn\/([0-9a-f]{64})$/.exec(url.pathname)?.[1] ?? '')
+      const handler = name === undefined ? undefined : handlers[name]
+      if (!handler) {
+        res.writeHead(404)
+        return res.end('{}')
+      }
+      const raw = req.method === 'GET' ? url.searchParams.get('payload') : Buffer.concat(chunks).toString('utf8')
+      const data = wire.decodePayload(JSON.parse(raw ?? 'null')).data
+      calls.push({ name: name as string, data })
+      let body: unknown
+      try {
+        body = { result: handler(data) }
+      } catch (error) {
+        body = { error: { message: (error as Error).message } }
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(wire.encodePayload(body).t))
+    })
+  })
+  await new Promise<void>(r => server.listen(0, '127.0.0.1', r))
+  t.after(() => new Promise<void>(r => {
+    server.closeAllConnections()
+    server.close(() => r())
+  }))
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}`, calls, handlers }
+}
+
+/** A Kovo home plus a repo that `kovo lab boot` registered (the lab record keyed by the repo path). */
+function labRepo(t: T) {
+  const root = mkdtempSync(join(tmpdir(), 'kovo-persona-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const home = join(root, 'home')
+  const repo = join(root, 'shop')
+  mkdirSync(repo, { recursive: true })
+  mkdirSync(join(home, 'labs'), { recursive: true })
+  writeFileSync(join(home, 'labs', `${labProjectName(repo)}.json`),
+    JSON.stringify({ projectId: PROJECT_ID, origin: LAB_ORIGIN, hostPorts: [] }))
+  return { root, home, repo }
+}
+
+function io(cwd: string) {
+  let stdout = ''
+  let stderr = ''
+  const overrides = {
+    env: {}, homedir: join(tmpdir(), 'kovo-persona-nonexistent-home'), cwd, sleep: async () => {}, pollMs: 1,
+    now: () => Date.UTC(2026, 11, 1), stdout: (s: string) => (stdout += s), stderr: (s: string) => (stderr += s),
+  }
+  return { overrides, out: () => ({ stdout, stderr }) }
+}
+
+async function cli(cwd: string, argv: string[]) {
+  const sink = io(cwd)
+  const code = await runCli(argv, sink.overrides)
+  return { code, ...sink.out() }
+}
+
+/** `persona add` called directly with a fake secret source (stdin / hidden prompt). */
+async function add(cwd: string, flags: Record<string, unknown>, secretIo: Record<string, unknown>) {
+  const sink = io(cwd)
+  const code = await cmdPersonaAdd(createContext(sink.overrides), { json: true, ...flags }, [], secretIo)
+  return { code, ...sink.out() }
+}
+
+const conn = (home: string, url: string) => ['--dir', home, '--url', url, '--token', TOKEN, '--json']
+const noPrompt = { prompt: async () => ({ kind: 'no_tty' }), readStdin: async () => ({ kind: 'tty' }) }
+
+test('persona list in a lab repo shows the lab project personas without credentials', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(repo, ['persona', 'list', ...conn(home, fake.url)])
+  assert.equal(r.code, 0, r.stdout)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.command, 'persona list')
+  assert.equal(env.data.projectId, PROJECT_ID)
+  assert.equal(env.data.projectSource, 'lab')
+  assert.deepEqual(env.data.personas.map((p: any) => [p.handle, p.tenantRef, p.authKind]),
+    [['alice', 'org-a', 'login'], ['bob', 'org-b', 'cookie']])
+  assert.ok(!r.stdout.includes('alice@app-a.test'), 'login emails stay out of the list')
+})
+
+test('persona add --secret-stdin registers the login and never prints the secret', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await add(repo, {
+    dir: home, url: fake.url, token: TOKEN, handle: 'carol', kind: 'login', email: 'carol@app-a.test', tenant: 'org-a',
+    'secret-stdin': true,
+  }, { ...noPrompt, readStdin: async () => ({ kind: 'text', text: `${SECRET}\n` }) })
+  assert.equal(r.code, 0, r.stdout)
+  const sent = fake.calls.find(c => c.name === 'registerPersona')?.data
+  assert.equal(sent.secret, SECRET, 'one trailing newline is stripped')
+  assert.equal(sent.authKind, 'login')
+  assert.deepEqual(sent.loginConfig, { adapter: 'browser_session', email: 'carol@app-a.test' })
+  assert.deepEqual(sent.originAllowlist, [LAB_ORIGIN], 'defaults to the project origins')
+  assert.equal(sent.tenantRef, 'org-a')
+  assert.ok(!r.stdout.includes(SECRET) && !r.stderr.includes(SECRET))
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.status, 'ok')
+  assert.match(env.remediation[0].command, /^kovo persona test carol --project 1{8}-/)
+})
+
+test('a server error that echoes the secret is scrubbed', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  fake.handlers.registerPersona = () => {
+    throw new Error(`Login failed for password ${SECRET}`)
+  }
+  const r = await add(repo, {
+    dir: home, url: fake.url, token: TOKEN, handle: 'carol', kind: 'cookie', 'secret-prompt': true,
+  }, { ...noPrompt, prompt: async () => ({ kind: 'line', text: SECRET }) })
+  assert.equal(r.code, 1)
+  assert.ok(!r.stdout.includes(SECRET), r.stdout)
+  assert.match(JSON.parse(r.stdout).data.message, /\[redacted\]/)
+})
+
+test('persona add without a secret source stops with needs_human and the user command', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  for (const flags of [{}, { 'secret-prompt': true }]) {
+    const r = await add(repo, {
+      dir: home, url: fake.url, token: TOKEN, handle: 'dave', kind: 'login', email: 'dave@app-a.test', ...flags,
+    }, noPrompt)
+    assert.equal(r.code, 3, r.stdout)
+    const env = JSON.parse(r.stdout)
+    assert.equal(env.status, 'needs_human')
+    const command = env.remediation[0].command
+    assert.equal(command,
+      `~/.kovo/bin/kovo persona add --project ${PROJECT_ID} --handle dave --kind login --email dave@app-a.test --secret-prompt`)
+  }
+  assert.equal(fake.calls.filter(c => c.name === 'registerPersona').length, 0)
+})
+
+test('a secret on argv is refused by the parser', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(repo, ['persona', 'add', '--handle', 'x', '--kind', 'bearer', '--secret', SECRET, ...conn(home, fake.url)])
+  assert.equal(r.code, 8)
+  assert.equal(JSON.parse(r.stdout).status, 'usage')
+  assert.equal(fake.calls.length, 0)
+})
+
+test('persona add --storage-state registers a browser session and never echoes the file', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const state = JSON.stringify({ cookies: [{ name: 'sid', value: SECRET, domain: 'shop' }], origins: [] })
+  writeFileSync(join(repo, 'erin.json'), state)
+  const r = await add(repo, {
+    dir: home, url: fake.url, token: TOKEN, handle: 'erin', tenant: 'org-b', 'storage-state': 'erin.json',
+    'verify-path': '/account',
+  }, noPrompt)
+  assert.equal(r.code, 0, r.stdout)
+  const sent = fake.calls.find(c => c.name === 'registerBrowserSessionPersona')?.data
+  assert.equal(sent.storageState, state)
+  assert.equal(sent.verifyPath, '/account')
+  assert.ok(!r.stdout.includes(SECRET))
+
+  writeFileSync(join(repo, 'bad.json'), `{"token": "${SECRET}"`)
+  const bad = await add(repo, { dir: home, url: fake.url, token: TOKEN, handle: 'erin', 'storage-state': 'bad.json' }, noPrompt)
+  assert.equal(bad.code, 8)
+  assert.ok(!bad.stdout.includes(SECRET), 'an invalid file is never quoted')
+})
+
+test('persona test maps the server verdict to ok, inconclusive and error', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const ok = await cli(repo, ['persona', 'test', 'alice', '--verify-path', '/account', ...conn(home, fake.url)])
+  assert.equal(ok.code, 0, ok.stdout)
+  assert.deepEqual(fake.calls.at(-1), {
+    name: 'testPersonaAuthAction', data: { projectId: PROJECT_ID, personaId: ALICE_ID, path: '/account' },
+  })
+  fake.handlers.testPersonaAuthAction = () => ({ ok: false, outcome: 'inconclusive', origin: LAB_ORIGIN, path: '/', status: 200 })
+  const unsure = await cli(repo, ['persona', 'test', 'alice', ...conn(home, fake.url)])
+  assert.equal(unsure.code, 7)
+  assert.equal(JSON.parse(unsure.stdout).status, 'inconclusive')
+  fake.handlers.testPersonaAuthAction = () => ({
+    ok: false, outcome: 'rejected', origin: LAB_ORIGIN, path: '/', status: 401, authHint: 'Session cookie was refused.',
+  })
+  const bad = await cli(repo, ['persona', 'test', 'bob', ...conn(home, fake.url)])
+  assert.equal(bad.code, 1)
+  const env = JSON.parse(bad.stdout)
+  assert.equal(env.data.check.outcome, 'rejected')
+  assert.equal(env.remediation[0].command, `kovo persona remove bob --project ${PROJECT_ID} --json`)
+})
+
+test('persona remove resolves the handle to its id; an unknown handle is a usage envelope', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(repo, ['persona', 'remove', 'bob', ...conn(home, fake.url)])
+  assert.equal(r.code, 0, r.stdout)
+  assert.equal(fake.calls.find(c => c.name === 'removePersona')?.data.personaId, BOB_ID)
+  const missing = await cli(repo, ['persona', 'remove', 'zed', ...conn(home, fake.url)])
+  assert.equal(missing.code, 8)
+  assert.equal(JSON.parse(missing.stdout).remediation[0].command, `kovo persona list --project ${PROJECT_ID} --json`)
+})
+
+test('scan --persona approves the personas at create and scope time and raises the tier to 2', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(repo, ['scan', '--persona', 'alice', '--persona', BOB_ID, '--persona', 'alice', '--no-wait',
+    ...conn(home, fake.url)])
+  assert.equal(r.code, 0, r.stdout)
+  const run = fake.calls.find(c => c.name === 'createRun')?.data
+  assert.deepEqual(run.approvedPersonaIds, [ALICE_ID, BOB_ID])
+  assert.equal(run.capabilityTier, 2)
+  const scope = fake.calls.find(c => c.name === 'commandRun' && c.data.action === 'scope')?.data
+  assert.deepEqual(scope.approvedPersonaIds, [ALICE_ID, BOB_ID])
+  assert.equal(scope.capabilityTier, 2)
+  const env = JSON.parse(r.stdout)
+  assert.deepEqual(env.data.personas.approved, ['alice', 'bob'])
+  assert.match(env.data.message, /signed in as alice, bob/)
+})
+
+test('scan --persona refuses an unknown persona or a signed-out tier before creating anything', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const unknown = await cli(repo, ['scan', '--persona', 'zed', '--no-wait', ...conn(home, fake.url)])
+  assert.equal(unknown.code, 8, unknown.stdout)
+  assert.match(JSON.parse(unknown.stdout).data.message, /Unknown persona zed .*alice, bob/)
+  const low = await cli(repo, ['scan', '--persona', 'alice', '--tier', '1', '--no-wait', ...conn(home, fake.url)])
+  assert.equal(low.code, 8, low.stdout)
+  assert.equal(fake.calls.filter(c => c.name === 'createRun').length, 0)
+})
+
+test('scan in a lab repo defaults to the lab project and lists its personas for the agent', async t => {
+  const { home, repo } = labRepo(t)
+  const fake = await fakeKovo(t)
+  const r = await cli(repo, ['scan', '--no-wait', ...conn(home, fake.url)])
+  assert.equal(r.code, 0, r.stdout)
+  const env = JSON.parse(r.stdout)
+  assert.equal(env.data.projectId, PROJECT_ID)
+  assert.deepEqual(env.data.personas.approved, [])
+  assert.deepEqual(env.data.personas.available.map((p: any) => p.handle), ['alice', 'bob'])
+  assert.match(env.data.message, /--persona <handle>/)
+  assert.equal(fake.calls.find(c => c.name === 'createRun')?.data.approvedPersonaIds, undefined)
+})
