@@ -115,6 +115,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPT_PATH="${SCRIPT_DIR}/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=lib/merge-early-layer1.sh
 source "${SCRIPT_DIR}/lib/merge-early-layer1.sh"
+# shellcheck source=lib/gate-build-reuse.sh
+source "${SCRIPT_DIR}/lib/gate-build-reuse.sh"
 # shellcheck source=lib/merge-rc-verdict.sh
 source "${SCRIPT_DIR}/lib/merge-rc-verdict.sh"
 # shellcheck source=lib/merge-stream-sweep.sh
@@ -1005,6 +1007,9 @@ prepare_build() {
     && ! build_stamp_matches "${WORKTREE_DIR}/build" "$merged_sha"; then
     rm -rf "${WORKTREE_DIR}/build"
   fi
+  # worker-gate's own build-input reuse check, decided now (before any parallel early Layer-1 leg boots build/), so
+  # the gate never wipes a build/ another leg is serving.
+  [[ ! -d "${WORKTREE_DIR}/build" ]] || build_reuse_check_in "$WORKTREE_DIR" >&2
   if [[ -f "${WORKTREE_DIR}/package.json" && -e "${WORKTREE_DIR}/node_modules" && ! -e "${WORKTREE_DIR}/build" ]]; then
     fast_mode="$(gate_scope_fast_test_mode "$base_sha")"
     if [[ -f "${REPO_ROOT}/build/server/server.js" && -d "${REPO_ROOT}/build/client" ]]; then
@@ -1035,6 +1040,7 @@ prepare_build() {
       set -e
       if (( build_rc == 0 )) && [[ -d "${WORKTREE_DIR}/build" && ! -L "${WORKTREE_DIR}/build" ]]; then
         printf '%s\n' "$merged_sha" >"${WORKTREE_DIR}/build/${BUILD_STAMP_NAME}" 2>/dev/null || true
+        build_reuse_stamp_in "$WORKTREE_DIR" || echo "WARN: merge-stream: build-input stamp not written; worker-gate rebuilds build/" >&2
       fi
     elif (( have_root_build == 1 )); then
       build_target="$(readlink -f "${REPO_ROOT}/build" 2>/dev/null || echo "${REPO_ROOT}/build")"
