@@ -22,7 +22,6 @@ import {
   effectiveProveArgs,
   newProveRoundBindings,
 } from './prove-explicit-bindings.ts'
-import { isRevocationKind, type RevocationKind } from '../../kernel/oracles/temporal-revocation.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import {
   createRoundCallGate,
@@ -74,6 +73,12 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { roundSettlementIntentOf } from './prove-arm-plan.ts'
+import {
+  roundSessionLifecycleOf,
+  type RoundSessionLifecycle,
+  sessionEndingAutoReauth,
+  sessionEndingPersonaSession,
+} from './prove-session-lifecycle-custody.ts'
 import { roundRetryAfterPolicyOf } from './prove-rate-limit-probe.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { runProveWebsocket } from './prove-ws-dispatch.ts'
@@ -188,14 +193,19 @@ function roundSettleApi(deps: {
 
 /**
  * The round's transport session plan. Every round gets its own cookie/CSRF jar riding the persona's existing session
- * (no target login per `kovo-run`); only a proof round whose oracle contract records a `revocationEvent` arm, ending a
- * session as its evidence, keys its round `session` as an upstream login (`upstreamLoginSessionKey`) so the shared
- * session survives it. That round also keeps its plain `roundJar` key: a persona the revocation never logs out rides
- * it instead of minting a login of its own ({@link scopeRevocationLogins}).
+ * (no target login per `kovo-run`); only a proof round whose oracle contract ends a session as its evidence
+ * (`roundSessionLifecycleOf` `session_ending`) keys its round `session` as an upstream login
+ * (`upstreamLoginSessionKey`) so the shared session survives it. That round also keeps its plain `roundJar` key: a
+ * persona the round never logs out rides it instead of minting a login of its own ({@link scopeSessionEndingLogins}).
  */
 type RoundSessionPlan =
   | { readonly kind: 'round_jar'; readonly session: string }
-  | { readonly kind: 'revocation'; readonly session: string; readonly roundJar: string }
+  | {
+      readonly kind: 'session_ending'
+      readonly session: string
+      readonly roundJar: string
+      readonly lifecycle: Extract<RoundSessionLifecycle, { kind: 'session_ending' }>
+    }
 
 function roundSessionPlan(
   round: 0 | 1 | 2,
@@ -204,44 +214,27 @@ function roundSessionPlan(
 ): RoundSessionPlan {
   const key = `${round === 0 ? 'explore' : `r${round}`}:${sessionSeq}`
   if (round === 0 || input.oracle === undefined) return { kind: 'round_jar', session: key }
-  const revokes = oracleModeContractsOf(input.oracle, input.mode).some(
-    m => m.requiredRoles.includes('revocationEvent') || m.optionalRoles.includes('revocationEvent'),
-  )
-  return revokes
-    ? { kind: 'revocation', session: upstreamLoginSessionKey(key), roundJar: key }
-    : { kind: 'round_jar', session: key }
-}
-
-/**
- * Whether a revocation of `kind` ends the subject's OWN upstream login: `logout` / `token_revoke` / `password_reset`
- * are issued by the subject on its own session; `account_disable` / `grant_revoke` / `share_revoke` are issued by
- * another principal (the revoker, whose session is untouched) against the subject's account or grant, never its
- * login token.
- */
-function revocationEndsOwnLogin(kind: RevocationKind): boolean {
-  switch (kind) {
-    case 'logout':
-    case 'token_revoke':
-    case 'password_reset':
-      return true
-    case 'account_disable':
-    case 'grant_revoke':
-    case 'share_revoke':
-      return false
+  const lifecycle = roundSessionLifecycleOf(oracleModeContractsOf(input.oracle, input.mode))
+  switch (lifecycle.kind) {
+    case 'session_preserving':
+      return { kind: 'round_jar', session: key }
+    case 'session_ending':
+      return { kind: 'session_ending', session: upstreamLoginSessionKey(key), roundJar: key, lifecycle }
     default:
-      return assertNever(kind, 'RevocationKind')
+      return assertNever(lifecycle, 'RoundSessionLifecycle')
   }
 }
 
 /**
  * The round's view of `core` whose sends key each persona's transport session once, on its first hop (so all of one
- * persona's hops share a single credential binding): a revocation round's persona mints its own upstream login unless
- * the bound `revocationKind` (`--args` + `kovo.bind` so far) never ends a login, in which case it rides the plain
- * round jar (no target login: a 429-limited login endpoint is never burned on a revoker). An unbound / unknown kind
- * keeps the isolated login (fail safe: the shared session never carries a revocation). Every send path that bypasses
- * this view keeps `state.session` (the isolated key). The plain jar is released at round end.
+ * persona's hops share a single credential binding): a session-ending round's persona mints its own upstream login
+ * unless `sessionEndingPersonaSession` rides it on the plain round jar (a temporal revoker whose bound
+ * `revocationKind`, `--args` + `kovo.bind` so far, never ends its own login). Every send path that bypasses this view
+ * keeps `state.session` (the isolated key). The plain jar is released at round end. Every send after the round's
+ * session-end cause arm rides with broker auto re-auth disabled (`sessionEndingAutoReauth`), so the end reaches the
+ * kernel as the target's real denial.
  */
-function scopeRevocationLogins(
+function scopeSessionEndingLogins(
   core: ProveHostCore,
   state: RoundState,
   plan: RoundSessionPlan,
@@ -255,15 +248,18 @@ function scopeRevocationLogins(
   const sessionOf = (persona: string): string => {
     const known = personaSessions.get(persona)
     if (known !== undefined) return known
-    const raw = effectiveProveArgs(state.bindings)['revocationKind']
-    const kind = typeof raw === 'string' ? raw.trim() : raw
-    const jar = isRevocationKind(kind) && !revocationEndsOwnLogin(kind)
-    const session = jar ? plan.roundJar : plan.session
+    const bound = effectiveProveArgs(state.bindings)['revocationKind']
+    const rides = sessionEndingPersonaSession(plan.lifecycle, bound)
+    const session = rides === 'round_jar' ? plan.roundJar : plan.session
     personaSessions.set(persona, session)
     return session
   }
-  const send: ProveHostCore['sendFn'] = (persona, req, signal, custody) =>
-    core.sendFn(persona, { ...req, session: sessionOf(persona) }, signal, custody)
+  const send: ProveHostCore['sendFn'] = (persona, req, signal, custody) => {
+    const reauth = sessionEndingAutoReauth(plan.lifecycle, state.exchanges)
+    if (reauth.kind === 'disabled') core.onCounter?.(reauth.counter)
+    const disable = reauth.kind === 'disabled' ? { disableAutoReauth: true } : {}
+    return core.sendFn(persona, { ...req, ...disable, session: sessionOf(persona) }, signal, custody)
+  }
   const sendFn =
     core.sendFn.byteBodies === true ? Object.assign(send, { byteBodies: true as const }) : send
   return { ...core, sendFn }
@@ -337,8 +333,8 @@ export function openRoundSandbox(
   // Host auth handshakes: their personas ride their own broker jars on every path (the run core's `sendFn`).
   // The proof call's `usedPlaintexts` ledger is its identity (one per call, shared by its rounds): FP-2 lease pinning.
   const handshake = openRoundAuthHandshake(core, state, usedPlaintexts)
-  // A revocation round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
-  const sendCore = scopeRevocationLogins(core, state, plan)
+  // A session-ending round's per-persona transport sessions (its plain-jar release runs after every other cleanup).
+  const sendCore = scopeSessionEndingLogins(core, state, plan)
   // Round teardown closes every websocket the round still holds (host cleanup, beside `afterEach`).
   state.deferred.push(() => closeRoundSockets(state))
 

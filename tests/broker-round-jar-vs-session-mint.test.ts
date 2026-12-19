@@ -8,6 +8,9 @@
  *   is replayed inside that round and never leaks into a sibling round;
  * - a proof round whose oracle contract records a `revocationEvent` still mints its own upstream session, ends only
  *   that session, and leaves the shared persona session live;
+ * - a `forced_session_invalidation` round (its `victimAfter` arm proves another principal's session ended) mints a
+ *   fresh upstream login for EVERY persona each round, whatever `revocationKind` it binds: the victim is live again in
+ *   round 2 (`confirmed: true` on the vulnerable target), the clean twins are rejected, and no shared session ends;
  * - the round-end jar release resolves the same broker handle live egress sends (no leaked round jar).
  */
 import assert from 'node:assert/strict'
@@ -43,15 +46,26 @@ interface WireHop {
   readonly status: number
 }
 
-/** Stateful target: `/api/items` sets a fresh `round_jar` cookie on every GET; `POST /logout` revokes its token. */
-function sessionTarget() {
+/** What `/rp/hint?hint=<persona>` does (synthetic "sign out the newest device" fixture). */
+type HintEffect = 'hint_revokes_victim' | 'hint_ignored' | 'revokes_everyone'
+
+const sharedTokenOf = (persona: string): string =>
+  persona === PERSONA ? SHARED_TOKEN : `sess_tok_shared_${persona}_${'c'.repeat(16)}`
+
+/**
+ * Stateful target: `/api/items` sets a fresh `round_jar` cookie on every GET; `POST /logout` revokes its token;
+ * `/rp/hint` (outside the session-end vocabulary) ends the hinted persona's NEWEST login per `effect`.
+ */
+function sessionTarget(handles: readonly string[], effect: HintEffect) {
   let minted = 0
   let cookieSeq = 0
-  const live = new Set<string>([SHARED_TOKEN])
+  const live = new Set<string>(handles.map(sharedTokenOf))
+  const newest = new Map<string, string>()
   const wire: WireHop[] = []
-  const login = (): string => {
+  const login = (persona: string): string => {
     const token = `sess_tok_${++minted}_${'b'.repeat(16)}`
     live.add(token)
+    newest.set(persona, token)
     return token
   }
   const transport = async (
@@ -68,6 +82,7 @@ function sessionTarget() {
     const respHeaders: Record<string, string> = { 'content-type': 'application/json' }
     let status = 200
     let body = '{"ok":true}'
+    const hint = url.pathname === '/rp/hint' ? url.searchParams.get('hint') : null
     if (method === 'POST' && url.pathname === '/logout') {
       live.delete(token)
       status = 204
@@ -77,6 +92,10 @@ function sessionTarget() {
       body = '{"error":"unauthorized"}'
     } else if (url.pathname === '/api/items') {
       respHeaders['set-cookie'] = `round_jar=${++cookieSeq}; Path=/; Secure; HttpOnly`
+    } else if (hint !== null && effect === 'hint_revokes_victim') {
+      live.delete(newest.get(hint) ?? '')
+    } else if (hint !== null && effect === 'revokes_everyone') {
+      for (const t of newest.values()) live.delete(t)
     }
     wire.push({ method, path: url.pathname, token, cookie, status })
     return { status, headers: respHeaders, body }
@@ -92,6 +111,7 @@ function seamProveSend(
   runId: string,
   broker: RequestBroker,
   grant: Grant,
+  handles: readonly string[],
 ): { send: Send; evidence: Evidence } {
   const factLog = new HostFactLog()
   const ctx = { run: { id: runId, scopeRevision: 1 }, assignmentId: 'a1', grant, secrets: [] }
@@ -137,23 +157,27 @@ function seamProveSend(
     visited: new Set<string>(),
     bump: () => {},
   }
-  const { proveSend } = createSeamSend(st as never, new Set([PERSONA]), () => {})
+  const { proveSend } = createSeamSend(st as never, new Set(handles), () => {})
   return bindRecordedEvidence(factLog, proveSend as Send)
 }
 
-function harness(runId: string) {
-  const target = sessionTarget()
-  const mints: string[] = []
-  const persona: ResolvedPersona = {
-    id: `persona-${PERSONA}`,
-    handle: PERSONA,
+function harness(
+  runId: string,
+  handles: readonly string[] = [PERSONA],
+  effect: HintEffect = 'hint_ignored',
+) {
+  const target = sessionTarget(handles, effect)
+  const mints: Array<{ persona: string; sessionKey: string }> = []
+  const personaOf = (handle: string): ResolvedPersona => ({
+    id: `persona-${handle}`,
+    handle,
     roleLabel: 'member:tenant-a',
     originAllowlist: [ORIGIN],
     authKind: 'bearer',
     headerName: null,
-    secret: SHARED_TOKEN,
+    secret: sharedTokenOf(handle),
     canaryMarkers: [],
-  }
+  })
   const grant: Grant = {
     origin: ORIGIN,
     tier: 3,
@@ -162,17 +186,17 @@ function harness(runId: string) {
     canRead: o => o === ORIGIN,
     isStateChangeApproved: () => true,
     audit: () => {},
-    personas: new Map([[PERSONA, persona]]),
+    personas: new Map(handles.map(handle => [handle, personaOf(handle)])),
   }
   const broker = new RequestBroker({
     resolve: async () => [PUBLIC_ADDR],
     mintIsolatedSession: async input => {
-      mints.push(input.sessionKey)
-      return { headers: { Authorization: `Bearer ${target.login()}` } }
+      mints.push({ persona: input.personaHandle, sessionKey: input.sessionKey })
+      return { headers: { Authorization: `Bearer ${target.login(input.personaHandle)}` } }
     },
     transport: target.transport as never,
   })
-  const { send, evidence } = seamProveSend(runId, broker, grant)
+  const { send, evidence } = seamProveSend(runId, broker, grant, handles)
   const released: Array<{ session: string; jars: number }> = []
   const host = createCodingProveHost({
     ...proveHostTestPorts(evidence),
@@ -184,9 +208,13 @@ function harness(runId: string) {
       }),
     runId,
     targetOrigin: ORIGIN,
-    personas: [
-      { id: PERSONA, tenant: 'tenant-a', role: 'member', authenticated: true, routingHeaders: {} },
-    ],
+    personas: handles.map(id => ({
+      id,
+      tenant: 'tenant-a',
+      role: 'member',
+      authenticated: true,
+      routingHeaders: {},
+    })),
     send,
   })
   return { host, target, mints, released, close: () => broker.closeTransport() }
@@ -297,5 +325,76 @@ describe('per-round jar isolation never mints an upstream login', () => {
     // The persona's and the anonymous control's round jars are both released under the upstream-login handle.
     for (const r of h.released)
       assert.ok(r.jars >= 1, `${r.session}: the round jars are released at round end`)
+  })
+})
+
+const FSI_PERSONAS = ['victor', 'carol', 'bob'] as const
+
+const FSI_SCRIPT = `
+kovo.bind({ controlAliveBefore: await kovo.http('carol', '/api/me') })
+kovo.bind({ victimAliveBefore: await kovo.http('victor', '/api/me') })
+kovo.bind({ actorBaselineDenied: await kovo.http('bob', '/rp/hint') })
+await kovo.diff({ probe: () => kovo.http('bob', '/rp/hint', { query: { hint: 'victor' } }) })
+kovo.bind({ victimAfter: await kovo.http('victor', '/api/me') })
+kovo.bind({ controlAfter: await kovo.http('carol', '/api/me') })`
+
+/** Every round of the run minted one fresh upstream login per persona, and no shared persona session ended. */
+function assertPerRoundLogins(h: ReturnType<typeof harness>, rounds: number): void {
+  for (const persona of FSI_PERSONAS) {
+    const keys = h.mints.filter(m => m.persona === persona).map(m => m.sessionKey)
+    assert.equal(new Set(keys).size, rounds, `${persona}: one fresh login per round (${keys})`)
+    assert.ok(h.target.live.has(sharedTokenOf(persona)), `${persona}: shared session survives`)
+  }
+  for (const hop of h.target.wire)
+    assert.ok(
+      !FSI_PERSONAS.some(p => hop.token === sharedTokenOf(p)),
+      `${hop.path}: a session-ending round never rides a shared session`,
+    )
+}
+
+describe('forced_session_invalidation rounds ride per-round upstream logins', () => {
+  test('vulnerable target: the victim is re-minted for round 2 and the run confirms', async t => {
+    const h = harness('run-fsi-vulnerable', FSI_PERSONAS, 'hint_revokes_victim')
+    t.after(h.close)
+    const out = await h.host.runProofScript({
+      oracle: 'forced_session_invalidation',
+      mode: 'isolated_generation_target',
+      script: FSI_SCRIPT,
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.equal(out.round, 2, JSON.stringify(out))
+    assertPerRoundLogins(h, 2)
+  })
+
+  for (const [effect, expected] of [
+    ['hint_ignored', 'forced_session_invalidation_victim_session_not_ended'],
+    ['revokes_everyone', 'forced_session_invalidation_control_session_ended'],
+  ] as const) {
+    test(`clean twin (${effect}) is rejected with the kernel code, zero FP`, async t => {
+      const h = harness(`run-fsi-${effect}`, FSI_PERSONAS, effect)
+      t.after(h.close)
+      const out = await h.host.runProofScript({
+        oracle: 'forced_session_invalidation',
+        mode: 'isolated_generation_target',
+        script: FSI_SCRIPT,
+      })
+      assert.equal(out.confirmed, false)
+      assert.equal(out.round, 1, JSON.stringify(out))
+      assert.equal(out.reasonCode, expected, JSON.stringify(out))
+      assertPerRoundLogins(h, 1)
+    })
+  }
+
+  test('a bound non-login revocationKind never moves an FSI persona onto its shared session', async t => {
+    const h = harness('run-fsi-kind', FSI_PERSONAS, 'hint_revokes_victim')
+    t.after(h.close)
+    const out = await h.host.runProofScript({
+      oracle: 'forced_session_invalidation',
+      mode: 'isolated_generation_target',
+      args: { revocationKind: 'grant_revoke' },
+      script: FSI_SCRIPT,
+    })
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assertPerRoundLogins(h, 2)
   })
 })

@@ -19,7 +19,6 @@ import { attributeCanaryMints } from './prove-tenant-choreography.ts'
 import { effectiveRoundSignal } from './prove-round-lifecycle.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
-import { firstRoleArm, oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { WS_EXCHANGE_METHOD as WS_METHOD } from './prove-ws-fact.ts'
 import { ensureStreamAnonControls } from './prove-stream-controls.ts'
 import { ProveHttpTransportError, proveSendFailureOf } from './prove-transport-error.ts'
@@ -290,9 +289,8 @@ export async function prepareExchange(
   await captureRenderSweepTwinsBeforeWrite(state, { ...pre, usedHandles }, () =>
     roundRenderSweepOf(core, state),
   )
-  const postRevocation = revocationEventRecorded(state)
-  if (postRevocation) core.onCounter?.('coding_prove.temporal_revocation.auto_reauth_disabled')
-  // C104a E3: a carrier-isolated (frozen) host ride never re-authenticates; legacy revocation gating stays until W3.
+  // C104a E3: a carrier-isolated (frozen) host ride never re-authenticates. A session-ending round's post-end hops
+  // disable auto re-auth in its round send view (`prove-session-lifecycle-custody.ts` `sessionEndingAutoReauth`).
   const rideFrozen = hostRideAutoReauthOf(core, persona) === 'disabled'
   if (rideFrozen) core.onCounter?.('coding_prove.persona_ride.auto_reauth_disabled')
   return {
@@ -307,7 +305,7 @@ export async function prepareExchange(
       wireBody,
       usedHandles,
     },
-    ...{ ...resolved, disableAutoReauth: postRevocation || rideFrozen, wireArm: 'hop' as const },
+    ...{ ...resolved, disableAutoReauth: rideFrozen, wireArm: 'hop' as const },
     plant: hopPlantOf(state.canaries, urlHandles, usedHandles),
     sessionKey: state.session,
     hopRole: role,
@@ -525,20 +523,6 @@ export function commitRoundExchange(
 function hostRideAutoReauthOf(core: ProveHostCore, persona: string): 'broker' | 'disabled' {
   const slot = core.hostPersonaSessions.get(persona)
   return slot?.kind === 'registered' ? rideAutoReauth(slot.rides) : 'broker'
-}
-
-/** Every `temporal_revocation` mode contract (the registry's `revocationEvent` role and its synonyms). */
-const TEMPORAL_REVOCATION_MODES = oracleModeContractsOf('temporal_revocation', undefined)
-
-/**
- * True once the round recorded its `temporal_revocation` `revocationEvent` exchange: every later hop is a
- * post-revocation verification arm (`effectAfter`, `postRevokeReplay`, `primaryDeniedCheck`, ...) whose
- * expired-session response IS the evidence, so the transport must return it as-is instead of transparently re-logging
- * the persona in and retrying (a re-minted session would mask an enforced revocation). Pre-revocation arms keep normal
- * broker re-auth, so a stale pre-round session still refreshes before the revocation.
- */
-function revocationEventRecorded(state: RoundState): boolean {
-  return firstRoleArm(state.exchanges, TEMPORAL_REVOCATION_MODES, 'revocationEvent') !== undefined
 }
 
 /**
