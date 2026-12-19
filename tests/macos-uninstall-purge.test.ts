@@ -27,7 +27,8 @@ function fakeCtx(existing: string[]) {
   const ctx = {
     exec: async (cmd: string, args: string[]) => {
       calls.push({ cmd, args })
-      if (cmd === 'docker' && args[0] === 'context') return { code: 1, stdout: '', stderr: 'no context' }
+      if (cmd === 'docker' && args[0] === 'context')
+        return { code: 1, stdout: '', stderr: 'no context' }
       if (cmd === 'sw_vers') return { code: 0, stdout: '14.5\n', stderr: '' }
       if (cmd === 'sysctl') return { code: 0, stdout: '1\n', stderr: '' }
       return { code: 0, stdout: 'ok\n', stderr: '' }
