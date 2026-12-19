@@ -319,7 +319,8 @@ export async function runCli(argv, overrides = {}) {
       return command === undefined ? 1 : 0
     }
     if (command === '--version' || command === '-v' || command === 'version') {
-      ctx.out(`${versionLabel(installSource())} ${nodeRuntimeLabel(ctx)}`)
+      ctx.out(versionLabel(installSource()))
+      ctx.err(`Node ${process.version} ${nodeRuntimeLabel(ctx)}`)
       return 0
     }
     const spec = COMMANDS[command]
