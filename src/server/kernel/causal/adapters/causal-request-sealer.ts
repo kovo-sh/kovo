@@ -44,11 +44,11 @@ import {
   poisons,
   sealLedger,
   settleCausalAuthz,
-  settleCrossTenantDeltaRequest,
   type CitedDeltaRound,
   type CrossTenantDeltaRequest,
   type IntraTenantRoleAuthzFamily,
 } from './authz-causal-bridge.ts'
+import { settleCrossTenantDeltaRequest } from './authz-causal-bridge-cross-tenant.ts'
 import {
   adaptBlindExec,
   adaptBrowserExec,

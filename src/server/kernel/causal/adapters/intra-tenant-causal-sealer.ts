@@ -33,12 +33,12 @@ import { visibilityDenialArms } from '../visibility-entitlement.ts'
 import {
   poisons,
   settleCausalAuthz,
-  settleCrossTenantSmallDomain,
   type EntityTenantBinding,
   type IntraTenantBridgeControl,
   type IntraTenantBridgeEntitlement,
   type RunWideProvenance,
 } from './authz-causal-bridge.ts'
+import { settleCrossTenantSmallDomain } from './authz-causal-bridge-cross-tenant.ts'
 import {
   armMayTouchPlantedRow,
   bodyText,

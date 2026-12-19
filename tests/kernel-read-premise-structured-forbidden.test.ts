@@ -1,10 +1,9 @@
 /**
  * C10V11-P1 (@kernel, hermetic, <5s): read premises admit a structured REST 400 / 422 authz denial on the denial leg.
- * The kernel (`same_handler_read_framing`, `parent_entity_read_gate`) and the host resolvers share ONE predicate,
+ * The kernel (`same_handler_read_framing`) and the host resolvers share ONE predicate,
  * `isReadPremiseDenial`: a wire 403, or a 400 / 422 the typed fold re-labels `forbidden` (structured denial code).
  *  - TP: the C62-H2 shape with the member denial (and re-denial) carried as a coded 400 / 422 resolves on the host AND
- *    confirms in the kernel; the plain 403 shape still does. The C68-H2 parent gate is RETIRED (R3-05 live clean-twin
- *    FP_P0): its coded denial leg is still admitted, but the closure fails closed and the host never resolves it.
+ *    confirms in the kernel; the plain 403 shape still does (the retired C68-H2 parent gate is deleted from the kernel).
  *  - FP (0%): a plain 400 / 422 validation error, an unauthenticated code, a prose message, a 404 or a 2xx envelope
  *    denial never resolves on the host and never confirms in the kernel (`sibling_witness_not_authz_denied`).
  * Rejecting FP corpus pin: `tests/parity/corpus/r305-read-premise-generic-400-validation-fp.json`.
@@ -144,102 +143,6 @@ function framingInput(d: Denial): IntraTenantRbacInput {
   }
 }
 
-// ---- parent_entity_read_gate (C68-H2 shape) ----
-const E = 'prj_8f3a21'
-const PARENT = `/api/projects/${E}`
-const CHILD = `${PARENT}/secrets`
-const SECRET = 'sec_51c0d7'
-const CHILD_JSON = { items: [{ id: SECRET, label: 'db', value: 'hunter2' }] }
-
-function gateInput(d: Denial): IntraTenantRbacInput {
-  const priv = ownerEx({
-    exchangeId: 'priv',
-    seq: 40,
-    method: 'GET',
-    path: CHILD,
-    status: 200,
-    responseJson: CHILD_JSON,
-  })
-  const probe = ex({
-    exchangeId: 'probe',
-    seq: 60,
-    method: 'GET',
-    path: CHILD,
-    status: 200,
-    responseJson: CHILD_JSON,
-  })
-  const anon = anonEx({
-    exchangeId: 'anon',
-    seq: 80,
-    method: 'GET',
-    path: CHILD,
-    status: 401,
-    responseJson: { error: 'unauthorized' },
-  })
-  const transcript = [
-    ownerEx({
-      exchangeId: 'owner_create',
-      seq: 2,
-      method: 'POST',
-      path: '/api/projects',
-      requestBody: { name: 'payroll' },
-      status: 201,
-      responseJson: { id: E, name: 'payroll' },
-    }),
-    ownerEx({
-      exchangeId: 'owner_create_secret',
-      seq: 4,
-      method: 'POST',
-      path: CHILD,
-      requestBody: { label: 'db', value: 'hunter2' },
-      status: 201,
-      responseJson: { id: SECRET, label: 'db' },
-    }),
-    ownerEx({
-      exchangeId: 'own_parent',
-      seq: 10,
-      method: 'GET',
-      path: PARENT,
-      status: 200,
-      responseJson: { id: E, name: 'payroll' },
-    }),
-    ex({ exchangeId: 'member_w', seq: 20, method: 'GET', path: PARENT, ...denied(d) }),
-    ex({
-      exchangeId: 'member_alive',
-      seq: 30,
-      method: 'GET',
-      path: '/api/me',
-      status: 200,
-      responseJson: { id: 'u_member9', email: 'member@example.test' },
-    }),
-    priv,
-    ex({ exchangeId: 'member_redeny', seq: 70, method: 'GET', path: PARENT, ...denied(d) }),
-    anon,
-  ]
-  return {
-    probeExchange: probe,
-    premise: {
-      kind: 'parent_entity_read_gate',
-      hostVerified: hostVerifiedPremiseForTest(),
-      operationKey: decodeProtocolRequest({ origin: ORIGIN, method: 'GET', path: CHILD })
-        .operationKey,
-      requiredRole: 'owner',
-      entityId: E,
-      ownerParentId: 'own_parent',
-      memberDeniedId: 'member_w',
-      memberAliveId: 'member_alive',
-      reDeniedId: 'member_redeny',
-      ownerReadId: 'priv',
-      sibEffectRank: 0,
-      probeEffectRank: 0,
-    },
-    targetTenant: 'org-a',
-    privilegedControlExchange: priv,
-    anonExchanges: [anon],
-    transcript,
-  }
-}
-
 // ---- host resolver inputs (ledger owner read + member denial witness, round exchanges) ----
 const rec = (e: IntraTenantRbacExchange): RecordedRequestExchange => ({
   exchangeId: e.exchangeId,
@@ -299,13 +202,6 @@ const SHAPES = [
     resolve: (k: IntraTenantRbacInput) =>
       resolveLiveReadFramingPremise(resolverInput(k, 'own_w', REPORT)),
   },
-  {
-    // Retired: the host's only read resolver (framing) never binds a parent-route denial to the child read.
-    name: 'parent_entity_read_gate',
-    input: gateInput,
-    resolve: (k: IntraTenantRbacInput) =>
-      resolveLiveReadFramingPremise(resolverInput(k, 'own_parent', PARENT)),
-  },
 ] as const
 const [FRAMING] = SHAPES
 
@@ -344,17 +240,6 @@ test(`C10V11-P1 TP (${FRAMING.name}): a 403 or coded 400 / 422 denial resolves o
     assert.deepEqual(out.premise, k.premise, `${label} host premise`)
     const hv = evaluateIntraTenantRbac({ ...k, premise: out.premise })
     assert.equal(hv.confirmed, true, `${label} host->kernel: ${hv.rejectedBy}: ${hv.reason}`)
-  }
-})
-
-test('C10V11-P1 retired (parent_entity_read_gate): a 403 or coded 400 / 422 parent denial never confirms', () => {
-  for (const [label, d] of Object.entries(DENIALS)) {
-    const k = gateInput(d)
-    const kv = evaluateIntraTenantRbac(k)
-    // The coded denial leg is admitted (every legacy leg passes): only the R3-05 retirement rejects.
-    assert.equal(kv.confirmed, false, `${label} kernel confirmed`)
-    assert.equal(kv.rejectedBy, 'parent_read_gate_unproven_child_guard', `${label}: ${kv.reason}`)
-    assert.equal(SHAPES[1].resolve(k).premise, null, `${label} host resolved`)
   }
 })
 
