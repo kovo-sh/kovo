@@ -137,6 +137,7 @@ function legsOf(
         ? null
         : lines.flatMap(l => ('kind' in l ? [] : l.map(v => s.view.read(v))))
     },
+    prg: { kind: 'read', baseline: null },
   }
   return { claims: resolveObjectBindingLegs(c), select: () => selectBoundObjectLeg(c), ...s }
 }

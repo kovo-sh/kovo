@@ -17,7 +17,9 @@
  * confirmed TP whose node reaches the graph selects that very node (0 `not_addressed` / `ambiguous` / `foreign_held`
  * vetoes, 0 other-object selections), so an exclusive cutover onto the selector loses no real TP. OB-W2A prep 7: the
  * same TPs also select that node STANDALONE, started from the innermost canary record, never from the legacy pick
- * (`helpers/victim-node-spy.ts`; the whole-corpus FP side is `object-binding-prep7-standalone.test.ts`).
+ * (`helpers/victim-node-spy.ts`; the whole-corpus FP side is `object-binding-prep7-standalone.test.ts`). OB-W2A prep 8:
+ * the selector's PRG leg (`prgObjectLeg`) vetoes no real TP (`prg_unbound`), and a PRG-created TP node selects through it
+ * (the standalone legacy-PRG parity over the whole corpus is `object-binding-prep8-prg-parity.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
@@ -38,6 +40,7 @@ import {
   selectBoundObjectLeg,
 } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
+import type { PrgClaim } from '../src/server/kernel/support/object-binding-prg-legs.ts'
 import type { ScopeAnchorClaim } from '../src/server/kernel/support/object-binding-scope.ts'
 import type {
   BindingExchange,
@@ -280,6 +283,20 @@ function effectOf(pin: GraphPin, ref: (id: string) => AttestedExchangeRef): Effe
     : { kind: 'write', mutationCanary: e.mutationCanary, ownerAfter: ref(e.ownerAfter) }
 }
 
+/** The pin's PRG claim: its effect over sealed rows (a pin records no owner before-read or attacker baseline). */
+function prgClaimOf(pin: GraphPin, row: (id: string) => BindingExchange): PrgClaim {
+  const e = pin.effect
+  if (e === undefined) return { kind: 'read', baseline: null }
+  return e.kind === 'delete'
+    ? { kind: 'delete' }
+    : {
+        kind: 'write',
+        ownerBefore: null,
+        ownerAfter: row(e.ownerAfter),
+        mutationCanary: e.mutationCanary,
+      }
+}
+
 /** The pin's legs case from host custody alone (`null`: an unattested read seed names no node). */
 function legsCaseOf(c: ShadowCase, pin: GraphPin): ObjectBindingLegsCase | null {
   const { view, ledger, ref, owner } = sealPin(c, pin)
@@ -313,6 +330,7 @@ function legsCaseOf(c: ShadowCase, pin: GraphPin): ObjectBindingLegsCase | null 
         ? null
         : lines.flatMap(l => ('kind' in l ? [] : l.map(v => view.read(v))))
     },
+    prg: prgClaimOf(pin, row),
   }
 }
 
@@ -548,8 +566,10 @@ const selectionTag = (s: RecordedSelection): string =>
   `${s.outcome.startsWith('vetoed:') || s.legacyNode ? s.outcome : `${s.outcome} (other node)`}` +
   ` / standalone ${s.standalone.cls} ${s.standalone.outcome}`
 
+const realTps = replayRealTenancyTps()
+
 test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the graph selects its own node (0 lost)', async () => {
-  const rows = await replayRealTenancyTps()
+  const rows = await realTps
   assert.ok(rows.length > 0, 'no real tenancy TP was replayed')
   assert.deepEqual(
     rows.filter(r => !r.confirmed).map(r => r.id),
@@ -566,4 +586,17 @@ test('OB-W2A prep 6 selector: every real corpus tenancy TP that reaches the grap
     )
     .map(r => `${r.id}: ${r.selections.map(selectionTag).join(', ')}`)
   assert.deepEqual(lost, [], `${lost.length} of ${reached.length} real tenancy TPs lose their node`)
+})
+
+test('OB-W2A prep 8 selector: the PRG leg vetoes no real tenancy TP and binds every PRG-created TP node it judges', async () => {
+  const rows = await realTps
+  const vetoed = rows.flatMap(r =>
+    r.selections.filter(s => s.outcome === 'vetoed:prg_unbound').map(() => r.id),
+  )
+  assert.deepEqual(vetoed, [], 'a real tenancy TP is vetoed by the PRG leg (prg_unbound)')
+  const redirected = rows.filter(r => r.selections.some(s => s.outcome === 'redirect_created'))
+  assert.ok(
+    redirected.length > 0,
+    'no real PRG-created TP reached the selector through the PRG leg',
+  )
 })

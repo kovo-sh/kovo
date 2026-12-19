@@ -33,6 +33,8 @@ import type { AddressRequest } from './object-address-planes.ts'
 import type { ShareFlagPredicate } from './object-binding-audience.ts'
 import { resolveObjectBindingGraph } from './object-binding-graph.ts'
 import { selectBoundObjectLeg } from './object-binding-legs.ts'
+import type { ObjectBindingLegsCase } from './object-binding-legs.ts'
+import type { PrgClaim } from './object-binding-prg-legs.ts'
 import type {
   BindingExchange,
   EffectClaim,
@@ -250,42 +252,75 @@ function lazyShareFlags(build: () => ShareFlagPredicate): ShareFlagPredicate {
   return (key, value) => (built ??= build())(key, value)
 }
 
-/** The graph's refutation of the legacy-bound node `victimId` minted at `c.mintedFactKey`, or `null` (never a credit). */
-function graphRefutation(
+/** The PRG claim of the probe over sealed ledger rows (`ref`: the row of one canary exchange, `null` = absent). */
+function prgClaimOf(
+  input: TenancyCanaryInput,
+  row: (x: TenancyCanaryExchange | undefined) => BindingExchange | null,
+): PrgClaim {
+  switch (input.mode) {
+    case 'read':
+      return { kind: 'read', baseline: row(input.attackerBaselineExchange) }
+    case 'write':
+      return {
+        kind: 'write',
+        ownerBefore: row(input.beforeReadExchange),
+        ownerAfter: row(input.afterReadExchange),
+        mutationCanary: input.mutationCanary ?? null,
+      }
+    default:
+      return { kind: 'delete' }
+  }
+}
+
+/** One evaluation's sealed graph inputs: the bound-object selector case, its effect claim, and the ledger readers. */
+export interface VictimLegsInputs {
+  readonly legs: ObjectBindingLegsCase
+  readonly effect: EffectClaim
+  readonly mintRow: BindingExchange
+  readonly pool: readonly TenancyCanaryExchange[]
+  readonly rowOfFact: (factId: string) => BindingExchange | null
+}
+
+/**
+ * The bound-object selector case of node `victimId` minted at fact `mintKey`, over ONE sealed view of the graph's facts
+ * (`null`: the seal refused the transcript, an exchange is unsealable, or the probe / mint / effect claim is absent).
+ */
+export function victimLegsInputs(
   graph: EvidenceFactGraph,
   input: TenancyCanaryInput,
-  c: VictimNodeCase,
+  anchor: TenancyCanaryExchange,
+  mintKey: string,
+  pending: readonly TenancyCanaryExchange[],
   victimId: string,
   seal: TranscriptSealPort,
-): VictimNodeRefutation | null {
-  const mintKey = c.mintedFactKey
+): VictimLegsInputs | null {
   const view = seal.sealFactTranscript(graph.exchanges.map(f => ({ ...f, status: f.status ?? 0 })))
   const mint = graph.exchangesById.get(mintKey)
   const mintedId = objectBindingKey(victimPrivateObjectHandle(victimId))
   const owner = mint ? seal.factPrincipalKey(mint) : null
   if (view === null || mint === undefined || mintedId === null || owner === null) return null
+  const pool = [...pending, ...(input.transcript ?? [])]
+  // Every pooled exchange's host credential fingerprint (a blank one is unrecorded; a transcript repeat wins: it is later).
   const fingerprints = new Map(
-    (input.transcript ?? []).map(x => [oracleFactId(x), x.credentialFingerprint ?? null] as const),
+    pool.map(x => [oracleFactId(x), x.credentialFingerprint?.trim() || null] as const),
   )
   const rows = graph.exchanges.map(f => bindingExchange(view, f, fingerprints, seal))
   const ledger = rows.filter((r): r is BindingExchange => r !== null)
   const refOf = (id: string) => ledger.find(r => r.ref === view.ref(id))?.ref ?? null
-  const probe = refOf(oracleFactId(input.probeExchange)),
-    mintRef = refOf(mintKey)
-  const effect = effectClaim(input, x => (x === undefined ? null : refOf(oracleFactId(x))))
   const rowOf = (r: BindingExchange['ref'] | null) => ledger.find(x => x.ref === r) ?? null
-  const probeRow = rowOf(probe),
-    mintRow = rowOf(mintRef),
-    anchorRow = rowOf(refOf(oracleFactId(c.anchor)))
+  const rowOfFact = (id: string) => rowOf(refOf(id))
+  const effect = effectClaim(input, x => (x === undefined ? null : refOf(oracleFactId(x))))
+  const probeRow = rowOfFact(oracleFactId(input.probeExchange)),
+    mintRow = rowOfFact(mintKey),
+    anchorRow = rowOfFact(oracleFactId(anchor))
   if (ledger.length !== rows.length || probeRow === null || mintRow === null || effect === null)
     return null
-  const pool = [...c.pending, ...(input.transcript ?? [])]
   const hostIds = factIdsByHostId(pool)
   const headerNamesOf = (r: BindingExchange['ref']): readonly string[] | undefined => {
     const f = graph.exchanges.find(x => view.ref(x.exchangeId) === r)
     return f === undefined ? undefined : Object.keys(f.responseHeaders)
   }
-  const leg = selectBoundObjectLeg({
+  const legs: ObjectBindingLegsCase = {
     view,
     ledger,
     probe: probeRow,
@@ -303,7 +338,32 @@ function graphRefutation(
       return fact === undefined || fact === null ? null : refOf(fact)
     },
     responseHeaderValues: x => sealedHeaderValues(view, x.ref, headerNamesOf(x.ref)),
-  })
+    prg: prgClaimOf(input, x => (x === undefined ? null : rowOfFact(oracleFactId(x)))),
+  }
+  return { legs, effect, mintRow, pool, rowOfFact }
+}
+
+/** The graph's refutation of the legacy-bound node `victimId` minted at `c.mintedFactKey`, or `null` (never a credit). */
+function graphRefutation(
+  graph: EvidenceFactGraph,
+  input: TenancyCanaryInput,
+  c: VictimNodeCase,
+  victimId: string,
+  seal: TranscriptSealPort,
+): VictimNodeRefutation | null {
+  const inputs = victimLegsInputs(
+    graph,
+    input,
+    c.anchor,
+    c.mintedFactKey,
+    c.pending,
+    victimId,
+    seal,
+  )
+  if (inputs === null) return null
+  const { legs, effect, mintRow, pool, rowOfFact } = inputs
+  const { view, ledger, owner, node: mintedId } = legs
+  const leg = selectBoundObjectLeg(legs)
   // The graph replays the legacy-bound node only: a selection of another object (a promoted container the legacy chain
   // did not bind) or a veto leaves the node at its legacy mint with no claims; the refuting code precedes every claim.
   const replay =
@@ -313,7 +373,7 @@ function graphRefutation(
   const verdict = resolveObjectBindingGraph({
     view,
     ledger,
-    probe: probeRow.ref,
+    probe: legs.probe.ref,
     owner,
     // The graph never reads a wire-created node's slot role; the id is the legacy-bound victim id.
     origin: {
@@ -327,7 +387,7 @@ function graphRefutation(
     effect,
     // Refutation polarity only: a share flag can never turn a graph rejection into a refutation (the refuting code is
     // decided before the share veto runs).
-    isShareFlag: lazyShareFlags(() => attestedShareFlags(pool, id => rowOf(refOf(id)))),
+    isShareFlag: lazyShareFlags(() => attestedShareFlags(pool, rowOfFact)),
   })
   return verdict.kind === 'rejected' && GRAPH_REFUTES.has(verdict.code)
     ? { kind: 'refuted', code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }

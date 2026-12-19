@@ -16,12 +16,22 @@
  *     control and never binds. A reference write's control is the prober's denied read of the node beside the owner's
  *     served read.
  *   - `sameOwnerReadPlane`: the delete bracket's owner read pair replays on one still-honoured owner credential.
+ *   - OB-W2A prep 8 PRG id custody (`freshPrgMint`, `requestNamesHandle`, `responseNamesHandle`): whether a PRG create
+ *     minted its id (scoped first appearance, no reissue) and whether an exchange names an id as an object handle.
  * No 401, no empty 200 and no lexical fallback ever discharges the control.
  *
  * Pure and synchronous: no I/O, clocks, randomness, env, or module-level mutable state.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { parseWireJsonText } from '../../core/json/wire-json.ts'
 import type { AttestedObjectId } from '../../../shared/brands.ts'
+import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
+import { carriesCanaryBytes } from './canary-bytes.ts'
+import { carriesToken, isDecimalIntKey } from './carries-token.ts'
+import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
+import { responseShowsIntKey } from './int-key-plane.ts'
+import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'
+import { htmlAttrAddressSlots } from './object-address-planes.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import type { RecordedRequest } from './evidence-binding.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
@@ -39,6 +49,7 @@ import {
   rejected,
   requestCarries,
   responseCarries,
+  responseTextOf,
   statusOf,
   surelyBefore,
 } from './object-binding-types.ts'
@@ -532,4 +543,239 @@ export function outsiderControl(
         'missing_same_operation_denied_control',
         'no equal-tier outsider denial on the exact template',
       )
+}
+
+/**
+ * OB-W2A prep 8: one site a PRG-created id is addressed at (the `Location` or an owner show path): its decoded path
+ * segments and the id's ONE slot index in them.
+ */
+export interface PrgIdSite {
+  readonly segments: readonly string[]
+  readonly index: number
+}
+
+/** The request names `id` in a decoded address slot (an undecidable address plane counts). */
+export function requestNamesHandle(request: AddressRequest, id: string): boolean {
+  const surface = extractRequestAddressSurface(request)
+  return surface.kind === 'undecidable' || surface.slots.some(s => s.folded === id.toLowerCase())
+}
+
+/** The host placeholder for a non-UTF-8 recorded body (`[binary sha256:<64 hex> bytes:<n>]`): its bytes are unobserved. */
+function opaqueBody(text: string): boolean {
+  const t = text.trim()
+  const head = '[binary sha256:'
+  const hex = t.slice(head.length, head.length + 64)
+  const tail = t.slice(head.length + 64)
+  const bytes = tail.slice(' bytes:'.length, -1)
+  return (
+    t.startsWith(head) &&
+    hex.length === 64 &&
+    [...hex].every(ch => (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')) &&
+    tail.startsWith(' bytes:') &&
+    tail.endsWith(']') &&
+    (bytes === '0' || isDecimalIntKey(bytes))
+  )
+}
+
+/** `x`'s response body as one plane: `null` = unobservable (cut, lossy, or a host opaque-binary placeholder). */
+function bodyText(view: BindingView, x: BindingExchange): string | null {
+  const body = responseTextOf(view, x)
+  if (body.kind === 'absent') return ''
+  return body.kind === 'text' && !opaqueBody(body.text) ? body.text : null
+}
+
+/** `id` (folded) as one URL path segment in `text`: a `/` then `id` then no id character (legacy `pathSegmentContains`). */
+function pathSegmentMention(text: string, id: string): boolean {
+  const hay = text.toLowerCase()
+  const isIdChar = (ch: string | undefined): boolean =>
+    ch !== undefined &&
+    (ch === '_' || ch === '-' || (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z'))
+  for (let i = hay.indexOf(`/${id}`); i >= 0; i = hay.indexOf(`/${id}`, i + 1))
+    if (!isIdChar(hay[i + id.length + 1])) return true
+  return false
+}
+
+/**
+ * A decoded JSON body holds `id` as an exact scalar leaf or as a path segment of a string leaf read as a URI reference
+ * (`"next": "/accounts/8"`); a duplicate key or an incomplete walk counts.
+ */
+function jsonNames(text: string, id: string): boolean {
+  const doc = parseWireJsonText(text)
+  if (doc.kind !== 'unique') return true
+  let hit = false
+  const walk = walkJsonBounded(
+    doc.value,
+    leafVisitor(leaf => {
+      const v = String(leaf).toLowerCase()
+      hit ||= v === id || (v.includes('/') && pathSegmentMention(v, id))
+    }),
+  )
+  return hit || walk.kind !== 'complete'
+}
+
+/**
+ * `x`'s response names `id` (folded) as an object handle (veto polarity: an unobservable plane counts): a response header
+ * value equal to it or carrying it as a URL path segment (`Location`), an exact or URI-reference JSON leaf of a lossless
+ * body, an HTML start-tag attribute value or URL terminal of a non-JSON body (a value carrying a character reference
+ * counts when any decoded reading carries `id`), or one whole decimal-integer token of a non-JSON body for an integer
+ * id (`4821 accounts`; `int-key-plane.ts`). A non-integer id also counts as any whole token of the body.
+ */
+export function responseNamesHandle(
+  view: BindingView,
+  x: BindingExchange,
+  id: string,
+  headers: readonly string[] | null,
+): boolean {
+  const folded = id.toLowerCase()
+  const text = bodyText(view, x)
+  if (headers === null || text === null) return true
+  if (headers.some(h => h.trim().toLowerCase() === folded || pathSegmentMention(h, folded)))
+    return true
+  if (text.trim() === '') return false
+  const doc = parseWireJsonText(text)
+  if (doc.kind !== 'invalid_or_truncated') return jsonNames(text, folded)
+  if (doc.reason !== 'malformed') return true
+  const plane = decodeHtmlAttrPlane(text)
+  const slots = htmlAttrAddressSlots(text)
+  return (
+    plane.kind === 'undecidable' ||
+    slots === null ||
+    slots.includes(folded) ||
+    plane.attrs.some(a => a.value.includes('&') && carriesCanaryBytes(a.value, folded)) ||
+    pathSegmentMention(text, folded) ||
+    (isDecimalIntKey(folded)
+      ? responseShowsIntKey(text, folded)
+      : carriesToken(text.toLowerCase(), folded))
+  )
+}
+
+/** A PRG id's first-appearance custody scope (legacy `prgIdScope`): which earlier mentions name an existing object. */
+type PrgIdScope =
+  | { readonly kind: 'any_plane' }
+  | { readonly kind: 'post_child' }
+  | { readonly kind: 'sibling_create'; readonly collection: string }
+
+/** A PRG route word: a non-empty, digit-free segment free of escape / dot / matrix spellings (never an object id). */
+export const isPrgRouteWord = (s: string | undefined): boolean =>
+  s !== undefined && s !== '' && ![...s].some(ch => (ch >= '0' && ch <= '9') || '%.;~'.includes(ch))
+
+function prgIdScope(post: readonly string[], site: PrgIdSite): PrgIdScope {
+  const { segments, index } = site
+  if (index > post.length || !post.slice(0, index).every((s, i) => s === segments[i]))
+    return { kind: 'any_plane' }
+  if (index === post.length) return { kind: 'post_child' }
+  const [leaf, collection] = [post[index], post[index - 1]]
+  return index === post.length - 1 && isPrgRouteWord(leaf) && isPrgRouteWord(collection)
+    ? { kind: 'sibling_create', collection: collection!.toLowerCase() }
+    : { kind: 'any_plane' }
+}
+
+/** The path segments of a URI reference resolved against `x`'s request (same origin only; `null`: unresolvable). */
+function refSegments(x: BindingExchange, ref: string): readonly string[] | null {
+  const from = URL.parse(x.request.target, x.origin)
+  const url = from === null ? null : URL.parse(ref.trim(), from)
+  return url === null || url.origin !== from!.origin ? null : requestPathSegments(url.pathname)
+}
+
+/** The URL-valued HTML attributes that address an object (a link, a form target, an embedded resource). */
+export const URL_ATTRS: ReadonlySet<string> = new Set(['href', 'action', 'formaction', 'src'])
+
+/** Every URI reference `x` was served: each `Location` value and each URL attribute of an HTML body (`null`: undecidable). */
+function servedRefs(view: BindingView, x: BindingExchange, text: string): readonly string[] | null {
+  const locations = view.wireHeaders(x.ref, 'response', 'location')
+  if ('kind' in locations) return null
+  const plane = text.trim() === '' ? null : decodeHtmlAttrPlane(text)
+  if (plane?.kind === 'undecidable') return null
+  const attrs = plane === null ? [] : plane.attrs.filter(a => URL_ATTRS.has(a.name))
+  return [...locations.map(l => view.read(l)), ...attrs.map(a => a.value)]
+}
+
+/** The case {@link freshPrgMint} reads: the PRG create, every site of its id, and the sealed ledger. */
+export interface FreshMintCase {
+  readonly view: BindingView
+  readonly ledger: readonly BindingExchange[]
+  readonly mint: BindingExchange
+  readonly sites: readonly PrgIdSite[]
+  readonly responseHeaderValues: (x: BindingExchange) => readonly string[] | null
+}
+
+/**
+ * OB-W2A prep 8 (legacy `idSeenBefore` + the reissue veto of `extractPrgRedirectId`): the PRG create minted its id. Its
+ * own request names the id in no address slot; no other exchange was issued the id in a `Location` its request did not
+ * name; and no exchange not surely after the create (the create aside) mentions it under the id's custody scope (every
+ * site must agree on one scope, else `any_plane`):
+ *   - `post_child` (the id directly below the request path): a served URI reference or request target addressing it,
+ *     the id as a URL path segment in any plane, or the id in a request query / body slot or a JSON response leaf
+ *     (markup values, CSS and header noise on earlier pages are not the object);
+ *   - `sibling_create` (`POST /lead/add/ -> /lead/3/change/`): the same, with paths read as `<collection>/<id>`;
+ *   - `any_plane`: any whole id token in any plane, plus every handle reading ({@link responseNamesHandle}).
+ * An unobservable plane (a cut body, an opaque binary placeholder, unrecorded headers) is a mention (fail closed).
+ */
+export function freshPrgMint(c: FreshMintCase): boolean {
+  const site = c.sites[0]
+  const post = requestPathSegments(c.mint.request.target)
+  if (site === undefined || post === null) return false
+  const id = site.segments[site.index]!.toLowerCase()
+  const keyOf = (s: PrgIdScope) => (s.kind === 'sibling_create' ? `s:${s.collection}` : s.kind)
+  const scopes = c.sites.map(s => prgIdScope(post, s))
+  const scope = scopes.every(s => keyOf(s) === keyOf(scopes[0]!))
+    ? scopes[0]!
+    : { kind: 'any_plane' as const }
+  const member = (segs: readonly string[] | null): boolean =>
+    segs === null ||
+    segs.some(
+      (s, i) =>
+        s.toLowerCase() === id &&
+        (scope.kind !== 'sibling_create' || segs[i - 1]?.toLowerCase() === scope.collection),
+    )
+  const memberText = (t: string): boolean =>
+    scope.kind === 'sibling_create'
+      ? carriesToken(t.toLowerCase(), `${scope.collection}/${id}`)
+      : scope.kind === 'post_child'
+        ? pathSegmentMention(t, id)
+        : carriesToken(t.toLowerCase(), id)
+  const mentions = (x: BindingExchange): boolean => {
+    const req = x.request
+    const headers = c.responseHeaderValues(x)
+    const text = bodyText(c.view, x)
+    if (req.headers.kind === 'duplicate_key' || (req.body !== null && typeof req.body !== 'string'))
+      return true
+    if (headers === null || text === null) return true
+    const reqPlanes = [
+      req.target,
+      ...(req.body === null ? [] : [req.body]),
+      ...req.headers.entries.values(),
+    ]
+    if ([...reqPlanes, ...headers, text].some(memberText)) return true
+    const refs = servedRefs(c.view, x, text)
+    // A reference carrying a character reference has no one decoded target: any reading carrying the id counts.
+    const addresses = (r: string): boolean =>
+      r.includes('&') ? carriesCanaryBytes(r, id) : member(refSegments(x, r))
+    if (refs === null || [req.target, ...refs].some(addresses)) return true
+    const surface = extractRequestAddressSurface(req)
+    const sent =
+      surface.kind === 'undecidable' ||
+      surface.slots.some(
+        s => s.folded === id && s.carrier.plane !== 'path' && s.carrier.plane !== 'header',
+      )
+    const json = text.trim() !== '' && parseWireJsonText(text).kind !== 'invalid_or_truncated'
+    return (
+      sent ||
+      (json && jsonNames(text, id)) ||
+      (scope.kind === 'any_plane' &&
+        (requestNamesHandle(req, id) || responseNamesHandle(c.view, x, id, headers)))
+    )
+  }
+  const reissued = c.ledger.some(x => {
+    if (x.ref === c.mint.ref || requestNamesHandle(x.request, id)) return false
+    const locations = c.view.wireHeaders(x.ref, 'response', 'location')
+    return (
+      'kind' in locations || locations.some(l => carriesToken(c.view.read(l).toLowerCase(), id))
+    )
+  })
+  return (
+    !requestNamesHandle(c.mint.request, id) &&
+    !reissued &&
+    c.ledger.every(x => x.ref === c.mint.ref || surelyBefore(c.view, c.mint, x) || !mentions(x))
+  )
 }
