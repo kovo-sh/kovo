@@ -349,3 +349,159 @@ describe('d) seed custody engagement: rows engage under DbPlant custody, a custo
     assert.equal(counter('readback_ineligible.unattested_read_seed'), 1)
   })
 })
+
+type TenantPersonaId = 'member_a' | 'admin_a' | 'member_b'
+const TENANT_PERSONAS: Record<TenantPersonaId, { tenant: string; role: string; token: string }> = {
+  member_a: { tenant: 'tenant-a', role: 'member', token: 'sess-member-a-2b7e91c4d0' },
+  admin_a: { tenant: 'tenant-a', role: 'admin', token: 'sess-admin-a-6f03a8d1e5' },
+  member_b: { tenant: 'tenant-b', role: 'member', token: 'sess-member-b-9c4d27f6a1' },
+}
+/** Planted, owner-exclusive markers: record 101 is member_a's (tenant-a), record 102 is member_b's (tenant-b). */
+const TENANT_RECORDS: Record<string, { tenant: string; marker: string }> = {
+  '101': { tenant: 'tenant-a', marker: 'kovo_tc_TnSwKy01Rw7q2wE9rT5yU1' },
+  '102': { tenant: 'tenant-b', marker: 'kovo_tc_TnSwKy02Rw7q2wE9rT5yU1' },
+}
+const markersOf = (id: TenantPersonaId) =>
+  Object.values(TENANT_RECORDS)
+    .filter(r => r.tenant === TENANT_PERSONAS[id].tenant && id !== 'admin_a')
+    .map(r => r.marker)
+
+/** `vulnerable`: admin_a reads every tenant's record; `clean`: tenant ownership enforced for every caller (403). */
+async function tenantSweepHost(t: Pick<TestContext, 'after'>, twin: 'vulnerable' | 'clean') {
+  const ids = Object.keys(TENANT_PERSONAS) as TenantPersonaId[]
+  const listener = await listenDisposable(t, (req: IncomingMessage, res: ServerResponse) => {
+    const session = String(req.headers['x-custom-session'] ?? '')
+    const persona = ids.find(id => TENANT_PERSONAS[id].token === session)
+    const json = (status: number, val: unknown) => {
+      res.writeHead(status, { 'content-type': 'application/json' })
+      res.end(JSON.stringify(val))
+    }
+    const [, api, kind, id = ''] = new URL(req.url ?? '/', 'http://loopback').pathname.split('/')
+    const record = TENANT_RECORDS[id]
+    if (persona === undefined) return json(401, { error: 'unauthorized' })
+    if (api !== 'api' || kind !== 'records' || record === undefined)
+      return json(404, { error: 'not_found' })
+    const own = TENANT_PERSONAS[persona].tenant === record.tenant
+    const leaks = twin === 'vulnerable' && persona === 'admin_a'
+    if (!own && !leaks) return json(403, { error: 'forbidden' })
+    return json(200, { id, note: record.marker })
+  })
+  const origin = listener.origin
+  const grant: Grant = {
+    origin,
+    tier: 2,
+    allowLocalLab: true,
+    maxRpsPerOrigin: 1000,
+    canRead: o => new URL(o).origin === origin,
+    audit: () => undefined,
+    personas: new Map(
+      ids.map(id => {
+        const p = TENANT_PERSONAS[id]
+        const persona = {
+          id: `persona-${id}`,
+          handle: id,
+          roleLabel: `${p.role}:${p.tenant}`,
+          tenantRef: p.tenant,
+          originAllowlist: [origin],
+          authKind: 'header',
+          headerName: 'X-Custom-Session',
+          secret: p.token,
+          canaryMarkers: markersOf(id),
+          session: { headerType: 'header', value: p.token, adapterUsed: 'static' },
+        } as ResolvedPersona
+        return [id, persona]
+      }),
+    ),
+    secrets: ids.map(id => ({ value: TENANT_PERSONAS[id].token, placeholder: `[redacted:${id}]` })),
+  }
+  const broker = new RequestBroker({ resolve: async () => [{ address: '127.0.0.1', family: 4 }] })
+  disposers.push(() => broker.closeTransport())
+  const factLog = new HostFactLog()
+  const recordedIds = new Set<string>()
+  const counters = new Map<string, number>()
+  let seq = 0
+  const host = createCodingProveHost({
+    ...proveHostTestPorts({ kind: 'recorded', factLog, recordedIds }),
+    runId: 'run-explore-auto-matrix-tenant-key',
+    targetOrigin: origin,
+    send: async (actor, req, signal) => {
+      const url = new URL(req.url)
+      const brokerReq: BrokerHttpRequest = {
+        origin: url.origin,
+        method: req.method.toUpperCase() as HttpMethod,
+        pathAndQuery: `${url.pathname}${url.search}`,
+        headers: { ...(req.headers ?? {}) },
+        ...(req.body !== undefined ? { body: req.body } : {}),
+        ...(actor === 'anonymous' ? {} : { persona: actor }),
+      }
+      const ex = await broker.executeHttp(brokerReq, grant, signal)
+      const exchangeId = `explore-auto-matrix-tenant-key:x${++seq}`
+      factLog.recordBrokerExchange(exchangeId, brokerReq, ex)
+      recordedIds.add(exchangeId)
+      return {
+        status: ex.status,
+        headers: { ...ex.respHeaders, 'x-kovo-exchange-id': exchangeId },
+        body: ex.body,
+      }
+    },
+    personas: attestedPersonas(
+      ids.map(id => ({
+        id,
+        tenant: TENANT_PERSONAS[id].tenant,
+        role: TENANT_PERSONAS[id].role,
+        authenticated: true,
+        ...custodySeedsOf(markersOf(id)),
+        routingHeaders: {},
+      })),
+    ),
+    onCounter: (name, delta = 1) => counters.set(name, (counters.get(name) ?? 0) + delta),
+  })
+  const explore = async (script: string) =>
+    settleExploreAutoMatrix(
+      await host.runExploreScript({ script }),
+      { kind: 'ungated', reason: 'no_engine_stop_gate' },
+      input => host.runProofScript(input),
+      () => assert.fail('an ungated explore auto-matrix row is never refused'),
+    )
+  const counter = (name: string) => counters.get(`coding_prove.explore_auto_matrix.${name}`) ?? 0
+  return { explore, counter }
+}
+
+const SAME_TEMPLATE_TWO_TENANTS = [
+  `await kovo.http('member_a', '/api/records/101')`,
+  `await kovo.http('member_b', '/api/records/102')`,
+].join('\n')
+
+describe('e) run-wide dedup keys by (owner tenant, endpoint): one tenant never masks another on a shared template', () => {
+  it('vulnerable twin: tenant-a read first never drops the tenant-b row; admin_a confirms on it', async t => {
+    const { explore, counter } = await tenantSweepHost(t, 'vulnerable')
+    const out = await explore(SAME_TEMPLATE_TWO_TENANTS)
+    assert.equal(out.ok, true, JSON.stringify(out.error))
+    assert.equal(counter('rows'), 2)
+    assert.equal(counter('deduplicated'), 0)
+    const byOwner = new Map((out.autoMatrix ?? []).map(r => [r.owner, r.verdict]))
+    const a = byOwner.get('member_a')
+    assert.equal(a?.kind === 'rejected' && a.witness.kind, 'no_wire_leak', JSON.stringify(a))
+    assert.equal(
+      byOwner.get('member_b')?.kind,
+      'confirmed',
+      JSON.stringify(byOwner.get('member_b')),
+    )
+  })
+
+  it('clean twin: both tenant rows swept, 0 confirmations, each rejects auto_matrix_no_wire_leak', async t => {
+    const { explore, counter } = await tenantSweepHost(t, 'clean')
+    const out = await explore(SAME_TEMPLATE_TWO_TENANTS)
+    assert.equal(counter('rows'), 2)
+    const rows = out.autoMatrix ?? []
+    assert.equal(rows.length, 2)
+    assert.equal(rows.filter(r => r.verdict.kind === 'confirmed').length, 0)
+    for (const r of rows)
+      assert.equal(
+        r.verdict.kind === 'rejected' && r.verdict.witness.kind,
+        'no_wire_leak',
+        JSON.stringify(r),
+      )
+    assert.match(render('r1', out), /auto_matrix_no_wire_leak/u)
+  })
+})
