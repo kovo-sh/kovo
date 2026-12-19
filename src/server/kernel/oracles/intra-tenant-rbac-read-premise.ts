@@ -51,7 +51,6 @@ import {
   type OutcomeExchange,
 } from '../support/typed-outcome.ts'
 import { isTypedEnvelopeForbidden } from '../support/typed-envelope-denial.ts'
-import { credKey } from '../support/request-credentials.ts'
 import {
   custodyResponseHdrs,
   foldedLeafPaths,
@@ -61,6 +60,7 @@ import {
 } from '../support/rbac-premise-helpers.ts'
 import {
   ownerMintedCustody,
+  principalCredKey,
   readBflaParityArm,
   requestTokens,
 } from './intra-tenant-rbac-helpers.ts'
@@ -75,7 +75,7 @@ export interface TxEntry {
   readonly fact: FactExchange
 }
 export const credId = (ex: Ex, f: FactExchange): string =>
-  credKey(f) || (normStr(ex.credentialFingerprint) ? `fp:${normStr(ex.credentialFingerprint)}` : '')
+  principalCredKey(f) || (normStr(ex.credentialFingerprint) ? `fp:${normStr(ex.credentialFingerprint)}` : '')
 export const sameCred = (a: TxEntry, bEx: Ex, bF: FactExchange): boolean => {
   const ka = credId(a.ex, a.fact),
     kb = credId(bEx, bF)
@@ -473,7 +473,7 @@ function custodyResidue(
     seen: ResponseCarrier[] = []
   for (const f of ctx.graph.exchanges) {
     if (f.exchangeId === ctx.pf.exchangeId) continue
-    const fk = txCred.get(f.exchangeId) ?? credKey(f)
+    const fk = txCred.get(f.exchangeId) ?? principalCredKey(f)
     const below = f.tenant === ctx.tenant && !ctx.atLeast(f.role)
     if (
       !f.isAnonymous &&
@@ -615,7 +615,7 @@ function extensionMinted(view: EvidenceView, ctx: DynamicPremiseContext, w: Fact
       sources.push(hdrs)
       pathSources.push(hdrs)
     }
-    if ((txCred.get(f.exchangeId) ?? credKey(f)) !== pk) {
+    if ((txCred.get(f.exchangeId) ?? principalCredKey(f)) !== pk) {
       for (const [, v] of credentialHeaderEntries(f)) {
         const low = v.toLowerCase()
         sources.push(low)
@@ -758,7 +758,7 @@ export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, 
     sent.delete(d.toLowerCase())
     sent.delete(normStr(d))
   }
-  const ok = credKey(o)
+  const ok = principalCredKey(o)
   const reads = graph.exchanges.filter(
     g =>
       g.isReadOperation &&
@@ -767,7 +767,7 @@ export function ownerWriteStateDelta(graph: EvidenceFactGraph, o: FactExchange, 
       g.canonicalActor === o.canonicalActor &&
       g.tenant === o.tenant &&
       ok !== '' &&
-      credKey(g) === ok &&
+      principalCredKey(g) === ok &&
       g.transport === 'rest' &&
       bindEvidence([{ dimension: 'origin', claim: o.origin, citation: g.origin }]).bound &&
       basePath(g.pathAndQuery) === basePath(o.pathAndQuery) &&

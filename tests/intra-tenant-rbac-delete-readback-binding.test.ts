@@ -13,8 +13,19 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1'
-const ownerA = { actorPersona: 'org-a:owner', actorTenant: 'org-a', actorRole: 'owner' } as const
-const memberA = { actorPersona: 'org-a:member', actorTenant: 'org-a', actorRole: 'member' } as const
+// Each persona carries its own credential: the readback session binds by provable principal parity.
+const ownerA = {
+  actorPersona: 'org-a:owner',
+  actorTenant: 'org-a',
+  actorRole: 'owner',
+  requestHeaders: { authorization: 'Bearer org-a-owner-session' },
+} as const
+const memberA = {
+  actorPersona: 'org-a:member',
+  actorTenant: 'org-a',
+  actorRole: 'member',
+  requestHeaders: { authorization: 'Bearer org-a-member-session' },
+} as const
 const ex = (
   o: Partial<IntraTenantRbacExchange> &
     Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,

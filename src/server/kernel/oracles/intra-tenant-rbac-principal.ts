@@ -32,7 +32,7 @@ import {
   outcomeIsOk,
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
-import { credKey } from '../support/request-credentials.ts'
+import { principalCredParity } from '../support/request-credentials.ts'
 import { requestTokens } from './intra-tenant-rbac-helpers.ts'
 import { sameDecodedOperation } from './intra-tenant-rbac-readback.ts'
 import { normStr } from '../support/tenant-identity.ts'
@@ -256,21 +256,19 @@ function peerResponses(
   all: readonly FactExchange[],
   scope: PeerScope,
 ): FactExchange[] {
-  const fk = credKey(f)
   return all.filter(g => {
     if (g.exchangeId === f.exchangeId || g.origin !== f.origin || g.tenant !== f.tenant)
       return false
     if (!isHttp2xx(g.status) || !outcomeIsOk(foldOutcome(g))) return false
-    const gk = credKey(g)
+    // Principal credentials, sealed custody atoms first: a scrubbed / masked / one-sided plane is never a peer or self.
+    const parity = principalCredParity(g, f)
     const peer =
-      g.canonicalActor !== null &&
-      g.canonicalActor !== f.canonicalActor &&
-      (fk.length === 0 || gk !== fk)
+      g.canonicalActor !== null && g.canonicalActor !== f.canonicalActor && parity === 'distinct'
     if (scope === 'endpoint')
       return peer && g.method === f.method && g.pathAndQuery === f.pathAndQuery
     if (scope === 'template') return peer && sameTemplateRead(f, g)
     return (
-      g.canonicalActor === f.canonicalActor && fk.length > 0 && gk === fk && sameTemplateRead(f, g)
+      g.canonicalActor === f.canonicalActor && parity === 'same' && sameTemplateRead(f, g)
     )
   })
 }
@@ -620,10 +618,9 @@ export function guarded401DenialGap(
     !nonCredHeadersMatch(mem, pf)
   )
     return '(d) post-denial probe 2xx with matching non-credential headers required'
-  const mk = credKey(mem)
   const self = (f: FactExchange): boolean =>
     (mem.canonicalActor !== null && f.canonicalActor === mem.canonicalActor) ||
-    (mk.length > 0 && credKey(f) === mk)
+    principalCredParity(f, mem) === 'same'
   // A same-principal redirect (3xx / redirect header) is a GET-shaped re-auth (magic link, SSO callback): fail closed.
   const redir = (f: FactExchange): boolean =>
     outcomeIsRedirect(foldStatus(f.status)) ||

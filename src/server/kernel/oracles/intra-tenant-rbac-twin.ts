@@ -28,8 +28,7 @@ import {
 } from '../support/typed-outcome.ts'
 import { collectSubjectIds } from '../support/rbac-premise-helpers.ts'
 import { containsToken } from '../support/rbac-role-rank.ts'
-import { credKey } from '../support/request-credentials.ts'
-import { extractTargetHint } from './intra-tenant-rbac-helpers.ts'
+import { extractTargetHint, type PrincipalRelation } from './intra-tenant-rbac-helpers.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import { safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import { sealedRequestOf } from '../support/tenancy-visibility-helpers.ts'
@@ -147,6 +146,7 @@ function twinMint(
   by: FactExchange,
   wraps: number,
   self: ReadonlySet<string>,
+  principals: PrincipalRelation,
 ) {
   const m = graph.exchanges.find(f => mentions(f, id))
   if (
@@ -176,8 +176,8 @@ function twinMint(
       mentions(f, id) &&
       v.mayLieIn(f, m, by, []),
   )
-  const mk = credKey(m)
-  return !touched && (!mk || mk !== credKey(pf)) ? m : null
+  // A provably distinct principal (host fingerprint or credential); a scrubbed / masked plane proves nothing.
+  return !touched && principals.distinct(m, pf) ? m : null
 }
 
 const RPC_TRANSPORTS: ReadonlySet<string> = new Set(['trpc', 'graphql', 'next-action'])
@@ -225,6 +225,7 @@ function evaluateRpcTwin(
   pf: FactExchange,
   tenant: string,
   ident: ReadonlySet<string>,
+  principals: PrincipalRelation,
 ): DisposableTwinResult {
   const sameOp =
     disposableTwinProbe(pf) &&
@@ -257,8 +258,8 @@ function evaluateRpcTwin(
     return no('disposable_twin_entity_collision')
   // Both fixtures: fresh mints of ONE shared create operation (distinct from the probed mutation itself).
   const self = withoutIds(ident, tp, tt),
-    mp = twinMint(graph, v, sp, tp, tenant, pf, privF, 4, self),
-    mt = twinMint(graph, v, sp, tt, tenant, pf, pf, 4, self)
+    mp = twinMint(graph, v, sp, tp, tenant, pf, privF, 4, self, principals),
+    mt = twinMint(graph, v, sp, tt, tenant, pf, pf, 4, self, principals)
   const attested =
     mp !== null &&
     mt !== null &&
@@ -282,13 +283,14 @@ export function evaluateDisposableTwin(
   tenant: string,
   /** H3-P11: `proberIdentityValues` of the probe (`null`: unproven, fail closed). */
   ident: ReadonlySet<string> | null,
+  principals: PrincipalRelation,
 ): DisposableTwinResult {
   // C60: host order of every graph exchange through one seal (a refused seal attests nothing); C84-W1: sealed outcomes.
   const v = sealFactCustodyView(graph.exchanges),
     sp = projectFactEvidence(graph.exchanges, sealLiveEvidenceView)
   // H3-P11: an unproven prober identity may name either fixture (fail closed).
   if (v === null || sp === null || ident === null) return no('disposable_twin_unattested')
-  if (pf.transport !== 'rest') return evaluateRpcTwin(graph, v, sp, privF, pf, tenant, ident)
+  if (pf.transport !== 'rest') return evaluateRpcTwin(graph, v, sp, privF, pf, tenant, ident, principals)
   // extractTargetHint reads only `.path`.
   const hp = extractTargetHint(priv as Ex, privF),
     ht = extractTargetHint(probe as Ex, pf)
@@ -323,8 +325,8 @@ export function evaluateDisposableTwin(
   const inCol = (m: FactExchange | null) => m !== null && segs(m.pathAndQuery)?.join('/') === col
   const self = withoutIds(ident, tp, tt)
   const attested =
-    inCol(twinMint(graph, v, sp, tp, tenant, pf, privF, 1, self)) &&
-    inCol(twinMint(graph, v, sp, tt, tenant, pf, pf, 1, self))
+    inCol(twinMint(graph, v, sp, tp, tenant, pf, privF, 1, self, principals)) &&
+    inCol(twinMint(graph, v, sp, tt, tenant, pf, pf, 1, self, principals))
   return attested ? { ok: true, targetId: tt, privId: tp } : no('disposable_twin_unattested')
 }
 
@@ -333,7 +335,12 @@ export function evaluateDisposableTwin(
  * or the attacker's view). BH66: both on the probe's origin (another origin's 404 proves nothing). Shared by the twin and
  * static delete-effect readbacks.
  */
-const custodySession = (bFact: FactExchange, aFact: FactExchange, pf: FactExchange): boolean => {
+const custodySession = (
+  bFact: FactExchange,
+  aFact: FactExchange,
+  pf: FactExchange,
+  principals: PrincipalRelation,
+): boolean => {
   if (
     !bFact.isReadOperation ||
     !ok2xx(bFact) ||
@@ -341,14 +348,13 @@ const custodySession = (bFact: FactExchange, aFact: FactExchange, pf: FactExchan
     aFact.origin !== pf.origin
   )
     return false
-  const who = bFact.canonicalActor,
-    k = credKey(bFact)
+  const who = bFact.canonicalActor
   return !(
     who === null ||
     who !== aFact.canonicalActor ||
-    k !== credKey(aFact) ||
+    !principals.same(bFact, aFact) ||
     who === pf.canonicalActor ||
-    (k && k === credKey(pf))
+    !principals.distinct(bFact, pf)
   )
 }
 
@@ -361,8 +367,9 @@ export const twinReadbackBound = (
   aFact: FactExchange,
   pf: FactExchange,
   t: { targetId: string; privId: string },
+  principals: PrincipalRelation,
 ): boolean => {
-  if (!custodySession(bFact, aFact, pf)) return false
+  if (!custodySession(bFact, aFact, pf, principals)) return false
   if (pf.transport !== 'rest') {
     return (
       reqMentions(bFact, t.targetId) === true &&
@@ -396,8 +403,9 @@ export const deleteReadbackBound = (
   pf: FactExchange,
   targetId: string | null,
   orgDelete: boolean,
+  principals: PrincipalRelation,
 ): boolean => {
-  if (!custodySession(bFact, aFact, pf)) return false
+  if (!custodySession(bFact, aFact, pf, principals)) return false
   if (pf.transport !== 'rest')
     return (
       targetId !== null &&
