@@ -33,7 +33,8 @@ const SOFT_LEASE_HEADING = '## File Area Hint (Soft Lease; Hard Fence Below)'
 const HARD_FENCE_GLOBS = [...KERNEL_FENCE_GLOBS, '.agents/**', 'AGENTS.md', 'CLAUDE.md']
 
 /** A brief's manual lease section, or an earlier host section (re-injection replaces it in place). */
-const MANUAL_LEASE_HEADING = /^(#{1,6})[ \t]+(?:Strictly Scoped File Lease|File Area Hint \(Soft Lease)\b/i
+const MANUAL_LEASE_HEADING =
+  /^(#{1,6})[ \t]+(?:Strictly Scoped File Lease|File Area Hint \(Soft Lease)\b/i
 const ANY_HEADING = /^(#{1,6})[ \t]+\S/
 const FENCE = /^[ \t]*(```|~~~)/
 const BULLET = /^[ \t]*[-*+][ \t]+(.*\S)[ \t]*$/

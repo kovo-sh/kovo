@@ -41,7 +41,9 @@ export function isHardFencedPath(raw: string): boolean {
   return fenced(path) || fenced(`${path.replace(/\/+$/, '')}/x`)
 }
 
-export type LeaseWidenJobResult = { kind: 'result'; text: string } | { kind: 'missing'; reason: string }
+export type LeaseWidenJobResult =
+  | { kind: 'result'; text: string }
+  | { kind: 'missing'; reason: string }
 
 export type LeaseWidenDecision =
   | { kind: 'not-applicable' }
@@ -50,7 +52,13 @@ export type LeaseWidenDecision =
   | { kind: 'no-request' }
   | { kind: 'hard-fence'; requested: string[]; fenced: string[] }
   | { kind: 'refused'; requested: string[]; reason: string; rejected: P0WidenRejection[] }
-  | { kind: 'widen'; requested: string[]; added: string[]; lease: string[]; rejected: P0WidenRejection[] }
+  | {
+      kind: 'widen'
+      requested: string[]
+      added: string[]
+      lease: string[]
+      rejected: P0WidenRejection[]
+    }
 
 export interface LeaseWidenRowFacts {
   stream: string
@@ -72,7 +80,8 @@ export function decideLeaseWiden(
   lease: readonly string[],
   deps: LeaseWidenDecideDeps,
 ): LeaseWidenDecision {
-  if (row.mode !== 'implement' || row.detail !== NO_COMMITS_DETAIL) return { kind: 'not-applicable' }
+  if (row.mode !== 'implement' || row.detail !== NO_COMMITS_DETAIL)
+    return { kind: 'not-applicable' }
   if (p0IdOfStream(row.stream) !== null) return { kind: 'p0-supervised' }
   if (!row.log) return { kind: 'no-result', reason: 'row has no job log' }
   const result = deps.readResult(row.log)
@@ -90,7 +99,8 @@ export function decideLeaseWiden(
     isAgentDoc: isAgentDocPath,
     inLease: deps.inLease,
   })
-  if (plan.kind === 'refused') return { kind: 'refused', requested, reason: plan.reason, rejected: plan.rejected }
+  if (plan.kind === 'refused')
+    return { kind: 'refused', requested, reason: plan.reason, rejected: plan.rejected }
   return { kind: 'widen', requested, added: plan.added, lease: plan.lease, rejected: plan.rejected }
 }
 
@@ -197,7 +207,10 @@ export async function retryLeaseWiden<
     const line = leaseWidenLine(row.stream, decision)
     if (line) deps.say(line)
     if (decision.kind === 'hard-fence') {
-      out[i] = { ...row, detail: `${NO_COMMITS_DETAIL} lease-widen-needed=${pathList(decision.requested)}` }
+      out[i] = {
+        ...row,
+        detail: `${NO_COMMITS_DETAIL} lease-widen-needed=${pathList(decision.requested)}`,
+      }
       changed = true
       continue
     }
@@ -208,15 +221,26 @@ export async function retryLeaseWiden<
     writeFileSync(promptFile, brief, { mode: 0o600 })
     const retryJob: J = { ...job, promptFile }
     if (!deps.lintBrief(retryJob)) {
-      deps.say(`[kovo-dispatch] LEASE_WIDEN_REFUSED job=${row.stream} reason="widened brief fails the brief lint"`)
+      deps.say(
+        `[kovo-dispatch] LEASE_WIDEN_REFUSED job=${row.stream} reason="widened brief fails the brief lint"`,
+      )
       continue
     }
     // Only a DAG node carries a lease; a lease-less single job just gets the widened brief.
-    const dag = opts.dag?.map(n => (n === node ? { ...n, job: retryJob, lease: decision.lease } : n))
-    const retryOpts: O = { ...opts, jobs: [retryJob], ...(dag ? { dag } : {}), noLeaseWidenRetry: true }
+    const dag = opts.dag?.map(n =>
+      n === node ? { ...n, job: retryJob, lease: decision.lease } : n,
+    )
+    const retryOpts: O = {
+      ...opts,
+      jobs: [retryJob],
+      ...(dag ? { dag } : {}),
+      noLeaseWidenRetry: true,
+    }
     const next = await deps.rerun(retryOpts)
     if (next.kind === 'refused') {
-      deps.say(`[kovo-dispatch] LEASE_WIDEN_REFUSED job=${row.stream} reason=${JSON.stringify(next.reason)}`)
+      deps.say(
+        `[kovo-dispatch] LEASE_WIDEN_REFUSED job=${row.stream} reason=${JSON.stringify(next.reason)}`,
+      )
       continue
     }
     deps.say(`[kovo-dispatch] LEASE_WIDEN_RETRY_DONE job=${row.stream} exit=${next.row.exit}`)
