@@ -7,7 +7,15 @@
  */
 import { describe, it, beforeEach, afterEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { createWorkerSessionTracker } from '../scripts/lib/kovo-dispatch-resume.mts'
@@ -23,7 +31,14 @@ import {
 
 const SID = '0f8fad5b-d9cb-469f-a165-70867728950e'
 const STREAM = 'feat-remote-resume'
-const CLAUDE_ARGS = ['-p', '--output-format', 'stream-json', '--no-session-persistence', '--model', 'opus']
+const CLAUDE_ARGS = [
+  '-p',
+  '--output-format',
+  'stream-json',
+  '--no-session-persistence',
+  '--model',
+  'opus',
+]
 const UNAVAILABLE = 75
 
 let root: string
@@ -33,7 +48,11 @@ const say = (l: string) => void lines.push(l)
 
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-remote-session-')))
-  env = { HOME: join(root, 'home'), CLAUDE_CONFIG_DIR: join(root, 'claude'), KOVO_STATE_DIR: join(root, 'state') }
+  env = {
+    HOME: join(root, 'home'),
+    CLAUDE_CONFIG_DIR: join(root, 'claude'),
+    KOVO_STATE_DIR: join(root, 'state'),
+  }
   lines = []
 })
 afterEach(() => rmSync(root, { recursive: true, force: true }))
@@ -97,22 +116,37 @@ describe('remote worker-exec session custody', () => {
     assert.deepEqual(argv.slice(3, 5), ['--resume', SID])
     assert.ok(lines.some(l => l.includes('REMOTE_SESSION_STAGED') && l.includes('rerooted=true')))
     const stored = readFileSync(join(remoteSessionStoreDir(STREAM, env), `${SID}.jsonl`), 'utf8')
-    assert.equal(stored.includes('kovo-remote-AAAAAA'), false, 'every old-cwd reference now names the new worktree')
+    assert.equal(
+      stored.includes('kovo-remote-AAAAAA'),
+      false,
+      'every old-cwd reference now names the new worktree',
+    )
     assert.equal(stored.trim().split('\n').length, 2)
   })
 
   it('a resume whose transcript is not on this node falls back to a fresh session', () => {
     const { argv } = remoteRun('resume', worktree('kovo-remote-CCCCCC'))
     assert.deepEqual(argv.slice(3, 5), ['--session-id', SID])
-    assert.ok(lines.some(l => /REPAIR_RESUME_FALLBACK job=feat-remote-resume reason=session_gone node=node-b/.test(l)))
+    assert.ok(
+      lines.some(l =>
+        /REPAIR_RESUME_FALLBACK job=feat-remote-resume reason=session_gone node=node-b/.test(l),
+      ),
+    )
   })
 
   it('sweeps other streams idle past the TTL, never the running one', () => {
     const stale = remoteSessionStoreDir('old-stream', env)
     mkdirSync(stale, { recursive: true })
     openWorkerExecSession({
-      implement: true, remote: true, claude: true, env: { ...env, KOVO_JOB_SESSION: `fresh:${SID}` },
-      node: 'node-b', worktree: worktree('w'), stream: STREAM, say, nowMs: Date.now() + REMOTE_SESSION_TTL_MS + 1000,
+      implement: true,
+      remote: true,
+      claude: true,
+      env: { ...env, KOVO_JOB_SESSION: `fresh:${SID}` },
+      node: 'node-b',
+      worktree: worktree('w'),
+      stream: STREAM,
+      say,
+      nowMs: Date.now() + REMOTE_SESSION_TTL_MS + 1000,
     })
     assert.equal(existsSync(stale), false)
     assert.ok(lines.some(l => l.includes('REMOTE_SESSION_SWEPT node=node-b streams=old-stream')))
@@ -146,8 +180,14 @@ function tracker(ports: Partial<RemoteSessionPorts>, calls: Calls) {
 }
 
 const planJob = () => ({
-  stream: STREAM, mode: 'implement', model: 'opus', branch: `agents/${STREAM}`, autoMerge: true,
-  baseSha: 'a'.repeat(40), local: { worktree: join(root, 'coord-wt') }, runBatchJob: { cmd: 'exec node worker-exec' },
+  stream: STREAM,
+  mode: 'implement',
+  model: 'opus',
+  branch: `agents/${STREAM}`,
+  autoMerge: true,
+  baseSha: 'a'.repeat(40),
+  local: { worktree: join(root, 'coord-wt') },
+  runBatchJob: { cmd: 'exec node worker-exec' },
 })
 
 /** A dispatched remote job: armed, run on node-b (its worker-exec log carries the marker), observed. */
@@ -155,24 +195,45 @@ function dispatchedRemote(t: ReturnType<typeof tracker>) {
   const plan = { repoRoot: root, jobs: [planJob()] }
   t.arm(plan)
   const sessionId = /KOVO_JOB_SESSION=fresh:([0-9a-f-]+)/.exec(plan.jobs[0].runBatchJob.cmd)?.[1]
-  assert.ok(sessionId, 'the remote job command carries the session env line (no KOVO_POOL_REMOTE guard)')
+  assert.ok(
+    sessionId,
+    'the remote job command carries the session env line (no KOVO_POOL_REMOTE guard)',
+  )
   const log = join(root, 'job.log')
-  const marker = { kind: 'remote', sessionId, node: 'node-b', stream: STREAM, remoteWorktreeDir: '/n/wt', storeFile: '/n/s' }
-  writeFileSync(log, `[kovo-dispatch] WORKER_SESSION b64=${Buffer.from(JSON.stringify(marker)).toString('base64')}\n`)
+  const marker = {
+    kind: 'remote',
+    sessionId,
+    node: 'node-b',
+    stream: STREAM,
+    remoteWorktreeDir: '/n/wt',
+    storeFile: '/n/s',
+  }
+  writeFileSync(
+    log,
+    `[kovo-dispatch] WORKER_SESSION b64=${Buffer.from(JSON.stringify(marker)).toString('base64')}\n`,
+  )
   t.observe({ name: STREAM, node: 'node-b', logPath: log })
   return sessionId
 }
 
-const ledger = () => JSON.parse(readFileSync(join(env.KOVO_STATE_DIR, 'dispatch-jobs', `${STREAM}.json`), 'utf8'))
+const ledger = () =>
+  JSON.parse(readFileSync(join(env.KOVO_STATE_DIR, 'dispatch-jobs', `${STREAM}.json`), 'utf8'))
 const repairOpts = () => ({ jobs: [{ stream: STREAM }], pool: 'auto' })
 
 function recorder(calls: Calls, exit = 0, t?: ReturnType<typeof tracker>) {
-  return async (opts: { pool?: string }, session: { sessionId: string } | null, pinNode: string | null) => {
+  return async (
+    opts: { pool?: string },
+    session: { sessionId: string } | null,
+    pinNode: string | null,
+  ) => {
     calls.runs.push({ pool: opts.pool, session: session?.sessionId ?? null, pinNode })
     if (t && session) {
       const plan = t.pin({ jobs: [planJob()] }, { kind: 'resume', sessionId: session.sessionId })
       t.arm({ repoRoot: root, ...plan })
-      assert.match(plan.jobs[0].runBatchJob.cmd, new RegExp(`KOVO_JOB_SESSION=resume:${session.sessionId}`))
+      assert.match(
+        plan.jobs[0].runBatchJob.cmd,
+        new RegExp(`KOVO_JOB_SESSION=resume:${session.sessionId}`),
+      )
     }
     return { rows: [{ exit: session ? exit : 0 }] }
   }
@@ -186,21 +247,46 @@ describe('dispatcher: remote session ledger + pinned repair', () => {
     const rec = ledger()
     assert.deepEqual(
       { ...rec.session, node: rec.node, stream: rec.stream },
-      { kind: 'remote', sessionId: sid, node: 'node-b', stream: STREAM, remoteWorktreeDir: '/n/wt', storeFile: '/n/s' },
+      {
+        kind: 'remote',
+        sessionId: sid,
+        node: 'node-b',
+        stream: STREAM,
+        remoteWorktreeDir: '/n/wt',
+        storeFile: '/n/s',
+      },
     )
     assert.equal(typeof rec.updatedAt, 'string')
     await t.runRepair(repairOpts(), recorder(calls, 0, t))
     assert.deepEqual(calls.runs, [{ pool: 'remote', session: sid, pinNode: 'node-b' }])
-    assert.ok(lines.some(l => l.includes(`REPAIR_RESUME_SESSION job=${STREAM} session=${sid} node=node-b pool=remote`)))
+    assert.ok(
+      lines.some(l =>
+        l.includes(`REPAIR_RESUME_SESSION job=${STREAM} session=${sid} node=node-b pool=remote`),
+      ),
+    )
   })
 
   it('an offline pinned node falls back to a fresh worker on any node', async () => {
     const calls: Calls = { runs: [], drops: [] }
-    const t = tracker({ remoteNode: () => ({ kind: 'offline', reason: 'node node-b is parked: lifecycle_draining' }) }, calls)
+    const t = tracker(
+      {
+        remoteNode: () => ({
+          kind: 'offline',
+          reason: 'node node-b is parked: lifecycle_draining',
+        }),
+      },
+      calls,
+    )
     dispatchedRemote(t)
     await t.runRepair(repairOpts(), recorder(calls))
     assert.deepEqual(calls.runs, [{ pool: 'auto', session: null, pinNode: null }])
-    assert.ok(lines.some(l => /REPAIR_RESUME_FALLBACK job=\S+ reason=node_unreachable detail=".*lifecycle_draining"/.test(l)))
+    assert.ok(
+      lines.some(l =>
+        /REPAIR_RESUME_FALLBACK job=\S+ reason=node_unreachable detail=".*lifecycle_draining"/.test(
+          l,
+        ),
+      ),
+    )
   })
 
   it('a pinned node that takes no job, or a placement refusal, falls back without crashing', async () => {
@@ -209,14 +295,19 @@ describe('dispatcher: remote session ledger + pinned repair', () => {
     dispatchedRemote(t)
     const res = await t.runRepair(repairOpts(), recorder(calls, UNAVAILABLE))
     assert.equal(res.rows[0].exit, 0)
-    assert.deepEqual(calls.runs.map(r => r.pinNode), ['node-b', null])
+    assert.deepEqual(
+      calls.runs.map(r => r.pinNode),
+      ['node-b', null],
+    )
     assert.ok(lines.some(l => l.includes('reason=node_unreachable') && l.includes('took no job')))
     const refusing = async (o: { pool?: string }, s: unknown, pin: string | null) => {
       if (pin) throw new RangeError('agents/x has uncommitted edits')
       return recorder(calls)(o, null, pin)
     }
     await t.runRepair(repairOpts(), refusing)
-    assert.ok(lines.some(l => l.includes('reason=placement_refused') && l.includes('uncommitted edits')))
+    assert.ok(
+      lines.some(l => l.includes('reason=placement_refused') && l.includes('uncommitted edits')),
+    )
   })
 
   it("another dispatch's ledger record (different pid / branch) is never resumed", async () => {
@@ -227,7 +318,9 @@ describe('dispatcher: remote session ledger + pinned repair', () => {
     writeFileSync(file, JSON.stringify({ ...ledger(), branch: 'agents/other-base', pid: 1 }))
     await t.runRepair(repairOpts(), recorder(calls))
     assert.deepEqual(calls.runs, [{ pool: 'auto', session: null, pinNode: null }])
-    assert.ok(lines.some(l => l.includes('reason=session_gone') && l.includes("another dispatch's")))
+    assert.ok(
+      lines.some(l => l.includes('reason=session_gone') && l.includes("another dispatch's")),
+    )
   })
 
   it('terminal close drops the remote store on its node and settles the ledger', () => {
@@ -238,15 +331,20 @@ describe('dispatcher: remote session ledger + pinned repair', () => {
     t.close()
     assert.deepEqual(calls.drops, [`node-b:${STREAM}`])
     assert.equal(ledger().state.kind, 'failed')
-    assert.ok(lines.some(l => l.includes(`WORKER_SESSION_CLOSED job=${STREAM} state=failed session=removed`)))
+    assert.ok(
+      lines.some(l =>
+        l.includes(`WORKER_SESSION_CLOSED job=${STREAM} state=failed session=removed`),
+      ),
+    )
   })
 })
 
 describe('remoteSessionPorts', () => {
-  const registry = () => [
-    { name: 'node-b', local: false, host: 'b.lan', interactive: false },
-    { name: 'node-c', local: false, host: 'c.lan', interactive: false, state: 'draining' },
-  ] as never
+  const registry = () =>
+    [
+      { name: 'node-b', local: false, host: 'b.lan', interactive: false },
+      { name: 'node-c', local: false, host: 'c.lan', interactive: false, state: 'draining' },
+    ] as never
 
   it('judges placeability from the registry lifecycle and drops the store over one ssh call', () => {
     const spawned: { cmd: string; args: readonly string[] }[] = []
@@ -260,7 +358,10 @@ describe('remoteSessionPorts', () => {
     assert.equal(ports.remoteNode('gone').kind, 'offline')
     assert.equal(ports.dropRemoteSession('node-b', STREAM), null)
     assert.deepEqual(spawned[0].args.slice(-2), ['b.lan', remoteSessionDropCommand(STREAM)])
-    assert.equal(remoteSessionDropCommand(STREAM), `rm -rf -- "$HOME"/.cache/kovo/worker-sessions/'${STREAM}'`)
+    assert.equal(
+      remoteSessionDropCommand(STREAM),
+      `rm -rf -- "$HOME"/.cache/kovo/worker-sessions/'${STREAM}'`,
+    )
     assert.throws(() => remoteSessionDropCommand('../etc'))
   })
 })

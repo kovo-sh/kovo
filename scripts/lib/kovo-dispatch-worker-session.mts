@@ -52,7 +52,7 @@ const STREAM_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
  * A remote stream store idle this long is swept by the next remote job on that node. A dispatcher's repair rounds
  * re-stash within hours; only a killed dispatcher (never settled, so never dropped over ssh) leaves one this old.
  */
-export const REMOTE_SESSION_TTL_MS = 24 * 60 * 60 * 1000
+export const REMOTE_SESSION_TTL_MS = 24 * 60 * 60 * 1000 // kovo-cap: physical:REMOTE_SESSION_STORE_TTL
 /** Connect + run ceiling of the terminal remote store drop (one `rm -rf` over ssh). */
 const DROP_SSH_TIMEOUT_MS = 15_000
 
@@ -385,13 +385,16 @@ export function remoteSessionPorts(i: {
   readonly spawnSync?: SpawnSyncLike
 }): RemoteSessionPorts {
   const find = (name: string) => i.registry().find(n => !n.local && n.name === name) ?? null
-  const spawn = i.spawnSync ?? (nodeSpawnSync as unknown as SpawnSyncLike)
+  const spawn: SpawnSyncLike = i.spawnSync ?? ((cmd, args, o) => nodeSpawnSync(cmd, args, o))
   return {
     remoteNode(name) {
       const n = find(name)
-      if (!n) return { kind: 'offline', reason: `node ${name} is not a remote node in the pool registry` }
+      if (!n)
+        return { kind: 'offline', reason: `node ${name} is not a remote node in the pool registry` }
       const parked = partitionByLifecycle([n]).parked[0]
-      return parked ? { kind: 'offline', reason: `node ${name} is parked: ${parked.reason}` } : { kind: 'online' }
+      return parked
+        ? { kind: 'offline', reason: `node ${name} is parked: ${parked.reason}` }
+        : { kind: 'online' }
     },
     dropRemoteSession(node, stream) {
       const n = find(node)
@@ -408,7 +411,10 @@ export function remoteSessionPorts(i: {
         timeout: DROP_SSH_TIMEOUT_MS,
       })
       if (r.status === 0) return null
-      const why = String(r.stderr ?? '').trim().split('\n')[0] || r.error?.message
+      const why =
+        String(r.stderr ?? '')
+          .trim()
+          .split('\n')[0] || r.error?.message
       return why || `exit ${r.status}`
     },
   }

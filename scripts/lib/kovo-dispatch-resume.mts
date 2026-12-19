@@ -105,7 +105,9 @@ type ResumeOutcome =
       readonly sessionId: string
       readonly node: string
       /** `local`: the coordinator worktree; `remote`: the store on `node` (the repair worktree is re-cut there). */
-      readonly at: { readonly kind: 'local'; readonly worktreePath: string } | { readonly kind: 'remote' }
+      readonly at:
+        | { readonly kind: 'local'; readonly worktreePath: string }
+        | { readonly kind: 'remote' }
     }
   | { readonly kind: 'session_gone'; readonly reason: string }
   | { readonly kind: 'node_unreachable'; readonly reason: string }
@@ -227,7 +229,11 @@ interface RepairResult {
   readonly rows: readonly { readonly exit: number | null }[]
 }
 /** One repair dispatch: `pinNode` restricts a remote run to that pool node (null = normal placement). */
-type RepairRun<O, R> = (opts: O, session: WorkerSession | null, pinNode: string | null) => Promise<R>
+type RepairRun<O, R> = (
+  opts: O,
+  session: WorkerSession | null,
+  pinNode: string | null,
+) => Promise<R>
 type FallbackReason = 'session_gone' | 'node_unreachable' | 'placement_refused'
 
 /** Whether `job` runs a persisted Claude session: an auto-merging implement job, or a pinned resume. */
@@ -243,7 +249,11 @@ const sessionLine = (s: WorkerSession) =>
 function resolveResume(
   stream: string,
   t: Tracked,
-  deps: { readonly env: Env; readonly localDisabled: () => boolean; readonly remote: RemoteSessionPorts },
+  deps: {
+    readonly env: Env
+    readonly localDisabled: () => boolean
+    readonly remote: RemoteSessionPorts
+  },
 ): ResumeOutcome {
   const read = readJobRecord(stream, deps.env)
   if (read.kind === 'missing')
@@ -266,7 +276,12 @@ function resolveResume(
       return { kind: 'session_gone', reason: `remote store is keyed to stream ${session.stream}` }
     const at = deps.remote.remoteNode(session.node)
     if (at.kind === 'offline') return { kind: 'node_unreachable', reason: at.reason }
-    return { kind: 'resumed', sessionId: session.sessionId, node: session.node, at: { kind: 'remote' } }
+    return {
+      kind: 'resumed',
+      sessionId: session.sessionId,
+      node: session.node,
+      at: { kind: 'remote' },
+    }
   }
   if (deps.localDisabled())
     return {
@@ -446,7 +461,10 @@ export function createWorkerSessionTracker(deps: {
         if (t) t.lastRow = r
       }
     },
-    async runRepair<O extends RepairOpts, R extends RepairResult>(o: O, run: RepairRun<O, R>): Promise<R> {
+    async runRepair<O extends RepairOpts, R extends RepairResult>(
+      o: O,
+      run: RepairRun<O, R>,
+    ): Promise<R> {
       const stream = o.jobs[0]?.stream ?? ''
       const fresh = (reason: FallbackReason, detail: string) => {
         say(
@@ -469,7 +487,10 @@ export function createWorkerSessionTracker(deps: {
           return run({ ...o, pool: 'local' }, session, null)
         case 'remote': {
           if (o.pool === 'local')
-            return fresh('node_unreachable', `repair pool is local; the session lives on node ${outcome.node}`)
+            return fresh(
+              'node_unreachable',
+              `repair pool is local; the session lives on node ${outcome.node}`,
+            )
           say(`${resumed} pool=remote pinned ${brief}`)
           let res: R
           try {
@@ -479,7 +500,10 @@ export function createWorkerSessionTracker(deps: {
             return fresh('placement_refused', errText(err))
           }
           if (!res.rows.some(r => r.exit === deps.unavailableExit)) return res
-          return fresh('node_unreachable', `pinned node ${outcome.node} took no job (pool unavailable)`)
+          return fresh(
+            'node_unreachable',
+            `pinned node ${outcome.node} took no job (pool unavailable)`,
+          )
         }
         default:
           return assertNever(outcome.at)
