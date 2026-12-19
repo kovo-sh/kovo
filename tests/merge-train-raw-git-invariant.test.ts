@@ -9,7 +9,11 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { createRepoContext, type FixtureFiles, runInvariants } from '../scripts/check-repo-invariants.mts'
+import {
+  createRepoContext,
+  type FixtureFiles,
+  runInvariants,
+} from '../scripts/check-repo-invariants.mts'
 import { invariant } from '../scripts/static-invariants/merge-train-raw-git.mts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
