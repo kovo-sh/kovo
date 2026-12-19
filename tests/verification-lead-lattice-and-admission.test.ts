@@ -39,6 +39,8 @@ import {
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ORACLES_DIR = join(REPO_ROOT, 'src/server/kernel/oracles')
+/** Kernel support modules (shared reject helpers / reason tables the oracles call into): scanned with the oracles. */
+const SUPPORT_DIR = join(REPO_ROOT, 'src/server/kernel/support')
 
 // ------------------------------------------------------------------------------------------------
 // AST totality
@@ -59,18 +61,52 @@ const REJECT_CALLEES: Readonly<Record<string, number>> = {
 }
 const CODE_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
 
-/** Reject-code literals of one source: reject-helper call arguments + snake_case keys of reason-description tables. */
+/**
+ * Reject-helper names whose EVERY same-file declaration is annotated `: never`: a throw helper carries an internal
+ * control-flow tag (e.g. a response decoder's `undecodable` / `truncated` projection), never a verdict code.
+ */
+function neverReturningCallees(sf: ts.SourceFile): Set<string> {
+  const decls = new Map<string, boolean[]>()
+  const visit = (n: ts.Node): void => {
+    const fn =
+      ts.isFunctionDeclaration(n) && n.name
+        ? { name: n.name.text, node: n }
+        : ts.isVariableDeclaration(n) &&
+            ts.isIdentifier(n.name) &&
+            n.initializer &&
+            (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer))
+          ? { name: n.name.text, node: n.initializer }
+          : null
+    if (fn && Object.hasOwn(REJECT_CALLEES, fn.name))
+      decls.set(fn.name, [
+        ...(decls.get(fn.name) ?? []),
+        fn.node.type?.kind === ts.SyntaxKind.NeverKeyword,
+      ])
+    ts.forEachChild(n, visit)
+  }
+  visit(sf)
+  // Fail closed on shadowing: a name is skipped only when every same-file declaration of it is `never`.
+  return new Set([...decls].filter(([, never]) => never.every(Boolean)).map(([name]) => name))
+}
+
+/**
+ * Reject-code literals of one source: reject-helper call arguments (never a `: never` throw helper's tag) + snake_case
+ * keys of reason-description tables (code -> prose). A table whose values are themselves code-shaped (obligation ->
+ * code, gap reason -> kind, oracle -> family) is an enum map whose keys are domain vocabulary, not reject codes.
+ */
 function rejectLiteralsOf(
   file: string,
   text: string,
   out: Map<string, string>,
 ): Map<string, string> {
   const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true)
+  const throwHelpers = neverReturningCallees(sf)
   const visit = (n: ts.Node): void => {
     if (
       ts.isCallExpression(n) &&
       ts.isIdentifier(n.expression) &&
-      Object.hasOwn(REJECT_CALLEES, n.expression.text)
+      Object.hasOwn(REJECT_CALLEES, n.expression.text) &&
+      !throwHelpers.has(n.expression.text)
     ) {
       const arg = n.arguments[REJECT_CALLEES[n.expression.text]!]
       if (arg && ts.isStringLiteralLike(arg) && CODE_RE.test(arg.text) && arg.text !== 'confirmed')
@@ -81,7 +117,8 @@ function rejectLiteralsOf(
       ts.isIdentifier(n.name) &&
       n.name.text.includes('_') &&
       CODE_RE.test(n.name.text) &&
-      ts.isStringLiteralLike(n.initializer)
+      ts.isStringLiteralLike(n.initializer) &&
+      !CODE_RE.test(n.initializer.text)
     )
       out.set(n.name.text, file)
     ts.forEachChild(n, visit)
@@ -90,11 +127,20 @@ function rejectLiteralsOf(
   return out
 }
 
-/** Every reject-code literal across the kernel oracles, per file basename. */
+const tsFilesOf = (dir: string): string[] => readdirSync(dir).filter(f => f.endsWith('.ts'))
+
+/**
+ * Every reject-code literal across the kernel oracles (keyed by file basename) and `src/server/kernel/support/` (keyed
+ * `kernel/support/<basename>`, so a support module never shadows an oracle's live-shim inheritance).
+ */
 function kernelOracleRejectLiterals(): Map<string, Map<string, string>> {
   const out = new Map<string, Map<string, string>>()
-  for (const file of readdirSync(ORACLES_DIR).filter(f => f.endsWith('.ts')))
+  for (const file of tsFilesOf(ORACLES_DIR))
     out.set(file, rejectLiteralsOf(file, readFileSync(join(ORACLES_DIR, file), 'utf8'), new Map()))
+  for (const file of tsFilesOf(SUPPORT_DIR)) {
+    const key = `kernel/support/${file}`
+    out.set(key, rejectLiteralsOf(key, readFileSync(join(SUPPORT_DIR, file), 'utf8'), new Map()))
+  }
   return out
 }
 
@@ -135,6 +181,11 @@ function liveShimMovedOracleLiterals(): Map<string, Set<string>> {
 
 test('lattice is total over every kernel oracle reject literal; unknown codes fail safe to inconclusive', () => {
   const perFile = kernelOracleRejectLiterals()
+  const supportFiles = tsFilesOf(SUPPORT_DIR).map(f => `kernel/support/${f}`)
+  assert.ok(
+    supportFiles.length > 0 && supportFiles.every(f => perFile.has(f)),
+    'kernel/support is scanned',
+  )
   const codes = new Set([...perFile.values()].flatMap(m => [...m.keys()]))
   assert.ok(codes.size > 300, `extractor found only ${codes.size} literals`)
   const moved = liveShimMovedOracleLiterals()

@@ -76,6 +76,7 @@ const SEALED_ROW = {
   markerCol: 'body',
   pk: 'n-48213',
   fkParents: [{ fkCol: 'folder_id', parentTable: 'folders', parentPkCol: 'id', parentPk: 'f-9' }],
+  ownerFkWalk: 'owned',
 } satisfies PersonaPlantedRow
 
 function personaOf(

@@ -26,6 +26,7 @@ import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts
 import { sanitizeKernelInputSnapshotWith } from './kis-sanitize.ts'
 import {
   decodeKisPlantedRow, encodeKisPlantedRow, KIS_PLANTED_ROW_CUSTODY_TAG, kernelPlantedRowOf, liveMintPlantedRowSlot,
+  type KisPlantedRowFields,
 } from './kis-planted-row-codec.ts'
 import {
   hydrateOobCustodyMacCustody, isKisOobCustodyCapsule, oobCapsuleCanaryValues, sealOobCustodyMacCustody,
@@ -102,6 +103,8 @@ export interface KisCanary {
   readonly plantedRow?: { readonly table: string; readonly pk: string }
   /** C106 slot tag (`kis-planted-row-codec.ts`): `custody`; absent on row-less and legacy SWEEP2 (`legacy_pk_only`) rows. */
   readonly plantedRowSlot?: typeof KIS_PLANTED_ROW_CUSTODY_TAG
+  /** OB-W1B sealed owner-FK walk (`kis-planted-row-codec.ts`): `owned` exactly on `custody` slots. */
+  readonly plantedRowOwnerFk?: KisPlantedRowFields['plantedRowOwnerFk']
 }
 /** The kernel planted row of a parsed capsule canary (parse already refused every undecodable slot). */
 const kernelRowOfCanary = (c: KisCanary) => {

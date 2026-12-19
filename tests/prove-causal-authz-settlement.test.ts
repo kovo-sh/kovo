@@ -244,7 +244,13 @@ describe('armCausalTenancyDelta: host producers -> live kernel.evaluateCausalPro
 const SEEDED = '/api/notes/41'
 const PLANT = 'kv9c4e1a7f3b8d2065e1c9a4f7b3d8e2a6'
 /** Sealed custody columns of the planted `notes` row (a legacy `{ table, pk }` handle never attests custody). */
-const SEALED_NOTE = { table: 'notes', pkCol: 'id', markerCol: 'body', fkParents: [] }
+const SEALED_NOTE = {
+  table: 'notes',
+  pkCol: 'id',
+  markerCol: 'body',
+  fkParents: [],
+  ownerFkWalk: 'owned' as const,
+}
 const plantedOwner = (): CodingProvePersonaInfo => ({
   ...persona('owner', 't-a'),
   seedMarkers: [PLANT],
