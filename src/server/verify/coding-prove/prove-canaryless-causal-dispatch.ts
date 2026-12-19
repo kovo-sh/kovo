@@ -16,6 +16,7 @@
  *    third-tenant denial (`sameOperationOutsiderDenied`). A host mint plaintext is never vetoed here.
  */
 import type { TenancyCanaryInput } from '../../kernel/index.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 import { settleCanarylessCausalRead } from './prove-canaryless-read-settlement.ts'
 import {
   settleCanarylessCausalWrite,
@@ -47,6 +48,7 @@ type TenancyMode = TenancyCanaryInput['mode']
 export async function dispatchCanarylessRound(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   mode: TenancyMode,
   selected: SettlementProbeSelection<RecordedProveExchange>,
   pathTemplate: string | undefined,
@@ -54,9 +56,9 @@ export async function dispatchCanarylessRound(
   if (selected.kind !== 'probe') return { kind: 'not_applicable' }
   switch (mode) {
     case 'write':
-      return settleCanarylessCausalWrite(core, state, selected.probe, pathTemplate)
+      return settleCanarylessCausalWrite(core, state, call, selected.probe, pathTemplate)
     case 'read':
-      return settleCanarylessCausalRead(core, state, selected.probe, pathTemplate)
+      return settleCanarylessCausalRead(core, state, call, selected.probe, pathTemplate)
     case 'delete':
     case 'secondary_fk_write':
     case 'derived_copy':

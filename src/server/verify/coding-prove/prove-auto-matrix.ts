@@ -60,6 +60,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 
 /** The ONE method the sweep sends (a planted readback is a GET; `HEAD` carries no body to read a marker from). */
 const SWEEP_METHOD = 'GET'
@@ -346,6 +347,7 @@ async function settleRepresentative(
 async function sweepRow(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   row: PlantedRow,
 ): Promise<
   | { readonly kind: 'cells'; readonly cells: SweepCell[] }
@@ -353,7 +355,7 @@ async function sweepRow(
 > {
   let result: Awaited<ReturnType<typeof runPlantedReadRow>>
   try {
-    result = await runPlantedReadRow(core, state, row)
+    result = await runPlantedReadRow(core, state, call, row)
   } catch (err) {
     const code = hostReasonCodeOf(err)
     if (code === undefined) throw err
@@ -528,6 +530,7 @@ function notePlantedAnchors(
 export async function runAutoMatrixSweep(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   settled: RoundExecutionResult,
   settleRead: AutoMatrixReadSettle,
 ): Promise<AutoMatrixSweep> {
@@ -565,7 +568,7 @@ export async function runAutoMatrixSweep(
       stop = { kind: 'send_failed', code: 'round_aborted', unsweptRows }
       break
     }
-    const swept = await sweepRow(core, state, row)
+    const swept = await sweepRow(core, state, call, row)
     if (swept.kind === 'failed') {
       stop = { kind: 'send_failed', code: swept.code, unsweptRows }
       break

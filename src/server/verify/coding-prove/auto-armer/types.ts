@@ -18,12 +18,33 @@ export interface ResolvedRoute {
   readonly settlement: SettlementArm
 }
 
-/** Why the host brokers no anonymous control for a call (closed). */
-export type AnonControlDeclineReason = 'kernel_consumes_no_anon_control'
+/**
+ * The settlement arms whose route settlement asks the negative-control planner (`prove-neg-control-planner.ts`) for
+ * the host's anonymous replay of its probe. A call on any other arm whose kernel reads an anonymous control reads the
+ * one its script binds: the planner never sends it one (its `anon_replay` request plans no arm off an armed gate).
+ */
+export const HOST_ANON_REPLAY_ARMS = [
+  'tenancy',
+  'intra_tenant_rbac',
+  'field_scope_rls',
+  'header_contract',
+] as const satisfies readonly SettlementArm[]
 
 /**
- * Whether the call's kernel consumes a host anonymous control: `armed` names the `+anon` registry modes of the
- * (oracle, mode) contract; `declined` means no mode contract of the call reads one, so none is ever brokered.
+ * Why the host brokers no anonymous control for a call (closed): no `+anon` mode contract of the call
+ * (`kernel_consumes_no_anon_control`); a `+anon` contract on an arm outside {@link HOST_ANON_REPLAY_ARMS}, whose kernel
+ * reads the script-bound anonymous control (`script_binds_anon_control`); or no canonical route at all, so the terminal
+ * / kernel v8 family settlement reads only the controls the script binds (`unrouted_script_bound_controls`).
+ */
+export type AnonControlDeclineReason =
+  | 'kernel_consumes_no_anon_control'
+  | 'script_binds_anon_control'
+  | 'unrouted_script_bound_controls'
+
+/**
+ * Whether the host brokers an anonymous control for the call: `armed` names the `+anon` registry modes of the
+ * (oracle, mode) contract its host-replay arm settles; `declined` names why none is ever brokered. The planner reads
+ * this same gate before every anonymous replay, so the dry run's advertised gate IS the runtime send decision.
  */
 export type AnonControlGate =
   | { readonly kind: 'armed'; readonly modes: readonly string[] }

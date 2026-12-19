@@ -12,7 +12,7 @@
  *  - the viewer baseline is the prober's latest send of the probe's exact request before the plant;
  *  - the field path is the ONE JSON leaf of the probe response spelling the mint verbatim (a host codec walk over a host
  *    value, never a key name); none or several: `unarmed`;
- *  - the anonymous control is the exposure's anonymous replay after the plant (`ensureAnonControl`, a safe read), and the
+ *  - the anonymous control is the exposure's anonymous replay after the plant (`armPlannedAnonReplay`, a safe read), and the
  *    third-tenant `peer_denied` control is the producer's own broker arm (`armThirdTenantDenialControl`).
  * The kernel alone decides: a discharge relays as confirmed, a miss relays verbatim (`causalMissRejection`), and a host
  * producer miss is `causal_disclosure_unarmed` (the disclosure producer's own code) naming the missing leg.
@@ -26,7 +26,6 @@ import {
 } from './prove-causal-disclosure-producer.ts'
 import { causalMissRejection } from './prove-causal-veto.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -36,6 +35,8 @@ import {
   unarmedControlGapOf,
 } from './prove-sensitive-disclosure-route.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 
 /** The canary-less settlement of one read round (the write settlement's own two-state result). */
 export type CanarylessReadSettlement = CanarylessWriteSettlement
@@ -72,6 +73,7 @@ function leafPathsOf(doc: unknown, value: string): DisclosureCodecPath[] {
 export async function settleCanarylessCausalRead(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
 ): Promise<CanarylessReadSettlement> {
@@ -105,7 +107,7 @@ export async function settleCanarylessCausalRead(
   if (fieldPath === undefined) return unarmed('secret_leaf_unserved')
   if (paths.length > 1) return unarmed('secret_leaf_ambiguous')
   // The producer cites the exposure's latest anonymous replay after the plant (a safe read: replayed after the probe).
-  await ensureAnonControl(core, state, probe)
+  await armPlannedAnonReplay(core, state, call, probe)
   const spec: SensitiveDisclosureCausalSpec = {
     mode: 'secret_mint',
     plant: plant.exchangeId,

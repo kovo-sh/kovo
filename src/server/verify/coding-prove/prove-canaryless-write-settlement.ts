@@ -13,7 +13,7 @@
  *    `not_applicable` (the legacy diagnostic stands), several are `unarmed`. The kernel cites the seed create; a
  *    single pre-probe owner read never credits (the stability re-read is a SECOND owner read before the probe);
  *  - the anonymous replay of the probe (the CONTROL_FIRST pre-probe one; a safe-method probe only may fall back to
- *    `ensureAnonControl` after it), the third-tenant peer control (CONTROL_FIRST pre-probe, adopted by the peer replay
+ *    `armPlannedAnonReplay` after it), the third-tenant peer control (CONTROL_FIRST pre-probe, adopted by the peer replay
  *    port) and the owner's before / after readbacks (`selectOwnerReadbacks` + the `completeTenancyCausalArms` broker)
  *    are the legacy settlement's own producers. The request is `standalone` canary custody: the kernel refuses an
  *    unsafe control after the probe, so an unsafe probe with no pre-probe anonymous control is `control_first_anon_missing`.
@@ -44,7 +44,6 @@ import { causalMissRejection } from './prove-causal-veto.ts'
 import { anonControlOf } from './prove-cross-tenant-control-planner.ts'
 import { causalTransitionGapOf } from './prove-custody-gap-facts.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { withRejectFacts } from './prove-reject-facts-types.ts'
@@ -52,6 +51,8 @@ import type { RoundExecutionResult, RoundState } from './prove-round-state.ts'
 import { selectOwnerReadbacks } from './prove-tenant-choreography.ts'
 import { confirmedSettlement, rejectedSettlement } from './prove-terminal-evidence.ts'
 import { plantedWriteAnchorOf } from './prove-transition-target-derivation.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
+import type { AnonControlCall } from './auto-armer/plan.ts'
 
 /** The canary-less settlement of one write round: no causal claim exists, or the kernel-relayed result. */
 export type CanarylessWriteSettlement =
@@ -64,6 +65,7 @@ const NOT_APPLICABLE: CanarylessWriteSettlement = { kind: 'not_applicable' }
 export async function settleCanarylessCausalWrite(
   core: ProveHostCore,
   state: RoundState,
+  call: AnonControlCall,
   probe: RecordedProveExchange,
   pathTemplate: string | undefined,
 ): Promise<CanarylessWriteSettlement> {
@@ -100,7 +102,10 @@ export async function settleCanarylessCausalWrite(
   const cited = anonControlOf(state, probe, create.seq)
   if (cited === undefined || cited.seq > probe.seq) {
     if (isStateChangingMethod(probe.method)) return unarmed('control_first_anon_missing')
-    await ensureAnonControl(core, state, probe, { placement: 'after_probe', keepSecrets: [] })
+    await armPlannedAnonReplay(core, state, call, probe, {
+      placement: 'after_probe',
+      keepSecrets: [],
+    })
   }
   const reads = selectOwnerReadbacks(
     state.exchanges,

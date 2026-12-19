@@ -19,7 +19,6 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import { settleRbacSmallDomainK6, type CausalDeltaClaim } from './prove-causal-authz-settlement.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { evidenceFactLog, type ProveRoleWitnessPort } from './prove-host-ports.ts'
 import { factLogWireAuthCustody } from './prove-identity-binding-settlement.ts'
@@ -40,6 +39,7 @@ import {
   type RoundState,
 } from './prove-round-state.ts'
 import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
+import { armPlannedAnonReplay } from './prove-neg-control-planner.ts'
 
 /**
  * Closed RBAC settlement outcome: the kernel verdict as settled (confirmed or rejected, untouched), or a rejection whose
@@ -64,7 +64,8 @@ export async function settleTenantWideRbac(
   const deps = {
     ...rbacRunScopedDeps(core),
     kernel: core.kernel,
-    ensureAnonControl: (probe: RecordedProveExchange) => ensureAnonControl(core, state, probe),
+    ensureAnonControl: (probe: RecordedProveExchange) =>
+      armPlannedAnonReplay(core, state, input, probe),
     scriptGuardAnchor: state.bindings.guardAnchor ?? null,
     kernelSnapshots: core.kernelSnapshots,
     originQuiesce: (window: readonly RecordedProveExchange[], mode: string) =>

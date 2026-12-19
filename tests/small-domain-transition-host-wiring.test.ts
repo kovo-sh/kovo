@@ -28,6 +28,9 @@ import {
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
 import { isKisCausalCapsule } from '../src/server/verify/replay/kis-causal-capsule.ts'
 
+/** The declared tenancy write call whose armed anonymous-control gate the settlement's replay rides. */
+const TENANCY_WRITE_CALL = { oracle: 'cross_tenant_write', mode: 'write' } as const
+
 const ORIGIN = 'https://app.example.test'
 const ITEM = '/api/items/it-1'
 const BASE = { id: 'it-1', title: 'quarterly', archived: false, status: 'open', priority: 1 }
@@ -473,7 +476,13 @@ describe('PGT5-K6 canary-less write settlement (settleCanarylessCausalWrite)', (
     )
     const state = { ...r.state, exchanges, mints: new Map(), canaries } as unknown as RoundState
     const probe = exchanges.find(e => e.exchangeId === 'probe')!
-    const settled = await settleCanarylessCausalWrite(r.core, state, probe, ITEM)
+    const settled = await settleCanarylessCausalWrite(
+      r.core,
+      state,
+      TENANCY_WRITE_CALL,
+      probe,
+      ITEM,
+    )
     return { settled, captured: r.captured }
   }
 
