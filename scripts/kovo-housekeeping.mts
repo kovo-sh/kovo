@@ -111,8 +111,8 @@ function listDir(dir: string): string[] {
 }
 
 function queueHolders(queueDir: string): Holder[] {
-  return readQueue(join(queueDir, 'merge-train-queue.json')).entries
-    .filter(e => !SETTLED_TICKET_STATES.has(e.state))
+  return readQueue(join(queueDir, 'merge-train-queue.json'))
+    .entries.filter(e => !SETTLED_TICKET_STATES.has(e.state))
     .map(e => ({ key: `queue:${e.branch}`, worktree: null, branch: e.branch }))
 }
 
