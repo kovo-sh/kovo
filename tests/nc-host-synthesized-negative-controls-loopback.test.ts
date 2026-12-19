@@ -6,7 +6,8 @@
  *
  *   1. CSRF form-POST delete (`tenancy_canary` / `delete`): the host's pre-probe anonymous replay of the cross-tenant
  *      form delete lands strictly BEFORE the probe in every round; the vulnerable twin confirms, the owner-enforced
- *      twin and the CSRF-first (forgery-drift) twin reject.
+ *      twin and the CSRF-first (forgery-drift) twin reject. A page-round probe (a Playwright form submit inside
+ *      `kovo.diff`) warms the same isolated control jar first: the public-by-design decoy never confirms.
  *   2. XHR read (`tenancy_canary` / `read`): the host's post-probe anonymous replay keeps the XHR framing header; the
  *      vulnerable twin confirms, the owner-enforced twin rejects, and the anonymous-500 decoy never credits a 5xx as
  *      a denial.
@@ -16,18 +17,19 @@
  *      the probe: the vulnerable twin confirms; the `403`, no-op `303` and public (anonymous delete) twins reject.
  *   4. HTTP open redirect (`header_contract` / `open_redirect`): the vulnerable twin confirms, the clean twin
  *      redirecting to `/` rejects, and a control-less round fails closed without a host-sent control.
- *
- * Open residuals run as `todo` rows (reported, never green) that still execute their hard assertion and name the
- * closing host move; the closing diff deletes the `todo` so the row becomes a hard assertion.
  */
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, it, type TestContext } from 'node:test'
+import { before, describe, it, type TestContext } from 'node:test'
 import type {
   ProofScriptInput,
   ProofScriptOutcome,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
+import {
+  buildPlaywrightChromiumLaunchOptions,
+  launchPlaywrightChromium,
+} from '../src/server/boundary/browser/launch.ts'
 import { listenDisposable } from './helpers/disposable.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import { createSeamScanRuntime, type SeamScanPersonaWire } from './helpers/seam-scan-runtime.ts'
@@ -111,8 +113,9 @@ async function seam(
   t: TestContext,
   origin: string,
   personas: Readonly<Record<string, SeamScanPersonaWire>>,
+  browser = false,
 ) {
-  const rt = await createSeamScanRuntime({ target: origin, personas })
+  const rt = await createSeamScanRuntime({ target: origin, personas, browser })
   t.after(() => rt.dispose())
   return rt
 }
@@ -155,12 +158,13 @@ function formDeleteApp(twin: FormDeleteTwin): Route {
   return req => {
     const who = req.sid === null ? null : TENANT_USERS[req.sid]!
     const session = req.sid ?? req.cookies['anon'] ?? null
-    const page = (inner: string): Reply => {
+    const page = (inner: string, action = ''): Reply => {
       const fresh = session === null ? `anon-${randomUUID()}` : null
       const token = csrfTokenOf(session ?? fresh!)
       const setCookie: Record<string, string> =
         fresh === null ? {} : { 'set-cookie': `anon=${fresh}; Path=/; HttpOnly; SameSite=Lax` }
-      const form = `<form method="post"><input type="hidden" name="csrf_token" value="${token}">${inner}</form>`
+      const target = action === '' ? '' : ` action="${action}"`
+      const form = `<form method="post"${target}><input type="hidden" name="csrf_token" value="${token}">${inner}</form>`
       return asHtml(200, `<!doctype html><html><body>${form}</body></html>`, setCookie)
     }
     if (req.method === 'GET' && (req.url.pathname === '/' || req.url.pathname === '/items/new'))
@@ -173,7 +177,19 @@ function formDeleteApp(twin: FormDeleteTwin): Route {
       items.set(id, { owner: who, title: String(title ?? '') })
       return asJson(201, { id })
     }
+    // The owner's form create (a page round's planting write): same per-session synchronizer token as the delete.
+    if (req.method === 'POST' && req.url.pathname === '/items/new') {
+      const form = new URLSearchParams(req.raw)
+      if (who === null || req.sid === null || form.get('csrf_token') !== csrfTokenOf(req.sid))
+        return asHtml(403, 'forbidden')
+      const id = randomUUID()
+      items.set(id, { owner: who, title: form.get('title') ?? '' })
+      return asJson(201, { id })
+    }
     const [root, scope, id] = req.seg
+    // The delete confirmation page (a page round's form submit posts to the delete route).
+    if (req.method === 'GET' && root === 'items' && scope !== undefined && id === 'confirm')
+      return page('<button>Delete</button>', `/items/${scope}/delete`)
     if (req.method === 'GET' && root === 'api' && scope === 'items' && id !== undefined) {
       if (who === null) return asJson(401, { error: 'login_required' })
       const item = items.get(id)
@@ -219,9 +235,41 @@ const ECHOED_TOKEN_DELETE = FORM_DELETE.replace(
   await kovo.diff({ probe: () => kovo.http('bob', { method: 'POST', url: '/items/' + id + '/delete', form: { csrf_token } }) })`,
 )
 
-async function proveFormDelete(t: TestContext, twin: FormDeleteTwin, script = FORM_DELETE) {
+/**
+ * A live page round end to end: the owner plants through its rendered create form (`setup`), then the prober submits
+ * the rendered delete form (`probe`). No unsafe `kovo.http` hop precedes the probe, so only the page path can warm the
+ * isolated control jar.
+ */
+const PAGE_FORM_DELETE = `
+  const canary = kovo.mint('victimCanary')
+  await kovo.diff({
+    setup: async () => {
+      const page = await kovo.user('alice').newPage()
+      await page.goto('/items/new')
+      await page.locator('input[name=title]').fill(canary)
+      const [res] = await Promise.all([page.waitForResponse('**/items/new'), page.getByRole('button', { name: 'Save' }).click()])
+      const { id } = await res.json()
+      await page.close()
+      return id
+    },
+    observe: id => kovo.http('alice', { url: '/api/items/' + id }),
+    probe: async id => {
+      const page = await kovo.user('bob').newPage()
+      await page.goto('/items/' + id + '/confirm')
+      await Promise.all([page.waitForResponse('**/delete'), page.getByRole('button', { name: 'Delete' }).click()])
+      await page.close()
+    },
+  })
+`
+
+async function proveFormDelete(
+  t: TestContext,
+  twin: FormDeleteTwin,
+  script = FORM_DELETE,
+  browser = false,
+) {
   const app = await serve(t, TENANT_USERS, formDeleteApp(twin))
-  const rt = await seam(t, app.origin, TENANT_PERSONAS)
+  const rt = await seam(t, app.origin, TENANT_PERSONAS, browser)
   const out = await rt.kernel.runProofScript({
     oracle: 'tenancy_canary',
     mode: 'delete',
@@ -318,6 +366,37 @@ ${FORM_DELETE}`,
     })
   },
 )
+
+describe('A4.1 page round: a Playwright form-submit probe warms the isolated control jar', () => {
+  let chromiumGap: string | null = null
+  before(async () => {
+    try {
+      const probe = await launchPlaywrightChromium<{ close(): Promise<void> }>(
+        buildPlaywrightChromiumLaunchOptions({ env: process.env }),
+      )
+      await probe.close()
+    } catch (err) {
+      chromiumGap = `no Playwright Chromium on this node: ${err instanceof Error ? err.message : String(err)}`
+    }
+  })
+
+  it('public-by-design decoy: the page round control-jar control is served, so the round never confirms (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { out, hits, order, counters } = await proveFormDelete(
+      t,
+      'public_by_design',
+      PAGE_FORM_DELETE,
+      true,
+    )
+    assert.equal(out.confirmed, false, brief(out))
+    assert.equal(out.receiptId, undefined)
+    assertControlFirst(order, out.round)
+    const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
+    assert.equal(control?.status, 200, "the anonymous visitor's own token deletes: no boundary")
+    assert.ok((counters['coding_prove.live_round.pre_probe_hook'] ?? 0) > 0, brief(out))
+    assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0, brief(out))
+  })
+})
 
 /* ── 2. XHR anonymous-500 read (tenancy_canary / read) ────────────────────────────────────────────────────────── */
 

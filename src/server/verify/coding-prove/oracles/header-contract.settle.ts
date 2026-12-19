@@ -149,8 +149,8 @@ export async function settleHeaderContract(
     return rejectedSettlement(
       pathTemplate,
       'missing_cors_canary_origin',
-      'Mint an external origin via kovo.mint("corsCanaryOrigin"), send an authenticated kovo.bind({ variant: res }) ' +
-        'with Origin set to the canary and an anonymous control (kovo.bind({ control: res })) on the same surface.',
+      'Mint an external origin via kovo.mint("corsCanaryOrigin") and send an authenticated kovo.bind({ variant: res }) ' +
+        'with Origin set to the canary; the host sends the anonymous control of the same surface itself.',
       'header_contract',
     )
   }
@@ -159,7 +159,7 @@ export async function settleHeaderContract(
       rejectedSettlement(
         pathTemplate,
         'missing_header_contract_arms',
-        'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }) and an anonymous kovo.bind({ control: res }).',
+        'cors_credentialed_read needs an authenticated kovo.bind({ variant: res }); the host sends the anonymous control itself.',
         'header_contract',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', { variant }),
