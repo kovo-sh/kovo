@@ -14,8 +14,8 @@
  *    every later dispatch of the stream (follow-up, resume, repair, escalation) routes to that node, never
  *    silently elsewhere: an unavailable pinned node fails closed with AGY_PINNED_NODE_UNAVAILABLE unless the
  *    dispatch passes `--agy-move-session`.
- *  - Unpinned placement: remote pool nodes with agy installed + signed in, ranked by their opaque account's Gemini
- *    remaining % (latest snapshot per account; unknown ranks last), quota ties broken by live headroom at job
+ *  - Unpinned placement: remote pool nodes with agy installed + signed in, ranked by GEMINI-SPEND (agy-gemini-spend:
+ *    projected spare quota before its reset, keeping a buffer; dry accounts last), ties broken by live headroom at job
  *    start (pool-scheduler probePool + computeHeadroom). No qualified node -> local (AGY_REMOTE_FALLBACK_LOCAL when
  *    the registry knows remote agy nodes, AGY_LOCAL_ONLY when it knows none or the job must stay local).
  *
@@ -34,6 +34,7 @@ import {
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { accountQuota, agyAccountGroups } from './agy-account-groups.mts'
+import { rankAgyNodesBySpend } from './agy-gemini-spend.mts'
 import { REMOTE_PATH_PREFIX, remoteDirExpr, remoteLayoutDir } from './kovo-paths.mts'
 import {
   agyProbeScript,
@@ -124,6 +125,8 @@ export interface AgyNodeStore {
   readonly remotePoolNodes: () => readonly string[]
   /** post-job-remote-offload `isLocalNodeDisabled`: the registry parks `local` (no agy job, pin or spillover there). */
   readonly localDisabled: () => boolean
+  /** The host's `pino-quota-history.json` doc (null: missing / unreadable / invalid), for GEMINI-SPEND ranking. */
+  readonly quotaHistory: () => unknown
   readonly pin: (key: string) => AgySessionPin | null
   readonly pins: () => readonly AgySessionPin[]
   /** Create the key's pin (`replace` overwrites a moved session's pin); returns the pin now on disk. */
@@ -234,6 +237,7 @@ export function openAgyNodeStore({
       return records.filter(r => !skip.has(r.node))
     },
     localDisabled,
+    quotaHistory: () => readPinoQuotaHistory(dir),
     remotePoolNodes: () =>
       loadPoolConfig({ env })
         .filter(n => !n.local)
@@ -449,27 +453,21 @@ export function placeAgyJob<E extends Error>(o: PlaceOpts<E>): AgyPlacement {
     return local(AGY_REMOTE_FALLBACK_LOCAL, `no remote agy node qualifies (${why})`, movedFrom)
   }
   if (o.localPin) return local(AGY_LOCAL_ONLY, o.localPin, movedFrom)
-  const quota = accountQuota(records)
-  const q = (n: AgyNodeRecord) => quota.get(n.account) ?? null
-  const best = ready.reduce<number | null>(
-    (m, n) => (q(n) !== null && (m === null || q(n)! > m) ? q(n) : m),
-    null,
-  )
-  const top = ready
-    .filter(n => q(n) === best)
-    .map(n => ({ node: n.node, account: n.account }))
-    .sort((a, b) => a.node.localeCompare(b.node))
+  // GEMINI-SPEND: quota that would reset unused goes first, keeping a buffer (agy-gemini-spend).
+  const top = rankAgyNodesBySpend(ready, records, store.quotaHistory(), Date.now())
+  const best = top[0] ? (accountQuota(records).get(top[0].record.account) ?? null) : null
+  const spend = top[0]?.spend
   const reason =
-    best === null
+    !spend || spend.status === 'none'
       ? 'no Gemini quota snapshot: live headroom decides'
-      : `most Gemini quota (${best}%)`
+      : `Gemini spend: ${spend.reason}`
   return {
     kind: 'remote',
     code: AGY_REMOTE,
     key: o.key,
     pinned: false,
     movedFrom,
-    candidates: top,
+    candidates: top.map(({ record: n }) => ({ node: n.node, account: n.account })),
     quotaPct: best,
     reason,
   }

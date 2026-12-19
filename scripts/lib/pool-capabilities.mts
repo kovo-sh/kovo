@@ -238,7 +238,7 @@ export function maskAccountLabel(raw: unknown): string | null {
   return m ? `${m[1]}***@${m[2]}` : null
 }
 
-const isGeminiGroup = (group: unknown) => typeof group === 'string' && /gemini/i.test(group)
+export const isGeminiGroup = (group: unknown) => typeof group === 'string' && /gemini/i.test(group)
 export function quotaPct(value: unknown): number | null {
   return typeof value === 'number' && value >= 0 && value <= 100 ? value : null
 }
