@@ -71,7 +71,7 @@ const queue = (states: readonly string[]) =>
 
 const IDLE_LINE = /POOL_GATE_CORE_RESERVE_IDLE job=pre-enqueue-check gate_cores_leased=\d/
 
-test('real process: a pre-enqueue check borrows a live gate lease\'s cores while no gate is queued', t => {
+test("real process: a pre-enqueue check borrows a live gate lease's cores while no gate is queued", t => {
   const { pick, writeQueue } = fixture(t)
   const gate = pick('merge-gate', '--lease-pid', String(process.pid))
   assert.deepEqual([gate.decision.action, gate.decision.node], ['place', NODE])
@@ -79,7 +79,11 @@ test('real process: a pre-enqueue check borrows a live gate lease\'s cores while
   for (const states of [[], ['in_flight', 'landed']]) {
     writeQueue(queue(states))
     const check = pick('pre-enqueue-check', '--dry-run')
-    assert.deepEqual([check.decision.action, check.decision.node], ['place', NODE], `train ${states}`)
+    assert.deepEqual(
+      [check.decision.action, check.decision.node],
+      ['place', NODE],
+      `train ${states}`,
+    )
     assert.match(check.stderr, IDLE_LINE)
   }
 })
@@ -126,7 +130,9 @@ test('a coding worker keeps the gate reservation even with an idle train; a pre-
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   writeFileSync(join(dir, 'merge-train-queue.json'), queue(['landed']))
   const env = { KOVO_STATE_DIR: dir }
-  const inflight = { [NODE]: { cores: 2, ramGb: 4, jobs: 1, gateCoresLeased: 8, gateCoresLaunch: 2 } }
+  const inflight = {
+    [NODE]: { cores: 2, ramGb: 4, jobs: 1, gateCoresLeased: 8, gateCoresLaunch: 2 },
+  }
   const coding = gateReserveInflight(inflight, {
     job: 'coding-worker',
     workloadClass: 'worker',
@@ -143,6 +149,10 @@ test('a coding worker keeps the gate reservation even with an idle train; a pre-
     gateDemand: null,
     env,
   })
-  assert.deepEqual(check.inflight[NODE], { ...inflight[NODE], gateCoresLeased: 0, gateCoresLaunch: 0 })
+  assert.deepEqual(check.inflight[NODE], {
+    ...inflight[NODE],
+    gateCoresLeased: 0,
+    gateCoresLaunch: 0,
+  })
   assert.match(check.line ?? '', IDLE_LINE)
 })
