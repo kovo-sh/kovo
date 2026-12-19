@@ -1,0 +1,4 @@
+{
+  "id": "r305-fix-host-wire-auth-custody-unbound-replay-vault-alias-fp",
+  "signature": "intra_tenant_rbac_bfla/same_principal_credential_fingerprint"
+}
