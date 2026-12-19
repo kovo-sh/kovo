@@ -18,12 +18,26 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
 import { jobCriticalReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
-import { nodeTicketFacts } from '../scripts/lib/kovo-dispatch-dag-lease.mjs'
 import { admit } from '../scripts/lib/merge-train-pressure.mts'
-import { leaseInflight } from '../scripts/lib/pool-headroom.mjs'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
-import { memoryBoard, placementLane } from '../scripts/lib/pool-scheduler-priority.mts'
-import { pickWithLeases, selectNode } from '../scripts/pool-scheduler.mjs'
+import { memoryBoard, placementLane, type WaiterBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+
+type Row = Record<string, unknown>
+type Decision = { action: string; reason?: string; node?: string; behind?: string }
+const { nodeTicketFacts } = (await import('../scripts/lib/kovo-dispatch-dag-lease.mjs' as string)) as {
+  nodeTicketFacts: (job: Row) => { priority?: string; criticalReason: string | null }
+}
+const { leaseInflight } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
+  leaseInflight: (leases: Row[], now: number) => Row
+}
+const { pickWithLeases, selectNode } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
+  selectNode: (nodes: Row[], job: string, inflight: Row, opts: Row) => Decision
+  pickWithLeases: (
+    nodes: Row[],
+    opts: Row,
+    leaseOpts: { store: unknown; board: WaiterBoard; env: Record<string, string> },
+  ) => { decision: Decision }
+}
 
 const GB = 1024 * 1024
 const MIN = 60_000
@@ -61,7 +75,6 @@ const gateInflight = (cores: number) => {
   }
   return leaseInflight([{ ...lease, ttlMs: 15 * MIN, expiresAt: now + 15 * MIN }], now)
 }
-type Decision = { action: string; reason?: string; node?: string; behind?: string }
 const quiet = <T>(fn: () => T): T => {
   const write = process.stderr.write
   process.stderr.write = (() => true) as typeof process.stderr.write
@@ -162,7 +175,7 @@ describe('pool-scheduler P0 placement', () => {
   it('a waiting critical pick holds its node: non-critical checks yield until it is placed', () => {
     const board = memoryBoard()
     const store = createMemoryLeaseStore()
-    const pick = (rows: object[], o: object) =>
+    const pick = (rows: Row[], o: Row) =>
       quiet(
         () =>
           pickWithLeases(rows, { job: 'pre-enqueue-check', ...o }, { store, board, env: {} })
