@@ -43,7 +43,9 @@ export function parseRequires(
   UsageError: UsageErrorCtor,
 ): readonly MustExistRule[] {
   if (!Array.isArray(raw) || raw.length === 0)
-    throw new UsageError(`${where}: requires must be a non-empty array of file / export / member rules`)
+    throw new UsageError(
+      `${where}: requires must be a non-empty array of file / export / member rules`,
+    )
   const errors = validateMustExistRules(raw, 'requires')
   for (const [i, rule] of raw.entries()) {
     const values = rule && typeof rule === 'object' ? Object.values(rule) : []
@@ -55,11 +57,22 @@ export function parseRequires(
 }
 
 /** Regular-file texts of `paths` at commit `sha`, read in ONE `git cat-file --batch` round trip. */
-function gitCommitSnapshot(repoRoot: string, sha: string, paths: readonly string[]): SourceSnapshot {
+function gitCommitSnapshot(
+  repoRoot: string,
+  sha: string,
+  paths: readonly string[],
+): SourceSnapshot {
   const files = new Map<string, string>()
   const wanted = [...new Set(paths)]
   if (wanted.length > 0) {
-    const verify = spawnSync('git', ['-C', repoRoot, 'rev-parse', '--verify', '--quiet', `${sha}^{commit}`])
+    const verify = spawnSync('git', [
+      '-C',
+      repoRoot,
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      `${sha}^{commit}`,
+    ])
     if (verify.status !== 0) throw new Error(`base ${sha} is not a commit in ${repoRoot}`)
     const specs = wanted.map(path => `${sha}:${path}`)
     const r = spawnSync('git', ['-C', repoRoot, 'cat-file', '--batch'], {
@@ -96,7 +109,11 @@ export async function checkRequiresAtBase(
 ): Promise<RequiresPreflight> {
   let snapshot: SourceSnapshot
   try {
-    snapshot = gitCommitSnapshot(repoRoot, baseSha, rules.map(r => (r.kind === 'file' ? r.path : r.file)))
+    snapshot = gitCommitSnapshot(
+      repoRoot,
+      baseSha,
+      rules.map(r => (r.kind === 'file' ? r.path : r.file)),
+    )
   } catch (err) {
     return { kind: 'unreadable', message: err instanceof Error ? err.message : String(err) }
   }

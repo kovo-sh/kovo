@@ -31,7 +31,10 @@ const tmp = () => {
 }
 
 const git = (cwd: string, ...args: string[]) =>
-  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' }).trim()
+  execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+    cwd,
+    encoding: 'utf8',
+  }).trim()
 
 /** A repo whose HEAD commit holds `src/a.ts` (export `mySymbol`, `Box.width`); returns the commit sha. */
 function baseRepo(): { repo: string; sha: string } {
@@ -61,7 +64,9 @@ describe('checkRequiresAtBase: reads the exact baseSha, never the worktree', () 
       'job',
       UsageError,
     )
-    assert.deepEqual(await checkRequiresAtBase(rules, { repoRoot: repo, baseSha: sha }), { kind: 'ok' })
+    assert.deepEqual(await checkRequiresAtBase(rules, { repoRoot: repo, baseSha: sha }), {
+      kind: 'ok',
+    })
   })
 
   it('fails with the exact missing file and export (comments never count; worktree-only files are missing)', async () => {
@@ -94,9 +99,15 @@ describe('checkRequiresAtBase: reads the exact baseSha, never the worktree', () 
 
   it('rejects malformed requires at parse time', () => {
     assert.throws(() => parseRequires([], 'job', UsageError), /non-empty array/)
-    assert.throws(() => parseRequires([{ kind: 'call_pattern', glob: 'x', callee: 'f' }], 'job', UsageError), /kind/)
+    assert.throws(
+      () => parseRequires([{ kind: 'call_pattern', glob: 'x', callee: 'f' }], 'job', UsageError),
+      /kind/,
+    )
     assert.throws(() => parseRequires([{ kind: 'file', path: '../x' }], 'job', UsageError), /\.\./)
-    assert.throws(() => parseRequires([{ kind: 'file', path: 'a\nb' }], 'job', UsageError), /control/)
+    assert.throws(
+      () => parseRequires([{ kind: 'file', path: 'a\nb' }], 'job', UsageError),
+      /control/,
+    )
   })
 })
 
@@ -124,8 +135,16 @@ describe('runDagDispatch: PREFLIGHT_MISSING_PREREQ fails the node before any lau
     const { repo, sha } = baseRepo()
     const nodes = dag.parseDagManifest(
       [
-        { stream: 'ready', promptFile: 'r.md', requires: [{ kind: 'export', file: 'src/a.ts', name: 'mySymbol' }] },
-        { stream: 'early', promptFile: 'e.md', requires: [{ kind: 'export', file: 'src/a.ts', name: 'notYet' }] },
+        {
+          stream: 'ready',
+          promptFile: 'r.md',
+          requires: [{ kind: 'export', file: 'src/a.ts', name: 'mySymbol' }],
+        },
+        {
+          stream: 'early',
+          promptFile: 'e.md',
+          requires: [{ kind: 'export', file: 'src/a.ts', name: 'notYet' }],
+        },
         { stream: 'down', promptFile: 'd.md', dependsOn: ['early'] },
       ],
       { baseDir: tmp(), normalizeJob: cli.normalizeJob },
@@ -135,11 +154,18 @@ describe('runDagDispatch: PREFLIGHT_MISSING_PREREQ fails the node before any lau
     const code = await dag.runDagDispatch(
       { dag: nodes, jobs: nodes.map((n: Rec) => n.job), autoMerge: false },
       {
-        planFor: (o: Rec) => ({ repoRoot: repo, baseSha: sha, jobs: [{ branch: `agents/${o.jobs[0].stream}` }] }),
+        planFor: (o: Rec) => ({
+          repoRoot: repo,
+          baseSha: sha,
+          jobs: [{ branch: `agents/${o.jobs[0].stream}` }],
+        }),
         executePlan: async (_p: Rec, o: Rec) => {
           const stream = o.jobs[0].stream
           executed.push(stream)
-          return { exitCode: 0, rows: [{ stream, branch: `agents/${stream}`, exit: 0, detail: null }] }
+          return {
+            exitCode: 0,
+            rows: [{ stream, branch: `agents/${stream}`, exit: 0, detail: null }],
+          }
         },
         leaseTouchedFiles: () => [],
         poolOk: () => true,
@@ -149,9 +175,16 @@ describe('runDagDispatch: PREFLIGHT_MISSING_PREREQ fails the node before any lau
         signalTarget: {},
       },
     )
-    assert.deepEqual(executed, ['ready'], 'the refused node and its dependent never launch a worker')
+    assert.deepEqual(
+      executed,
+      ['ready'],
+      'the refused node and its dependent never launch a worker',
+    )
     assert.notEqual(code, 0)
-    assert.match(err, new RegExp(`${PREFLIGHT_MISSING_PREREQ} id=early base=${sha.slice(0, 12)} missing=1 `))
+    assert.match(
+      err,
+      new RegExp(`${PREFLIGHT_MISSING_PREREQ} id=early base=${sha.slice(0, 12)} missing=1 `),
+    )
     assert.match(err, /DELIVERABLE_MISSING export notYet in src\/a\.ts/)
     assert.doesNotMatch(err, /PREFLIGHT_MISSING_PREREQ id=ready/)
     assert.match(err, /DAG_SKIP id=down/)

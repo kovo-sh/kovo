@@ -557,12 +557,15 @@ function parseCliArgs(argv) {
 /** `LEASE_CALLER_GAP_WARNING` advisories: unleased direct callers of the brief's `must_not_exist` symbols. */
 async function leaseCallerGapWarnings(text, repoRoot, stderr) {
   const lease = parseBriefLease(text)
-  const [{ scanLeaseCallerGaps, formatLeaseCallerGap }, { fileInLease }, { defaultSymbolMapCacheDir }] =
-    await Promise.all([
-      import('./lib/brief-lease-caller-gap.mts'),
-      import('./lib/kovo-dispatch-greening.mjs'),
-      import('./lib/repo-symbol-neighborhood.mts'),
-    ])
+  const [
+    { scanLeaseCallerGaps, formatLeaseCallerGap },
+    { fileInLease },
+    { defaultSymbolMapCacheDir },
+  ] = await Promise.all([
+    import('./lib/brief-lease-caller-gap.mts'),
+    import('./lib/kovo-dispatch-greening.mjs'),
+    import('./lib/repo-symbol-neighborhood.mts'),
+  ])
   const scan = await scanLeaseCallerGaps({
     briefText: text,
     lease,
@@ -571,7 +574,9 @@ async function leaseCallerGapWarnings(text, repoRoot, stderr) {
     cacheDir: defaultSymbolMapCacheDir(),
   })
   if (scan.kind === 'unavailable')
-    stderr.write(`[check-worker-brief] LEASE_CALLER_GAP_UNAVAILABLE ${JSON.stringify(scan.message)}\n`)
+    stderr.write(
+      `[check-worker-brief] LEASE_CALLER_GAP_UNAVAILABLE ${JSON.stringify(scan.message)}\n`,
+    )
   const gaps = scan.kind === 'scanned' ? scan.gaps : []
   for (const gap of gaps) stderr.write(`[check-worker-brief] ${formatLeaseCallerGap(gap)}\n`)
   return gaps.length

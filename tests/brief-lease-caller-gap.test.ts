@@ -27,8 +27,10 @@ const FILES: Record<string, string> = {
   'src/lib/target.ts':
     'export function oldFn() {}\nexport interface Port { legacy(): void; keep: number }\nexport const kept = 1\n',
   'src/server/kernel/k.ts': "import { oldFn } from '../../lib/target'\noldFn()\n",
-  'src/app/user.ts': "import { oldFn, type Port } from '../lib/target'\nexport const f = (p: Port) => (oldFn(), p.legacy())\n",
-  'src/app/other.ts': "import { kept } from '../lib/target'\n// legacy is only named in a comment\nexport const y = kept\n",
+  'src/app/user.ts':
+    "import { oldFn, type Port } from '../lib/target'\nexport const f = (p: Port) => (oldFn(), p.legacy())\n",
+  'src/app/other.ts':
+    "import { kept } from '../lib/target'\n// legacy is only named in a comment\nexport const y = kept\n",
   'tests/parity/p.test.ts': "import { kept } from '../../src/lib/target'\nvoid kept\n",
 }
 

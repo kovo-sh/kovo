@@ -90,10 +90,12 @@ async function directCallers(
     return [...new Set(sites.map(site => site.file))].sort()
   }
   const anchor = rule.kind === 'file' ? rule.path : rule.file
-  const inTarget = (f: string) => f === anchor || (rule.kind === 'file' && f.startsWith(`${anchor}/`))
+  const inTarget = (f: string) =>
+    f === anchor || (rule.kind === 'file' && f.startsWith(`${anchor}/`))
   const targets = map.files.flatMap((f, i) => (inTarget(f) ? [i] : []))
   const callers = new Set(targets.flatMap(i => importers[i]!.map(from => map.files[from]!)))
-  const name = rule.kind === 'member' ? rule.name : rule.kind === 'call_signature' ? rule.container : null
+  const name =
+    rule.kind === 'member' ? rule.name : rule.kind === 'call_signature' ? rule.container : null
   return [...callers]
     .filter(f => !inTarget(f) && (name === null || referencesIdentifier(repoRoot, f, name)))
     .sort()
@@ -117,14 +119,20 @@ export async function scanLeaseCallerGaps(input: LeaseCallerGapInput): Promise<L
     const callers = await directCallers(rule, map, importers, input.repoRoot)
     const unleased = callers.filter(f => !input.inLease(f))
     if (unleased.length === 0) continue
-    gaps.push({ rule: describeDeliverableRule(rule), unleased, fenced: unleased.filter(isKernelFencedPath) })
+    gaps.push({
+      rule: describeDeliverableRule(rule),
+      unleased,
+      fenced: unleased.filter(isKernelFencedPath),
+    })
   }
   return { kind: 'scanned', gaps }
 }
 
 /** One advisory line per gap: `LEASE_CALLER_GAP_WARNING <rule>: N unleased direct caller(s): ... [hard-fenced: ...]`. */
 export function formatLeaseCallerGap(gap: LeaseCallerGap): string {
-  const fenced = gap.fenced.length ? ` hard-fenced (kernel/parity, needs an explicit lease): ${gap.fenced.join(', ')}` : ''
+  const fenced = gap.fenced.length
+    ? ` hard-fenced (kernel/parity, needs an explicit lease): ${gap.fenced.join(', ')}`
+    : ''
   return (
     `${LEASE_CALLER_GAP_WARNING} ${gap.rule}: ${gap.unleased.length} unleased direct caller(s): ` +
     `${gap.unleased.join(', ')}${fenced}`
