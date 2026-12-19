@@ -26,7 +26,7 @@
  *     non-probe hop (a hop surely after the probe too, unless `valueBirth` proves the value `born_in_proof`), which a
  *     grantor exchange also carries. With `FRESH_TENANTS_UNATTESTED` kept on, nothing on the wire rules out a pre-run
  *     cross-tenant link behind it. An earlier round's probe of the same claimed attack (`isPriorRoundProbe`: a prober
- *     hop surely before the anchor binding the probe's origin and operation that addresses an
+ *     hop surely before the anchor binding the probe's origin and operation whose target path leaf addresses an
  *     object an earlier grantor write freshly minted) never volunteers a value the settling probe response also
  *     issues: both responses carry the same claimed leak, so dropping that hop leaves the verdict unchanged (the H2
  *     rule's prior-round exemption, `support/tenancy-grant-provenance.ts`).
@@ -113,6 +113,11 @@ export interface GrantWindowHop {
   readonly outcome: GrantHopOutcome
   /** What the request sends, excluding the credential the host injected for the requester. */
   readonly sent: GrantHopSent
+  /**
+   * The object the request target addresses: its last non-empty decoded path segment, never a query value, header or
+   * body leaf (`null`: no segment, or an undecodable one). Read only by the prior-round exemption (narrowing only).
+   */
+  readonly addressed: string | null
   /** Decoded wire values the response issued (body leaves, redirect target, cookies). `null` when cut / unobservable. */
   readonly issued: ReadonlySet<string> | null
   /**
@@ -451,7 +456,10 @@ const PRIOR_PROBE_AXES = ['origin', 'operation'] as const
 
 /**
  * `p` is an earlier round's probe of the same claimed attack: a served prober hop that surely completed before the
- * anchor was sent, binds the probe on origin and operation (sealed `bind`, never a path or key word), and literally holds a value `u` that a served grantor write freshly minted. That write issued `u` while
+ * anchor was sent, binds the probe on origin and operation (sealed `bind`, never a path or key word), and addresses
+ * (`addressed`: its target path leaf, held on the wire) a value `u` that a served grantor write freshly minted. A
+ * minted id riding a body leaf, query filter or header of a write to ANOTHER object never binds (R3-05 review, as the
+ * H2 rule's `isPriorRoundLeakRead`): that hop addressed the other object. That write issued `u` while
  * its readable request never sent it, it surely completed before `p` was sent, and every other hop that may carry `u`
  * surely follows it. `u` is neither one of this proof's objects (the anchor never carries it) nor a value the probe
  * may send, so `p` addressed an EARLIER owner object. A pre-existing shared object, which no in-run grantor write minted, never
@@ -478,10 +486,12 @@ function isPriorRoundProbe(i: PriorRoundProbe, p: GrantWindowHop): boolean {
       i.all.every(e => e === o || !i.carries(e, u) || precedes(i.order, o, e))
     )
   }
-  return [...heldPlane(p.sent)].some(
-    u =>
-      !probeSent.has(u) &&
-      !i.carries(i.anchor, u) &&
-      i.all.some(o => o.id !== p.id && freshlyMinted(o, u)),
+  const u = p.addressed
+  return (
+    u !== null &&
+    heldPlane(p.sent).has(u) &&
+    !probeSent.has(u) &&
+    !i.carries(i.anchor, u) &&
+    i.all.some(o => o.id !== p.id && freshlyMinted(o, u))
   )
 }
