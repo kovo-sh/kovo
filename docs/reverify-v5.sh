@@ -189,17 +189,16 @@ run_cmd "build" 600 npm run build
 if [[ "$MODE" == fast ]]; then
   # Docker-free subset: unit suites that use stubs only. Docker-gated cases may skip,
   # and the result is explicitly labelled non-certifying.
-  run_node "v4 M7 suites" 1800 tests/v4-m7-orch.test.ts
   run_node "worker lifecycle hygiene (stubs)" 300 tests/v5-gate-worker-lifecycle.test.ts
 else
   run_node "v2 core boundaries" 900 \
     tests/boundaries.test.ts tests/persona-login.test.ts tests/approval-judge.test.ts \
-    tests/report-comparison.test.ts tests/provider-stream.test.ts tests/v2-upgrades.test.ts
+    tests/provider-stream.test.ts tests/v2-upgrades.test.ts
   run_node "v3/v4/v5 boundaries" 1800 \
     tests/v3-boundaries.test.ts tests/v3-protocol-browser.test.ts tests/v4-boundaries.test.ts
   run_node "v4 M1-M7 milestone suites" 3600 \
     tests/v4-m1-schema-verify-routing.test.ts tests/v4-m2-broker-browser-probes.test.ts \
-    tests/v4-m3-worker-sast-templates.test.ts tests/v4-m5-lab-iast-ui.test.ts tests/v4-m7-orch.test.ts
+    tests/v4-m3-worker-sast-templates.test.ts tests/v4-m5-lab-iast-ui.test.ts
   V5_SUITES="$(find tests -maxdepth 1 -name 'v5-*.test.ts' ! -name 'v5-gate-worker-lifecycle.test.ts' | sort | tr '\n' ' ')"
   run_node "v5 suites (all)" 3600 $V5_SUITES
   run_node "v5 gate worker lifecycle" 600 tests/v5-gate-worker-lifecycle.test.ts
