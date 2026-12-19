@@ -115,7 +115,12 @@ export function ancestorScopedShareVeto(
   )
 }
 
-/** Same JSON object holds a scalar equal (folded) to `key` and a scalar carrying the canary. */
+/**
+ * Same JSON object holds a scalar equal (folded) to `key` and a scalar carrying the canary. A numeral the double cannot
+ * carry (`12345678901234567891` reads `12345678901234567000`, `1.0` reads `1`) would bind a wire-distinct id, so such a
+ * document co-locates nothing (fail closed, as `object-binding-graph.ts` / `object-binding-id-plane.ts` read it); with
+ * none, every number's `String` reading is its exact wire numeral.
+ */
 function coLocatesInOneObject(
   view: BindingView,
   x: BindingExchange,
@@ -125,7 +130,7 @@ function coLocatesInOneObject(
   const body = responseTextOf(view, x)
   if (body.kind !== 'text') return false
   const wire = parseWireJsonText(body.text)
-  if (wire.kind !== 'unique') return false
+  if (wire.kind !== 'unique' || wire.exactNumerals.size > 0) return false
   const paths = canaryAncestors(wire.value, canary)
   if (paths === null) return false
   return paths.some(chain => {

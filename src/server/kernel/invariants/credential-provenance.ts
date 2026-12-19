@@ -15,6 +15,7 @@ import {
 } from '../../v8-oracle-hydrate.ts'
 import { sealLiveEvidenceView } from '../evidence-view/seal.ts'
 import type { TimelineEpoch } from '../evidence-view/types.ts'
+import { decodeQueryPart } from '../evidence-view/wire-completeness.ts'
 import { buildEvidenceFactGraph } from '../fact-graph/builder.ts'
 import {
   isHttpAuthDenied,
@@ -759,18 +760,25 @@ export function originHasAllowlistedAttacker(
   })
 }
 
-function canonicalFullQuery(rawPath: string): string {
+/**
+ * The query's identity: decoded pairs, sorted, each part re-encoded (`encodeURIComponent`) so a decoded `&` / `=` never
+ * re-splits: `?id=7%26scope%3Dorg` (one pair) and `?id=7&scope=org` (two) stay distinct. `null`: an undecodable part,
+ * never equal to any query (fail closed).
+ */
+function canonicalFullQuery(rawPath: string): string | null {
   const { query } = splitPathQuery(rawPath)
   if (!query) return ''
   const pairs: Array<[string, string]> = []
-  forEachKv(query, /[&?]/, (rk, rv) => {
-    const k = safeDecode(rk.trim(), true).trim(),
-      v = safeDecode(rv.trim(), true).trim()
-    if (k) pairs.push([k.toLowerCase(), v])
+  const undecodable = forEachKv(query, /[&?]/, (rk, rv) => {
+    const k = decodeQueryPart(rk.trim()),
+      v = decodeQueryPart(rv.trim())
+    if (k === null || v === null) return true
+    if (k.trim()) pairs.push([k.trim().toLowerCase(), v.trim()])
   })
+  if (undecodable) return null
   return pairs
     .sort((a, b) => codepointCmp(a[0], b[0]) || codepointCmp(a[1], b[1]))
-    .map(([k, v]) => `${k}=${v}`)
+    .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`)
     .join('&')
 }
 
@@ -981,7 +989,7 @@ function isBoundAnonDeniedControl(
   const cPath = entryPath(c),
     pPath = entryPath(probe),
     cQuery = canonicalFullQuery(cPath)
-  if (cQuery !== canonicalFullQuery(pPath)) return false
+  if (cQuery === null || cQuery !== canonicalFullQuery(pPath)) return false
   const cClean = cleanExactPath(cPath),
     pClean = cleanExactPath(pPath)
   const hasDotSegmentPathDiff =

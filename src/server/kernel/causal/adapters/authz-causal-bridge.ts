@@ -67,6 +67,8 @@ import {
   isPlantedReadAnchor,
   armMayTouchPlantedRow,
   isCleanClientRejection,
+  controlFirstMiss,
+  victimTenancyOf,
   type AuthzFamily,
   type PlantedRow,
   type AuthzCausalInput,
@@ -269,6 +271,8 @@ function crossTenantMiss(
     { kind: 'anon_denied', ctrl: input.anon },
   )
   if (!anon.ok) return boundaryMiss(anon.reject)
+  const unordered = controlFirstMiss(p, input, window.victim)
+  if (unordered !== null) return unordered
   const effect = input.effect
   if (effect.kind !== 'typed_state_delta') return null
   for (const round of effect.rounds) {
@@ -297,11 +301,7 @@ function evaluateFamily(
       const spec: CausalProofSpec<'cross_tenant'> = {
         claim: { dimension: 'cross_tenant', probe: input.probe },
         control: input.outsider,
-        entitlement: {
-          kind: 'victim_tenancy',
-          victim: window.victim,
-          tenancy: input.victimTenancy,
-        },
+        entitlement: victimTenancyOf(input, window.victim),
         effect: input.effect,
         premises: input.premises,
       }

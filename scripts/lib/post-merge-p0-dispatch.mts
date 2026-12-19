@@ -252,8 +252,8 @@ export function p0DispatchArgv(
     // The one-node DAG carries stream, prompt, opus/implement and the finding-scoped lease (post-merge-review-p0.mts).
     ...['scripts/kovo-dispatch.mjs', '--dag', dagFile],
     ...['--pool', 'auto', '--auto-merge', '--auto-repair', '1'],
-    // A P0 fix-forward repairs main: ride the merge train's critical lane ahead of feature branches.
-    ...['--merge-priority', 'critical'],
+    // A post-merge P0 is not an emergency (STRICT-CRITICAL): `high` lane; `fix-p0-*` still skips dispatch pressure.
+    ...['--merge-priority', 'high'],
     // Kernel: the one sync R3-05 review (+ at most one in-branch revision) settles pre-merge (REVIEW-LIMIT-2).
     ...(kernel ? ['--sync-kernel-review-reason', P0_SYNC_REVIEW_REASON] : []),
     ...(kernel ? ['--allow-kernel', '--kernel-review', '--sync-kernel-review'] : []),

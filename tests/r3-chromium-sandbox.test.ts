@@ -54,7 +54,11 @@ describe('R3-H-6 Chromium sandbox enforcement', () => {
 
   test('launchChromium and launchDefaultChromium pass chromiumSandbox: true to Playwright by default and false only on opt-in', async () => {
     const scopedCalls: PlaywrightChromiumLaunchOptions[] = []
-    const fakeScopedBrowser = { newContext: async () => ({}) as never, close: async () => undefined } as PlaywrightBrowserLike
+    const fakeScopedBrowser = {
+      newContext: async () => ({}) as never,
+      isConnected: () => true,
+      close: async () => undefined,
+    } as PlaywrightBrowserLike
 
     await launchChromium({
       env: {},

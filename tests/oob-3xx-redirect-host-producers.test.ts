@@ -11,6 +11,7 @@
  *       rejects `oob_no_hit` (0 FP);
  *   (c) the host-held sentinel never reaches the script's mint value, the prove outcome, or any request plane.
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -172,7 +173,7 @@ describe("carrier: 'redirect' host producers (broker 3xx -> host-held internal s
     const runId = 'oob-3xx-shape'
     const port = bindBrokerOobCustody(broker, runId, targetOrigin, nowMs)
     assert.equal(port.kind, 'bound')
-    const m = port.mintOobCallback('redirect')
+    const m = port.mintOobCallback('redirect', SECRET_READBACK_REPLY)
     assert.equal(m.carrier, 'redirect')
     assert.equal(m.value, `${broker.listenerInfo().effectiveBaseUrl}/c/${m.token}`)
     assert.equal(broker.carrierRoleOf(m.token, runId), 'live')

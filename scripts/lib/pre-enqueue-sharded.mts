@@ -272,6 +272,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       [Math.min(...weights), ...weights],
       slots,
       verifyExactCover,
+      req.repo,
     )
     const gate = newStreamGateId()
     const shards: StreamShard[] = [req.primary, ...placed.picks].map((node, i) => ({

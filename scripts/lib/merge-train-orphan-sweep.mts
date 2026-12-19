@@ -566,7 +566,7 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
           spendUnpreparable(entry, ticket.reason) // fails the same on every sweep: one spent round, surfaced once
           continue
         }
-        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), env)
+        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), { env, repo, say })
         if (prepared.kind === 'escalate') {
           escalateOrphan(entry, prepared) // under the claim: concurrent sweepers escalate once
           continue
@@ -782,7 +782,7 @@ function prepareJob(
   ticket: Extract<OrphanTicket, { kind: 'dispatchable' }>,
   dir: string,
   kernelFiles: string[] | null,
-  env: Env,
+  io: { readonly env: Env; readonly repo: string; readonly say: (line: string) => void },
 ): { readonly kind: 'job'; readonly job: Omit<OrphanRepairJob, 'pid'> } | EscalateDecision {
   const { lease, mergePriority } = ticket
   let kernel = kernelFiles === null || kernelFiles.length > 0
@@ -794,8 +794,13 @@ function prepareJob(
       stream: ticket.stream,
       branch: entry.branch,
       lease: lease?.globs ?? null,
+      branchFiles: () => {
+        const files = changedFiles(io.repo, 'refs/heads/main', entry.sha) // merge-base(main, sha)..sha
+        return files === null ? { kind: 'unknown' } : { kind: 'known', files }
+      },
+      say: io.say,
       merge: { line: entry.reason, summary: entry.failure?.summary, logPath: entry.logPath },
-      isRedLock: kernelRepairBlock(env as NodeJS.ProcessEnv) !== null, // an unreadable lock counts as held
+      isRedLock: kernelRepairBlock(io.env as NodeJS.ProcessEnv) !== null, // an unreadable lock counts as held
       touchesKernel: kernel,
       priorRepairRounds: repairRounds(entry),
     })

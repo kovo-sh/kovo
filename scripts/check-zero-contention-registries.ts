@@ -6,7 +6,7 @@
  *   - `TENANCY_PINS` in `tests/kernel-parity-pin.test.ts`: new tenancy corpus cases embed a typed `tenancyPin`
  *     block in their own `tests/parity/corpus/<id>.json` (validated by `tests/helpers/parity-tenancy-pin.ts`).
  *   - the `settlementArms` auto-armer dispatch table in `src/server/verify/coding-prove/prove-host-settlement.ts`:
- *     a new oracle family registers as its own per-oracle handler module instead of growing the table.
+ *     a new oracle family is its own per-oracle module (`oracles/<id>/{spec,settle}.ts`) instead of growing the table.
  *
  * Entries are counted structurally with the TypeScript parser: object-literal properties, plus the array elements
  * of an `...Object.fromEntries([ids].map(...))` spread. Any other entry shape fails closed (it cannot be counted).
@@ -18,6 +18,9 @@
  * replacement). The manifest itself is shrink-only against `--base <ref>` (default `$KOVO_GATE_BASE_REF`): raising a
  * `maxLines` or dropping an entry whose file still exists fails; an unresolvable base fails closed; a base without the
  * manifest is the bootstrap landing. Every run prints the remaining frozen files and total legacy LOC.
+ *
+ * Generated per-item indexes (`scripts/lib/zero-contention-kinds.mts`): every zero-contention kind's generated outputs
+ * (e.g. the per-oracle module index) must be byte-fresh against its generator; drift or an invalid discovery fails.
  *
  * TP scenario registry (`scripts/check-tp-scenarios.ts`, C103): `tests/parity/tp-scenarios/*.json` is the one per-item
  * true-positive registry (layout, closed grammar, neutral substrates, never-drop `active` floor vs `--base`).
@@ -31,6 +34,11 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
 import { checkTpScenarios } from './check-tp-scenarios.ts'
+import {
+  checkZeroContentionKinds,
+  formatZeroContentionKind,
+  zeroContentionKindOk,
+} from './lib/zero-contention-kinds.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
@@ -66,7 +74,8 @@ const ZERO_CONTENTION_REGISTRIES: readonly RegistrySpec[] = [
     anchor: 'settlementArms',
     ceiling: 19,
     remediation:
-      'extract a per-oracle handler module instead of adding a `case` arm to the settlement switch',
+      'add a per-oracle handler module (src/server/verify/coding-prove/oracles/<id>/{spec,settle}.ts, then ' +
+      '`node scripts/gen-oracle-module-index.mts --write`) instead of a settlement arm',
   },
 ]
 
@@ -499,6 +508,7 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const base = baseIdx >= 0 ? argv[baseIdx + 1]! : process.env.KOVO_GATE_BASE_REF?.trim() || null
   const reports = checkZeroContentionRegistries(root)
   const legacyOracleFreeze = checkLegacyOracleFreeze(root, base)
+  const generatedIndexes = await checkZeroContentionKinds(root)
   // C103 TP scenario registry (R1-R4: layout, closed grammar, neutral substrates, active floor vs base).
   const tpScenarios = checkTpScenarios(
     root,
@@ -507,12 +517,14 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   const ok =
     reports.every(r => r.status === 'ok') &&
     legacyFreezeOk(legacyOracleFreeze) &&
+    generatedIndexes.every(zeroContentionKindOk) &&
     tpScenarios.kind === 'ok'
   const out = argv.includes('--json')
-    ? JSON.stringify({ ok, reports, legacyOracleFreeze, tpScenarios }, null, 2)
+    ? JSON.stringify({ ok, reports, generatedIndexes, legacyOracleFreeze, tpScenarios }, null, 2)
     : [
         `zero-contention-registries ${ok ? 'PASS' : 'FAIL'}`,
         ...reports.map(formatReport),
+        ...generatedIndexes.flatMap(formatZeroContentionKind),
         ...formatLegacyFreeze(legacyOracleFreeze),
         ...(tpScenarios.kind === 'ok'
           ? [`  ok   tp-scenarios ${tpScenarios.summary}`, ...tpScenarios.warnings]

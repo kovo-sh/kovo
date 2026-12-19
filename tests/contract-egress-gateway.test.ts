@@ -671,6 +671,7 @@ describe('ScopedBrowser: EgressGateway loopback proxy & origin-locked storage hy
           close: async () => undefined,
         }
       },
+      isConnected: () => true,
       close: async () => undefined,
     }
 

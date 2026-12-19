@@ -8,7 +8,10 @@ import { assertNever } from '../../run-status.ts'
 import { HostFactLog, type HostExchangeFact } from '../../host-fact-log.ts'
 import { createKernel, type BoundKernel } from '../../kernel/index.ts'
 import type { LabFsSentinelMount } from '../../runtime/lab/lab-runner-types.ts'
-import type { InternalSentinelPort } from '../../boundary/transport/canary-broker-types.ts'
+import type {
+  InternalSentinelPort,
+  ReadbackReplyBody,
+} from '../../boundary/transport/canary-broker-types.ts'
 import type { LiveDynamicDenialWitness } from '../inline/live-dynamic-role-premises.ts'
 import type { RecordedRequestExchange } from '../../core/ports/recorded-exchange.ts'
 import type { WitnessDispatchOrder } from './prove-host-order.ts'
@@ -194,7 +197,8 @@ export type ProveOobCustodyPort =
        * `internal*`) can mint on a verified private/loopback OS address; `tls` gates `internal_https`.
        */
       readonly internalSentinel: () => InternalSentinelPort
-      readonly mintOobCallback: (carrier: ProveOobCarrier) => ProveOobMint
+      /** `reply`: what the live readback serves (`secret`, or a `kovo.mint.callback({ reply })` declared body). */
+      readonly mintOobCallback: (carrier: ProveOobCarrier, reply: ReadbackReplyBody) => ProveOobMint
       readonly drainOobEvents: (
         tokens: readonly string[],
         bound: { readonly deadlineMs: number; readonly signal: AbortSignal },

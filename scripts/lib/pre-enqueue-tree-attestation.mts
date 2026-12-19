@@ -3,8 +3,8 @@
  *
  * Producer (`pre-enqueue-check.mts`): every clean pass of `branch` merged with main records a coverage-typed
  * `TreeVerificationReceipt` `{ mergedTreeSha, baseTreeSha, gateFingerprint, toolchain, passedAt, branch, headSha,
- * coverage }` in `<state dir>/pre-enqueue-tree-cache.jsonl` (same root as merge-train-queue.json; atomic rewrite, at
- * most `ATTESTATION_FILE_ENTRIES` rows: over it, expired then static-only then the oldest rows go first,
+ * coverage }` in `<state dir>/pre-enqueue-tree-cache.jsonl` (same root as merge-train-queue.json; atomic rewrite;
+ * TTL-only eviction: past `ATTESTATION_FILE_HIGH_WATER` rows the expired ones go, a live row never does,
  * pre-enqueue-receipt-retention.mts) and logs `PRE_ENQUEUE_RECEIPT[_SKIPPED]`. `coverage.checks` names the exact checks verified
  * on that tree (`tsc`, `static`); a `suites` coverage adds its lane and `ran`, the exact fast-test list the runner
  * passed. A `static-only` receipt carries no suite: it never projects to a `TreeAttestation`, so it can never cut a
@@ -67,9 +67,12 @@ export const TREE_ATTESTATION_VERSION = 'pre-enqueue-tree-v4'
 export const TREE_ATTESTATION_FILE = 'pre-enqueue-tree-cache.jsonl'
 /** Freshness window of one attestation (DECISION SPEEDUP-ROUND-2: c, raised 30m -> 60m by the GATE_TREE_CACHE fix). */
 export const ATTESTATION_WINDOW_MS = 60 * 60_000
-/** Bounds the size of the rewritten jsonl (each entry carries its test list), not a work/recall budget. */
+/**
+ * Disk-sanity high-water mark of the rewritten jsonl (each entry carries its test list): past it the expired rows are
+ * evicted; a row inside ATTESTATION_WINDOW_MS never is. Not a work/recall budget.
+ */
 // kovo-cap: physical:PRE_ENQUEUE_TREE_CACHE_FILE_ENTRIES
-const ATTESTATION_FILE_ENTRIES = 64
+const ATTESTATION_FILE_HIGH_WATER = 512
 const PLAN_TIMEOUT_MS = 120_000
 /** Receipt-file writer lock (a few ms of read + rewrite under it); a dead / stuck holder is reclaimed. */
 const RECEIPT_LOCK = Object.freeze({
@@ -341,14 +344,15 @@ export function recordTreeAttestation(
   withFileLockSync(
     file,
     () => {
-      // Only the row-count ceiling evicts (expired, then static-only, then oldest rows first): a kept expired row is
-      // the `no_ticket_attestation:expired` diagnosis, and a concurrent writer's newer `passedAt` is never dropped.
+      // TTL-only eviction past the high-water mark: a kept expired row is the `no_ticket_attestation:expired`
+      // diagnosis, and a live receipt (a concurrent writer's newer `passedAt` included) is never dropped.
       const rows = readTreeVerificationReceipts(file).filter(e => !same(e))
-      const window = { now, windowMs: ATTESTATION_WINDOW_MS, room: ATTESTATION_FILE_ENTRIES - 1 }
-      const { kept: keep, evicted } = retainReceiptRows(rows, window)
-      if (evicted)
+      const window = { now, windowMs: ATTESTATION_WINDOW_MS, room: ATTESTATION_FILE_HIGH_WATER - 1 }
+      const { kept: keep, evicted, liveOverflow } = retainReceiptRows(rows, window)
+      if (evicted || liveOverflow)
         process.stderr.write(
-          `PRE_ENQUEUE_RECEIPT_EVICTED file_entries=${ATTESTATION_FILE_ENTRIES} removed=${evicted}\n`,
+          `PRE_ENQUEUE_RECEIPT_EVICTED high_water=${ATTESTATION_FILE_HIGH_WATER} expired_removed=${evicted} ` +
+            `live_over_high_water=${liveOverflow}\n`,
         )
       const tmp = `${file}.${process.pid}.${randomUUID()}.tmp`
       writeFileSync(tmp, [...keep, receipt].map(e => `${JSON.stringify(e)}\n`).join(''))

@@ -113,6 +113,8 @@ export interface EgressHttp2Response extends ResponseWireCustody {
   pinnedAddress: string
   egressIp?: string
   durationMs: number
+  /** Bounded `text/event-stream` capture outcome (`gateway-sse.ts`); set only on event-stream bodies. */
+  sseCapture?: SseCaptureSummary
 }
 
 // ---------------------------------------------------------------------------

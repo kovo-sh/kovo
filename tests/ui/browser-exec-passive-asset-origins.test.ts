@@ -70,6 +70,7 @@ function sharedChromium(): PlaywrightBrowserLike {
   const shared = chrome
   return {
     newContext: options => shared.newContext(options) as never,
+    isConnected: () => shared.isConnected(),
     close: async () => undefined,
   }
 }

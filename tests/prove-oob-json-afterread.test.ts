@@ -12,6 +12,7 @@
  *   - `probe -> control -> afterRead` on a target that keeps every imported document: the trailing read is the
  *     probe's readback (never the later control arm's), so it CONFIRMS; the same order on a never-fetching twin rejects.
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -196,7 +197,7 @@ describe('2-step JSON readback OOB custody (afterRead)', () => {
     assert.equal(oobMintCarrierOf({ carrier: 'json' }), 'json')
     const port = bindBrokerOobCustody(broker, 'oob-json-shape', targetOrigin)
     assert.equal(port.kind, 'bound')
-    const json = port.mintOobCallback('json')
+    const json = port.mintOobCallback('json', SECRET_READBACK_REPLY)
     assert.match(json.value, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}\.json$/)
     const served = (await (await fetch(json.value)).json()) as { kovo_readback?: unknown }
     assert.match(String(served.kovo_readback), /^[0-9a-f]{32}$/)

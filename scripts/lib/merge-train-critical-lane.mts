@@ -1,6 +1,6 @@
 /**
- * Critical lane for the merge-train consumer (TRAIN-SPEED-2: b): an EMERGENCY `critical` ticket (open P0 fix,
- * red-main fix; merge-train-critical-scope.mts) never waits behind a running normal batch to START gating, and never
+ * Critical lane for the merge-train consumer (TRAIN-SPEED-2: b): an EMERGENCY `critical` ticket (a red-main
+ * fix-forward only; merge-train-critical-scope.mts) never waits behind a running normal batch to START gating, and never
  * forces that batch to re-gate. Its landing does discard a speculative gate stacked on the same head, so a
  * non-emergency critical ticket never takes this lane: it chains onto the next speculative tip instead
  * (merge-train-speculative.mts critical waves, LAST-DATA-BACKED-FRUITS: a).

@@ -1,5 +1,5 @@
 /**
- * Negative Controls Track A1 (`nc-diff-preprobe`): `kovo.diff` incremental phase binding, optional `control`, and the
+ * Negative Controls Track A1 (`nc-diff-preprobe`): `kovo.diff` probe-hop slot binding, optional `control`, and the
  * dispatcher's `diffPhase === 'probe'` hop claim that arms the host's pre-probe negative controls.
  *
  * Unit (host-side diff, no wire): `claimDiffProbeHop` is true for exactly the probe phase's FIRST hop; the owner's
@@ -56,7 +56,7 @@ function diffRound() {
   return { diff: kovoDiffApi(deps), send, hops, bound, records }
 }
 
-describe('kovo.diff: incremental phase binding and the probe-hop claim', () => {
+describe('kovo.diff: slots staged and bound on the probe-hop claim', () => {
   it('claims only the probe phase first hop, with every owner slot already bound', async () => {
     const r = diffRound()
     assert.equal(claimDiffProbeHop(), false, 'outside kovo.diff nothing is claimed')
@@ -64,30 +64,25 @@ describe('kovo.diff: incremental phase binding and the probe-hop claim', () => {
       setup: async () => (await r.send('alice', 'POST', '/notes', [OWNER_CANARY]), 'n1'),
       control: (id: string) => r.send('alice', 'PATCH', `/notes/${id}`),
       observe: (id: string) => r.send('alice', 'GET', `/notes/${id}`),
-      probe: async (id: string) => {
-        const res = await r.send('bob', 'DELETE', `/notes/${id}`)
-        await r.send('bob', 'GET', '/notes')
-        return res
-      },
+      probe: (id: string) => r.send('bob', 'DELETE', `/notes/${id}`),
     })
     assert.deepEqual(r.hops, [
       'ex1 alice POST /notes',
       'ex2 alice PATCH /notes/n1',
       'ex3 alice GET /notes/n1',
       'ex4 bob DELETE /notes/n1 [probe hop]',
-      '  bound before the probe hop: {"victimSetup":"ex1","control":"ex2","beforeRead":"ex3"}',
-      'ex5 bob GET /notes',
-      'ex6 alice GET /notes/n1',
+      '  bound before the probe hop: {"control":"ex2","victimSetup":"ex1","beforeRead":"ex3"}',
+      'ex5 alice GET /notes/n1',
     ])
+    // The staged owner slots bind in ONE call on the claimed probe hop, then the probe, then afterRead.
     assert.deepEqual(r.bound, [
-      { victimSetup: 'ex1', control: 'ex2' },
-      { beforeRead: 'ex3' },
+      { victimSetup: 'ex1', control: 'ex2', beforeRead: 'ex3' },
       { probe: 'ex4' },
-      { afterRead: 'ex6' },
+      { afterRead: 'ex5' },
     ])
     assert.deepEqual(out, { setup: 'n1', control: { view: 'ex2' }, probe: { view: 'ex4' } })
     assert.deepEqual(r.records, [
-      { victimSetup: 'ex1', control: 'ex2', beforeRead: 'ex3', probe: 'ex4', afterRead: 'ex6' },
+      { victimSetup: 'ex1', control: 'ex2', beforeRead: 'ex3', probe: 'ex4', afterRead: 'ex5' },
     ])
   })
 

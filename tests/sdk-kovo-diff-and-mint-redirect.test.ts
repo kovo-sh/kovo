@@ -1,10 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`, loopback only) guards for the SDK v2 `kovo.diff` cutover:
  *   1. `kovo.diff({ setup, observe, control, probe })` records each phase in its own async context, binds the
- *      attributed exchanges through `kovo.bind` as each phase ends (a multi-request arm: its one state-changing
- *      request), returns `{ setup, control, probe }` and closes the pages an arm opened when the arm ends (a blank
- *      browser context per arm); cleanup is the global `afterEach` registered inside `setup`
- *      (`rsr-diff-setup-and-cleanup.test.ts`);
+ *      attributed exchanges through `kovo.bind` (a multi-request arm: its one state-changing request), returns
+ *      `{ setup, control, probe }` and closes the pages an arm opened when the arm ends (a blank browser context per
+ *      arm); cleanup is the global `afterEach` registered inside `setup` (`rsr-diff-setup-and-cleanup.test.ts`);
  *   2. `kovo.mint.redirect({ format })` spells ONE host redirect canary as `url` / `protocolRelative` / `host`;
  *   3. `afterEach(() => 42)` and async callbacks type-check against the generated `kovo.d.ts`;
  *   4. `user.fetch` takes no `{ role }` (kovo.d.ts + runtime + topic docs), while a straight-line script still runs.
@@ -85,18 +84,13 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       'PATCH /items/7?as=outsider',
       'GET /items/7',
     ])
-    // Incremental phase binding: each arm's slot is bound as soon as its phase ends.
-    assert.deepEqual(r.bound, [
-      { control: 'ex3' },
-      { beforeRead: 'ex4' },
-      { probe: 'ex5' },
-      { afterRead: 'ex6' },
-    ])
+    // No dispatcher claims the probe hop here: the staged slots bind with the probe slot, afterRead on its own.
+    assert.deepEqual(r.bound, [{ control: 'ex3', beforeRead: 'ex4', probe: 'ex5' }, { afterRead: 'ex6' }])
     assert.deepEqual(out, { setup: { id: 7 }, control: { view: 'ex3' }, probe: { view: 'ex5' } })
     assert.ok(Object.isFrozen(out))
   })
 
-  it('binds only the arms that finished when a later arm throws', async () => {
+  it('a probe that throws before its first hop binds nothing', async () => {
     const r = diffRound()
     await assert.rejects(
       r.diff({
@@ -108,10 +102,10 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       }),
       /probe broke/,
     )
-    assert.deepEqual(r.bound, [{ control: 'ex1' }])
+    assert.deepEqual(r.bound, [])
   })
 
-  it('fails closed on ambiguous, empty and malformed arms before their own bind', async () => {
+  it('fails closed on ambiguous, empty and malformed arms before any bind', async () => {
     const r = diffRound()
     const twoWrites = r.diff({
       control: async () => (await r.send('POST', '/a'), r.send('POST', '/b')),
@@ -137,10 +131,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
       /unknown option "role"/,
     )
     assert.throws(() => r.diff({ control: () => 1, probe: 'x' }), /probe must be a function/)
-    assert.ok(
-      r.bound.length > 0 && r.bound.every(b => !('probe' in b)),
-      'a failed probe never binds',
-    )
+    assert.deepEqual(r.bound, [])
   })
 
   it('gives each arm its own pages: user.newPage() inside an arm closes when the arm ends', async () => {
@@ -401,12 +392,8 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
             return id
           },
           control: id => owner.fetch('/notes/' + id),
-          // The probe's write comes first (pre-probe host controls arm on it); a later read stays unbound.
-          probe: async id => {
-            const res = await outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} })
-            await outsider.fetch('/notes')
-            return res
-          },
+          // The probe is its one request (pre-probe host controls arm on it); preparation belongs in setup.
+          probe: id => outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} }),
         })
         return [/takes no role option/.test(refused), control.status, probe.json().path,
           kovo.mint.redirect({ format: 'host' }).endsWith('.invalid')].join('|')`,
@@ -417,7 +404,6 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
       'alice POST /notes',
       'alice GET /notes/n1',
       'bob PATCH /notes/n1',
-      'bob GET /notes',
       'alice DELETE /notes/n1',
     ])
     assert.deepEqual(out.cleanupWarnings ?? [], [])

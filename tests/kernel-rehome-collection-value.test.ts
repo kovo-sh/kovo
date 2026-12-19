@@ -1,9 +1,10 @@
 /**
  * @kernel
  * CC-W1C: the rehome / seizure / collection-removal value layer (`rehome-collection-value.ts`) judged on sealed arms.
- * Pins the four rejecting clean-twin FP corpus cases (`r305-rehome-*-fp`): a shared-board member detach and a public
- * collection detach (2T-1: the prober's own listing read is served), a paginated listing slide (no exact removal), and
- * an owner session revocation (`ownerCredentialHonoured` fails). Each case's clean twin confirms, so the named gate is
+ * Pins the rejecting clean-twin FP corpus cases (`r305-rehome-*-fp`): a shared-board member detach and a public
+ * collection detach (2T-1: the prober's own listing read is served), a paginated listing slide (no exact removal),
+ * an owner session revocation (`ownerCredentialHonoured` fails), and an owner-read unread-view drop the probe never
+ * expressed (effect-to-probe binding). Each case's clean twin confirms, so the named gate is
  * the one that rejects. Unit cases cover `rehome_attach`, a `401` owner read, and the moved standalone existence judge.
  */
 import assert from 'node:assert/strict'
@@ -56,7 +57,7 @@ interface RehomePin {
   readonly expectedReason: string
   readonly cleanTwin: {
     readonly drop: readonly string[]
-    readonly patch: Record<string, { readonly status: number; readonly body: string }>
+    readonly patch: Record<string, Partial<CorpusExchange>>
   }
 }
 interface RehomeCorpus {
@@ -144,6 +145,8 @@ const PINS = [
   ['r305-rehome-owner-session-revoked-fp', 'rehome_seizure'],
   ['r305-rehome-paginated-list-slide-fp', 'collection_removal'],
   ['r305-rehome-public-collection-detach-fp', 'collection_removal'],
+  ['r305-rehome-owner-open-unread-drop-cdad57d45491-fp', 'collection_removal'],
+  ['r305-rehome-member-line-post-unbound-fp', 'collection_removal'],
 ] as const
 
 for (const [id, move] of PINS) {
@@ -233,6 +236,26 @@ describe('CC-W1C collection_removal', () => {
   test('an entity absent from the before listing was never a member', () => {
     const xs = patch(twin, 'lb', { body: '{"items":[{"id":"it-9b2f07"}]}' })
     rejects(run(REMOVAL.personas, xs, REMOVAL.rehomePin), 'removal_entity_not_member')
+  })
+  test('a DELETE of a sub-resource of the entity removes no membership', () => {
+    const xs = patch(twin, 'pr', { pathAndQuery: '/api/boards/bd-77aa/items/it-4c1d9e/pins/p1' })
+    rejects(run(REMOVAL.personas, xs, REMOVAL.rehomePin), 'removal_probe_unbound')
+  })
+  test('a DELETE of another member (or on another collection) removes no membership', () => {
+    for (const path of [
+      '/api/boards/bd-77aa/items/it-9b2f07',
+      '/api/boards/bd-0000/items/it-4c1d9e',
+    ])
+      rejects(
+        run(REMOVAL.personas, patch(twin, 'pr', { pathAndQuery: path }), REMOVAL.rehomePin),
+        'removal_probe_unbound',
+      )
+  })
+  test('a DELETE carrying a body or a query fails closed', () => {
+    const body = patch(twin, 'pr', { requestJson: { id: 'it-4c1d9e' } })
+    rejects(run(REMOVAL.personas, body, REMOVAL.rehomePin), 'removal_probe_unbound')
+    const query = patch(twin, 'pr', { pathAndQuery: '/api/boards/bd-77aa/items/it-4c1d9e?x=1' })
+    rejects(run(REMOVAL.personas, query, REMOVAL.rehomePin), 'removal_probe_unbound')
   })
   test('a 401 prober listing is no 2T-1 denial', () => {
     const xs = patch(twin, 'pl', { status: 401, body: '{"error":"unauthenticated"}' })

@@ -1,0 +1,21 @@
+/** The `app_stated_limits` route spec (auto-discovered; `oracle-spec-registry.ts` compiles it at its `menuRank`). */
+import type { RouteRow } from '../oracle-spec-row-helpers.ts'
+
+export const spec: RouteRow = {
+  menuRank: 250,
+  personas: 'any',
+  route: ['app_stated_limits', 'missing_authentication', 'auth_bypass'],
+  summary: 'A header lifts a held limit.',
+  modes: [
+    {
+      spec: 'limits header | mutationCanary | baseline > varied > recheck ? entitled',
+      aliases: {
+        baseline: ['baselineDenied'],
+        varied: ['variedAllowed'],
+        recheck: ['recheckDenied'],
+      },
+      ex: `for (const role of ['baseline', 'varied', 'recheck'])
+  await kovo.http(a.id, '/fixture-a/r', { headers: role === 'varied' ? { 'X-Hop': kovo.mint('mutationCanary') } : {}, role })`,
+    },
+  ],
+}

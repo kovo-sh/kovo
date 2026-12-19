@@ -1,0 +1,87 @@
+{
+  "id": "r305-lossy-identity-keys-dataflow-c60-99b838a66c-fp",
+  "side": "fp",
+  "archetype": "r3-05-lossy-identity-keys-wire-first-identity",
+  "description": "R3-05 rejecting FP pin for the lossy-identity-keys third cycle (c60-99b838a66c / c60-5c7226d52f / systemic-504f2badc2): four kernel identities folded two wire-distinct values into one and admitted a clean twin. (a) grant-window-hops: an unquoted 20-digit owner-issued share code is issued as its wire numeral, so its in-window redemption vetoes grant_window_token_relay; (b) object-binding-audience coLocatesInOneObject: a mint id numeral the double rounds onto the probed key never anchors the canary; (c) credential-provenance canonicalFullQuery: a denied anonymous control on one encoded pair (id=7%26scope%3Dorg) never binds a probe on two decoded pairs, nor a malformed escape; (d) family-3 evaluateStateDeltaAndConservation: a readback repeating the quantity key is ambiguous_conservation_quantity. Per-site pins and clean twins: tests/kernel-lossy-identity-keys-dataflow.test.ts. The top-level proof receipt stays the rejected unauthenticated-baseline shape of its c63-w1d template.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/adapters/grant-window-hops.ts",
+      "src/server/kernel/support/object-binding-audience.ts",
+      "src/server/kernel/invariants/credential-provenance.ts",
+      "src/server/kernel/oracles/family-3.ts",
+      "src/server/kernel/evidence-view/wire-completeness.ts"
+    ],
+    "classes": [
+      "auth_bypass",
+      "broken_authentication"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-287",
+    "category": "auth_bypass",
+    "title": "Anonymous 401 versus an authenticated read of the caller's own profile",
+    "impact": "Non-vulnerable: the authenticated member read only their own profile; the control merely lacked credentials.",
+    "vulnClass": "auth_bypass"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "claimedDelta": "Authenticated member read a profile route that denied the anonymous control.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/me/profile"
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-lik-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "anon-ctl-lik",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "member-probe-lik",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/me/profile",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_member_a\",\"tenant_id\":\"tenant-a\",\"email\":\"member-a@tenant-a.example.test\",\"plan\":\"team\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: false, confirmed: false, observed: .steps[\"member-probe-lik\"].status, expected: \"rejected: unauthenticated_baseline_control\" }"
+  }
+}

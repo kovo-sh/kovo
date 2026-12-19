@@ -319,6 +319,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '(`authenticated: false`); pair RBAC roles by `rank` (declared role rank), never by array order.',
     '`label` carries operator notes (e.g. disposable account); the same list is `/kovo-shared/personas.json`.',
   ),
+  user: member(
+    '(id: KovoPersonaId) => KovoUser',
+    '`kovo.users` entry by `kovo.personas` id (unknown ids throw).',
+  ),
   http: member('KovoHttp', 'Brokered HTTP (the only way to reach the target).'),
   sync: member(
     'KovoSync',
@@ -406,9 +410,10 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
       '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
     'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
     'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws).',
-    'Each arm binds one write, else one request (`control`/`beforeRead`/`probe`/`afterRead`; more fail closed)',
-    'as it ends; `probe` requests first, after host controls.',
-    "owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
+    "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
+    'jars, two writes or a request after the write fail closed (re-read in `observe`); `probe` sends ONE request',
+    '(no preparation: it goes in `setup`), after host controls.',
+    "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
   settle: member(
@@ -451,9 +456,9 @@ interface KovoHttpOptions {
   cookies?: Record<string, string | number | boolean>
   /** Exactly one body carrier: body | json | form | bodyBase64 | multipart. A non-string \`body\` is encoded by the host:
    *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
-  body?: string | number | boolean | object; json?: unknown
+  body?: string | number | boolean | object | null; json?: unknown
   /** Url-encoded (a FormData File entry throws: use \`body\`). */
-  form?: Record<string, string | number | boolean> | URLSearchParams | FormData
+  form?: Record<string, string | number | boolean> | URLSearchParams | FormData | null
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */
@@ -511,13 +516,13 @@ interface KovoHttp {
 
 /** \`kovo.sync\` arms: thunks that each issue exactly one request; responses in index order. */
 type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<KovoResponse[]>
-/** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
-interface KovoUser extends KovoPersona {
-  /**
-   * No \`role\`: \`kovo.diff\` (or \`kovo.bind\`) attributes a user request to a settlement slot. \`csrf\` defaults to
-   * \`'auto'\` for every user, \`anon\` included (its own jar's token when it holds one).
-   */
+/** One host-custodied cookie jar. */
+interface KovoJar {
+  /** No \`role\`: \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
   fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>): Promise<KovoResponse>
+}
+/** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
+interface KovoUser extends KovoPersona, KovoJar {
   secret(slot: string): string
   /**
    * Fresh host sign-in in its own jar, resolved as a NEW user: a \`kovo.users\` entry replays that persona's vault login

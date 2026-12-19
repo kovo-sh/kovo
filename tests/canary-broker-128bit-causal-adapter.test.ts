@@ -390,7 +390,12 @@ function browserEvidence(frame: 'app_origin' | 'opaque_origin') {
   const spec: CausalProofSpec<'cross_tenant'> = {
     claim: { dimension: 'cross_tenant', probe: arms[3]! },
     control: { kind: 'peer_denied', ctrl: arms[2]!, tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim: arms[0]!, tenancy: 'cross_tenant' },
+    entitlement: {
+      kind: 'victim_tenancy',
+      victim: arms[0]!,
+      tenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
+    },
     effect: sink,
     premises: [],
   }

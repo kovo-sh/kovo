@@ -69,6 +69,7 @@ function scriptedBroker(hitAtMs: Readonly<Record<string, number>>, t0: number): 
     },
     carrierRoleOf: () => 'live',
     issueReadbackToken: () => ({ token: 'unused', httpUrl: 'http://127.0.0.1/r/unused' }),
+    declareReadbackReply: () => false,
     issueInertToken: () => ({ token: 'unused', url: 'https://unused.invalid/' }),
     internalSentinelPort: () => ({ kind: 'unavailable', reason: 'not_bound' }),
     issueImdsCarrierSentinel: () => null,

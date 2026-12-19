@@ -29,13 +29,13 @@
  * 0 = off) climbs one lane per elapsed interval, never above P0, so P2/P3 work cannot starve behind a P0/P1 flood.
  *
  * Critical-lane admission (`admitTicketLane`, applied by merge-train-queue.mjs `enqueueBranch`): a branch whose
- * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` / `Closes-post-review:` trailers) is always enqueued `critical`, whatever
- * lane the caller passed (stall re-own, orphan repair, manual re-dispatch), so a fix-forward never waits behind
- * feature work. A requested `critical` is admitted only while `main-red.lock` is present, with an operator
- * `--critical-reason`, or for a merge-train tooling fix (`isTrainToolingDiff`, LINE-SKIP: a); any other (e.g. a wave
- * branch) is capped to `high` (TRAIN-SPEED-2). Inside the critical lane the P0s claim by admission class, then age:
- * `main_red`, `operator`, then `train_tooling` / `open_p0` (RETRO-VELOCITY-FIXES b), so the post-merge P0 backlog never
- * starves a main-red fix or an operator campaign ticket.
+ * commits claim an OPEN post-merge P0 (`Fixes-post-merge:` / `Closes-post-review:` trailers) is floored to `high`,
+ * whatever lower lane the caller passed (stall re-own, orphan repair, manual re-dispatch): a post-merge review finding
+ * is not an emergency (STRICT-CRITICAL). A requested `critical` is admitted only while `main-red.lock` is present,
+ * with an operator `--critical-reason`, or for a merge-train tooling fix (`isTrainToolingDiff`, LINE-SKIP: a); any
+ * other (e.g. a wave branch, or one whose only basis is an open P0) is capped to `high` (TRAIN-SPEED-2). Inside the
+ * critical lane the tickets claim by admission class, then age: `main_red`, `operator`, then `train_tooling`
+ * (RETRO-VELOCITY-FIXES b), so a main-red fix or an operator campaign ticket never waits behind tooling fixes.
  */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -333,18 +333,18 @@ const CRITICAL_CLASS_RANK: Readonly<Record<CriticalAdmission['kind'], number>> =
   main_red: 0,
   operator: 1,
   train_tooling: 2,
-  open_p0: 2,
 })
 
 /**
  * Admission class of a queued critical ticket, read from its stored `laneAdmission` (admitTicketLane). An entry with
- * no stored critical admission (legacy ticket) counts as `open_p0`: never guessed into the campaign class.
+ * no stored critical admission (legacy ticket) claims last, beside `train_tooling`: never guessed into the campaign
+ * class.
  */
 function criticalAdmissionClass(entry: {
   readonly laneAdmission?: unknown
 }): CriticalAdmission['kind'] {
   const a = entry.laneAdmission as { kind?: unknown; via?: { kind?: unknown } } | undefined | null
-  if (!a || a.kind !== 'critical') return 'open_p0'
+  if (!a || a.kind !== 'critical') return 'train_tooling'
   const kind = a.via?.kind
   if (typeof kind === 'string' && Object.hasOwn(CRITICAL_CLASS_RANK, kind))
     return kind as CriticalAdmission['kind']
@@ -355,9 +355,9 @@ function criticalAdmissionClass(entry: {
 
 /**
  * Order of the tickets enqueued `critical` (stable, so oldest first inside a class): `main_red`, then `operator`,
- * then `train_tooling` and `open_p0`. Every class ahead of `open_p0` claims first and a claim is only ever trimmed to
- * a prefix, so a batch that holds any `open_p0` ticket also holds the oldest waiting `operator` ticket (its campaign
- * slot, counted against max).
+ * then `train_tooling` (and legacy admission-less tickets). Every class ahead of `train_tooling` claims first and a
+ * claim is only ever trimmed to a prefix, so a batch that holds any `train_tooling` ticket also holds the oldest
+ * waiting `operator` ticket (its campaign slot, counted against max).
  */
 function criticalClassOrder<T extends { readonly laneAdmission?: unknown }>(
   tickets: readonly T[],
@@ -559,9 +559,11 @@ export function parseCriticalReason(raw: unknown): CriticalReason | null {
   )
 }
 
-/** Why a ticket rides the critical lane: the only four fix-forward admissions. */
+/**
+ * Why a ticket rides the critical lane: the only three fix-forward admissions. An open post-merge P0 is NOT one
+ * (STRICT-CRITICAL): it floors to `high` (`LaneAdmission` `p0_floor`).
+ */
 export type CriticalAdmission =
-  | { readonly kind: 'open_p0'; readonly id: string }
   | { readonly kind: 'main_red' }
   | { readonly kind: 'operator'; readonly reason: CriticalReason }
   | { readonly kind: 'train_tooling' }
@@ -606,6 +608,13 @@ export type LaneAdmission =
       readonly from: TicketPriority
       readonly via: CriticalAdmission
     }
+  /** The head claims an open post-merge P0: floored (or, from a bare `critical`, capped) to `high`. */
+  | {
+      readonly kind: 'p0_floor'
+      readonly priority: 'high'
+      readonly from: TicketPriority
+      readonly id: string
+    }
   | {
       readonly kind: 'capped'
       readonly priority: 'high'
@@ -620,12 +629,13 @@ export function laneAdmissionLine(branch: string, a: LaneAdmission): string | nu
       return null
     case 'capped':
       return `PRIORITY_CAPPED branch=${branch} from=${a.from} to=${a.priority} reason=${a.reason}`
+    case 'p0_floor':
+      if (a.from === 'high') return null
+      return a.from === 'critical'
+        ? `PRIORITY_CAPPED branch=${branch} from=critical to=high reason=open_p0 id=${a.id}`
+        : `PRIORITY_FLOOR branch=${branch} from=${a.from} to=high reason=open_p0 id=${a.id}`
     case 'critical':
       switch (a.via.kind) {
-        case 'open_p0':
-          return a.from === 'critical'
-            ? null
-            : `PRIORITY_FLOOR branch=${branch} from=${a.from} to=critical reason=open_p0 id=${a.via.id}`
         case 'main_red':
           return `PRIORITY_ADMITTED branch=${branch} to=critical reason=main_red`
         case 'operator':
@@ -671,15 +681,16 @@ function keptOperatorReason(
 /**
  * The single critical-lane admission point (applied by merge-train-queue.mjs `enqueueBranch` to every enqueue path).
  * `requested` is the already-resolved lane (explicit, kept, or `normal`). Critical = fix-forwards that repair main:
- *   (a) the head's commits claim an OPEN, non-deferred post-merge P0 (`ticket.claimedP0s`: `Fixes-post-merge:` /
- *       `Closes-post-review:` trailers, computed by the enqueuer from the real commits, never from the branch or
- *       stream name) — raised to critical whatever lane was requested;
- *   (b) `critical` requested while `main-red.lock` is present in the gate state dir (a main-red fix-forward);
- *   (c) `critical` requested with an explicit operator `criticalReason` (queue CLI `--critical-reason`); a
+ *   (a) `critical` requested while `main-red.lock` is present in the gate state dir (a main-red fix-forward);
+ *   (b) `critical` requested with an explicit operator `criticalReason` (queue CLI `--critical-reason`); a
  *       lane-less re-enqueue (`kept` = the current ticket) keeps a stored operator reason;
- *   (d) `critical` requested by a non-kernel branch whose whole diff is merge-train tooling (`ticket.trainTooling`,
+ *   (c) `critical` requested by a non-kernel branch whose whole diff is merge-train tooling (`ticket.trainTooling`,
  *       computed by the enqueuer from the real diff via `isTrainToolingDiff`, never from the branch name).
- * Any other requested `critical` is capped to `high` (`PRIORITY_CAPPED ... reason=not_fix_forward`).
+ * Otherwise a head whose commits claim an OPEN, non-deferred post-merge P0 (`ticket.claimedP0s`: `Fixes-post-merge:`
+ * / `Closes-post-review:` trailers, computed by the enqueuer from the real commits, never from the branch or stream
+ * name) floors to `high` (`p0_floor`; a requested `critical` with only that basis is capped to `high`): a post-merge
+ * review finding is not an emergency (STRICT-CRITICAL). Any other requested `critical` is capped to `high`
+ * (`PRIORITY_CAPPED ... reason=not_fix_forward`).
  */
 export function admitTicketLane(
   ticket: {
@@ -693,25 +704,20 @@ export function admitTicketLane(
 ): LaneAdmission {
   const criticalReason =
     parseCriticalReason(ticket.criticalReason ?? null) ?? keptOperatorReason(kept)
-  const p0 = openP0Of(ticket.claimedP0s, env)
-  if (p0)
-    return {
-      kind: 'critical',
-      priority: 'critical',
-      from: requested,
-      via: { kind: 'open_p0', id: p0 },
-    }
-  if (requested !== 'critical') return { kind: 'as_requested', priority: requested }
-  const via: CriticalAdmission | null = existsSync(
-    join(resolveKovoStatePath('gate', env), 'main-red.lock'),
-  )
-    ? { kind: 'main_red' }
-    : criticalReason
-      ? { kind: 'operator', reason: criticalReason }
-      : ticket.trainTooling === true
-        ? { kind: 'train_tooling' }
-        : null
+  const via: CriticalAdmission | null =
+    requested !== 'critical'
+      ? null
+      : existsSync(join(resolveKovoStatePath('gate', env), 'main-red.lock'))
+        ? { kind: 'main_red' }
+        : criticalReason
+          ? { kind: 'operator', reason: criticalReason }
+          : ticket.trainTooling === true
+            ? { kind: 'train_tooling' }
+            : null
   if (via) return { kind: 'critical', priority: 'critical', from: requested, via }
+  const p0 = openP0Of(ticket.claimedP0s, env)
+  if (p0) return { kind: 'p0_floor', priority: 'high', from: requested, id: p0 }
+  if (requested !== 'critical') return { kind: 'as_requested', priority: requested }
   return { kind: 'capped', priority: 'high', from: 'critical', reason: 'not_fix_forward' }
 }
 

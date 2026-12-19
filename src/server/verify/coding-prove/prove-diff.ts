@@ -9,17 +9,20 @@
  * an arm is that arm's own blank browser context and is closed when the arm ends (no cookie / storage bleed between
  * `control` and `probe`).
  *
- * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange, its single state-changing request,
- * else its single request; anything else (no request, two writes, two reads) fails closed as `sandbox_api_misuse`.
- * The `probe` phase's attributed request must also be its FIRST request: the dispatcher arms the host's pre-probe
- * negative controls on that hop ({@link claimDiffProbeHop}), so preparation inside `probe` fails closed (it belongs in
- * `setup`).
+ * Attribution: an arm (and each `observe`) is attributed to ONE recorded exchange by the tag-free causal slot resolver
+ * (`prove-causal-slot-resolver.ts`): its single state-changing request (as its last request), else its single request,
+ * all sent by one jar; anything else (no request, two jars, two writes, a request after the write, two reads) fails
+ * closed as `sandbox_api_misuse`. The `probe` phase's attributed request must also be its FIRST request: the
+ * dispatcher arms the host's pre-probe negative controls on that hop ({@link claimDiffProbeHop}), so preparation
+ * inside `probe` fails closed (it belongs in `setup`).
  *
- * Incremental phase binding: each attributed exchange is bound through the round's `kovo.bind` path (`control`,
- * `beforeRead`, `probe`, `afterRead`, the one authoritative slot assignment settlement reads) as soon as its phase
- * ends, so the probe's pre-probe host arms (`prove-pre-probe-arms.ts`, `prove-control-first-arms.ts`) read the
- * owner's bound `victimSetup` / `beforeRead` before the probe reaches the wire. A preparation request inside an arm
- * never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched kernel still judges.
+ * Binding: each attributed exchange is bound through the round's `kovo.bind` path (`victimSetup`, `control`,
+ * `beforeRead`, `probe`, `afterRead`, the one authoritative slot assignment settlement reads). The slots resolved
+ * before the probe are staged and bound on the probe phase's claimed first hop, so its pre-probe host arms
+ * (`prove-pre-probe-arms.ts`, `prove-control-first-arms.ts`) read the owner's bound `victimSetup` / `beforeRead` before
+ * the probe reaches the wire; a probe arm that never claims a hop binds them with its own slot once it resolves. A
+ * refused arm's own slot never binds, and an arm refused before the probe's first hop binds nothing. A preparation
+ * request inside an arm never carries the arm's slot. Never a forged, replayed or re-sent exchange: the untouched kernel still judges.
  *
  * `control` is optional: without one, the round's negative controls are the host-synthesized ones alone (anonymous /
  * third-tenant controls armed before the probe, the post-probe anonymous control) and the call returns
@@ -37,7 +40,6 @@
  * arm's attributed exchange (`control: null` without a `control` arm).
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
 import {
   countPrimitiveCall,
   primitiveOptions,
@@ -45,6 +47,7 @@ import {
   type ChoreographyDeps,
   type ScriptCallback,
 } from './prove-bracket.ts'
+import { causalSlotRefusalMessage, resolveCausalSlot } from './prove-causal-slot-resolver.ts'
 import type { KovoPage } from './prove-playwright-page.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
@@ -79,6 +82,8 @@ interface DiffArm {
   readonly pages: KovoPage[]
   /** Hops the dispatcher prepared in this phase (script and host-armed alike). */
   hops: number
+  /** Runs once, on a `probe` phase's claimed first hop: binds the slots staged before the probe. */
+  readonly onProbeHop: () => void
 }
 
 const diffArmStore = new AsyncLocalStorage<DiffArm>()
@@ -92,7 +97,9 @@ export function claimDiffProbeHop(): boolean {
   const arm = diffArmStore.getStore()
   if (arm === undefined) return false
   arm.hops += 1
-  return arm.phase === 'probe' && arm.hops === 1
+  if (arm.phase !== 'probe' || arm.hops !== 1) return false
+  arm.onProbeHop()
+  return true
 }
 
 /** A page opened inside a `kovo.diff` phase belongs to that phase and closes when it ends (returned unchanged). */
@@ -119,28 +126,23 @@ const PROBE_NOT_FIRST =
 const misuse = (problem: string): ProveSandboxApiMisuseError =>
   new ProveSandboxApiMisuseError(`kovo.diff: ${problem}`, DIFF_USAGE)
 
-/** The one exchange a phase is attributed to: its single state-changing request, else its single request. */
+/** The one exchange a phase is attributed to (`resolveCausalSlot`); a refusal fails closed before any bind. */
 function attributedExchange(
   label: DiffArmLabel,
   recorded: readonly RecordedProveExchange[],
 ): RecordedProveExchange {
-  const writes = recorded.filter(e => !isReplaySafeReadMethod(e.method))
-  if (writes.length === 1) return writes[0]!
-  if (writes.length === 0 && recorded.length === 1) return recorded[0]!
-  throw misuse(
-    recorded.length === 0
-      ? `${label} must await at least one request`
-      : `${label} sent ${recorded.length} requests (${writes.length} state-changing); a phase is attributed to ` +
-          'its one state-changing request, else its one request: move preparation into setup',
-  )
+  const resolved = resolveCausalSlot(recorded)
+  if (resolved.kind === 'resolved') return resolved.exchange
+  throw misuse(causalSlotRefusalMessage(label, resolved.refusal))
 }
 
 /** Run one phase in its own arm context and an unforced recording scope; its pages close when it ends. */
 async function runDiffPhase(
   phase: DiffPhase,
   fn: () => Promise<unknown>,
+  onProbeHop: () => void,
 ): Promise<{ readonly value: unknown; readonly recorded: readonly RecordedProveExchange[] }> {
-  const arm: DiffArm = { phase, pages: [], hops: 0 }
+  const arm: DiffArm = { phase, pages: [], hops: 0, onProbeHop }
   try {
     return await diffArmStore.run(arm, () =>
       runExchangeScope({ role: null, seriesRead: false }, fn),
@@ -179,37 +181,37 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
       if (setup !== null) {
-        const ran = await runDiffPhase('setup', call(setup))
+        const ran = await runDiffPhase('setup', call(setup), () => {})
         setupValue = unboxRealmValue(ran.value)
         planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
       }
+      // Slots resolved before the probe are staged, then bound in ONE call on the probe's claimed first hop (before
+      // its pre-probe host arms read them), else together with the probe slot once the probe arm resolves.
+      let staged: Record<string, string> = {}
+      const bindStaged = () => {
+        if (Object.keys(staged).length > 0) deps.bind(staged)
+        staged = {}
+      }
       const runArm = async (label: DiffArmLabel, fn: ScriptCallback) => {
-        const { recorded } = await runDiffPhase(label, call(fn))
+        const { recorded } = await runDiffPhase(label, call(fn), bindStaged)
         const ex = attributedExchange(label, recorded)
         if (label === 'probe' && ex.exchangeId !== recorded[0]!.exchangeId)
           throw misuse(PROBE_NOT_FIRST)
-        return ex
-      }
-      // Incremental phase binding: each arm's slot is bound as soon as its phase ends (see the module doc).
-      const attributed = async (label: DiffArmLabel, fn: ScriptCallback) => {
-        const ex = await runArm(label, fn)
-        deps.bind({ [label]: ex.exchangeId })
+        staged[label] = ex.exchangeId
         return ex
       }
       const controlEx = control !== null ? await runArm('control', control) : null
       // The owner (the control's persona, else the planting persona itself) anchors settlement on its ONE
-      // canary-planting setup write; several (or another persona's) stay unbound. Bound before any probe arm runs.
+      // canary-planting setup write; several (or another persona's) stay unbound.
       const owner = controlEx?.actorPersona ?? planted[0]?.actorPersona
       const victimSetup =
         planted.length === 1 && planted[0]!.actorPersona === owner ? planted[0]!.exchangeId : null
-      const ownerSlots = {
-        ...(victimSetup !== null ? { victimSetup } : {}),
-        ...(controlEx !== null ? { control: controlEx.exchangeId } : {}),
-      }
-      if (Object.keys(ownerSlots).length > 0) deps.bind(ownerSlots)
-      const beforeEx = observe !== null ? await attributed('beforeRead', observe) : null
-      const probeEx = await attributed('probe', probe)
-      const afterEx = observe !== null ? await attributed('afterRead', observe) : null
+      if (victimSetup !== null) staged['victimSetup'] = victimSetup
+      const beforeEx = observe !== null ? await runArm('beforeRead', observe) : null
+      const probeEx = await runArm('probe', probe)
+      bindStaged()
+      const afterEx = observe !== null ? await runArm('afterRead', observe) : null
+      bindStaged()
       deps.record({
         victimSetup,
         control: controlEx?.exchangeId ?? null,

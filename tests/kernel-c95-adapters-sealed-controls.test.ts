@@ -326,6 +326,7 @@ function crossCase(v: CrossVariant): Outcome {
     outsider: { exchangeId: 'outsider', tenancy: 'cross_tenant' },
     anon: 'anon',
     victimTenancy: 'cross_tenant',
+    canaryCustody: { kind: 'owner_canary_veto' },
     anchor: { kind: 'owner_readback' },
     runWide: NO_PRIOR_RUN,
   }

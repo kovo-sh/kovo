@@ -9,6 +9,7 @@ import {
 } from '../../oracle-invariants.ts'
 import { isHttpAuthDenied as isDenied } from '../fact-graph/index.ts'
 import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
+import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { boundedContains } from '../support/tenancy-grant-provenance.ts'
 import { protocolOperationsAgree } from '../invariants/victim-setup-idor.ts'
 import { nextActionHeadersAgree } from '../../core/http/next-flight.ts'
@@ -173,6 +174,12 @@ export function evaluateStateDeltaAndConservation(input: StateDeltaConservationI
         })
   }
   const sel = normStr(input.quantitySelector)
+  // A readback repeating a JSON key folds last-wins: the codec's quantity need not be the one a first-wins server
+  // stored, so the selected operand names no single value (fail closed, as `anon-mutation-entitlement.ts` reads it).
+  if (sel && (repeatsJsonKey(b.body) || repeatsJsonKey(f.body)))
+    return pDeny(P_STATE, 'ambiguous_conservation_quantity', 'quantity_conservation', {
+      quantitySelector: sel,
+    })
   const before = sel
     ? evaluateJsonPathNumber(parseJsonOrBody(b.json, b.body), sel)
     : input.quantityBefore
