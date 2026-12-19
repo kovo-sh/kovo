@@ -32,12 +32,16 @@ import type { V9TurnTimeoutOverrides } from '../../engine/live-turn-driver.ts'
 import { PersonaObjectLedger } from '../../engine/persona-object-ledger.ts'
 import type { RunHardStop } from '../../engine/provider-stall-credit.ts'
 import { resolveRunCapturedWireVault } from '../../engine/run-world-state.ts'
-import { liveRunScope } from '../../run-disposers.ts'
+import { liveRunScope, registerRunDisposer } from '../../run-disposers.ts'
 import type { ResolvedModelProfile } from '../../runtime/llm/model-settings.ts'
 import type { WorkerBackend } from '../../runtime/sandbox/worker-backend.ts'
 import type { Assignment, Run, Store } from '../../store.ts'
+import { disposeRunVaultPoolSlots } from '../../verify/coding-prove/prove-disposable-pool.ts'
 import { recordWireExchange } from '../../verify/exchange-recorder.ts'
 import { createFindingSink, type FindingSink } from '../../verify/finding-sink.ts'
+
+// A run's vault disposable pool slots outlive each prove host core (retests) and clear only with the run scope.
+registerRunDisposer('coding-prove:vault-disposable-pool', disposeRunVaultPoolSlots)
 
 /** Composition-root inputs: app-lifetime collaborators + per-run policy hooks (defaults resolved by `composeRun`). */
 export interface RunComposeDeps {

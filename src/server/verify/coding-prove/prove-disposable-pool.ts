@@ -34,14 +34,13 @@
  * RSR P1-A, run-scoped slots: the vault slots are keyed by `runId`, never by host core. A Gate-6 / replay retest builds
  * a fresh host core under the same `runId` against the same lab volume, so it inherits every slot its run's earlier
  * cores left held, parked or retired (a mutated pool user is never re-issued) and only `unused` slots stay
- * allocatable. The slots clear only with the run scope (`registerRunDisposer`), the lifetime of the run's lab
+ * allocatable. The slots clear only with the run scope (`disposeRunVaultPoolSlots`), the lifetime of the run's lab
  * container and volume; an exhausted pool on a retest settles `inconclusive` (`retest-prove-script.ts`).
  */
 import { randomBytes } from 'node:crypto'
 import type { RuntimeHttpRequest } from '../../core/ports/kovo-scan-runtime.ts'
 import type { PersonaLifecycle } from '../../../domain.ts'
 import { assertNever } from '../../run-status.ts'
-import { registerRunDisposer } from '../../run-disposers.ts'
 import type { RoundRetryAfterPolicy } from './prove-rate-limit-probe.ts'
 import type { SecretPlaceholderEntry } from './prove-secret-placeholders.ts'
 
@@ -137,12 +136,14 @@ export interface DisposableRunPool {
 /**
  * Run id -> its vault pool slots (module doc, P1-A): shared by every host core of the run, so a fresh core never resets
  * a retired slot. Only runs with a configured pool persona hold an entry; each is bounded by the run's persona set and
- * dropped with the run scope.
+ * dropped with the run scope ({@link disposeRunVaultPoolSlots}, registered by the run composition root).
  */
 const runVaultSlots = new Map<string, Map<string, VaultDisposableSlot>>()
-registerRunDisposer('coding-prove:vault-disposable-pool', runId => {
+
+/** Run-scope disposer: the run's lab container and volume are gone, so its pool users start a fresh generation. */
+export function disposeRunVaultPoolSlots(runId: string): void {
   runVaultSlots.delete(runId)
-})
+}
 
 /**
  * The run pool over the run's personas: the run's vault slots (inherited from its earlier host cores), plus an `unused`

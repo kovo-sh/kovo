@@ -48,6 +48,8 @@ import { provePersonasOfGrant } from '../src/server/verify/replay/replay-prove-r
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 import { openPrimedStore } from './helpers/store-template.ts'
 import { runAllRunDisposers } from '../src/server/run-disposers.ts'
+// The run composition root registers the pool's run-scope disposer (`disposeRunVaultPoolSlots`).
+import '../src/server/app/compose/compose-run.ts'
 
 const APP = 'https://app-a.example'
 /** Vault-held bearer token -> account (the closed-registration app's pre-provisioned users). */
@@ -351,8 +353,14 @@ describe('RSR P1-A: a retest host core under the same runId never re-issues a re
     const runId = `rsr-5a-retest-${randomUUID()}`
     const confirm = harness(runId)
     const proof = new Set<string>()
-    assert.equal((await confirm.round(1, proof, ROUND_PROBE('pool-2'), 'tenancy_canary'))['held'], 'pool-1')
-    assert.equal((await confirm.round(2, proof, ROUND_PROBE('pool-1'), 'tenancy_canary'))['held'], 'pool-2')
+    assert.equal(
+      (await confirm.round(1, proof, ROUND_PROBE('pool-2'), 'tenancy_canary'))['held'],
+      'pool-1',
+    )
+    assert.equal(
+      (await confirm.round(2, proof, ROUND_PROBE('pool-1'), 'tenancy_canary'))['held'],
+      'pool-2',
+    )
 
     // A Gate-6 / replay retest builds a fresh host core under the same runId (`retestProveScript`).
     const from = hits.length
