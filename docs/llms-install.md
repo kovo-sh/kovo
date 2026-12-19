@@ -512,8 +512,20 @@ When `kovo setup --json` returns `ok`, check `data.delivered`:
   needs a one-time sign-in link. `message` and `data.signInUrl` already carry a fresh one: relay `message` in full.
   If the link expired, run `kovo login --json` and give the user the link in its `message`.
 
-In a remote (SSH) session (`data.remote` is `true`), `message` also says to forward the dashboard port to the user's
-computer (for example `ssh -L 8000:127.0.0.1:8000 <server>`) before opening the link.
+In a remote (SSH) session (`data.remote` is `true`), the dashboard runs on the server, and one-time sign-in links
+expire in minutes, so setup spends no link yet: `data.signInUrl` is `null` and `data.forwardCommand` holds the exact
+port-forward command (for example `ssh -N -L 8000:127.0.0.1:8000 -p 2222 ryan@10.0.0.5`). Relay these steps to the
+user in full, in this order:
+
+1. On your own computer (not this server), in a new terminal, run `data.forwardCommand` and leave it running. If
+   that address is not the one you use to SSH in (NAT, jump host, an `~/.ssh/config` alias), use your usual SSH
+   host instead. If local port 8000 is busy, free it: sign-in only works on the same local port.
+2. Then tell me, and I will get a fresh one-time sign-in link.
+3. Open that link in your own browser.
+
+Editors with remote support (VS Code Remote-SSH, Cursor, JetBrains Gateway) forward the port automatically; then
+skip step 1. Only after the user says the forward runs, run `kovo login --json` and relay its link. Never bind the
+dashboard beyond `127.0.0.1` and never suggest a third-party tunnel service.
 
 Next, the user can start a scan from the dashboard. Before the first scan, tell the user its spend cap in plain words:
 "Kovo will spend at most $25 on OpenRouter for this scan; say quick ($10) or deep ($50) to change it." Use their

@@ -70,14 +70,15 @@ test('the ready envelope carries a fresh one-time sign-in link when the browser 
   assert.doesNotMatch(result.data.message, /ssh -L/)
 })
 
-test('over SSH the ready envelope says the dashboard port must be forwarded', async t => {
+test('over SSH the ready envelope gives the exact forward first and spends no sign-in link', async t => {
   const { cli, setup } = harness(t)
   setup.presentDashboard = async () => false
   const result = await cli(['setup', '--json', '--app-current'], { env: SSH })
   assert.equal(result.code, 0, result.stderr)
   assert.equal(result.data.remote, true)
-  assert.match(result.data.message, /ssh -L 8000:127\.0\.0\.1:8000/)
-  assert.ok(result.data.message.includes(pairing))
+  assert.equal(result.data.signInUrl, null)
+  assert.match(result.data.message, /ssh -N -L 8000:127\.0\.0\.1:8000 \S+@10\.0\.0\.3`/)
+  assert.ok(!result.data.message.includes(pairing))
 })
 
 function signInHome(t: TestContext) {
