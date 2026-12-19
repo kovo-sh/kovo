@@ -258,7 +258,11 @@ describe('causal KIS tap: live settlement -> schemaVersion 2 capsule -> offline 
     for (const canaryCustody of [undefined, { kind: 'either_side' }, 'standalone']) {
       const copy = JSON.parse(veto.json) as { causal: Record<string, unknown> }
       copy.causal.canaryCustody = canaryCustody
-      assert.equal(parseKernelInputSnapshot(JSON.stringify(copy)), null, JSON.stringify(canaryCustody))
+      assert.equal(
+        parseKernelInputSnapshot(JSON.stringify(copy)),
+        null,
+        JSON.stringify(canaryCustody),
+      )
     }
   })
 

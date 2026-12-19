@@ -351,7 +351,12 @@ describe('evaluateCausalProof: bounded read_disclosure and the spec-variant ADT'
     const bounded: CausalProofSpec<'cross_tenant'> = {
       claim: { dimension: 'cross_tenant', probe: exposure! },
       control: { kind: 'peer_denied', ctrl, tenancy: 'cross_tenant' },
-      entitlement: { kind: 'victim_tenancy', victim: plant, tenancy: 'cross_tenant', canaryCustody: { kind: 'owner_canary_veto' } },
+      entitlement: {
+        kind: 'victim_tenancy',
+        victim: plant,
+        tenancy: 'cross_tenant',
+        canaryCustody: { kind: 'owner_canary_veto' },
+      },
       effect: {
         kind: 'read_disclosure',
         disclosure: {

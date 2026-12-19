@@ -5,9 +5,14 @@
   "description": "Gap 2A Blocker 2 R3-05 clean-twin pin: armOrderOf granted either_side (CONTROL_LATER) to every cross-tenant typed_state_delta, because an owner-canary veto (a legacy victim-canary confirmation the causal kernel only re-judges) and a standalone canary-less write (the causal kernel confirming alone) submitted the identical tenancy_canary request. A standalone claim's post-probe anonymous / third-tenant PATCH replay may itself commit the 128-bit mint the owner's readback then shows, so it controls nothing. The request now carries a REQUIRED host canaryCustody discriminator: only owner_canary_veto keeps either_side; standalone fails closed to CONTROL_FIRST (both host controls before the probe, plus the owner's post-control re-read), and a request naming neither is causal_spec_malformed (canary_custody_unattested). The causalSealerPins replay one planted-row cross-tenant note PATCH through kernel.evaluateCausalProof: post-probe controls confirm only behind an owner canary; the standalone clean twin with pre-probe controls and the owner's re-read confirms; post-probe controls (both, the anonymous arm alone, the third-tenant arm alone) reject control_after_probe.",
   "covers": {
     "files": [
-      "src/server/kernel/causal/evaluator-stage-kit.ts",
+      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts",
       "src/server/kernel/causal/adapters/authz-causal-bridge.ts",
-      "src/server/kernel/causal/adapters/authz-causal-bridge-helpers.ts"
+      "src/server/kernel/causal/adapters/intra-tenant-causal-sealer.ts",
+      "src/server/kernel/causal/cross-tenant-control.ts",
+      "src/server/kernel/causal/evaluator-helpers.ts",
+      "src/server/kernel/causal/evaluator-stage-kit.ts",
+      "src/server/kernel/causal/evaluator.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
     ],
     "classes": [
       "idor",

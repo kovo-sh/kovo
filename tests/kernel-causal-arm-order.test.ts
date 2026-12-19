@@ -70,14 +70,25 @@ describe('Gap 2A Blocker 2: only an owner canary keeps the typed delta either_si
     })
     assert.deepEqual(armOrderOf(delta, ENTITLEMENTS.standalone!, probe, 'role_arms'), UNANCHORED)
     const unbound = effectOf('typed_state_delta', { rounds: [] })
-    assert.deepEqual(armOrderOf(unbound, ENTITLEMENTS.standalone!, probe, 'host_controls'), UNANCHORED)
+    assert.deepEqual(
+      armOrderOf(unbound, ENTITLEMENTS.standalone!, probe, 'host_controls'),
+      UNANCHORED,
+    )
   })
 
   test('every non-cross-tenant custody and a cast custody kind are control_first', () => {
     for (const name of ['credential_custody', 'outranked_peer_denied'])
-      assert.equal(armOrderOf(delta, ENTITLEMENTS[name]!, probe, 'host_controls').kind, 'control_first')
+      assert.equal(
+        armOrderOf(delta, ENTITLEMENTS[name]!, probe, 'host_controls').kind,
+        'control_first',
+      )
     const cast = { ...victim('standalone'), canaryCustody: { kind: 'either_side' } }
-    const order = armOrderOf(delta, cast as unknown as ActorEntitlement<BoundaryDimension>, probe, 'role_arms')
+    const order = armOrderOf(
+      delta,
+      cast as unknown as ActorEntitlement<BoundaryDimension>,
+      probe,
+      'role_arms',
+    )
     assert.deepEqual(order, UNANCHORED)
   })
 })
@@ -119,7 +130,9 @@ function replayCorpusPins(caseId: string): void {
         assert.equal(r.rejectCode, pin.expected.rejectCode)
         const u = r.unsat
         const why =
-          'kind' in u && (u.kind === 'adapter' || u.kind === 'primitive') ? u.reason : String(u.code)
+          'kind' in u && (u.kind === 'adapter' || u.kind === 'primitive')
+            ? u.reason
+            : String(u.code)
         assert.equal(why, pin.expected.reason, JSON.stringify(u))
       })
   })

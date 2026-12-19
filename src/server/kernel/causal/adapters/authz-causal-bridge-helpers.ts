@@ -309,7 +309,12 @@ export function controlFirstMiss(
   input: CrossTenantInput,
   victim: CustodyArm,
 ): Fail | null {
-  const order = armOrderOf(input.effect, victimTenancyOf(input, victim), input.probe, 'host_controls')
+  const order = armOrderOf(
+    input.effect,
+    victimTenancyOf(input, victim),
+    input.probe,
+    'host_controls',
+  )
   if (order.kind === 'either_side') return null
   return freshControls(p, input.probe, [input.outsider.ctrl, input.anon], input.effect, order)
 }

@@ -231,7 +231,12 @@ function crossTenantDelta(tail: readonly Raw[] = []) {
   const spec: CausalProofSpec<'cross_tenant'> = {
     claim: { dimension: 'cross_tenant', probe: s.arms[3]! },
     control: { kind: 'peer_denied', ctrl: s.arms[2]!, tenancy: 'cross_tenant' },
-    entitlement: { kind: 'victim_tenancy', victim: s.arms[0]!, tenancy: 'cross_tenant', canaryCustody: { kind: 'owner_canary_veto' } },
+    entitlement: {
+      kind: 'victim_tenancy',
+      victim: s.arms[0]!,
+      tenancy: 'cross_tenant',
+      canaryCustody: { kind: 'owner_canary_veto' },
+    },
     effect,
     premises: [],
   }
@@ -652,7 +657,12 @@ describe('sensitive_disclosure: read_disclosure leaf under the claimed cross-ten
       boundary: {
         claim: { dimension: 'cross_tenant', probe: s.arms[3]! },
         control: { kind: 'peer_denied', ctrl: s.arms[2]!, tenancy: 'cross_tenant' },
-        entitlement: { kind: 'victim_tenancy', victim: s.arms[1]!, tenancy, canaryCustody: { kind: 'owner_canary_veto' } },
+        entitlement: {
+          kind: 'victim_tenancy',
+          victim: s.arms[1]!,
+          tenancy,
+          canaryCustody: { kind: 'owner_canary_veto' },
+        },
       },
       disclosure: {
         kind: 'secret_mint',
@@ -792,7 +802,12 @@ describe('sensitive_disclosure: read_disclosure leaf under the claimed cross-ten
       boundary: {
         claim: { dimension: 'cross_tenant', probe: s.arms[5]! },
         control: { kind: 'peer_denied', ctrl: s.arms[4]!, tenancy: 'cross_tenant' },
-        entitlement: { kind: 'victim_tenancy', victim: s.arms[0]!, tenancy: 'cross_tenant', canaryCustody: { kind: 'owner_canary_veto' } },
+        entitlement: {
+          kind: 'victim_tenancy',
+          victim: s.arms[0]!,
+          tenancy: 'cross_tenant',
+          canaryCustody: { kind: 'owner_canary_veto' },
+        },
       },
       disclosure,
       premises: [],
@@ -1611,7 +1626,12 @@ describe('R3-05 review: the authz bridge never settles a read disclosure (corpus
         boundary: {
           claim: { dimension: 'cross_tenant', probe: exposure },
           control: outsider,
-          entitlement: { kind: 'victim_tenancy', victim: plant, tenancy: 'cross_tenant', canaryCustody: { kind: 'owner_canary_veto' } },
+          entitlement: {
+            kind: 'victim_tenancy',
+            victim: plant,
+            tenancy: 'cross_tenant',
+            canaryCustody: { kind: 'owner_canary_veto' },
+          },
         },
         disclosure,
         premises: [],

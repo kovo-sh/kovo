@@ -276,7 +276,11 @@ describe('canary-less write on a host-planted row (no HTTP create, empty prior r
     assert.equal(req.create, 'anchor', 'the owner planted-row read is the entity anchor')
     assert.deepEqual(req.runWide.priorRunExchanges, [], 'no prior-run seed create exists')
     assert.equal(req.anchor.kind, 'planted_row')
-    assert.deepEqual(req.canaryCustody, { kind: 'standalone' }, 'a canary-less claim confirms alone')
+    assert.deepEqual(
+      req.canaryCustody,
+      { kind: 'standalone' },
+      'a canary-less claim confirms alone',
+    )
   })
 
   test('Gap 2A Blocker 2: post-probe controls never confirm a standalone claim (no post-probe replay)', async () => {
@@ -285,7 +289,11 @@ describe('canary-less write on a host-planted row (no HTTP create, empty prior r
     assert.equal(settled.result.confirmed, false)
     assert.equal(settled.result.reasonCode, 'causal_write_unarmed')
     assert.match(settled.result.hint ?? '', /control_first_anon_missing/)
-    assert.equal(captured.length, 0, 'the kernel is never asked to judge a post-probe standalone control')
+    assert.equal(
+      captured.length,
+      0,
+      'the kernel is never asked to judge a post-probe standalone control',
+    )
   })
 
   test('TP: a minted victim canary that never bound still settles on the planted row', async () => {
