@@ -184,6 +184,7 @@ describe('kovo.user(id)', () => {
   const deps: KovoUsersDeps = {
     personas: [view('alice', true, 't1'), view('bob', true, 't2'), view('anonymous', false, null)],
     http: async (...args: unknown[]) => args,
+    origin: 'http://127.0.0.1:1',
     secret: () => 'secret',
     pages: {} as KovoUsersDeps['pages'],
     loginAs: async () => view('alice#g1', true, 't1'),

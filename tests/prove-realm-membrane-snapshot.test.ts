@@ -19,8 +19,8 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { prepareExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { normalizeBooleanOperandsMintOpts } from '../src/server/verify/coding-prove/prove-boolean-operands-opts.ts'
 import {
-  normalizeBooleanOperandsMintOpts,
   normalizeProveHttpCall,
   normalizeProveByteHttpCall,
   buildProveSandboxGlobals,

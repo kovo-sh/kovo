@@ -544,6 +544,7 @@ function usersOf(core: ProveHostCore, state: RoundState, tap: LiveRoundTap) {
   const users = kovoUsersApi({
     personas: [persona('owner', true), persona('outsider', true), persona('anonymous', false)],
     http,
+    origin: 'http://127.0.0.1:1',
     secret: () => undefined,
     pages: {} as never,
     loginAs: () => Promise.reject(new Error('unused')),

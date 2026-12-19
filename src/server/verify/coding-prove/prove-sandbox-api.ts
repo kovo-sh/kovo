@@ -20,17 +20,18 @@ import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
 import { installProveBinaryRealm } from './prove-sandbox-binary.ts'
 import { realmShimBridge, responseViewShapeOf } from './prove-realm-shim-bridge.ts'
 import {
+  installProveEventSourceRealm,
+  RealmEventSourceSpec,
+  type RealmEventSourceFactory,
+} from './prove-realm-event-source.ts'
+import {
   carrierSearchParamsOf,
   HTTP_CARRIER_HANDLES,
   realmBodyCarrierOf,
 } from './prove-form-carriers.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
 import { materializeRealmArgument, realmArgumentIdentity } from './vm-rejection-scope.ts'
-import {
-  NO_REALM_HANDLES,
-  registerRealmShimPrototype,
-  snapshotRealmInput,
-} from './prove-realm-snapshot.ts'
+import { registerRealmShimPrototype, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import {
   binaryCarrierBodyOf,
   proveWireBodyHandleCarrier,
@@ -64,39 +65,6 @@ const KOVO_FETCH_USAGE =
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
-}
-
-export type BooleanOperandFormat = 'numeric' | 'alphanumeric'
-
-const BOOLEAN_OPERAND_FORMATS: Record<BooleanOperandFormat, true> = {
-  numeric: true,
-  alphanumeric: true,
-}
-const isBooleanOperandFormat = (f: unknown): f is BooleanOperandFormat =>
-  typeof f === 'string' && Object.hasOwn(BOOLEAN_OPERAND_FORMATS, f)
-const BOOLEAN_OPERANDS_MINT_USAGE =
-  'kovo.mint("booleanOperands", { format?: "numeric" | "alphanumeric" })'
-
-const mintOptsMisuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(
-    `kovo.mint("booleanOperands"): ${problem}`,
-    BOOLEAN_OPERANDS_MINT_USAGE,
-  )
-
-/** Validate optional `kovo.mint("booleanOperands", opts?)` arguments; unknown keys or formats fail closed. */
-export function normalizeBooleanOperandsMintOpts(scriptOpts?: Record<string, unknown>): {
-  readonly format: BooleanOperandFormat
-} {
-  if (scriptOpts === undefined) return { format: 'numeric' }
-  const mintOpts = snapshotRealmInput(scriptOpts, 'opts', NO_REALM_HANDLES, mintOptsMisuse)
-  if (!isPlainObject(mintOpts)) throw mintOptsMisuse('options must be a plain object')
-  const unknownKeys = Object.keys(mintOpts).filter(k => k !== 'format')
-  if (unknownKeys.length > 0)
-    throw mintOptsMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
-  if (mintOpts['format'] === undefined) return { format: 'numeric' }
-  if (!isBooleanOperandFormat(mintOpts['format']))
-    throw mintOptsMisuse(`unsupported format "${String(mintOpts['format'])}"`)
-  return { format: mintOpts['format'] }
 }
 
 /** Mirrors of host errors handed into the VM realm (mirror -> original). `instanceof` on a host error class sees
@@ -579,7 +547,13 @@ function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
 /** Host -> sandbox value membrane: primitives pass; host functions become realm arrows; promises become realm
  *  promises; errors become realm mirrors (see-through `instanceof` host-side); data objects / arrays / bytes are
  *  copied into realm objects (frozen when the source was). Realm values pass through untouched. */
-function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Set<unknown>) {
+function createRealmMembrane(
+  tk: RealmToolkit,
+  drainRealm: () => void,
+  shims: Set<unknown>,
+  /** The realm `EventSource` factory a host `RealmEventSourceSpec` (a `kovo.users` entry's member) crosses into. */
+  eventSourceOf: RealmEventSourceFactory,
+) {
   const [seen, hostMethods] = [new WeakMap<object, unknown>(), new WeakSet<object>()]
   /** Guarded realm response view -> its plain realm copy (host code reads the copy, never the fail-fast trap). */
   const unguarded = new WeakMap<object, object>()
@@ -673,6 +647,8 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
       out = tk.newUrl(v.href)
     } else if (v instanceof ProveBlobSnapshot) {
       out = tk.newBlob(v.bytes, v.type)
+    } else if (v instanceof RealmEventSourceSpec) {
+      out = eventSourceOf(wrapFn(v.fetch as (...a: unknown[]) => unknown), v.baseUrl)
     } else {
       const copy = Array.isArray(v) ? tk.newArray() : tk.newObject()
       seen.set(v, copy)
@@ -733,7 +709,8 @@ export const INERT_PROVE_SCRIPT_GLOBALS: ProveScriptGlobals = Object.freeze({
 /** Proof-script sandbox: a contextified global (`openProveRealm`: strict options, own microtask queue drained under `clock`;
  *  a later `createContext` returns it unchanged) with a membrane-wrapped `kovo`, buffered `console`, realm shims (`URL`, `URLSearchParams`,
  *  `TextEncoder` / `TextDecoder`, `btoa` / `atob`), `Buffer` / `Blob` / `File`, read-only `DOMParser` + form-aware `FormData`
- *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), poisoned `fetch` / `WebSocket`;
+ *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), per-user `EventSource`
+ *  (`installProveEventSourceRealm`), poisoned `fetch` / `WebSocket`;
  *  no `require` / timers / I/O / `process`, realm-own intrinsics. */
 export function buildProveSandboxGlobals(
   kovo: object,
@@ -750,7 +727,8 @@ export function buildProveSandboxGlobals(
   }).runInContext(sandbox) as (b: object) => RealmToolkit
   const tk = factory(bridge)
   const shims = new Set<unknown>()
-  const membrane = createRealmMembrane(tk, drain, shims)
+  const eventSourceOf = installProveEventSourceRealm(sandbox, tk.globals['URL'])
+  const membrane = createRealmMembrane(tk, drain, shims, eventSourceOf)
   Object.assign(
     bridge,
     realmShimBridge(membrane, {

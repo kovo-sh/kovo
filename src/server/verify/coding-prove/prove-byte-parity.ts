@@ -7,12 +7,8 @@
  * missing/mangled operand handle.
  */
 import { randomBytes, randomInt } from 'node:crypto'
-import {
-  findHandleSpans,
-  tryParseJson,
-  type BooleanOperandFormat,
-  type MintHandleSpan,
-} from './prove-sandbox-api.ts'
+import { findHandleSpans, tryParseJson, type MintHandleSpan } from './prove-sandbox-api.ts'
+import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
 import { booleanPairCarrierRejection } from './boolean-carrier-guard.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import {

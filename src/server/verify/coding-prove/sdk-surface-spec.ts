@@ -21,7 +21,7 @@ import type { ProveOobCarrier } from './prove-host-ports.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
-import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
+import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
@@ -529,6 +529,22 @@ interface KovoUser extends KovoPersona, KovoJar {
    * with a \`KovoLoginError\` when no session was established; the script never sees a cookie, token or secret.
    */
   loginAs(target: KovoUser | KovoLoginFlow): Promise<KovoUser>
+  /**
+   * Standard \`EventSource\` over this user's jar: \`new owner.EventSource('/events')\` captures ONE bounded stream and
+   * replays its events in order (\`open\`, \`message\` / named events), then the stream ends: \`readyState\` CLOSED plus
+   * one \`error\` event, never a reconnect. Collect with \`es.onmessage\` and settle on \`es.onerror\`.
+   */
+  readonly EventSource: new (url: string | URL, init?: { withCredentials?: boolean }) => KovoEventSource
+}
+/** A \`MessageEvent\` of a \`user.EventSource\` (\`type\` is \`'message'\` or the stream's \`event:\` name). */
+interface KovoMessageEvent { readonly type: string; readonly data: string; readonly lastEventId: string; readonly origin: string }
+interface KovoEventSource {
+  readonly url: string; readonly withCredentials: boolean; readonly readyState: 0 | 1 | 2
+  onopen: ((ev: { readonly type: 'open' }) => unknown) | null; onmessage: ((ev: KovoMessageEvent) => unknown) | null
+  onerror: ((ev: { readonly type: 'error' }) => unknown) | null
+  addEventListener(type: string, listener: (ev: KovoMessageEvent) => unknown, options?: { once?: boolean }): void
+  removeEventListener(type: string, listener: (ev: KovoMessageEvent) => unknown): void
+  close(): void
 }
 interface KovoUsers {
   readonly owner: KovoUser | undefined; readonly outsider: KovoUser | undefined; readonly peer: KovoUser | undefined

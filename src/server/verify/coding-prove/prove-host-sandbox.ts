@@ -495,6 +495,7 @@ export function openRoundSandbox(
   const users = kovoUsersApi({
     personas: scopeMetadata.personas,
     http,
+    origin: core.targetOrigin,
     secret: (persona, slot) => handshake.secret(persona, slot),
     pages: userPages,
     loginAs: target =>

@@ -47,6 +47,7 @@ import type { SandboxPersonaView } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { RealmEventSourceSpec } from './prove-realm-event-source.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
@@ -72,6 +73,8 @@ export interface SandboxUser extends SandboxPersonaView, SandboxJar {
   readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
   /** A fresh host sign-in (`target`'s vault login or a script-built external flow) as a new user. */
   readonly loginAs: (target: unknown) => Promise<SandboxUser>
+  /** A standard `EventSource` constructor over this persona's brokered `fetch` (a realm class at the membrane). */
+  readonly EventSource: RealmEventSourceSpec
 }
 
 /** What `user.loginAs` signs in: a `kovo.users` entry's vault persona login, or a script-built external flow. */
@@ -99,6 +102,8 @@ export interface KovoUsersDeps {
   readonly personas: readonly SandboxPersonaView[]
   /** The round's own `kovo.http`. */
   readonly http: (...args: unknown[]) => Promise<unknown>
+  /** The target origin a relative `user.EventSource` URL resolves against. */
+  readonly origin: string
   /** The round's vault-value placeholder of `persona`'s `slot` (`user.secret`). */
   readonly secret: (persona: unknown, slot: unknown) => unknown
   /** The round's live browser pages (required: an unbound run browser rejects `browser_unavailable`). */
@@ -239,6 +244,7 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
         return deps.pages.waitForPage(view.id, options)
       },
       loginAs: async (target: unknown) => userOf(await deps.loginAs(loginTargetOf(target))),
+      EventSource: new RealmEventSourceSpec((url, init) => deps.http(view.id, url, init), deps.origin),
     })
     userIds.add(view.id)
     return user

@@ -1,0 +1,161 @@
+/**
+ * The proof realm's standard `EventSource` (`layer: verify`), bound per `kovo.users` entry as `user.EventSource`:
+ * `new user.EventSource(url, { withCredentials? })` opens ONE brokered `user.fetch` (`Accept: text/event-stream`, the
+ * persona's host-custodied jar) and replays the captured stream with WHATWG `text/event-stream` semantics: `open`, one
+ * `message` / named event per blank-line-terminated block (`data` lines joined by `\n`, `id` -> `lastEventId`, comments
+ * and `retry` ignored, a block cut off by the end of the stream discarded), then the end of the stream.
+ *
+ * The host captures one bounded stream (the broker's event / byte / idle budgets end it; `bodyTruncated` marks a cut),
+ * so the end of the stream never reconnects: `readyState` becomes `CLOSED` and one `error` event fires. A non-200 or
+ * non-`text/event-stream` response fails the connection the standard way (`CLOSED` + `error`, no events). A host
+ * refusal of the request or a listener that throws is never swallowed: it rejects inside the realm, so the round's
+ * unhandled-rejection guard reports it.
+ *
+ * Compiled INSIDE the realm (a host function reaches the realm as a non-constructible arrow); the host side is only the
+ * persona's `fetch` it calls.
+ */
+import { type Context, Script } from 'node:vm'
+
+/**
+ * Host marker for one user's `EventSource` constructor: the realm membrane turns it into a realm class bound to
+ * `fetch` (that user's brokered `user.fetch`), resolving relative URLs against `baseUrl` (the target origin).
+ */
+export class RealmEventSourceSpec {
+  readonly fetch: (url: string, init: unknown) => Promise<unknown>
+  readonly baseUrl: string
+  constructor(fetch: (url: string, init: unknown) => Promise<unknown>, baseUrl: string) {
+    this.fetch = fetch
+    this.baseUrl = baseUrl
+  }
+}
+
+/** The realm factory: a standard `EventSource` class over a realm-callable `fetch` and its base URL. */
+export type RealmEventSourceFactory = (fetch: unknown, baseUrl: string) => unknown
+
+const REALM_EVENT_SOURCE_SOURCE = String.raw`'use strict';
+(URL) => (fetchFn, baseUrl) => {
+  const CONNECTING = 0, OPEN = 1, CLOSED = 2
+  const freeze = Object.freeze
+  /** WHATWG text/event-stream blocks of a captured body (a trailing block the stream cut off is discarded). */
+  const blocksOf = text => {
+    const lines = (text.charCodeAt(0) === 0xfeff ? text.slice(1) : text).split(/\r\n|\r|\n/)
+    lines.pop()
+    const out = []
+    let data = null, type = '', lastEventId = ''
+    for (const line of lines) {
+      if (line === '') {
+        if (data !== null) out.push({ type: type || 'message', data: data.slice(0, -1), lastEventId })
+        data = null
+        type = ''
+        continue
+      }
+      if (line[0] === ':') continue
+      const at = line.indexOf(':')
+      const field = at < 0 ? line : line.slice(0, at)
+      let value = at < 0 ? '' : line.slice(at + 1)
+      if (value[0] === ' ') value = value.slice(1)
+      if (field === 'data') data = (data ?? '') + value + '\n'
+      else if (field === 'event') type = value
+      else if (field === 'id' && !value.includes('\0')) lastEventId = value
+    }
+    return out
+  }
+  class EventSource {
+    static CONNECTING = CONNECTING
+    static OPEN = OPEN
+    static CLOSED = CLOSED
+    CONNECTING = CONNECTING
+    OPEN = OPEN
+    CLOSED = CLOSED
+    #url
+    #withCredentials
+    #readyState = CONNECTING
+    #listeners = new Map()
+    #handlers = { open: null, message: null, error: null }
+    constructor(url, init = undefined) {
+      let resolved
+      try {
+        resolved = new URL(String(url), baseUrl)
+      } catch {
+        throw new SyntaxError('EventSource: invalid URL ' + JSON.stringify(String(url)))
+      }
+      this.#url = resolved.href
+      this.#withCredentials = !!(init != null && init.withCredentials)
+      const headers = { accept: 'text/event-stream', 'cache-control': 'no-cache' }
+      fetchFn(resolved.href, { headers }).then(res => this.#consume(res, resolved.origin))
+    }
+    get url() { return this.#url }
+    get withCredentials() { return this.#withCredentials }
+    get readyState() { return this.#readyState }
+    get onopen() { return this.#handlers.open }
+    set onopen(fn) { this.#setHandler('open', fn) }
+    get onmessage() { return this.#handlers.message }
+    set onmessage(fn) { this.#setHandler('message', fn) }
+    get onerror() { return this.#handlers.error }
+    set onerror(fn) { this.#setHandler('error', fn) }
+    /** An event handler holds ONE listener slot, placed where it was first set (DOM event-handler ordering). */
+    #setHandler(type, fn) {
+      this.#handlers[type] = typeof fn === 'function' ? fn : null
+      const list = this.#listeners.get(type) ?? []
+      const slot = list.find(l => l.handler)
+      if (this.#handlers[type] !== null && !slot) list.push({ handler: true, listener: null, once: false })
+      if (this.#handlers[type] === null && slot) list.splice(list.indexOf(slot), 1)
+      this.#listeners.set(type, list)
+    }
+    close() { this.#readyState = CLOSED }
+    addEventListener(type, listener, options = undefined) {
+      if (typeof listener !== 'function') return
+      const once = typeof options === 'object' && options !== null && !!options.once
+      const list = this.#listeners.get(String(type)) ?? []
+      if (!list.some(l => l.listener === listener)) list.push({ handler: false, listener, once })
+      this.#listeners.set(String(type), list)
+    }
+    removeEventListener(type, listener) {
+      const list = this.#listeners.get(String(type))
+      if (list) this.#listeners.set(String(type), list.filter(l => l.listener !== listener))
+    }
+    #dispatch(event) {
+      for (const l of [...(this.#listeners.get(event.type) ?? [])]) {
+        if (l.handler) {
+          const handler = this.#handlers[event.type]
+          if (handler !== null) handler.call(this, event)
+          continue
+        }
+        if (l.once) this.removeEventListener(event.type, l.listener)
+        l.listener.call(this, event)
+      }
+    }
+    #fail() {
+      if (this.#readyState === CLOSED) return
+      this.#readyState = CLOSED
+      this.#dispatch(freeze({ type: 'error', target: this }))
+    }
+    async #consume(res, origin) {
+      if (this.#readyState === CLOSED) return
+      const type = String(res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+      if (res.status !== 200 || type !== 'text/event-stream') return this.#fail()
+      const blocks = blocksOf(await res.text())
+      if (this.#readyState === CLOSED) return
+      this.#readyState = OPEN
+      this.#dispatch(freeze({ type: 'open', target: this }))
+      for (const b of blocks) {
+        if (this.#readyState === CLOSED) return
+        this.#dispatch(freeze({ ...b, origin, target: this }))
+      }
+      this.#fail()
+    }
+    get [Symbol.toStringTag]() { return 'EventSource' }
+  }
+  return freeze(EventSource)
+}`
+
+/** Compile the realm `EventSource` factory once per realm over the realm `URL` class. */
+export function installProveEventSourceRealm(
+  sandbox: Context,
+  realmUrl: unknown,
+): RealmEventSourceFactory {
+  const factory = new Script(REALM_EVENT_SOURCE_SOURCE, {
+    filename: 'kovo-sandbox-event-source.js',
+  }).runInContext(sandbox) as (url: unknown) => RealmEventSourceFactory
+  return factory(realmUrl)
+}

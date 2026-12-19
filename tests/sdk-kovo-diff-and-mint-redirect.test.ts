@@ -156,6 +156,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
         },
       ],
       http: async () => ({ status: 200 }),
+      origin: 'http://127.0.0.1:1',
       secret: () => 'kovo-secret-x',
       pages: {
         newPage: async persona => fakePage(`${persona}#${++opened}`, closed),
@@ -202,6 +203,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
         },
       ],
       http: async (...args) => (calls.push(args), { status: 200 }),
+      origin: 'http://127.0.0.1:1',
       secret: () => 'kovo-secret-x',
       pages: {
         newPage: async () => assert.fail('unused'),

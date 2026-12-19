@@ -23,12 +23,11 @@ import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
 import { oobReplyOptionOf } from './prove-oob-declared-reply.ts'
+import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
-  kovoMintUsage,
   normalizeBooleanOperandsMintOpts,
-  ProveSandboxApiMisuseError,
   type BooleanOperandFormat,
-} from './prove-sandbox-api.ts'
+} from './prove-boolean-operands-opts.ts'
 import { mintBooleanOperands, type BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import {
   canaryDeltaMintOf,
