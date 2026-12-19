@@ -14,6 +14,7 @@
  */
 import { BrokerCircuitOpen, BrokerDenied } from '../../boundary/transport/broker.ts'
 import { hardMaxBodyBytes } from '../../boundary/transport/broker-types.ts'
+import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
 import { DECLARED_SPEC_MAX_FILE_BYTES } from '../../core/budgets/run-safety-budgets-repo-topology.ts'
 import { resolvePrepassRequestCeiling } from '../../run-safety-budgets.ts'
 import { extractRuntimeSpecRoutesDelta } from './code-routes.ts'
@@ -174,7 +175,8 @@ async function probeOrigin(
       )
       params.onExchange(ex)
       if (ex.status < 200 || ex.status >= 300) continue
-      if (ex.bodyTruncated) {
+      const captured = readCompleteBrokerBody(ex)
+      if (captured.kind === 'truncated') {
         const dropped = Math.max(0, ex.bodyBytes - RUNTIME_SPEC_MAX_BODY_BYTES)
         ledger.truncations.push({
           category: 'runtime_spec_body_bytes',
@@ -185,7 +187,7 @@ async function probeOrigin(
         })
         continue
       }
-      body = ex.body
+      body = captured.text
     } catch (err) {
       if (params.signal.aborted) return stopped('aborted')
       if (err instanceof BrokerCircuitOpen) return stopped('circuit_open')

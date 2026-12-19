@@ -53,6 +53,7 @@ import {
   routeScopeForHop,
 } from './broker-types.ts'
 import { captureJarCookiesAndCsrf, type JarCaptureOpts } from './broker-exchange-cookie-stage.ts'
+import { capturedBodyText, readCompleteBrokerBody } from './broker-captured-body.ts'
 import { recordSessionGuardAdmission, sessionGuardDecision } from './session-destructive-path.ts'
 import { sessionEndBodyOf } from './session-end-carriers.ts'
 import type { Grant, RequestBroker } from './broker.ts'
@@ -280,7 +281,11 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
       autoReauth: req.disableAutoReauth !== true && !reauthAttempted && !req.authMutation,
       livenessProbe: req.probeClass === PERSONA_LIVENESS_PROBE_CLASS,
       response: {
-        ...{ headers: normalizeHeaders(s.response.headers), body: s.response.body ?? '' },
+        // Session custody reads the captured text knowingly: a broker-cut prefix still names a login wall / 401 body.
+        ...{
+          headers: normalizeHeaders(s.response.headers),
+          body: capturedBodyText(readCompleteBrokerBody(s.response)),
+        },
         mediaType: s.obs.mediaType,
       },
       personaHeaders: s.personaHeaders,
@@ -322,7 +327,10 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
         wasMutating: this.isMutatingMethod(method, typeof body === 'string' ? body : undefined),
         ...{ retiredSecrets: [], transientSecrets: [] },
       }
-      const captured = { mediaType: s.obs.mediaType, text: s.response.body ?? '' }
+      const captured = {
+        mediaType: s.obs.mediaType,
+        text: capturedBodyText(readCompleteBrokerBody(s.response)),
+      }
       const host = this.jarCaptureHost()
       captureJarCookiesAndCsrf(host, s.jar, s.url, s.response, captured, s.vaultCookies, opts)
       s.extraSecrets.push(...opts.retiredSecrets, ...opts.transientSecrets)
@@ -331,7 +339,7 @@ export abstract class BrokerExchangeStagesBase extends BrokerExchangeHopCustodyB
 
   /** Capture the pre-redaction response body (the dead `gn2o_` marker scan was deleted). */
   protected scanExchangeSecondOrder(s: ExchangeHopState, _req: BrokerHttpRequest, _g: Grant): void {
-    s.rawBody = s.response.body ?? ''
+    s.rawBody = capturedBodyText(readCompleteBrokerBody(s.response))
   }
 
   /**

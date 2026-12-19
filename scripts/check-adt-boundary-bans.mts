@@ -245,6 +245,49 @@ function bodyReceiver(node: ts.Node, parent: ts.Node): ts.Expression | undefined
   return undefined
 }
 
+/** `name: <receiver>.name` (property or literal-key element access); the receiver, else `undefined`. */
+function copiedMember(
+  property: ts.ObjectLiteralElementLike,
+  name: string,
+): ts.Expression | undefined {
+  if (!ts.isPropertyAssignment(property) || memberName(property.name as ts.Expression) !== name)
+    return undefined
+  const value = unwrap(property.initializer)
+  if (ts.isPropertyAccessExpression(value) && value.name.text === name) return value.expression
+  if (
+    ts.isElementAccessExpression(value) &&
+    isLiteralText(unwrap(value.argumentExpression), name)
+  ) {
+    return value.expression
+  }
+  return undefined
+}
+
+/**
+ * Lossless carries in one object literal: `{ body: r.body, bodyTruncated: r.bodyTruncated }` moves the bytes together
+ * with the same receiver's cut flag (a transport re-projecting its capture), so the `r.body` read is not a bypass.
+ */
+function carriedBodyReads(sf: ts.SourceFile, literal: ts.ObjectLiteralExpression): ts.Expression[] {
+  const flagged = new Set<string>()
+  for (const property of literal.properties) {
+    const receiver = copiedMember(property, 'bodyTruncated')
+    if (receiver) flagged.add(unwrap(receiver).getText(sf))
+  }
+  if (flagged.size === 0) return []
+  const carried: ts.Expression[] = []
+  for (const property of literal.properties) {
+    const receiver = copiedMember(property, 'body')
+    if (
+      receiver &&
+      flagged.has(unwrap(receiver).getText(sf)) &&
+      ts.isPropertyAssignment(property)
+    ) {
+      carried.push(unwrap(property.initializer))
+    }
+  }
+  return carried
+}
+
 function bodyMayBeTruncated(checker: ts.TypeChecker, type: ts.Type): boolean {
   if (checker.getPropertyOfType(type, 'bodyTruncated')) return true
   if (type.isUnion()) return type.types.some(part => bodyMayBeTruncated(checker, part))
@@ -279,11 +322,6 @@ const LOWERCASE_KEY_HINT = new RegExp(
     String.raw`${CLOSE_GROUPS}(?:\]|\bas\b|\bsatisfies\b)`,
 )
 const RELATIVE_MODULE_HINT = /['"](\.{1,2}\/[^'"\r\n]+)['"]/g
-const REEXPORT_HINT = new RegExp(
-  String.raw`\bexport${TRIVIA}(?:type${TRIVIA})?(?:\{[^}]*\}|\*(?:${TRIVIA}as${TRIVIA}[^\s]+)?)` +
-    String.raw`${TRIVIA}from${TRIVIA}['"](\.{1,2}\/[^'"\r\n]+)['"]`,
-  'g',
-)
 // Ask the TS API, not the module resolver: run-static-checks.ts shims 'typescript-v6' to a virtual URL.
 const TYPESCRIPT_LIB = dirname(ts.getDefaultLibFilePath({}))
 const STANDARD_TYPE_LIBS = ['lib.es5.d.ts', 'lib.es2015.promise.d.ts']
@@ -306,11 +344,14 @@ type Source = {
   params: boolean
   clipped: boolean
   tier: boolean
-  reexports: string[]
 }
 
-function serverSources(root: string, pooling: LiveShimPooling): Source[] {
+/** Hinted sources plus candidate relative-import edges (absolute path -> imported absolute paths) of every server file. */
+type ServerTree = { files: Source[]; imports: Map<string, string[]> }
+
+function serverSources(root: string, pooling: LiveShimPooling): ServerTree {
   const files: Source[] = []
+  const specifiers = new Map<string, string[]>()
   for (const entry of readdirSync(join(root, SERVER), { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.ts')) continue
     const absolute = join(entry.parentPath, entry.name)
@@ -341,21 +382,11 @@ function serverSources(root: string, pooling: LiveShimPooling): Source[] {
       [HOST_VERIFIED_PREMISE, HOST_VERIFIED_FLAG, ...LOWER_TIER_BRANDS].some(name =>
         text.includes(name),
       )
-    const reexports =
-      text.includes('export') && text.includes('from')
-        ? Array.from(text.matchAll(REEXPORT_HINT), match => match[1])
-        : []
-    if (
-      body ||
-      truncation ||
-      ambient ||
-      replace ||
-      header ||
-      params ||
-      clipped ||
-      tier ||
-      reexports.length
-    ) {
+    specifiers.set(
+      absolute,
+      Array.from(text.matchAll(RELATIVE_MODULE_HINT), match => match[1]),
+    )
+    if (body || truncation || ambient || replace || header || params || clipped || tier) {
       files.push({
         absolute,
         file,
@@ -370,27 +401,43 @@ function serverSources(root: string, pooling: LiveShimPooling): Source[] {
         params,
         clipped,
         tier,
-        reexports,
       })
     }
   }
-  return files
+  const imports = new Map<string, string[]>()
+  for (const [absolute, list] of specifiers) {
+    const directory = dirname(absolute)
+    const targets = new Set<string>()
+    for (const specifier of list) {
+      const target = resolve(directory, specifier)
+      for (const path of [
+        target,
+        `${target}.ts`,
+        `${target}/index.ts`,
+        target.replace(/\.js$/, '.ts'),
+      ]) {
+        if (path !== absolute && specifiers.has(path)) targets.add(path)
+      }
+    }
+    imports.set(absolute, [...targets])
+  }
+  return { files, imports }
 }
 
 /**
- * Keep body readers that can see a local truncation marker, plus declarations
- * and re-exports that carry the marker across modules. Quoted relative paths
- * are only candidate edges. The TypeScript checker resolves the actual imports
- * and checks the receiver, including when the same file has an unrelated marker.
+ * Keep body readers that can see a truncation marker through any chain of imports, plus every module on such a chain
+ * (declarations, re-exporters and intermediate types such as an imported state interface that holds the marked
+ * response). With `noResolve`, a module left out of the program types its exports as errors and silently hides the
+ * marker, so the program covers each path from a reader to a declaration. Quoted relative paths are only candidate
+ * edges. The TypeScript checker resolves the actual imports and checks the receiver.
  */
 function bodyTypeContext(
-  files: Source[],
+  tree: ServerTree,
   parsed: Map<string, ts.SourceFile>,
-): { declarations: Set<string>; readers: Set<string> } {
-  const candidates = new Set(files.map(file => file.absolute))
+): { program: Set<string>; readers: Set<string> } {
+  const { files, imports } = tree
   const declarations = new Set(files.filter(file => file.truncation).map(file => file.absolute))
-  const readers = new Set(declarations)
-  if (declarations.size === 0) return { declarations, readers }
+  if (declarations.size === 0) return { program: declarations, readers: declarations }
   let ambient = false
   for (const file of files) {
     if (!file.truncation && !file.ambient) continue
@@ -406,37 +453,28 @@ function bodyTypeContext(
       ambient = true
     }
   }
-  const dependents = new Map<string, Set<string>>()
-  const reexports = new Map<string, Set<string>>()
-  for (const file of files) {
-    const { absolute, text, body } = file
-    if (!body && file.reexports.length === 0) continue
-    const directory = dirname(absolute)
-    const addLink = (links: Map<string, Set<string>>, specifier: string) => {
-      const target = resolve(directory, specifier)
-      for (const path of [
-        target,
-        `${target}.ts`,
-        `${target}/index.ts`,
-        target.replace(/\.js$/, '.ts'),
-      ]) {
-        if (!candidates.has(path)) continue
-        const imports = links.get(path) ?? new Set()
-        imports.add(absolute)
-        links.set(path, imports)
-      }
-    }
-    if (body) {
-      for (const [, specifier] of text.matchAll(RELATIVE_MODULE_HINT))
-        addLink(dependents, specifier)
-    }
-    for (const specifier of file.reexports) addLink(reexports, specifier)
+  // Modules that transitively import a declaration (or are one).
+  const importers = new Map<string, string[]>()
+  for (const [file, targets] of imports) {
+    for (const target of targets) importers.set(target, [...(importers.get(target) ?? []), file])
   }
-  for (const path of declarations) {
-    for (const file of dependents.get(path) ?? []) readers.add(file)
-    for (const file of reexports.get(path) ?? []) declarations.add(file)
+  const reaches = new Set(declarations)
+  for (const path of reaches) {
+    for (const file of importers.get(path) ?? []) reaches.add(file)
   }
-  return { declarations, readers: ambient ? candidates : readers }
+  const bodies = files.filter(file => file.body).map(file => file.absolute)
+  const readers = new Set(ambient ? bodies : bodies.filter(file => reaches.has(file)))
+  // Every module on an import path from a reader to a declaration.
+  const program = new Set([...declarations, ...readers])
+  const pending = [...readers]
+  for (let file = pending.pop(); file !== undefined; file = pending.pop()) {
+    for (const target of imports.get(file) ?? []) {
+      if (!reaches.has(target) || program.has(target)) continue
+      program.add(target)
+      pending.push(target)
+    }
+  }
+  return { program, readers }
 }
 
 const TYPED_OPTIONS: ts.CompilerOptions = {
@@ -462,16 +500,16 @@ function scan(root: string, pooling: LiveShimPooling, program: TypedProgram): Ma
   const hits = new Map<string, Hit[]>()
   const bodyReads: { file: string; sf: ts.SourceFile; node: ts.Node; receiver: ts.Expression }[] =
     []
-  const files = serverSources(root, pooling)
+  const tree = serverSources(root, pooling)
+  const { files } = tree
   const parsed = new Map<string, ts.SourceFile>()
-  const typeContext = bodyTypeContext(files, parsed)
+  const typeContext = bodyTypeContext(tree, parsed)
   const isBody = (file: Source) => file.body && typeContext.readers.has(file.absolute)
-  // Body reads are typed against the declarations and body readers (plus the standard libs) only. The checker's
+  // Body reads are typed against the reader-to-declaration import paths (plus the standard libs) only. The checker's
   // nodes must be the program's own, so every typed file is visited through `program.getSourceFile`.
-  const typed = files.filter(file => typeContext.declarations.has(file.absolute) || isBody(file))
   const checkerProgram = files.some(isBody)
     ? program([
-        ...typed.map(file => file.absolute),
+        ...[...typeContext.program].sort(),
         ...STANDARD_TYPE_LIBS.map(lib => join(TYPESCRIPT_LIB, lib)),
       ])
     : null
@@ -479,7 +517,7 @@ function scan(root: string, pooling: LiveShimPooling, program: TypedProgram): Ma
   for (const file of files) {
     const { absolute, source, production, replace, header, params, clipped, tier } = file
     const body = isBody(file)
-    const declaration = typeContext.declarations.has(absolute)
+    const declaration = typeContext.program.has(absolute)
     if (!production || !(body || replace || header || params || clipped || tier)) continue
 
     const sf =
@@ -488,6 +526,7 @@ function scan(root: string, pooling: LiveShimPooling, program: TypedProgram): Ma
         : (parsed.get(absolute) ?? ts.createSourceFile(absolute, source, PARSE_OPTIONS, false))
     if (!sf) throw new Error(`typed program has no source for ${file.file}`)
     const fileHits: Hit[] = []
+    const carried = new Set<ts.Node>()
     let parent: ts.Node = sf
     const visit = (node: ts.Node): void => {
       if (replace && ts.isCallExpression(node) && isRawBracketStrip(node)) {
@@ -509,7 +548,10 @@ function scan(root: string, pooling: LiveShimPooling, program: TypedProgram): Ma
       }
       const tierRule = tier ? tierBrandRule(file.file, node) : null
       if (tierRule) fileHits.push(hit(sf, node, tierRule))
-      if (body) {
+      if (body && ts.isObjectLiteralExpression(node)) {
+        for (const read of carriedBodyReads(sf, node)) carried.add(read)
+      }
+      if (body && !carried.has(node)) {
         const receiver = bodyReceiver(node, parent)
         if (receiver) {
           bodyReads.push({ file: file.file, sf, node, receiver })
@@ -639,7 +681,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/boundary/auth/persona-auth-manager-base.ts": 2,
     "src/server/boundary/auth/persona-auth-probe.ts": 4,
     "src/server/boundary/browser/launch.ts": 1,
-    "src/server/boundary/browser/scoped-browser-isolated-visit.ts": 1,
     "src/server/boundary/browser/scoped-browser-launch-guards.ts": 1,
     "src/server/boundary/browser/session-seed.ts": 3,
     "src/server/boundary/browser/wire-tap-page-response.ts": 1,
@@ -659,7 +700,7 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/invariants/crypto-forgery.ts": 4,
     "src/server/kernel/invariants/state-witness.ts": 1,
     "src/server/kernel/invariants/victim-setup-idor.ts": 4,
-    "src/server/kernel/oracles/auth-state-machine.ts": 3,
+    "src/server/kernel/oracles/auth-state-machine.ts": 2,
     "src/server/kernel/oracles/boundary-witness.ts": 3,
     "src/server/kernel/oracles/effect-typing.ts": 1,
     "src/server/kernel/oracles/header-contract.ts": 1,
@@ -670,34 +711,26 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/oracles/protocol-state.ts": 1,
     "src/server/kernel/oracles/query-differential.ts": 1,
     "src/server/kernel/oracles/signed-url-upload-policy.ts": 1,
-    "src/server/kernel/oracles/tenancy-canary.ts": 1,
     "src/server/kernel/oracles/tenancy-context-swap.ts": 4,
-    "src/server/kernel/oracles/tenancy-created-id-html-read.ts": 1,
-    "src/server/kernel/oracles/tenancy-derived-copy.ts": 1,
-    "src/server/kernel/oracles/tenancy-handle-squat.ts": 4,
     "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,
     "src/server/kernel/oracles/tenancy-secondary-fk.ts": 2,
-    "src/server/kernel/oracles/tenancy-visibility.ts": 3,
-    "src/server/kernel/support/capability-lattice.ts": 2,
+    "src/server/kernel/oracles/tenancy-visibility.ts": 2,
+    "src/server/kernel/support/capability-lattice.ts": 1,
     "src/server/kernel/support/conversion-guards.ts": 1,
-    "src/server/kernel/support/decoded-request-plane.ts": 1,
     "src/server/kernel/support/econ-binding.ts": 3,
     "src/server/kernel/support/missing-authentication-anon-carriers.ts": 1,
     "src/server/kernel/support/observed-operation.ts": 3,
     "src/server/kernel/support/rbac-wire-readback.ts": 1,
     "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
     "src/server/kernel/support/resource-identity.ts": 1,
-    "src/server/kernel/support/signed-url-exchange.ts": 1,
     "src/server/kernel/support/signed-url-parse.ts": 1,
     "src/server/kernel/support/stale-privilege-guard.ts": 1,
     "src/server/kernel/support/text-export-evidence.ts": 3,
-    "src/server/orchestration/planner/exec-recon-planner-phase0.ts": 3,
+    "src/server/orchestration/planner/exec-recon-planner-phase0.ts": 2,
     "src/server/provider-runtime-policy.ts": 1,
     "src/server/public-suffix.ts": 1,
     "src/server/remediation/patch-workflow-composite.ts": 1,
-    "src/server/remediation/patch-workflow-replay-state.ts": 4,
-    "src/server/verify/coding-prove/prove-page-bundles.ts": 9,
-    "src/server/verify/replay/broker-prove-hop.ts": 1
+    "src/server/remediation/patch-workflow-replay-state.ts": 4
   }
 }
 */

@@ -29,7 +29,7 @@ import {
   responseWireRequestAttestationOf,
 } from '../../boundary/transport/broker-response-custody.ts'
 import {
-  type CapturedResponseBody,
+  capturedBodyText,
   readCompleteBrokerBody,
 } from '../../boundary/transport/broker-captured-body.ts'
 import { octetFaithfulResponseBody } from '../../boundary/transport/broker-octet-text.ts'
@@ -37,7 +37,6 @@ import type { BrokerHttpRequest } from '../../boundary/transport/broker-types.ts
 import { hostWireAuthCustodyOf } from '../../boundary/transport/wire-auth-atoms.ts'
 import type { RuntimeHttpRequest, RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../../host-fact-log.ts'
-import { assertNever } from '../../../shared/run-status.ts'
 import { bodyTruncatedMark } from '../coding-prove/prove-web-response.ts'
 import {
   credentialCustodySnapshotOf,
@@ -63,18 +62,6 @@ export function armRawCapture(req: BrokerHttpRequest): {
   }
 }
 
-/** The recorded text of a brokered body: a cut prefix rides with the reserved truncation mark on both planes. */
-function capturedText(body: CapturedResponseBody): string {
-  switch (body.kind) {
-    case 'complete':
-      return body.text
-    case 'truncated':
-      return body.prefix
-    default:
-      return assertNever(body)
-  }
-}
-
 /** Record one brokered retest hop (truncation-marked) under `exchangeId` and return the script's response view. */
 export function recordBrokerProveHop(hop: {
   readonly factLog: HostFactLog
@@ -95,9 +82,11 @@ export function recordBrokerProveHop(hop: {
   const mark = bodyTruncatedMark(res)
   // Host custody: the wire's own body + headers (clean binary keeps its exact octets), as `live-egress.ts` records.
   const factHeaders = { ...(raw?.headers ?? res.respHeaders), ...mark }
-  const projected = capturedText(readCompleteBrokerBody(res))
+  const projected = capturedBodyText(readCompleteBrokerBody(res))
   const wire =
-    raw === null ? null : { headers: raw.headers, body: capturedText(readCompleteBrokerBody(raw)) }
+    raw === null
+      ? null
+      : { headers: raw.headers, body: capturedBodyText(readCompleteBrokerBody(raw)) }
   const factBody = octetFaithfulResponseBody(res) ?? wire?.body ?? projected
   const view =
     wire === null

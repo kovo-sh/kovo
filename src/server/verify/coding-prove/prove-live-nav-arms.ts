@@ -30,6 +30,7 @@ import type {
 } from '../../boundary/browser/scoped-browser-live-page-types.ts'
 import { createHostVerifiedExchangeWitness, type BrowserNavCarrier } from '../../kernel/index.ts'
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
+import { readCompleteBrokerBody } from '../../boundary/transport/broker-captured-body.ts'
 import { exchangeCredentialFingerprintOf, type ProveHostCore } from './prove-host-core.ts'
 import { nextHostTick, recordHostOrder } from './prove-host-order.ts'
 import type { RoundState } from './prove-round-state.ts'
@@ -123,7 +124,8 @@ const surfaceOf = (page: EnteredScriptPage): string => {
 /** The sealed entry exchange (the response held whole); `null` when its body was cut at the broker ceiling. */
 function sealEntry(core: ProveHostCore, page: EnteredScriptPage): WitnessedWireExchange | null {
   const ex = page.entry.exchange
-  if (ex.bodyTruncated) return null
+  const body = readCompleteBrokerBody(ex)
+  if (body.kind === 'truncated') return null
   return sealWitnessedWireExchange({
     hostWitness: createHostVerifiedExchangeWitness(page.entry.exchangeRef, 'broker_transcript'),
     seq: page.seq,
@@ -139,7 +141,7 @@ function sealEntry(core: ProveHostCore, page: EnteredScriptPage): WitnessedWireE
     requestHeaders: { ...ex.reqHeaders },
     requestBody: '',
     responseHeaders: { ...ex.respHeaders },
-    responseBody: ex.body,
+    responseBody: body.text,
     ...(ex.rawResponseBodyBase64 !== undefined
       ? { responseBodyBase64: ex.rawResponseBodyBase64, responseBodyTruncated: false }
       : {}),

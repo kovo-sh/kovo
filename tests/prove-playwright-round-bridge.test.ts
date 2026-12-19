@@ -516,6 +516,27 @@ describe('round exchange ledger bridge', () => {
     )
     assert.ok(counters.includes('coding_prove.live_round.repeated_query_unrecorded'))
   })
+
+  test('CUT: a broker-cut page body rides the reserved cut mark; its complete twin carries none', () => {
+    const { core, state } = roundOf()
+    const tapRound = openPlaywrightRoundRecorder(core, state)
+    const commit = (exchangeRef: string, bodyTruncated: boolean) =>
+      tapRound.commit({
+        url: new URL(`${APP}/api/notes/1`),
+        request: { method: 'GET', resourceType: 'fetch', headers: H({}), body: { kind: 'none' } },
+        exchange: browserExchange(null, { body: '{"ok":tr', bodyTruncated }),
+        exchangeRef,
+        sentOrder: tapRound.tick(),
+        doneOrder: tapRound.tick(),
+        redirectedFrom: null,
+      })
+    commit('run-ex-cut', true)
+    commit('run-ex-whole', false)
+    const [cut, whole] = state.exchanges
+    assert.equal(cut!.responseBody, '{"ok":tr', 'the captured prefix is recorded as-is')
+    assert.equal(cut!.responseHeaders['x-kovo-truncated'], '1', 'a cut prefix never reads as whole')
+    assert.equal(whole!.responseHeaders['x-kovo-truncated'], undefined, 'clean twin: no cut mark')
+  })
 })
 
 describe('round jar key: a round page and kovo.http ride ONE broker jar on every admission', () => {

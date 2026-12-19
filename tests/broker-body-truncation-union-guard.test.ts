@@ -45,8 +45,11 @@ test('(1) a truncated capture never compiles as complete; text needs narrowing',
   assert.equal(posing.kind, 'truncated')
   // @ts-expect-error `text` exists only on the narrowed `complete` variant
   assert.equal(cut.text, undefined)
-  // @ts-expect-error the narrowing input requires the broker's cut flag (no silent "complete" default)
-  readCompleteBrokerBody({ body: 'x' })
+  // A transport `RawHttpResponse` may omit its body: a cut empty capture stays a (empty) truncated prefix.
+  assert.deepEqual(readCompleteBrokerBody({ bodyTruncated: true }), {
+    kind: 'truncated',
+    prefix: '',
+  })
   if (whole.kind === 'complete') assert.equal(whole.text, '{}')
 })
 
