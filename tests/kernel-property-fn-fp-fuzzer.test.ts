@@ -38,6 +38,7 @@ import {
   type QuirkCellOutcome,
 } from './helpers/quirk-kit/ratchet-and-shrink.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { evaluateIntraTenantRbac as evaluateWireOrderedRbac } from './helpers/rbac-wire-role-order.ts'
 
 const { alpha, append, dup, entropic, fan, hdrs, hex, JH, merge, MIXED, nest, NOISY, set } = K
 const { sha256, spec, T0, toLogin, wrap, wx } = K
@@ -627,7 +628,8 @@ const intraTenantRbac = spec<RB.IntraTenantRbacInput>('intra_tenant_rbac', {
       afterReadExchange: read('after', 50, [relabeled]),
     }
   },
-  run: p => RB.evaluateIntraTenantRbac(p),
+  // WRU-K4c: the kernel orders roles from wire only; the helper prepends the member-below-owner separating pair.
+  run: p => evaluateWireOrderedRbac(p),
   solo: ['tp_multi_persona_same_org_baselines'],
   fp_weak_marker: set(() => ({ readbackMarker: 'marker-123' })),
   fp_marker_provenance_tainted: set(p => ({ [`${PRIV}.requestBody.marker`]: p.readbackMarker })),

@@ -11,10 +11,10 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   calibrateCallerRendering,
   jsonDiffPaths,

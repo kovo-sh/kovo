@@ -207,16 +207,34 @@ describe('P0 mergeRbacWitnessTranscript keeps the injected witness query', () =>
       status: 401,
       responseJson: { error: 'unauthorized' },
     })
+    // WRU-K4c: a substantive owner read the member is forbidden is the wire owner > member order (no role ladder).
+    const sepOwn = tx({
+      exchangeId: 'sep_own',
+      seq: 3,
+      path: '/api/admin/users',
+      actorPersona: 'owner',
+      status: 200,
+      responseJson: [{ id: 'u-1001', email: 'owner@org-a.test' }],
+    })
+    const sepMem = tx({
+      exchangeId: 'sep_mem',
+      seq: 4,
+      path: '/api/admin/users',
+      status: 403,
+      responseJson: forbidden,
+    })
     const factSeq: Readonly<Record<string, number>> = {
       own_w: 1,
       member_w: 2,
+      sep_own: 3,
+      sep_mem: 4,
       spec: 30,
       priv: 40,
       probe: 60,
       redeny: 70,
       anon: 80,
     }
-    const roundRec = [spec, priv, probe, redeny, anon].map(
+    const roundRec = [sepOwn, sepMem, spec, priv, probe, redeny, anon].map(
       e => ({ exchangeId: e.exchangeId }) as RecordedProveExchange,
     )
     const m = mergeRbacWitnessTranscript(
@@ -251,7 +269,7 @@ describe('P0 mergeRbacWitnessTranscript keeps the injected witness query', () =>
       targetTenant: 'org-a',
       privilegedControlExchange: seq(priv),
       anonExchanges: [seq(anon)],
-      transcript: [...m.injected, spec, priv, redeny, anon].map(seq),
+      transcript: [...m.injected, sepOwn, sepMem, spec, priv, redeny, anon].map(seq),
     }
     const v = evaluateIntraTenantRbac(input)
     assert.equal(v.confirmed, true, v.reason)
@@ -266,7 +284,7 @@ describe('P0 mergeRbacWitnessTranscript keeps the injected witness query', () =>
     assert.equal(
       evaluateIntraTenantRbac({
         ...input,
-        transcript: [...stripped, spec, priv, redeny, anon].map(seq),
+        transcript: [...stripped, sepOwn, sepMem, spec, priv, redeny, anon].map(seq),
       }).confirmed,
       false,
     )

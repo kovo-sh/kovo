@@ -15,10 +15,10 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { isReadPremiseDenial } from '../src/server/kernel/support/rbac-wire-read-premise.ts'
 import { isTypedEnvelopeForbidden } from '../src/server/kernel/support/typed-envelope-denial.ts'
 import { classifyTypedDenialEnvelope } from '../src/server/protocol/typed-denial-envelope.ts'

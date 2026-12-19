@@ -10,12 +10,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   type CapabilityGuardBinding,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import { resourceLeafSegment } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'

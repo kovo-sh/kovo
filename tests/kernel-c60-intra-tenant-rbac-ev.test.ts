@@ -18,11 +18,11 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
 import {
-  evaluateIntraTenantRbac,
   markerSwapControl,
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { oracleFactId } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 

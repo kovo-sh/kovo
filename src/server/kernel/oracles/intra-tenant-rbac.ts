@@ -18,7 +18,9 @@ import {
 } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange, FactPredicateOutcome } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
-import { latticeRoleOrder } from '../support/lattice-role-order.ts'
+import { latticeRoleOrder, roleOrderLattice } from '../support/lattice-role-order.ts'
+import { enumPriorRoleContradicted } from '../support/rbac-enum-subject-state.ts'
+import { rankRole } from '../../core/auth/declared-role-rank.ts'
 import { sealWireRoleOrderDominance } from '../causal/adapters/rbac-role-order-sealer.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
 import {
@@ -61,17 +63,14 @@ import {
   buildCapabilityLattice,
   evaluateSuperiorTargetMutation,
   unobservedCapabilityLattice,
+  type CapabilityLattice,
 } from '../support/capability-lattice.ts'
 import { credIdentity, principalCredParity } from '../support/request-credentials.ts'
 import {
-  containsToken,
-  extractBoundRole,
-  intraTenantRoleRank,
-  probeRequestedRole,
-} from '../support/rbac-role-rank.ts'
-import {
   collectSubjectIds,
+  containsToken,
   type DynamicCheckResult,
+  extractBoundRole,
   findFieldValue,
   hasUnambiguousQuery,
   isAmbiguousFormBody,
@@ -79,6 +78,7 @@ import {
   markerSwapLeaves,
   mediaTypeEssence,
   pathHasSegment,
+  probeRequestedRole,
   resourceLeafSegment,
   resourcePathSegments,
   sameResourceRouter,
@@ -887,85 +887,70 @@ function lowerRoleControlServed(
 }
 
 /**
- * C68-W1-K1: one authoritative `>= requiredRole` predicate shared across role-order vetoes, privileged-control
- * checks, dynamic premises, and `lowerRoleControlServed` (exact role match, or calibrated rank >= required rank).
- */
-const atLeastRole = (reqRole: string) => {
-  const k = intraTenantRoleRank(reqRole)
-  return (r: string | null) => normStr(r) === reqRole || (k >= 0 && intraTenantRoleRank(r) >= k)
-}
-/**
- * Two DISTINCT functional mid-tier roles (`editor` vs `manager`): equal ladder rank strictly between member and admin
- * under different names. The ladder cannot order them; host parity: `core/auth/persona-rank.ts` `distinctMidTier`.
- */
-const distinctMidTier = (a: string | null, b: string | null): boolean => {
-  const k = intraTenantRoleRank(a)
-  return (
-    k > intraTenantRoleRank('member') &&
-    k < intraTenantRoleRank('admin') &&
-    k === intraTenantRoleRank(b) &&
-    normStr(a) !== normStr(b)
-  )
-}
-/** `atLeastRole` over the probe actor: a distinct mid-tier `reqRole` never counts the actor's own tier as at least it. */
-const atLeastRoleOver = (reqRole: string, actorRole: string) => {
-  const k = intraTenantRoleRank(reqRole)
-  return distinctMidTier(actorRole, reqRole)
-    ? (r: string | null) => normStr(r) === reqRole || intraTenantRoleRank(r) > k
-    : atLeastRole(reqRole)
-}
-
-/**
- * C68-W1-K1: the probe actor's order against a required role. `below` only on proof (calibrated ranks, an observed
- * lattice edge over an exact holder, or a sealed wire dominance witness: `sealWireRoleOrderDominance`) that the behavioral `latticeRoleOrder` witness never refutes (Gen10-W2: a counter
- * cell or reverse edge vetoes even a calibrated ladder order); `not_below` only on positive evidence (same/higher
- * calibrated role, any `atLeastRole` holder the actor dominates, or a counter cell where the actor succeeded and a
- * holder was denied);
- * opaque tokens the lattice and the wire witnesses leave silent are a premise gap, never a refutation; a lattice the order would read that
- * is past a physical ceiling is `lattice_unobserved` (its empty edge set would silence the veto).
+ * C68-W1-K1 / WRU-K4c: the probe actor's order against a required role, read from proof only. `below` only on a
+ * behavioral `latticeRoleOrder` domination over an exact holder or a sealed wire dominance witness
+ * (`sealWireRoleOrderDominance`) that no lattice counter cell or reverse edge refutes; `not_below` on the actor's own
+ * role, an exact holder the actor dominates, or a lattice counter cell / wire refutation, never on a role-name ladder;
+ * every pair the lattice and the wire witnesses leave silent is a premise gap (`uncalibrated_opaque`), never a
+ * refutation; a lattice the order would read that is past a physical ceiling is `lattice_unobserved` (its empty edge
+ * set would silence the veto).
  */
 type RoleOrder = 'below' | 'not_below' | 'uncalibrated_opaque' | 'lattice_unobserved'
 function actorRoleOrder(graph: EvidenceFactGraph, pf: FactExchange, tenant: string, role: string) {
   // K3: pre-probe lattice; any `>= requiredRole` holder below actor vetoes (matches `verifyPrivilegedControl`).
   // Integrity holds: `graph.exchanges` is strictly seq-sorted, so its prefix is the exact pre-probe set (the
   // lattice both credits and vetoes, so it is never narrowed to host order).
-  const lat = buildCapabilityLattice(graph.exchanges.slice(0, graph.exchanges.indexOf(pf))),
+  const prior = graph.exchanges.slice(0, graph.exchanges.indexOf(pf))
+  const lat = buildCapabilityLattice(prior),
     gap = unobservedCapabilityLattice(lat, tenant),
-    actor = pf.canonicalActor ?? '',
-    rank = intraTenantRoleRank(role)
+    actor = pf.canonicalActor ?? ''
   const holders = (r: string) =>
     graph.exchanges.flatMap(f =>
       f.tenant === tenant && f.role === r && f.canonicalActor ? [f.canonicalActor] : [],
     )
-  const atOrAbove = (r: string) => {
-    const atReq = atLeastRole(r)
-    return graph.exchanges.flatMap(f =>
-      f.tenant === tenant && f.canonicalActor && atReq(f.role) ? [f.canonicalActor] : [],
-    )
-  }
   const dom = (lo: string, hi: string) => assessCapabilityDominance(lat, tenant, lo, hi)
-  const over = (r: string) => holders(r).some(h => h !== actor && dom(actor, h))
-  // A distinct functional mid-tier pair orders like an opaque one: only an observed lattice edge makes it `below`.
-  const opaque = (r: string) => rank < 0 || intraTenantRoleRank(r) < 0 || distinctMidTier(role, r)
-  const ord = (r: string) => (opaque(r) ? over(r) : rank < intraTenantRoleRank(r))
+  // WRU-K4c r2: a `below` credit needs the edge on the role-order lattice too (object-ACL cells never rank roles);
+  // built once, only when the full lattice already shows the edge.
+  let roleLat: CapabilityLattice | null = null
+  const rank = (lo: string, hi: string) =>
+    dom(lo, hi) &&
+    assessCapabilityDominance(
+      (roleLat ??= roleOrderLattice(prior, pf.pathAndQuery)),
+      tenant,
+      lo,
+      hi,
+    )
+  const over = (r: string) => holders(r).some(h => h !== actor && rank(actor, h))
   const order = (r: string): RoleOrder => {
-    if (r === role || (!opaque(r) && !ord(r))) return 'not_below'
-    if (gap !== null && (opaque(r) || atOrAbove(r).some(h => h !== actor)))
-      return 'lattice_unobserved'
-    if (atOrAbove(r).some(h => dom(h, actor))) return 'not_below'
-    // Gen10-W2: the behavioral witness speaks first; a counter cell or reverse edge refutes even a ladder order.
+    if (r === role) return 'not_below'
+    if (gap !== null) return 'lattice_unobserved'
+    if (holders(r).some(h => dom(h, actor))) return 'not_below'
+    // Gen10-W2: the behavioral witness speaks first; a counter cell or reverse edge refutes.
     const w = latticeRoleOrder(lat, tenant, actor, holders(r))
     if (w.kind === 'unobserved') return 'lattice_unobserved'
     if (w.kind === 'refuted') return 'not_below'
-    if (w.kind === 'dominated') return 'below'
-    // WRU-K2b: over a silent lattice the sealed wire witnesses speak before any ladder rank: an equal-tier peer or a
-    // reverse dominance refutes; a holder's global / scoped dominance over the actor orders even opaque roles.
+    if (w.kind === 'dominated' && over(r)) return 'below'
+    // WRU-K2b: over a silent lattice the sealed wire witnesses speak: an equal-tier peer or a reverse dominance
+    // refutes; a holder's global / scoped dominance over the actor orders the pair.
     const wire = sealWireRoleOrderDominance(graph.exchanges, pf, holders(r))
     if (wire === 'refuted') return 'not_below'
     if (wire === 'dominated') return 'below'
-    return opaque(r) ? 'uncalibrated_opaque' : 'below'
+    return 'uncalibrated_opaque'
   }
-  return { actor, over, order, lat, atLeast: (reqRole: string) => atLeastRoleOver(reqRole, role) }
+  /**
+   * C68-W1-K1 / WRU-K4c: one authoritative `>= requiredRole` predicate shared across privileged-control checks, dynamic
+   * premises and `lowerRoleControlServed`: the exact attested role, or a role whose holder the pre-probe lattice shows
+   * strictly dominating a holder of the required role (wire proof, never a role-name ladder); a past-ceiling lattice
+   * credits only the exact role.
+   */
+  const atLeast = (reqRole: string) => (r: string | null) => {
+    const x = normStr(r)
+    if (x === reqRole) return true
+    if (!x || gap !== null) return false
+    const above = holders(x)
+    return holders(reqRole).some(g => above.some(h => h !== g && rank(g, h)))
+  }
+  return { actor, over, order, lat, atLeast }
 }
 
 const no = (code: string, reason: string) => ({ ok: false as const, code, reason })
@@ -1109,7 +1094,9 @@ function validatePremise(
     return no('uncalibrated_opaque_capability', `opaque role unordered below ${reqRole}`)
   if (rank !== 'below') return no('actor_role_not_below_required', `actor not below ${reqRole}`)
   if (premise.kind === 'whitebox_guard') {
-    // C20-M1: sibling = lattice write on non-self subject; C21: `route` only for tenant_resource_admin.
+    // C20-M1: sibling = lattice write on non-self subject; C21: `route` only for tenant_resource_admin, under an
+    // admin-tier guard bound to the probe's resource router. WRU-K4c: the guard tier is a reading of the declared guard
+    // role (`core/auth/persona-rank.ts`, like `containsToken` over its source), never the actor's order (wire-proved above).
     const tra = premise.effectKind === 'tenant_resource_admin'
     const sib =
       (premise.scope === 'sibling' || (tra && premise.scope === 'route')) &&
@@ -1117,7 +1104,7 @@ function validatePremise(
       !pf.isReadOperation &&
       isNonSelfLatticeSubject(pf, premise.targetSubject, premise.actorSubject) &&
       (!tra ||
-        (intraTenantRoleRank(reqRole) >= 3 &&
+        (rankRole(reqRole) >= rankRole('admin') &&
           sameResourceRouter(premise.routeTemplate, pf, premise.targetSubject, premise.scope)))
     if (
       !premise.file.trim() ||
@@ -1317,8 +1304,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
   const probe = input.probeExchange,
     probeFact0 = buildOracleFactGraph([probe]).exchangesById.get(oracleFactId(probe))!
   const tenant = normStr(probe.actorTenant),
-    actorRole = normStr(probe.actorRole),
-    actorRank = intraTenantRoleRank(actorRole)
+    actorRole = normStr(probe.actorRole)
   const fail = (
     code: string,
     msg: string,
@@ -1413,8 +1399,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     eff === 'org_delete' &&
     !probeFact.isReadOperation
   const windowBefore = input.capabilityUnlockBeforeExchange ?? input.beforeReadExchange
-  const rr = intraTenantRoleRank(prem.requiredRole),
-    mark = input.readbackMarker
+  const mark = input.readbackMarker
   const deleteEffectProbe =
     isOrgDelete || (premiseKind === 'role_defining_mutation' && eff === 'owner_invite_or_remove')
   // Marker-swap twin (never delete effects) only while no non-probe exchange carries the marker.
@@ -1778,24 +1763,21 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
             )
           if (!editsObservedFields(after, aFact, [probeFact, bFact]))
             return fail('after_read_patch_not_benign', 'after PATCH adds an unobserved field', evRb)
-          const bRank = intraTenantRoleRank(bHit.role),
-            aRank = intraTenantRoleRank(aHit.role),
-            bR = normStr(bHit.role)
+          const bR = normStr(bHit.role),
+            aR = normStr(aHit.role)
           // K3: superior-subject demotion to actor role (authoritative `order` enforces reverse-edge & overflow vetoes).
+          // WRU-K4c r2: only from the subject's last observed pre-read role (a lattice edge ranking some role's holders
+          // over the actor never turns an unattested `before.role` into a demotion).
           const demoted =
             bR !== actorRole &&
-            normStr(aHit.role) === actorRole &&
+            aR === actorRole &&
             over(bR) &&
-            order(bR) === 'below'
-          if (
-            !demoted &&
-            (bRank < 0 ||
-              bRank >= 3 ||
-              bRank >= rr ||
-              aRank < 3 ||
-              aRank <= bRank ||
-              aRank <= actorRank)
-          ) {
+            order(bR) === 'below' &&
+            !enumPriorRoleContradicted(graph, bFact, probeFact, roleField, hint, bR)
+          // WRU-K4c: an escalation reads the proven order only: the subject moved from the actor's own role (wire-proved
+          // below `requiredRole` by `validatePremise`) to exactly `requiredRole`; a pair no witness orders never escalates.
+          const escalated = bR === actorRole && aR === prem.requiredRole && aR !== bR
+          if (!demoted && !escalated) {
             return fail(
               'enum_role_not_escalated',
               `role "${bHit.role}" -> "${aHit.role}" not escalated`,

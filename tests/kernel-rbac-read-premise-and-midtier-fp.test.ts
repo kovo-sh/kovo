@@ -21,10 +21,10 @@ import {
 } from '../src/server/core/auth/persona-rank.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
   resolveLiveDynamicRolePremise,

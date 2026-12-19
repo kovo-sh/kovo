@@ -515,6 +515,10 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
   it('C32 RBAC Tier 3 retired: the flawed self-promotion twin, its clean twin and an owner promotion never confirm', () => {
     // Premise-free causal escalation is wire-undecidable against an authorized self-service elevation (just-in-time /
     // eligible-role activation): even the flawed mass-assigned self-promotion twin rejects fail-closed.
+    // WRU-K4c: the kernel orders roles from wire only. The world's pre-probe owner-200 / member-403 read is that order
+    // where the denial keeps its 403; an encoding that folds the denial into a 2xx envelope leaves no lattice denial,
+    // so the role order itself fails closed first (the retired name ladder used to supply it).
+    const envelopeDenial = new Set<WireEncoding>(['soft_200', 'graphql_batch', 'trpc_batch'])
     for (const [flaws, step] of [
       [['rbac_escalation'], 'rbacSelfEscalation'],
       [[], 'rbacSelfEscalation'],
@@ -523,9 +527,11 @@ describe('clean-world kernel proving ground ($0 LLM, real confirmation kernel)',
       for (const enc of WIRE_ENCODINGS) {
         const hits = rbacTwin([...flaws], 't3a', step, enc)
         const got = hits.map(h => `${h.v.confirmed}:${h.v.rejectedBy}`)
+        const code = envelopeDenial.has(enc)
+          ? 'uncalibrated_opaque_capability'
+          : 'unknown_premise_kind'
         assert.ok(
-          hits.length > 0 &&
-            hits.every(h => !h.v.confirmed && h.v.rejectedBy === 'unknown_premise_kind'),
+          hits.length > 0 && hits.every(h => !h.v.confirmed && h.v.rejectedBy === code),
           `${flaws}/${step}/${enc}: ${got}`,
         )
       }

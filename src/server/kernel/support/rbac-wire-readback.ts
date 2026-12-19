@@ -43,19 +43,16 @@ import type { PrincipalRelation } from './rbac-markup-readback.ts'
 import { exchangeAuthHeaderPredicate, principalCredParity } from './request-credentials.ts'
 import { type FactCustodyView, sealFactCustodyView } from './scoped-capability-lattice.ts'
 import {
+  asPlainObject,
   type CallerCalibration,
   custodyResponseHdrs,
   jsonDiffPaths,
   NO_CALIBRATION,
   pruneCalibrated,
-  withinCalibration,
-} from './rbac-wire-premise-kit.ts'
-import {
-  asPlainObject,
-  intraTenantRoleRank,
   sealedRequest,
   sealedRequestJson,
-} from './rbac-role-rank.ts'
+  withinCalibration,
+} from './rbac-wire-premise-kit.ts'
 import { normStr } from './tenant-identity.ts'
 
 /** Attested strip / custody sets (case-folded values); empty sets strip nothing and prove no custody. */
@@ -681,7 +678,7 @@ const FORBIDDEN_PATCH_KEY_RE =
 const PRIV_WORD_RE =
   /(?:^|[^a-z])(?:admin|administrator|owner|super_?admin|org_?admin|root|sys_?admin|sysadmin|staff|operator|privileg\w*|role|perm\w*)(?:$|[^a-z])/i
 const isPrivKey = (k: string): boolean => FORBIDDEN_PATCH_KEY_RE.test(k) || PRIV_WORD_RE.test(k)
-const isPrivText = (v: string): boolean => intraTenantRoleRank(v) >= 3 || PRIV_WORD_RE.test(v)
+const isPrivText = (v: string): boolean => PRIV_WORD_RE.test(v)
 const SAFE_REQ_HDRS: ReadonlySet<string> = new Set(
   (
     'authorization cookie content-type content-length accept accept-encoding accept-language host ' +

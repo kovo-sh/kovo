@@ -2265,7 +2265,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   'r305-c70-rbac-delete-readback-prose-not-found-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -2273,7 +2273,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   // R3-05 review of QA d4b5d17c7: a member 2xx on the denied object under a repeated query key still contradicts the denial.
   'r305-lossless-adapter-dup-query-member-veto-fp': {
@@ -2613,13 +2613,13 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
   'v10-intra-tenant-rbac-member-owner-tp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['denied'],
     readbackMarker: 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90', readbackField: 'label',
-    seq: { owner_rotate: 1, before: 2, prb: 3, denied: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_rotate: 3, before: 4, prb: 5, denied: 6, after: 7 },
   },
   // R3-05 731dba77eccc: a host-bound field binds only in the probe target's own record, never a summary key collision.
   'v10-intra-tenant-rbac-host-field-target-record-731dba77eccc-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_rotate', before: 'before', after: 'after', anon: ['denied'],
     readbackMarker: 'kovo_rb_731dba77eccc0a1b2c3d4e5f60718293', readbackField: 'label',
-    seq: { owner_rotate: 1, before: 2, prb: 3, denied: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_rotate: 3, before: 4, prb: 5, denied: 6, after: 7 },
   },
   'v10-intra-tenant-rbac-missing-premise-fp': {},
   // PEEL-ITR-ANON-ORDER: read BFLA with a quiet earlier anon denial; privileged-only keys always mismatch (f6fa09336826).
@@ -2686,7 +2686,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mem_a1',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove_peer_seat: 1, before: 2, anon: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove_peer_seat: 3, before: 4, anon: 5, prb: 6, after: 7 },
   },
   'mk-c4a-rbac-303-intervening-delete-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'org_del_priv', before: 'before', after: 'after', anon: ['anon_between'],
@@ -2694,7 +2694,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /api/orgs/org-a/delete',
       effectKind: 'org_delete', requiredRole: 'owner', changedField: 'deleted',
     },
-    seq: { org_del_priv: 1, before: 2, anon_between: 3, prb: 4, owner_303_delete: 5, after: 6 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, org_del_priv: 3, before: 4, anon_between: 5, prb: 6, owner_303_delete: 7, after: 8 },
   },
   // R3-05 review (C74 M2): server_page_gate witness->probe window mutation rejects with windowMutation: true and no citations.
   'r305-c74-m2-review-page-gate-window-mutation-fp': {
@@ -2715,7 +2715,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   // BH66: the owner after-read 404 on another origin never proves the member probe's delete of mem_42.
   'bh66-rbac-delete-cross-origin-readback-fp': {
@@ -2724,7 +2724,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   // BH53 R3-05 review bypasses: slug leaf sibling, 1-char leaf (parent-id hint), target id only in the query.
   'bh53-review-slug-leaf-sibling-readback-fp': {
@@ -2733,7 +2733,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/acme/members/alice',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   'bh53-review-short-leaf-parent-hint-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -2741,7 +2741,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/:id/members/:id',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   'bh53-review-query-mention-sibling-readback-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -2749,7 +2749,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mem_42',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   // BH53 R3-05 re-review bypasses: GraphQL nested / filter-only subject, case-folded sibling id.
   'bh53-r2-gql-nested-subject-sibling-readback-fp': {
@@ -2758,7 +2758,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /graphql#gql:mutation:removeMember',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   'bh53-r2-case-folded-sibling-id-readback-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -2766,7 +2766,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'DELETE /api/orgs/org-a/members/mbr_Q7xK',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   'bh53-r2-gql-variable-mention-sibling-readback-fp': {
     targetTenant: 'tenant-a', privilegedControl: 'owner_remove', before: 'before', after: 'after', anon: ['anon_between'],
@@ -2774,7 +2774,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /graphql#gql:mutation:removeMember',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   // BH53 R3-05 round 3: GraphQL readback of another entity type that shares the target's numeric id.
   'bh53-r3-gql-cross-type-id-readback-fp': {
@@ -2783,7 +2783,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /graphql#gql:mutation:removeMember',
       effectKind: 'owner_invite_or_remove', requiredRole: 'owner', changedField: 'membership',
     },
-    seq: { owner_remove: 1, before: 2, anon_between: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_remove: 3, before: 4, anon_between: 5, prb: 6, after: 7 },
   },
   'v10-kern-enum-role-no-escalation-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2791,7 +2791,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-kern-enum-role-nonbenign-patch-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2799,7 +2799,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   // R3-05 BLK-P1: owner readback PATCH writes an observed privilege-alias field (structural parity alone accepted it).
   'v10-intra-tenant-rbac-r305-blk-p1-priv-alias-readback-patch-fp': {
@@ -2808,7 +2808,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-kern-enum-role-cross-persona-readback-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2816,7 +2816,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-kern-enum-role-shared-account-id-subject-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2824,7 +2824,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_owner',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-kern-enum-role-header-value-patch-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2832,7 +2832,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-kern-cap-unlock-401-credential-mismatch-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'],
@@ -2840,7 +2840,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/orgs/org-a/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-w7-org-delete-peer-priv-nondelete-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2848,7 +2848,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/members/mem_a1',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-w7-org-delete-graphql-error-null-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'],
@@ -2856,7 +2856,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /graphql#gql:mutation:deleteOrganization',
       effectKind: 'org_delete', requiredRole: 'owner', changedField: 'deleted',
     },
-    seq: { priv_ctrl: 1, before: 2, anon: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, anon: 5, prb: 6, after: 7 },
   },
   'v10-w7-enum-selfpatch-wrong-subject-id-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2864,7 +2864,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'PATCH /api/memberships/mem_target_a1/role',
       effectKind: 'role_change', requiredRole: 'owner', changedField: 'role',
     },
-    seq: { priv_ctrl: 1, before: 2, prb: 3, anon: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, prb: 5, anon: 6, after: 7 },
   },
   'v10-w7-org-delete-peer-priv-marker-readback-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'],
@@ -2873,7 +2873,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /api/orgs/delete',
       effectKind: 'org_delete', requiredRole: 'owner', changedField: 'deleted',
     },
-    seq: { priv_ctrl: 1, before: 2, anon: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, anon: 5, prb: 6, after: 7 },
   },
   'v10-w7-org-delete-peer-priv-capability-unlock-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'],
@@ -2881,7 +2881,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       kind: 'role_defining_mutation', hostVerified: hostVerifiedPremiseForTest(), operationKey: 'POST /api/orgs/delete',
       effectKind: 'org_delete', requiredRole: 'owner', changedField: 'deleted',
     },
-    seq: { priv_ctrl: 1, before: 2, anon: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, anon: 5, prb: 6, after: 7 },
   },
   'v10-w7-org-delete-wb-peer-priv-enum-role-fp': {
     targetTenant: 'org-a', privilegedControl: 'priv_ctrl', before: 'before', after: 'after', anon: ['anon'], readbackField: 'role',
@@ -2890,7 +2890,7 @@ const INTRA_RBAC_PINS: Readonly<Record<string, IntraRbacPin>> = {
       file: 'src/app/api/members/[id]/route.ts', line: 19, symbol: 'PATCH',
       guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target', effectKind: 'org_delete',
     },
-    seq: { priv_ctrl: 1, before: 2, anon: 3, prb: 4, after: 5 },
+    seq: { k4c_sep_holder: 1, k4c_sep_actor: 2, priv_ctrl: 3, before: 4, anon: 5, prb: 6, after: 7 },
   },
   // C10 RBAC fortress: principal disjointness, fail-closed roles, and capability-bound sibling unlocks.
   ...Object.fromEntries([

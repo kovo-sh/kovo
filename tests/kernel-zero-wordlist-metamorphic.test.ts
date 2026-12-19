@@ -59,8 +59,8 @@ const RANK_TABLES = new Set(['ROLE_RANK', 'CANONICAL_RANK'])
  */
 const QUARANTINED_RANK_READERS_IN_CLOSURE = [
   'src/server/composite-terminal.ts',
-  'src/server/core/auth/persona-rank.ts',
-  'src/server/kernel/support/rbac-role-rank.ts', // C111: ROLE_RANK relocated verbatim from the deleted intra-tenant-rbac-helpers
+  // WRU-K4c: the declared table moved out of persona-rank.ts (same single reader, renamed file).
+  'src/server/core/auth/declared-role-rank.ts',
   'src/server/oracle-invariants.ts',
   'src/server/v8-oracle-families.ts',
   'src/server/v8-oracle-hydrate.ts',

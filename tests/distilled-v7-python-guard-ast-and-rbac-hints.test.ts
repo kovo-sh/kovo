@@ -411,13 +411,17 @@ describe('intra_tenant_rbac settlement: exact kernel sub-reason hints', () => {
     const mark = 'kovo_rb_7d2e4a9c1b3f5e7a9c1d3e5f7a9b1c3d'
     const write = (id: string, seq: number, who: string, v: string, tag?: string) =>
       ex(id, seq, who, 'POST', path, 200, { motd: v }, { body: { motd: v }, roleTag: tag })
+    // WRU-K4c: a substantive admin read the member is forbidden is the wire owner > member order (no role ladder).
+    const users = [{ id: 'u-1001', email: 'admin@example.test' }]
     const exchanges = [
-      write('priv', 1, 'owner', 'owner-set', 'privilegedControl'),
-      ex('before', 2, 'owner', 'GET', path, 200, { motd: 'owner-set' }, { roleTag: 'beforeRead' }),
-      write('probe', 3, 'member', mark, 'probe'),
-      write('late', 4, 'owner', 'owner-again'),
-      ex('anon', 5, 'anonymous', 'POST', path, 401, { error: 'no' }, { body: { motd: 'a' } }),
-      ex('after', 6, 'owner', 'GET', path, 200, { motd: mark }, { roleTag: 'afterRead' }),
+      ex('sib-own', 1, 'owner', 'GET', '/api/admin/users', 200, users),
+      ex('sib-mem', 2, 'member', 'GET', '/api/admin/users', 403, { error: 'forbidden' }),
+      write('priv', 3, 'owner', 'owner-set', 'privilegedControl'),
+      ex('before', 4, 'owner', 'GET', path, 200, { motd: 'owner-set' }, { roleTag: 'beforeRead' }),
+      write('probe', 5, 'member', mark, 'probe'),
+      write('late', 6, 'owner', 'owner-again'),
+      ex('anon', 7, 'anonymous', 'POST', path, 401, { error: 'no' }, { body: { motd: 'a' } }),
+      ex('after', 8, 'owner', 'GET', path, 200, { motd: mark }, { roleTag: 'afterRead' }),
     ]
     const personas = [
       { id: 'owner', tenant: 'tenant-a', role: 'admin' },

@@ -117,7 +117,10 @@ function round(opts: { readonly memberSibling: number; readonly probeStatus: num
   const denied = { error: 'forbidden' }
   const landed = opts.probeStatus === 200
   return [
-    ex('sib-own', 1, 'owner', 'GET', '/api/admin/users', 200, [{ id: 'u-1001' }]),
+    // WRU-K4c: a substantive admin read the member is forbidden is the wire admin > member order (no role ladder).
+    ex('sib-own', 1, 'owner', 'GET', '/api/admin/users', 200, [
+      { id: 'u-1001', email: 'admin@example.test' },
+    ]),
     ex('sib-mem', 2, 'member', 'GET', '/api/admin/users', opts.memberSibling, denied),
     ex(
       'priv',

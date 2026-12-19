@@ -10,10 +10,10 @@ import { describe, it } from 'node:test'
 import { sealLiveEvidenceView } from '../src/server/kernel/evidence-view/seal.ts'
 import type { SealInput } from '../src/server/kernel/evidence-view/types.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac, withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 import { all, evaluateObligationTree, need } from '../src/server/kernel/primitives/index.ts'
 import {
   citedIdsOf,
@@ -111,7 +111,10 @@ describe('counterfactual-diff replay preserves the kernel citation', () => {
     assert.equal(live.rejectedBy, 'intervening_role_mutation')
     assert.equal(live.citations?.role, 'intervening')
 
-    const captured = captureIntraTenantRbacSnapshot(input, live, { opId: 'POST /rotate' })
+    // WRU-K4c: the capsule records the wire-ordered input the kernel judged (its role-order witness arms included).
+    const captured = captureIntraTenantRbacSnapshot(withWireRoleOrder(input), live, {
+      opId: 'POST /rotate',
+    })
     const json = JSON.stringify(
       recordKernelCall({ ...sanitizeKernelInputSnapshot(captured), codec: KIS_RECORD_CODEC }),
     )
@@ -125,9 +128,13 @@ describe('counterfactual-diff replay preserves the kernel citation', () => {
 
   it('a citation-free replay result carries no citations field (browser / header families unchanged)', () => {
     const clean = { ...input, transcript: [] }
-    const captured = captureIntraTenantRbacSnapshot(clean, evaluateIntraTenantRbac(clean), {
-      opId: 'POST /rotate',
-    })
+    const captured = captureIntraTenantRbacSnapshot(
+      withWireRoleOrder(clean),
+      evaluateIntraTenantRbac(clean),
+      {
+        opId: 'POST /rotate',
+      },
+    )
     const replayed = evaluateSnapshot(sanitizeKernelInputSnapshot(captured))
     assert.equal(replayed?.confirmed, true)
     assert.equal(Object.hasOwn(replayed ?? {}, 'citations'), false)

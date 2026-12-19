@@ -12,7 +12,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   evaluateTenancyCanary,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
@@ -28,6 +27,7 @@ import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import { priorRunGrantCandidates } from '../src/server/verify/inline/live-tenancy-prior-grants.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 
 const ORIGIN = 'http://127.0.0.1:49411'
 const READ_CANARY = 'kovo_tc_5d2b8f1a7c4e9d0b3a6f2c8e1d7b4a90'

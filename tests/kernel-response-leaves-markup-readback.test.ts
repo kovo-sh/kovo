@@ -22,10 +22,8 @@ import {
 } from '../src/server/kernel/support/rbac-wire-readback.ts'
 import { responseTemplate } from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
 import { isHostCsrfScrubDigest } from '../src/server/kernel/support/host-csrf-placeholder.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   KERNEL_MARKUP_WALK_MAX_DEPTH,
   KERNEL_MARKUP_WALK_MAX_NODES,

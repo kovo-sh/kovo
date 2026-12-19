@@ -23,7 +23,6 @@ import { signHostRecord, verifyCompositeReceipt, type CompositeProofReceipt, typ
 import type { WireCredentialProvenance } from '../src/server/host-fact-log.ts'
 import {
   buildEvidenceFactGraph,
-  evaluateIntraTenantRbac,
   evaluateTenancyCanary,
   hasPublicAccessVeto,
   isAuthDenied,
@@ -41,6 +40,7 @@ import {
   type TenancyCanaryExchange,
   type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import type { ImpactStep, RoleName } from '../src/server/oracle-invariants.ts'
 import { verifyReceipt, type ProofReceipt, type ReceiptOobEvent, type ReceiptTranscriptEntry } from '../src/server/proof-receipt.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
@@ -539,7 +539,7 @@ test('C3b AND-shadowing: tenancy-canary & intra-tenant-RBAC corpus (0 TP losses,
       typeof e.body === 'string' ? { ...e, body: e.body.replaceAll('"key_2"', '"key_1"') } : e,
     ),
   }
-  const rbacSeq = { owner_rotate: 1, before: 2, prb: 3, denied: 4, after: 5 }
+  const rbacSeq = { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_rotate: 3, before: 4, prb: 5, denied: 6, after: 7 }
   const rbacEx = rbacTp.exchanges.map(e => toOracleExchange(rbacTp, e, rbacSeq[e.id as keyof typeof rbacSeq]!))
   const rbacById = new Map(rbacEx.map(e => [e.exchangeId, e]))
   const rbacProbe = rbacById.get('prb')!

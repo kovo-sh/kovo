@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "v10-w7-org-delete-peer-priv-marker-readback",
-  "description": "Opus R3-05 Blocker #3 FP bypass pin: peer-tenant owner (org_b_owner) supplies privilegedControlExchange under an org_delete premise, but the actual readback proof is a non-destructive marker-readback instead of deletion (delEffect === false). Must fail closed with peer_privileged_control_requires_delete_effect.",
+  "description": "Opus R3-05 Blocker #3 FP bypass pin: peer-tenant owner (org_b_owner) supplies privilegedControlExchange under an org_delete premise, but the actual readback proof is a non-destructive marker-readback instead of deletion (delEffect === false). Must fail closed with peer_privileged_control_requires_delete_effect. WRU-K4c: a distinct owner holder (owner_k4c) is served one exact read org_a_member is forbidden pre-probe, so the actor's order below owner is wire-proved.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts"
@@ -54,9 +54,44 @@
       "auth": "bearer",
       "headerName": "authorization",
       "headerValue": "Bearer parity-v10-w7-pmrk-member-a"
+    },
+    {
+      "handle": "owner_k4c",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k4c-owner-holder"
     }
   ],
   "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_k4c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
     {
       "id": "priv_ctrl",
       "arm": "control",

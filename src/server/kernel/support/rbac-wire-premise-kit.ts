@@ -2,8 +2,9 @@
  * Pure, k2-safe wire helpers of the intra-tenant RBAC premises (JSON state / caller calibration `D_cal`, resource path
  * segments, premise ADTs, query / form / primary-id readers). WRU-K4b: renamed verbatim from the retired
  * `support/rbac-premise-helpers.ts` (C111-W1 freeze-preserving extraction, frozen at 603 non-blank lines in
- * `scripts/legacy-oracle-freeze.json`; that ceiling transfers here in wru-k4c). Shrink-only: new premise behavior
- * belongs on `causal/rbac-dynamic-premise-eval.ts`, never here.
+ * `scripts/legacy-oracle-freeze.json`), plus WRU-K4c's verbatim sealed request / role readback readers from the retired
+ * `support/rbac-role-rank.ts` (its role-name ladder deleted, never relocated); both freeze ceilings transfer to this file.
+ * Shrink-only: new premise behavior belongs on `causal/rbac-dynamic-premise-eval.ts`, never here.
  */
 import {
   parseDecodedFormUrlEncodedPlane,
@@ -13,12 +14,13 @@ import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
-import { addIdIfMatch } from './rbac-role-rank.ts'
+import { repeatsJsonKey } from './json-leaves.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { principalCredParity } from './request-credentials.ts'
 import { foldStatus, outcomeIsClientRejection } from './typed-outcome.ts'
 import { exactResourceKey, mayShareAddress, queryValues } from './resource-identity.ts'
-import { sealFactCustodyView } from './scoped-capability-lattice.ts'
+import { type SealedRequestBody, sealFactCustodyView } from './scoped-capability-lattice.ts'
+import { boundedContains } from './tenancy-grant-provenance.ts'
 import { normStr } from './tenant-identity.ts'
 import { isSlotSegment } from './declared-policy-binding.ts'
 import { isLossyWireJson } from './wire-collision.ts'
@@ -608,3 +610,99 @@ export const isDynamicDeleteProbe = (
   p.kind === 'dynamic_sibling_denial'
     ? p.probeEffectRank === 2
     : p.kind === 'server_page_gate' && (p.probeEffectRank === 2 || pf.method === 'DELETE')
+
+/* WRU-K4c: sealed request / role readback readers, verbatim from the retired `support/rbac-role-rank.ts`. */
+const SUBJECT_ID_KEY_RE = /^(?:id|user_?id|member_?id|membership_?id)$/i
+export const isSubjectIdKey = (k: string): boolean => SUBJECT_ID_KEY_RE.test(k)
+const UNOBSERVED_BODY: SealedRequestBody = Object.freeze({ kind: 'unobserved' })
+
+/**
+ * C60: one exchange's request body as a sealed EvidenceView shows it (legacy host-window custody, raw bodies only). An
+ * exchange the seal refuses or does not admit is unobserved; a body kept only pre-parsed is `lossy` (never decoded); a
+ * raw body that repeats a JSON key decodes to a last-wins fold that hides a reading, so it is unobserved too (the
+ * view's own `planeJson` contradiction rule).
+ */
+export function sealedRequest(f: FactExchange): SealedRequestBody {
+  const body = sealFactCustodyView([f])?.requestPayload(f) ?? UNOBSERVED_BODY
+  return body.kind === 'wire' && repeatsJsonKey(body.text) ? UNOBSERVED_BODY : body
+}
+/** The sealed request JSON (`undefined` = no body or not JSON); `null` when the body is unseen (lossy / unobserved). */
+export function sealedRequestJson(f: FactExchange): { readonly json: unknown } | null {
+  const body = sealedRequest(f)
+  if (body.kind === 'lossy' || body.kind === 'unobserved') return null
+  return { json: body.kind === 'wire' ? body.json : undefined }
+}
+
+export const containsToken = (hay: string, token: string): boolean =>
+  boundedContains(hay.toLowerCase(), token.toLowerCase())
+/** A decoded plain JSON object, else `null` (never re-parses text: raw bodies decode only inside the seal). */
+export const asPlainObject = (val: unknown): Record<string, unknown> | null =>
+  val && typeof val === 'object' && !Array.isArray(val) ? (val as Record<string, unknown>) : null
+export const addIdIfMatch = (k: string, v: unknown, out: Set<string>): void => {
+  if (!isSubjectIdKey(k) || (typeof v !== 'string' && typeof v !== 'number')) return
+  const s = String(v).trim().toLowerCase()
+  if (s.length >= 2 && s.length <= 128) out.add(s)
+}
+export interface BoundRoleHit {
+  readonly role: string
+  readonly ids: ReadonlySet<string>
+}
+export function extractBoundRole(
+  node: unknown,
+  field: string,
+  targetHint: string | null,
+): BoundRoleHit | null {
+  const hits: BoundRoleHit[] = [],
+    fl = field.toLowerCase()
+  const walk = (n: unknown, d = 0): void => {
+    if (d > 8 || !n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x, d + 1)
+      return
+    }
+    const rec = n as Record<string, unknown>,
+      ids = new Set<string>()
+    let rv: string | null = null
+    for (const [k, v] of Object.entries(rec)) {
+      if (k.toLowerCase() === fl && typeof v === 'string' && v.trim()) rv = normStr(v)
+      addIdIfMatch(k, v, ids)
+    }
+    if (rv !== null) hits.push({ role: rv, ids })
+    for (const v of Object.values(rec)) if (v && typeof v === 'object') walk(v, d + 1)
+  }
+  walk(node)
+  if (targetHint) {
+    const m = hits.filter(h => h.ids.has(targetHint))
+    return m.length === 1 ? m[0]! : null
+  }
+  return hits.length === 1 ? hits[0]! : null
+}
+export function probeRequestedRole(
+  pf: FactExchange,
+  roleField: string,
+  targetRole: string,
+): boolean {
+  // C60: an unseen (lossy / unobservable) body never credits, not even through a path token.
+  const sealed = sealedRequestJson(pf)
+  if (!sealed) return false
+  const req = asPlainObject(sealed.json),
+    found: string[] = []
+  const walk = (n: unknown, d = 0): void => {
+    if (d > 6 || !n || typeof n !== 'object') return
+    if (Array.isArray(n)) {
+      for (const x of n) walk(x, d + 1)
+      return
+    }
+    for (const [k, v] of Object.entries(n as Record<string, unknown>)) {
+      // K4: only the declared readback field's key (an attested request key, never a `role` key-name wordlist).
+      if (k.toLowerCase() === roleField.toLowerCase() && typeof v === 'string')
+        found.push(normStr(v))
+      else if (v && typeof v === 'object') walk(v, d + 1)
+    }
+  }
+  if (req) {
+    walk(req)
+    if (found.length > 0) return found.includes(targetRole)
+  }
+  return containsToken(pf.pathAndQuery, targetRole)
+}

@@ -75,6 +75,7 @@ import {
   type DynamicEffectRank,
   type DynamicSiblingDenialPremise,
   isSerialEntityId,
+  isSubjectIdKey,
   markerSwapLeaves,
   readOwnPrimaryId,
   NO_CALIBRATION,
@@ -82,7 +83,6 @@ import {
   type ServerPageGatePremise,
   sharedCallerCalibration,
 } from '../support/rbac-wire-premise-kit.ts'
-import { isSubjectIdKey } from '../support/rbac-role-rank.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
 import {
   sameBodyReading,

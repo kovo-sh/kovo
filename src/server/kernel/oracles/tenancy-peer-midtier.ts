@@ -16,8 +16,8 @@ import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import type { HeaderPlane } from '../support/request-credentials.ts'
+import { rankRole } from '../../core/auth/declared-role-rank.ts'
 import { foldOutcome, foldStatus, outcomeIsRedirect } from '../support/typed-outcome.ts'
-import { intraTenantRoleRank } from '../support/rbac-role-rank.ts'
 import type { TenancyCanaryExchange } from '../support/tenancy-types.ts'
 import { creditsBetweenSeq, isBetweenSeq, targetsExactObject } from './tenancy-secondary-fk.ts'
 import { isStaleGenerationEvidence } from '../support/tenancy-window-soundness.ts'
@@ -28,15 +28,20 @@ type Ex = TenancyCanaryExchange
 type PeerTier = 'base' | 'mid_tier'
 const MISSING_PEER_WITNESS = 'missing_peer_isolation_denial_witness'
 
-/** Same-tenant peer tier of a victim / attacker role pair, or `null` (elevated, unranked, unequal or role-name drift). */
+/**
+ * Same-tenant peer tier of a victim / attacker role pair, or `null` (elevated, unranked, unequal or role-name drift).
+ * WRU-K4c: the kernel's own role-name ladder is retired; this tenancy peer-eligibility gate reads the host's one declared
+ * order (`core/auth/persona-rank.ts`) until it moves onto the wire `equal_tier_peer` witness
+ * (`causal/role-order-witness.ts`): without role names an editor / editor peer write and an admin / admin moderation
+ * write carry identical wire evidence, so a rank-free gate here would either confirm the admin FP or drop the peer TP.
+ */
 export function peerTierOf(
   victimRole: string | null | undefined,
   attackerRole: string | null | undefined,
 ): PeerTier | null {
-  const rank = intraTenantRoleRank(attackerRole)
-  if (rank < 0 || rank >= intraTenantRoleRank('admin') || rank !== intraTenantRoleRank(victimRole))
-    return null
-  if (rank <= intraTenantRoleRank('member')) return 'base'
+  const rank = rankRole(attackerRole)
+  if (rank < 0 || rank >= rankRole('admin') || rank !== rankRole(victimRole)) return null
+  if (rank <= rankRole('member')) return 'base'
   return normStr(attackerRole) === normStr(victimRole) ? 'mid_tier' : null
 }
 

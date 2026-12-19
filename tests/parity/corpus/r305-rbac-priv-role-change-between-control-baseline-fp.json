@@ -69,6 +69,32 @@
   ],
   "exchanges": [
     {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
       "id": "probe_alive",
       "arm": "control",
       "method": "GET",
@@ -214,7 +240,7 @@
   },
   "k3BypassPin": {
     "rejectedBy": "intervening_share_or_grant",
-    "reason": "intervening_share_or_grant: share/grant promote#3",
+    "reason": "intervening_share_or_grant: share/grant promote#5",
     "cleanTwin": {
       "description": "no promotion between control and probe",
       "dropExchanges": [

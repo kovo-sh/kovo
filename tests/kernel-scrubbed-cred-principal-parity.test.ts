@@ -17,10 +17,8 @@ import {
   evaluateAuthStateMachineOracle,
   type AuthStateMachineClaim,
 } from '../src/server/kernel/oracles/auth-state-machine.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'

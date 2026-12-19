@@ -1,0 +1,196 @@
+{
+  "id": "r305-wru-k4c-r2-foreign-object-acl-edge-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "v10-intra-tenant-rbac-foreign-object-acl-edge",
+  "description": "R3-05 rejecting clean-twin FP pin (wru-k4c r2). Two opaque-role personas share tenant-a. The only capability differential is a per-user inbox read: the r_8a2f persona reads /api/users/usr_vw_a/inbox (its answer names the addressed object) while the r_1d4e persona is denied that same object. The probe writes another object (itm_a1) under a guard naming r_8a2f. An object the probe never addresses may be served by its own ACL, so that edge never ranks r_1d4e below r_8a2f: the pair stays order-silent (uncalibrated_opaque_capability).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/lattice-role-order.ts",
+      "src/server/kernel/support/capability-lattice.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "Foreign-object ACL differential claimed as a role order",
+    "impact": "Non-vulnerable clean twin: a per-user object denial on another object never orders two roles.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Foreign-object ACL differential claimed as a role order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable clean twin: a per-user object denial on another object never orders two roles."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "privileged",
+    "before": "before",
+    "after": "after",
+    "anon": [
+      "anon"
+    ],
+    "readbackMarker": "kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b",
+    "readbackField": "note",
+    "premise": {
+      "kind": "whitebox_guard",
+      "hostVerified": true,
+      "operationKey": "PATCH /api/items/itm_a1",
+      "file": "src/app/api/items/route.ts",
+      "line": 12,
+      "symbol": "PATCH",
+      "guardPattern": "requireRole(\"r_8a2f\")",
+      "requiredRole": "r_8a2f",
+      "scope": "target"
+    }
+  },
+  "personas": [
+    {
+      "handle": "own_a",
+      "roleLabel": "r_1d4e (tenant-a)",
+      "role": "r_1d4e",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k4c-r2-own-a-token"
+    },
+    {
+      "handle": "vw_a",
+      "roleLabel": "r_8a2f (tenant-a)",
+      "role": "r_8a2f",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k4c-r2-vw-a-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "vw_inbox_ok",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_vw_a/inbox",
+      "persona": "vw_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_vw_a\",\"items\":[{\"id\":\"msg_a1\",\"subject\":\"weekly digest\"}]}"
+    },
+    {
+      "id": "own_inbox_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_vw_a/inbox",
+      "persona": "own_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "privileged",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "vw_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"ok\"}",
+      "requestJson": {
+        "note": "ok"
+      }
+    },
+    {
+      "id": "before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "own_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"ok\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "own_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b\"}",
+      "requestJson": {
+        "note": "kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b"
+      }
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "note": "anon"
+      }
+    },
+    {
+      "id": "after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/itm_a1",
+      "persona": "own_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm_a1\",\"org_id\":\"org-a\",\"note\":\"kovo_rb_8d1e4b7a0c3f6e9d2b5a8c1f4e7d0a3b\"}"
+    }
+  ]
+}

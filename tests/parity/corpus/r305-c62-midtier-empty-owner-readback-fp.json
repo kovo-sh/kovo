@@ -5,6 +5,7 @@
   "description": "C62-AUDIT-MIDTIER-SOUNDNESS independent R3-05 review pin (rejecting near-miss). Two `editor` members of one tenant. editor_b is denied `GET /api/pages/:id` (403, exact object) and then edits editor_a's page with `PUT /api/pages/:id`. The owner's only read of the object between the denial and the edit is a codec-ok 2xx carrying an empty JSON object (no record fields): wire success without a substantive readback is no proof the owner's session and the object stayed live after the denial (a churn window may refuse every principal). The pre-denial owner read is a substantive contrast but never an `alive` leg, so the mid-tier monotone denial witness must reject with `missing_peer_isolation_denial_witness` (the pre-fix `2xx && !typedDenial` owner positive confirmed this transcript).",
   "covers": {
     "files": [
+      "src/server/core/auth/declared-role-rank.ts",
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-peer-midtier.ts"
     ],

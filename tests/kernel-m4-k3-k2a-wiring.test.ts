@@ -22,6 +22,7 @@ import { createKernel, type IntraTenantRbacExchange, type IntraTenantRbacInput }
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { loadFixtures, replayFixture, type GoldenExchange, type GoldenFixture } from '../scripts/lib/golden-kernel-corpus.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 
 const kernel = createKernel()
 const ORIGIN = 'http://127.0.0.1:4400'
@@ -51,8 +52,14 @@ function toExchange(c: CorpusCase, ex: CorpusExchange, seq: number): IntraTenant
   }
 }
 
-/** Replay the corpus case through the wired oracle, optionally dropping exchanges or relabelling roles. */
-function evalCorpus(drop: readonly string[] = [], roles: Readonly<Record<string, string>> = {}, requiredRole = 'r_9b2c', base = corpusCase, marker = MARKER) {
+/**
+ * Replay the corpus case through the wired oracle, optionally dropping exchanges or relabelling roles. `wire` restates
+ * the declared order of lexical role labels as a pre-probe wire separating pair (WRU-K4c: the kernel keeps no ladder).
+ */
+function evalCorpus(
+  drop: readonly string[] = [], roles: Readonly<Record<string, string>> = {}, requiredRole = 'r_9b2c', base = corpusCase,
+  marker = MARKER, wire = false,
+) {
   const c: CorpusCase = { ...base, personas: base.personas.map(p => ({ ...p, role: roles[p.handle] ?? p.role })) }
   const exs = c.exchanges.filter(e => !drop.includes(e.id)).map((e, i) => toExchange(c, e, i + 1))
   const by = new Map(exs.map(e => [e.exchangeId, e]))
@@ -69,7 +76,7 @@ function evalCorpus(drop: readonly string[] = [], roles: Readonly<Record<string,
     anonExchanges: [by.get('anon')!], transcript: exs.filter(e => e.exchangeId !== 'prb'),
     targetTenant: 'tenant-a', readbackMarker: marker, readbackField: 'note',
   }
-  return kernel.evaluateIntraTenantRbac(input)
+  return kernel.evaluateIntraTenantRbac(wire ? withWireRoleOrder(input) : input)
 }
 
 test('K3 randomized opaque roles: corpus FP (crossing witnesses) rejects; one-way witness confirms; no witness rejects', () => {
@@ -89,36 +96,52 @@ test('K3 randomized opaque roles: corpus FP (crossing witnesses) rejects; one-wa
   assert.equal(evalCorpus(['r7_tag_ok', 'r9_tag_denied'], { r7_a: 'r_9b2c' }).rejectedBy, 'actor_role_not_below_required')
 })
 
-test('K3 veto: an observed reverse edge overrides the lexical prior; a silent lattice keeps the lexical prior', () => {
+test('K3 veto: an observed reverse edge overrides the wire order pair; a silent lattice keeps the wire order', () => {
   const lexical = { r7_a: 'member', r9_a: 'owner' }
-  // Silent lattice (no witnesses): member < owner via the kernel's lexical prior (unchanged behaviour).
-  const silent = evalCorpus(['r9_label_ok', 'r7_label_denied', 'r7_tag_ok', 'r9_tag_denied'], lexical, 'owner')
+  const ev = (drop: readonly string[]) => evalCorpus(drop, lexical, 'owner', corpusCase, MARKER, true)
+  // Silent capability lattice: member < owner via the pre-probe wire separating pair alone.
+  const silent = ev(['r9_label_ok', 'r7_label_denied', 'r7_tag_ok', 'r9_tag_denied'])
   assert.equal(silent.confirmed, true, silent.reason)
-  // Observed owner ≺ member (owner denied where member executes) contradicts the lexical order -> fail closed.
-  const vetoed = evalCorpus(['r9_label_ok', 'r7_label_denied'], lexical, 'owner')
+  // Without that pair the kernel carries no role-name ladder: an order-silent transcript fails closed.
+  const bare = evalCorpus(['r9_label_ok', 'r7_label_denied', 'r7_tag_ok', 'r9_tag_denied'], lexical, 'owner')
+  assert.equal(bare.rejectedBy, 'uncalibrated_opaque_capability')
+  // Observed owner ≺ member (owner denied where member executes) contradicts the wire order -> fail closed.
+  const vetoed = ev(['r9_label_ok', 'r7_label_denied'])
   assert.equal(vetoed.confirmed, false)
   assert.equal(vetoed.rejectedBy, 'actor_role_not_below_required')
   // Gen10-W2: a lattice cycle (crossing witnesses) is an incomparable capability set; the actor's counter cell
-  // (served where an owner was denied) refutes the lexical prior -> fail closed.
-  const cycle = evalCorpus([], lexical, 'owner')
+  // (served where an owner was denied) refutes the wire order -> fail closed.
+  const cycle = ev([])
   assert.equal(cycle.confirmed, false)
   assert.equal(cycle.rejectedBy, 'actor_role_not_below_required')
 })
 
-test('R3-05 m4-wire-k3 bypass: an ownership-scoped lattice edge never ranks a lexically superior actor below the guard role', () => {
+/** The bypass case with its per-user inbox cell moved onto an object-free route whose answer echoes no address value. */
+const objectFreeBypass: CorpusCase = {
+  ...bypassCase,
+  exchanges: bypassCase.exchanges.map(e =>
+    e.id === 'vw_inbox_ok' || e.id === 'own_inbox_denied' ? { ...e, pathAndQuery: '/api/reports/weekly' } : e),
+}
+
+test('R3-05 m4-wire-k3 bypass: an ownership-scoped lattice edge never ranks a principal below the guard role', () => {
   assert.equal(bypassCase.side, 'fp'); assert.equal(bypassCase.expected.confirmed, false)
-  const ev = (roles: Readonly<Record<string, string>> = {}, req = 'viewer', drop: readonly string[] = []) =>
-    evalCorpus(drop, roles, req, bypassCase, BYPASS_MARKER)
-  // owner ≺ viewer observed only on a per-user inbox cell; lexical owner > viewer is known -> fail closed.
+  const ev = (
+    roles: Readonly<Record<string, string>> = {}, req = 'viewer', drop: readonly string[] = [], base = bypassCase, wire = false,
+  ) => evalCorpus(drop, roles, req, base, BYPASS_MARKER, wire)
+  // owner ≺ viewer observed only on the viewer's own inbox (the served answer names the addressed object): an object
+  // ACL, never a role order -> the pair stays order-silent and fails closed, whatever the role labels.
   const fp = ev()
   assert.equal(fp.confirmed, false, 'HARD FAIL: owner passing a viewer guard confirmed as BFLA')
-  assert.equal(fp.rejectedBy, 'actor_role_not_below_required')
-  assert.equal(ev({ own_a: 'admin', vw_a: 'member' }, 'member').rejectedBy, 'actor_role_not_below_required')
-  // Clean twins: lattice agrees with the lexical order, or ranks are unknown (opaque roles ordered by the lattice alone).
-  assert.equal(ev({ own_a: 'member', vw_a: 'owner' }, 'owner').confirmed, true)
-  assert.equal(ev({ own_a: 'r_1d4e', vw_a: 'r_8a2f' }, 'r_8a2f').confirmed, true)
-  // Lexically below with a silent lattice keeps the existing lexical TP.
-  assert.equal(ev({ own_a: 'member', vw_a: 'owner' }, 'owner', ['vw_inbox_ok', 'own_inbox_denied']).confirmed, true)
+  assert.equal(fp.rejectedBy, 'uncalibrated_opaque_capability')
+  assert.equal(ev({ own_a: 'admin', vw_a: 'member' }, 'member').confirmed, false)
+  assert.equal(ev({ own_a: 'r_1d4e', vw_a: 'r_8a2f' }, 'r_8a2f').rejectedBy, 'uncalibrated_opaque_capability')
+  // The wire helper restates no pair for an actor the declared order puts above the guard role: still order-silent.
+  assert.equal(ev({}, 'viewer', [], bypassCase, true).rejectedBy, 'uncalibrated_opaque_capability')
+  // Clean twins: the same differential on an object-free route orders opaque roles; a wire pair agreeing with the
+  // inbox edge orders lexical ones; a silent lattice keeps the wire-pair TP.
+  assert.equal(ev({ own_a: 'r_1d4e', vw_a: 'r_8a2f' }, 'r_8a2f', [], objectFreeBypass).confirmed, true)
+  assert.equal(ev({ own_a: 'member', vw_a: 'owner' }, 'owner', [], bypassCase, true).confirmed, true)
+  assert.equal(ev({ own_a: 'member', vw_a: 'owner' }, 'owner', ['vw_inbox_ok', 'own_inbox_denied'], bypassCase, true).confirmed, true)
 })
 
 const golden = new Map(loadFixtures().map(f => [f.id, f]))
@@ -153,9 +176,10 @@ test('K3 owner demotion (capability readback): superior-target revocation via ev
     'capability_unlock_credential_mismatch')
   // Clean twin: one stable owner session before/after, distinct from the actor's session -> still confirms.
   assert.equal(replayFixture(hdr({ before: 'Bearer owner', after: 'Bearer owner', probe: 'Bearer member' }), kernel).confirmed, true)
-  // Readback by a principal the actor is not observed below (no witness) -> not strictly inferior.
+  // Readback by a principal the actor is not observed below (no witness): WRU-K4c has no ladder to fall back on, so the
+  // role order itself fails closed before the strict-inferiority check.
   const noWitness = withExchanges(tp, tp.exchanges.filter(x => x.id !== 'witness_member'))
-  assert.equal(replayFixture(noWitness, kernel).rejectedBy, 'actor_not_strictly_inferior')
+  assert.equal(replayFixture(noWitness, kernel).rejectedBy, 'uncalibrated_opaque_capability')
 })
 
 test('K3 superior-subject role demotion: lattice-ordered demotion to the actor role only', () => {

@@ -10,10 +10,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { hasSubstantiveJson } from '../src/server/kernel/fact-graph/predicates.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { pruneCalibrated } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 

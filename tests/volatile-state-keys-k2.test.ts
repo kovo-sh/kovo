@@ -18,10 +18,8 @@ import {
   readbackStateFingerprint,
 } from '../src/server/kernel/oracles/family-3.ts'
 import { jsonStatesDiffer } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { isVolatileStateKey, snakeKey } from '../src/server/kernel/support/volatile-state-keys.ts'
 
 const VOLATILE = [

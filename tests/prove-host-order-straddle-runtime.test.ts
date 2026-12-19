@@ -13,6 +13,8 @@ import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ROLE_PATH = '/api/members/m1/role'
 const OWNER_WRITE_PATH = '/api/members/m1/role/owner-set'
+/** WRU-K4c: a privileged-only read (admin served a real row, member forbidden) is the wire admin > member order. */
+const ADMIN_READ_PATH = '/api/admin/users'
 
 /** Owner writes commit on arrival and answer late; reads answer after a short delay; member role writes are no-ops
  * on the clean twin and apply on the vulnerable one. */
@@ -29,6 +31,10 @@ function app(rec: { id: string; role: string }, vulnerable: boolean) {
       const admin = req.headers['x-session'] === 'tok-admin'
       const path = new URL(req.url ?? '/', 'http://loopback').pathname
       if (!req.headers['x-session']) return send(401, { error: 'unauthenticated' })
+      if (path === ADMIN_READ_PATH && req.method === 'GET')
+        return admin
+          ? send(200, [{ id: 'u-1001', email: 'admin@tenant-a.test' }])
+          : send(403, { error: 'forbidden' })
       if (path === ROLE_PATH && req.method === 'GET') return send(200, { ...rec }, 40)
       if (path === ROLE_PATH && req.method === 'PATCH') {
         if (admin || vulnerable) rec.role = (JSON.parse(raw || '{}') as { role: string }).role
@@ -67,6 +73,8 @@ async function run(t: TestContext, afterRead: string, vulnerable = false) {
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'member' } });
       });
+      await kovo.http('admin_a', { method: 'GET', url: '${ADMIN_READ_PATH}' });
+      await kovo.http('member_a', { method: 'GET', url: '${ADMIN_READ_PATH}' });
       kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'member' } }) });
       kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '${ROLE_PATH}' }) });
       await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '${ROLE_PATH}', json: { role: 'admin' } }) });

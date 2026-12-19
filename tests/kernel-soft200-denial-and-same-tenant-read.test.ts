@@ -15,10 +15,10 @@ import {
   recordSequential,
 } from './helpers/live-denial-sequential.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   assessSoftDenial,
   type SoftDenialSample,

@@ -119,19 +119,23 @@ const ex = (
   } as RecordedProveExchange
 }
 
-/** Admin control write, before read, member probe write carrying the host marker (lands), anon control, after read. */
+/** Wire role-order pair, admin control write, before read, member probe write carrying the host marker (lands), anon control, after read. */
 function round(path = SETTINGS): RecordedProveExchange[] {
   const write = (id: string, seq: number, who: string, status: number, v: string, tag?: string) =>
     ex(id, seq, who, 'POST', path, status, status === 200 ? { motd: v } : { error: 'no' }, {
       body: { motd: v },
       ...(tag ? { roleTag: tag } : {}),
     })
+  // WRU-K4c: a substantive admin read the member is forbidden is the wire owner > member order (no role ladder).
+  const users = [{ id: 'u-1001', email: 'admin@example.test' }]
   return [
-    write('priv', 1, 'owner', 200, 'owner-set', 'privilegedControl'),
-    ex('before', 2, 'owner', 'GET', path, 200, { motd: 'owner-set' }, { roleTag: 'beforeRead' }),
-    write('probe', 3, 'member', 200, MARK, 'probe'),
-    write('anon', 4, 'anonymous', 401, 'anon'),
-    ex('after', 5, 'owner', 'GET', path, 200, { motd: MARK }, { roleTag: 'afterRead' }),
+    ex('sib-own', 1, 'owner', 'GET', '/api/admin/users', 200, users),
+    ex('sib-mem', 2, 'member', 'GET', '/api/admin/users', 403, { error: 'forbidden' }),
+    write('priv', 3, 'owner', 200, 'owner-set', 'privilegedControl'),
+    ex('before', 4, 'owner', 'GET', path, 200, { motd: 'owner-set' }, { roleTag: 'beforeRead' }),
+    write('probe', 5, 'member', 200, MARK, 'probe'),
+    write('anon', 6, 'anonymous', 401, 'anon'),
+    ex('after', 7, 'owner', 'GET', path, 200, { motd: MARK }, { roleTag: 'afterRead' }),
   ]
 }
 

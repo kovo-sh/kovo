@@ -38,6 +38,7 @@ import {
   isKernelRefutation,
 } from '../src/server/verify/leads/reject-lattice.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
+import { withWireRoleOrder } from './helpers/rbac-wire-role-order.ts'
 
 const ORIGIN = 'https://app.example.test'
 const LATTICE_FACTS = 4096
@@ -286,7 +287,7 @@ function evalCase(v: Variant = {}) {
     readbackMarker: MARKER,
     readbackField: 'note',
   }
-  return kernel.evaluateIntraTenantRbac(input)
+  return kernel.evaluateIntraTenantRbac(withWireRoleOrder(input))
 }
 const crowdRow = (id: string) => id.startsWith('px')
 const OPAQUE = { mb_a: 'r_7f3a', mb2_a: 'r_7f3a', ow_a: 'r_9b2c' }
@@ -408,44 +409,48 @@ test('R3-05 review pin: higher-ranked privileged control (owner for admin guard)
       }
     })
     const by = new Map(exs.map(e => [e.exchangeId, e]))
-    return kernel.evaluateIntraTenantRbac({
-      probeExchange: by.get('prb')!,
-      premise: {
-        kind: 'whitebox_guard',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'PATCH /api/items/itm_a1',
-        file: 'src/app/api/items/route.ts',
-        line: 12,
-        symbol: 'PATCH',
-        guardPattern: 'requireRole("admin")',
-        requiredRole: 'admin',
-        scope: 'target',
-      },
-      privilegedControlExchange: by.get('privileged')!,
-      beforeReadExchange: by.get('before')!,
-      afterReadExchange: by.get('after')!,
-      anonExchanges: [by.get('anon')!],
-      transcript: exs.filter(e => e.exchangeId !== 'prb'),
-      targetTenant: 'tenant-a',
-      readbackMarker: MARKER,
-      readbackField: 'note',
-    })
+    return kernel.evaluateIntraTenantRbac(
+      withWireRoleOrder({
+        probeExchange: by.get('prb')!,
+        premise: {
+          kind: 'whitebox_guard',
+          hostVerified: hostVerifiedPremiseForTest(),
+          operationKey: 'PATCH /api/items/itm_a1',
+          file: 'src/app/api/items/route.ts',
+          line: 12,
+          symbol: 'PATCH',
+          guardPattern: 'requireRole("admin")',
+          requiredRole: 'admin',
+          scope: 'target',
+        },
+        privilegedControlExchange: by.get('privileged')!,
+        beforeReadExchange: by.get('before')!,
+        afterReadExchange: by.get('after')!,
+        anonExchanges: [by.get('anon')!],
+        transcript: exs.filter(e => e.exchangeId !== 'prb'),
+        targetTenant: 'tenant-a',
+        readbackMarker: MARKER,
+        readbackField: 'note',
+      }),
+    )
   }
   // 65 principals (unobserved) with owner control satisfying admin guard -> must reject unobserved.
   const overflow = runPin(() => false)
   assert.equal(overflow.confirmed, false)
   assert.equal(overflow.rejectedBy, 'capability_lattice_unobserved')
-  // Below ceiling (observed) with ow_a ≺ mb_a reverse edge -> must reject refuted even with no literal admin holder.
+  // Below ceiling (observed) with ow_a ≺ mb_a reverse edge -> must reject even with no literal admin holder. WRU-K4c: the
+  // wire pairs restating member ≺ admin ≺ owner cross that edge, so the closure cycle leaves the pair order-silent.
   const reverseEdge = runPin(crowdRow)
   assert.equal(reverseEdge.confirmed, false)
-  assert.equal(reverseEdge.rejectedBy, 'actor_role_not_below_required')
+  assert.equal(reverseEdge.rejectedBy, 'uncalibrated_opaque_capability')
   // Clean twin (no crowd, no reverse edge): admin guard with owner control still confirms.
   const cleanTwin = runPin(id => crowdRow(id) || id.includes('billing'))
   assert.equal(cleanTwin.confirmed, true, cleanTwin.reason)
-  // Calibrated actor already >= requiredRole with overflow: refutes directly without reading the lattice.
+  // An owner actor under an admin guard with overflow: WRU-K4c keeps no ladder ranking owner over admin, so the order
+  // reads the past-ceiling lattice and fails closed as unobserved.
   const actorAtReq = runPin(() => false, { mb_a: 'owner' })
   assert.equal(actorAtReq.confirmed, false)
-  assert.equal(actorAtReq.rejectedBy, 'actor_role_not_below_required')
+  assert.equal(actorAtReq.rejectedBy, 'capability_lattice_unobserved')
   // Opaque actor dominated by owner does NOT credit actor < admin (crediting stays exact holders('admin') only).
   const opaqueNotCredited = evalCase({
     drop: id => crowdRow(id) || id === 'lower_write_ok',
@@ -475,10 +480,11 @@ test('R3-05 review pin: higher-ranked privileged control (owner for admin guard)
   })
   assert.equal(opaqueNotCredited.confirmed, false)
   assert.equal(opaqueNotCredited.rejectedBy, 'uncalibrated_opaque_capability')
-  // Opaque actor dominating owner DOES veto actor < admin via atOrAbove('admin').
+  // Opaque actor dominating owner: WRU-K4c keeps no ladder placing owner at or above admin, so nothing orders the
+  // actor below admin either -> fails closed as order-silent.
   const opaqueVetoed = runPin(crowdRow, { mb_a: 'r_7f3a' })
   assert.equal(opaqueVetoed.confirmed, false)
-  assert.equal(opaqueVetoed.rejectedBy, 'actor_role_not_below_required')
+  assert.equal(opaqueVetoed.rejectedBy, 'uncalibrated_opaque_capability')
 })
 
 test('R3-05 review pin: lowerRoleControlServed vetoes anon-role and unresolved-persona same-tenant read controls; clean twins confirm', () => {
@@ -519,25 +525,27 @@ test('R3-05 review pin: lowerRoleControlServed vetoes anon-role and unresolved-p
         : base
     })
     const by = new Map(exs.map(e => [e.exchangeId, e]))
-    return kernel.evaluateIntraTenantRbac({
-      probeExchange: by.get('prb')!,
-      premise: {
-        kind: 'whitebox_guard',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'GET /api/items/itm_a1',
-        file: 'src/app/api/items/route.ts',
-        line: 8,
-        symbol: 'GET',
-        guardPattern: 'requireRole("owner")',
-        requiredRole: 'owner',
-        scope: 'target',
-      },
-      privilegedControlExchange: by.get('privileged')!,
-      anonExchanges: [by.get('anon')!],
-      controlExchanges: opts.dropControl ? [] : [by.get('lower_read_ok')!],
-      transcript: exs.filter(e => e.exchangeId !== 'prb'),
-      targetTenant: 'tenant-a',
-    })
+    return kernel.evaluateIntraTenantRbac(
+      withWireRoleOrder({
+        probeExchange: by.get('prb')!,
+        premise: {
+          kind: 'whitebox_guard',
+          hostVerified: hostVerifiedPremiseForTest(),
+          operationKey: 'GET /api/items/itm_a1',
+          file: 'src/app/api/items/route.ts',
+          line: 8,
+          symbol: 'GET',
+          guardPattern: 'requireRole("owner")',
+          requiredRole: 'owner',
+          scope: 'target',
+        },
+        privilegedControlExchange: by.get('privileged')!,
+        anonExchanges: [by.get('anon')!],
+        controlExchanges: opts.dropControl ? [] : [by.get('lower_read_ok')!],
+        transcript: exs.filter(e => e.exchangeId !== 'prb'),
+        targetTenant: 'tenant-a',
+      }),
+    )
   }
   // Authenticated same-tenant control with role='anon' -> must reject public_operation_veto.
   const anonRole = runRead()
@@ -652,24 +660,26 @@ test('R3-05 review: enum_role demotion enforces authoritative actorRoleOrder rev
       }),
     ]
     const by = new Map(exs.map(e => [e.exchangeId, e]))
-    return kernel.evaluateIntraTenantRbac({
-      probeExchange: by.get('prb')!,
-      premise: {
-        kind: 'role_defining_mutation',
-        hostVerified: hostVerifiedPremiseForTest(),
-        operationKey: 'PATCH /api/orgs/org-a/members/u_adm1',
-        effectKind: 'role_change',
-        requiredRole: 'owner',
-        changedField: 'role',
-      },
-      privilegedControlExchange: by.get('priv')!,
-      beforeReadExchange: by.get('before')!,
-      afterReadExchange: by.get('after')!,
-      anonExchanges: [by.get('anon')!],
-      transcript: exs.filter(e => e.exchangeId !== 'prb'),
-      targetTenant: 'tenant-a',
-      readbackField: 'role',
-    })
+    return kernel.evaluateIntraTenantRbac(
+      withWireRoleOrder({
+        probeExchange: by.get('prb')!,
+        premise: {
+          kind: 'role_defining_mutation',
+          hostVerified: hostVerifiedPremiseForTest(),
+          operationKey: 'PATCH /api/orgs/org-a/members/u_adm1',
+          effectKind: 'role_change',
+          requiredRole: 'owner',
+          changedField: 'role',
+        },
+        privilegedControlExchange: by.get('priv')!,
+        beforeReadExchange: by.get('before')!,
+        afterReadExchange: by.get('after')!,
+        anonExchanges: [by.get('anon')!],
+        transcript: exs.filter(e => e.exchangeId !== 'prb'),
+        targetTenant: 'tenant-a',
+        readbackField: 'role',
+      }),
+    )
   }
   const clean = runDemotion(false)
   assert.equal(clean.confirmed, true, clean.reason)

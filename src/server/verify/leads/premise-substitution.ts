@@ -5,7 +5,7 @@
  * premise to a rejected access-control attempt (shared with the offline `kovo-why` diagnostic, which supplies its own
  * effect resolver). It never produces a verdict, finding, or receipt itself. Pure, synchronous, no I/O.
  */
-import { intraTenantRoleRank } from '../../kernel/support/rbac-role-rank.ts'
+import { rankRole } from '../../core/auth/persona-rank.ts'
 import type {
   IntraTenantRolePremise,
   RoleDefiningEffectKind,
@@ -54,14 +54,14 @@ export function bindHostRolePremise(
     (prior && prior.hostVerified === true && prior.operationKey === operationKey)
   )
     return null
-  const actorRank = intraTenantRoleRank(probe.actorRole),
+  const actorRank = rankRole(probe.actorRole),
     tenant = norm(probe.actorTenant)
   const superior = [
     ...s.facts.filter(f => norm(f.actorTenant) === tenant).map(f => f.actorRole ?? ''),
     ...s.personas.map(p => p.role ?? ''),
   ]
-    .filter(r => intraTenantRoleRank(r) > actorRank)
-    .sort((a, b) => intraTenantRoleRank(b) - intraTenantRoleRank(a))[0]
+    .filter(r => rankRole(r) > actorRank)
+    .sort((a, b) => rankRole(b) - rankRole(a))[0]
   const requiredRole = prior?.requiredRole ?? superior
   const effect = resolveEffect(probe)
   if (!requiredRole || !effect || !effect.changedField.trim()) return null

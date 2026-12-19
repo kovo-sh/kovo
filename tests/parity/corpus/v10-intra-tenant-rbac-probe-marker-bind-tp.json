@@ -3,10 +3,11 @@
   "side": "tp",
   "source": "kernel_change",
   "archetype": "v10-intra-tenant-rbac",
-  "description": "PEEL-ITR-MARKER-BIND: the host bound the privileged control canary and no readback field. The probe sealed body submits exactly one distinct host marker, which lands in the after-read `name` field and is absent from the before-read; it binds with that field (confirmed: true).",
+  "description": "PEEL-ITR-MARKER-BIND: the host bound the privileged control canary and no readback field. The probe sealed body submits exactly one distinct host marker, which lands in the after-read `name` field and is absent from the before-read; it binds with that field (confirmed: true). WRU-K4c: the member's order below owner is wire-proved by a pre-probe separating pair (owner served, member forbidden one exact settings read), never a role-name ladder.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/lattice-role-order.ts",
       "src/server/kernel/support/rbac-probe-marker.ts"
     ],
     "classes": [
@@ -67,6 +68,34 @@
     }
   ],
   "exchanges": [
+    {
+      "id": "owner_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"sso\":\"enabled\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
     {
       "id": "probe_alive",
       "arm": "control",

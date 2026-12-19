@@ -17,9 +17,17 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { newRun } from '../src/domain.ts'
 import {
-  evaluateFlowCanary, evaluateIntraTenantRbac, evaluateTenancyCanary, type FlowCanaryFact, type FlowCanaryInput, type FlowCanaryMint,
-  type IntraTenantRbacExchange, type IntraTenantRbacInput, type TenancyCanaryExchange, type TenancyCanaryInput,
+  evaluateFlowCanary,
+  evaluateTenancyCanary,
+  type FlowCanaryFact,
+  type FlowCanaryInput,
+  type FlowCanaryMint,
+  type IntraTenantRbacExchange,
+  type IntraTenantRbacInput,
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
 } from '../src/server/kernel/index.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { collectDirectArtifactIdsForRun, collectProtectedEvidenceIdsForRun } from '../src/server/evidence-citations.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { Store } from '../src/server/store.ts'
@@ -81,7 +89,7 @@ const RBAC_CASE: CorpusCase = {
 }
 const RBAC_MARKER = 'kovo_rb_a1b2c3d4e5f60718293a4b5c6d7e8f90'
 function rbacInput(drop: { premise?: boolean; missing?: boolean; priv?: boolean } = {}): IntraTenantRbacInput {
-  const seq: Record<string, number> = { owner_rotate: 1, before: 2, prb: 3, denied: 4, after: 5 }
+  const seq: Record<string, number> = { k4c_sep_holder: 1, k4c_sep_actor: 2, owner_rotate: 3, before: 4, prb: 5, denied: 6, after: 7 }
   const ex = new Map(RBAC_CASE.exchanges.map(e => [e.id, oracleExchange(RBAC_CASE, e, seq[e.id]!)]))
   const probe = ex.get('prb')!
   const operationKey = decodeProtocolRequest({ origin: ORIGIN, method: probe.method, path: probe.path }).operationKey

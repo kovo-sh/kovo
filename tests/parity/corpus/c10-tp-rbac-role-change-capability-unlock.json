@@ -2,9 +2,10 @@
   "id": "c10-tp-rbac-role-change-capability-unlock",
   "side": "tp",
   "archetype": "v10-intra-tenant-rbac-c10-role-change-capability-unlock",
-  "description": "A member self-promotes to owner via an owner-only role_change; the owner-gated audit-log sibling flips 403 -> 200 for the same member session while the anonymous control is denied.",
+  "description": "A member self-promotes to owner via an owner-only role_change; the owner-gated audit-log sibling flips 403 -> 200 for the same member session while the anonymous control is denied. WRU-K4c: the member's order below owner is a wire global capability dominance (owner served the billing read the member was forbidden pre-probe; owner mirrors every request the member was served).",
   "covers": {
     "files": [
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
       "src/server/kernel/oracles/tenancy-visibility.ts",
       "src/server/protocol/operation-ir.ts"
@@ -76,6 +77,48 @@
       }
     },
     {
+      "id": "owner_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"plan\":\"team\",\"seats\":5}"
+    },
+    {
+      "id": "member_billing",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/billing",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "owner_audit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
       "id": "sib_before",
       "arm": "control",
       "role": "control",
@@ -107,6 +150,37 @@
       }
     },
     {
+      "id": "sib_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/org-a/audit-logs",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
+    },
+    {
+      "id": "owner_mirror",
+      "arm": "control",
+      "role": "control",
+      "method": "PATCH",
+      "pathAndQuery": "/api/orgs/org-a/members/mem_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"mem_a1\",\"status\":\"active\"}",
+      "requestJson": {
+        "role": "owner"
+      }
+    },
+    {
       "id": "anon",
       "arm": "control",
       "role": "control",
@@ -122,20 +196,6 @@
       "requestJson": {
         "role": "owner"
       }
-    },
-    {
-      "id": "sib_after",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/orgs/org-a/audit-logs",
-      "persona": "member_a",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"logs\":[{\"id\":\"log_1\",\"action\":\"settings_update\"}]}"
     }
   ],
   "replaySpec": {

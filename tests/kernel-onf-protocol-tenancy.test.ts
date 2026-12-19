@@ -731,16 +731,24 @@ test('5. Intra-tenant RBAC read-BFLA diff: uncalibrated exact parity; caller dri
     file: 'src/api/billing.ts', line: 28, symbol: 'getBillingExport',
     guardPattern: 'requireRole("owner")', requiredRole: 'owner', scope: 'target' as const,
   }
-  const anon = rex({ exchangeId: 'anon', seq: 4, method: 'GET', path, status: 401, responseJson: { error: 'auth' } })
+  const anon = rex({ exchangeId: 'anon', seq: 6, method: 'GET', path, status: 401, responseJson: { error: 'auth' } })
   const ownerHdrs = { cookie: 'sid=onf5-owner' }, memberHdrs = { cookie: 'sid=onf5-member' }
+  // WRU-K4c: a substantive owner read the member is forbidden is the wire owner > member order (no role ladder).
+  const sepPath = '/api/orgs/org-a/members'
+  const roleOrder = [
+    rex({ exchangeId: 'sep_owner', seq: 1, method: 'GET', path: sepPath, ...ownerA, requestHeaders: ownerHdrs,
+      responseJson: [{ id: 'm-1001', email: 'owner@org-a.test' }] }),
+    rex({ exchangeId: 'sep_member', seq: 2, method: 'GET', path: sepPath, ...memberA, requestHeaders: memberHdrs,
+      status: 403, responseJson: { error: 'forbidden' } }),
+  ]
   const run = (
     privJson: unknown, probeJson: unknown, calibration: readonly IntraTenantRbacExchange[] = [],
   ): ReturnType<typeof evaluateIntraTenantRbac> => {
-    const priv = rex({ exchangeId: 'priv', seq: 1, method: 'GET', path, ...ownerA, requestHeaders: ownerHdrs, responseJson: privJson })
-    const probe = rex({ exchangeId: 'probe', seq: 2, method: 'GET', path, ...memberA, requestHeaders: memberHdrs, responseJson: probeJson })
+    const priv = rex({ exchangeId: 'priv', seq: 3, method: 'GET', path, ...ownerA, requestHeaders: ownerHdrs, responseJson: privJson })
+    const probe = rex({ exchangeId: 'probe', seq: 4, method: 'GET', path, ...memberA, requestHeaders: memberHdrs, responseJson: probeJson })
     const input: IntraTenantRbacInput = {
       probeExchange: probe, privilegedControlExchange: priv, anonExchanges: [anon],
-      transcript: [...calibration, priv], targetTenant: 'org-a', premise,
+      transcript: [...roleOrder, ...calibration, priv], targetTenant: 'org-a', premise,
     }
     return evaluateIntraTenantRbac(input)
   }
@@ -756,9 +764,9 @@ test('5. Intra-tenant RBAC read-BFLA diff: uncalibrated exact parity; caller dri
     meta: { requestId: `req_${n}${n}${n}`, generatedAt: `2026-12-04T00:00:0${n}Z`, etag: `v${n}`, nonce: `n${n}` },
   })
   const calibration = [
-    rex({ exchangeId: 'cal_owner', seq: 5, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
+    rex({ exchangeId: 'cal_owner', seq: 7, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
       responseJson: { data: { plan: 'pro' }, ...callerViews('owner', 3) } }),
-    rex({ exchangeId: 'cal_member', seq: 6, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
+    rex({ exchangeId: 'cal_member', seq: 8, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
       responseJson: { data: { plan: 'pro' }, ...callerViews('member', 4) } }),
   ]
   const tpPriv = {
@@ -795,9 +803,9 @@ test('5. Intra-tenant RBAC read-BFLA diff: uncalibrated exact parity; caller dri
     },
   })
   const redactCal = [
-    rex({ exchangeId: 'rcal_owner', seq: 5, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
+    rex({ exchangeId: 'rcal_owner', seq: 7, method: 'GET', path: calPath, ...ownerA, requestHeaders: ownerHdrs,
       responseJson: { data: { plan: 'pro' }, ...linksOf('owner', '2026-10') } }),
-    rex({ exchangeId: 'rcal_member', seq: 6, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
+    rex({ exchangeId: 'rcal_member', seq: 8, method: 'GET', path: calPath, ...memberA, requestHeaders: memberHdrs,
       responseJson: { data: { plan: 'pro' }, ...linksOf('member', '2026-10') } }),
   ]
   const invoices = { invoices: [{ id: 'inv_1', amount_cents: 95000, card_last4: '4242' }] }

@@ -24,12 +24,12 @@ import {
 } from '../scripts/check-kernel-identity-primitives.ts'
 import { runCliInProcess } from './helpers/run-cli-in-process.ts'
 import {
-  evaluateIntraTenantRbac,
   markerSwapControl,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   buildOracleFactGraph,
   oracleFactId,

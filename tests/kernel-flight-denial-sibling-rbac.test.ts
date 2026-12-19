@@ -12,11 +12,11 @@ import {
   type FlowCanaryInput,
 } from '../src/server/kernel/oracles/flow-canary.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   buildOracleFactGraph,
   isDeniedOrNotFoundFact,

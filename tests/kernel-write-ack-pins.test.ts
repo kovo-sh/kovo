@@ -11,10 +11,8 @@ import {
   classifyTerminalEffect,
   type EffectClassificationInput,
 } from '../src/server/kernel/oracles/effect-typing.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   evaluateResourceScopedRbac,
   type ResourceScopedRbacInput,

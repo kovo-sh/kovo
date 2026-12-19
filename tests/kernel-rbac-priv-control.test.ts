@@ -18,10 +18,10 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { buildHarnessModule } from '../scripts/add-parity-pin.mts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 import {
   evaluateSameTenantRefusedThenDone,
@@ -353,7 +353,8 @@ describe('K3 in-window grant veto: only a readback-field baseline reset on the p
     it(`FP: a reset on ${name} is an intervening grant`, () => {
       const v = resetChain(reset, extra)
       assert.equal(v.confirmed, false, v.reason)
-      assert.equal(v.reason, 'intervening_share_or_grant: share/grant admin_reset#2')
+      // WRU-K4c: the fact id carries host seq; the two wire role-order witness arms sit first (seq 2 -> 4).
+      assert.equal(v.reason, 'intervening_share_or_grant: share/grant admin_reset#4')
     })
   it('FP: a reset after the baseline read rejects (the baseline never observed it)', () => {
     const v = resetChain({ ...R, seq: 3 }, [], 2)

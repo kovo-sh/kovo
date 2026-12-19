@@ -10,10 +10,10 @@ import {
   selectStoredLeads,
 } from '../src/server/app/export/leads-export.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import type { StoredVerificationLead } from '../src/server/storage/repos/verification-leads.ts'
 import { bindHostRolePremise } from '../src/server/verify/leads/premise-substitution.ts'
 import {

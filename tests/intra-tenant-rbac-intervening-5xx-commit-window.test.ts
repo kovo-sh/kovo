@@ -12,10 +12,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/index.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { mutationMayHaveCommitted } from '../src/server/kernel/support/tenancy-window-soundness.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 

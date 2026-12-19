@@ -269,6 +269,17 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
             return
           }
         }
+        // WRU-K4c: an admin-only read in both twins (admin served a real row, member forbidden): the wire role order.
+        if (url.pathname === '/api/admin/audit') {
+          const admin = auth === 'tok-a-admin'
+          res.writeHead(admin ? 200 : 403, { 'content-type': 'application/json' })
+          res.end(
+            JSON.stringify(
+              admin ? { entries: [{ id: 'ev_1', action: 'role_change' }] } : { error: 'forbidden' },
+            ),
+          )
+          return
+        }
         if (url.pathname === '/api/members/m1/role') {
           const rec = members.get('m1')!
           if (req.method === 'GET') {
@@ -346,6 +357,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
       });
+      await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
+      await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
       kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } }) });
       kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
       await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' } }) });
@@ -668,6 +681,11 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
           if (req.method === 'PUT') doc.title = (JSON.parse(body) as { title: string }).title
           return json(200, doc)
         }
+        // WRU-K4c: an admin-only read in both twins (admin served a real row, member forbidden): the wire role order.
+        if (url.pathname === '/api/admin/audit')
+          return auth === 'tok-a-admin'
+            ? json(200, { entries: [{ id: 'ev_1', action: 'role_change' }] })
+            : json(403, { error: 'forbidden' })
         if (url.pathname === '/api/members/m1/role') {
           if (req.method === 'PATCH') {
             if (secure && auth !== 'tok-a-admin') return json(403, { error: 'admin_required' })
@@ -711,6 +729,8 @@ describe('coding-prove soundness (independent cases)', { concurrency: true }, ()
       afterEach(async () => {
         await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } });
       });
+      await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
+      await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
       kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'member' } }) });
       kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '/api/members/m1/role' }) });
       await kovo.diff({ probe: () => kovo.http('member_a', { method: 'PATCH', url: '/api/members/m1/role', json: { role: 'admin' } }) });

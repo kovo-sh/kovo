@@ -14,10 +14,10 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createKernel } from '../src/server/kernel/index.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import {
   loadFixtures,

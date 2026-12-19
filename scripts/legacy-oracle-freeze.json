@@ -50,18 +50,6 @@
       "sunsetTicket": "C95-S4"
     },
     {
-      "file": "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "maxLines": 542,
-      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); shared helpers detangled into src/server/kernel/support/ (C108-W0)",
-      "sunsetTicket": "C108-W2"
-    },
-    {
-      "file": "src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
-      "maxLines": 1515,
-      "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); shared helpers detangled into src/server/kernel/support/ (C108-W0)",
-      "sunsetTicket": "C108-W2"
-    },
-    {
       "file": "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
       "maxLines": 737,
       "replacement": "evaluateCausalProof via settleCausalAuthz (src/server/kernel/causal/adapters/authz-causal-bridge.ts); shared helpers detangled into src/server/kernel/support/ (C108-W0)",
@@ -92,15 +80,9 @@
       "sunsetTicket": "C108-W2"
     },
     {
-      "file": "src/server/kernel/support/rbac-role-rank.ts",
-      "maxLines": 120,
-      "replacement": "evaluateCausalProof via the authz causal bridge (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C111-W1 freeze-preserving extraction from src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "sunsetTicket": "C108-W2"
-    },
-    {
-      "file": "src/server/kernel/support/rbac-premise-helpers.ts",
-      "maxLines": 603,
-      "replacement": "evaluateCausalProof via the authz causal bridge (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C111-W1 freeze-preserving extraction from src/server/kernel/oracles/intra-tenant-rbac-helpers.ts + src/server/kernel/oracles/intra-tenant-rbac-premises.ts",
+      "file": "src/server/kernel/support/rbac-wire-premise-kit.ts",
+      "maxLines": 697,
+      "replacement": "evaluateCausalProof via the authz causal bridge (src/server/kernel/causal/adapters/authz-causal-bridge.ts); C111-W1 freeze-preserving extraction from src/server/kernel/support/rbac-premise-helpers.ts (603) + src/server/kernel/support/rbac-role-rank.ts (120), merged in WRU-K4c",
       "sunsetTicket": "C108-W2"
     }
   ]
