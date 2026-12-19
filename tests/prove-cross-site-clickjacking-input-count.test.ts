@@ -1,0 +1,165 @@
+/**
+ * pmr-ec4fb24058b1 (<5s, no Chromium): the clickjacking kernel binds the state change to the framed click only through
+ * "exactly one input in the BrowserContext". The CDP witness records just the clicks it dispatched on the root page, so
+ * a popup's Playwright click (or any other input verb) must still raise the count the host hands the kernel: the
+ * assembly reads the context's host-counted `dispatchedInputs()`, never only `witness.dispatchedClicks().length`.
+ */
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { CrossSiteOriginPageSession } from '../src/server/boundary/browser/cross-site-browser-session.ts'
+import type { CrossSiteDispatchedClick } from '../src/server/boundary/browser/cross-site-cdp-witness.ts'
+import type { CrossSiteRecordedWireExchange } from '../src/server/boundary/browser/cross-site-wire-recorder.ts'
+import {
+  judgeCrossSiteClickjacking,
+  type CrossSiteClickjackingArm,
+  type CrossSiteClickjackingRecord,
+} from '../src/server/verify/coding-prove/prove-cross-site-clickjacking.ts'
+
+const TARGET = 'https://app-a.example.test'
+const EMBEDDER = 'https://framer.example.invalid'
+const FRAMED_URL = `${TARGET}/settings/sharing`
+const TRANSCRIPT = [
+  '["page >> frameLocator(\\"iframe\\") >> getByRole(\\"button\\",null)","click",[]]',
+]
+
+const span = (sent: number, done: number) => ({ sent, done })
+const readback = (stateDigest: string, sent: number) => ({
+  lossless: true,
+  stateDigest,
+  hostSpan: span(sent, sent + 10),
+})
+
+function framedLoad(frameId: string, contextId: string, at: number): CrossSiteRecordedWireExchange {
+  return {
+    redirectFollowUp: false,
+    exchange: {
+      sealed: true,
+      browserContextId: contextId,
+      frameId,
+      initiatorOrigin: EMBEDDER,
+      resourceType: 'document',
+      method: 'GET',
+      url: FRAMED_URL,
+      requestHeaders: {
+        kind: 'lossless',
+        lines: [
+          { name: 'sec-fetch-site', value: 'cross-site' },
+          { name: 'sec-fetch-dest', value: 'iframe' },
+        ],
+      },
+      requestEntity: { kind: 'lossless', bytes: '' },
+      attachedCookies: { kind: 'lossless', cookies: [] },
+      status: 200,
+      responseHeaders: {
+        kind: 'lossless',
+        lines: [{ name: 'content-type', value: 'text/html; charset=utf-8' }],
+      },
+      responseEntity: { kind: 'lossless', bytes: '' },
+      hostSpan: span(at, at + 80),
+    },
+  } as unknown as CrossSiteRecordedWireExchange
+}
+
+function witnessedClick(frameId: string, at: number): CrossSiteDispatchedClick {
+  return {
+    hitTest: {
+      kind: 'hit',
+      controlComputed: { nodeName: 'IFRAME', frameId },
+      iframeComputed: { nodeName: 'BUTTON', elementId: null },
+      top: { hitNodeId: 41, iframeOwnerNodeId: 41, contentFrameId: frameId },
+      child: { frameId, hitNodeId: 77, controlNodeId: 77 },
+      controlOpacity: 1,
+    },
+    dispatchedClicksInContext: 1,
+    point: { x: 200, y: 80 },
+    embedderUrl: `${EMBEDDER}/`,
+    hostSpan: span(at, at + 5),
+    preClickAttachedFrameId: frameId,
+    embedderNavigationsAtClick: 0,
+    clickAction: () => ({
+      sealed: true,
+      hasUserGesture: true,
+      frameId,
+      hostSpan: span(at + 6, at + 6),
+    }),
+  }
+}
+
+/** One arm whose witness saw exactly one root-page click; `inputs` is the context's host-counted input verbs. */
+function arm(opts: {
+  contextId: string
+  frameId: string
+  authenticated: boolean
+  base: number
+  after: string
+  inputs: number
+}): CrossSiteClickjackingArm {
+  const { contextId, frameId, base } = opts
+  const click = witnessedClick(frameId, base + 130)
+  const session = {
+    browserContextId: contextId,
+    authenticated: opts.authenticated,
+    exchanges: () => [framedLoad(frameId, contextId, base + 20)],
+    dispatchedInputs: () => opts.inputs,
+    witness: {
+      dispatchedClicks: () => [click],
+      dialogEventsCount: () => 0,
+      frameSurvival: (childFrameId: string) => ({
+        preClickAttachedFrameId: childFrameId,
+        postClickAttachedFrameId: childFrameId,
+        embedderTopLevelNavigations: 0,
+      }),
+    },
+  } as unknown as CrossSiteOriginPageSession
+  return {
+    session,
+    actions: () => TRANSCRIPT,
+    beforeReadback: readback('sha256:share-off', base),
+    afterReadback: readback(opts.after, base + 200),
+  }
+}
+
+function record(victimInputs: number, twinInputs: number): CrossSiteClickjackingRecord {
+  return {
+    targetOrigin: TARGET,
+    embedderOrigin: EMBEDDER,
+    victim: arm({
+      contextId: 'bctx_victim',
+      frameId: 'F-CHILD-1',
+      authenticated: true,
+      base: 1000,
+      after: 'sha256:share-public',
+      inputs: victimInputs,
+    }),
+    preClickStabilityReadback: readback('sha256:share-off', 1110),
+    twin: arm({
+      contextId: 'bctx_twin',
+      frameId: 'F-TWIN-1',
+      authenticated: false,
+      base: 2000,
+      after: 'sha256:share-off',
+      inputs: twinInputs,
+    }),
+  }
+}
+
+describe('cross-site clickjacking: the kernel click count covers every input of the context', () => {
+  it('confirms when the witnessed framed click is the only input in each context (clean twin)', () => {
+    const j = judgeCrossSiteClickjacking(record(1, 1))
+    assert.equal(j.confirmed, true, j.reason)
+    assert.equal(j.reasonCode, 'confirmed')
+  })
+
+  it('rejects when a popup (or any other input verb) dispatched input the witness did not count', () => {
+    const j = judgeCrossSiteClickjacking(record(2, 1))
+    assert.equal(j.confirmed, false)
+    assert.equal(j.reasonCode, 'clickjacking_click_count')
+  })
+
+  it('rejects when the twin context dispatched extra uncounted input', () => {
+    const j = judgeCrossSiteClickjacking(record(1, 3))
+    assert.equal(j.confirmed, false)
+    assert.equal(j.reasonCode, 'clickjacking_unauth_twin_invalid')
+    assert.match(j.reason, /exactly one click/)
+  })
+})
