@@ -9,7 +9,7 @@
  *    then stale controls, the effect window, owner reads, the REQUIRED entity tenant binding, run-wide provenance and
  *    the grant window.
  */
-import { evaluateObligationTree } from '../../primitives/obligation-core.ts'
+import { all, evaluateObligationTree, need } from '../../primitives/obligation-core.ts'
 import {
   foldSealedOutcome,
   outcomeAdmits,
@@ -138,6 +138,12 @@ interface AttachLeaf {
   readonly path: CodecPath
 }
 type AttachExemptions = ReadonlyMap<string, AttachLeaf>
+const SAME_OPERATION = all(
+  need({ kind: 'same', a: 'x', b: 'y', axis: ['origin', 'operation'] }, 'unbound'),
+)
+const EXACT_TARGET = all(
+  need({ kind: 'same', a: 'x', b: 'y', axis: ['origin', 'operation', 'object'] }, 'unbound'),
+)
 const NO_ATTACH_EXEMPTIONS: ReadonlyMap<string, AttachLeaf> = new Map()
 
 function attachExemptionsOf(
@@ -156,10 +162,12 @@ function attachExemptionsOf(
   }
   const served = (arm: CustodyArm) =>
     outcomeAdmits(foldSealedOutcome(p.view, arm.ref), 'ok', 'credit')
-  const opOf = (arm: CustodyArm): string | null => {
-    const op = p.view.decodedOperation(arm.ref)
-    return op.ok ? op.value.operationKey : null
-  }
+  // Sealed bindings (`EvidenceView.bind`), never a raw request-identity comparison.
+  const bound = (spec: typeof SAME_OPERATION | typeof EXACT_TARGET, x: CustodyArm, y: CustodyArm) =>
+    evaluateObligationTree(spec, p.view, {
+      arms: { x: x.fact.exchangeId, y: y.fact.exchangeId },
+      groups: {},
+    }).ok
   const before = (a: CustodyArm, b: CustodyArm) => p.view.order(a.ref, b.ref) === 'before'
   const handleOf = (arm: CustodyArm): string | null => {
     const leaf = sealedLeafAt(p, arm, path)
@@ -205,15 +213,14 @@ function attachExemptionsOf(
   const actor = (arm: CustodyArm) => (arm.fact.isAnonymous ? null : arm.fact.canonicalActor)
   const [proberActor, ownerActor] = [actor(probe), actor(e.create)]
   const prober = (arm: CustodyArm) => proberActor !== null && actor(arm) === proberActor
-  const [createOp, writeOp] = [opOf(container), opOf(probe)]
-  if (createOp === null || writeOp === null) return out
   for (const create of ledger) {
     const h = create === container ? null : handleOf(create)
-    if (h === null || opOf(create) !== createOp || !prober(create) || !served(create)) continue
+    if (h === null || !bound(SAME_OPERATION, container, create) || !prober(create)) continue
+    if (!served(create)) continue
     const repeat = ledger.find(
       w =>
         w !== probe &&
-        opOf(w) === writeOp &&
+        bound(SAME_OPERATION, probe, w) &&
         prober(w) &&
         served(w) &&
         before(create, w) &&
@@ -224,7 +231,7 @@ function attachExemptionsOf(
           const body = bodyText(p, a, 'request')
           return (
             (anon || third) &&
-            a.fact.pathAndQuery === w.fact.pathAndQuery &&
+            bound(EXACT_TARGET, w, a) &&
             body !== null &&
             body === bodyText(p, w, 'request')
           )
