@@ -149,6 +149,11 @@ export const CONFIRMATION_ENTRY_ROOTS: ReadonlyArray<{
   { file: 'src/server/kernel/oracles/query-differential.ts', symbols: ['evaluateQueryDifferentialOracle'] },
   { file: 'src/server/kernel/oracles/oob-custody.ts', symbols: ['evaluateOobCustody'] },
   { file: 'src/server/kernel/oracles/browser-exec.ts', symbols: ['evaluateBrowserExec'] },
+  // CSO-R3: the three pure cross-site browser-stack oracles, relayed by the `prove-cross-site-*` settlement modules
+  // (layer `verify`) and never dispatched through `terminal-oracle-registry.ts`, so the call-graph walk cannot find them.
+  { file: 'src/server/kernel/oracles/browser-csrf.ts', symbols: ['evaluateBrowserCsrf'] },
+  { file: 'src/server/kernel/oracles/browser-clickjacking.ts', symbols: ['evaluateBrowserClickjacking'] },
+  { file: 'src/server/kernel/oracles/browser-sso.ts', symbols: ['evaluateBrowserSso'] },
   { file: 'src/server/kernel/oracles/protocol-state.ts', symbols: ['evaluateProtocolStateOracle'] },
   { file: 'src/server/kernel/oracles/timing-dose.ts', symbols: ['evaluateTimingDose'] },
   // BLK-P0-XFF-DROP-DELEGATION: pure anti-abuse parity oracle relayed by the v11 claim adjudicator; no longer

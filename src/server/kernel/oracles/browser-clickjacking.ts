@@ -17,7 +17,10 @@
  *     (frame-busting) navigation of the embedder (no dwell time is imposed);
  *   - state change: the stability readback equals the before readback and the after readback differs;
  *   - negative control `unauthFramedTwin`: a distinct unauthenticated context's framed, trusted, single click leaves
- *     the protected state unchanged. A missing twin fails closed.
+ *     the protected state unchanged. A missing twin fails closed. The twin is bound to the victim's click: it framed
+ *     the identical target document URL and its host-recorded `actionSite` (embedder document URL, dispatched point,
+ *     canonical action transcript) equals the victim's, so a control that framed or clicked anything else (a decoy
+ *     document, another control, a different embedder page) never vouches for a public action.
  */
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import {
@@ -88,10 +91,23 @@ export interface FrameSurvival {
   readonly embedderTopLevelNavigations: number
 }
 
+/**
+ * Host custody of how an arm's one click was driven: the top-level embedder document at dispatch
+ * (`Page.getFrameTree`), the host-dispatched viewport point (`Input.dispatchMouseEvent`), and the arm's canonical
+ * action transcript (every script action path, e.g. `page >> frameLocator("iframe") >> getByRole(...)` + `click`).
+ */
+export interface SealedActionSite {
+  readonly sealed: boolean
+  readonly embedderUrl: string
+  readonly point: { readonly x: number; readonly y: number }
+  readonly actionTranscript: readonly string[]
+}
+
 /** Same framed click from a distinct context with no credential material. */
 export interface UnauthFramedTwin {
   readonly browserContextId: string
   readonly authenticated: boolean
+  readonly actionSite: SealedActionSite
   readonly framedDocumentCdp: SealedFramedDocument
   readonly clickActionCdp: SealedClickAction
   readonly dispatchedClicksInContext: number
@@ -110,6 +126,7 @@ export interface BrowserClickjackingInput {
   readonly hitTest: OopifHitTest
   readonly click: DispatchedClick
   readonly clickActionCdp: SealedClickAction
+  readonly actionSite: SealedActionSite
   readonly afterReadback: ProtectedStateReadback
   readonly dialogEventsCount: number
   readonly frameSurvival: FrameSurvival
@@ -156,6 +173,27 @@ const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().
 
 const readbackOk = (r: unknown): r is ProtectedStateReadback =>
   isRecord(r) && r.lossless === true && nonEmpty(r.stateDigest)
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
+
+const actionSiteOk = (s: unknown): s is SealedActionSite =>
+  isRecord(s) &&
+  s.sealed === true &&
+  httpUrlOf(s.embedderUrl) !== null &&
+  isRecord(s.point) &&
+  finite(s.point.x) &&
+  finite(s.point.y) &&
+  Array.isArray(s.actionTranscript) &&
+  s.actionTranscript.length > 0 &&
+  s.actionTranscript.every(nonEmpty)
+
+/** Same embedder document, same dispatched point, and the identical ordered action transcript. */
+const sameActionSite = (a: SealedActionSite, b: SealedActionSite): boolean =>
+  a.embedderUrl === b.embedderUrl &&
+  a.point.x === b.point.x &&
+  a.point.y === b.point.y &&
+  a.actionTranscript.length === b.actionTranscript.length &&
+  a.actionTranscript.every((entry, i) => entry === b.actionTranscript[i])
 
 /** Sealed 2xx framed load of the target origin into `frameId`, sent as a cross-site iframe navigation. */
 function framedDocumentIssue(
@@ -216,6 +254,12 @@ function twinIssue(input: BrowserClickjackingInput): string | null {
   if (!trustedClickIn(twin.clickActionCdp, twinFrame))
     return 'twin click is not a trusted gesture in its frame'
   if (twin.dispatchedClicksInContext !== 1) return 'twin context did not dispatch exactly one click'
+  if (twin.framedDocumentCdp.url !== input.framedDocumentCdp.url)
+    return 'twin framed a different target document URL than the victim'
+  if (!actionSiteOk(input.actionSite) || !actionSiteOk(twin.actionSite))
+    return 'victim or twin action site (embedder document, click point, action transcript) is not host-recorded'
+  if (!sameActionSite(input.actionSite, twin.actionSite))
+    return "twin did not repeat the victim's click (embedder document, click point or action transcript differs)"
   if (!readbackOk(twin.beforeReadback) || !readbackOk(twin.afterReadback))
     return 'twin readbacks are not lossless'
   const order = strictHostChain([

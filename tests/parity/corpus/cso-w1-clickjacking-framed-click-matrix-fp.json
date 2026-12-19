@@ -2,7 +2,7 @@
   "id": "cso-w1-clickjacking-framed-click-matrix-fp",
   "side": "fp",
   "archetype": "cso-w1-browser-clickjacking-fp",
-  "description": "CSO-W1-CLICKJACKING rejecting FP matrix: a cross-site framed click is never confirmed from a proof receipt's HTML transcript alone; the browser_clickjacking kernel pins below confirm only a sealed cross-site iframe load admitted by the lossless CSP-over-XFO policy, a two-stage OOPIF hit on a rendered control, one trusted click received by the child frame in strict host order, zero dialogs, a surviving frame, a state change and a silent unauthenticated framed twin; every negative-control and forgery variant rejects.",
+  "description": "CSO-W1-CLICKJACKING rejecting FP matrix: a cross-site framed click is never confirmed from a proof receipt's HTML transcript alone; the browser_clickjacking kernel pins below confirm only a sealed cross-site iframe load admitted by the lossless CSP-over-XFO policy, a two-stage OOPIF hit on a rendered control, one trusted click received by the child frame in strict host order, zero dialogs, a surviving frame, a state change and a silent unauthenticated framed twin; every negative-control and forgery variant rejects. CSO-R3: the unauthenticated twin is bound to the victim's click (identical framed target document URL and host-recorded actionSite: embedder document URL, dispatched point, canonical action transcript), so a control that framed a decoy document or clicked another control on a public action never vouches for the victim (cj-r3-* pins).",
   "covers": {
     "files": [
       "src/server/kernel/oracles/browser-clickjacking.ts",
@@ -162,6 +162,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -179,6 +190,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -344,6 +366,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -361,6 +394,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -522,6 +566,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -539,6 +594,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -704,6 +770,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -721,6 +798,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -886,6 +974,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -903,6 +1002,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -1064,6 +1174,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -1081,6 +1202,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -1236,6 +1368,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -1253,6 +1396,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -1414,6 +1568,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -1431,6 +1596,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -1588,6 +1764,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -1605,6 +1792,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -1766,6 +1964,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -1783,6 +1992,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -1944,6 +2164,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -1961,6 +2192,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -2122,6 +2364,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -2139,6 +2392,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -2300,6 +2564,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -2317,6 +2592,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -2478,6 +2764,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -2495,6 +2792,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -2656,6 +2964,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -2673,6 +2992,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -2834,6 +3164,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -2851,6 +3192,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -3012,6 +3364,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -3029,6 +3392,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -3190,6 +3564,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -3207,6 +3592,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -3368,6 +3764,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -3385,6 +3792,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -3546,6 +3964,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -3563,6 +3992,17 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_twin_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",
@@ -3724,6 +4164,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -3837,6 +4288,17 @@
             "done": 1136
           }
         },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
         "afterReadback": {
           "lossless": true,
           "stateDigest": "sha256:share-public",
@@ -3854,6 +4316,1803 @@
         "unauthFramedTwin": {
           "browserContextId": "bctx_victim_cj",
           "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-tp-twin-repeats-victim-click",
+      "side": "tp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "reasonCode": "confirmed"
+      }
+    },
+    {
+      "id": "cj-r3-fp-twin-framed-decoy-document",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/help/decoy",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-twin-clicked-other-control",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 140
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",{\\\"name\\\":\\\"Cancel\\\"})\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-twin-clicked-other-point",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 40,
+              "y": 150
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-twin-other-embedder-document",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/sandboxed",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-twin-extra-action-before-click",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> locator(\\\"#reason\\\")\",\"fill\",[\"x\"]]",
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-victim-action-site-unsealed",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": false,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": [
+              "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+            ]
+          },
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-twin-action-site-missing",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": [
+            "[\"page >> frameLocator(\\\"iframe\\\") >> getByRole(\\\"button\\\",null)\",\"click\",[]]"
+          ]
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "framedDocumentCdp": {
+            "sealed": true,
+            "frameId": "F-TWIN-1",
+            "url": "https://app-a.example.test/settings/sharing",
+            "status": 200,
+            "requestHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "sec-fetch-site",
+                  "value": "cross-site"
+                },
+                {
+                  "name": "sec-fetch-dest",
+                  "value": "iframe"
+                },
+                {
+                  "name": "sec-fetch-mode",
+                  "value": "navigate"
+                }
+              ]
+            },
+            "responseHeaders": {
+              "kind": "lossless",
+              "lines": [
+                {
+                  "name": "content-type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ]
+            },
+            "hostSpan": {
+              "sent": 2020,
+              "done": 2100
+            }
+          },
+          "clickActionCdp": {
+            "sealed": true,
+            "hasUserGesture": true,
+            "frameId": "F-TWIN-1",
+            "hostSpan": {
+              "sent": 2140,
+              "done": 2140
+            }
+          },
+          "dispatchedClicksInContext": 1,
+          "beforeReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2000,
+              "done": 2010
+            }
+          },
+          "afterReadback": {
+            "lossless": true,
+            "stateDigest": "sha256:share-off",
+            "hostSpan": {
+              "sent": 2200,
+              "done": 2210
+            }
+          }
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "reasonCode": "clickjacking_unauth_twin_invalid"
+      }
+    },
+    {
+      "id": "cj-r3-fp-empty-action-transcripts",
+      "side": "fp",
+      "oracle": "browser_clickjacking",
+      "input": {
+        "targetOrigin": "https://app-a.example.test",
+        "embedderOrigin": "https://framer.example.invalid",
+        "browserContextId": "bctx_victim_cj",
+        "childFrameId": "F-CHILD-1",
+        "beforeReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1000,
+            "done": 1010
+          }
+        },
+        "framedDocumentCdp": {
+          "sealed": true,
+          "frameId": "F-CHILD-1",
+          "url": "https://app-a.example.test/settings/sharing",
+          "status": 200,
+          "requestHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "sec-fetch-site",
+                "value": "cross-site"
+              },
+              {
+                "name": "sec-fetch-dest",
+                "value": "iframe"
+              },
+              {
+                "name": "sec-fetch-mode",
+                "value": "navigate"
+              }
+            ]
+          },
+          "responseHeaders": {
+            "kind": "lossless",
+            "lines": [
+              {
+                "name": "content-type",
+                "value": "text/html; charset=utf-8"
+              }
+            ]
+          },
+          "hostSpan": {
+            "sent": 1020,
+            "done": 1100
+          }
+        },
+        "preClickStabilityReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-off",
+          "hostSpan": {
+            "sent": 1110,
+            "done": 1120
+          }
+        },
+        "hitTest": {
+          "top": {
+            "hitNodeId": 41,
+            "iframeOwnerNodeId": 41,
+            "contentFrameId": "F-CHILD-1"
+          },
+          "child": {
+            "frameId": "F-CHILD-1",
+            "hitNodeId": 77,
+            "controlNodeId": 77
+          },
+          "controlComputed": {
+            "opacity": 1
+          }
+        },
+        "click": {
+          "dispatchedClicksInContext": 1,
+          "hostSpan": {
+            "sent": 1130,
+            "done": 1135
+          }
+        },
+        "clickActionCdp": {
+          "sealed": true,
+          "hasUserGesture": true,
+          "frameId": "F-CHILD-1",
+          "hostSpan": {
+            "sent": 1136,
+            "done": 1136
+          }
+        },
+        "actionSite": {
+          "sealed": true,
+          "embedderUrl": "https://framer.example.invalid/",
+          "point": {
+            "x": 200,
+            "y": 80
+          },
+          "actionTranscript": []
+        },
+        "afterReadback": {
+          "lossless": true,
+          "stateDigest": "sha256:share-public",
+          "hostSpan": {
+            "sent": 1200,
+            "done": 1210
+          }
+        },
+        "dialogEventsCount": 0,
+        "frameSurvival": {
+          "preClickAttachedFrameId": "F-CHILD-1",
+          "postClickAttachedFrameId": "F-CHILD-1",
+          "embedderTopLevelNavigations": 0
+        },
+        "unauthFramedTwin": {
+          "browserContextId": "bctx_twin_cj",
+          "authenticated": false,
+          "actionSite": {
+            "sealed": true,
+            "embedderUrl": "https://framer.example.invalid/",
+            "point": {
+              "x": 200,
+              "y": 80
+            },
+            "actionTranscript": []
+          },
           "framedDocumentCdp": {
             "sealed": true,
             "frameId": "F-TWIN-1",

@@ -107,16 +107,23 @@ export interface PageRegistry {
   ) => KovoPage
 }
 
-/** No-op `LiveNavCustody` for Mode 2 cross-site pages (witnessed via CDP instead of Mode 1 WireTap nav custody). */
-export const NOOP_LIVE_NAV_CUSTODY: LiveNavCustody = Object.freeze({
-  jarRef: 'cross_site',
-  entryExchangeRef: () => null,
-  brokeredEntry: () => null,
-  rootNavAttempts: () => [],
-  submitResponses: () => [],
-  actions: () => [],
-  recordAction: () => undefined,
-})
+/**
+ * Action-transcript `LiveNavCustody` of one Mode 2 cross-site page: its navigation and wire facts are witnessed via CDP
+ * (never Mode 1 WireTap nav custody), but every non-entry script action (`ActionSite` path + verb + args) is recorded
+ * host-side so the `browser_clickjacking` kernel can bind the unauthenticated twin's click to the victim's.
+ */
+export function crossSiteActionCustody(): LiveNavCustody {
+  const actions: string[] = []
+  return Object.freeze({
+    jarRef: 'cross_site',
+    entryExchangeRef: () => null,
+    brokeredEntry: () => null,
+    rootNavAttempts: () => [],
+    submitResponses: () => [],
+    actions: () => [...actions],
+    recordAction: (action: string) => void actions.push(action),
+  })
+}
 
 export const misuse = (problem: string, usage = PAGE_USAGE, code = 'sandbox_api_misuse'): never => {
   throw new ProveSandboxApiMisuseError(`live page: ${problem}`, usage, code)

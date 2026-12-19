@@ -3,14 +3,18 @@
  * cross-site recording — the victim page's CDP witness (host-dispatched click, two-stage OOPIF hit test, isolated-world
  * activation, dialog and frame-survival facts), its sealed wire exchanges, the host-stamped `observe()` readbacks, and
  * the unauthenticated `control` page as `unauthFramedTwin` — onto `BrowserClickjackingInput` and judges it through the
- * untouched kernel oracle `evaluateBrowserClickjacking`. Every missing fact becomes an unsealed / NaN-spanned value the
- * kernel rejects (never synthesized evidence).
+ * kernel oracle `evaluateBrowserClickjacking`. Each arm carries its host-recorded `actionSite` (CDP embedder document
+ * URL and dispatched point of its click plus the page's canonical action transcript), so the kernel binds the twin to
+ * the victim's exact framed click instead of trusting whatever the `control` page clicked. Every missing fact becomes
+ * an unsealed / NaN-spanned value the kernel rejects (never synthesized evidence).
  */
+import { createHash } from 'node:crypto'
 import {
   evaluateBrowserClickjacking,
   type BrowserClickjackingInput,
   type OopifHitTest,
   type ProtectedStateReadback,
+  type SealedActionSite,
   type SealedClickAction,
   type SealedFramedDocument,
   type UnauthFramedTwin,
@@ -18,9 +22,10 @@ import {
 import type { CrossSiteOriginPageSession } from '../../boundary/browser/cross-site-browser-session.ts'
 import type { CrossSiteDispatchedClick } from '../../boundary/browser/cross-site-cdp-witness.ts'
 
-/** One framed-click arm: its page session plus the `observe()` readbacks bracketing it. */
+/** One framed-click arm: its page session, its action transcript, and the `observe()` readbacks bracketing it. */
 export interface CrossSiteClickjackingArm {
   readonly session: CrossSiteOriginPageSession
+  readonly actions: () => readonly string[]
   readonly beforeReadback: ProtectedStateReadback
   readonly afterReadback: ProtectedStateReadback
 }
@@ -43,6 +48,12 @@ export interface CrossSiteClickjackingJudgement {
   readonly reason: string
   /** URL of the framed target document the victim clicked into (`null`: none sealed). */
   readonly framedUrl: string | null
+  /** The victim click's embedder document, point and action-transcript digest the twin was bound to (`null`: none). */
+  readonly actionSite: {
+    readonly embedderUrl: string
+    readonly point: { readonly x: number; readonly y: number }
+    readonly actionTranscriptSha256: string
+  } | null
 }
 
 const UNSPANNED = { sent: Number.NaN, done: Number.NaN }
@@ -62,6 +73,13 @@ const UNSEALED_CLICK_ACTION: SealedClickAction = {
   hasUserGesture: false,
   frameId: '',
   hostSpan: UNSPANNED,
+}
+
+const UNSEALED_ACTION_SITE: SealedActionSite = {
+  sealed: false,
+  embedderUrl: '',
+  point: { x: Number.NaN, y: Number.NaN },
+  actionTranscript: [],
 }
 
 const MISSING_READBACK: ProtectedStateReadback = {
@@ -113,11 +131,26 @@ function armFacts(session: CrossSiteOriginPageSession, targetOrigin: string) {
   return { clicks, click, frameId, framedDoc }
 }
 
+/** The arm's click site: the dispatched click's CDP embedder URL and point plus the page's action transcript. */
+function actionSiteOf(
+  click: CrossSiteDispatchedClick | undefined,
+  actions: readonly string[],
+): SealedActionSite {
+  if (click === undefined || click.embedderUrl === null) return UNSEALED_ACTION_SITE
+  return {
+    sealed: true,
+    embedderUrl: click.embedderUrl,
+    point: click.point,
+    actionTranscript: actions,
+  }
+}
+
 function unauthFramedTwinOf(arm: CrossSiteClickjackingArm, targetOrigin: string): UnauthFramedTwin {
   const { clicks, click, framedDoc } = armFacts(arm.session, targetOrigin)
   return {
     browserContextId: arm.session.browserContextId,
     authenticated: arm.session.authenticated,
+    actionSite: actionSiteOf(click, arm.actions()),
     framedDocumentCdp: framedDoc ?? UNSEALED_DOC,
     clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
     dispatchedClicksInContext: clicks.length,
@@ -132,6 +165,7 @@ export function judgeCrossSiteClickjacking(
 ): CrossSiteClickjackingJudgement {
   const { session } = record.victim
   const { clicks, click, frameId, framedDoc } = armFacts(session, record.targetOrigin)
+  const actionSite = actionSiteOf(click, record.victim.actions())
   const hit = click?.hitTest
   const hitTest: OopifHitTest =
     hit?.kind === 'hit'
@@ -152,6 +186,7 @@ export function judgeCrossSiteClickjacking(
     hitTest,
     click: { dispatchedClicksInContext: clicks.length, hostSpan: click?.hostSpan ?? UNSPANNED },
     clickActionCdp: click?.clickAction() ?? UNSEALED_CLICK_ACTION,
+    actionSite,
     afterReadback: record.victim.afterReadback,
     dialogEventsCount: session.witness.dialogEventsCount(),
     frameSurvival:
@@ -172,5 +207,14 @@ export function judgeCrossSiteClickjacking(
     reasonCode: v.reasonCode,
     reason: v.reason,
     framedUrl: framedDoc?.url ?? null,
+    actionSite: actionSite.sealed
+      ? {
+          embedderUrl: actionSite.embedderUrl,
+          point: actionSite.point,
+          actionTranscriptSha256: createHash('sha256')
+            .update(JSON.stringify(actionSite.actionTranscript))
+            .digest('hex'),
+        }
+      : null,
   }
 }

@@ -137,6 +137,10 @@ export interface CrossSiteClickAction {
 export interface CrossSiteDispatchedClick {
   readonly hitTest: CrossSiteHitTest
   readonly dispatchedClicksInContext: number
+  /** The rounded viewport point (CSS px) the host dispatched the click at. */
+  readonly point: { readonly x: number; readonly y: number }
+  /** Top-level embedder document URL at dispatch (`Page.getFrameTree`; `null`: unreadable). */
+  readonly embedderUrl: string | null
   /** Host clock: `sent` before `mouseMoved`, `done` right before `mouseReleased` leaves the host. */
   readonly hostSpan: { readonly sent: number; readonly done: number }
   readonly preClickAttachedFrameId: string | null
@@ -607,6 +611,7 @@ export async function attachCrossSiteCdpWitness(
       childFrameId !== null && attachedFrames.has(childFrameId) ? childFrameId : null
     const embedderNavigationsAtClick = embedderTopLevelNavs
     const at = { x: Math.round(point.x), y: Math.round(point.y) }
+    const embedderUrl = str(obj(obj((await rootSend('Page.getFrameTree')).frameTree).frame).url)
     const sent = hostNow()
     await rootSend('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
     const press = { ...at, button: 'left', clickCount: 1 }
@@ -617,6 +622,8 @@ export async function attachCrossSiteCdpWitness(
     const record: CrossSiteDispatchedClick = {
       hitTest: hit,
       dispatchedClicksInContext: dispatched.length + 1,
+      point: at,
+      embedderUrl,
       hostSpan: { sent, done },
       preClickAttachedFrameId,
       embedderNavigationsAtClick,
