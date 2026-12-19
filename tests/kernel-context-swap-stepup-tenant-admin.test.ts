@@ -12,11 +12,11 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { evaluateStepUpFactorBypass as kernelStepUp } from '../src/server/kernel/index.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   evaluateAuthorityTwinMassAssign,
   evaluateProtocolStateOracle,

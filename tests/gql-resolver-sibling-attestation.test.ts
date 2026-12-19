@@ -16,11 +16,11 @@ import {
 import type { RepoSourceIndex } from '../src/server/discovery/audit/data-access-obligations.ts'
 import { resolveVerifiedRolePremise } from '../src/server/discovery/audit/sibling-role-attestation.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 
 const RESOLVER_FILE = 'packages/server/src/engine/core-modules/workspace/workspace.resolver.ts'
 const ACCESS_POLICY_GUARD = `

@@ -1,9 +1,10 @@
 /**
- * Canonical ASCENDING persona privilege rank (`layer: core`): the ONE host-side declared role order, byte-aligned with
- * the untouched kernel's intra-tenant ladder (`kernel/oracles/intra-tenant-rbac-helpers.ts` `ROLE_RANK`): higher number
- * = more privilege, an undeclared / opaque role ranks `-1` and never orders anything. Parity with the kernel table is
- * pinned by `tests/persona-rank-and-guard-anchor-soundness.test.ts` (core cannot import the kernel). Every host role
- * order (persona order, principal topology) reads THIS table. Every declared persona `privilege` tier
+ * Canonical ASCENDING persona privilege rank (`layer: core`): the ONE declared role order (WRU-K4c: kernel RBAC orders
+ * roles from wire witnesses only; the table itself lives in `declared-role-rank.ts`, which the kernel's tenancy
+ * `peerTierOf` still reads pending its wire `equal_tier_peer` migration): higher number = more privilege, an
+ * undeclared / opaque role ranks `-1` and never orders anything. Pinned by
+ * `tests/persona-rank-and-guard-anchor-soundness.test.ts`. Every host role order (persona order, principal topology,
+ * premise nomination) reads THIS table. Every declared persona `privilege` tier
  * (`viewer < member < editor < admin < owner`, `domain/persona.ts`) is a canonical role here, so a declared mid-tier
  * `editor` ranks strictly between `member` and `admin` and never collapses into `member`.
  *
@@ -18,32 +19,13 @@
  * own-object serves and third-object denials (two personas this port leaves unordered are never peers by default).
  */
 
-/** Canonical declared roles (kernel parity, aliases folded below). */
-const CANONICAL_RANK: Readonly<Record<string, number>> = Object.freeze({
-  guest: 0,
-  viewer: 0,
-  member: 1,
-  editor: 2,
-  manager: 2,
-  billing: 2,
-  admin: 3,
-  owner: 4,
-  superadmin: 5,
-})
-/** Kernel-parity spellings of a canonical role (`user` ranks as `member`, `readonly` as `viewer`). */
-const ROLE_ALIASES: Readonly<Record<string, string>> = Object.freeze({
-  user: 'member',
-  readonly: 'viewer',
-})
-/** Rank of the lowest ordinary (non-privileged) member tier; a privileged role ranks strictly above it. */
-const MEMBER_RANK = CANONICAL_RANK.member!
-/** Rank of the administrative tier; the functional mid tier (`editor`, `manager`, `billing`) sits strictly between. */
-const ADMIN_RANK = CANONICAL_RANK.admin!
+import { ADMIN_RANK, MEMBER_RANK, canonicalRole, rankRole } from './declared-role-rank.ts'
+
+export { canonicalRole, isPrivilegedRole, rankRole } from './declared-role-rank.ts'
 
 /**
  * Two DISTINCT functional mid-tier roles (`manager` vs `editor`): equal declared rank strictly between member and admin
- * under different canonical names. The ladder cannot order them (neither vetoes nor promotes); kernel parity:
- * `intra-tenant-rbac.ts` `distinctMidTier`.
+ * under different canonical names. The ladder cannot order them (neither vetoes nor promotes).
  */
 function distinctMidTier(a: string | null | undefined, b: string | null | undefined): boolean {
   const ra = rankRole(a)
@@ -54,22 +36,6 @@ function distinctMidTier(a: string | null | undefined, b: string | null | undefi
     canonicalRole(a) !== canonicalRole(b)
   )
 }
-
-/** The canonical declared role a role string names (`'User'` -> `member`), else `null` (undeclared / opaque). */
-export function canonicalRole(role: string | null | undefined): string | null {
-  const r = typeof role === 'string' ? role.trim().toLowerCase() : ''
-  const c = Object.hasOwn(ROLE_ALIASES, r) ? ROLE_ALIASES[r]! : r
-  return Object.hasOwn(CANONICAL_RANK, c) ? c : null
-}
-
-/** Ascending kernel-parity rank of a declared role (`superadmin` 5 > `owner` 4 > `admin` 3 > ...), else `-1`. */
-export function rankRole(role: string | null | undefined): number {
-  const c = canonicalRole(role)
-  return c === null ? -1 : CANONICAL_RANK[c]!
-}
-
-/** True when a declared role ranks strictly above the member tier (a role guard can restrict a member to it). */
-export const isPrivilegedRole = (role: string): boolean => rankRole(role) > MEMBER_RANK
 
 /** One host-recorded same-tenant denial witness (`LiveDynamicDenialWitness`): owner 2xx where member was denied. */
 export interface PersonaDenialWitness {

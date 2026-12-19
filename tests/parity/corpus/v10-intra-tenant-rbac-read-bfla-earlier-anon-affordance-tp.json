@@ -3,11 +3,12 @@
   "side": "tp",
   "source": "kernel_change",
   "archetype": "v10-intra-tenant-rbac",
-  "description": "PEEL-ITR-ANON-ORDER: a read probe whose anonymous denial precedes it over a mutation-quiet sealed window; the admin control read and the member read are byte-identical (R3-05 P0 f6fa09336826 removed the omitted-write-affordance carve-out, so read-BFLA parity requires the exact key set). The declared policy binds the route to admin (confirmed: true).",
+  "description": "PEEL-ITR-ANON-ORDER: a read probe whose anonymous denial precedes it over a mutation-quiet sealed window; the admin control read and the member read are byte-identical (R3-05 P0 f6fa09336826 removed the omitted-write-affordance carve-out, so read-BFLA parity requires the exact key set). The declared policy binds the route to admin (confirmed: true). WRU-K4c: the member's order below admin is wire-proved by a pre-probe separating pair (admin served, member forbidden one exact settings read), never a role-name ladder.",
   "covers": {
     "files": [
-      "src/server/kernel/oracles/intra-tenant-rbac.ts",
       "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/lattice-role-order.ts",
       "src/server/kernel/support/read-bfla-affordance.ts"
     ],
     "classes": [
@@ -68,6 +69,34 @@
     }
   ],
   "exchanges": [
+    {
+      "id": "admin_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/settings",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"moderation\":\"strict\",\"retentionDays\":30}"
+    },
+    {
+      "id": "member_sep",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/content/t-a/settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"message\":\"Forbidden\"}"
+    },
     {
       "id": "create",
       "arm": "setup",

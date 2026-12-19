@@ -16,7 +16,7 @@
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { CREDENTIAL_HEADERS, isNonCredentialShapingHeader } from '../../core/http/credential-headers.ts'
 import { createKernel, evaluateHeaderContract } from '../../kernel/index.ts'
-import { intraTenantRoleRank } from '../../kernel/support/rbac-role-rank.ts'
+import { rankRole } from '../../core/auth/persona-rank.ts'
 import type { KernelCitations } from '../../kernel/support/kernel-citations.ts'
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import {
@@ -306,11 +306,11 @@ function supplyPrivilegedControl(s: KernelInputSnapshotV1): KernelInputSnapshotV
   const current = factOf(s, s.claims.privilegedControl)
   const before = factOf(s, s.claims.capabilityUnlockBefore) ?? factOf(s, s.claims.before)
   const ceiling = Math.min(probe.seq, before?.seq ?? Number.POSITIVE_INFINITY)
-  const required = s.policyPremise?.requiredRole, actorRank = intraTenantRoleRank(probe.actorRole)
+  const required = s.policyPremise?.requiredRole, actorRank = rankRole(probe.actorRole)
   const pick = s.facts.filter(f => f.exchangeId !== probe.exchangeId && f.exchangeId !== current?.exchangeId && !isAnonFact(f)
     && norm(f.actorTenant) === norm(probe.actorTenant) && norm(f.actorPersona) !== norm(probe.actorPersona)
-    && (required ? norm(f.actorRole) === norm(required) || intraTenantRoleRank(f.actorRole) >= intraTenantRoleRank(required)
-      : intraTenantRoleRank(f.actorRole) > actorRank)
+    && (required ? norm(f.actorRole) === norm(required) || rankRole(f.actorRole) >= rankRole(required)
+      : rankRole(f.actorRole) > actorRank)
     && f.method.toUpperCase() === probe.method.toUpperCase() && f.path === probe.path && is2xx(f.status)
     && f.seq !== null && f.seq < ceiling).sort(latestFirst)[0]
   return pick ? withClaims(s, { privilegedControl: pick.exchangeId }) : null

@@ -9,10 +9,10 @@ import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { relabelRotatedKeyInPlace } from './helpers/rbac-in-place-rotation.ts'
 
 const recorded = (
@@ -120,7 +120,8 @@ describe('C85-W1-K2 intra-tenant RBAC verdicts carry no unread fields', () => {
     const v = evaluateIntraTenantRbac({ ...spread, transcript: [ownerWrite(6)] })
     assert.equal(v.confirmed, false)
     assert.equal(v.rejectedBy, 'intervening_role_mutation')
-    assert.deepEqual(v.citations, { exchangeIds: ['owner_write#6'], role: 'intervening' })
+    // WRU-K4c: the fact id carries host seq; the two wire role-order witness arms sit first (seq 6 -> 8).
+    assert.deepEqual(v.citations, { exchangeIds: ['owner_write#8'], role: 'intervening' })
     assert.deepEqual(unreadKeys(v), [])
   })
 

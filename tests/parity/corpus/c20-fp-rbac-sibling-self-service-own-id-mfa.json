@@ -2,7 +2,7 @@
   "id": "c20-fp-rbac-sibling-self-service-own-id-mfa",
   "side": "fp",
   "archetype": "v10-intra-tenant-rbac-c20-sibling-lattice-self-service",
-  "description": "R3-05 review bypass (C20-M1): a whitebox_guard premise with scope \"sibling\" (lattice effect mfa_or_reauth_factor) names the probing member's OWN app user id as targetSubject. The persona key (\"member_a\") differs from the app id (\"u_member3\"), so a persona-key self check admits it and a legitimate self-service MFA enrolment confirms as BFLA. The kernel must require a host-attested actorSubject that differs from the target and is not named by the probe request, and reject invalid_whitebox_guard_premise.",
+  "description": "R3-05 review bypass (C20-M1): a whitebox_guard premise with scope \"sibling\" (lattice effect mfa_or_reauth_factor) names the probing member's OWN app user id as targetSubject. The persona key (\"member_a\") differs from the app id (\"u_member3\"), so a persona-key self check admits it and a legitimate self-service MFA enrolment confirms as BFLA. The kernel must require a host-attested actorSubject that differs from the target and is not named by the probe request, and reject invalid_whitebox_guard_premise. WRU-K4c: a distinct admin holder (admin_k4c) is served one exact read member_a is forbidden pre-probe, so the actor's order below admin is wire-proved.",
   "covers": {
     "files": [
       "src/server/kernel/oracles/intra-tenant-rbac.ts",
@@ -57,9 +57,44 @@
       "auth": "cookie",
       "headerName": "cookie",
       "headerValue": "sid=parity-c20-member-session"
+    },
+    {
+      "handle": "admin_k4c",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-k4c-admin-holder"
     }
   ],
   "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "admin_k4c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
     {
       "id": "owner_ctrl",
       "arm": "control",

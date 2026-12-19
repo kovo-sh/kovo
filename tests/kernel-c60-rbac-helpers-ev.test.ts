@@ -15,15 +15,13 @@ import {
   fieldOnlyPatchWrites,
   requestTokens,
 } from '../src/server/kernel/support/rbac-wire-readback.ts'
-import { probeRequestedRole } from '../src/server/kernel/support/rbac-role-rank.ts'
+import { probeRequestedRole } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import {
   samePathAndQuery,
   serializedState,
 } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 

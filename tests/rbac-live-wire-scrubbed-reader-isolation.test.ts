@@ -15,10 +15,8 @@ import {
   buildOracleFactGraph,
   oracleFactId,
 } from '../src/server/kernel/oracles/tenancy-visibility.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacExchange,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacExchange } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { readerIsolatedFromProber } from '../src/server/kernel/support/rbac-markup-readback.ts'
 import {
   classifyKernelRejectCode,

@@ -14,10 +14,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import type { RecordedRequestExchange } from '../src/server/core/ports/recorded-exchange.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { isReadPremiseDenial } from '../src/server/kernel/support/rbac-wire-read-premise.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { resolveLiveReadFramingPremise } from '../src/server/verify/inline/live-dynamic-read-premises.ts'

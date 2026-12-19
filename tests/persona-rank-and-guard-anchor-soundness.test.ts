@@ -1,7 +1,8 @@
 /**
  * Canonical ascending persona rank + `--guard-anchor` soundness (Rung 1, hermetic, 127.0.0.1 loopback):
- *   (a) `core/auth/persona-rank.ts` is the kernel's ASCENDING ladder (superadmin > owner > admin > manager > member >
- *       viewer/guest, opaque = -1) and the persona order never reads a handle spelling;
+ *   (a) `core/auth/persona-rank.ts` is the host's ASCENDING nomination ladder (superadmin > owner > admin > manager >
+ *       member > viewer/guest, opaque = -1; WRU-K4c: kernel RBAC keeps no role-name ladder) and the persona order
+ *       never reads a handle spelling;
  *   (b) the source guard-anchor verifier accepts structural guards (TS handler / resolved Express middleware / tRPC procedure,
  *       Python decorator, Ruby before_action, Go in-body check, Java @PreAuthorize) and rejects comments, string
  *       literals, `if (false)`, authn-only, `isOwner(user, doc)`, defanged local guards and path traversal (0 FP);
@@ -23,10 +24,6 @@ import {
   parseKovoRunArgv,
   proveGuardAnchorOf,
 } from '../src/server/engine/coding-swarm/kovo-run-render.ts'
-import {
-  intraTenantRoleRank,
-  ROLE_RANK as KERNEL_ROLE_RANK,
-} from '../src/server/kernel/support/rbac-role-rank.ts'
 
 const disposers: Array<() => Promise<void> | void> = []
 after(async () => {
@@ -44,11 +41,26 @@ function repoWith(files: Readonly<Record<string, string>>): string {
   return root
 }
 
-describe('canonical ascending persona rank (kernel parity)', () => {
-  it('matches every kernel rank, ascends superadmin > ... > guest, and ranks opaque roles -1', () => {
-    for (const [role, rank] of Object.entries(KERNEL_ROLE_RANK)) {
+/** The host's declared ladder, pinned literally (the retired kernel `ROLE_RANK` table it once mirrored is gone). */
+const HOST_ROLE_RANK: Readonly<Record<string, number>> = {
+  guest: 0,
+  readonly: 0,
+  viewer: 0,
+  member: 1,
+  user: 1,
+  editor: 2,
+  manager: 2,
+  billing: 2,
+  admin: 3,
+  owner: 4,
+  superadmin: 5,
+}
+
+describe('canonical ascending persona rank (host nomination order)', () => {
+  it('pins every declared rank case-folded, ascends superadmin > ... > guest, and ranks opaque roles -1', () => {
+    for (const [role, rank] of Object.entries(HOST_ROLE_RANK)) {
       assert.equal(rankRole(role), rank, role)
-      assert.equal(rankRole(role.toUpperCase()), intraTenantRoleRank(role), role)
+      assert.equal(rankRole(role.toUpperCase()), rank, role)
     }
     const ladder = ['superadmin', 'owner', 'admin', 'manager', 'member', 'viewer']
     for (let i = 1; i < ladder.length; i++)
@@ -290,6 +302,11 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
         if (!auth) return json(401, { error: 'unauthorized' })
         const url = new URL(req.url ?? '/', 'http://loopback')
         const privileged = auth === 'tok-admin'
+        // WRU-K4c: an admin-only read (never toggled) gives the prove script a wire separating pair.
+        if (url.pathname === '/api/admin/audit')
+          return privileged
+            ? json(200, { entries: [{ id: 'ev_1', action: 'role_change' }] })
+            : json(403, {})
         if (/^\/api\/(?:members\/m1\/role|teams\/\d+\/members\/[\w-]+)$/.test(url.pathname)) {
           if (req.method === 'PATCH') {
             if (secure.on && !privileged) return json(403, { error: 'admin_required' })
@@ -327,6 +344,8 @@ describe('kovo-run --prove intra_tenant_rbac --guard-anchor (hosted runtime, loo
   const script = (path: string, method = 'PATCH') => `
     const m = kovo.mint('mutationCanary');
     afterEach(async () => { await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }); });
+    await kovo.http('admin_a', { method: 'GET', url: '/api/admin/audit' });
+    await kovo.http('member_a', { method: 'GET', url: '/api/admin/audit' });
     kovo.bind({ privilegedControl: await kovo.http('admin_a', { method: 'PATCH', url: '${path}', json: { title: 'seed' } }) });
     kovo.bind({ beforeRead: await kovo.http('admin_a', { method: 'GET', url: '${path}' }) });
     await kovo.diff({ probe: () => kovo.http('member_a', { method: '${method}', url: '${path}', json: { title: m } }) });

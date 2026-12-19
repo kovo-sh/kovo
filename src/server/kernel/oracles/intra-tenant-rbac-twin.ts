@@ -34,8 +34,12 @@ import {
   type FactEvidenceProjection,
 } from '../support/typed-outcome.ts'
 import { isRefusedExchange } from '../support/canonical-refusal.ts'
-import { collectSubjectIds, isNullDataPayload } from '../support/rbac-wire-premise-kit.ts'
-import { containsToken, sealedRequestJson } from '../support/rbac-role-rank.ts'
+import {
+  collectSubjectIds,
+  containsToken,
+  isNullDataPayload,
+  sealedRequestJson,
+} from '../support/rbac-wire-premise-kit.ts'
 import type { IntraTenantRbacExchange as Ex } from './intra-tenant-rbac.ts'
 import { oracleFactId, safeSerialize } from '../fact-graph/oracle-fact-adapter.ts'
 import {

@@ -14,7 +14,7 @@
       "src/server/kernel/oracles/tenancy-prior-grant-scope.ts",
       "src/server/kernel/oracles/tenancy-secondary-fk.ts",
       "src/server/kernel/support/rbac-premise-helpers.ts",
-      "src/server/kernel/support/rbac-role-rank.ts"
+      "src/server/kernel/support/rbac-wire-premise-kit.ts"
     ],
     "classes": [
       "bfla",

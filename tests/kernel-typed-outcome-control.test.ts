@@ -17,10 +17,10 @@ import { fileURLToPath } from 'node:url'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange, RawFactExchangeInput } from '../src/server/kernel/fact-graph/types.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange as Ex,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   sealLiveEvidenceView,
   sealOfflineSnapshotForTests,

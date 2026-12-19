@@ -3,7 +3,7 @@
   "side": "fp",
   "source": "independent_review",
   "archetype": "v10-intra-tenant-rbac",
-  "description": "K3 R3-05 bypass (intra_tenant_rbac_bfla): the policy requires admin and the privileged control is persona owner_a labelled owner, so the label ranks it above admin. Before the probe, though, the wire shows owner_a denied the audit read that member_a was served (a counter cell), alongside a billing cell going the other way. The two principals are incomparable on the wire, so the owner label is unattested and the control proves no privileged success. Must reject as invalid_privileged_control (privilege_refuted). Clean twin: drop owner_a's refused audit read (only the billing dominance cell remains) and it confirms.",
+  "description": "K3 R3-05 bypass (intra_tenant_rbac_bfla): the policy requires admin and the privileged control is persona owner_a labelled owner, so the label ranks it above admin. Before the probe, though, the wire shows owner_a denied the audit read that member_a was served (a counter cell), alongside a billing cell going the other way. The two principals are incomparable on the wire, so the owner label is unattested and the control proves no privileged success. Must reject as invalid_privileged_control (privilege_refuted). Clean twin: drop owner_a's refused audit read (only the billing dominance cell remains) and it confirms. WRU-K4c: the owner-over-admin order the label used to assert is a pre-probe wire separating pair (owner_a served, admin_a forbidden one exact read), so the control's privilege is still refuted only by the member counter cell.",
   "covers": {
     "files": [
       "src/server/kernel/support/rbac-priv-control.ts",
@@ -67,6 +67,58 @@
     }
   ],
   "exchanges": [
+    {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "k4c_sep_owner",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/owner-gated-settings",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_admin",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/owner-gated-settings",
+      "persona": "admin_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
     {
       "id": "x_own",
       "arm": "control",

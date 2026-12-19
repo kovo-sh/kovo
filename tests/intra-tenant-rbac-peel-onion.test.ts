@@ -74,12 +74,45 @@ interface Claims {
   /** Exchanges handed only as controls (never in the transcript). */
   controlsOnly?: string[]
 }
+/**
+ * WRU-K4c: the probe actor's order below `requiredRole` is wire-proved, never read off a role-name ladder: one pre-probe
+ * separating pair (the required role's holder served, the probe actor forbidden one exact settings read) seeds the
+ * kernel's behavioral capability lattice. Every case keeps its own exchanges, shifted two host-order slots later.
+ */
+function withRoleOrderWitness(requiredRole: string, exs: readonly Ex[], probeId: string): Ex[] {
+  const holder = PERSONAS.find(p => p.role === requiredRole)!.handle
+  const actor = exs.find(e => e.id === probeId)!.by
+  const path = '/api/k4c-witness/role-gated-settings'
+  return [
+    {
+      id: 'k4c_sep_holder',
+      at: 1,
+      by: who(holder),
+      method: 'GET',
+      path,
+      status: 200,
+      res: { retentionDays: 30 },
+    },
+    {
+      id: 'k4c_sep_actor',
+      at: 2,
+      by: actor,
+      method: 'GET',
+      path,
+      status: 403,
+      res: { error: 'forbidden' },
+    },
+    ...exs.map(e => ({ ...e, at: e.at + 2 })),
+  ]
+}
+
 function replay(
   opId: string,
   premise: { requiredRole: string; symbol: string },
-  exs: readonly Ex[],
+  caseExs: readonly Ex[],
   c: Claims,
 ) {
+  const exs = withRoleOrderWitness(premise.requiredRole, caseExs, c.probe)
   const snap = {
     schemaVersion: 1,
     oracle: 'access_control',

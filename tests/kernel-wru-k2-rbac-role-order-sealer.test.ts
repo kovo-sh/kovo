@@ -262,9 +262,12 @@ describe('WRU-K2 wire role-order sealer: equal-tier peer veto over a silent latt
     'c114~peer-own-other-handler',
     'c114~write-inside-witness-span',
   ]) {
-    it(`${id}: without a whole equal-tier witness the ladder order stands (the veto is what rejects)`, () => {
+    // WRU-K4c: no role-name ladder backs the order any more, so a broken witness leaves the pair order-silent: the
+    // mutant rejects as an uncalibrated premise gap, never as the veto's `actor_role_not_below_required`.
+    it(`${id}: without a whole equal-tier witness the order stays silent (the veto is what refutes)`, () => {
       const v = verdict(id)
-      assert.equal(v.confirmed, true, `${id}: ${v.signature} ${v.reason}`)
+      assert.equal(v.confirmed, false, `${id}: ${v.signature} ${v.reason}`)
+      assert.equal(v.signature, 'intra_tenant_rbac_bfla/uncalibrated_opaque_capability', v.reason)
     })
   }
 })

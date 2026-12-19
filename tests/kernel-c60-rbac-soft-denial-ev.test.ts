@@ -14,10 +14,8 @@ import {
   softTemplateOf,
   type SoftDenialSample,
 } from '../src/server/kernel/support/rbac-wire-soft-denial.ts'
-import {
-  evaluateIntraTenantRbac,
-  type IntraTenantRbacInput,
-} from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { type IntraTenantRbacInput } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import type { OracleExchangeLike } from '../src/server/kernel/fact-graph/oracle-fact-adapter.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'

@@ -5,10 +5,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   markerSwapControl,
   type IntraTenantRbacExchange,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   buildOracleFactGraph,
   oracleFactId,

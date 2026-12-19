@@ -10,10 +10,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import {
   classifyKernelRejectCode,
   isKernelRefutation,

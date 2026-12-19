@@ -19,11 +19,11 @@ import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.
 import { collectCollectionItemPrimaryIds } from '../src/server/kernel/support/rbac-wire-premise-kit.ts'
 import { principalSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
-  evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
   type IntraTenantRbacInput,
   type IntraTenantRolePremise,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
+import { evaluateIntraTenantRbac } from './helpers/rbac-wire-role-order.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
 
 const ORIGIN = 'http://127.0.0.1'

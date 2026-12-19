@@ -10,7 +10,7 @@ import {
   splitLeadOperationKey,
 } from '../../core/url/lead-operation-key.ts'
 import type { IntraTenantRolePremise } from '../../kernel/index.ts'
-import { intraTenantRoleRank } from '../../kernel/support/rbac-role-rank.ts'
+import { isPrivilegedRole } from '../../core/auth/persona-rank.ts'
 import { splitOperationSuffix } from '../../protocol/operation-key.ts'
 import { attestHostVerifiedPremise } from '../../core/host-verified-premise.ts'
 
@@ -44,10 +44,10 @@ type RoleEvidence =
   | { readonly kind: 'pattern'; readonly text: string }
 
 const TOKEN_BOUNDARY_RE = /[^a-z0-9]+/
-/** A guard role binds a static premise only when the kernel's own role order ranks it above the member tier; roles the
- * kernel does not rank bind nothing here and are left to observed dynamic denial premises (no second role table). */
-const isPrivilegedGuardRole = (role: string): boolean =>
-  intraTenantRoleRank(role) > intraTenantRoleRank('member')
+/** A guard role binds a static premise only when the host's one declared role order (`core/auth/persona-rank.ts`, a
+ * nomination: the kernel orders roles from wire witnesses only) ranks it above the member tier; roles it does not rank
+ * bind nothing here and are left to observed dynamic denial premises (no second role table). */
+const isPrivilegedGuardRole = isPrivilegedRole
 
 const norm = (s: string): string => s.trim().toLowerCase()
 

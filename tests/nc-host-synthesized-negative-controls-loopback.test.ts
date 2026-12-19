@@ -519,6 +519,11 @@ function rbacPrgApp(twin: RbacTwin): Route {
     const publicForm = twin === 'public' && req.method === 'POST' && req.seg[0] === 'docs'
     if (who === null && !publicForm)
       return asHtml(303, '', { location: `/login?next=${encodeURIComponent(req.url.pathname)}` })
+    // WRU-K4c: an admin-only read in every twin (admin served a real row, member forbidden): the wire role order.
+    if (req.method === 'GET' && req.url.pathname === '/api/admin/audit')
+      return who === 'admin'
+        ? asJson(200, { entries: [{ id: 'ev_1', action: 'role_change' }] })
+        : asJson(403, { error: 'forbidden' })
     if (req.method === 'POST' && req.url.pathname === '/api/docs') {
       const id = randomUUID()
       const { title } = JSON.parse(req.raw || '{}') as { title?: unknown }
@@ -568,6 +573,8 @@ const guardPremise = (operationKey: string) => ({
 
 /** The admin's PRG control plants a fresh canary its `beforeRead` serves; the member's PRG probe writes another. */
 const PRG_WRITE = `
+  await kovo.http('admin', { url: '/api/admin/audit' })
+  await kovo.http('member', { url: '/api/admin/audit' })
   const marker = kovo.mint('mutationCanary')
   const planted = kovo.mint('mutationCanary')
   kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/d1/edit', form: { title: planted } }) })
@@ -577,6 +584,8 @@ const PRG_WRITE = `
 `
 
 const PRG_DELETE = `
+  await kovo.http('admin', { url: '/api/admin/audit' })
+  await kovo.http('member', { url: '/api/admin/audit' })
   const twin = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json()).id
   const target = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json()).id
   kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'POST', url: '/docs/' + twin + '/delete', form: {} }) })
@@ -587,6 +596,8 @@ const PRG_DELETE = `
 
 /** The REST twin of {@link PRG_DELETE}: an HTTP `DELETE` probe (the destructive op the RBAC intent arms). */
 const REST_DELETE = `
+  await kovo.http('admin', { url: '/api/admin/audit' })
+  await kovo.http('member', { url: '/api/admin/audit' })
   const twin = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'twin' } })).json()).id
   const target = (await (await kovo.http('admin', { method: 'POST', url: '/api/docs', json: { title: 'target' } })).json()).id
   kovo.bind({ privilegedControl: await kovo.http('admin', { method: 'DELETE', url: '/api/docs/' + twin }) })

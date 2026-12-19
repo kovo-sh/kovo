@@ -24,7 +24,6 @@ const SCAN_DIRS = ['oracles', 'causal'].map(d => join(ROOT, 'src', 'server', 'ke
 /** C111: oracle helpers extracted into `kernel/support/` keep the oracle-tier scan (relocation is not an escape). */
 const C111_EXTRACTED_SUPPORT = [
   'rbac-wire-premise-kit.ts',
-  'rbac-role-rank.ts',
   'tenancy-context-helpers.ts',
   'tenancy-grant-scope-helpers.ts',
   'tenancy-types.ts',

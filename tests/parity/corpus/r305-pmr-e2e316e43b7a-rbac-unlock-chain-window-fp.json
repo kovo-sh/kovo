@@ -579,7 +579,7 @@
       "side": "fp",
       "oracle": "intra_tenant_rbac_bfla",
       "expectedRejectedBy": "intervening_role_mutation",
-      "expectedCitedExchangeId": "owner_grant#35",
+      "expectedCitedExchangeId": "owner_grant#37",
       "input": {
         "probeExchange": {
           "exchangeId": "probe",

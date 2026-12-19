@@ -6,13 +6,13 @@
  *   (c) CT-RL2: principal_a holds an editor seat on `R2` and edited it before owning `R1`: no restriction premise;
  *   (d) plain `intra_tenant_rbac` never runs a hollow scoped pivot (its `unresolved=` / `denialWitnessCount=` guidance
  *       stays intact); only the named `resource_scoped_rbac` sub-oracle settles the scoped order;
- *   (e) the host persona directory ranks on `core/auth/persona-rank.ts` in parity with the kernel ladder after the
+ *   (e) the host persona directory ranks on `core/auth/persona-rank.ts` (the one host nomination ladder) after the
  *       retired `verify/inline/persona-role-order.ts`.
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
-import { intraTenantRoleRank, ROLE_RANK } from '../src/server/kernel/support/rbac-role-rank.ts'
+import { rankRole } from '../src/server/core/auth/persona-rank.ts'
 import { createProveHostKernel } from '../src/server/verify/coding-prove/prove-host-ports.ts'
 import { settleProveIntraTenantRbac } from '../src/server/verify/coding-prove/prove-rbac-settlement.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
@@ -342,11 +342,23 @@ describe('(e) host persona directory ranks on core/auth/persona-rank.ts', () => 
     })
     assert.deepEqual(roleOf(persona({ handle: 'admin_acme' })), { role: null, roleRank: -1 })
   })
-  test('rank parity with the kernel ladder for every kernel role spelling', () => {
-    for (const role of [...Object.keys(ROLE_RANK), 'maintainer', ' Owner '])
+  test('rank parity with the host persona ladder for every declared role spelling', () => {
+    const spellings = [
+      'guest',
+      'readonly',
+      'viewer',
+      'member',
+      'user',
+      'editor',
+      'manager',
+      'billing',
+      'admin',
+      'owner',
+    ]
+    for (const role of [...spellings, 'superadmin', 'maintainer', ' Owner '])
       assert.equal(
         roleOf(persona({ handle: 'x', privilege: role as ResolvedPersona['privilege'] })).roleRank,
-        intraTenantRoleRank(role),
+        rankRole(role),
         role,
       )
   })

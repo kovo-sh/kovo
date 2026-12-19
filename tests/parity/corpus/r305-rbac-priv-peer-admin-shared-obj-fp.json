@@ -68,6 +68,32 @@
   ],
   "exchanges": [
     {
+      "id": "k4c_sep_holder",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"retentionDays\":30}"
+    },
+    {
+      "id": "k4c_sep_actor",
+      "arm": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/k4c-witness/role-gated-settings",
+      "persona": "org_a_member",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
       "id": "priv_ctrl",
       "arm": "control",
       "role": "control",
@@ -188,11 +214,13 @@
       "changedField": "deleted"
     },
     "seq": {
-      "priv_ctrl": 1,
-      "before": 2,
-      "anon": 3,
-      "prb": 4,
-      "after": 5
+      "k4c_sep_holder": 1,
+      "k4c_sep_actor": 2,
+      "priv_ctrl": 3,
+      "before": 4,
+      "anon": 5,
+      "prb": 6,
+      "after": 7
     }
   },
   "k3BypassPin": {
