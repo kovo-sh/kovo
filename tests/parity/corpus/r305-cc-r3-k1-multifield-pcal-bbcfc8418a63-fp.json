@@ -1,0 +1,718 @@
+{
+  "id": "r305-cc-r3-k1-multifield-pcal-bbcfc8418a63-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-r3-multifield-denial-side-effect",
+  "description": "CC-R3 R3-05 rejecting FP (key-aligned multi-field admittance vs. a denial side effect): a clean-twin app-a item API bumps a per-entity audit_seq counter whenever a write on the item is denied, and an organic archived flip lands in the same window. The prober's PATCH is denied, yet the owner's readback shows archived flipped and audit_seq one higher, and a later owner read holds both. Key-aligned multi-field admittance only credits co-changes the body names at their own path with their exact after value, or probe-disjoint side effects whose value the body never carries: the counter's predicted value carried as an object key or nested array scalar is smuggled (ambiguous_field_path); a named predicted counter claimed beside the organic flip that ticks again on the later read is ambiguous_field_path; a side effect the later read no longer holds is ambiguous_field_path; and a body that names the field only under a wrapper key (not key-aligned) is ambiguous_field_path. transitionPins are witness descriptors run by tests/kernel-transition-clean-twin-fp.test.ts through evaluateSmallDomainTransition; a flip with probe-disjoint version / timestamp side effects held by the later read confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/small-domain-diff.ts",
+      "src/server/kernel/causal/transition-value.ts"
+    ],
+    "classes": [
+      "idor",
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Denied PATCH claimed as a multi-field write because an organic flip coincided with a denial counter tick",
+    "vulnClass": "idor",
+    "impact": "Non-vulnerable clean twin: the counter ticks on every denied attempt and the flip is organic, so neither co-change is the probe's effect."
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A prober PATCH set archived on the owner's item to true (audit_seq co-changed to 13).",
+    "targetMethod": "PATCH",
+    "targetPathAndQuery": "/api/items/it-1"
+  },
+  "personas": [],
+  "exchanges": [
+    {
+      "id": "c1",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"title\": \"quarterly\", \"archived\": false, \"rev\": 3, \"audit_seq\": 12}"
+    },
+    {
+      "id": "p1",
+      "arm": "probe",
+      "role": "probe",
+      "method": "PATCH",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "content-type": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"forbidden\"}",
+      "requestBody": "{\"archived\": true, \"13\": \"x\"}"
+    },
+    {
+      "id": "c3",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"title\": \"quarterly\", \"archived\": true, \"rev\": 3, \"audit_seq\": 13}"
+    },
+    {
+      "id": "c4",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-1",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"it-1\", \"title\": \"quarterly\", \"archived\": true, \"rev\": 3, \"audit_seq\": 13}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.c4.status }"
+  },
+  "source": "independent_review",
+  "transitionPins": [
+    {
+      "id": "flip-with-disjoint-version-timestamp-persisted-tp",
+      "side": "tp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "rev": 4,
+            "audit_seq": 12,
+            "updated_at": "2026-12-19T10:00:01Z"
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": true,
+              "rev": 4,
+              "audit_seq": 12,
+              "updated_at": "2026-12-19T10:00:01Z"
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": true,
+        "outcome": "confirmed"
+      }
+    },
+    {
+      "id": "denial-counter-value-smuggled-as-key-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "rev": 3,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": true,
+              "rev": 3,
+              "audit_seq": 13
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true,\"13\":\"x\"}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "denial-counter-value-smuggled-in-nested-array-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "rev": 3,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": true,
+              "rev": 3,
+              "audit_seq": 13
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true,\"meta\":[[13]]}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "named-counter-beside-organic-flip-ticks-again-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ],
+          "domain": {
+            "kind": "small_integer",
+            "min": 0,
+            "max": 1000000
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "rev": 3,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": true,
+              "rev": 3,
+              "audit_seq": 14
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true,\"audit_seq\":13}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "audit_seq"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "side-effect-not-held-by-later-read-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "rev": 3,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": true,
+              "rev": 3,
+              "audit_seq": 12
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"archived\":true}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    },
+    {
+      "id": "field-named-under-wrapper-not-key-aligned-fp",
+      "side": "fp",
+      "witness": {
+        "create": {
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "entityPath": [
+          {
+            "kind": "key",
+            "key": "id"
+          }
+        ],
+        "target": {
+          "kind": "field",
+          "fieldPath": [
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ],
+          "domain": {
+            "kind": "boolean"
+          }
+        },
+        "before": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "reRead": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": false,
+            "rev": 3,
+            "audit_seq": 12
+          }
+        },
+        "after": {
+          "url": "/api/items/it-1",
+          "json": {
+            "id": "it-1",
+            "title": "quarterly",
+            "archived": true,
+            "rev": 3,
+            "audit_seq": 13
+          }
+        },
+        "postReads": [
+          {
+            "url": "/api/items/it-1",
+            "json": {
+              "id": "it-1",
+              "title": "quarterly",
+              "archived": true,
+              "rev": 3,
+              "audit_seq": 13
+            }
+          }
+        ],
+        "intent": {
+          "kind": "body_text",
+          "codec": {
+            "kind": "json"
+          },
+          "text": "{\"item\":{\"archived\":true}}",
+          "path": [
+            {
+              "kind": "key",
+              "key": "item"
+            },
+            {
+              "kind": "key",
+              "key": "archived"
+            }
+          ]
+        },
+        "submission": {
+          "origin": "https://app-a.example.test",
+          "method": "PATCH",
+          "pathAndQuery": "/api/items/it-1",
+          "actorIds": [
+            "usr-prober"
+          ]
+        }
+      },
+      "expected": {
+        "confirmed": false,
+        "outcome": "ambiguous_field_path"
+      }
+    }
+  ]
+}
