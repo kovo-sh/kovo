@@ -79,7 +79,7 @@ const MERGE_BASE_REF = 'origin/main'
 const BRANCH_REF_PREFIX = `refs/heads/${STREAM_BRANCH_PREFIX}`
 const LOCK_FILE = 'housekeeping.lock'
 /** Queue ticket states that no longer hold their branch (merge-train-queue.mjs settlement). */
-const SETTLED_TICKET_STATES = new Set(['landed', 'superseded', 'dropped'])
+const SETTLED_TICKET_STATES: ReadonlySet<string> = new Set(['landed', 'superseded', 'dropped'])
 
 // ---------------------------------------------------------------------------------------------- live holders
 
@@ -111,10 +111,7 @@ function listDir(dir: string): string[] {
 }
 
 function queueHolders(queueDir: string): Holder[] {
-  const q = readQueue(join(queueDir, 'merge-train-queue.json')) as {
-    entries: Array<{ branch: string; state: string }>
-  }
-  return q.entries
+  return readQueue(join(queueDir, 'merge-train-queue.json')).entries
     .filter(e => !SETTLED_TICKET_STATES.has(e.state))
     .map(e => ({ key: `queue:${e.branch}`, worktree: null, branch: e.branch }))
 }

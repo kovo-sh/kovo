@@ -187,9 +187,7 @@ test('dry-run plans only; --apply prunes merged idle branches / worktrees and ne
   const wtPlan = (name: string) =>
     dry.report.worktrees.plan.find((e: any) => e.path.endsWith(`/${name}`))
   assert.equal(wtPlan('wt-orphan').action, 'prune')
-  assert.ok(
-    wtPlan('wt-busy').reasons.some((r: string) => r.startsWith('live-process:')),
-  )
+  assert.ok(wtPlan('wt-busy').reasons.some((r: string) => r.startsWith('live-process:')))
   assert.ok(wtPlan('wt-dirty').reasons.includes('dirty'))
 
   const applied = run(fx, ['--apply'])

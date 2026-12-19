@@ -11,8 +11,12 @@ import { spawn } from 'node:child_process'
 import { closeSync, mkdirSync, openSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { WORKER_LOG_DIRNAME } from '../dispatch-worker.mjs'
 import { resolveKovoStateDir } from './kovo-state-dir.mts'
+
+// Typed dynamic import (the .mjs ships no typings; kovo-dispatch.mjs already loaded it, so this never cycles).
+const { WORKER_LOG_DIRNAME } = (await import(new URL('../dispatch-worker.mjs', import.meta.url).href)) as {
+  WORKER_LOG_DIRNAME: string
+}
 
 type Env = Readonly<Record<string, string | undefined>>
 
