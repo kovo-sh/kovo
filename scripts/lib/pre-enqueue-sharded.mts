@@ -18,6 +18,8 @@ import { leasesDisabled } from './pool-leases.mjs'
 import { loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
+import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
+import { addPhaseMs, type PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
 import {
   headroomRetryPick,
   holdShardLease,
@@ -115,6 +117,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   const work: Promise<unknown>[] = []
   let attempt = 0
   let primaryTsc: string | null = null
+  let primaryPhases: PreEnqueuePhaseMs | null = null
   let failure: Extract<PreEnqueueResult, { ok: false }> | undefined
   const cancel = () => {
     if (stopped.signal.aborted) return
@@ -188,11 +191,11 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     if (stopped.signal.aborted) return cancelled()
     const output = readFileSync(log, 'utf8')
     const result = shardVerdict(status, output, node.node, files, testOnly)
-    if (!testOnly)
-      primaryTsc =
-        result.kind === 'conclusive' && result.value.ok
-          ? result.value.tsc
-          : readChecksPassed(output)
+    if (!testOnly) {
+      const passed = result.kind === 'conclusive' && result.value.ok ? result.value : null
+      primaryTsc = passed ? passed.tsc : readChecksPassed(output)
+      primaryPhases = passed?.phasesMs ?? null
+    }
     if (result.kind === 'conclusive' && !result.value.ok) {
       failure = result.value
       cancel()
@@ -263,17 +266,15 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     const placed = await placePreEnqueuePeers(lib, pool, [], req.tests.length - 1, say)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
     if (stopped.signal.aborted) return cancelled()
-    if (!placed.picks.length) return conclusive(null)
-    const held = placed.picks.length + 1
-    const slots = Math.max(0, Math.min(placed.unplaced, req.tests.length - held))
-    const weights = placed.picks.map(p => p.capacity)
-    const plan = planPreEnqueueStream(
-      req.tests,
-      [Math.min(...weights), ...weights],
-      slots,
-      verifyExactCover,
-    )
+    // Literally one reachable node: the ordinary single-node check; a busy pool starts on the primary alone.
+    const start = decideFanoutStart(placed, req.tests.length)
+    if (start.kind === 'single-node') return conclusive(null)
+    const { slots } = start
+    if (!placed.picks.length)
+      say(`pre-enqueue fanout: no peer placed yet; ${req.primary.node} starts, ${slots} late-join slot(s)`)
+    const plan = planPreEnqueueStream(req.tests, start.capacities, slots, verifyExactCover)
     const gate = newStreamGateId()
+    const fanStart = performance.now()
     const shards: StreamShard[] = [req.primary, ...placed.picks].map((node, i) => ({
       node: { node: node.node, host: node.host },
       leaseId: i === 0 ? null : placed.picks[i - 1].leaseId,
@@ -353,6 +354,12 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     }
     if (primaryTsc === null)
       return inconclusive('no_verdict', 'pre-enqueue fanout missing primary check')
+    // `tests`: the fanout wall beyond shard 1's overlapped checks (pre-enqueue-phase-ms.mts critical path).
+    // A closure write (settleTree): TS narrows the `let` to its initializer here.
+    const checked = primaryPhases as PreEnqueuePhaseMs | null
+    const fanMs = Math.round(performance.now() - fanStart)
+    const tests = checked ? Math.max(0, fanMs - Math.max(checked.tsc, checked.static)) : 0
+    const phases = checked ? { phasesMs: { ...checked, tests } } : {}
     const cover = verifyExactCover(req.tests, attested)
     if (!cover.ok)
       return inconclusive(
@@ -368,6 +375,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       selection: 'sharded',
       elapsedMs: 0,
       sharded,
+      ...phases,
     })
   } finally {
     cancel()
@@ -382,7 +390,10 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   }
 }
 
-/** Null permits the ordinary unsharded check only when fanout did not start. */
+/**
+ * Null permits the ordinary unsharded check only when fanout did not start (one reachable node). A started fanout
+ * reports `sharded` = its settled shards: 1 when no busy peer freed in time to late-join the primary.
+ */
 export function tryPreEnqueueFanout(
   range: Omit<Request, 'tests'>,
   stats: (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats,
@@ -406,7 +417,9 @@ export function tryPreEnqueueFanout(
     !shardPeers(range.primary, env).length
   )
     return null
+  const planStart = performance.now()
   const pick = plan()
+  const planMs = Math.round(performance.now() - planStart)
   if (!pick) return null
   const timeout = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
   const r = step(timeout, () =>
@@ -438,14 +451,15 @@ export function tryPreEnqueueFanout(
   if (
     !result ||
     !result.sharded ||
-    result.sharded < 2 ||
     (result.ok && (!result.ran || !verifyExactCover(pick.tests, [result.ran]).ok))
   )
     return inconclusive('no_verdict', 'pre-enqueue fanout returned an incomplete result')
+  const phases = result.phasesMs ? { phasesMs: addPhaseMs(result.phasesMs, { plan: planMs }) } : {}
   return conclusive({
     ...result,
     ...stats(pick.tests.length, 0, pick.selection),
     sharded: result.sharded,
+    ...phases,
   })
 }
 

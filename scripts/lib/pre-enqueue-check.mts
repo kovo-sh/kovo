@@ -44,6 +44,12 @@ import {
   RESULT_MARKER,
 } from './pre-enqueue-tree-result.mts'
 import { tryPreEnqueueFanout } from './pre-enqueue-sharded.mts'
+import {
+  formatPhaseFields,
+  planTimed,
+  type PreEnqueuePhaseMs,
+  withSetupMs,
+} from './pre-enqueue-phase-ms.mts'
 import { preEnqueueShardCliMode, runPreEnqueueShardCli } from './pre-enqueue-shard-run.mts'
 import {
   preEnqueueContractFailure,
@@ -126,6 +132,8 @@ export interface PreEnqueueStats {
   sharded?: number
   /** Matched guard suites the selection added (pre-enqueue-matched-guards.mts). */
   matchedGuards?: number
+  /** Per-phase wall ms (pre-enqueue-phase-ms.mts); absent on a skip, a deferral, or a pre-check refusal. */
+  phasesMs?: PreEnqueuePhaseMs
 }
 export type PreEnqueueResult =
   /** `ran`: the fast suites the runner passed (the merge train's tree attestation; absent / [] = none). */
@@ -301,7 +309,10 @@ function runPrepared(
   if (normalized.kind === 'unnormalized') return deferToMergeGate('setup', normalized.line, stats)
   const prep = { main: main.stdout, tip: tip.stdout, changedFiles, merged: normalized.sha }
   const prepared = { ...prep, mainChangedFiles: fork.mainChanged }
-  const result = { ...checkPrepared(prepared, stats), elapsedMs: now() - started }
+  const checked = checkPrepared(prepared, stats)
+  const elapsedMs = now() - started
+  const phases = checked.phasesMs ? { phasesMs: withSetupMs(checked.phasesMs, elapsedMs) } : {}
+  const result = { ...checked, elapsedMs, ...phases }
   // Every clean, unskipped pass leaves a coverage-typed receipt: `suites` when it ran fast suites, else `static-only`.
   if (result.ok && result.skipped === undefined) {
     const refs = { baseSha: prep.main, mergedSha: prep.merged, headSha: prep.tip, branch, repoRoot }
@@ -334,8 +345,10 @@ function checkInScratch(
     { repoRoot, sha: prep.merged, env, git, prefix: 'kovo-pre-enqueue-' },
     (wt, runEnv) => {
       const diff = { changed: prep.changedFiles, mainChanged: prep.mainChangedFiles }
-      const scope = testScope(env, deps.tests, stats, { wt, diff })
-      return memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv })
+      return planTimed(
+        () => testScope(env, deps.tests, stats, { wt, diff }),
+        scope => memoCheckMergedTree(wt, prep, scope.stats, { ...deps, ...scope, git, env: runEnv }),
+      )
     },
   )
   // No scratch checkout is no verdict: defer to the merge gate, naming git's own exit + stderr.
@@ -522,19 +535,22 @@ export function runPreEnqueueTreeCli(
     return 2
   const diff = tests ? null : forkDiff(defaultGit, io.cwd, main, tip)
   const changedFiles = diff?.changed ?? []
-  const scope = testScope(io.env, tests, stats, diff && { wt: io.cwd, diff })
   const checksPassed = (tsc: string) => io.out(CHECKS_PASSED_MARKER + tsc)
   const shard = testOnly
     ? 'tests'
     : checksOnly
       ? { kind: 'tsc-and-tests' as const, checksPassed }
       : undefined
-  const r = memoCheckMergedTree(io.cwd, { main, changedFiles }, scope.stats, {
-    git: defaultGit,
-    env: io.env,
-    tests: scope.tests,
-    shard,
-  })
+  const r = planTimed(
+    () => testScope(io.env, tests, stats, diff && { wt: io.cwd, diff }),
+    scope =>
+      memoCheckMergedTree(io.cwd, { main, changedFiles }, scope.stats, {
+        git: defaultGit,
+        env: io.env,
+        tests: scope.tests,
+        shard,
+      }),
+  )
   return foldInfraVerdict(r, {
     conclusive: verdict => {
       io.out(`${RESULT_MARKER}${JSON.stringify(verdict)}`)
@@ -549,7 +565,7 @@ export function runPreEnqueueTreeCli(
 
 /** One summary line: `PRE_ENQUEUE_CHECK <who> ok=1 selected=<n> elapsed_ms=<ms> ...` or `PRE_ENQUEUE_FAIL ...`. */
 export function formatPreEnqueueLine(who: string, r: PreEnqueueResult): string {
-  const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}`
+  const counts = `selected=${r.selected} elapsed_ms=${r.elapsedMs}${formatPhaseFields(r.phasesMs)}`
   const guards = r.matchedGuards ? ` matched_guards=${r.matchedGuards}` : ''
   const runner = `${r.sharded === undefined ? '' : ` sharded=${r.sharded}`}${guards}`
   if (!r.ok)

@@ -240,6 +240,27 @@ function packOrdered(
   return shards.map(s => ({ files: s.files.sort(), expectedMs: s.expectedMs }))
 }
 
+/** A large selection plans one more shard per doubling of its spreadable files beyond this many (`plannedShardCount`). */
+const PLANNED_SHARD_BASE_FILES = 32
+
+/**
+ * Provisional K of a sharded merge gate (every lane: full, graph, scripts): the pool width (held + unplaced online
+ * nodes), raised for a large selection to one shard per doubling of its spreadable files beyond
+ * PLANNED_SHARD_BASE_FILES (500 files: 4, 1,927 files: 6). A gate that starts on a narrow pool then still plans
+ * late-join slots (a node that frees or comes online attaches as the next shard) and a finer tail queue (the unheld
+ * slots' heads lead it, so held shards shed straggler work in smaller batches); every file still runs exactly once.
+ * Never above the spreadable files, never below `minNodes` or the held count.
+ */
+export function plannedShardCount(o: {
+  readonly minNodes: number
+  readonly held: number
+  readonly width: number
+  readonly spreadable: number
+}): number {
+  const scaled = Math.ceil(Math.log2(Math.max(1, o.spreadable / PLANNED_SHARD_BASE_FILES)))
+  return Math.max(o.minNodes, o.held, Math.min(Math.max(o.width, scaled), o.spreadable))
+}
+
 /** Share of the selection's predicted ms the static heads carry; the coordinator streams the rest in batches. */
 export const DYNAMIC_HEAD_SHARE = 0.4
 /** Overshoot guard: shard 1 is charged at most this share of its fair head as static-phase pre-load. */

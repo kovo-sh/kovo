@@ -8,7 +8,7 @@
  * every reducer, so a new producer format breaks that test instead of silently zeroing the digest:
  *   dispatch-worker.mjs formatDispatchSummary   `[dispatch-worker] DONE status=<s> exit=<n> ... mode=<m> ... dur=<d>`
  *   pre-enqueue-check.mts formatPreEnqueueLine  `PRE_ENQUEUE_CHECK|PRE_ENQUEUE_FAIL <who> ... selected=<n> elapsed_ms=<ms> ... sharded=<n>`
- *   gate-batch-dispatch.mts                     PRE_ENQUEUE_SHARD_THRESHOLD (a selection above it is eligible to shard)
+ *   gate-batch-dispatch.mts                     PRE_ENQUEUE_SHARD_THRESHOLD (a selection of at least it is eligible to shard)
  *   merge-train-batch-size.mts                  `BATCH_ADAPT outcome=<passed_first_try|split|none> ...`
  *   merge-batch-solo-fanout.mts                 `SOLO_FANOUT batch=...`
  *   merge-infra-verdict.mts                     `MERGE_INFRA_FAULT site=...`
@@ -77,9 +77,9 @@ export interface PreEnqueueHealth {
   readonly failures: number
   readonly p50ElapsedMs: number | null
   readonly p90ElapsedMs: number | null
-  /** Checks whose selection was eligible to shard (above PRE_ENQUEUE_SHARD_THRESHOLD) with a `sharded=` verdict. */
+  /** Checks whose selection was eligible to shard (>= PRE_ENQUEUE_SHARD_THRESHOLD) with a `sharded=` verdict. */
   readonly shardEligibleChecks: number
-  /** Shard-eligible checks that ran on one node (`sharded=0`), over all shard-eligible checks. */
+  /** Shard-eligible checks that ran on one node (`sharded=0`, or a fanout no peer joined: `sharded=1`), over all of them. */
   readonly preEnqueueSingleNodeFallbackPct: Pct
   readonly avgMatchedGuards: number | null
   readonly timedTests: number
@@ -341,12 +341,12 @@ export function reducePreEnqueue(
     const rest = m[2] ?? ''
     const ms = /\belapsed_ms=(\d+)/.exec(rest)
     if (ms) elapsed.push(Number(ms[1]))
-    // Only a selection above the producer's shard threshold could shard: a smaller one is one node by design.
+    // Only a selection at the producer's shard threshold could shard: a smaller one is one node by design.
     const sharded = /\bsharded=(\d+)/.exec(rest)
     const selected = /\bselected=(\d+)/.exec(rest)
-    if (sharded && selected && Number(selected[1]) > PRE_ENQUEUE_SHARD_THRESHOLD) {
+    if (sharded && selected && Number(selected[1]) >= PRE_ENQUEUE_SHARD_THRESHOLD) {
       eligible++
-      if (sharded[1] === '0') singleNode++
+      if (Number(sharded[1]) <= 1) singleNode++
     }
     const g = /\bmatched_guards=(\d+)/.exec(rest)
     if (g) guards.push(Number(g[1]))

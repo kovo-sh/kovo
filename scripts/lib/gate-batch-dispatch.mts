@@ -397,8 +397,11 @@ export function runPreEnqueueSuites(
 
 // The existing post-job lease covers this whole fanout.
 export const PRE_ENQUEUE_REMOTE_TIMEOUT_MS = 20 * 60_000
-/** A pre-enqueue selection shards only above this many test files (`canShardPreEnqueue`; the perf digest reads it). */
-export const PRE_ENQUEUE_SHARD_THRESHOLD = 200
+/**
+ * A pre-enqueue selection of at least this many test files shards (`canShardPreEnqueue`; the perf digest reads it): a
+ * 1-file edit carrying ~50 matched-guard suites already pays a multi-minute single-node run.
+ */
+export const PRE_ENQUEUE_SHARD_THRESHOLD = 40
 function isShardTestPath(file: unknown): file is string {
   return typeof file === 'string' && SAFE_TEST_PATH_RE.test(file) && !file.split('/').includes('..')
 }
@@ -411,7 +414,7 @@ export function parseShardTestList(text: string, allowEmpty = false): string[] |
 export function canShardPreEnqueue(tests: readonly string[], env: Env): boolean {
   return (
     env.KOVO_PRE_ENQUEUE_NO_SHARD !== '1' &&
-    tests.length > PRE_ENQUEUE_SHARD_THRESHOLD &&
+    tests.length >= PRE_ENQUEUE_SHARD_THRESHOLD &&
     tests.every(isShardTestPath)
   )
 }
