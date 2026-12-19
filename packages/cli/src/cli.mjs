@@ -310,7 +310,9 @@ export async function runCli(argv, overrides = {}) {
   // Test seam for the passive "newer release" hint (doctor/status/upgrade); see maybePrintUpdateHint.
   if (typeof overrides.latestRelease === 'function') ctx.latestRelease = overrides.latestRelease
   const [command, ...rest] = argv
-  const onboardingJson = ['setup', 'status', 'lab', 'uninstall'].includes(command) && rest.includes('--json')
+  // Agent-facing commands: with --json, an argument error is one `usage` envelope too (never stderr text alone).
+  const onboardingJson = ['setup', 'status', 'lab', 'uninstall', 'scan', 'runs', 'run', 'target'].includes(command) &&
+    rest.includes('--json')
   try {
     if (command === undefined || command === '--help' || command === '-h' || command === 'help') {
       ctx.out(MAIN_HELP)
@@ -350,7 +352,9 @@ export async function runCli(argv, overrides = {}) {
     return await spec.run(ctx, normalizeFlags(values), onboarding ? overrides.setup : [])
   } catch (error) {
     if (onboardingJson && error instanceof CliError) {
-      const named = command === 'lab' && ['boot', 'down'].includes(rest[0]) ? `lab ${rest[0]}` : command
+      const subcommand = COMMANDS[command]?.subcommands?.[rest[0]] ? rest[0] : null
+      const namesSub = subcommand !== null && (command !== 'lab' || ['boot', 'down'].includes(subcommand))
+      const named = namesSub ? `${command} ${subcommand}` : command
       return onboardingCommand(ctx, { json: true }, named, () => {
         throw new CliError(error.message, { exitCode: 8, hint: error.hint })
       })

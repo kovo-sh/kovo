@@ -66,12 +66,10 @@ import {
   buildReverseEdges,
   isCodeFile,
   listCodeFiles,
-  shellEntries,
-  shellEntrySeeds,
   toPosixRel,
   type ImportGraph,
-  type ShellEntry,
 } from './test-impact-graph.ts'
+import { shellEntries, shellEntrySeeds, type ShellEntry } from './test-impact-shell-entries.ts'
 
 export {
   buildImportGraph,

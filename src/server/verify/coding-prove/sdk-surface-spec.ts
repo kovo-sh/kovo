@@ -406,10 +406,11 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
   ),
   diff: member(
-    '<S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult>',
-    'Arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; `teardown(s, result)` is an `afterEach`.',
+    '<S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>',
+    'Arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
+    'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws).',
     "Each arm binds one jar's last-sent write, else one request (`control`/`beforeRead`/`probe`/`afterRead`); two",
-    'jars, two writes or a request after the write fail closed (re-read in `observe`, restore in `teardown`).',
+    'jars, two writes or a request after the write fail closed (re-read in `observe`).',
     "Owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
@@ -691,9 +692,11 @@ interface KovoDiffOptions<S> {
   observe?: (setup: Awaited<S>) => unknown
   control: (setup: Awaited<S>) => unknown
   probe: (setup: Awaited<S>) => unknown
-  teardown?: (setup: Awaited<S> | undefined, result: KovoDiffResult | null) => unknown
 }
-interface KovoDiffResult { readonly control: KovoResponse; readonly probe: KovoResponse }
+/** \`setup\`: what \`setup\` returned (\`undefined\` without one); each arm's attributed response. */
+interface KovoDiffResult<S> {
+  readonly setup: Awaited<S>; readonly control: KovoResponse; readonly probe: KovoResponse
+}
 
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */
 interface KovoSettleResult<R> {

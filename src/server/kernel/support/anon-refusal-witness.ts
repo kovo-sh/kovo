@@ -20,7 +20,7 @@ import { canonicalBodyText } from '../fact-graph/oracle-fact-adapter.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { collectJsonLeavesBounded } from './bounded-json-walk.ts'
-import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import {
   isMethodOverridden,
   requestContainsLiteral,

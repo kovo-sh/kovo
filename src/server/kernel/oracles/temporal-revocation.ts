@@ -54,6 +54,7 @@ import {
   normalizedRedirectPath,
 } from '../support/redirect-target-grammar.ts'
 import { REDACTED_PLACEHOLDER_RE } from '../support/signed-url-parse.ts'
+import * as mint from '../support/fresh-login-mint.ts'
 import type { UniversalImpactVerdict } from './universal-impact.ts'
 import {
   anonControlInconclusive,
@@ -115,6 +116,7 @@ export interface TemporalRevocationInput {
 export interface FreshLoginDeniedControl {
   readonly granted: WitnessedWireExchange
   readonly denied: WitnessedWireExchange
+  readonly custody: mint.FreshLoginMintCustody // broker HMAC custody: a vault-scrubbed cookie plane still binds
 }
 export interface RevocationEffectControl {
   /** Same credential binding, 2xx on an authenticated surface other than the replayed one, before the revocation. */
@@ -380,36 +382,34 @@ function headerPlane(ex: WitnessedWireExchange): string | null {
   return JSON.stringify(headers)
 }
 
-/** `granted`'s response minted a non-redacted baseline credential atom: an exact `Set-Cookie` pair, or a response leaf
- * equal to the baseline's `authorization` credential (the value after the auth scheme). */
+/** `granted` minted the baseline credential: a `Set-Cookie` identity (`fresh-login-mint.ts`), or a non-redacted response
+ * leaf equal to the baseline's `authorization` credential (after the auth scheme; custody hashes no body). */
 function mintedBaselineBinding(
   granted: WitnessedWireExchange,
   base: WitnessedWireExchange,
+  custody: mint.FreshLoginMintCustody,
 ): boolean {
-  const observable = (v: string): boolean => v !== '' && !REDACTED_PLACEHOLDER_RE.test(v)
-  const cookies = new Set(
+  const seen = (v: string) => (v !== '' && !REDACTED_PLACEHOLDER_RE.test(v) ? v : null)
+  const set = responseWireLeaves(granted)
+  if (set.truncated) return false
+  const [minted, sent] = mint.custodyCookieIdentities(custody) ?? [
+    set.leaves
+      .filter(l => l.path.startsWith('cookie:'))
+      .map(l => [l.path.slice('cookie:'.length), seen(l.value.trim())] as const),
     requestHeaderValues(base, 'cookie').flatMap(line =>
       line.split(';').flatMap(pair => {
         const eq = pair.indexOf('=')
-        const [name, value] = [pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()]
-        return eq > 0 && name && observable(value) ? [`cookie:${name}\u0000${value}`] : []
+        const name = eq > 0 ? pair.slice(0, eq).trim() : ''
+        return name ? [[name, seen(pair.slice(eq + 1).trim())] as const] : []
       }),
     ),
-  )
+  ]
+  if (mint.cookieIdentityMinted(minted, sent)) return true
+  const credential = (v: string) => seen((v.includes(' ') ? v.slice(v.indexOf(' ') + 1) : v).trim())
   const bearer = new Set(
-    requestHeaderValues(base, 'authorization')
-      .map(v => (v.includes(' ') ? v.slice(v.indexOf(' ') + 1) : v).trim())
-      .filter(observable),
+    requestHeaderValues(base, 'authorization').flatMap(v => credential(v) ?? []),
   )
-  const set = responseWireLeaves(granted)
-  return (
-    !set.truncated &&
-    set.leaves.some(l =>
-      l.path.startsWith('cookie:')
-        ? cookies.has(`${l.path}\u0000${l.value.trim()}`)
-        : bearer.has(l.value.trim()),
-    )
-  )
+  return set.leaves.some(l => !l.path.startsWith('cookie:') && bearer.has(l.value.trim()))
 }
 
 /**
@@ -462,7 +462,7 @@ function freshLoginRejection(
       'the fresh login must be one identical login request, granted before the baseline and denied between ' +
         'the revocation and the replay',
     )
-  if (!exchangeSucceeded(f.granted) || !mintedBaselineBinding(f.granted, base))
+  if (!exchangeSucceeded(f.granted) || !mintedBaselineBinding(f.granted, base, f.custody))
     return reject(
       'fresh_login_granted_not_minting',
       'the pre-revocation login did not succeed and mint the revoked credential',
@@ -669,7 +669,7 @@ export function evaluateTemporalRevocation(
   const freshRaw = input.freshLoginDenied
   const fresh =
     freshRaw && typeof freshRaw === 'object'
-      ? { granted: freshRaw.granted, denied: freshRaw.denied }
+      ? { granted: freshRaw.granted, denied: freshRaw.denied, custody: freshRaw.custody }
       : null
   const exErr = witnessedExchangesError([
     [input.baselineAuthRead, 'baseline_auth_read'],

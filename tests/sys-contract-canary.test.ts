@@ -2065,7 +2065,7 @@ test('Check 30: kovo.matrix is ONE spec schema across kovo.d.ts, the bash inline
 test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
   const dts = renderKovoSdkDts()
   assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.members, 'diff'), 'kovo.diff is a sandbox member')
-  assert.ok(dts.includes('readonly diff: <S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult>'))
+  assert.ok(dts.includes('readonly diff: <S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>'))
   // user.fetch has no `role` (kovo.diff / kovo.bind attribute slots); kovo.http keeps its send-time `role` tag.
   assert.ok(dts.includes("fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>)"))
   assert.ok(dts.includes('role?: KovoExchangeRole | (string & {})'))

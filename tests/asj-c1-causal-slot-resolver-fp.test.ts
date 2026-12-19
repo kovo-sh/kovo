@@ -6,9 +6,8 @@
  *      `tagless_trailing_restore_write` (probe write, then a restore write in the same arm) and
  *      `tagless_receipt_attribution` (one jar's preparation read, another jar's write);
  *   2. `resolveCausalSlot` is pure: single-jar preparation-then-write arms still resolve to the write;
- *   3. `kovo.user(id)` fails fast on an unknown id; `teardown` receives `(setup, result | null)`;
- *   4. the rendered `kovo.d.ts` type-checks `KovoJar.fetch`, `kovo.user(id)`, nullable `form` / `body` and the
- *      `teardown` 2nd argument.
+ *   3. `kovo.user(id)` fails fast on an unknown id;
+ *   4. the rendered `kovo.d.ts` type-checks `KovoJar.fetch`, `kovo.user(id)` and nullable `form` / `body`.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -30,11 +29,8 @@ import { kovoDiffApi } from '../src/server/verify/coding-prove/prove-diff.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 
-type Fn = (...a: unknown[]) => unknown
-
 /** A host-side `kovo.diff` round recording every request (with its jar) on the enclosing exchange scopes. */
 function diffRound() {
-  const cleanups: { fn: Fn; args: () => readonly unknown[] }[] = []
   const bound: Record<string, string>[] = []
   let seq = 0
   const send = async (jar: string, method: string, path: string, status = 200) => {
@@ -54,13 +50,12 @@ function diffRound() {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    afterEach: (fn, args) => void cleanups.push({ fn, args }),
     bind: slots => void bound.push({ ...slots }),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     record: () => {},
   })
-  return { diff, send, cleanups, bound }
+  return { diff, send, bound }
 }
 
 const refusedBeforeBind = async (
@@ -176,7 +171,7 @@ describe('resolveCausalSlot: pure, single-jar, write-last resolution', () => {
   })
 })
 
-describe('kovo.user(id) and teardown(setup, result)', () => {
+describe('kovo.user(id)', () => {
   const view = (id: string, authenticated: boolean, tenant: string | null): SandboxPersonaView => ({
     id,
     tenant,
@@ -206,31 +201,6 @@ describe('kovo.user(id) and teardown(setup, result)', () => {
     )
     assert.throws(() => user(7), /unknown persona id number/)
   })
-
-  it('passes the arms result to teardown, and null when an arm threw', async () => {
-    const r = diffRound()
-    await r.diff({
-      setup: () => 's',
-      control: () => r.send('owner', 'PATCH', '/a'),
-      probe: () => r.send('outsider', 'PATCH', '/a'),
-      teardown: () => {},
-    })
-    assert.deepEqual(r.cleanups[0]!.args(), [
-      's',
-      { control: { view: 'ex1' }, probe: { view: 'ex2' } },
-    ])
-    await assert.rejects(
-      r.diff({
-        control: () => r.send('owner', 'PATCH', '/a'),
-        probe: () => {
-          throw new Error('probe broke')
-        },
-        teardown: () => {},
-      }),
-      /probe broke/,
-    )
-    assert.deepEqual(r.cleanups[1]!.args(), [undefined, null])
-  })
 })
 
 function compile(files: Record<string, string>): string[] {
@@ -256,7 +226,7 @@ function compile(files: Record<string, string>): string[] {
     .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
 }
 
-describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / body, teardown(setup, result)', () => {
+describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / body', () => {
   it('type-checks the tag-free multi-step surface under --strict', () => {
     const script = `
       export async function proof(): Promise<void> {
@@ -266,7 +236,6 @@ describe('kovo.d.ts: KovoJar.fetch, kovo.user(id), nullable form / body, teardow
         const { control, probe } = await kovo.diff({
           control: () => owner.fetch('/items/1', { method: 'PATCH', json: {} }),
           probe: () => jar.fetch('/items/1', { method: 'PATCH', json: {} }),
-          teardown: (_s, result) => result && owner.fetch('/items/1', { method: 'PUT', json: { from: result.probe.status } }),
         })
         // @ts-expect-error: kovo.user takes a persona id string
         kovo.user(owner)

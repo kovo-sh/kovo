@@ -9,7 +9,6 @@
       "src/server/kernel/invariants/victim-setup-idor.ts",
       "src/server/kernel/invariants/victim-setup-idor-response.ts",
       "src/server/kernel/support/value-provenance.ts",
-      "src/server/kernel/support/entity-id-floors.ts",
       "src/server/kernel/support/session-boundary.ts"
     ],
     "classes": [

@@ -11,8 +11,8 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   realpathSync,
+  rmdirSync,
   rmSync,
   statSync,
 } from 'node:fs'
@@ -515,15 +515,10 @@ export function cleanupSessionSubdir(dir: string, env: NodeJS.ProcessEnv): void 
   if (!dood) return
   const parent = dirname(dir)
   try {
-    if (
-      parent !== dood.containerScratchDir &&
-      existsSync(parent) &&
-      readdirSync(parent).length === 0
-    ) {
-      rmSync(parent, { recursive: true, force: true })
-    }
+    // Non-recursive rmdir removes the parent only when empty (ENOTEMPTY otherwise), atomically.
+    if (parent !== dood.containerScratchDir && existsSync(parent)) rmdirSync(parent)
   } catch {
-    /* ignore */
+    /* ignore: a sibling session still owns the parent */
   }
 }
 

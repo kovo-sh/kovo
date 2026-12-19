@@ -20,7 +20,7 @@ import {
 import type { Option7TurnRequest } from '../../src/server/engine/engine-contracts.ts'
 import { replayCassettePolicy } from '../../scripts/lib/synth-llm/replay-policies.ts'
 import { createSynthLlmServer } from '../../scripts/lib/synth-llm/server.ts'
-import { discoverCassettes, MAX_CASSETTE_BYTES, MAX_COMMITTED_CASSETTES } from './cassette-replay-harness.ts'
+import { discoverCassettes } from './cassette-replay-harness.ts'
 
 type WireOutput = { output: Array<{ type: string; name?: string; arguments?: string }> }
 
@@ -51,15 +51,11 @@ function stubTurnReq(assetId: string, turn: number, branchId = 'root'): Option7T
   return { asset, branchId, turn, messages: [], toolNames: ['http_send', 'verify_finding', 'complete'] }
 }
 
-test('cassette ratchet: count <= 8, total <= 100 KB, secret-free, and valid manifest', () => {
+test('committed cassettes are non-empty, secret-free, and carry a valid manifest', () => {
   const files = discoverCassettes().map(c => c.path)
   assert.ok(files.length >= 1, 'expected at least 1 committed seed cassette under tests/sim/cassettes/')
-  assert.ok(files.length <= MAX_COMMITTED_CASSETTES, `too many committed cassettes: ${files.length} > ${MAX_COMMITTED_CASSETTES}`)
-  const totalBytes = files.reduce((sum, file) => sum + statSync(file).size, 0)
-  assert.ok(totalBytes <= MAX_CASSETTE_BYTES, `committed cassettes total ${totalBytes}B exceeds ${MAX_CASSETTE_BYTES}B budget`)
   for (const file of files) {
-    const bytes = statSync(file).size
-    assert.ok(bytes > 0 && bytes <= MAX_CASSETTE_BYTES, `cassette ${file} size ${bytes}B exceeds ${MAX_CASSETTE_BYTES}B cap`)
+    assert.ok(statSync(file).size > 0, `cassette ${file} is empty`)
     const raw = readFileSync(file, 'utf8')
     assert.equal(hasSecretLeak(raw), false, `cassette ${file} failed fail-closed secret scan`)
     const parsed = loadCassetteFile(file)

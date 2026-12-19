@@ -23,7 +23,7 @@ import {
   FRESH_TENANTS_UNATTESTED,
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { isValidBaselineObjectId } from '../src/server/kernel/support/entity-id-floors.ts'
+import { isValidBaselineObjectId } from '../src/server/kernel/support/value-provenance.ts'
 import { runWideGrantIdsOf } from '../src/server/verify/coding-prove/prove-rejection-facts.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'

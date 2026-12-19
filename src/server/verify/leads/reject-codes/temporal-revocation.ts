@@ -21,7 +21,7 @@ export const TEMPORAL_REVOCATION_REJECT_CODES: OracleRejectCodes = {
     grant_event_not_bound: 'integrity',
     grant_resource_unbound: 'integrity',
     grant_witness_leaves_truncated: 'integrity',
-    // GEN10-W2 `fresh_login_denied` (`temporal-revocation-fresh-login.ts`): the identical login granted before the
+    // GEN10-W2 `fresh_login_denied` (`freshLoginRejection`): the identical login granted before the
     // revocation and refused 401 / 403 after it; a missing / mislabelled control is a script-shape miss.
     fresh_login_denied_missing: 'flash_suppliable',
     fresh_login_control_not_applicable: 'flash_suppliable',

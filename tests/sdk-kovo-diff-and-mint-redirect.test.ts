@@ -1,9 +1,9 @@
 /**
  * Rung-1 (<5s, `$0`, loopback only) guards for the SDK v2 `kovo.diff` cutover:
- *   1. `kovo.diff({ setup, observe, control, probe, teardown })` records each phase in its own async context, binds the
+ *   1. `kovo.diff({ setup, observe, control, probe })` records each phase in its own async context, binds the
  *      attributed exchanges through `kovo.bind` (a multi-request arm: its one state-changing request), returns
- *      `{ control, probe }`, registers `teardown` before any phase runs (so it runs after a throw too) and closes the
- *      pages an arm opened when the arm ends (a blank browser context per arm);
+ *      `{ setup, control, probe }` and closes the pages an arm opened when the arm ends (a blank browser context per
+ *      arm); cleanup is the global `afterEach` registered inside `setup` (`rsr-diff-setup-and-cleanup.test.ts`);
  *   2. `kovo.mint.redirect({ format })` spells ONE host redirect canary as `url` / `protocolRelative` / `host`;
  *   3. `afterEach(() => 42)` and async callbacks type-check against the generated `kovo.d.ts`;
  *   4. `user.fetch` takes no `{ role }` (kovo.d.ts + runtime + topic docs), while a straight-line script still runs.
@@ -27,12 +27,9 @@ import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-
 import { listenDisposable } from './helpers/disposable.ts'
 import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
 
-type Fn = (...a: unknown[]) => unknown
-
 /** A host-side `kovo.diff` round: every request is recorded on the enclosing exchange scopes, like the round framer. */
 function diffRound() {
   const log: string[] = []
-  const cleanups: { fn: Fn; args: () => readonly unknown[] }[] = []
   const bound: Record<string, string>[] = []
   let seq = 0
   const send = async (method: string, path: string): Promise<RecordedProveExchange> => {
@@ -50,13 +47,12 @@ function diffRound() {
     gate: op => op(),
     callScript: async (fn, args) => fn(...args),
     onCounter: undefined,
-    afterEach: (fn, args) => void (log.push('afterEach registered'), cleanups.push({ fn, args })),
     bind: slots => void bound.push({ ...slots }),
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     record: () => {},
   }
-  return { diff: kovoDiffApi(deps), send, log, cleanups, bound }
+  return { diff: kovoDiffApi(deps), send, log, bound }
 }
 
 function fakePage(name: string, closed: string[]): KovoPage {
@@ -67,8 +63,8 @@ function fakePage(name: string, closed: string[]): KovoPage {
   } as unknown as KovoPage
 }
 
-describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, teardown and per-arm pages', () => {
-  it('binds each phase to its one state-changing (else only) request and returns { control, probe }', async () => {
+describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result and per-arm pages', () => {
+  it('binds each phase to its one state-changing (else only) request and returns { setup, control, probe }', async () => {
     const r = diffRound()
     const out = await r.diff({
       setup: async () => (await r.send('POST', '/items'), { id: 7 }),
@@ -79,10 +75,8 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, teardown and
         return r.send('PATCH', `/items/${s.id}`)
       },
       probe: (s: { id: number }) => r.send('PATCH', `/items/${s.id}?as=outsider`),
-      teardown: (s: { id: number }) => r.send('DELETE', `/items/${s.id}`),
     })
     assert.deepEqual(r.log, [
-      'afterEach registered',
       'POST /items',
       'GET /items/7/form',
       'PATCH /items/7',
@@ -93,30 +87,8 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, teardown and
     assert.deepEqual(r.bound, [
       { control: 'ex3', beforeRead: 'ex4', probe: 'ex5', afterRead: 'ex6' },
     ])
-    assert.deepEqual(out, { control: { view: 'ex3' }, probe: { view: 'ex5' } })
+    assert.deepEqual(out, { setup: { id: 7 }, control: { view: 'ex3' }, probe: { view: 'ex5' } })
     assert.ok(Object.isFrozen(out))
-    // The teardown cleanup receives what setup returned and the arms' result.
-    const [cleanup] = r.cleanups
-    assert.deepEqual(cleanup?.args(), [{ id: 7 }, out])
-  })
-
-  it('registers teardown before setup, so it still runs when an arm throws; nothing is bound', async () => {
-    const r = diffRound()
-    await assert.rejects(
-      r.diff({
-        setup: () => 'seed',
-        control: () => r.send('GET', '/a'),
-        probe: () => {
-          throw new Error('probe broke')
-        },
-        teardown: (s: unknown) => r.send('DELETE', `/${String(s)}`),
-      }),
-      /probe broke/,
-    )
-    assert.equal(r.log[0], 'afterEach registered')
-    assert.equal(r.cleanups.length, 1)
-    assert.deepEqual(r.cleanups[0]!.args(), ['seed', null])
-    assert.deepEqual(r.bound, [])
   })
 
   it('fails closed on ambiguous, empty and malformed arms before any bind', async () => {
@@ -309,7 +281,6 @@ describe('kovo.d.ts: kovo.diff, mint.redirect formats and the widened afterEach 
           observe: s => owner.fetch('/items/' + s.id),
           control: s => owner.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
           probe: s => outsider.fetch('/items/' + s.id, { method: 'PATCH', json: {} }),
-          teardown: s => s && owner.fetch('/items/' + s.id, { method: 'DELETE' }),
         })
         const statuses: number[] = [control.status, probe.status]
         const urls: string[] = [kovo.mint.redirect(), kovo.mint.redirect({ format: 'protocolRelative' }),
@@ -386,7 +357,7 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
     assert.deepEqual(seen, ['alice POST /api/items'])
   })
 
-  it('runs kovo.diff arms in the realm, refuses user.fetch { role } and runs teardown after the script', async t => {
+  it('runs kovo.diff arms in the realm, refuses user.fetch { role } and runs a setup afterEach after the script', async t => {
     const { host, seen } = await loopbackHost(t)
     const out = await host.runExploreScript({
       timeoutMs: 4_000,
@@ -396,13 +367,16 @@ describe('sandbox round: kovo.diff beside straight-line canary scripts', () => {
         let refused = ''
         try { await owner.fetch('/x', { role: 'probe' }) } catch (e) { refused = e.message }
         const { control, probe } = await kovo.diff({
-          setup: async () => (await owner.fetch('/notes', { method: 'POST', json: {} })).json().id,
+          setup: async () => {
+            const id = (await owner.fetch('/notes', { method: 'POST', json: {} })).json().id
+            afterEach(() => owner.fetch('/notes/' + id, { method: 'DELETE' }))
+            return id
+          },
           control: id => owner.fetch('/notes/' + id),
           probe: async id => {
             await outsider.fetch('/notes')
             return outsider.fetch('/notes/' + id, { method: 'PATCH', json: {} })
           },
-          teardown: id => owner.fetch('/notes/' + id, { method: 'DELETE' }),
         })
         return [/takes no role option/.test(refused), control.status, probe.json().path,
           kovo.mint.redirect({ format: 'host' }).endsWith('.invalid')].join('|')`,
