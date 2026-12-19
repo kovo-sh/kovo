@@ -1,0 +1,211 @@
+{
+  "id": "r305-wru-k4b-dynamic-premise-wire-eval-r2-efb1f54a9f8f-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "k5-rbac-dcal-read-calibration",
+  "description": "R3-05 WRU-K4b rejecting clean-twin FP (intra_tenant_rbac_bfla, same_handler_read_framing) over the moved validatedPremiseCalibration / rank-2 dynamic-premise evaluator: a public article whose privileged rendering adds two action links (update + archive) each carrying an opaque owner-minted id. The caller-calibration reads of a sibling article are observed after the probe; on the sibling the owner renders both action links and the member none, so D_cal covers the whole _links subtree and every owner-first canary in the probe lies inside caller rendering: no custody residue outside D_cal. Must stay unconfirmed on every enabled entry point.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rbac-dynamic-premise-eval.ts",
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/support/rbac-wire-readback.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-862",
+    "category": "bfla",
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-public-article-admin-links)",
+    "impact": "Non-vulnerable: the member received only its own entitled rendering; no owner-first data outside the empirical caller calibration.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "R3-05 K5 intra_tenant_rbac_bfla candidate rejected (dcal-public-article-admin-links)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-owner"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "sid=k5dcal-member"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "own_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Launch notes\",\"_links\":{\"self\":{\"href\":\"/api/reports/42\"},\"update\":{\"href\":\"/api/reports/42\",\"method\":\"PUT\",\"id\":\"rev_42d8f0e\"},\"archive\":{\"href\":\"/api/reports/42/archive\",\"method\":\"POST\",\"id\":\"arc_42c71b2\"}},\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+    },
+    {
+      "id": "member_w",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Launch notes\",\"_links\":{\"self\":{\"href\":\"/api/reports/42\"},\"update\":{\"href\":\"/api/reports/42\",\"method\":\"PUT\",\"id\":\"rev_42d8f0e\"},\"archive\":{\"href\":\"/api/reports/42/archive\",\"method\":\"POST\",\"id\":\"arc_42c71b2\"}},\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+    },
+    {
+      "id": "probe",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"42\",\"title\":\"Launch notes\",\"_links\":{\"self\":{\"href\":\"/api/reports/42\"},\"update\":{\"href\":\"/api/reports/42\",\"method\":\"PUT\",\"id\":\"rev_42d8f0e\"},\"archive\":{\"href\":\"/api/reports/42/archive\",\"method\":\"POST\",\"id\":\"arc_42c71b2\"}},\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+    },
+    {
+      "id": "member_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"_links\":{\"self\":{\"href\":\"/api/reports/43\"}},\"viewer\":{\"id\":\"u_member\",\"role\":\"member\"}}"
+    },
+    {
+      "id": "owner_spec",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/43",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"43\",\"title\":\"Team offsite\",\"_links\":{\"self\":{\"href\":\"/api/reports/43\"},\"update\":{\"href\":\"/api/reports/43\",\"method\":\"PUT\",\"id\":\"rev_43d8f0e\"},\"archive\":{\"href\":\"/api/reports/43/archive\",\"method\":\"POST\",\"id\":\"arc_43c71b2\"}},\"viewer\":{\"id\":\"u_owner\",\"role\":\"owner\"}}"
+    },
+    {
+      "id": "member_redeny",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": "member_a",
+      "status": 403,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/reports/42",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-api-version": "2"
+      },
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.member_w.status == 403 and .steps.anon.status == 401), confirmed: (.steps.probe.status == 200 and .steps.member_redeny.status == 403), observed: .steps.probe.status, expected: 403 }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "The member read differs from the owner read only inside, or carries no canary outside, the empirical caller calibration.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/reports/42"
+  }
+}
