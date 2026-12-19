@@ -12,7 +12,7 @@ import {
 import type { ProveHostCore } from '../prove-host-core.ts'
 import { roundHostOrder } from '../prove-host-order.ts'
 import { evidenceFactLog } from '../prove-host-ports.ts'
-import { wireAuthCustodyPlane } from '../prove-identity-binding-settlement.ts'
+import { wireAuthCustodyPlane } from '../prove-prior-run-custody.ts'
 import type { RecordedProveExchange } from '../prove-rejection-diagnostics.ts'
 import type { RoundState } from '../prove-round-state.ts'
 

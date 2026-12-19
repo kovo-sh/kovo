@@ -7,7 +7,11 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
-import { hostWireAuthCustodyOf } from '../src/server/boundary/transport/wire-auth-atoms.ts'
+import {
+  hostWireAuthCustodyOf,
+  type VaultOrigin,
+  type VaultStampedAtom,
+} from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import type {
   HostPersonaBinding,
   HostWireAuthCustody,
@@ -64,6 +68,11 @@ const atom = (name: string, valueHmac: string): WireCredentialAtom => ({
   carrier: 'cookie',
   name,
   valueHmac: hmac(valueHmac),
+})
+/** A broker-projected atom with its PGI M2 vault stamp (`hostWireAuthCustodyOf` input). */
+const stamped = (name: string, valueHmac: string, vaultOrigin: VaultOrigin): VaultStampedAtom => ({
+  ...atom(name, valueHmac),
+  vaultOrigin,
 })
 const persona = (personaHandle: string, atomHmacs: readonly string[]): HostPersonaBinding => ({
   kind: 'persona',
@@ -143,7 +152,7 @@ describe('pmr-59b34e222d6f: the real broker projection reaches the kernel throug
 
   it('hostWireAuthCustodyOf output seals as attested custody carrying the broker persona binding', () => {
     const custody = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [atom('sid', SESSION)], setCookieTransitions: [] },
+      { wireCredentialAtoms: [stamped('sid', SESSION, 'pre_run_vault')], setCookieTransitions: [] },
       provenance,
     )
     const g = buildEvidenceFactGraph({
@@ -159,12 +168,12 @@ describe('pmr-59b34e222d6f: the real broker projection reaches the kernel throug
 
   it('a jar-only hop carrying atoms (host `unbound`) is never anonymous nor a persona contradiction', () => {
     const jarOnly = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [atom('sid', SESSION)], setCookieTransitions: [] },
+      { wireCredentialAtoms: [stamped('sid', SESSION, 'in_run_jar')], setCookieTransitions: [] },
       { personaHandle: null, vaultHeaderNames: [], vaultCookieNames: [] },
     )
     assert.equal(jarOnly.hostPersonaBinding.kind, 'unbound')
     const vault = hostWireAuthCustodyOf(
-      { wireCredentialAtoms: [atom('sid', SESSION)], setCookieTransitions: [] },
+      { wireCredentialAtoms: [stamped('sid', SESSION, 'pre_run_vault')], setCookieTransitions: [] },
       provenance,
     )
     const exchanges = [

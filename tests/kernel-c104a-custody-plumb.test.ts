@@ -59,6 +59,15 @@ function brokerResult(
     secrets: [],
     rawResponseHeaders: { 'set-cookie': ['sid=s-c104a-rot-9a2e; Path=/; HttpOnly'] },
     nowMs: 1_800_000_000_000,
+    // The persona vault put the authorization header and the `sid` cookie on the wire (PGI M2 per-atom stamp).
+    vault: personaHandle
+      ? {
+          kind: 'persona_vault',
+          personaHandle,
+          headers: new Map([['authorization', authorization]]),
+          cookies: new Map([['sid', 's-c104a-41f7']]),
+        }
+      : { kind: 'no_vault_credential' },
   })
   return {
     wireAuth,

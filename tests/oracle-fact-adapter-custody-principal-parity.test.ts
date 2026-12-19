@@ -11,6 +11,7 @@ import type { BrokerExchangeResult } from '../src/server/boundary/transport/brok
 import {
   BrokerWireAuthCustody,
   projectWireAuthCustody,
+  vaultCredentialValuesOf,
 } from '../src/server/boundary/transport/wire-auth-atoms.ts'
 import type { WireCredentialProvenance } from '../src/server/core/ports/kernel-host-ports.ts'
 import { factActorWitnessOf } from '../src/server/engine/live-egress-witness-fields.ts'
@@ -65,6 +66,18 @@ function record(log: HostFactLog, custody: BrokerWireAuthCustody, h: Hop): void 
     secrets: [],
     rawResponseHeaders: {},
     nowMs: 1_800_000_000_000,
+    vault: vaultCredentialValuesOf({
+      includePersona: true,
+      personaHandle: h.persona,
+      personaHeaders: h.headers,
+      vaultCookies: new Map(
+        (h.headers.cookie ?? '').split(';').flatMap(pair => {
+          const eq = pair.indexOf('=')
+          return eq > 0 ? [[pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()] as const] : []
+        }),
+      ),
+      provenance: provenance(h),
+    }),
   })
   const res = {
     wireAuth,
