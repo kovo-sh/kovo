@@ -20,6 +20,8 @@ const PINS = [
   'auth-state-machine-soft200-english-not-found-baseline-not-denied-fp',
   'r305-c70-w1a-structured-not-found-prose-denial-fp',
   'r305-pgt3-k1-http200-envelope-separator-data-member-control-not-denied-fp',
+  // pmr-554a9fe98d60: a prose-only GraphQL `data: null` is no denied baseline (canonical no-data grammar is no basis).
+  'r305-asm-graphql-prose-baseline-554a9fe98d60-fp',
 ] as const
 
 function factOf(status: number, res: unknown, extra: Partial<RawFactExchangeInput> = {}) {
