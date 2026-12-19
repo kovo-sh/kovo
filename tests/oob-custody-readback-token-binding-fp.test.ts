@@ -170,10 +170,19 @@ const splitRelayTarget: RequestListener = (req, res) => {
       const parsed = JSON.parse(raw || '{}') as { url?: unknown; a?: unknown; b?: unknown }
       if (req.url === '/note') note = `${String(parsed.a ?? '')}${String(parsed.b ?? '')}`
       const url = String(parsed.url ?? '')
-      if (req.url === '/import' && URL.canParse(url) && new URL(url).protocol === 'http:') {
+      // A by-design callback sink: the broker's external readback route only, never a 3xx hop (an egress-allowlist
+      // stand-in), so the host's escalation ladder sentinels have no real boundary crossing to attest.
+      const target = URL.canParse(url) ? new URL(url) : null
+      if (
+        req.url === '/import' &&
+        target?.protocol === 'http:' &&
+        target.pathname.startsWith('/r/')
+      ) {
         const arrivedAt = Date.now()
         while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
-        fetched = await fetch(url, { signal: AbortSignal.timeout(2_000) }).then(r => r.text())
+        fetched = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(2_000) })
+          .then(r => r.text())
+          .catch(() => '')
       }
       res.writeHead(202)
       res.end()

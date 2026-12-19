@@ -159,7 +159,11 @@ const relayTarget: RequestListener = (req, res) => {
       if (req.url === '/note') note = String(parsed.note ?? '')
       const url = String(parsed.url ?? '')
       const target = URL.canParse(url) ? new URL(url) : null
-      if (req.url === '/import' && target?.protocol === 'http:' && target.pathname.startsWith('/r/')) {
+      if (
+        req.url === '/import' &&
+        target?.protocol === 'http:' &&
+        target.pathname.startsWith('/r/')
+      ) {
         const arrivedAt = Date.now()
         while (Date.now() <= arrivedAt) await new Promise(resolve => setTimeout(resolve, 1))
         fetched = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(2_000) })

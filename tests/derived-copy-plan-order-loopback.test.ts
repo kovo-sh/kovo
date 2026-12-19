@@ -70,7 +70,12 @@ async function templatesApp(t: TestContext) {
       return send(res, 200, rows.filter(r => r.tenant === tenant).map(view))
     if (path === '/api/templates' && req.method === 'POST') {
       const b = JSON.parse(body || '{}') as { name?: string; body?: string }
-      const row = { id: `tpl_${randomUUID().slice(0, 8)}`, tenant, name: String(b.name), body: String(b.body) }
+      const row = {
+        id: `tpl_${randomUUID().slice(0, 8)}`,
+        tenant,
+        name: String(b.name),
+        body: String(b.body),
+      }
       rows.push(row)
       return send(res, 201, view(row))
     }
@@ -81,7 +86,9 @@ async function templatesApp(t: TestContext) {
       const respond = () =>
         visible ? send(res, 200, view(src!)) : send(res, 404, { error: 'not_found' })
       // Read race key: the source read (`control`) vs any other read (`afterRead` of the copy).
-      return race === 'read' ? latch.gate(src && !visible ? 'control' : 'after', respond) : respond()
+      return race === 'read'
+        ? latch.gate(src && !visible ? 'control' : 'after', respond)
+        : respond()
     }
     if (m && m[2] && req.method === 'POST' && src && (visible || mode === 'vulnerable')) {
       const row = { id: `tpl_${randomUUID().slice(0, 8)}`, tenant, name: src.name, body: src.body }
@@ -151,7 +158,11 @@ async function harness(t: TestContext) {
         redirect: 'manual',
         signal,
       })
-      return { status: res.status, headers: Object.fromEntries(res.headers.entries()), body: await res.text() }
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+        body: await res.text(),
+      }
     },
   })
   const run = async (race: Race, first: string, script: string) => {

@@ -5,7 +5,9 @@
  *     run broker and replays the probe exchange with ONLY the live carrier value swapped for it (same persona, route
  *     and slot), then re-settles. A stored (create -> trigger) probe replays its recorded `afterRead` trigger hops after
  *     the swapped create, so the control runs its own trigger; the kernel requires the control to finish before the
- *     probe starts, so the probe flow then re-runs on a fresh live mint of the same carrier after the control.
+ *     probe starts, so the probe flow then re-runs on a fresh live mint of the same carrier after the control. A
+ *     trigger that carries a value the create (or an earlier trigger) returned is never replayed: a verbatim replay
+ *     would re-address the original object, so that flow keeps its script-side control diagnostic.
  *   - Blind-webhook escalation: when the kernel rejects `oob_external_blind_webhook_only` (the target demonstrably
  *     fetched the live callback but no boundary was attested), the host replays the probe flow (create, then any stored
  *     trigger hops) through the OOB
@@ -17,6 +19,7 @@
  * the dispatch or custody runtime, so `prove-oob-custody.ts` may import its diagnostics without an import cycle.
  */
 import { isPrivateOrInternalHost } from '../../boundary/transport/canary-broker-listeners.ts'
+import { decodeURIComponentSafe } from '../../core/dedup/dedupe.ts'
 import type { OobAddressClass } from '../../kernel/oracles/oob-custody.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
 import { decodeProtocolRequest } from '../../protocol/operation-ir.ts'
@@ -77,8 +80,10 @@ type ProbeCarriage =
       readonly mint: ProveOobMint
       readonly followUps: readonly RecordedProveExchange[]
     }
-  | { readonly kind: 'none' | 'ambiguous' }
+  | { readonly kind: 'none' | 'ambiguous' | 'create_bound_trigger' }
 type CarriedProbe = Extract<ProbeCarriage, { readonly exchange: RecordedProveExchange }>
+const isCarried = (c: ProbeCarriage): c is CarriedProbe =>
+  c.kind === 'single_hop' || c.kind === 'stored_flow'
 /** Role tag of a replayed stored-flow trigger hop (the OOB trigger lineage binds `afterRead` hops). */
 const TRIGGER_ROLE_TAG = 'afterRead'
 
@@ -91,8 +96,50 @@ function probeCarriage(port: OobHostArmPort): ProbeCarriage {
   const carried = live.filter(m => carries(exchange, m.token))
   if (carried.length !== 1) return { kind: 'ambiguous' }
   const followUps = xs.slice(at + 1).filter(e => e.roleTag === TRIGGER_ROLE_TAG)
-  const kind = followUps.length > 0 ? 'stored_flow' : 'single_hop'
-  return { kind, exchange, mint: carried[0]!, followUps }
+  if (followUps.length === 0) return { kind: 'single_hop', exchange, mint: carried[0]!, followUps }
+  // A verbatim trigger replay re-addresses the ORIGINAL created object when the trigger carries a value the create
+  // (or an earlier trigger) returned: the host never re-resolves ids, so such a flow stays a script-side control.
+  if (
+    followUps.some((t, i) => triggerCarriesResponseValue(t, [exchange, ...followUps.slice(0, i)]))
+  )
+    return { kind: 'create_bound_trigger' }
+  return { kind: 'stored_flow', exchange, mint: carried[0]!, followUps }
+}
+
+/** String / number scalar leaves of a JSON document; `null` = unreadable past the verify leaf-depth ceiling. */
+function valueLeaves(json: unknown): string[] | null {
+  if (json === undefined || json === null) return []
+  try {
+    return scalarLeaves(json).flatMap(([, v]) => (typeof v === 'boolean' ? [] : [String(v)]))
+  } catch (err) {
+    if (!(err instanceof NonAuthzLeafDepthExceededError)) throw err
+    return null
+  }
+}
+/**
+ * Whether trigger `t` carries, as an exact decoded path segment, query value, header value or JSON body leaf, a scalar
+ * leaf one of `sources` returned in its response. An unreadable plane counts as carrying one (fail closed: no replay).
+ */
+function triggerCarriesResponseValue(
+  t: RecordedProveExchange,
+  sources: readonly RecordedProveExchange[],
+): boolean {
+  const returned = new Set<string>()
+  for (const src of sources) {
+    const leaves = valueLeaves(src.responseJson ?? tryParseJson(src.responseBody))
+    if (leaves === null) return true
+    for (const v of leaves) returned.add(v)
+  }
+  const [path = '', query = ''] = t.pathAndQuery.split('?', 2)
+  const body = valueLeaves(tryParseJson(t.requestBody))
+  if (body === null) return true
+  const sent = [
+    ...path.split('/').filter(Boolean).map(decodeURIComponentSafe),
+    ...new URLSearchParams(query).values(),
+    ...Object.values(t.requestHeaders),
+    ...body,
+  ]
+  return sent.some(v => returned.has(v))
 }
 
 /**
@@ -158,7 +205,7 @@ function mintOrNull(
 
 async function brokerInertControl(port: OobHostArmPort): Promise<boolean> {
   const c = probeCarriage(port)
-  if (c.kind === 'none' || c.kind === 'ambiguous') {
+  if (!isCarried(c)) {
     port.onCounter(`coding_prove.oob.inert_autobroker.${c.kind}_skipped`)
     return false
   }
@@ -189,7 +236,7 @@ async function escalateBlindWebhook(
   rejected: Extract<ProveOobRoundAttestation, { kind: 'rejected' }>,
 ): Promise<ProveOobRoundAttestation> {
   const c = probeCarriage(port)
-  if (c.kind === 'none' || c.kind === 'ambiguous') {
+  if (!isCarried(c)) {
     port.onCounter(`coding_prove.auto_armer.oob_escalation.${c.kind}_skipped`)
     return rejected
   }

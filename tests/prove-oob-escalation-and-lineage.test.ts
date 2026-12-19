@@ -8,8 +8,8 @@
  *     closed with the create-anchored kernel input.
  *   - Escalator (fake port): the Tier-A `live -> json` rung, then the broker-attested `redirect -> imds -> internal`
  *     ladder, address-class + internal-sentinel admission, the handle-only carrier swap, the stored-flow replay of
- *     the trigger hops after each swapped create (plus the probe re-run after a brokered control), and the no-carriage
- *     refusal.
+ *     the trigger hops after each swapped create (plus the probe re-run after a brokered control), and the
+ *     create-bound-trigger and no-carriage refusals.
  *   - Loopback (real `CanaryBroker` + host): a by-design webhook that refuses every sentinel stays rejected after the
  *     escalation (0 FP), a probe-only script gains a host-brokered inert control, and a stored-flow probe-only script
  *     gains a brokered inert create + trigger then a re-run probe flow (confirms; its clean twin never does).
@@ -288,6 +288,8 @@ function fakePort(opts: {
   readonly storedTrigger?: boolean
   /** The round's only exchange carries no live mint (no probe carriage). */
   readonly noCarriage?: boolean
+  /** The stored trigger addresses the id the create returned (`/hooks/<id>/deliver`). */
+  readonly boundTrigger?: boolean
 }) {
   const live: ProveOobMint = { token: 'tok0', carrier: 'live', value: mintValue('live', 0) }
   const mints: ProveOobMint[] = [live]
@@ -295,6 +297,16 @@ function fakePort(opts: {
     exchange('p', opts.noCarriage ? '{}' : JSON.stringify({ url: live.value })),
   ]
   if (opts.storedTrigger) xs.push(exchange('t', '', 'afterRead'))
+  if (opts.boundTrigger) {
+    xs[0] = { ...xs[0]!, responseBody: '{"id":"hk_91"}', responseJson: { id: 'hk_91' } }
+    const deliver = '/hooks/hk_91/deliver'
+    xs.push({
+      ...exchange('t', '', 'afterRead'),
+      path: deliver,
+      pathAndQuery: deliver,
+      rawRequestUrl: deliver,
+    })
+  }
   const sent: ProveHttpRequest[] = []
   const counters: string[] = []
   const port: OobHostArmPort = {
@@ -456,6 +468,18 @@ describe('OOB escalator: Tier-A json, then the broker-attested redirect -> imds 
     assert.equal(JSON.parse(f.sent[2]?.body ?? '{}').url, f.mints[2]?.value)
     assert.ok(f.counters.includes('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun'))
     assert.ok(f.counters.includes('coding_prove.oob.inert_control_brokered'))
+  })
+
+  it('never replays a trigger bound to the id the create returned (it would re-address the original object)', async () => {
+    for (const code of ['oob_external_blind_webhook_only', 'oob_missing_inert_control']) {
+      const f = fakePort({ verdicts: [rejected(code)], boundTrigger: true })
+      assert.deepEqual(await attestOobRoundWithHostArms(f.port), rejected(code))
+      assert.equal(f.sent.length, 0)
+      assert.ok(
+        f.counters.some(c => c.endsWith('create_bound_trigger_skipped')),
+        f.counters.join(),
+      )
+    }
   })
 
   it('never escalates or auto-brokers a round with no single live carriage', async () => {
@@ -657,7 +681,10 @@ describe('host OOB arms over the real broker (loopback)', () => {
 
   it('a stored-flow probe-only round brokers the inert create + trigger, re-runs the probe, and settles', async () => {
     const { outcome, counters } = await prove('c94-stored-autobroker', 'stored', STORED_PROBE_ONLY)
-    assert.ok(counters.includes('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun'), counters.join())
+    assert.ok(
+      counters.includes('coding_prove.oob.inert_autobroker.stored_flow_probe_rerun'),
+      counters.join(),
+    )
     assert.ok(counters.includes('coding_prove.oob.inert_control_brokered'), counters.join())
     assert.ok(!counters.some(c => c.endsWith('stored_flow_skipped')), counters.join())
     assert.equal(outcome.confirmed, true, `${outcome.reasonCode}: ${outcome.hint ?? ''}`)

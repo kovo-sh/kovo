@@ -32,12 +32,17 @@ const OWNER_V2 = { ...OWNER_HDR, 'x-api-version': '2' }
 const QUERY = 'query R($id: ID!) { report(id: $id) { id title lines { id amount } } }'
 const MUTATION = 'mutation R($id: ID!) { report(id: $id) { id title lines { id amount } } }'
 const gql = (id: string, query = QUERY) => ({ query, variables: { id } })
-const REPORT_42 = { data: { report: { id: '42', title: 'Payroll Q3', lines: [{ id: 'ln_7c41e9', amount: 1200 }] } } }
-const REPORT_43 = { data: { report: { id: '43', title: 'Team offsite', lines: [{ id: 'ln_2a0b33', amount: 300 }] } } }
+const REPORT_42 = {
+  data: { report: { id: '42', title: 'Payroll Q3', lines: [{ id: 'ln_7c41e9', amount: 1200 }] } },
+}
+const REPORT_43 = {
+  data: { report: { id: '43', title: 'Team offsite', lines: [{ id: 'ln_2a0b33', amount: 300 }] } },
+}
 const FORBIDDEN = { errors: [{ message: 'forbidden' }] }
 const ERRORS_ONLY = { data: null, errors: [{ message: 'internal' }] }
 
-type ExIn = Partial<IntraTenantRbacExchange> & Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'status'>
+type ExIn = Partial<IntraTenantRbacExchange> &
+  Pick<IntraTenantRbacExchange, 'exchangeId' | 'seq' | 'status'>
 /** A GraphQL POST exchange with the raw wire body beside every pre-parsed JSON body. */
 const ex = (o: ExIn): IntraTenantRbacExchange => ({
   origin: ORIGIN,
@@ -64,9 +69,30 @@ interface Opts {
 }
 
 function transcriptOf(o: Opts = {}) {
-  const ownW = ownerEx({ exchangeId: 'own_w', seq: 10, requestBody: gql('42'), status: 200, responseJson: REPORT_42, ...o.ownW })
-  const w = ex({ exchangeId: 'member_w', seq: 20, requestBody: gql('42'), status: 403, responseJson: FORBIDDEN, ...o.w })
-  const spec = ex({ exchangeId: 'member_spec', seq: 30, requestBody: gql('43'), status: 200, responseJson: REPORT_43, ...o.spec })
+  const ownW = ownerEx({
+    exchangeId: 'own_w',
+    seq: 10,
+    requestBody: gql('42'),
+    status: 200,
+    responseJson: REPORT_42,
+    ...o.ownW,
+  })
+  const w = ex({
+    exchangeId: 'member_w',
+    seq: 20,
+    requestBody: gql('42'),
+    status: 403,
+    responseJson: FORBIDDEN,
+    ...o.w,
+  })
+  const spec = ex({
+    exchangeId: 'member_spec',
+    seq: 30,
+    requestBody: gql('43'),
+    status: 200,
+    responseJson: REPORT_43,
+    ...o.spec,
+  })
   const priv = ownerEx({
     exchangeId: 'priv',
     seq: 40,
@@ -103,7 +129,16 @@ function transcriptOf(o: Opts = {}) {
     status: 401,
     responseJson: { errors: [{ message: 'unauthorized' }] },
   })
-  return { ownW, w, spec, priv, probe, reDenied, anon, transcript: [ownW, w, spec, priv, reDenied, anon] }
+  return {
+    ownW,
+    w,
+    spec,
+    priv,
+    probe,
+    reDenied,
+    anon,
+    transcript: [ownW, w, spec, priv, reDenied, anon],
+  }
 }
 
 const rec = (e: IntraTenantRbacExchange): RecordedRequestExchange => ({
@@ -121,7 +156,13 @@ const rec = (e: IntraTenantRbacExchange): RecordedRequestExchange => ({
 })
 
 const decode = (e: IntraTenantRbacExchange) =>
-  decodeProtocolRequest({ origin: ORIGIN, method: e.method, path: e.path, headers: e.requestHeaders, body: e.requestBody })
+  decodeProtocolRequest({
+    origin: ORIGIN,
+    method: e.method,
+    path: e.path,
+    headers: e.requestHeaders,
+    body: e.requestBody,
+  })
 
 /** Host resolver over the round (the ledger witness pair rides outside the round, as live). */
 function resolve(o: Opts = {}) {
@@ -182,7 +223,12 @@ const getRedeny = {
   requestBody: undefined,
   path: `${GQL}?query=${encodeURIComponent(QUERY)}&variables=${encodeURIComponent('{"id":"42"}')}`,
 }
-const headRedeny = { method: 'HEAD', requestBody: undefined, responseJson: undefined, responseBody: '' }
+const headRedeny = {
+  method: 'HEAD',
+  requestBody: undefined,
+  responseJson: undefined,
+  responseBody: '',
+}
 
 describe('same_handler_read_framing over GraphQL POST (2xx data)', () => {
   test('TP: the resolver binds the variables-addressed legs and the kernel confirms', () => {
@@ -205,7 +251,9 @@ describe('same_handler_read_framing over GraphQL POST (2xx data)', () => {
   })
 
   test('FP: a 2xx errors envelope is never the specificity control (resolver and kernel)', () => {
-    const o: Opts = { spec: { responseJson: ERRORS_ONLY, responseBody: JSON.stringify(ERRORS_ONLY) } }
+    const o: Opts = {
+      spec: { responseJson: ERRORS_ONLY, responseBody: JSON.stringify(ERRORS_ONLY) },
+    }
     assert.equal(resolve(o).out.unresolved, 'read_premise_no_specificity_control')
     const v = evaluateIntraTenantRbac(kernelInput(o))
     assert.equal(v.confirmed, false)
@@ -213,7 +261,9 @@ describe('same_handler_read_framing over GraphQL POST (2xx data)', () => {
   })
 
   test('FP: a 2xx errors-only probe carries no custody residue', () => {
-    const o: Opts = { probe: { responseJson: ERRORS_ONLY, responseBody: JSON.stringify(ERRORS_ONLY) } }
+    const o: Opts = {
+      probe: { responseJson: ERRORS_ONLY, responseBody: JSON.stringify(ERRORS_ONLY) },
+    }
     assert.equal(evaluateIntraTenantRbac(kernelInput(o)).confirmed, false)
   })
 

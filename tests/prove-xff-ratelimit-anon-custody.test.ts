@@ -199,7 +199,11 @@ describe('xff_ratelimit_bypass: broker-attested anonymous wire custody', () => {
   })
 
   test('a header atom or a persona-vault binding is never an anonymous identity', () => {
-    const atom: WireCredentialAtom = { carrier: 'header', name: 'authorization', valueHmac: hmac('a') }
+    const atom: WireCredentialAtom = {
+      carrier: 'header',
+      name: 'authorization',
+      valueHmac: hmac('a'),
+    }
     unattested(
       settleAnonRound({ extra: { wireAuthCustody: custody([atom]) } }),
       'no attested wire credential identity',
@@ -209,7 +213,10 @@ describe('xff_ratelimit_bypass: broker-attested anonymous wire custody', () => {
       ...custody([cookie]),
       hostPersonaBinding: { kind: 'persona', personaHandle: 'mia', atomHmacs: [hmac('a')] },
     }
-    unattested(settleAnonRound({ extra: { wireAuthCustody: bound } }), 'no attested wire credential identity')
+    unattested(
+      settleAnonRound({ extra: { wireAuthCustody: bound } }),
+      'no attested wire credential identity',
+    )
   })
 
   test('broker provenance claiming an authenticated wire fails closed even with an empty atom plane', () => {

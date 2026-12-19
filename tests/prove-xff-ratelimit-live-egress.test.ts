@@ -62,7 +62,12 @@ function limiter(keyOnHeader: boolean, rotateAt?: number): RequestListener {
       'ratelimit-remaining': String(Math.max(0, LIMIT - n)),
       'ratelimit-reset': '60',
       ...(issue
-        ? { 'set-cookie': [`anon_sid=${randomBytes(16).toString('hex')}; Path=/`, 'lang=en; Path=/'] }
+        ? {
+            'set-cookie': [
+              `anon_sid=${randomBytes(16).toString('hex')}; Path=/`,
+              'lang=en; Path=/',
+            ],
+          }
         : {}),
     })
     res.end('{"results":[]}')
@@ -122,7 +127,7 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
     const transport = createV9BrokerTransport(ctx)
     const exchanges: RecordedProveExchange[] = []
     const session = 'xff-anon-round'
-    await transport({ origin, method: 'GET', path: '/', session })
+    await transport({ origin, method: 'GET', path: '/', headers: {}, session })
     for (const [i, [roleTag, ip]] of ROLES.entries()) {
       // Host order is strict on the ms clock: hold each arm off until the previous one's window has closed.
       await new Promise(r => setTimeout(r, 3))
@@ -157,7 +162,11 @@ async function liveRound(app: RequestListener): Promise<LiveRound> {
       runId: 'run-xff-live',
       targetOrigin: origin,
       kernel: createProveHostKernel(),
-      evidence: { kind: 'recorded', factLog, recordedIds: new Set(exchanges.map(e => e.exchangeId)) },
+      evidence: {
+        kind: 'recorded',
+        factLog,
+        recordedIds: new Set(exchanges.map(e => e.exchangeId)),
+      },
       personaMap: new Map(),
       onCounter: undefined,
     } as unknown as ProveHostCore
@@ -196,7 +205,10 @@ describe('xff_ratelimit_bypass live egress: cookie-bearing anonymous arms seal o
     const { factLog, exchanges, settled } = await liveRound(limiter(true))
     for (const e of exchanges) {
       const atoms = factLog.getExchange(e.exchangeId)?.wireAuthCustody?.wireCredentialAtoms ?? []
-      assert.deepEqual(atoms.map(a => `${a.carrier}:${a.name}`).sort(), ['cookie:anon_sid', 'cookie:lang'])
+      assert.deepEqual(atoms.map(a => `${a.carrier}:${a.name}`).sort(), [
+        'cookie:anon_sid',
+        'cookie:lang',
+      ])
       assert.ok(e.egressIp, `${e.exchangeId} carries the broker-observed egress address`)
     }
     assert.equal(settled.confirmed, true, JSON.stringify(settled))
