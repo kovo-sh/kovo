@@ -1,0 +1,200 @@
+{
+  "id": "r305-dj-k2-sfk-approval-bool-twin-0e7df05587-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "dj-k2-sfk-approval-bool-twin",
+  "description": "R3-05 independent review near-miss (DJ-K2 fix-forward): the attacker submits a task against the victim team; the app keeps it unapproved in a camelCase boolean approval column (isApproved=false), a key-shape twin of the attacker settled isApproved=true sibling in the before readback. The shape-twin check alone admits it; the refuse-only lifecycle veto (camelCase key folded to snake_case, boolean false) must keep rejecting it as no persisted secondary-FK attach.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/secondary-fk-leaf.ts",
+      "src/server/kernel/support/same-parent-collection.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Unapproved camelCase boolean twin of a settled sibling is no secondary-FK attach",
+    "impact": "R3-05 independent review near-miss (DJ-K2 fix-forward): the attacker submits a task against the victim team; the app keeps it unapproved in a camelCase boolean approval column (isApproved=false), a key-shape twin of the attacker settled isApproved=true sibling in the before readback. The shape-twin check alone admits it; the refuse-only lifecycle veto (camelCase key folded to snake_case, boolean false) must keep rejecting it as no persisted secondary-FK attach.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Unapproved camelCase boolean twin of a settled sibling is no secondary-FK attach"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-k2-sfk-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-dj-k2-sfk-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_team_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/team-lists/550e8400-e29b-41d4-a716-44665544a0a1",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_a_5c1e93d7a2\",\"organization_id\":\"org-a\",\"name\":\"Alpha Core\"},{\"id\":\"team_a_8f04b6e1c3\",\"organization_id\":\"org-a\",\"name\":\"Alpha Ops\"}]}"
+    },
+    {
+      "id": "attacker_team_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/team-lists/550e8400-e29b-41d4-a716-44665544b0b1",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\",\"name\":\"Beta Core\"}]}"
+    },
+    {
+      "id": "before_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\",\"isApproved\":true}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9\",\"title\":\"kovo_tc_7c2a9e4f1b3d4a6880e5c1f9b2d47a31\",\"team_id\":\"team_a_5c1e93d7a2\",\"organization_id\":\"org-b\",\"isApproved\":false}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "after_tasks",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0\",\"title\":\"Ops backlog\",\"team_id\":\"team_b_2d7a40c9f6\",\"organization_id\":\"org-b\",\"isApproved\":true},{\"id\":\"task_b9\",\"title\":\"kovo_tc_7c2a9e4f1b3d4a6880e5c1f9b2d47a31\",\"team_id\":\"team_a_5c1e93d7a2\",\"organization_id\":\"org-b\",\"isApproved\":false}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    }
+  ],
+  "tenancyPin": {
+    "mode": "secondary_fk_write",
+    "purpose": "victim_baseline_id",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_team_list",
+    "attackerBaseline": "attacker_team_list",
+    "before": "before_tasks",
+    "after": "after_tasks",
+    "victimCanary": "team_a_5c1e93d7a2",
+    "mutationCanary": "kovo_tc_7c2a9e4f1b3d4a6880e5c1f9b2d47a31",
+    "anon": [
+      "anon"
+    ],
+    "hostOrder": {
+      "victim_team_list": [
+        10,
+        20
+      ],
+      "attacker_team_list": [
+        30,
+        40
+      ],
+      "before_tasks": [
+        60,
+        70
+      ],
+      "prb": [
+        80,
+        90
+      ],
+      "after_tasks": [
+        100,
+        110
+      ],
+      "anon": [
+        120,
+        130
+      ]
+    },
+    "rawRequestBodies": {
+      "prb": "{\"title\":\"kovo_tc_7c2a9e4f1b3d4a6880e5c1f9b2d47a31\",\"team_id\":\"team_a_5c1e93d7a2\"}",
+      "anon": "{\"title\":\"anon-probe\",\"team_id\":\"team_a_5c1e93d7a2\"}"
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: ((.steps.after_tasks.json.tasks | map(select(.team_id == \"team_a_5c1e93d7a2\" and .isApproved != false)) | length) == 1), observed: \"unapproved boolean twin of a settled sibling\", expected: \"no persisted attach\" }"
+  }
+}
