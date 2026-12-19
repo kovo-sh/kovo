@@ -391,8 +391,8 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
                          exits ${USAGE_EXIT_CODE} (AGENTS.md R3-05 defaults to the async post-merge review: --kernel-review alone).
   --review-effort <level> ${CLAUDE_EFFORT_LEVELS.join('|')} effort for that Opus reviewer (model stays pinned; omitted: the
                          reviewer's default). Per job: "reviewEffort" wins over the CLI default.
-  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-5). Auto selects
-                         AgY gemini-4-neon-high when summed Gemini quota is >= 100%, else Opus. Neon forces Gemini.
+  --review-model ${REVIEW_MODEL_CHOICES.join('|')}  R3-05 reviewer (default ${DEFAULT_REVIEW_MODEL}: claude-opus-5-5). Kernel reviews
+                         are Opus-only: auto/neon are rejected (exit 2); never routed to Gemini.
                          Per job: "reviewModel" wins over the CLI default.
   --allow-kernel         implement jobs may touch scripts/kernel-manifest.json / src/server/kernel/** files. Without it
                          (or --kernel-review), such a job fails KERNEL_MANIFEST_VIOLATION <files> before any merge (branch
@@ -453,6 +453,8 @@ Exit: 0 all clean; ${HANDOFF_EXIT_CODE} if the only failures are handoffs; ${USA
 // ---------------------------------------------------------------------------------------------
 
 function choice(flag, value, choices) {
+  if (choices === REVIEW_MODEL_CHOICES && !choices.includes(value))
+    throw new KovoDispatchUsageError(`${flag} must be opus (got ${JSON.stringify(value)}): kernel reviews are Opus-only`)
   if (!choices.includes(value)) throw new KovoDispatchUsageError(`${flag} must be one of ${choices.join('|')} (got ${JSON.stringify(value)})`)
   return value
 }
@@ -545,7 +547,7 @@ export function normalizeJob(raw, { baseDir = process.cwd(), where = 'job' } = {
     ...(raw.serviceTier !== undefined ? { serviceTier: raw.serviceTier } : {}),
     ...(raw.effort !== undefined ? { effort: raw.effort } : {}),
     ...(raw.reviewEffort !== undefined ? { reviewEffort: raw.reviewEffort } : {}), // R3-05 Opus reviewer effort only
-    ...(raw.reviewModel !== undefined ? { reviewModel: raw.reviewModel } : {}), // R3-05 reviewer router (auto|opus|neon)
+    ...(raw.reviewModel !== undefined ? { reviewModel: raw.reviewModel } : {}), // R3-05 reviewer (Opus-only)
     ...(mergePriority !== undefined ? { mergePriority } : {}),
     ...(drum !== undefined ? { drum } : {}), // value-stream drum a high ticket feeds (merge-train-drum.mts)
     ...(priority !== undefined ? { priority } : {}),
