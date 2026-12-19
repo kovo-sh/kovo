@@ -20,7 +20,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 
-import { hostPath } from '../scripts/lib/gate-unit-cache-host-paths.mts'
+import { admitFlock, hostPath } from '../scripts/lib/gate-unit-cache-host-paths.mts'
 import { entries, twin, type Twin } from './helpers/gate-unit-tracer-fixture.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2b4-'))
@@ -118,6 +118,35 @@ spawnSync('flock', [join(mkdtempSync(join(process.env.KOVO_TMPDIR, 'lock-')), 'l
     })
   },
 )
+
+test('admitFlock admits only one descriptor positional; option values are their own tokens', () => {
+  for (const ok of [
+    ['3'],
+    ['-n', '-E', '75', '3'],
+    ['-w', '1.5', '-s', '9'],
+    ['--wait=2', '-u', '4'],
+    ['-x', '3'],
+  ]) {
+    assert.equal(admitFlock(ok), true, ok.join(' '))
+  }
+  // More than one positional is util-linux's `<file> <command>` form: a lock file opened relative to cwd + a PATH lookup.
+  for (const bad of [
+    ['3', '4'],
+    ['-n', '3', '4'],
+    ['-E', '75', '3', '1'],
+    [],
+    ['-n'],
+    ['-w'],
+    ['-w', 'x', '3'],
+    ['-w', '5'],
+    ['--wait=x', '3'],
+    ['lockfile'],
+    ['-c', 'true', '3'],
+    ['--version'],
+  ]) {
+    assert.equal(admitFlock(bad), false, bad.join(' '))
+  }
+})
 
 test(
   '/proc runtime facts are cacheable and /proc/version is keyed by its bytes',
