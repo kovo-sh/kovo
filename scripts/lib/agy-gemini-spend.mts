@@ -13,7 +13,13 @@
 import { accountQuota, agyAccountGroups } from './agy-account-groups.mts'
 import type { AgyNodeRecord } from './agy-node-registry.mts'
 import { isGeminiGroup } from './pool-capabilities.mts'
-import { accountSpend, compareSpend, rankBySpend, spendFromLeft, spendSummary } from './quota-spend.mts'
+import {
+  accountSpend,
+  compareSpend,
+  rankBySpend,
+  spendFromLeft,
+  spendSummary,
+} from './quota-spend.mts'
 import type { SpendReading, SpendSummary } from './quota-spend.mts'
 
 const isObj = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object'
@@ -24,7 +30,8 @@ function pinoReadingsByNode(doc: unknown): Map<string, SpendReading[]> {
   if (!isObj(doc) || !Array.isArray(doc.readings) || !Array.isArray(doc.nodeAccounts)) return out
   const nodeOf = new Map<unknown, string>()
   for (const e of doc.nodeAccounts as unknown[])
-    if (isObj(e) && typeof e.node === 'string' && e.account !== undefined) nodeOf.set(e.account, e.node)
+    if (isObj(e) && typeof e.node === 'string' && e.account !== undefined)
+      nodeOf.set(e.account, e.node)
   for (const r of doc.readings as unknown[]) {
     if (!isObj(r) || typeof r.window !== 'string') continue
     if (r.group !== undefined && !isGeminiGroup(r.group)) continue

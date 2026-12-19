@@ -56,7 +56,15 @@ type SeriesOpts = {
  * at `pace` %/h; resetAt jittered by up to ±40 s per reading (the live file's countdown drift).
  */
 function series(o: SeriesOpts): SpendReading[] {
-  const { left, pace, resetAt, fromH = 6, everyMin = 15, window = 'weekly', group = 'Gemini Models' } = o
+  const {
+    left,
+    pace,
+    resetAt,
+    fromH = 6,
+    everyMin = 15,
+    window = 'weekly',
+    group = 'Gemini Models',
+  } = o
   const lastAt = o.lastAt ?? (o.now ?? NOW) - 6 * 60_000
   const out: SpendReading[] = []
   const n = Math.floor((fromH * 60) / everyMin)
@@ -140,11 +148,24 @@ test("today: worker-1's expiring 10% wins, worker-0 is marked running dry, worke
 test('jittered resetAt is one reset window (±1 h); another reset window is never part of the pace', () => {
   const reset = NOW + 30 * H
   const rows = series({ left: 40, pace: 1, resetAt: reset, fromH: 5 })
-  const parsed = rows.map(r => ({ at: Date.parse(String(r.at)), resetAt: Date.parse(String(r.resetAt)) }))
+  const parsed = rows.map(r => ({
+    at: Date.parse(String(r.at)),
+    resetAt: Date.parse(String(r.resetAt)),
+  }))
   assert.ok(new Set(rows.map(r => r.resetAt)).size > 5, 'the fixture really jitters')
-  assert.equal(currentResetWindow(parsed).length, rows.length, 'every jittered reading is the same window')
+  assert.equal(
+    currentResetWindow(parsed).length,
+    rows.length,
+    'every jittered reading is the same window',
+  )
   // The previous week's window (resetAt 7 d earlier) and a reading 2 h off are left out.
-  const old = series({ left: 3, pace: 4, resetAt: reset - 168 * H, lastAt: NOW - 5.5 * H, fromH: 3 })
+  const old = series({
+    left: 3,
+    pace: 4,
+    resetAt: reset - 168 * H,
+    lastAt: NOW - 5.5 * H,
+    fromH: 3,
+  })
   const off = {
     at: iso(NOW - 2 * H),
     group: 'Gemini Models',
@@ -153,7 +174,10 @@ test('jittered resetAt is one reset window (±1 h); another reset window is neve
     resetAt: iso(reset - 2 * H),
   }
   const s = accountSpend([...old, off, ...rows], NOW)
-  assert.ok(Math.abs(s.pacePctPerHour! - 1) < 0.01, `pace from this window only (${s.pacePctPerHour})`)
+  assert.ok(
+    Math.abs(s.pacePctPerHour! - 1) < 0.01,
+    `pace from this window only (${s.pacePctPerHour})`,
+  )
   assert.equal(s.leftPct, 40)
   assert.equal(s.windows[0]!.paceReadings, rows.length)
 })
@@ -207,7 +231,13 @@ test('unknown pace: within 3 h of reset with ≥ 5% left counts as full; else % 
 })
 
 test('a passed reset counts as refilled (100%, pace unknown, next reset a window on)', () => {
-  const rows = series({ left: 2, pace: 3, resetAt: NOW - 30 * 60_000, lastAt: NOW - 2 * H, fromH: 4 })
+  const rows = series({
+    left: 2,
+    pace: 3,
+    resetAt: NOW - 30 * 60_000,
+    lastAt: NOW - 2 * H,
+    fromH: 4,
+  })
   const s = accountSpend(rows, NOW)
   assert.equal(s.status, 'unknown')
   assert.equal(s.leftPct, 100)
@@ -260,7 +290,11 @@ test('ties: most % left, then fewer rooms, then more free memory; no reading bet
 
 const SECRET = (node: string) => `secret-${node}@private.invalid` // nodeAccounts values: must never surface
 
-function record(node: string, geminiRemainingPct: number | null, o: Partial<AgyNodeRecord> = {}): AgyNodeRecord {
+function record(
+  node: string,
+  geminiRemainingPct: number | null,
+  o: Partial<AgyNodeRecord> = {},
+): AgyNodeRecord {
   return {
     node,
     online: true,
@@ -297,7 +331,14 @@ function fakeStore(records: readonly AgyNodeRecord[], history: unknown): AgyNode
 }
 
 function place(store: AgyNodeStore): AgyPlacement {
-  return placeAgyJob({ key: 'stream-a', pool: 'auto', localPin: null, store, moveSession: false, ErrorClass: Error })
+  return placeAgyJob({
+    key: 'stream-a',
+    pool: 'auto',
+    localPin: null,
+    store,
+    moveSession: false,
+    ErrorClass: Error,
+  })
 }
 
 const candidatesOf = (p: AgyPlacement) => {
@@ -349,17 +390,26 @@ test('accountGroup siblings share readings; non-Gemini groups never bind', () =>
   // `b` has no readings of its own but draws on `a`'s pool (expiring spare); `c`'s Claude rows would make it dry.
   assert.deepEqual(candidatesOf(place(fakeStore(records, history))), ['a', 'b'])
   const cOnly = [records[2]!, record('d', 50)]
-  assert.deepEqual(candidatesOf(place(fakeStore(cOnly, history))), ['c'], 'c ranks on its Gemini rows only')
+  assert.deepEqual(
+    candidatesOf(place(fakeStore(cOnly, history))),
+    ['c'],
+    'c ranks on its Gemini rows only',
+  )
 })
 
 test('graceful fallback: absent or malformed pino-quota-history.json ranks by registry % left as before', t => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-gemini-spend-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const records = [record('n1', 30), record('n2', 70), record('n3', 70), record('n4', null)]
-  writeFileSync(join(dir, 'agy-nodes.json'), JSON.stringify({ updatedAt: iso(Date.now()), nodes: records }))
+  writeFileSync(
+    join(dir, 'agy-nodes.json'),
+    JSON.stringify({ updatedAt: iso(Date.now()), nodes: records }),
+  )
   const env = {
     HOME: dir,
-    KOVO_COMPUTE_POOL: JSON.stringify({ nodes: records.map(r => ({ name: r.node, host: `${r.node}.invalid` })) }),
+    KOVO_COMPUTE_POOL: JSON.stringify({
+      nodes: records.map(r => ({ name: r.node, host: `${r.node}.invalid` })),
+    }),
   }
   const store = openAgyNodeStore({ env, stateDir: dir })
   const expectFallback = (label: string) => {
@@ -387,13 +437,29 @@ test('graceful fallback: absent or malformed pino-quota-history.json ranks by re
 test('privacy: nodeAccounts account values never reach the placement, its reason, or console output', t => {
   const now = Date.now()
   const live = accounts(now)
-  const records = [record('kovo-worker-0', 52), record('kovo-worker-1', 10.43), record('kovo-worker-2', 81)]
-  const history = historyDoc({ 'kovo-worker-0': live.worker0, 'kovo-worker-1': live.worker1, 'kovo-worker-2': [] })
+  const records = [
+    record('kovo-worker-0', 52),
+    record('kovo-worker-1', 10.43),
+    record('kovo-worker-2', 81),
+  ]
+  const history = historyDoc({
+    'kovo-worker-0': live.worker0,
+    'kovo-worker-1': live.worker1,
+    'kovo-worker-2': [],
+  })
   const logged: string[] = []
   for (const m of ['log', 'info', 'warn', 'error', 'debug'] as const)
     t.mock.method(console, m, (...args: unknown[]) => logged.push(args.map(String).join(' ')))
-  const stderr = t.mock.method(process.stderr, 'write', (chunk: unknown) => (logged.push(String(chunk)), true))
-  const stdout = t.mock.method(process.stdout, 'write', (chunk: unknown) => (logged.push(String(chunk)), true))
+  const stderr = t.mock.method(
+    process.stderr,
+    'write',
+    (chunk: unknown) => (logged.push(String(chunk)), true),
+  )
+  const stdout = t.mock.method(
+    process.stdout,
+    'write',
+    (chunk: unknown) => (logged.push(String(chunk)), true),
+  )
   let out: AgyPlacement
   try {
     out = place(fakeStore(records, history))
@@ -402,7 +468,8 @@ test('privacy: nodeAccounts account values never reach the placement, its reason
     stdout.mock.restore()
   }
   const surfaced = `${JSON.stringify(out)}\n${logged.join('\n')}`
-  for (const r of records) assert.ok(!surfaced.includes(SECRET(r.node)), `account value of ${r.node} leaked`)
+  for (const r of records)
+    assert.ok(!surfaced.includes(SECRET(r.node)), `account value of ${r.node} leaked`)
   assert.ok(!surfaced.includes('private.invalid'))
   assert.deepEqual(candidatesOf(out), ['kovo-worker-1'])
 })
