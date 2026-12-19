@@ -1,3 +1,4 @@
+// @live-state: migrates a temp copy of the local .kovo smoke DB when one is present
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs'

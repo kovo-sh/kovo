@@ -75,6 +75,7 @@ import {
   acquireQueueLock, queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, trainPush,
 } from './lib/merge-train-queue.mjs'
 import { attemptRedRevert, defaultRedRevertDeps, readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert.mts'
+import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
@@ -476,14 +477,11 @@ export function extractBranchSegment(output, branch) {
 
 /** worker-gate.sh `FAILED: <label>` -> stable check id + suggested fix commands. */
 const CHECK_RULES = [
-  { re: /^function growth/i, check: 'check-function-growth' },
   { re: /^contract-change/i, check: 'contract-change' },
   { re: /^unwired-export/i, check: 'check-unwired' },
   { re: /^typecheck/i, check: 'typecheck' },
   { re: /^fast behavioral suites/i, check: 'test_failure' },
   { re: /^verdict-flip/i, check: 'verdict-flip' },
-  { re: /^test-shape/i, check: 'check-test-shape' },
-  { re: /^clone /i, check: 'check-clones' },
   { re: /^production dependency/i, check: 'check-prod-deps' },
 ]
 
@@ -518,13 +516,6 @@ function failingTestFiles(text) {
 function suggestedFixes(check, { base, text, worktree, branch }) {
   const inWt = (cmd) => (worktree ? `(cd ${shellQuote(worktree)} && ${cmd})` : cmd)
   switch (check) {
-    case 'check-function-growth': {
-      const cmds = [inWt('node scripts/check-function-growth.ts --suggest --json')]
-      if (/fingerprint|path-moves|ledger/i.test(text)) {
-        cmds.unshift(inWt(`node scripts/refresh-ledger-fingerprints.ts --only-changed --base ${base}`))
-      }
-      return cmds
-    }
     case 'contract-change': return [inWt(`node scripts/check-contract-change.ts --base ${base}`)]
     case 'verdict-flip': return [inWt(`node scripts/check-verdict-flip.ts --base ${base}`)]
     case 'check-unwired': return [inWt('node scripts/check-unwired.ts --json')]
@@ -968,6 +959,7 @@ export function collectStatus(opts) {
     landingPushBlocked: readLandingPushIncident(p.dir), // LANDING_PUSH_BLOCKED: origin refuses landings (halted)
     forceLand: readForceLandRows(p.dir), // operator force-landings (merge-train-force-land.mts `force-land.jsonl`)
     redRevert: readRedRevertRecord(p.dir), // last red-revert attempt (RED_REVERT_REVERTED / RED_REVERT_FAIL_CLOSED)
+    ciRed: collectCiRedStatus(process.env), // GitHub red never locks main: newest ci_red_no_lock / lock retirement
     criticalLane: readCriticalLaneRecord(p.dir), // last critical-lane run (CRITICAL_LANE start / land)
     fastLaneWait: readFastLaneWait(p.dir), // a live --fast-lane waiting for the running batch (consumers yield)
     lastClaim: queueDoc.lastClaim ?? null, // the last claim's lane + oldest-normal rider (merge-train-priority.mts)
@@ -1004,6 +996,7 @@ function printStatus(s) {
   const redRevert = redRevertStatusLine(s.redRevert)
   if (redRevert) lines.push(redRevert)
   lines.push(...forceLandStatusLines(s.forceLand))
+  lines.push(...ciRedStatusLines(s.ciRed))
   lines.push(...criticalLaneStatusLines(s.criticalLane))
   const fastLaneWait = fastLaneWaitStatusLine(s.fastLaneWait)
   if (fastLaneWait) lines.push(fastLaneWait)

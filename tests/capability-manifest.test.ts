@@ -396,7 +396,7 @@ test('diffCapabilityManifests flags removed capabilities for Contract-change rev
   assert.deepEqual(diff.added, [])
 })
 
-// The live-repo unwired-export / runtime import-cycle / ARCHITECTURE.md citation ratchet (zero
+// The live-repo unwired-export / runtime import-cycle ratchet (zero
 // proof-kernel cycle) is asserted on the single live `runUnwiredCheck` walk in
 // tests/suite-gate-scoping-and-reachability.test.ts ("live repo check-unwired passes ...").
 

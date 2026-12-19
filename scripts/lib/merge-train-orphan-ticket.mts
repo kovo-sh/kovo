@@ -9,6 +9,7 @@ import { isAutofixOwnedLeasePath } from './dispatch-lease-rules.mts'
 import { dispatchStreamOf } from './merge-train-stream-key.mts'
 import { entryPriority, type TicketPriority } from './merge-train-priority.mts'
 import type { QueueEntry, TicketLease } from './merge-train-orphan-sweep.mts'
+import type { DerivedLeaseSource, LeaseSource } from './merge-train-lease-source.mts'
 
 export type TicketLeaseRead =
   | { readonly kind: 'lease'; readonly lease: TicketLease | null }
@@ -21,7 +22,10 @@ export type TicketLeaseRead =
  * malformed record, or one holding only such entries, is `invalid` (never run unleased). Absent / null = unleased.
  */
 export function recordedLease(entry: Pick<QueueEntry, 'lease'>): TicketLeaseRead {
-  const l = entry.lease
+  return replayableLease(entry.lease)
+}
+
+function replayableLease(l: TicketLease | null | undefined): TicketLeaseRead {
   if (l === null || l === undefined) return { kind: 'lease', lease: null }
   const globsOk =
     Array.isArray(l?.globs) && l.globs.length > 0 && l.globs.every(g => typeof g === 'string' && g)
@@ -39,22 +43,32 @@ export type OrphanTicket =
   | {
       readonly kind: 'dispatchable'
       readonly stream: string
-      readonly lease: TicketLease | null
+      /** The owner's recorded lease, or the sweep's derived repair scope (typed: never stored as `lease`). */
+      readonly lease: LeaseSource | null
       readonly mergePriority: TicketPriority
     }
   | { readonly kind: 'unpreparable'; readonly reason: string }
 
-/** A ticket kovo-dispatch would reject (or repair on another branch) is `unpreparable`, never a doomed spawn. */
-export function orphanTicket(entry: QueueEntry): OrphanTicket {
+/**
+ * A ticket kovo-dispatch would reject (or repair on another branch) is `unpreparable`, never a doomed spawn. `derived`
+ * (merge-train-orphan-derived-lease.mts) is an unleased ticket's repair scope; null = the ticket's recorded lease.
+ */
+export function orphanTicket(entry: QueueEntry, derived: DerivedLeaseSource | null): OrphanTicket {
   const target = dispatchStreamOf(entry)
   if (!target.ok) return { kind: 'unpreparable', reason: `undispatchable orphan: ${target.reason}` }
-  const lease = recordedLease(entry)
-  if (lease.kind === 'invalid') return { kind: 'unpreparable', reason: lease.reason }
+  const read = replayableLease(derived ?? entry.lease)
+  if (read.kind === 'invalid') return { kind: 'unpreparable', reason: read.reason }
+  const lease: LeaseSource | null =
+    read.lease === null
+      ? null
+      : derived
+        ? { ...derived, ...read.lease }
+        : { kind: 'owner', ...read.lease }
   let mergePriority: TicketPriority
   try {
     mergePriority = entryPriority(entry)
   } catch (err) {
     return { kind: 'unpreparable', reason: err instanceof Error ? err.message : String(err) }
   }
-  return { kind: 'dispatchable', stream: target.stream, lease: lease.lease, mergePriority }
+  return { kind: 'dispatchable', stream: target.stream, lease, mergePriority }
 }

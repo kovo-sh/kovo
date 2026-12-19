@@ -26,7 +26,7 @@ import { identityEnv, mergeGateCmd } from './merge-batch-landing.mts'
 import { gateCacheKey, lookupGateCache, recordGatePass } from './gate-tree-cache.mts'
 import { ownSelectionMiss, resolveAttestedGate } from './pre-enqueue-tree-attestation.mts'
 import { createTipPlans, type TipPlans, withTipPlan } from './merge-tip-plan.mts'
-import { recordMergeGatePassReceipt } from './merge-gate-pass-receipt.mts'
+import { receiptSuites, recordMergeGatePassReceipt } from './merge-gate-pass-receipt.mts'
 import {
   type FastImpactPlan,
   type FastImpactRequest,
@@ -48,7 +48,6 @@ import {
 } from './gate-priority-lane.mts'
 
 type Env = NodeJS.ProcessEnv
-type Spawn = typeof spawnSync
 const SCRIPT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const SCHEDULER = join(SCRIPT_DIR, 'pool-scheduler.mjs')
 export const REMOTE_UNREACHABLE = INFRA_FAULT_EXIT
@@ -119,7 +118,10 @@ interface PlacementWaitOpts {
 }
 const placement = (await import(new URL('./merge-gate-placement.mjs', import.meta.url).href)) as {
   parsePickDecision(stdout: unknown): PickDecision
-  pickWithBoundedWait(pickOnce: () => PickDecision, o: PlacementWaitOpts): Promise<PickDecision>
+  pickWithBoundedWait(
+    pickOnce: () => PickDecision | Promise<PickDecision>,
+    o: PlacementWaitOpts,
+  ): Promise<PickDecision>
   startLeaseHeartbeat(
     id: string,
     o: { renew?: RenewLease | undefined; tag: string; log: (m: string) => void },
@@ -153,6 +155,11 @@ const scheduler = (await import(new URL('../pool-scheduler.mjs', import.meta.url
   loadPoolConfig(): PoolNode[]
   resolveProfile(jobKind: string): { cores: number }
   probePool(o: { nodes: readonly PoolNode[] }): Promise<{ nodes: PoolNode[] }>
+  pickWithLeases(
+    state: { nodes: readonly PoolNode[] },
+    o: { job: string; leasePid: number; nodeName?: string; excludeNode?: string },
+    leaseOpts: { store?: object },
+  ): { decision: NodeDecision; lease: { id: string } | null }
   selectNode(
     nodes: readonly PoolNode[],
     jobKind: string,
@@ -168,6 +175,9 @@ type Transact = (o: {
 }) => { decision: NodeDecision; lease: { id: string } | null }
 const leasesLib = (await import(new URL('./pool-leases.mjs', import.meta.url).href)) as {
   transactPlacement: Transact
+  releasePlacementLease(id: string): unknown
+  leasesDisabled(): boolean
+  createMemoryLeaseStore(): object
   withContainerReservations(
     nodes: readonly PoolNode[],
     leases: readonly object[],
@@ -175,32 +185,39 @@ const leasesLib = (await import(new URL('./pool-leases.mjs', import.meta.url).hr
   ): PoolNode[]
 }
 
+/** `<Name>: <first message line>` of a caught error (stderr telemetry). */
+const errorText = (err: unknown): string => {
+  const e = err as Error | undefined
+  return `${e?.name || 'Error'}: ${String(e?.message ?? err).split('\n')[0]}`
+}
+
 /**
  * Pick a merge-gate pool node: a parsePickDecision() decision `{ action, host, leaseId, reason, bestNode, ... }`.
  * `node` pins the pick to one pool node, `excludeNode` skips one (name or ssh host). `host` is '' unless a remote
  * node was placed; `leaseId` is the placement lease pool-scheduler recorded (the caller MUST releasePoolLease it).
- * A missing scheduler is a non-transient wait.
+ * In-process: the `pick --json` CLI's own probePool + pickWithLeases, owned by this process (no node child per
+ * pick); a ledger-off run gets a fresh process-local store per pick, as each CLI child had. A config / probe throw is
+ * reported and is a `pool_scheduler_failed` wait.
  */
-export function pickPoolHost(
-  repo: string,
-  run: Spawn = spawnSync,
-  { node = '', excludeNode = '' }: { node?: string; excludeNode?: string } = {},
-): PickDecision {
-  if (!existsSync(SCHEDULER))
-    return { ...parsePickDecision('{}'), reason: 'pool_scheduler_missing' }
-  const pin = [
-    ...(node ? ['--node-name', node] : []),
-    ...(excludeNode ? ['--exclude-node', excludeNode] : []),
-  ]
-  const argv = [SCHEDULER, 'pick', '--job', 'merge-gate', '--json', ...pin]
-  const r = run(process.execPath, argv, {
-    cwd: repo,
-    env: ensureKovoTmpEnv(),
-    encoding: 'utf8',
-    timeout: 20_000,
-  })
-  if (r?.stderr) process.stderr.write(r.stderr) // PLACE_SCORE / lease diagnostics stay in the merge log
-  return parsePickDecision(r?.stdout) // its scores -> the gate log GATE_PLACEMENT header
+export async function pickPoolHost({
+  node = '',
+  excludeNode = '',
+}: { node?: string; excludeNode?: string } = {}): Promise<PickDecision> {
+  try {
+    const state = await scheduler.probePool({ nodes: scheduler.loadPoolConfig() })
+    const pin = { ...(node ? { nodeName: node } : {}), ...(excludeNode ? { excludeNode } : {}) }
+    const leaseOpts = leasesLib.leasesDisabled()
+      ? { store: leasesLib.createMemoryLeaseStore() }
+      : {}
+    const pick = { job: 'merge-gate', leasePid: process.pid, ...pin }
+    const { decision, lease } = scheduler.pickWithLeases(state, pick, leaseOpts)
+    const leaseId = lease ? { leaseId: lease.id } : {}
+    // The CLI's JSON line: its scores -> the gate log GATE_PLACEMENT header.
+    return parsePickDecision(JSON.stringify({ job: 'merge-gate', ...decision, ...leaseId }))
+  } catch (err) {
+    say(`merge-batch: pool-scheduler pick failed (${errorText(err)})`)
+    return { ...parsePickDecision('{}'), reason: 'pool_scheduler_failed' }
+  }
 }
 
 /**
@@ -272,26 +289,18 @@ export async function placeHeadlessRescue({
       JSON.stringify({ ...decision, ...(lease ? { leaseId: lease.id } : {}) }),
     )
   } catch (err) {
-    const e = err as Error | undefined
-    say(
-      `merge-batch: headless rescue failed (${e?.name || 'Error'}: ${String(e?.message ?? err).split('\n')[0]})`,
-    )
+    say(`merge-batch: headless rescue failed (${errorText(err)})`)
     return { ...parsePickDecision('{}'), reason: 'headless_rescue_failed' }
   }
 }
 
-/** Release a pool-scheduler placement lease (best-effort: a failed release only warns; leases also expire). */
-export function releasePoolLease(repo: string, leaseId: string, run: Spawn = spawnSync): void {
-  if (!leaseId) return
-  const argv = [SCHEDULER, 'release', '--lease-id', leaseId, '--json']
-  const r = run(process.execPath, argv, {
-    cwd: repo,
-    env: ensureKovoTmpEnv(),
-    encoding: 'utf8',
-    timeout: 20_000,
-  })
-  if (r?.status !== 0)
-    say(`merge-batch: warning: pool lease ${leaseId} release exited ${r?.status}`)
+/** Release a pool-scheduler placement lease in-process (best-effort: a failed release only warns; leases also expire). */
+export function releasePoolLease(leaseId: string): void {
+  try {
+    if (leaseId) leasesLib.releasePlacementLease(leaseId)
+  } catch (err) {
+    say(`merge-batch: warning: pool lease ${leaseId} release failed (${errorText(err)})`)
+  }
 }
 
 /**
@@ -383,7 +392,6 @@ export interface DefaultGateOpts {
   readonly buildCache?: BuildCache | null
 }
 export interface DefaultGateIo {
-  readonly spawnSync?: Spawn
   readonly runLogged?: typeof runLogged
   readonly sleep?: (ms: number) => Promise<void>
   readonly now?: () => number
@@ -428,7 +436,7 @@ export type GateResult = (GateOutcome | ShardedGateResult) & {
  * Every placement is a leased pool-scheduler pick (bounded re-pick on transient capacity waits): bisect pins and `local`
  * halves pick on their pinned node (`--node-name`; an unplaceable remote pin re-picks unpinned); leases are renewed every
  * 60s while a remote or scheduler-held local gate runs and always released (lib/merge-gate-placement.mjs).
- * io (tests): { spawnSync, runLogged } replace the pool-scheduler pick/release and gate process runners; { sleep, now,
+ * io (tests): { runLogged } replaces the gate process runner (picks / releases run in-process); { sleep, now,
  * renewLease } replace the placement-wait clock / lease renewal. io.planned.shardedGate (runBatch: lib/remote-sharded-gate.mts)
  * shards every gate of every fast-suite lane (decided once on the merged tip) over the headless nodes with shard
  * headroom; with none, its shard 1 runs on this gate's own placement (`placeFirst`: a solo fan-out / bisect pin, a
@@ -438,7 +446,6 @@ export function makeDefaultGate(
   opts: DefaultGateOpts,
   io: DefaultGateIo = {},
 ): (req: GateRequest) => Promise<GateResult> {
-  const runSync = io.spawnSync || spawnSync
   const runGate = io.runLogged || runLogged
   const customCmd = process.env.KOVO_MERGE_BATCH_GATE_CMD || ''
   const gateCmd = mergeGateCmd()
@@ -607,10 +614,13 @@ export function makeDefaultGate(
           placeMs,
         }
       }
-      if (sharded && !opts.dryRun) {
+      // A PASS receipt names the tip plan's selection: any lane for the sharded gate (it shipped exactly it), the full
+      // lane (the whole runnable inventory) for a solo / unsharded default gate; a custom gate command never.
+      if (!opts.dryRun && !customCmd) {
         const at = tipAt(req)
         const { label, branches = [] } = req
-        const suites = await tipPlans.shardedSuites(at, request)
+        const planned = await tipPlans.shardedSuites(at, request)
+        const suites = receiptSuites(sharded ? 'sharded' : 'single_node', planned)
         const receipt = recordMergeGatePassReceipt(
           { ...at, git: treeGit, label, branches, outcome: r, suites },
           process.env,
@@ -652,15 +662,15 @@ export function makeDefaultGate(
     const leases = new Set<string>()
     // One leased merge-gate pick (`pin`: { node, excludeNode }); `once` skips the bounded transient re-pick.
     const place = async (pin: { node?: string; excludeNode?: string }, once = false) => {
-      const pickOnce = () => pickPoolHost(opts.repo, runSync, pin)
+      const pickOnce = () => pickPoolHost(pin)
       const pick = once
-        ? pickOnce()
+        ? await pickOnce()
         : await pickWithBoundedWait(pickOnce, { sleep: io.sleep, now: io.now, tag: 'merge-batch' })
       if (pick.leaseId) leases.add(pick.leaseId)
       return pick
     }
     const drop = (id: string) => {
-      if (leases.delete(id)) releasePoolLease(opts.repo, id, runSync)
+      if (leases.delete(id)) releasePoolLease(id)
     }
     const dropAll = () => {
       for (const id of [...leases]) drop(id)

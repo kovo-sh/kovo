@@ -36,7 +36,7 @@
 #                            main-red-lock-ownership.mts); `none`: the caller saw no lock, so any lock on disk blocks
 #   --set-red-lock [reason]  Create external red-main lock file and exit 0
 #   --gate-cmd <cmd>         Override gate command (default: bash scripts/worker-gate.sh)
-#   --skip-ci-check          Skip querying GitHub Actions verify.yml status via gh
+#   --skip-ci-check          Skip querying GitHub Actions verify.yml status via gh (a warning only: never locks/blocks)
 #   --skip-kernel-review     Skip independent kernel review lane check (unit tests only)
 #   --no-warm-slot           Use a throw-away mktemp worktree instead of a warm merge slot
 #   --merge-lock <dir|off>   Shared merge lock (default: <git-common-dir>/kovo-dispatch-merge.lock)
@@ -422,13 +422,12 @@ elif [[ "$REMOTE_GATE_MODE" == "auto" ]] \
 fi
 unset _in_ci
 
-# Merge-train state (main-red.lock, merge-logs) and ci-auto-heal's per-run classifications: the `gate` / `ciHeal`
-# locations of the one resolver (scripts/lib/kovo-state-dir.mts) every merge-train writer and reader uses.
+# Merge-train state (main-red.lock, merge-logs): the `gate` location of the one resolver
+# (scripts/lib/kovo-state-dir.mts) every merge-train writer and reader uses.
 STATE_DIR="$(node "${SCRIPT_DIR}/lib/kovo-state-dir.mts" gate)" || { echo "merge-stream: state dir unresolved" >&2; exit 2; }
 LOCK_FILE="${STATE_DIR}/main-red.lock"
 # Every main-red.lock write / delete goes through the one ownership primitive (stable lockId, compare-and-clear).
 red_lock_cli() { node "${SCRIPT_DIR}/lib/main-red-lock-ownership.mts" "$@"; }
-CI_HEAL_STATE_DIR="$(node "${SCRIPT_DIR}/lib/kovo-state-dir.mts" ciHeal)" || { echo "merge-stream: ciHeal dir unresolved" >&2; exit 2; }
 
 json_escape() {
   local s="$1"
@@ -610,33 +609,17 @@ else
   setup_quiet_log "${STREAM_REF:-${BASE_REF}-clear-red-lock}"
 fi
 
-# ci_local_green_timeout <runId> <runAttempt>: exit 0 iff ci-auto-heal classified this exact run attempt
-# LOCAL_GREEN_CI_TIMEOUT (a pure GHA timeout whose timed-out test files all pass locally) or CI_ONLY (its failing
-# test files passed 3 merge-gate re-runs on our workers; ci-auto-heal dispatches a normal-priority repair).
-ci_local_green_timeout() {
-  node -e '
-    try {
-      const s = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
-      const c = s && s.runs && s.runs[process.argv[2]] && s.runs[process.argv[2]].classification;
-      const ok = c && (c.status === "LOCAL_GREEN_CI_TIMEOUT" || c.status === "CI_ONLY");
-      process.exit(ok && Number(c.runAttempt) === Number(process.argv[3]) ? 0 : 1);
-    } catch { process.exit(1) }
-  ' "${CI_HEAL_STATE_DIR}/ci-heal-state.json" "$1" "$2" 2>/dev/null
-}
-
-# 0. Query GitHub Actions verify.yml status on BASE_REF and auto-set main-red.lock on failure.
-#    (Identical for single-branch and --train mode.) Never lock on a GHA-only timeout whose test files
-#    pass locally: an unclassified failed run is first classified by `ci-auto-heal.mjs --check`.
+# 0. Query GitHub Actions verify.yml status on BASE_REF: a warning line only. GitHub red never locks main and never
+#    blocks a landing (only our own gates lock main); ci-auto-heal owns the heal and ledgers the red as ci_red_no_lock.
+#    Stale-SHA guard: judge the current HEAD's newest non-cancelled run when one exists, else the newest overall, and
+#    stay quiet on a failed run whose headSha is a strict ancestor of BASE_SHA (a newer commit supersedes it).
 if [[ "$CLEAR_RED_LOCK" -eq 0 && "$SKIP_CI_CHECK" != "1" ]]; then
   if command -v "$GH_BIN" >/dev/null 2>&1 || [[ -x "$GH_BIN" ]]; then
     set +e
-    ci_raw="$("$GH_BIN" run list --workflow verify.yml --branch "$BASE_REF" --event push --limit 10 --json conclusion,status,databaseId,headSha,createdAt,attempt 2>/dev/null)"
+    ci_raw="$("$GH_BIN" run list --workflow verify.yml --branch "$BASE_REF" --event push --limit 10 --json conclusion,status,databaseId,headSha,createdAt 2>/dev/null)"
     ci_rc=$?
     set -e
     if (( ci_rc == 0 )) && [[ -n "$ci_raw" ]]; then
-      # Stale-SHA guard: judge the current HEAD's newest non-cancelled run when one exists, else the
-      # newest non-cancelled run overall. A queued/in_progress run for HEAD (or any newer commit)
-      # supersedes an older failed run, so main is never re-locked on an already-fixed commit.
       ci_parsed="$(node -e '
         try {
           const runs = JSON.parse(process.argv[1]);
@@ -644,47 +627,16 @@ if [[ "$CLEAR_RED_LOCK" -eq 0 && "$SKIP_CI_CHECK" != "1" ]]; then
             const live = runs.filter((r) => r && r.conclusion !== "cancelled" && r.conclusion !== "skipped");
             live.sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
             const r = live.find((x) => x.headSha && x.headSha === process.argv[2]) || live[0];
-            const attempt = r && Number.isInteger(Number(r.attempt)) && Number(r.attempt) >= 1 ? Number(r.attempt) : 1;
-            if (r) console.log(`${r.status === "completed" ? r.conclusion || "" : ""}|${r.status || ""}|${r.databaseId || ""}|${r.headSha || ""}|${attempt}`);
+            if (r) console.log(`${r.status === "completed" ? r.conclusion || "" : ""}|${r.databaseId || ""}|${r.headSha || ""}`);
           }
         } catch {}
       ' "$ci_raw" "$BASE_SHA" 2>/dev/null || true)"
-      if [[ -n "$ci_parsed" ]]; then
-        IFS='|' read -r ci_conclusion ci_status ci_run_id ci_head_sha ci_attempt <<< "$ci_parsed"
-        # Never stamp the current BASE_SHA from an older failed run: when the failed run's headSha is a
-        # strict ancestor of BASE_SHA (a newer commit has no run yet / fixed it), do not lock. The lock
-        # records the failed run's own headSha (fallback BASE_SHA when gh omits it) and is written
-        # atomically (tmp + mv) with structured failed_jobs=/failed_tests= (repair dispatch) so readers never see a partial file.
-        ci_stale=0
-        if [[ -n "$ci_head_sha" && "$ci_head_sha" != "$BASE_SHA" ]] \
-          && git -C "$REPO_ROOT" merge-base --is-ancestor "$ci_head_sha" "$BASE_SHA" 2>/dev/null; then
-          ci_stale=1
-        fi
-        ci_local_green=0
-        if [[ "$ci_conclusion" == "failure" ]] && (( ci_stale == 0 )) && [[ "$ci_run_id" =~ ^[0-9]+$ ]]; then
-          if ! ci_local_green_timeout "$ci_run_id" "${ci_attempt:-1}" && [[ -f "${SCRIPT_DIR}/ci-auto-heal.mjs" ]]; then
-            # Not yet classified: let ci-auto-heal (the single classifier) re-run the failing test files locally.
-            KOVO_GATE_STATE_DIR="$STATE_DIR" KOVO_CI_HEAL_STATE_DIR="$CI_HEAL_STATE_DIR" KOVO_GH_BIN="$GH_BIN" \
-              node "${SCRIPT_DIR}/ci-auto-heal.mjs" --check --json --root "$REPO_ROOT" --branch "$BASE_REF" >/dev/null 2>&1 || true
-          fi
-          ci_local_green_timeout "$ci_run_id" "${ci_attempt:-1}" && ci_local_green=1
-        fi
-        if (( ci_local_green == 1 )); then
-          echo "merge-stream: notice — CI run #${ci_run_id} failed only on GitHub runners (LOCAL_GREEN_CI_TIMEOUT / CI_ONLY); not locking main" >&2
-          # Clear only a CI-sourced lock (source=ci_check|ci_auto_heal) for this run: the primitive checks the writer,
-          # so a manual hold or merge_batch_main_red lock whose reason quotes the run stays.
-          red_lock_cli clear --file "$LOCK_FILE" --ci-run "$ci_run_id" >/dev/null 2>&1 || true
-        elif [[ "$ci_conclusion" == "failure" ]] && (( ci_stale == 0 )); then
-          ci_reason="CI verify.yml run #${ci_run_id:-unknown} concluded failure on ${BASE_REF}"
-          # refresh-own: create, or re-stamp a CI lock (ci_check | ci_auto_heal) keeping its lockId (red-revert's and
-          # ci-auto-heal's --clear-red-lock-if stay valid); a manual hold or merge_batch_main_red lock stays byte-identical.
-          { printf 'locked_at=%s\nbase=%s\nsha=%s\nreason=%s\nsource=ci_check\n' \
-              "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$BASE_REF" "${ci_head_sha:-$BASE_SHA}" "$ci_reason"
-            node "${SCRIPT_DIR}/lib/merge-train-queue.mjs" red-lock-fields --run "${ci_run_id:-}" --gh "$GH_BIN" || true
-          } | red_lock_cli stamp --file "$LOCK_FILE" --mode refresh-own >/dev/null
-        elif [[ "$ci_conclusion" == "failure" ]]; then
-          echo "merge-stream: notice — ignoring failed CI run #${ci_run_id:-unknown} on older commit ${ci_head_sha:0:8} (ancestor of ${BASE_SHA:0:8})" >&2
-        fi
+      IFS='|' read -r ci_conclusion ci_run_id ci_head_sha <<< "$ci_parsed"
+      if [[ "${ci_conclusion:-}" == "failure" ]] && ! { [[ -n "$ci_head_sha" && "$ci_head_sha" != "$BASE_SHA" ]] \
+          && git -C "$REPO_ROOT" merge-base --is-ancestor "$ci_head_sha" "$BASE_SHA" 2>/dev/null; }; then
+        ci_msg="merge-stream: warning — CI verify.yml run #${ci_run_id:-unknown} concluded failure on ${BASE_REF} (GitHub-only red: main not locked; ci-auto-heal owns the fix)"
+        echo "$ci_msg" >&2
+        if [[ "$ERR_FD" != "2" ]]; then echo "$ci_msg" >&"$ERR_FD"; fi
       fi
     else
       echo "merge-stream: notice — skipping CI check (gh unavailable/offline or no GitHub remote for '${BASE_REF}')" >&2
@@ -703,7 +655,7 @@ red_lock_identity() {
   if [[ -n "$ino" && -n "$sum" ]]; then printf '%s:%s' "$ino" "$sum"; fi
 }
 # BH20-02 parity with merge-batch.mjs isWaivedRedLock: --clear-red-lock waives ONLY the exact lock
-# (inode + content) observed at preflight. A lock created or rewritten later (CI failure, ci-auto-heal,
+# (inode + content) observed at preflight. A lock created or rewritten later (merge_batch_main_red,
 # --set-red-lock while the gate ran) is never waived and never removed.
 # --clear-red-lock-if pins the waiver to one lockId (one read: `identity` prints "<token> <inode>:<sha256>"); a lock
 # with another id (replaced since the caller read it) is not waived and blocks this run.
@@ -2316,8 +2268,8 @@ if ! fast_forward_base "$BASE_SHA" "$MERGED_SHA" "${STREAM_REF:-$BASE_REF}"; the
   exit 1
 fi
 
-# 7. Clear red-main lock ONLY after verifying green (KOVO_DEFER_RED_LOCK_CLEAR=1: the caller, e.g.
-#    ci-auto-heal, clears it itself only after its `git push` succeeds).
+# 7. Clear red-main lock ONLY after verifying green (KOVO_DEFER_RED_LOCK_CLEAR=1, e.g. ci-auto-heal: the waived lock
+#    stays for the gate that stamped it).
 LOCK_CLEARED="false"
 if (( CLEAR_RED_LOCK == 1 )) && [[ "${KOVO_DEFER_RED_LOCK_CLEAR:-0}" != "1" ]] && red_lock_clear_waived; then
   LOCK_CLEARED="true"

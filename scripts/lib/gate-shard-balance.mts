@@ -12,9 +12,11 @@
  * shard its explicit file list (`worker-gate.sh --shard k/K --shard-files <csv>`), so shards on unequally busy
  * nodes finish together instead of the busiest node setting the gate time.
  *
- * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`).
- * A missing or corrupt store is tolerated (every file then weighs the median: count balancing); files the
- * store does not know are estimated at the median of the known ones. Timings only steer placement, never
+ * Timings store: `<resolveKovoStatePath('gate')>/gate-test-timings.json` (`{ version: 1, files }`). Planners read
+ * it through `readPlacementTimings`: the checked-in seed, then this store, then the host's live EMA overlay
+ * (`fast-test-timings-live.mts`), minus deleted test files. A missing or corrupt layer is tolerated (no layer at
+ * all: every file weighs the median, count balancing); files no layer knows are estimated at the median of the
+ * known ones. Timings only steer placement, never
  * which files run: the partition is always an exact disjoint cover of the selection (checked by the caller).
  *
  * Harvest: run-fast-tests.sh prints one `GATE_FILE_MS {"tests/x.test.ts":123,...}` line per fast-test run;
@@ -27,6 +29,11 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import {
+  liveTimingsLocation,
+  readLiveTimings,
+  TIMINGS_SEED_REL,
+} from './fast-test-timings-live.mts'
 import { resolveKovoStatePath } from './kovo-state-dir.mts'
 
 export const GATE_TIMINGS_FILE = 'gate-test-timings.json'
@@ -39,15 +46,19 @@ const PLAYWRIGHT_UI_RE = /^tests\/(?:ux|fix)-[^/]+\.test\.ts$/
 export const SAFE_TEST_PATH_RE = /^tests\/[\w./-]+\.test\.ts$/
 /** worker-gate.sh `--shard k/K` in a gate command line. */
 const SHARD_SPEC_RE = /(?:^|\s)--shard\s+(\d+)\/(\d+)(?=\s|$)/g
+/** worker-gate.sh `--shard-role tests` (a test-only shard: worker-gate-roles.sh). */
+const SHARD_ROLE_TESTS_RE = /(?:^|\s)--shard-role\s+tests(?=\s|$)/
 
 /**
  * Whether a gate command typechecks, so its remote node needs the host's incremental tsc seeds (pool-scheduler
  * runRemoteGate): `worker-gate.sh --shard k/K` runs tsc on shard 1 only, so exactly one well-formed spec with
- * 1 < k <= K is a test-only shard. No spec, shard 1, or several / malformed specs ship the seeds (a seed only warms a
- * typecheck; it never decides a verdict).
+ * 1 < k <= K is a test-only shard, and so is any `--shard k/K --shard-role tests` shard (the gate's 0/K check shard
+ * owns tsc; worker-gate-roles.sh). No spec, shard 0 / 1 without the tests role, or several / malformed specs ship the
+ * seeds (a seed only warms a typecheck; it never decides a verdict).
  */
 export function gateCmdTypechecks(gateCmd: string): boolean {
   const specs = [...gateCmd.matchAll(SHARD_SPEC_RE)]
+  if (specs.length === 1 && SHARD_ROLE_TESTS_RE.test(gateCmd)) return false
   if (specs.length !== 1) return true
   const k = Number(specs[0]![1])
   const n = Number(specs[0]![2])
@@ -128,6 +139,25 @@ function writeStore(path: string, store: GateTimingStore): void {
 /** Known per-file wall times; a missing, unreadable, or malformed store yields an empty map (never throws). */
 export function readGateTimings(path: string): Map<string, number> {
   return readStore(path).files
+}
+
+/**
+ * Placement timings (every shard planner's input): the checked-in seed under `repoRoot`, overlaid by the gate store
+ * at `storePath`, overlaid by this host's live EMA overlay (`fast-test-timings-live.mts`; freshest wins), restricted
+ * to test files that still exist under `repoRoot`, so a deleted test never skews the unknown-file median.
+ */
+export function readPlacementTimings(
+  storePath: string,
+  repoRoot: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Map<string, number> {
+  const out = new Map(readGateTimings(join(repoRoot, TIMINGS_SEED_REL)))
+  for (const [file, ms] of readGateTimings(storePath)) out.set(file, ms)
+  const live = liveTimingsLocation(env)
+  if (live.kind === 'enabled')
+    for (const [file, ms] of readLiveTimings(live.path).files) out.set(file, ms)
+  for (const file of out.keys()) if (!existsSync(join(repoRoot, file))) out.delete(file)
+  return out
 }
 
 /** Learned shard-1 static-phase pre-load (summed per-file ms); 0 with no sharded history or a corrupt store. */

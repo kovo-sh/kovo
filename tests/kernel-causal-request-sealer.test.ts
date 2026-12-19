@@ -13,7 +13,7 @@ import type {
   WireBindingHmac,
   WireCredentialAtom,
 } from '../src/server/core/ports/kernel-host-ports.ts'
-import { settleCrossTenantDeltaRequest } from '../src/server/kernel/causal/adapters/authz-causal-bridge.ts'
+import { settleCrossTenantDeltaRequest } from '../src/server/kernel/causal/adapters/authz-causal-bridge-cross-tenant.ts'
 import type { HostDeltaMint } from '../src/server/kernel/causal/delta-witness.ts'
 import type { CodecPath } from '../src/server/kernel/causal/entity-binding.ts'
 import type {
@@ -163,6 +163,7 @@ function crossTenantDelta(): CrossTenantDeltaRequest {
     outsider: { exchangeId: id(3), tenancy: 'cross_tenant' },
     anon: id(6),
     victimTenancy: 'cross_tenant',
+    canaryCustody: { kind: 'owner_canary_veto' },
     anchor: { kind: 'owner_readback' },
     runWide: { priorRunExchanges: [], freshTenant: { kind: 'unattested' } },
   }
@@ -191,7 +192,9 @@ const intraTenant = (peerRole: 'outranks_actor' | 'same_rank' = 'outranks_actor'
 const browserExec = (frameBy = 'owner') =>
   ({
     family: 'browser_exec',
-    ledger: ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]),
+    // Gap 2A Blocker 2: a cited cross-tenant typed delta confirms alone (`standalone`), so the owner re-reads after the
+    // pre-probe control (CONTROL_FIRST, anchored on the baseline).
+    ledger: reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad(frameBy)]), id(4)),
     boundary: crossBoundary,
     sink,
     frame: { kind: 'app_origin_frame', frameLoad: id(6) },
@@ -922,7 +925,7 @@ describe('kernel.evaluateCausalProof: one id-addressed request per family', () =
   test('R3-05: an async poll never settles an authz delta below the authz bridge', () => {
     const cross = {
       ...asyncPoll(),
-      ledger: ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad('peer')]),
+      ledger: reReadBefore(ledgerOf([...deltaRaws('peer', 'attacker'), frameLoad('peer')]), id(4)),
     }
     rejected(
       kernel.evaluateCausalProof({ ...cross, boundary: crossBoundary }),

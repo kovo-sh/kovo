@@ -38,17 +38,16 @@ git log --no-merges --format='%h %s' <range> -- src scripts packages worker > "$
 git diff -w <range> -- <shard-paths> ':!**/*.test.*' ':!tests' > "$SCRATCH/delta-shard-<id>.diff"
 ```
 
-Dispatch **Lens A (`deltaShards`) with `--pool local`** (remote pool workers cannot see untracked local scratch files;
-`--pool` is a CLI flag, not a per-job DAG JSON field) alongside the `--pool auto` `--dag` batch
+Dispatch **Lens A (`deltaShards`) with `--pool remote`**, giving each shard job `"attach": ["$SCRATCH/delta-commits.txt", "$SCRATCH/delta-shard-<id>.diff"]` (remote workers cannot see untracked scratch files; `--pool local` fails closed with `LOCAL_POOL_DISABLED` on the devbox) alongside the `--pool auto` `--dag` batch
 ([`reference.md` §2](reference.md#2-batch-manifest--lens-prompt-contract)) while running Lens D locally (`$0`).
 
-| Lens                 | Pool           | Scope                                                                                                                              |
-| :------------------- | :------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
-| A (`delta`)          | `--pool local` | One seat per `deltaShards` entry — reads host-precomputed `$SCRATCH/delta-commits.txt` & `$SCRATCH/delta-shard-<id>.diff`          |
-| Subsystem (`lenses`) | `--pool auto`  | Every lens in `LENSES` (whole subsystem; inline changed-file summary in brief)                                                     |
-| Hotspots             | `--pool auto`  | Dedicated read-only lenses from `hotspotLenses` (top-2 P0/P1-density dirs from the ledger)                                         |
-| Sibling sweep        | `--pool auto`  | Covers `siblingSweeps` — every P0/P1 fixed since the last audit gets a whole-repo sweep for the same defect shape on its first hit |
-| D (soaks)            | `$0` CLI       | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
+| Lens                 | Pool                         | Scope                                                                                                                              |
+| :------------------- | :--------------------------- | :--------------------------------------------------------------------------------------------------------------------------------- |
+| A (`delta`)          | `--pool remote` + `"attach"` | One seat per `deltaShards` entry — reads its attached `delta-commits.txt` & `delta-shard-<id>.diff`                                |
+| Subsystem (`lenses`) | `--pool auto`                | Every lens in `LENSES` (whole subsystem; inline changed-file summary in brief)                                                     |
+| Hotspots             | `--pool auto`                | Dedicated read-only lenses from `hotspotLenses` (top-2 P0/P1-density dirs from the ledger)                                         |
+| Sibling sweep        | `--pool auto`                | Covers `siblingSweeps` — every P0/P1 fixed since the last audit gets a whole-repo sweep for the same defect shape on its first hit |
+| D (soaks)            | `$0` CLI                     | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
 
 - **`golden-arch` lens** (in `LENSES`): audits the 8 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 

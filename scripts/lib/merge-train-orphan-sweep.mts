@@ -66,6 +66,7 @@ import { clipBytes } from './kovo-dispatch-compact-output.mts'
 import { type OrphanTicket, orphanTicket } from './merge-train-orphan-ticket.mts'
 import { buildOrphanRepairBrief, orphanRepairLogTail } from './merge-train-orphan-brief.mts'
 import { recordDerivedLease, scopeOrphanTicket } from './merge-train-orphan-derived-lease.mts'
+import { leaseOriginOf, type LeaseSource } from './merge-train-lease-source.mts'
 import {
   branchHead,
   handOffMovedHead,
@@ -238,12 +239,19 @@ export function orphanDispatchManifest(o: {
   kernel: boolean
   /** A bounded gate-repair round (module doc: Route): Opus, whatever the kernel lane. */
   bounded: boolean
-  lease: TicketLease | null
+  /** Typed owner / derived source: a derived scope rides as `leaseOrigin` so it never lands as the owner's lease. */
+  lease: LeaseSource | null
   mergePriority: TicketPriority
 }) {
   const model = o.bounded ? BOUNDED_REPAIR_MODEL : o.kernel ? 'opus' : 'sol'
   const route = o.kernel ? { model, allowKernel: true } : { model }
-  const lease = o.lease ? { lease: [...o.lease.globs], allowLedgers: o.lease.allowLedgers } : {}
+  const lease = o.lease
+    ? {
+        lease: [...o.lease.globs],
+        allowLedgers: o.lease.allowLedgers,
+        leaseOrigin: leaseOriginOf(o.lease),
+      }
+    : {}
   const { mergePriority } = o
   return {
     jobs: [{ stream: o.stream, promptFile: o.promptFile, ...route, ...lease, mergePriority }],
@@ -538,7 +546,6 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
     if (!claim) continue
     // An unleased ticket repairs under a lease derived from its diff; an underivable one escalates (nothing spawns).
     const scope = scopeOrphanTicket(repo, entry)
-    const scoped = scope.kind === 'underivable' ? entry : scope.entry
     let marked = false
     try {
       let job: Omit<OrphanRepairJob, 'pid'>
@@ -551,15 +558,15 @@ export function sweepOrphanRepairs(deps: OrphanSweepDeps): OrphanRepairJob[] {
         }
         if (
           scope.kind === 'derived' &&
-          !withQueue(file, q => recordDerivedLease(q.entries, scope.entry))
+          !withQueue(file, q => recordDerivedLease(q.entries, entry.branch, scope.lease))
         )
           throw new Error('derived lease not recorded: the ticket moved or took a lease meanwhile')
-        const ticket = orphanTicket(scoped)
+        const ticket = orphanTicket(entry, scope.kind === 'derived' ? scope.lease : null)
         if (ticket.kind === 'unpreparable') {
           spendUnpreparable(entry, ticket.reason) // fails the same on every sweep: one spent round, surfaced once
           continue
         }
-        const prepared = prepareJob(scoped, ticket, dir, diff(entry.branch), env)
+        const prepared = prepareJob(entry, ticket, dir, diff(entry.branch), { env, repo, say })
         if (prepared.kind === 'escalate') {
           escalateOrphan(entry, prepared) // under the claim: concurrent sweepers escalate once
           continue
@@ -775,7 +782,7 @@ function prepareJob(
   ticket: Extract<OrphanTicket, { kind: 'dispatchable' }>,
   dir: string,
   kernelFiles: string[] | null,
-  env: Env,
+  io: { readonly env: Env; readonly repo: string; readonly say: (line: string) => void },
 ): { readonly kind: 'job'; readonly job: Omit<OrphanRepairJob, 'pid'> } | EscalateDecision {
   const { lease, mergePriority } = ticket
   let kernel = kernelFiles === null || kernelFiles.length > 0
@@ -787,8 +794,13 @@ function prepareJob(
       stream: ticket.stream,
       branch: entry.branch,
       lease: lease?.globs ?? null,
+      branchFiles: () => {
+        const files = changedFiles(io.repo, 'refs/heads/main', entry.sha) // merge-base(main, sha)..sha
+        return files === null ? { kind: 'unknown' } : { kind: 'known', files }
+      },
+      say: io.say,
       merge: { line: entry.reason, summary: entry.failure?.summary, logPath: entry.logPath },
-      isRedLock: kernelRepairBlock(env as NodeJS.ProcessEnv) !== null, // an unreadable lock counts as held
+      isRedLock: kernelRepairBlock(io.env as NodeJS.ProcessEnv) !== null, // an unreadable lock counts as held
       touchesKernel: kernel,
       priorRepairRounds: repairRounds(entry),
     })

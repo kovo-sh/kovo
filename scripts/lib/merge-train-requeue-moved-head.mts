@@ -25,7 +25,9 @@
  * A head that cannot be handed off is a `--status` ledger row (`<state>/dispatch-rejections.jsonl`), never silent.
  * `retry` says when it is tried again:
  *   - `next_push`: a fact of the head itself (a rewritten branch, a commit outside the ticket's lease, an invalid
- *     lease): surfaced ONCE per head (`movedHeadUnqueuedSha` on the ticket) and never retried until the head moves;
+ *     lease): surfaced ONCE per head (`movedHeadUnqueuedSha` on the ticket) and never retried until the head moves.
+ *     A rewrite the sweep's backstop finds is the orphan sweep's own (its requeue owns that head): one
+ *     `REQUEUE_MOVED_HEAD_COALESCED` line, never a `REQUEUE_MOVED_HEAD_FAILED` row;
  *   - `next_sweep_quiet`: `enqueueBranch` refused it (`ENQUEUE_REFUSED_*`: a pre-enqueue FAIL against the current main,
  *     an unreadable verdict row, the same sha in flight on a sibling, an operator park). Each of these clears with
  *     queue / main state, never with a push, so the head is retried every sweep; the refusal is reported once per
@@ -242,7 +244,18 @@ function markSurfaced(file: string, cur: QueueEntry, mark: Surfaced): void {
   })
 }
 
+/**
+ * A rewritten branch the sweep's own backstop (`by=orphan-sweep`) finds is the orphan sweep's rewrite (its repair
+ * rebases the ticket's branch): the sweep's own requeue owns that head, so it is coalesced, never a failure row.
+ */
+const coalescedWithOrphanSweep = (why: string, as: HandOffCaller) =>
+  as.kind === 'moved_head' && as.by === 'orphan-sweep' && why === 'branch_rewritten'
+
 function reportUnqueued(cur: QueueEntry, head: string | null, why: string, io: HandOffIo): void {
+  if (coalescedWithOrphanSweep(why, io.as)) {
+    io.say(`merge-train: REQUEUE_MOVED_HEAD_COALESCED branch=${cur.branch} by=orphan-sweep`)
+    return
+  }
   const at = new Date(io.nowMs).toISOString()
   const headTag = head !== null ? ` head=${short(head)}` : ''
   const orphan = io.as.kind === 'orphan_repair'

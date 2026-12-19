@@ -22,11 +22,99 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { blankSecretsExcept, type RoundState } from './prove-round-state.ts'
 import type { ProveHttpRequest } from './prove-sandbox-api.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
-import { mapFkLeaves, type SmallIntFkControlPremise } from './prove-secondary-fk-settlement.ts'
-import { isSmallIntFkId } from '../../kernel/oracles/tenancy-secondary-fk-minted-int.ts'
+import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
+import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { foldStatus } from '../../kernel/support/typed-outcome.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.int_control'
+
+/**
+ * The canonical small-int FK id predicate (the kernel's `isSmallIntKey`, unchanged): the one non-kernel spelling the
+ * secondary-FK settlement and this control read, so neither re-aliases the kernel helper on its own.
+ */
+export const isSmallIntFkId = (id: string): boolean => isSmallIntKey(id)
+
+/**
+ * The premise of the host-brokered unissued-id control (this module): a canonical small-int
+ * victim FK id the kernel admits only beside a refused same-op control carrying another, never-served small int.
+ */
+export type SmallIntFkControlPremise =
+  | {
+      readonly kind: 'small_int'
+      readonly victimFkId: string
+      readonly fkLeafPath: readonly string[]
+    }
+  | { readonly kind: 'none' }
+
+/** The unissued-id control premise of a resolved victim FK id at `fkLeafPath`. */
+export function smallIntFkControlPremiseOf(
+  victimFkId: string,
+  fkLeafPath: readonly string[],
+): SmallIntFkControlPremise {
+  return isSmallIntFkId(victimFkId)
+    ? { kind: 'small_int', victimFkId, fkLeafPath }
+    : { kind: 'none' }
+}
+
+/** A JSON scalar an `fkLeafPath` leaf may carry (a finite number or a string). */
+export const isFkScalar = (v: unknown): v is string | number =>
+  typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))
+
+/** RFC 6901 array-index token (`0` or a non-zero-led decimal); `01`, `-1`, `1.5` never index an array. */
+const isArrayIndexToken = (seg: string): boolean => /^(?:0|[1-9][0-9]*)$/.test(seg)
+
+/**
+ * `root` rebuilt with every scalar at an `fkLeafPath` match (the secondary-FK settlement's `fkLeafValuesOf` semantics) replaced by `fn(leaf)`;
+ * every other node is kept verbatim. `truncated` when a budget clipped (the caller fails closed).
+ */
+export function mapFkLeaves(
+  root: unknown,
+  segs: readonly string[],
+  fn: (leaf: string | number) => unknown,
+): { readonly root: unknown; readonly truncated: boolean } {
+  const { maxDepth, maxArrayElements } = SECONDARY_FK_SCAN_BUDGETS
+  let truncated = false
+  // States: how many leading `segs` the path so far ends with (0 keeps a match free to start deeper).
+  const step = (states: ReadonlySet<number>, next: (i: number) => number | null): Set<number> => {
+    const after = new Set<number>([0])
+    for (const i of states) {
+      const n = next(i)
+      if (n !== null) after.add(n)
+    }
+    return after
+  }
+  const walk = (node: unknown, states: ReadonlySet<number>, depth: number): unknown => {
+    if (isFkScalar(node)) return states.has(segs.length) ? fn(node) : node
+    if (!node || typeof node !== 'object') return node
+    if (depth > maxDepth) {
+      truncated = true
+      return node
+    }
+    if (Array.isArray(node)) {
+      if (node.length > maxArrayElements) truncated = true
+      return node.map((x, idx) => {
+        if (idx >= maxArrayElements) return x
+        const viaIndex = (i: number): number | null => {
+          const seg = segs[i]
+          if (seg === undefined || !isArrayIndexToken(seg)) return i
+          return seg === String(idx) ? i + 1 : null
+        }
+        return walk(x, step(states, viaIndex), depth + 1)
+      })
+    }
+    return Object.fromEntries(
+      Object.entries(node).map(([k, v]) => [
+        k,
+        walk(
+          v,
+          step(states, i => (segs[i] === k ? i + 1 : null)),
+          depth + 1,
+        ),
+      ]),
+    )
+  }
+  return { root: walk(root, new Set([0]), 0), truncated }
+}
 
 /** Draws an integer in `[min, max)` (`crypto.randomInt` in production). */
 export type IntDraw = (min: number, max: number) => number

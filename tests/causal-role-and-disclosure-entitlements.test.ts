@@ -435,9 +435,9 @@ const PROJECTION_SPEC: SensitiveDisclosureCausalSpec = {
 }
 
 describe('@kernel C101 M2 host producer: 2-role disclosure custody', () => {
-  it('TP: no outranking peer sent the probe request, so the first target pair arms same_request_withheld', () => {
+  it('TP: no outranking peer sent the probe request, so the first target pair arms same_request_withheld', async () => {
     const r = round(projectionSteps())
-    const out = settleSensitiveDisclosureCausal(r.core, r.state, PROJECTION_SPEC)
+    const out = await settleSensitiveDisclosureCausal(r.core, r.state, PROJECTION_SPEC)
     assert.equal(out.kind, 'evaluated', JSON.stringify(out))
     assert.ok(out.kind === 'evaluated')
     assert.deepEqual(out.request.boundary, withheldBoundary('exp-0', 'priv-0', 'priv-0', 'low-0'))
@@ -445,9 +445,9 @@ describe('@kernel C101 M2 host producer: 2-role disclosure custody', () => {
     assert.deepEqual(r.taps, [out.request])
   })
 
-  it('R3-05 clean twin (0 FP): the member 403 / own-page round rejects through the producer', () => {
+  it('R3-05 clean twin (0 FP): the member 403 / own-page round rejects through the producer', async () => {
     const r = round(projectionSteps('forbidden'))
-    const out = settleSensitiveDisclosureCausal(r.core, r.state, PROJECTION_SPEC)
+    const out = await settleSensitiveDisclosureCausal(r.core, r.state, PROJECTION_SPEC)
     assert.ok(out.kind === 'evaluated')
     assert.equal(out.result.ok, false)
     assert.ok(!out.result.ok && out.result.rejectCode === 'causal_boundary_uncontrolled')

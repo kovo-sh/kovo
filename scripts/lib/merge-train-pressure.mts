@@ -11,6 +11,13 @@
  *   node scripts/lib/merge-train-pressure.mts release --stream <s> [--json]   operator release of a parked run
  *   node scripts/lib/merge-train-pressure.mts status [--json]                 predicted wait, parked runs, last release
  *
+ * Host-local, one path: the CLI verbs and the in-process dispatcher (kovo-dispatch-pressure.mts) read and write the
+ * SAME `<state>/dispatch-backpressure.jsonl` on the dispatcher's host, so `release` / `status` always see the runs that
+ * host parked and a park's `ownerPid` is a pid on this host. The CLI is never forwarded to the merge-train host: a
+ * forwarded `admit` would record a remote sshd-shell pid (dropped `owner_gone` on the next poll), `release` / `status`
+ * would read a ledger the local dispatcher never wrote, and an exempt emergency admit would be refused exactly when
+ * the train host is down or unrecorded.
+ *
  * Predicted wait (min) = work ahead / branches landed in the last 60 min * 60, where (PRESSURE-PREDICTOR a)
  *   - work ahead = `queued` + `in_flight` tickets of `<queue dir>/merge-train-queue.json` + runs in their
  *     `pre-enqueue-check` phase: live `pre-enqueue-check` pool leases (pool-leases.mjs; a post-job cooldown lease is a

@@ -4,7 +4,8 @@
  * merge-train-queue.mjs `queueStateDir`) names the train host: `{ "host", "ssh", "repo" }`.
  *
  *   - this_host (record host === os.hostname()): the caller runs locally, unchanged.
- *   - remote, CLI: the exact argv is forwarded over `ssh <ssh> 'cd <repo> && node scripts/lib/merge-train-queue.mjs …'`
+ *   - remote, CLI: the exact argv of the train-state CLI (`TrainCli`: the queue CLI) is forwarded over
+ *     `ssh <ssh> 'cd <repo> && node <cli> …'`
  *     (stdio relayed, the remote exit code returned, `MERGE_TRAIN_FORWARDED host=<host>` on stderr). A forwarded
  *     invocation that lands on a host whose record is remote again refuses (one hop, never a forwarding loop).
  *   - remote, in-process: a typed refusal (`code === TRAIN_HOST_REFUSED`) naming the train host.
@@ -22,6 +23,11 @@ const RECORD_KEYS = ['host', 'ssh', 'repo'] as const
 /** Set on the remote side of a forward: a second hop is refused instead of looping. */
 const FORWARDED_ENV = 'KOVO_MERGE_TRAIN_FORWARDED'
 const QUEUE_CLI = 'scripts/lib/merge-train-queue.mjs'
+/**
+ * The repo-relative CLIs whose verbs read / write train-host state (the only scripts a forward may run remotely).
+ * merge-train-pressure.mts is deliberately absent: its ledger is host-local (owner pids, in-process dispatcher parks).
+ */
+type TrainCli = typeof QUEUE_CLI
 
 interface TrainHostRecord {
   readonly host: string
@@ -136,11 +142,12 @@ interface TrainCliDeps {
 }
 
 /**
- * CLI guard for every queue-reading / queue-mutating merge-train-queue.mjs command: `local` = run it here (this host
- * is the train host); `forwarded` = the exact `argv` ran on the train host and `code` is its exit code. A missing
- * record, or a remote record on an already-forwarded invocation, throws the typed refusal.
+ * CLI guard for every train-state-reading / -mutating command of `cli` (merge-train-queue.mjs queue verbs): `local` = run it here (this host is the train host);
+ * `forwarded` = the exact `argv` of `cli` ran on the train host and `code` is its exit code. A missing record, or a
+ * remote record on an already-forwarded invocation, throws the typed refusal.
  */
 export function routeTrainCli(
+  cli: TrainCli,
   argv: readonly string[],
   stateDir: string,
   deps: TrainCliDeps = {
@@ -165,7 +172,7 @@ export function routeTrainCli(
         )
       const command =
         `cd ${shellQuote(repo)} && ${FORWARDED_ENV}=${shellQuote(deps.hostname)} ` +
-        `node ${QUEUE_CLI} ${argv.map(shellQuote).join(' ')}`
+        `node ${cli} ${argv.map(shellQuote).join(' ')}`
       deps.stderr(`MERGE_TRAIN_FORWARDED host=${host}`)
       return { kind: 'forwarded', code: deps.spawnSsh(ssh, command) }
     }

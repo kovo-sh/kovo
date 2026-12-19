@@ -21,8 +21,10 @@
  * merge-batch-default-gate.mts), so scoped selection always has this full-suite backstop on the base.
  *
  * Sweep (`scheduleFullSweepAfterLanding`, called by merge-batch-landing.mts `fastForward`): a tip carrying that note
- * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended BEFORE the tip can be
- * published (the --push `prepare` stage, or a `full` landing once the base moved). Landings never spawn a runner: the
+ * (either lane) owes a sweep — its `scheduled` row in `<state>/post-merge-full-sweep.jsonl` is appended only once the tip
+ * is published (the --push `follow` stage after origin accepted it, or a `full` landing once the base moved; a rejected
+ * push ledgers nothing). Ledger I/O, missing-object retirement and compaction: post-merge-full-sweep-ledger.mts.
+ * Landings never spawn a runner: the
  * hourly systemd user timer `kovo-merge-hourly-sweep.timer` (installed on the train host by
  * scripts/install-merge-hourly-sweep-timer.sh) runs `run` (below), which sweeps the newest owed base head (local or
  * origin, so a published landing whose local <base> did not follow is still swept). A missed hour shows up as the
@@ -45,7 +47,6 @@
  */
 import { spawn, spawnSync } from 'node:child_process'
 import {
-  appendFileSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -63,6 +64,15 @@ import { SHARD_FILE_RE } from './merge-batch-shard-files.mts'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 import { linkWorktreeDeps } from './link-worktree-deps.mts'
 import { readFileTextOrNull } from './file-lock.mts'
+import {
+  type ScheduledSweep,
+  type SweepEvent,
+  type SweepRecord,
+  appendConclusiveSweepRow,
+  appendSweepRow,
+  containsCommit,
+  readSweepLedger,
+} from './post-merge-full-sweep-ledger.mts'
 import { acquireSweepLock, releaseSweepLock } from './post-merge-full-sweep-lock.mts'
 import {
   FAST_IMPACT_P0_LANE,
@@ -89,7 +99,7 @@ import type { TicketPriority } from './merge-train-priority.mts'
 import { computeImpactedTests, type ImpactResult } from './test-impact.ts'
 
 export { FAST_IMPACT_P0_LANE }
-const LEDGER_FILE = 'post-merge-full-sweep.jsonl'
+export type { ScheduledSweep, SweepRecord }
 const LOCK_FILE = 'post-merge-full-sweep.lock'
 const DEFAULT_SWEEP_CMD =
   'bash scripts/run-fast-tests.sh --suites-only --quarantine tests/QUARANTINE.json'
@@ -399,48 +409,6 @@ export async function admitFastImpactGate(
   }
 }
 
-/** One `<state>/post-merge-full-sweep.jsonl` row. `passed` / `regression` / `not_reproduced` cover their `sha`. */
-export type SweepRecord = { readonly at: string; readonly sha: string } & (
-  | { readonly event: 'scheduled'; readonly base: string }
-  | { readonly event: 'coalesced'; readonly holder: string }
-  | { readonly event: 'started'; readonly logPath: string }
-  | { readonly event: 'passed'; readonly logPath: string }
-  | {
-      readonly event: 'regression'
-      readonly tests: readonly string[]
-      readonly lockFile: string
-      readonly note: string
-    }
-  | { readonly event: 'not_reproduced'; readonly tests: readonly string[]; readonly note: string }
-  | { readonly event: 'inconclusive'; readonly detail: string }
-  /** No executor took the sweep (`local` disabled, no pool node placed): nothing ran, the obligation stays owed. */
-  | { readonly event: 'unplaced'; readonly detail: string }
-)
-type SweepEvent = SweepRecord['event']
-type DistOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
-type RecordBody = DistOmit<SweepRecord, 'at' | 'sha'>
-
-const ledgerOf = (stateDir: string) => join(stateDir, LEDGER_FILE)
-function append(stateDir: string, sha: string, body: RecordBody): void {
-  mkdirSync(stateDir, { recursive: true })
-  appendFileSync(
-    ledgerOf(stateDir),
-    `${JSON.stringify({ at: new Date().toISOString(), sha, ...body })}\n`,
-  )
-}
-function readLedger(stateDir: string): SweepRecord[] {
-  const file = ledgerOf(stateDir)
-  if (!existsSync(file)) return []
-  return readFileSync(file, 'utf8')
-    .split('\n')
-    .filter(l => l.trim())
-    .map((l, n) => {
-      const row = JSON.parse(l) as SweepRecord
-      if (typeof row?.sha !== 'string' || typeof row.event !== 'string')
-        throw new Error(`${file}:${n + 1}: not a sweep record`)
-      return row
-    })
-}
 const COVERING: ReadonlySet<SweepEvent> = new Set(['passed', 'regression', 'not_reproduced'])
 
 /**
@@ -458,24 +426,14 @@ export function scheduleFullSweepAfterLanding(repo: string, base: string, landed
     )
     return
   }
-  // Ledgered BEFORE the publish: the next hourly runner (or a live holder's re-read) always sees it.
-  append(read.mark.stateDir, landedSha, { event: 'scheduled', base })
+  // Ledgered once the tip is published (never for a rejected push): the next hourly runner always sees it.
+  appendSweepRow(read.mark.stateDir, landedSha, { event: 'scheduled', base })
   process.stderr.write(
     `POST_MERGE_FULL_SWEEP_SCHEDULED sha=${landedSha} state=${read.mark.stateDir} runner=hourly-timer\n`,
   )
 }
 
-/** `git merge-base --is-ancestor`: a git fault throws (the runner fails closed, nothing locked). */
-function contains(repo: string, ancestor: string, tip: string): boolean {
-  const r = git(repo, ['merge-base', '--is-ancestor', ancestor, tip])
-  const v = childVerdict(
-    r.error ? { kind: 'spawn_error', message: r.error.message } : closeExit(r.status, r.signal, ''),
-    'merge-base --is-ancestor',
-    code => (code === 0 ? true : code === 1 ? false : null),
-  )
-  if (v.kind === 'inconclusive') throw new Error(v.detail)
-  return v.value
-}
+const contains = containsCommit
 
 /** The base heads a landing counts as landed on: local `<base>` and/or `origin/<base>` (both when diverged). */
 function baseHeads(repo: string, base: string): string[] {
@@ -502,26 +460,26 @@ function sweepTarget(repo: string, base: string, stateDir: string): string | nul
   return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
 }
 
-/** A `scheduled` ledger row: one landing's owed full sweep. */
-export type ScheduledSweep = Extract<SweepRecord, { readonly event: 'scheduled' }>
-
 /**
  * Every still-owed `scheduled` row of `<state>/post-merge-full-sweep.jsonl` in ledger (append) order: no conclusive row
  * (`passed` / `regression` / `not_reproduced`) names a head containing it. The runner's `sweepTarget` and the
  * merge-queue `--status` FULL_SWEEP_OVERDUE line both read the obligation here. A git fault throws.
  */
 export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
-  const rows = readLedger(stateDir)
+  const rows = readSweepLedger(repo, stateDir)
   const covered = rows.filter(r => COVERING.has(r.event)).map(r => r.sha)
+  const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
   return rows.filter(
     (r): r is ScheduledSweep =>
-      r.event === 'scheduled' && !covered.some(c => contains(repo, r.sha, c)),
+      r.event === 'scheduled' &&
+      !retired.has(r.sha) &&
+      !covered.some(c => contains(repo, r.sha, c)),
   )
 }
 
 /**
- * The owed rows whose tip actually landed: reachable from a head of the row's own `base`. A tip ledgered `scheduled`
- * at the --push `prepare` stage whose push origin rejected never reached either head, so it owes nothing (the runner
+ * The owed rows whose tip actually landed: reachable from a head of the row's own `base`. A legacy row ledgered at
+ * the --push `prepare` stage whose push origin rejected never reached either head, so it owes nothing (the runner
  * could never sweep it anyway). The merge-queue `--status` FULL_SWEEP_OVERDUE line reads this. A git fault throws.
  */
 export function landedOwedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
@@ -629,23 +587,23 @@ async function sweepOnce(
   const logDir = join(stateDir, 'merge-logs')
   mkdirSync(logDir, { recursive: true })
   const logPath = join(logDir, `post-merge-full-sweep-${sha.slice(0, 12)}-${Date.now()}.log`)
-  append(stateDir, sha, { event: 'started', logPath })
+  appendSweepRow(stateDir, sha, { event: 'started', logPath })
   const v = await runSweep(repo, base, sha, logPath)
   if (v.kind === 'unplaced') {
-    append(stateDir, sha, { event: 'unplaced', detail: v.reason })
+    appendSweepRow(stateDir, sha, { event: 'unplaced', detail: v.reason })
     process.stderr.write(
       `POST_MERGE_FULL_SWEEP_UNPLACED sha=${sha} reason=${JSON.stringify(v.reason)}\n`,
     )
     return 'unplaced'
   }
   if (v.kind === 'inconclusive') {
-    append(stateDir, sha, { event: 'inconclusive', detail: `${v.fault}: ${v.detail}` })
+    appendSweepRow(stateDir, sha, { event: 'inconclusive', detail: `${v.fault}: ${v.detail}` })
     return 'inconclusive'
   }
   const run = v.value
   switch (run.kind) {
     case 'clean':
-      append(stateDir, sha, { event: 'passed', logPath })
+      appendConclusiveSweepRow(repo, stateDir, sha, { event: 'passed', logPath })
       return 'passed'
     case 'failing': {
       const say = (l: string) => void process.stderr.write(`${l}\n`)
@@ -666,15 +624,24 @@ async function sweepOnce(
           tests: red.tests,
           at: new Date().toISOString(),
         })
-        append(stateDir, sha, { event: 'regression', tests: red.tests, lockFile, note: red.note })
+        appendConclusiveSweepRow(repo, stateDir, sha, {
+          event: 'regression',
+          tests: red.tests,
+          lockFile,
+          note: red.note,
+        })
         say(`POST_MERGE_FULL_SWEEP_RED sha=${sha} tests=${red.tests.join(',')} lock=${lockFile}`)
         return 'regression'
       }
       if (red.inconclusive) {
-        append(stateDir, sha, { event: 'inconclusive', detail: red.note })
+        appendSweepRow(stateDir, sha, { event: 'inconclusive', detail: red.note })
         return 'inconclusive'
       }
-      append(stateDir, sha, { event: 'not_reproduced', tests: run.files, note: red.note })
+      appendConclusiveSweepRow(repo, stateDir, sha, {
+        event: 'not_reproduced',
+        tests: run.files,
+        note: red.note,
+      })
       return 'not_reproduced'
     }
     default:
@@ -703,7 +670,10 @@ async function runFullSweep(
   for (;;) {
     if (!acquireSweepLock(lock)) {
       const holder = readFileTextOrNull(lock)?.trim() ?? ''
-      append(stateDir, sweepTarget(repo, base, stateDir) ?? '', { event: 'coalesced', holder })
+      appendSweepRow(stateDir, sweepTarget(repo, base, stateDir) ?? '', {
+        event: 'coalesced',
+        holder,
+      })
       return last === 'idle' ? 'coalesced' : last
     }
     try {

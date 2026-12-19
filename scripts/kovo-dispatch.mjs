@@ -58,6 +58,8 @@ import { ANTHROPIC_ENV_FILE, POST_JOB_KIND } from './lib/post-job-placement.mts'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildClaudeInvocation, HANDOFF_EXIT_CODE, HANDOFF_FILENAME, RESEARCH_HANDOFF_DIRNAME } from './dispatch-worker.mjs'
+import { claudeWorkerLoadsHooks } from './dispatch-worker.mjs'
+import { openWorkerInbox, publishDispatchedStream, settleDispatchedStream } from './lib/worker-inbox.mts'
 import { createLogSink, registerWorkerExit, registerWorkerStart, resolveWorkerLogPath, runDispatch } from './dispatch-worker.mjs'
 import { installCompactDispatchOutput } from './lib/kovo-dispatch-compact-output.mts'
 import { CYBER_ENV_MISSING_REASON, FABLE_CYBER_MODEL, OPUS_CYBER_MODEL, cyberEnvPresent } from './dispatch-worker.mjs'
@@ -81,10 +83,11 @@ import { claimStreamJobs, probeRepairClaim, settleAndRepairRows } from './lib/ko
 import { fileLeaseRebaseRows } from './lib/kovo-dispatch-lease-rebase.mts'
 import { detachForRemoteResume, gitFailure, landedRepairSkip } from './lib/kovo-dispatch-resume-placement.mts'
 import { createWorkerSessionTracker, failFastDispatchQueue, failFastQueueWaiter } from './lib/kovo-dispatch-resume.mts'
-import { openWorkerExecSession, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
+import { openWorkerExecSession, parseSessionMarker, remoteSessionPorts } from './lib/kovo-dispatch-worker-session.mts'
 import { QUEUE_POLL_MS, QUEUE_WAIT_TIMEOUT_EXIT_CODE } from './lib/kovo-dispatch-lease-queue.mts'
 import { assertAgentDocsDispatchLeases, checkAgentDocsDispatch } from './lib/agent-docs-dispatch.mts'
-import { leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
+import { fileInLease, leaseGlobsOverlap } from './lib/kovo-dispatch-greening.mjs'
+import { retryLeaseWiden } from './lib/kovo-dispatch-lease-widen.mts'
 import { PREFLIGHT_REVIEW_USAGE, PREMERGE_FLAGS, premergeJobCtx, premergePlan } from './lib/kovo-dispatch-preflight-review.mjs'
 import { PREMERGE_HEAD_UNATTESTED, preMergeSeamResult, runPreMergeChain } from './lib/kovo-dispatch-preflight-review.mjs'
 import { kernelGuardJobCtx, runKernelGuardedPreMerge } from './lib/kovo-dispatch-kernel-guard.mjs'
@@ -105,8 +108,9 @@ import { createDagMergeTrain } from './lib/merge-train-queue.mjs'
 import { DISPATCH_STREAM_RE, STREAM_BRANCH_PREFIX } from './lib/merge-train-stream-key.mts'
 import { ABORT_EXIT_CODE, DONE_PREFIX, KovoDispatchUsageError, RESCUE_MARKER, RESULT_MARKER } from './lib/kovo-dispatch-results.mjs'
 import { defaultGit, extractFinalResult, finalExitCode, formatSummary, parseJobLog, readOr } from './lib/kovo-dispatch-results.mjs'
-import { resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
+import { readJobResult, resolveJobExit, runJobDone, statusForExit } from './lib/kovo-dispatch-results.mjs'
 import { runMergeStream, runPreGateOxfmtAll, withMergeLock } from './lib/kovo-dispatch-results.mjs'
+import { preGateOxfmtShaLine } from './lib/pre-gate-oxfmt-sha.mts'
 import {
   SYNC_KERNEL_REVIEW_REASON_FLAG, SYNC_KERNEL_REVIEW_REASON_KEY, SYNC_KERNEL_REVIEW_REQUIRES_REASON,
   syncKernelReviewOptInLines, syncKernelReviewReasonProblem, syncKernelReviewReasonTypeProblem,
@@ -137,6 +141,7 @@ import { normalizeExtraRefs } from './pool-scheduler.mjs'
 import { QUOTA_LANES, defaultQuotaLane, quotaAdmission, readUsageQuota } from './lib/pool-disk-quota.mjs'
 import { MirrorSpecError, resolveTargetMirror } from './lib/oss-mirror-cache.mjs'
 import { TARGET_REF_NOT_FF_DETAIL } from './lib/kovo-dispatch-target-ref.mts'
+import { ALREADY_ON_MAIN_DETAIL } from './lib/no-commits-outcome.mts'
 import { OPS_MODE, OPS_TOOLS, OUT_OF_REPO_HANDOFF_MODES, opsFlagConflict, opsJobPlanFields, opsLocalPin } from './lib/dispatch-ops-mode.mjs'
 import { CODEX_BACKEND, CODEX_MODEL_ALIASES, codexJobPlanFields, isCodexModel } from './lib/dispatch-codex.mjs'
 import { AGY_BACKEND, AGY_MODEL_ALIASES, GEMINI_OPT_IN_KEYS, agyJobPlanFields, formatAgyDone } from './lib/dispatch-agy.mts'
@@ -144,6 +149,7 @@ import { applyGeminiOptIns, geminiDispatchRefusal, isGeminiAgentDocsAuthor, pick
 import { isAgyModel, isLocalCliModel, LOCAL_CLI_BACKENDS, localCliModeError, localCliPlacement, localCliPlacementLine } from './lib/dispatch-agy.mts'
 import { AGY_MOVE_SESSION_FLAG, openAgyNodeStore, startAgyBatch } from './lib/agy-node-registry.mts'
 import { refreshStaleAgyNodesForDispatch } from './lib/agy-node-registry-auto-refresh.mts'
+import { scheduleHousekeeping } from './lib/housekeeping-throttle.mts'
 import { DEFAULT_REVIEW_MODEL, REVIEW_MODEL_CHOICES } from './lib/kovo-dispatch-kernel-review.mjs'
 import { parentPostReviewsProblem } from './lib/kovo-dispatch-review-commit.mts'
 import { computeHeadroom, probePool } from './pool-scheduler.mjs'
@@ -154,7 +160,7 @@ import { formatCodexDone, resolveCodexModel, runCodexWorker } from './lib/dispat
 import { CODEX_SPILL_EFFORT, CODEX_SPILL_MODEL, codexSpillFields, jobRunModels, withSpillPoolNodes } from './lib/codex-headroom-spill.mts'
 import { CODEX_AUTH_MISSING, codexBatchPoolNodes, codexPlacementLine, placeCodexJob, splitCodexRemotePlan } from './lib/dispatch-codex.mjs'
 import { MAX_JOB_TIMEOUT_SEC, TIMEOUT_EXIT_CODE, createInflightLedger, createPoolProbeCache, poolOffByEnv, runBatch } from './run-batch.mjs'
-import { POOL_UNAVAILABLE_EXIT_CODE } from './run-batch.mjs'
+import { POOL_UNAVAILABLE_EXIT_CODE, resolveLogDir } from './run-batch.mjs'
 import { recordDispatchRejection, streamsFromArgv } from './lib/dispatch-rejections.mts'
 import { recordJobDoneHookFailure, recoverJobDoneHookFailure } from './lib/merge-queue-silent-failures.mts'
 import { NO_AUTO_ESCALATE_FLAG, OPENCODE_TIER, OPENCODE_WORKER_TIER_ARGS, createAutoEscalation, opencodeModeError } from './lib/kovo-dispatch-escalation.mts'
@@ -254,7 +260,9 @@ export const USAGE = `Usage:
       [--queue-poll-ms <n>]   park ($0, no LLM) until every <b> landed on main and (--wait-leases) no other live --dag
       run holds an active "exclusive" node overlapping a lease (plain overlaps: SOFT_LEASE_OVERLAP_HINT, never a park);
       DAG jobs may set "afterBranches": [...] to wait per node. Timeout exits 75. Per-node "targetBranch",
-      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG).
+      "promoteMain" override the CLI target flags (main- and cutover-bound jobs in one DAG). DAG jobs may set
+      "requires": [{"kind":"file","path":..}|{"kind":"export","file":..,"name":..}] checked on the node's baseSha
+      before launch ($0; a miss fails the node with PREFLIGHT_MISSING_PREREQ).
   node scripts/kovo-dispatch.mjs ${APPEND_FLAG} <run-id|latest> (--stream <s> --prompt-file <f> [--title|--why|--model|--effort|
       --mode ...] [--lease <globs>] [--depends-on <ids>] [--lease-wait <ids>] | --dag <extra.json>) [--no-auto-chain] [--dry-run]
       [${ALLOW_PROACTIVE_CYBER_FLAG}] [--repo <dir>] [--any-room]   (latest = newest live run of this repo + room)
@@ -360,7 +368,7 @@ scripts/dispatch-worker.mjs (pinned-model watchdog, 12G MemoryMax, exit-42 hando
   --allow-plan-doc       let a pgt-* / c10* / recall-* / proof_gt_ceiling branch add plans/*.md (DAG "allowPlanDoc");
                          else PRE_ENQUEUE_FAIL reason=cutover-deferral (CUTOVER_DEFERRAL_FORBIDDEN). Any tracked or
                          untracked plans/ path still fails scripts/check-no-oss-vuln-leaks.mts.
-  --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, function growth, tsc,
+  --auto-repair <n>      Mechanical merge bounces (oxfmt, check-unwired, ratchets, tsc,
                          fast tests, conflict / moved main) rebase agents/<stream> onto main and re-dispatch a
                          focused repair worker on the same local worktree, then re-merge, up to n times
                          (default ${DEFAULT_AUTO_REPAIR} under auto-merge; 0 disables). Red main / R3-05 kernel review never repair.
@@ -1158,6 +1166,7 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
   const autoMergeByJob = new Map(opts.dag?.map((n) => [n.job, n.autoMerge]))
   const leaseByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.lease]))
   const allowLedgersByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.allowLedgers !== false]))
+  const originByStream = new Map(opts.dag?.filter((n) => n.job).map((n) => [n.job.stream, n.leaseOrigin])) // owner / derived
   const jobs = opts.jobs.map((job) => {
     let prompt
     try {
@@ -1214,7 +1223,8 @@ export function buildDispatchPlan(opts, ctx, { readFile = (p) => readFileSync(p,
     })
     const built = buildJobPlan(job, ctx, { ...jobOpts, effort, timeoutSec: opts.timeoutSec ?? null })
     const lease = leaseByStream.get(job.stream) // S-P1-01: gated again before landing (landWithLeaseGate)
-    const leased = lease ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream) } : built
+    const leased = lease
+      ? { ...built, lease, allowLedgers: allowLedgersByStream.get(job.stream), leaseOrigin: originByStream.get(job.stream) } : built
     const jp = wideLease ? { ...leased, wideLease } : leased
     const lock = target ? targetLockDir(ctx.commonDir, target) : null
     if (!target || !autoMerge || jp.mode !== 'implement') return { ...jp, injectedRules }
@@ -1450,6 +1460,14 @@ export async function runWorkerExec(argv, deps = {}) {
   // Same-conversation resume (kovo-dispatch-worker-session.mts): a Claude implement worker runs the dispatcher's session.
   const session = openWorkerExecSession({ implement: o.mode === 'implement', remote, claude: !backend, env, node, worktree,
     stream: o.stream, say: (l) => stderr.write(`${l}\n`), nowMs: Date.now() })
+  // WORKER-STEER-3: git-exclude + announce the operator inbox (a live job-log marker kovo-steer.mts resolves). The inbox
+  // lives in the worktree, so only a job that owns its checkout gets one: an implement worktree or a per-job audit
+  // mirror. A shared repo root / node repo dir or a read-only target mirror would hand one inbox to every concurrent
+  // job (a steer, even --terminate, reaching the wrong stream), so those jobs announce none and kovo-steer fails closed.
+  const ownsWorktree = o.mode === 'implement' || audit !== null
+  const opensInbox = ownsWorktree && (backend || claudeWorkerLoadsHooks(o.mode))
+  const inbox = opensInbox ? openWorkerInbox({ stream: o.stream, backend: backend ?? 'claude', node,
+    host: env.KOVO_POOL_HOST || null, worktree, sessionId: null, announce: (l) => stderr.write(`${l}\n`) }) : null
   const prompt = withAttachedFiles(Buffer.from(o.promptB64, 'base64').toString('utf8'), o.attach ?? [], env)
   const tmp = mkdtempSync(join(resolveKovoTmpDir(env), 'kovo-dispatch-prompt-'))
   const promptFile = join(tmp, 'prompt.md')
@@ -1485,6 +1503,7 @@ export async function runWorkerExec(argv, deps = {}) {
     })
   } finally {
     ;(deps.registerWorkerExit ?? registerWorkerExit)(handle, res.exitCode, { oom: Boolean(res.oom) })
+    inbox?.settle(res.threadId ?? null) // a codex thread id routes a late steer to `codex queue`
     session.settle() // a pool node stashes the transcript in its stream-keyed store before remote-exec tears $WT down
     process.off('SIGINT', onSignal)
     process.off('SIGTERM', onSignal)
@@ -1510,7 +1529,9 @@ export async function runWorkerExec(argv, deps = {}) {
   } else if (exitCode === 0 && o.mode === 'implement') {
     const say = (l) => stderr.write(`${l}\n`)
     const oxfmtDeps = { stream: o.stream, base: o.base, env, say, git: deps.git ?? defaultGit, spawnSync: deps.spawnSync }
-    ;(deps.workerExecOxfmt ?? runWorkerExecOxfmt)(worktree, oxfmtDeps)
+    const formatted = (deps.workerExecOxfmt ?? runWorkerExecOxfmt)(worktree, oxfmtDeps)
+    const bound = preGateOxfmtShaLine(formatted, worktree, oxfmtDeps.git) // job-done skips its re-run on this head
+    if (bound) lines.push(bound)
   }
   let transportExit = exitCode
   if (o.mode === 'implement' && exitCode !== 0 && (remote || exitCode === ABORT_EXIT_CODE)) {
@@ -1642,12 +1663,16 @@ async function executePlan(plan, opts, deps) {
   const git = deps.git ?? defaultGit
   for (const j of plan.jobs) prepareResume(j, { git, say })
   deps.sessions.arm(plan) // ledger `running` + the local-only worker session env line
+  const jobLogDir = resolveLogDir({}, env) // WORKER-STEER-3 pointer: kovo-steer.mts finds each job's live log here
+  for (const j of plan.jobs) publishDispatchedStream({ stream: j.stream, backend: resolveModel(j.model, j.serviceTier).backend ?? 'claude',
+    jobLogDir, worktreeDir: j.local.worktree }, env)
   const oversize = plan.jobs.filter((j) => j.seamPreamble === 'skipped:max-prompt-bytes')
   for (const j of oversize) stderr.write(`[kovo-dispatch] SEAM_PREAMBLE_SKIPPED job=${j.stream} reason=max-prompt-bytes\n`)
   const jobCtx = Object.fromEntries(
     plan.jobs.map((j) => [
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
+        promptFile: j.promptFile ?? null, // the brief's `## Deliverable Check` (no-commits-outcome.mts already-on-main)
         autoMerge: Boolean(j.autoMerge), postJobPool: opts.postJobPool ?? 'auto', // decoupled from --pool (local-only CLIs)
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
@@ -1686,6 +1711,8 @@ async function executePlan(plan, opts, deps) {
     const settle = async (bj) => {
       const p = plan.jobs.find((j) => j.stream === bj.name) ?? { mode: '-', model: '-', unplanned: true } // fail closed
       deps.sessions.observe(bj)
+      const claudeSessionId = parseSessionMarker(readOr(bj.logPath, ''))?.sessionId ?? null
+      if (!p.unplanned) settleDispatchedStream({ stream: bj.name, jobLog: bj.logPath ?? null, claudeSessionId }, env)
       // Post-job cooldown: the node run-batch placed this job on stays briefly leased while it cleans up.
       registry ??= bj.node ? poolRegistry(deps, env) : undefined
       const cool = bj.node ? recordCooldownLease({ node: bj.node, jobKind: p.kind, registry, env, stderr }) : null
@@ -1718,7 +1745,7 @@ async function executePlan(plan, opts, deps) {
         attestedHead: hook?.attestedHead ?? recoveredHead, // the head every pre-merge lane ran on; landings merge exactly it
       }
       const job = jobCtx[bj.name]
-      if (exit !== 0 || !job?.deferMerge || detail === 'no-commits') return row
+      if (exit !== 0 || !job?.deferMerge || detail === ALREADY_ON_MAIN_DETAIL) return row // already there: no merge
       if (hook && !hook.mergePending) return { ...row, exit: 1, detail: 'merge-not-deferred' } // no hook = recovered
       const dirty = existsSync(job.localWorktree) ? worktreeDirtyPaths(job.localWorktree, git) : []
       if (dirty === null || dirty.length > 0) { // refuse, never auto-clean; say why in the dispatch log
@@ -1839,6 +1866,25 @@ async function retryTransientSynthetic(res, plan, opts, deps, { planFor, started
   return changed ? { exitCode: finalExitCode(res.rows.map((r) => r.exit)), rows: res.rows } : res
 }
 
+/** One lease-widened retry of each `no-commits` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
+async function retryWidenedLeases(res, plan, opts, deps, { planFor, say, env }) {
+  if (!plan) return res
+  const rerun = async (o) => {
+    try {
+      const row = (await executePlan(planFor(o), o, deps)).rows[0]
+      return row ? { kind: 'row', row } : { kind: 'refused', reason: 'retry settled no row' }
+    } catch (err) {
+      if (!(err instanceof KovoDispatchUsageError)) throw err
+      return { kind: 'refused', reason: err.message }
+    }
+  }
+  const lintBrief = (job) => lintDispatchJobs([job], { allowAll: opts.allowRawSecurityTerms }).ok
+  const briefDir = join(resolveKovoTmpDir(env), 'lease-widen')
+  const widenDeps = { repo: plan.repoRoot, readResult: readJobResult, inLease: fileInLease, readPrompt: (f) => readFileSync(f, 'utf8') }
+  const r = await retryLeaseWiden(res.rows, opts, { ...widenDeps, briefDir, lintBrief, rerun, say })
+  return r.changed ? { exitCode: finalExitCode(r.rows.map((x) => x.exit)), rows: r.rows } : res
+}
+
 /** --target-branch (auto-merge default, not --hold): fast-merge each green implement row onto the integration branch (per-target lock). */
 async function landRowsOnTarget(res, plan, deps, { env, say }) {
   const t = plan.targetBranch
@@ -1846,7 +1892,7 @@ async function landRowsOnTarget(res, plan, deps, { env, say }) {
   const git = deps.git ?? defaultGit
   let changed = false
   for (const row of res.rows) {
-    if (row.exit !== 0 || row.mode !== 'implement' || !row.branch || row.detail === 'no-commits') continue
+    if (row.exit !== 0 || row.mode !== 'implement' || !row.branch || row.detail === ALREADY_ON_MAIN_DETAIL) continue
     const planJob = plan.jobs.find((j) => j.stream === row.stream)
     const onWait = () => say(`[kovo-dispatch] INT_MERGE_WAIT job=${row.stream} lock=${t.lock}`)
     const isDirty = (wt) => worktreeIsDirty(wt, git)
@@ -1924,7 +1970,7 @@ async function executePlanParts(plan, parts, opts, deps) {
   return { exitCode: finalExitCode(rows.map((r) => r.exit)), rows }
 }
 
-/** Quota gate + executePlan + the single transient `<synthetic>` retry + integration-branch landings. */
+/** Quota gate + executePlan + the single `<synthetic>` / lease-widened retries + integration-branch landings. */
 async function executeDispatch(plan, opts, deps, planFor) {
   const env = ensureKovoTmpEnv(deps.env ?? process.env)
   const stderr = deps.stderr ?? process.stderr
@@ -1937,6 +1983,7 @@ async function executeDispatch(plan, opts, deps, planFor) {
   try {
     res = gate.plan ? await executeLocalOnlySplit(gate.plan, gate.opts, deps, say) : { exitCode: 0, rows: [] }
     res = await retryTransientSynthetic(res, gate.plan, gate.opts, deps, { planFor, startedAt, say, env })
+    res = await retryWidenedLeases(res, gate.plan, gate.opts, deps, { planFor, say, env })
     res = gate.plan ? await landRowsOnTarget(res, gate.plan, deps, { env, say }) : res
   } finally {
     gate.release?.()
@@ -2085,6 +2132,8 @@ export async function runKovoDispatch(argv, deps = {}) {
     stdout.write(`${JSON.stringify({ ...plan, ...edges, briefLint }, null, 2)}\n`)
     return dryRunExit
   }
+  // DEVEX-FRICTION-FIX d: worktree / branch GC + log rotation, detached at most every 6h (never blocks this dispatch).
+  if (!repoExternal && !opts.dryRun) scheduleHousekeeping({ env, repo: repoDir, now: Date.now(), say })
   const sessions = createWorkerSessionTracker({ env, git: deps.git ?? defaultGit, say, isLocalCliModel, abortExit: ABORT_EXIT_CODE,
     localDisabled: () => isLocalNodeDisabled(undefined, env), remote: remoteSessionPorts({ registry: () => poolRegistry(deps, env), env }),
     unavailableExit: POOL_UNAVAILABLE_EXIT_CODE, isPlacementRefusal: (err) => err instanceof KovoDispatchUsageError })

@@ -17,8 +17,9 @@ unprivileged container on an isolated network), never directly on the host.
 - Pass `--json` to the agent-facing commands (`kovo doctor`, `kovo seed`, `kovo agent-help`). Each prints exactly one `kovo.agent/v1` JSON envelope on stdout. Human progress goes to
   stderr; never parse stderr.
 - Branch on the process exit code (or the envelope's `status`); the two always agree. `message` text is advisory.
-- `kovo scan` is the exception: it prints human progress and no envelope. Branch on its exit code (`0` clean,
-  `1` error or invalid arguments, `2` reportable findings) and read findings from `--sarif <path>`.
+- `kovo scan --json` prints one envelope too. Branch on its exit code (`0` clean, `1` error or incomplete run, `2`
+  reportable findings, `3` the user must confirm a live app, `8` invalid arguments) and read findings from
+  `--sarif <path>`.
 - Never put secrets on argv. Kovo reads credentials from its owner-only data directory and redacts every envelope
   before printing it.
 - When `remediation[].command` is non-null, it is the exact `kovo ...` command that fixes the problem. Run it, then

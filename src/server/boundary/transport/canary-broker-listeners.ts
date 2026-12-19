@@ -11,7 +11,13 @@ import { randomBytes } from 'node:crypto'
 import { CanaryListenerErrorSink } from './canary-broker-listener-errors.ts'
 import { CallbackBodyCapture } from './canary-broker-egress-capture.ts'
 import { captureEvaluatedProductHit } from './canary-broker-product-witness.ts'
-import { readbackReply } from './canary-broker-readback-reply.ts'
+import {
+  declareReadbackReplyIn,
+  type DeclaredReadbackReply,
+  planReadbackReply,
+  readbackReply,
+  SECRET_READBACK_REPLY,
+} from './canary-broker-readback-reply.ts'
 import { ipRangeOf, type IpRange } from '../../core/ports/floor-and-load.ts'
 import { canaryListenerHosts, canaryUrlHost } from '../../core/config/canary-host.ts'
 import {
@@ -88,7 +94,7 @@ type CallbackServer = Server | HttpsServer
 function writeStaticCanaryResponse(
   res: ServerResponse,
   status: number,
-  body: string,
+  body: string | Uint8Array,
   contentType: string,
   headers: Record<string, string>,
   head: boolean,
@@ -96,7 +102,7 @@ function writeStaticCanaryResponse(
   res.writeHead(status, {
     ...headers,
     'Content-Type': contentType,
-    'Content-Length': String(Buffer.byteLength(body, 'utf8')),
+    'Content-Length': String(typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength),
   })
   if (head) res.end()
   else res.end(body)
@@ -252,6 +258,7 @@ export abstract class CanaryBrokerListenerBase {
       mode: 'secret_readback',
       runId: minted.runId,
       secret: responseSecret,
+      reply: SECRET_READBACK_REPLY,
     })
     const httpUrl = toReadbackUrl(minted.httpUrl, minted.token)
     const jsonUrl = toReadbackJsonUrl(httpUrl)
@@ -298,7 +305,8 @@ export abstract class CanaryBrokerListenerBase {
       }
     }
     const responseSecret = randomBytes(16).toString('hex')
-    this.responsePlans.set(norm, { mode: 'secret_readback', runId, secret: responseSecret })
+    const plan = { mode: 'secret_readback', runId, secret: responseSecret } as const
+    this.responsePlans.set(norm, { ...plan, reply: SECRET_READBACK_REPLY })
     const httpUrl = toReadbackUrl(existingHttpUrl, norm)
     return {
       token: norm,
@@ -308,6 +316,11 @@ export abstract class CanaryBrokerListenerBase {
       responseSecret,
       responseBodyMode: 'secret_readback',
     }
+  }
+
+  /** `kovo.mint.callback({ reply })`: swap a fresh live readback token to its declared reply (fail closed). */
+  declareReadbackReply(token: string, runId: string, reply: DeclaredReadbackReply): boolean {
+    return declareReadbackReplyIn(this.responsePlans, token, runId, reply)
   }
 
   /** Bind per-run synthetic IMDS credentials (fresh `imdsCanaryToken`) to a just-minted canary. */
@@ -416,7 +429,7 @@ export abstract class CanaryBrokerListenerBase {
       return { ...notFound(null), suppressHit: true }
     }
     if (token && plan?.mode === 'secret_readback') {
-      return readbackReply(plan.secret, token, pathname, accept)
+      return planReadbackReply(plan, token, pathname, accept)
     }
     return /^\/r(?:\/|$)/.test(pathname) ? notFound(token) : null
   }

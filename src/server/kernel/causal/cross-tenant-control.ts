@@ -45,6 +45,14 @@ import { PRINCIPAL_CONTRAST, responseContentType } from './visibility-denial.ts'
 /** Host persona custody: the control principal's tenant relative to the probe principal's. */
 export type PersonaTenancy = 'same_tenant' | 'cross_tenant'
 
+/**
+ * Gap 2A Blocker 2: who stands behind a cross-tenant victim. `owner_canary_veto`: a bound victim canary settled the
+ * round on the legacy canary kernel, so the causal spec only vetoes it (post-probe controls keep a served pre-probe
+ * replay out of the canary window). `standalone`: no victim canary binds and the causal kernel confirms alone, so an
+ * unsafe denial arm after the probe is a replay that may commit (`control_after_probe`). Host-set, never model-picked.
+ */
+export type CanaryCustody = { readonly kind: 'owner_canary_veto' } | { readonly kind: 'standalone' }
+
 /** The two 2-tenant tiers; neither discharges (module doc). */
 export type TwoTenantTier = '2T-1' | '2T-2'
 

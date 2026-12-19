@@ -62,7 +62,15 @@ import {
   sealFactTranscript,
   sealedRequestBody,
 } from './tenancy-location-id.ts'
-import { isSmallIntFkId, mintedIntFkReject } from './tenancy-secondary-fk-minted-int.ts'
+import {
+  hostTenantHandle,
+  objectBindingKey,
+  victimPrivateObjectHandle,
+} from '../support/entity-handle.ts'
+import { isSmallIntKey as isSmallIntFkId, mintedIntProof } from '../support/object-binding-scope.ts'
+import type { MintedIntRefusal } from '../support/object-binding-scope.ts'
+import type { BindingExchange } from '../support/object-binding-types.ts'
+import { factPrincipalKey, sealedAddressRequest } from './tenancy-location-id.ts'
 import {
   argKeyPlaneOf,
   canonicalFormArgs,
@@ -73,7 +81,7 @@ import {
   hasPeriodicBody,
   isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
-} from '../support/entity-id-floors.ts'
+} from '../support/value-provenance.ts'
 
 /** C69-W1-K1-FLOORS-AND-VSI: the entity-id floors live in the k2 leaf; re-exported for zero caller churn. */
 export { hasPeriodicBody, isHighEntropyTenancyCanary, isValidBaselineObjectId }
@@ -1016,6 +1024,53 @@ function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExch
     hasUnambiguousBody(view, b, true)
   )
 }
+const SMALL_INT_UNPLACED: MintedIntRefusal = {
+  rejection: { kind: 'rejected', code: 'baseline_id_invalid', detail: 'small-int FK unplaced' },
+  proof: 'missing',
+}
+/**
+ * CANARY10: the small-int FK legs (a)-(d) on the object-binding ledger (`mintedIntProof`). The credential plane is the
+ * host fingerprint plus the sent `authorization` / `cookie` values; a superseded generation records none (never a
+ * prober / owner plane), and an exchange the seal refuses fails the whole proof closed.
+ */
+function smallIntFkRefusal(
+  view: EvidenceView,
+  graph: EvidenceFactGraph,
+  pending: readonly TenancyCanaryExchange[],
+  anchorKey: string,
+  probeKey: string,
+  id: string,
+): MintedIntRefusal | null {
+  const exOf = new Map(pending.map(x => [oracleFactId(x), x] as const))
+  const ledger: BindingExchange[] = []
+  for (const f of graph.exchanges) {
+    const ref = view.ref(f.exchangeId),
+      ex = exOf.get(f.exchangeId),
+      request = sealedAddressRequest(view, f)
+    if ('kind' in ref) return SMALL_INT_UNPLACED
+    // A repeated header name (duplicate-aware fold) or a superseded generation records no credential plane.
+    const h = request.headers.kind === 'folded' ? request.headers.entries : null
+    const plane = [ex?.credentialFingerprint, h?.get('authorization'), h?.get('cookie')]
+    const stale = !ex || isStaleGenerationEvidence(ex) || h === null
+    ledger.push({
+      ref,
+      principal: factPrincipalKey(f),
+      credentialFingerprint: stale ? null : plane.map(v => normStr(v)).join('\n'),
+      tenant: hostTenantHandle(f.tenant),
+      roleTier: f.role === null ? { kind: 'absent' } : { kind: 'host_attested', tier: f.role },
+      origin: f.origin,
+      request,
+    })
+  }
+  const at = (k: string) => ledger.find(x => x.ref === view.ref(k)) ?? null
+  const probe = at(probeKey),
+    anchor = at(anchorKey),
+    owner = graph.exchangesById.get(anchorKey)
+  const ownerKey = owner ? factPrincipalKey(owner) : null
+  const key = objectBindingKey(victimPrivateObjectHandle(id))
+  if (!probe || !anchor || ownerKey === null || key === null) return SMALL_INT_UNPLACED
+  return mintedIntProof(view, ledger, { probe, anchor, owner: ownerKey, key })
+}
 /** Fail-closed verifier for cross-tenant secondary-FK write (`org-b` creates own row attached to `org-a`'s parent FK). */
 export function evaluateSecondaryFkWrite(
   input: TenancyCanaryInput,
@@ -1046,7 +1101,7 @@ export function evaluateSecondaryFkWrite(
       ) ?? '' // GEN10-W1: a form bracket field `a[b]` names the dotted `a.b`; malformed / prototype keys never bind
   if (!isValidSecondaryFkField(fkField))
     return fail('missing_secondary_fk_field', 'valid secondaryFkField required')
-  // CANARY10: a small-int FK id defers to the fail-closed in-run proof (`mintedIntFkReject`) once the graph is built.
+  // CANARY10: a small-int FK id defers to the fail-closed in-run proof (`mintedIntProof`) once the graph is built.
   const intFk = !isValidBaselineObjectId(input.victimCanary) && isSmallIntFkId(input.victimCanary)
   if (!intFk && !isValidBaselineObjectId(input.victimCanary))
     return fail('baseline_id_invalid', 'victim FK id invalid')
@@ -1141,31 +1196,24 @@ export function evaluateSecondaryFkWrite(
     probeFact = graph.exchangesById.get(probeKey)!
   const beforeFact = graph.exchangesById.get(beforeKey)!,
     afterFact = graph.exchangesById.get(afterKey)!
-  const intRej =
-    intFk &&
-    mintedIntFkReject(
-      {
-        id: victimFkId,
-        graph,
-        pending,
-        anchor,
-        probe,
-        before,
-        after,
-        victimTenant,
-        attackerTenant,
-      },
-      {
-        precedes: order.before,
-        dataView: stripErrorSubtrees,
-        objectById: findObjectById,
-        targetsExact: (x, id, f) => targetsExactObject(x, id, f, true),
-        // The port carries no request plane: bracket keys stay literal (fail closed).
-        fkArgCarries: (args, id) => probeHasSecondaryFkArg(args, fkField, id, 'literal'),
-      },
-    )
-  // C74 M2: every `mintedIntFkReject` is a small-integer FK proof reject (typed `subReason`, never parsed from prose).
-  if (intRej) return { ...fail(intRej.code, intRej.reason, ev), subReason: intRej.sub }
+  // CANARY10 (e): a small-int FK binds only through a victim before / after readback; legs (a)-(d): `mintedIntProof`.
+  const intRej: MintedIntRefusal | null = !intFk
+    ? null
+    : isAnonExchange(before) || normStr(before.actorTenant) !== victimTenant
+      ? {
+          rejection: {
+            kind: 'rejected',
+            code: 'baseline_id_invalid',
+            detail: 'small-int FK id requires victim readback binding',
+          },
+          proof: 'missing',
+        }
+      : smallIntFkRefusal(view, graph, pending, anchorKey, probeKey, victimFkId)
+  // C74 M2: every small-int reject carries its typed `subReason` (never parsed from prose).
+  if (intRej) {
+    const sub = intRej.proof === 'unproven' ? 'small_int_fk_unproven' : 'small_int_fk'
+    return { ...fail(intRej.rejection.code, intRej.rejection.detail, ev), subReason: sub }
+  }
   const anchorData = stripErrorSubtrees(anchorFact.responseJson),
     fkKeys = fkExpectedKeys(fkField).allowed,
     fkR = fkRow(fkKeys),

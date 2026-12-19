@@ -12,8 +12,6 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { main as clones } from '../scripts/check-clones.ts'
-import { main as functionGrowth } from '../scripts/check-function-growth.ts'
 import { main as losslessBinding } from '../scripts/check-lossless-binding-firewall.ts'
 import { main as arbitraryCaps } from '../scripts/check-no-arbitrary-caps.ts'
 import { main as semanticRegex } from '../scripts/check-no-semantic-regex.ts'
@@ -113,21 +111,6 @@ const CHECKS: Record<string, (dir: string) => [CliMain, string[]]> = {
   'arbitrary-caps': d => [arbitraryCaps, ['--root', d]],
   'semantic-regex': d => [semanticRegex, ['--root', d]],
   'lossless-binding': d => [losslessBinding, ['--root', d]],
-  clones: d => [clones, ['--root', d]],
-  'function-growth': d => [
-    functionGrowth,
-    [
-      '--root',
-      d,
-      '--baseline',
-      '--dir',
-      'src/server',
-      '--max-file-lines',
-      '20',
-      '--max-fn-lines',
-      '6',
-    ],
-  ],
 }
 
 /** Pre-split tree (flat monolith in a cycle with `other.ts`) with every baseline bootstrapped by its real CLI. */
@@ -153,11 +136,6 @@ async function preSplitTree(): Promise<string> {
     [arbitraryCaps, ['--root', dir, '--update-baseline', '--force-init']],
     [semanticRegex, ['--root', dir, '--update-baseline', '--force-init']],
     [losslessBinding, ['--root', dir, '--write-pending']],
-    [clones, ['--root', dir, '--write-baseline']],
-    [
-      functionGrowth,
-      CHECKS['function-growth']!(dir)[1].map(a => (a === '--baseline' ? '--write-baseline' : a)),
-    ],
   ]
   for (const r of await Promise.all(boots.map(([main, args]) => run(main, args))))
     assert.equal(r.status, 0, r.out)
@@ -331,10 +309,6 @@ describe(
         const [pure, ...failing] = results
         assert.equal(pure!.status, 0, `${name} pure split:\n${pure!.out}`)
         failing.forEach((r, i) => {
-          // `plusOne` adds short non-clone lines inside the group: function growth pools over-limit LOC mass (covered by
-          // its own +1-line case below) and a clone confined to one live-shim group was an intra-monolith clone.
-          if ((name === 'function-growth' || name === 'clones') && variants[i + 1] === 'plusOne')
-            return
           assert.notEqual(r.status, 0, `${name} ${variants[i + 1]} must fail closed:\n${r.out}`)
           assert.doesNotMatch(
             r.out,
@@ -344,18 +318,6 @@ describe(
         })
       })
     }
-
-    it('function-growth: +1 line in a moved baselined function fails the pooled group', async () => {
-      const dir = splitVariant(await sharedPreSplit(), 'pure')
-      const grown = PART_A('../other.ts').replace(
-        '  let total = 0\n',
-        '  let total = 0\n  total += 1\n',
-      )
-      write(dir, TO_A, `${grown}\n`)
-      const [main, args] = CHECKS['function-growth']!(dir)
-      const r = await run(main, args)
-      assert.notEqual(r.status, 0, r.out)
-    })
 
     it('lossless-binding --write-pending re-keys a conserved pooled group onto the split targets', async () => {
       const dir = splitVariant(await sharedPreSplit(), 'pure')

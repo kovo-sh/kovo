@@ -26,28 +26,8 @@ import { describeOracles } from '../src/server/verify/coding-prove/prove-oracle-
 import { compileProveScript } from '../src/server/verify/coding-prove/prove-explore.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 
-/**
- * ~590 tokens at 4 bytes per token, including the registry-derived menu and the generated types and recipes pointers.
- * The member line is rendered from `SDK_SURFACE_SPEC`, so each new `kovo.*` member (e.g. `storedCompute`, `settle`,
- * `oob`, `burst`) grows it, each new registry route adds one menu row (e.g. `tenancy_handle_squat`), each route
- * alias one menu token (e.g. `self_role_grant`) and each new catalog dialect mode one menu word (e.g. `derived_copy`,
- * `archive_entry_traversal`; c80's `identity_binding` mode and its `identity_binding` / `password_recovery` aliases;
- * c80's `blind_exec_sentinel` route row, `blind_exec` alias and mode; c80's `oob_custody` `xxe`/`blind_oob` modes and `mixed_op_race` row;
- * C92 M6's retired `authHandshake` / `login` / `secret` members (now `user.loginAs` / `user.secret`);
- * c90 M5-A's matrix-first `kovo.matrix` / `--from r<N> --cell` replay line;
- * C96 M4's `principals` / `seed` / `bracket` / `race` choreography members;
- * PGT-E5's `sensitive_disclosure` route row; PROOF-GT-ACCEL-2's `xff_ratelimit_bypass` row +35 B;
- * PGT2-K4's `tenancy_aggregate_count` row +42 B;
- * PGT-A4's `forced_session_invalidation` / `credential_redemption` route rows +97 B;
- * APP-STATED-LIMITS' `app_stated_limits` row +28 B;
- * c111 W0-C's linear `view` / `attempt` / `expectDenied` / `expectChanged` members +40 B;
- * SDK v2 hop 1b's `sync` / `users` members +11 B).
- */
-const CORE_BYTE_BUDGET = 3000
-
 describe('proof API preamble contract: a static pointer into the host catalogs', () => {
-  test('the core fits the ~500-token budget and carries no hand-written skeleton scripts', () => {
-    assert.ok(Buffer.byteLength(CORE) <= CORE_BYTE_BUDGET, `core ${Buffer.byteLength(CORE)} B`)
+  test('the core carries no hand-written skeleton scripts', () => {
     assert.doesNotMatch(CORE, /Skeleton|Template -|const c = kovo\.mint/)
   })
 

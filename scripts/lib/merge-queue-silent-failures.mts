@@ -38,6 +38,7 @@ import { type ReviewBlindness, reviewBlindness } from './post-merge-review-ledge
 import { recordOrphanedReviews } from './post-merge-review-writer.mts'
 
 import { DISPATCH_REJECTIONS_FILE } from './dispatch-rejection-ledger.mts'
+import { jsonlArchivePath } from './jsonl-rotation.mts'
 
 export { DISPATCH_REJECTIONS_FILE }
 export const JOB_DONE_HOOK_FAILURES_FILE = 'job-done-hook-failures.jsonl'
@@ -271,7 +272,7 @@ function readJobDoneHookFailures(
   entries: readonly QueueEntryView[],
 ) {
   const file = join(stateDir, JOB_DONE_HOOK_FAILURES_FILE)
-  const { list: raw, malformed } = readJsonlWindow(file, nowMs)
+  const { list: raw, malformed } = readJsonlWindow([file], nowMs)
   const ticketed = new Set(entries.map(e => `${e.branch}@${e.sha}`))
   const list: JobDoneHookFailure[] = []
   let torn = 0
@@ -295,16 +296,18 @@ function recordTs(r: Record<string, unknown>): string | null {
   return null
 }
 
+/** The live ledger plus its newest rotated archive (kovo-housekeeping rotation), so a rotation never hides the window. */
 export function readDispatchRejections(stateDir: string, nowMs: number) {
-  return readJsonlWindow(join(stateDir, DISPATCH_REJECTIONS_FILE), nowMs)
+  const file = join(stateDir, DISPATCH_REJECTIONS_FILE)
+  return readJsonlWindow([jsonlArchivePath(file, 1), file], nowMs)
 }
 
-/** Last-24h JSON-object lines of a JSONL ledger, newest first (missing file = empty; bad lines counted). */
-function readJsonlWindow(file: string, nowMs: number) {
+/** Last-24h JSON-object lines of JSONL ledger files, newest first (missing file = empty; bad lines counted). */
+function readJsonlWindow(files: readonly string[], nowMs: number) {
   const out: DispatchRejection[] = []
   let malformed = 0
-  if (!existsSync(file)) return { list: out, malformed }
-  for (const line of readFileSync(file, 'utf8').split('\n')) {
+  const lines = files.flatMap(f => (existsSync(f) ? readFileSync(f, 'utf8').split('\n') : []))
+  for (const line of lines) {
     if (!line.trim()) continue
     let rec: unknown
     try {

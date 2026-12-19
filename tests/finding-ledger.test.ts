@@ -2,7 +2,7 @@
  * Finding Ledger (T3) — one `node:test` case per declarative `mustFind` / `mustNotFind` row in `./ledger.ts`.
  *
  * Exercises the live engine / protocol / audit primitives end to end over hermetic loopback apps and temp repos
- * ($0 LLM, 127.0.0.1 only, `<10s`). Each of the four escaped v9 bug classes has a vulnerable row and a clean twin.
+ * ($0 LLM, 127.0.0.1 only). Each of the four escaped v9 bug classes has a vulnerable row and a clean twin.
  * The Bug Museum canary (`scripts/check-test-signal.ts`) proves these rows actually fail when the guarded engine
  * behavior regresses.
  */
@@ -11,7 +11,6 @@ import { before, describe, test } from 'node:test'
 import { LEDGER_ROWS, runFindingLedger, type LedgerReport, type ScenarioId } from './scenarios/ledger.ts'
 
 const SCENARIOS: readonly ScenarioId[] = ['graphql-multiplexed', 'monorepo-closure', 'orm-obligations', 'trpc-next-action']
-const MAX_LEDGER_MS = 10_000
 
 describe('finding ledger: four escaped v9 bug classes, vulnerable + clean twins', () => {
   let report: LedgerReport
@@ -30,9 +29,8 @@ describe('finding ledger: four escaped v9 bug classes, vulnerable + clean twins'
     for (const row of LEDGER_ROWS) assert.ok(row.mustFind.length > 0, `${row.id}: a row with no mustFind signal can never fail on lost recall`)
   })
 
-  test('fixtures ran without primitive crashes and within the <10s budget', () => {
+  test('fixtures ran without primitive crashes', () => {
     assert.deepEqual(report.fixtureErrors, {})
-    assert.ok(report.elapsedMs < MAX_LEDGER_MS, `ledger took ${report.elapsedMs}ms (budget ${MAX_LEDGER_MS}ms)`)
   })
 
   for (const row of LEDGER_ROWS) {

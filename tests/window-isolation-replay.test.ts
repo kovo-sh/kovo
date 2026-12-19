@@ -167,6 +167,7 @@ async function replayHost(t: Pick<TestContext, 'after'>, twin: Twin) {
       },
       snapshot: token => broker.snapshotQuiesceLease(RUN_ID, token),
       holdDeadline: token => broker.quiesceHoldDeadline(RUN_ID, token),
+      assignmentOf: () => 'asg-prove',
     },
     send: async (actor, req, signal) => {
       const url = new URL(req.url)

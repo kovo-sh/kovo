@@ -79,6 +79,17 @@ export type PreEnqueueFact =
   | { readonly kind: 'unverified'; readonly diagnostic: string }
   /** No check recorded for this head (`--skip-check`, a disabled check, discovery, a ticket written before). */
   | { readonly kind: 'unchecked' }
+  /**
+   * An `unverified` ticket whose check re-runs in the background (merge-train-unverified-recheck.mts), owned by the
+   * live process `pid`: it never leads a claim, so verified tickets behind it batch. Its outcome replaces the fact;
+   * a dead owner reverts it to `unverified` (`diagnostic`: the fact it was re-checked from).
+   */
+  | {
+      readonly kind: 'recheck_pending'
+      readonly since: string
+      readonly pid: number
+      readonly diagnostic: string
+    }
 
 /** `enqueueBranch`'s admission of one branch head. */
 export type PreEnqueueStanding =
@@ -281,23 +292,28 @@ export function recordPreEnqueueVerdict(
   if (verdict !== null) ledgerVerdict(queueDir, row, verdict, now)
 }
 
-/** `recordFlakeRecoveredPass`'s outcome: the pass was ledgered, or the head keeps its row (`why`). */
+/** `recordFlakeRecheckOutcome`'s outcome: the final verdict was ledgered, or the head keeps its row (`why`). */
 export type FlakePassLedger =
   | { readonly kind: 'ledgered' }
   | { readonly kind: 'not-ledgered'; readonly why: string }
 
 /**
- * A first-try FAIL whose $0 isolated flake retry RECOVERED (kovo-dispatch-auto-merge.mts) is a pass: its final
- * outcome replaces the first-try FAIL row, so the train admits the head job-done enqueues (`mergePending`). Only a
- * row the FULL check ledgered on completion qualifies: a `fast-test` FAIL against the current train main whose
- * failing files are exactly the `recovered` files. Anything else (no row: the full check crashed or never ran; a
- * row naming other failures; an unreadable row) leaves the ledger untouched: the head never gains a pass it was
+ * The final outcome of a first-try `fast-test` FAIL's $0 flake recheck (kovo-dispatch-auto-merge.mts) replaces the
+ * first-try FAIL row:
+ *  - `passed`: the isolated retry RECOVERED, so the train admits the head job-done enqueues (`mergePending`);
+ *  - `inconclusive` (DEVEX-FRICTION-FIX b): every failing file was a pure wall-cap timeout under measured host load
+ *    (`load-flake`): no code verdict, so the head is deferred to the merge gate (an `unverified` ticket gates solo
+ *    and the merge gate runs every check) instead of spending an AUTO_REPAIR session.
+ * Only a row the FULL check ledgered on completion qualifies: a `fast-test` FAIL against the current train main whose
+ * failing files are exactly the recheck's `files`. Anything else (no row: the full check crashed or never ran; a
+ * row naming other failures; an unreadable row) leaves the ledger untouched: the head never gains a verdict it was
  * not checked to.
  */
-export function recordFlakeRecoveredPass(
+export function recordFlakeRecheckOutcome(
   queueDir: string,
   head: { readonly branch: string; readonly sha: string },
-  recovered: { readonly files: readonly string[] },
+  recheck: { readonly files: readonly string[] },
+  final: Extract<PreEnqueueVerdict, { kind: 'passed' | 'inconclusive' }>,
   now: () => Date = () => new Date(),
 ): FlakePassLedger {
   const cur = readRow(queueDir, head.branch, head.sha)
@@ -316,12 +332,17 @@ export function recordFlakeRecoveredPass(
   const { verdict, main } = cur.row
   if (verdict.kind !== 'failed') return notLedgered(`full-check-verdict=${verdict.kind}`)
   if (verdict.reason !== 'fast-test') return notLedgered(`full-check-reason=${verdict.reason}`)
-  if (!sameMain(main, trainMainAnchor(queueDir))) return notLedgered('full-check-on-another-main')
-  const want = [...recovered.files].sort()
+  const anchor = trainMainAnchor(queueDir)
+  if (!sameMain(main, anchor)) return notLedgered('full-check-on-another-main')
+  const want = [...recheck.files].sort()
   const got = [...verdict.failedFiles].sort()
   if (want.length !== got.length || want.some((f, i) => f !== got[i]))
     return notLedgered(`full-check-failed-files=${got.join(',') || '-'}`)
-  ledgerVerdict(queueDir, head, { kind: 'passed' }, now)
+  if (!SHA_RE.test(head.sha))
+    throw new Error(`pre-enqueue verdict: ${head.branch} needs a 40-hex sha, got ${head.sha}`)
+  // Written directly: ledgerVerdict never lets an inconclusive check overwrite a same-main FAIL blind; this one
+  // replaces exactly the FAIL it re-examined.
+  writeRow(queueDir, { at: now().toISOString(), ...head, main: anchor, verdict: final })
   return { kind: 'ledgered' }
 }
 
@@ -421,4 +442,53 @@ function factOf(latest: PreEnqueueVerdict): PreEnqueueFact {
 export function isUnverifiedTicket(entry: { readonly preEnqueue?: unknown }): boolean {
   const fact = entry.preEnqueue as { kind?: unknown } | null | undefined
   return fact?.kind === 'unverified'
+}
+
+/** The `recheck_pending` fact of this queue entry (a re-check of its head is under way), else null. */
+export function recheckPendingFact(entry: {
+  readonly preEnqueue?: unknown
+}): Extract<PreEnqueueFact, { kind: 'recheck_pending' }> | null {
+  const f = entry.preEnqueue as
+    | { kind?: unknown; since?: unknown; pid?: unknown; diagnostic?: unknown }
+    | null
+    | undefined
+  if (f?.kind !== 'recheck_pending') return null
+  // A malformed pending fact names no live owner: pid 0 reads as dead, so the ticket reverts to `unverified`.
+  const pid = typeof f.pid === 'number' && Number.isInteger(f.pid) ? f.pid : 0
+  return {
+    kind: 'recheck_pending',
+    since: String(f.since),
+    pid,
+    diagnostic: typeof f.diagnostic === 'string' ? f.diagnostic : 'recheck fact malformed',
+  }
+}
+
+/**
+ * The fact a finished re-check leaves on its ticket, from the head's admission after the re-check's verdict was
+ * ledgered: `verified` on a pass; any no-verdict outcome stays `unverified` (it gates solo, fail closed: an
+ * `unchecked` admission never promotes a ticket the check could not verify). A FAIL is `refused`.
+ */
+export function recheckOutcome(
+  standing: PreEnqueueStanding,
+  prior: { readonly diagnostic: string },
+):
+  | { readonly kind: 'verified'; readonly fact: PreEnqueueFact }
+  | { readonly kind: 'still_unverified'; readonly fact: PreEnqueueFact }
+  | { readonly kind: 'refused'; readonly line: string } {
+  if (standing.kind === 'refused') return { kind: 'refused', line: standing.line }
+  const fact = standing.fact
+  switch (fact.kind) {
+    case 'verified':
+      return { kind: 'verified', fact }
+    case 'unverified':
+      return { kind: 'still_unverified', fact }
+    case 'unchecked':
+    case 'recheck_pending':
+      return {
+        kind: 'still_unverified',
+        fact: { kind: 'unverified', diagnostic: prior.diagnostic },
+      }
+    default:
+      return assertNever(fact)
+  }
 }

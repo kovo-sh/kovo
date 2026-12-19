@@ -37,7 +37,7 @@
  */
 import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { BATCH_POLL_MS, createBatchDispatch, type BatchDispatch } from './gate-batch-dispatch.mts'
-import { medianExpectedMs, readGateTimings } from './gate-shard-balance.mts'
+import { medianExpectedMs, readPlacementTimings } from './gate-shard-balance.mts'
 import { formatGateTiming, sampleGateLog } from './gate-timing-report.mts'
 import { gateVerdict, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { nodeRole } from './pool-profiles.mjs'
@@ -62,7 +62,7 @@ import type {
   ShardedGateResult,
 } from './remote-sharded-gate.mts'
 
-const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: FAILED_PHASES=.*$/gm
+const FAILING_LINE_RE = /^\s*FAIL\s.*$|^worker-gate: (?:FAILED|ABORTED|INFRA)_PHASES=.*$/gm
 const GATE_VERDICT_RE = /^worker-gate: (?:PASS|FAIL) \(\d+s\)\s*$/m
 /** worker-memcap.mjs `gate-slice-argv` stderr marker: the gates slice's pinned CPUs for this shard's gate. */
 const GATE_CPU_PIN_RE = /^(?:worker-memcap: )?GATE_CPU_PIN=(\d[\d,-]*|unpinned)\s*$/m
@@ -168,7 +168,7 @@ async function spawnAndPump(run: ShardRun, dispatch: BatchDispatch, shards: Shar
   let exited = 0
   let pumpFault: string | null = null
   const joins: number[] = []
-  const msOf = medianExpectedMs(readGateTimings(req.timingsPath))
+  const msOf = medianExpectedMs(readPlacementTimings(req.timingsPath, req.repo, process.env))
   const batchMs = (b: readonly string[]) => b.reduce((ms, f) => ms + msOf(f), 0)
   const failFast = (i: number) => {
     if (first >= 0) return

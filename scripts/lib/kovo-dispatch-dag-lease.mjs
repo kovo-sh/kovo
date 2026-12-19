@@ -46,6 +46,7 @@ import { SHARED_CHECKOUT_MODES, workerRegistryPath } from './worker-registry.mjs
 import { reconcileRegistry } from '../sync-priorities.mjs'
 import { leaseBoundAdmission } from './dispatch-agy.mts'
 import { companionFanInSplitter } from './companion-lease-discovery.mts'
+import { leaseSourceOf } from './merge-train-lease-source.mts'
 import {
   SUPERSEDED_STATUS,
   p0RepairSuperseded,
@@ -54,10 +55,7 @@ import {
 
 export const DAG_LEASE_DEFAULT_TARGET = 'main'
 /** Auto-refreshed ledgers a job may rewrite outside its lease (allowed unless `allowLedgers: false`). */
-export const DAG_LEASE_LEDGER_FILES = Object.freeze([
-  'scripts/path-moves.json',
-  'scripts/clone-baseline.json',
-])
+export const DAG_LEASE_LEDGER_FILES = Object.freeze(['scripts/path-moves.json'])
 
 /**
  * A node's temporal ordering edges: `dependsOn` (code prerequisite: an upstream failure skips the node) plus
@@ -281,13 +279,18 @@ export function leasePolicy(job, lease, allowLedgers) {
  */
 export function nodeTicketFacts(job) {
   const leased = Boolean(job.lease)
+  if (leased && !job.leaseOrigin)
+    throw new Error(
+      `nodeTicketFacts: leased job ${job.stream} carries no leaseOrigin (buildDispatchPlan sets it)`,
+    )
+  const { allowLedgers } = leased ? leasePolicy(job, job.lease, job.allowLedgers) : {}
   return {
     stream: job.stream,
     priority: job.mergePriority ?? undefined,
     criticalReason: job.criticalReason ?? null, // a critical ticket's reason (kovo-dispatch buildJobPlan; default p0)
     drum: job.drum ?? null, // DAG job field "drum": the value-stream drum a high ticket feeds
-    lease: leased ? job.lease : undefined,
-    allowLedgers: leased ? leasePolicy(job, job.lease, job.allowLedgers).allowLedgers : undefined,
+    // Typed owner / derived source (merge-train-lease-source.mts): a derived repair scope never lands as `lease`.
+    lease: leased ? leaseSourceOf(job.leaseOrigin, { globs: job.lease, allowLedgers }) : undefined,
     resliceOf: job.resliceOf ?? null,
   }
 }

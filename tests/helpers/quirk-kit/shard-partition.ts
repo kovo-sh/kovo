@@ -3,7 +3,8 @@
  * file outgrows the fast-gate per-file wall budget, with every planned cell still run exactly once.
  *
  * Every part plans the FULL shard (same seed, same certificate) and runs the round-robin slice `row index % of ===
- * index`, so row ids, wires and open-FN keys are byte-identical to the unsplit shard. The part count is
+ * index` of its planned rows and of its fixed solo cells, so row ids, wires and open-FN keys are byte-identical to
+ * the unsplit shard. The part count is
  * auto-discovered from the sibling files (`quirk-matrix-shard-<name>.test.ts` is part 1, `...-part-<n>.test.ts` the
  * rest; no registry): a missing, duplicate or non-contiguous part fails the suite, so a slice can never silently drop.
  */
@@ -43,15 +44,11 @@ export function discoverShardSlice(shard: string, fileUrl: string): ShardSlice {
   return parts.length === 1 ? WHOLE_SHARD : { kind: 'part', index: own - 1, of: parts.length }
 }
 
-/** Rows (or any planned items) this slice runs: all of them, or the round-robin `index % of` subset. */
+/** Rows, solo cells (or any planned items) this slice runs: all of them, or the round-robin `index % of` subset. */
 export function sliceItems<T>(items: readonly T[], slice: ShardSlice): readonly T[] {
   if (slice.kind === 'whole') return items
   return items.filter((_, i) => i % slice.of === slice.index)
 }
-
-/** True when this slice owns the shard's fixed solo cells (the whole shard, or part 1). */
-export const ownsSoloCells = (slice: ShardSlice): boolean =>
-  slice.kind === 'whole' || slice.index === 0
 
 /** Suite-name suffix: empty for a whole shard, ` part i/n` otherwise. */
 export const sliceLabel = (slice: ShardSlice): string =>

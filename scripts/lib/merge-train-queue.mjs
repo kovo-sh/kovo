@@ -74,7 +74,11 @@ import {
 } from './kovo-dispatch-kernel-review.mjs'
 import * as lane from './merge-train-priority.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
-import { inCriticalScope, unverifiedHold } from './merge-train-critical-scope.mts'
+import {
+  inCriticalScope,
+  migrateLegacyOpenP0Admissions,
+  unverifiedHold,
+} from './merge-train-critical-scope.mts'
 import { readFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
@@ -85,6 +89,11 @@ import { streamKeyOf } from './merge-train-stream-key.mts'
 import * as reslice from './merge-train-reslice.mts'
 import { DEFAULT_LANDING, ticketLanding } from './merge-batch-ticket-landing.mts'
 import { remergeFacts } from './merge-train-remerge-facts.mts'
+import {
+  migrateLegacyDerivedLeases,
+  ticketLeaseSource,
+  upsertTicketLease,
+} from './merge-train-lease-source.mts'
 import { claimedP0sOf } from './merge-train-claimed-p0s.mts'
 import {
   coalesceSingleTicket as coalesceTickets,
@@ -259,6 +268,8 @@ export function readQueue(file = queuePath()) {
   if (!data || data.schema !== QUEUE_SCHEMA || !Array.isArray(data.entries)) {
     throw new Error(`merge-train queue ${file} has an unexpected schema; refusing to overwrite it`)
   }
+  migrateLegacyDerivedLeases(data.entries) // pre-0a648f0fa derived `lease` -> `derivedLease` (persisted on next write)
+  migrateLegacyOpenP0Admissions(data.entries) // retired critical `open_p0` admission -> `high` (STRICT-CRITICAL)
   return data
 }
 
@@ -301,26 +312,14 @@ function pidAlive(pid) {
 }
 
 /**
- * The ticket's landing lease (a leased `--dag` node: `ticket.lease` globs + effective `allowLedgers`) as
- * `{ globs, allowLedgers }`, or null when the producer declares none. A malformed lease throws (never dropped).
- */
-function ticketLease({ lease, allowLedgers }) {
-  if (lease === undefined || lease === null) return null
-  if (!Array.isArray(lease) || !lease.length || lease.some(g => typeof g !== 'string' || !g.trim()))
-    throw new Error('enqueueBranch: lease must be a non-empty array of glob strings')
-  if (allowLedgers !== undefined && typeof allowLedgers !== 'boolean')
-    throw new Error('enqueueBranch: allowLedgers must be a boolean')
-  return { globs: [...lease], allowLedgers: allowLedgers !== false }
-}
-
-/**
  * Upsert a ticket. Same branch + same SHA is idempotent (a `failed` ticket stays failed while both the branch
  * and `ticket.mainSha` match the `failedMainSha` it failed on, so a deterministic failure is never re-gated in
  * a loop; an unknown `failedMainSha` is anchored to the first observed main, never a re-arm); a new branch SHA,
  * or a failed ticket re-enqueued after main advanced, re-arms it as `queued` (never a
  * failed head that already landed: a red-reverted landing re-arms only on a new head).
- * Every entry records its `lease` (null = unleased); a lease-less re-enqueue of the branch keeps the recorded one,
- * so the orphan-repair sweep re-dispatches a failed leased node under the same landing lease gate.
+ * Every entry records its owner `lease` (null = unleased); a lease-less re-enqueue of the branch keeps the recorded one,
+ * so the orphan-repair sweep re-dispatches a failed leased node under the same landing lease gate. `ticket.lease` is
+ * a typed `LeaseSource` (merge-train-lease-source.mts): only `owner` lands in `lease`, `derived` only in `derivedLease`.
  * Every entry records its typed `landing` (merge-batch-ticket-landing.mts; the consumer lands with it): an explicit
  * `ticket.landing` wins, a landing-less re-enqueue keeps the recorded one (legacy / none: defaults).
  * A declared re-slice (`ticket.resliceOf`) retires its older queued / failed slices and re-points their holds
@@ -346,7 +345,9 @@ export function enqueueBranch(
   if (!SHA_RE.test(String(sha || '')))
     throw new Error(`enqueueBranch: ${branch} needs a 40-hex sha`)
   const priority = lane.parseTicketPriority(ticket.priority) // null = keep previous (default normal)
-  const lease = ticketLease(ticket)
+  const leaseSource = ticketLeaseSource(ticket.lease) // owner / derived only (merge-train-lease-source.mts)
+  if (ticket.allowLedgers !== undefined)
+    throw new Error('enqueueBranch: allowLedgers rides the lease source, never the ticket')
   const landing = ticket.landing === undefined ? null : ticketLanding(ticket.landing)
   if (![undefined, true, false].includes(ticket.nonKernel))
     throw new Error('enqueueBranch: nonKernel must be a boolean')
@@ -387,7 +388,7 @@ export function enqueueBranch(
     // One commit, one gate: another branch's ticket at this SHA is retired or refuses this one (merge-train-reslice).
     const same = reslice.sameShaVerdict(q, { branch, sha, cur })
     if (same.kind === 'refused') return (log(same.line), { branch, sha, ...cur, ...same.ticket })
-    // One admission point: open P0 / main-red / operator reason ride critical, any other critical caps to high.
+    // One admission point: main-red / operator reason / tooling ride critical; an open P0 floors to high.
     const base = reslice.higherPriority(
       priority ?? lane.entryPriority(cur ?? {}),
       same.facts.priority,
@@ -424,7 +425,7 @@ export function enqueueBranch(
       docsOnly: ticket.docsOnly === true, // gate classifier at enqueue (merge-batch-docs-lane.mts); absent = code
       gateLane, // lane-homogeneous claims (merge-train-lane-hint.mts); null = rides either lane
       opusReviewSha: SHA_RE.test(String(ticket.opusReviewSha || '')) ? ticket.opusReviewSha : null,
-      lease: lease ?? cur?.lease ?? null,
+      lease: upsertTicketLease(cur ?? null, sha, leaseSource), // retires / records `cur.derivedLease`
       landing: landing ?? ticketLanding(cur?.landing),
       slice: reslice.declaredSlice(q, branch, ticket.resliceOf ?? null) ?? cur?.slice ?? null,
       drum: floor.priority === 'high' ? drum : drumLane.NO_DRUM, // only a high ticket feeds a drum lane
@@ -433,8 +434,6 @@ export function enqueueBranch(
     const self = { branch, stream: fields.stream, slice: fields.slice, state: 'queued' }
     for (const line of reslice.supersedeSameSha(q, same, fields, at)) log(line)
     for (const line of reslice.retireOlderSlices(q, self, at)) log(line)
-    // An explicit lease, or a new head, retires an orphan-sweep derived lease (re-derived per sha; never `lease`).
-    if (cur && (lease || cur.sha !== sha)) delete cur.derivedLease
     if (cur && cur.sha === sha) {
       // Same head: only ever ADD facts (a bare discovery re-enqueue never erases a worker's attestation).
       cur.stream = ticket.stream ? fields.stream : cur.stream
@@ -543,6 +542,8 @@ export function enqueueBranch(
  * Unverified tickets (pre-enqueue-deferral.mts): a lead claims alone, others stay queued, and while one gates under a
  * live claim only an emergency critical-lane claim proceeds (it gates on main); every other claim is held
  * (`CLAIM_HELD reason=unverified_in_flight`, merge-train-critical-scope.mts `unverifiedHold`): nothing stacks on it.
+ * A ticket whose check re-runs (`recheck_pending`, merge-train-unverified-recheck.mts) is left queued while its owner
+ * lives, so the verified tickets behind it are claimed and batched (`recheckPendingHold`).
  */
 export function dequeueReadyBatch({
   file = queuePath(),
@@ -567,7 +568,9 @@ export function dequeueReadyBatch({
       )
       return [] // never stack a claim on an unverified gate
     }
-    const waiting = new Set()
+    const rechecks = size.recheckPendingHold(q.entries, pidAlive) // re-checking unverified tickets stay queued
+    for (const line of rechecks.lines) log(line)
+    const waiting = new Set(rechecks.pending)
     for (const e of q.entries) {
       const hold = e.state === 'queued' ? op.activeHold(q, e.branch) : null
       if (!hold) continue
@@ -643,9 +646,10 @@ export function criticalClaimable(file, scope) {
 const claimable = (file, scope) => {
   const q = readQueue(file) // dequeueReadyBatch holds the same claims meanwhile (an emergency one proceeds)
   if (unverifiedHold(size.unverifiedInFlight(q.entries, pidAlive), scope).kind !== 'none') return []
+  const rechecking = size.recheckPendingHold(q.entries, pidAlive).pending // a read: never written back
   return q.entries.filter(
     e =>
-      (e.state === 'queued' && !op.activeHold(q, e.branch)) ||
+      (e.state === 'queued' && !op.activeHold(q, e.branch) && !rechecking.has(e.branch)) ||
       (e.state === 'in_flight' && !pidAlive(e.claimedBy)),
   )
 }
@@ -1128,8 +1132,7 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       priority,
       criticalReason = null,
       drum = null,
-      lease,
-      allowLedgers,
+      lease, // a typed LeaseSource (owner / derived) or undefined
       landing,
       resliceOf = null,
     },
@@ -1156,7 +1159,6 @@ export function createDagMergeTrain({ repo, env, say, lockTimeoutMs, lockPollMs 
       criticalReason, // admitTicketLane: a requested critical lane keeps its operator reason (never capped to high)
       drum,
       lease,
-      allowLedgers,
       landing,
       resliceOf,
     }
@@ -1257,7 +1259,7 @@ export async function cli(argv) {
   const cmd = o._[0]
   // Queue reads / writes run only on the merge-train host (merge-train-host.mts): elsewhere forwarded or refused.
   if (TRAIN_HOST_COMMANDS.has(cmd)) {
-    const route = routeTrainCli(argv, queueStateDir())
+    const route = routeTrainCli('scripts/lib/merge-train-queue.mjs', argv, queueStateDir())
     if (route.kind === 'forwarded') return route.code
   }
   if (cmd === 'consume') {

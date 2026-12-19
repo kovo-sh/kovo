@@ -3,7 +3,7 @@
  * Ratchet Move Ledger & Path-Alias Resolver (Wave 0 stream W0-A; decisions D3 = A, D4 = A).
  *
  * `scripts/path-moves.json` is the single append-only ledger of file moves/splits performed by the
- * architecture waves. Every path-keyed ratchet (`check-function-growth.ts`, `check-unwired.ts`,
+ * architecture waves. Every path-keyed ratchet (`check-unwired.ts`,
  * `check-direct-db-writes.ts`, `check-run-scoped-state.ts`, the WS-20 boundary lint) resolves its
  * baselines/allowlists through this module so a ledger-recorded move never silently drops or
  * duplicates a baseline entry, and an unrecorded move still fails closed.
@@ -79,6 +79,8 @@ export interface AliasedCountViolation {
 }
 
 export const DEFAULT_MOVE_LEDGER_PATH = 'scripts/path-moves.json'
+/** Drop-in dir of {@link DEFAULT_MOVE_LEDGER_PATH}, a literal so static readers (test-impact repo guards) fold it exactly. */
+export const DEFAULT_MOVE_LEDGER_DIR = 'scripts/path-moves.d'
 export const EMPTY_MOVE_LEDGER: PathMoveLedger = Object.freeze({ version: 1, moves: Object.freeze([]) }) as PathMoveLedger
 
 /** Repository root that owns this script (the only root where a missing ledger is never tolerated). */
@@ -276,7 +278,8 @@ export function loadMoveLedger(
     throw new Error(`move ledger not found at ${ledgerRelPath} (under ${repoRoot}); it is required by path-keyed ratchets`)
   }
   const main = existsSync(abs) ? readLedgerJson(abs, ledgerRelPath) : EMPTY_MOVE_LEDGER
-  const dirRel = `${ledgerRelPath.replace(/\.json$/, '')}.d`
+  const dirRel =
+    ledgerRelPath === DEFAULT_MOVE_LEDGER_PATH ? DEFAULT_MOVE_LEDGER_DIR : `${ledgerRelPath.replace(/\.json$/, '')}.d`
   const dirAbs = resolve(repoRoot, dirRel)
   if (!existsSync(dirAbs)) return main
   if (!statSync(dirAbs).isDirectory()) throw new Error(`${dirRel}: move-ledger drop-in path must be a directory`)
@@ -810,18 +813,8 @@ export function validateLedgerEntries(
   return { ok: errors.length === 0, errors }
 }
 
-/** Fingerprint status of one ledger entry against the working tree (shared by validation + refresh). */
+/** Fingerprint status of one ledger entry against the working tree (`validateLedgerEntries`). */
 export type FingerprintStatus = 'none' | 'match' | 'stale' | 'superseded' | 'missing-target' | 'error'
-
-export interface FingerprintDrift {
-  /** Index of the entry in `ledger.moves` (stable key for in-place rewrites). */
-  readonly index: number
-  readonly entry: PathMoveEntry
-  readonly status: FingerprintStatus
-  /** Freshly computed fingerprint (only for `match` / `stale`). */
-  readonly actual: string | null
-  readonly error: string | null
-}
 
 function checkEntryFingerprint(
   repoRoot: string,
@@ -841,30 +834,6 @@ function checkEntryFingerprint(
   } catch (err) {
     return { status: 'error', actual: null, error: (err as Error).message }
   }
-}
-
-/**
- * Per-entry `astFingerprint` drift report for every fingerprinted ledger entry (entries without a
- * fingerprint are omitted). This is the single comparison path used by `validateLedgerEntries` and
- * `scripts/refresh-ledger-fingerprints.ts`.
- */
-export function computeFingerprintDrift(repoRoot: string, ledger: PathMoveLedger): FingerprintDrift[] {
-  const idx = indexOf(ledger)
-  const out: FingerprintDrift[] = []
-  ledger.moves.forEach((entry, index) => {
-    if (entry.astFingerprint === undefined) return
-    out.push({ index, entry, ...checkEntryFingerprint(repoRoot, entry, idx) })
-  })
-  return out
-}
-
-/** Return a new validated ledger with `astFingerprint` replaced on the given entry indexes. */
-export function withRefreshedFingerprints(ledger: PathMoveLedger, updates: ReadonlyMap<number, string>): PathMoveLedger {
-  const moves = ledger.moves.map((m, i) => {
-    const fp = updates.get(i)
-    return fp === undefined ? { ...m } : { ...m, astFingerprint: fp }
-  })
-  return parseMoveLedger({ version: 1, moves }, '(refreshed ledger)')
 }
 
 // ---- CLI ----

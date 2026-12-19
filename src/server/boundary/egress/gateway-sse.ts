@@ -1,13 +1,14 @@
 /**
- * Bounded `text/event-stream` capture for every Layer-1 reader (H1 pinned, proxied H1, H2): an SSE body never ends on
- * its own, so {@link readBoundedSseBody} interprets it incrementally (`core/http/sse-parser.ts`) and settles on the
- * first of `eof` (server ended the stream) or a `STREAM_CAPTURE_BUDGETS.sse` cut (`event_budget` / `byte_budget` /
- * `idle_window` / `duration_window`, the exchange `bodyTruncated`) instead of holding the read open until the exchange
- * deadline aborts it.
+ * Bounded stream capture for every Layer-1 reader (H1 pinned, proxied H1, pooled H2, native pinned H2): a
+ * `text/event-stream` or NDJSON body never ends on its own, so {@link readBoundedStreamBody} interprets it
+ * incrementally (`core/http/sse-parser.ts` events, or LF-terminated NDJSON records) and settles on the first of `eof`
+ * (server ended the stream) or a `STREAM_CAPTURE_BUDGETS.sse` cut (`event_budget` / `byte_budget` / `idle_window` /
+ * `duration_window`, the exchange `bodyTruncated`) instead of holding the read open until the exchange deadline aborts
+ * it. The horizon vocabulary is the unified `core/http/stream-horizon.ts`.
  *
  * Dual horizon (C91 M2): each blank-line-dispatched {@link SseEvent} is a complete unit whatever ended the capture, so a
  * cut stream still carries its dispatched events; the {@link StreamHorizon} alone says whether the capture saw the whole
- * stream. Absence ("the stream never sent X") is attested only by {@link sseHorizonAttestsAbsence}: `complete_eof`
+ * stream. Absence ("the stream never sent X") is attested only by {@link streamHorizonAttestsAbsence}: `complete_eof`
  * with no trailing fragment. An idle-window cut never attests absence (the server may still be writing).
  */
 import type { IncomingHttpHeaders } from 'node:http'
@@ -15,48 +16,23 @@ import { pipeline } from 'node:stream'
 import { assertNever } from '../../../shared/run-status.ts'
 import { STREAM_CAPTURE_BUDGETS } from '../../core/budgets/run-safety-budgets-transport.ts'
 import { type SseEvent, SseStreamParser } from '../../core/http/sse-parser.ts'
+import {
+  type HostTick,
+  type StreamCaptureStop,
+  type StreamHorizon,
+  streamHorizonAttestsAbsence,
+  streamHorizonOf,
+} from '../../core/http/stream-horizon.ts'
 import { cloneNullProtoHeaders, createResponseDecompressor } from './gateway-headers.ts'
 import type { CappedBodyRead } from './gateway-http1.ts'
 
 const SSE_BUDGETS = STREAM_CAPTURE_BUDGETS.sse
-
-/** Why a bounded SSE capture settled: `eof` is the only complete outcome. */
-export type SseCaptureStop =
-  | 'eof'
-  | 'event_budget'
-  | 'byte_budget'
-  | 'idle_window'
-  | 'duration_window'
-
-declare const hostTickBrand: unique symbol
-/** Process-monotonic host observation stamp: strictly increasing in true host order, never wall-clock time. */
-export type HostTick = number & { readonly [hostTickBrand]: true }
 
 let lastHostTick = 0
 function mintHostTick(): HostTick {
   lastHostTick += 1
   return lastHostTick as HostTick
 }
-
-/**
- * How far the capture saw the stream. `complete_eof`: the server ended it (the bytes are the whole stream). Any other
- * kind is a budget cut: unread stream bytes remain, so links / identifiers the stream may still carry are unseen
- * (`linksTruncated: true`). `trailingFragment`: the captured bytes end inside an undispatched event (a partial line or
- * fields with no closing blank line), which never counts as an event. `settledTick` is stamped after every event tick.
- */
-export type StreamHorizon =
-  | {
-      readonly kind: 'complete_eof'
-      readonly trailingFragment: boolean
-      readonly linksTruncated: false
-      readonly settledTick: HostTick
-    }
-  | {
-      readonly kind: Exclude<SseCaptureStop, 'eof'>
-      readonly trailingFragment: boolean
-      readonly linksTruncated: true
-      readonly settledTick: HostTick
-    }
 
 /** One blank-line-dispatched event (a complete unit) stamped with the host tick of its dispatch. */
 export interface HostTickedSseEvent extends SseEvent {
@@ -72,45 +48,41 @@ export interface SseCaptureSummary {
   readonly bytes: number
 }
 
-/**
- * The one allow-list for stream-level absence: only a server-ended stream with no trailing fragment shows every event
- * it will ever send. Every cut (including `idle_window`) and every trailing fragment declines.
- */
-export function sseHorizonAttestsAbsence(horizon: StreamHorizon): boolean {
-  switch (horizon.kind) {
-    case 'complete_eof':
-      return !horizon.trailingFragment
-    case 'event_budget':
-    case 'byte_budget':
-    case 'idle_window':
-    case 'duration_window':
-      return false
-    default:
-      return assertNever(horizon, 'StreamHorizon')
+/** An unbounded streaming body codec: WHATWG `text/event-stream`, or newline-delimited JSON records. */
+export type StreamBodyCodec = 'sse' | 'ndjson'
+
+/** The streaming codec the response media type names (parameters and case ignored), or null for a finite body. */
+export function streamBodyCodecOf(headers: IncomingHttpHeaders): StreamBodyCodec | null {
+  const raw = headers['content-type']
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return null
+  const mediaType = value.split(';', 1)[0]!.trim().toLowerCase()
+  if (mediaType === 'text/event-stream') return 'sse'
+  // NDJSON / JSON Lines: the de-facto `application/x-ndjson` and the JSON Lines `application/jsonl` registrations.
+  if (mediaType === 'application/x-ndjson' || mediaType === 'application/jsonl') return 'ndjson'
+  return null
+}
+
+/** NDJSON unit reader: a record is one LF-terminated non-blank line; an unterminated last line is the fragment. */
+class NdjsonRecordCounter {
+  #partial = ''
+  push(text: string): number {
+    const lines = (this.#partial + text).split('\n')
+    this.#partial = lines.pop()!
+    return lines.filter(line => line.trim() !== '').length
+  }
+  hasTrailingFragment(): boolean {
+    return this.#partial.trim() !== ''
   }
 }
 
-function streamHorizon(stop: SseCaptureStop, trailingFragment: boolean): StreamHorizon {
-  const settledTick = mintHostTick()
-  if (stop === 'eof')
-    return { kind: 'complete_eof', trailingFragment, linksTruncated: false, settledTick }
-  return { kind: stop, trailingFragment, linksTruncated: true, settledTick }
-}
-
-/** True when the response media type is `text/event-stream` (parameters and case ignored). */
-export function isEventStreamResponse(headers: IncomingHttpHeaders): boolean {
-  const raw = headers['content-type']
-  const value = Array.isArray(raw) ? raw[0] : raw
-  if (typeof value !== 'string') return false
-  return value.split(';', 1)[0]!.trim().toLowerCase() === 'text/event-stream'
-}
-
 /**
- * {@link CappedBodyRead} contract for an event stream: decodes content-encoding, parses events as bytes arrive, keeps
- * at most `min(read.cap, maxBytes)` bytes, and settles exactly once with an {@link SseCaptureSummary}. Abort and
- * premature close before any budget cut still fail closed, exactly like the plain capped reader.
+ * {@link CappedBodyRead} contract for a streaming body: decodes content-encoding, reads units as bytes arrive (SSE
+ * events, NDJSON records), keeps at most `min(read.cap, maxBytes)` bytes, and settles exactly once. An SSE capture
+ * carries its {@link SseCaptureSummary}; every codec carries the horizon cut as `bodyTruncated`. Abort and premature
+ * close before any budget cut still fail closed, exactly like the plain capped reader.
  */
-export function readBoundedSseBody(read: CappedBodyRead): void {
+export function readBoundedStreamBody(read: CappedBodyRead, codec: StreamBodyCodec): void {
   const { wire, headers, label, isDone } = read
   const byteCap = Math.min(read.cap, SSE_BUDGETS.maxBytes)
   const decomp = createResponseDecompressor(headers['content-encoding'])
@@ -119,13 +91,22 @@ export function readBoundedSseBody(read: CappedBodyRead): void {
   // `ignoreBOM` keeps U+FEFF so the parser strips exactly the one leading BOM the spec allows.
   const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
   const parser = new SseStreamParser()
+  const ndjson = new NdjsonRecordCounter()
   const chunks: Buffer[] = []
   let total = 0
+  let units = 0
   const events: HostTickedSseEvent[] = []
   const dispatch = (text: string) => {
+    if (codec === 'ndjson') {
+      units += ndjson.push(text)
+      return
+    }
     for (const event of parser.push(text)) events.push({ ...event, tick: mintHostTick() })
+    units = events.length
   }
-  let stopped: SseCaptureStop | null = null
+  const trailingFragment = () =>
+    codec === 'ndjson' ? ndjson.hasTrailingFragment() : parser.hasTrailingFragment()
+  let stopped: StreamCaptureStop | null = null
   let idleTimer: NodeJS.Timeout | undefined
   let durationTimer: NodeJS.Timeout | undefined
   const clearTimers = () => {
@@ -138,7 +119,7 @@ export function readBoundedSseBody(read: CappedBodyRead): void {
     decomp?.decoder.destroy()
     read.fail(err)
   }
-  const settle = (stop: SseCaptureStop) => {
+  const settle = (stop: StreamCaptureStop) => {
     clearTimers()
     if (isDone() || stopped !== null) return
     stopped = stop
@@ -149,14 +130,16 @@ export function readBoundedSseBody(read: CappedBodyRead): void {
         delete outHeaders['content-length']
       }
       const rawBytes = Buffer.concat(chunks)
-      const horizon = streamHorizon(stop, parser.hasTrailingFragment())
+      const horizon = streamHorizonOf(stop, trailingFragment(), mintHostTick())
       read.settle({
         body: rawBytes.toString('utf8'),
         rawBytes,
         bodyBytes: total,
         bodyTruncated: horizon.linksTruncated,
         headers: outHeaders,
-        sseCapture: { horizon, events: Object.freeze([...events]), bytes: total },
+        ...(codec === 'sse'
+          ? { sseCapture: { horizon, events: Object.freeze([...events]), bytes: total } }
+          : {}),
       })
     } catch (err) {
       fail(err)
@@ -192,7 +175,7 @@ export function readBoundedSseBody(read: CappedBodyRead): void {
     total += kept.length
     dispatch(decoder.decode(kept, { stream: true }))
     if (kept.length < chunk.length) settle('byte_budget')
-    else if (events.length >= SSE_BUDGETS.maxEvents) settle('event_budget')
+    else if (units >= SSE_BUDGETS.maxEvents) settle('event_budget')
   })
   source.once('end', () => {
     if (stopped !== null) return
@@ -260,7 +243,7 @@ export function emitSseCaptureEvent(
         horizon: horizon.kind,
         trailingFragment: horizon.trailingFragment,
         linksTruncated: horizon.linksTruncated,
-        absenceAttested: sseHorizonAttestsAbsence(horizon),
+        absenceAttested: streamHorizonAttestsAbsence(horizon),
         events: capture.events.length,
         bytes: capture.bytes,
       },

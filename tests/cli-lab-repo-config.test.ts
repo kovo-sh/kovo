@@ -402,7 +402,7 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     'emulate@0.15.0',
     '**every service sets `"strict_scopes": true`**',
     'Stripe also needs `api_keys`',
-    'A fake Emulate key (such as `sk_test_emulated`) is\nnot a secret',
+    'A fake key that only Emulate accepts is not a secret',
     'These two names answer only while a Kovo scan runs',
     'must start without contacting them',
     'stripe-node has no base-URL env var',

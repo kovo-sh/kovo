@@ -249,7 +249,7 @@ const pathOnly = (raw: string): string => (raw.split('?')[0] ?? '/').replace(/\/
 export const sameBasePath = (a: string, b: string): boolean => pathOnly(a) === pathOnly(b)
 
 /** C84-W3 (M5): the tenancy oracles' one capability floor. A wire value shorter than this is never read as an issued /
- * out-of-band capability or a private record value (the same 8-char floor as `support/entity-id-floors.ts` baseline ids). */
+ * out-of-band capability or a private record value (the same 8-char floor as `support/value-provenance.ts` baseline ids). */
 export const CAPABILITY_FLOOR_CHARS = 8
 
 /** Denied / not found (HTTP or envelope). */

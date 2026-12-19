@@ -192,7 +192,11 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
     read('postRevokeReplay', 'member', '/api/me', 200, PROFILE),
   ]
 
-  function settle(arms: readonly Row[], revocationKind: string) {
+  function settle(
+    arms: readonly Row[],
+    revocationKind: string,
+    factExtra: (role: string, persona: string | null) => Record<string, unknown> = () => ({}),
+  ) {
     const facts = new Map<string, unknown>()
     const exchanges = arms.map(
       ([role, persona, method, path, status, body, cookie, reqBody, resHeaders], i) => {
@@ -207,6 +211,7 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
             responseHeaders: resHeaders,
             rawResponseBody: body,
           },
+          ...factExtra(role, persona),
         })
         return {
           ...{ exchangeId, seq, origin: T, method, path, pathAndQuery: path, query: {} },
@@ -274,6 +279,43 @@ describe('temporal_revocation settlement threads role:freshLoginGranted / role:f
       assert.equal(r.reasonCode, 'missing_temporal_revocation_arms', drop)
       assert.match(r.hint ?? '', new RegExp(drop))
     }
+  })
+
+  // GEN10 sign-off P0: a vault-scrubbed member plane proves the mint only through the broker's HMAC custody, which the
+  // settlement threads off each arm's own fact (the granted login's Set-Cookie atom vs. the baseline's cookie atom).
+  const scrubbed = rows.map(r =>
+    r[6] === SID
+      ? ([...r.slice(0, 6), 'sid=[redacted:vault]', ...r.slice(7)] as unknown as Row)
+      : r,
+  )
+  const custodyFacts =
+    (mintedHmac: string) =>
+    (role: string, persona: string | null): Record<string, unknown> => ({
+      requestPlaneVaultScrubbed: persona !== null ? true : undefined,
+      wireAuthCustody: {
+        wireCredentialAtoms: persona
+          ? [{ carrier: 'cookie', name: 'sid', valueHmac: 'a1'.repeat(32) }]
+          : [],
+        setCookieTransitions:
+          role === 'freshLoginGranted'
+            ? [{ kind: 'minted', name: 'sid', valueHmac: mintedHmac }]
+            : [],
+        livenessAblatedAtomHmac: null,
+        hostPersonaBinding: persona
+          ? { kind: 'persona', personaHandle: persona, atomHmacs: ['a1'.repeat(32)] }
+          : { kind: 'unbound' },
+      },
+    })
+
+  it('a vault-scrubbed member plane confirms through the minted cookie atom the settlement threads', () => {
+    const r = settle(scrubbed, 'password_reset', custodyFacts('a1'.repeat(32)))
+    assert.equal(r.confirmed, true, `${r.reasonCode ?? ''} ${r.hint ?? ''}`)
+  })
+
+  it('a vault-scrubbed plane whose login minted another session rejects as not minting', () => {
+    const r = settle(scrubbed, 'password_reset', custodyFacts('b2'.repeat(32)))
+    assert.equal(r.confirmed, false)
+    assert.equal(r.reasonCode, 'fresh_login_granted_not_minting')
   })
 
   it('a fresh login that still succeeds after the reset is relayed as the kernel rejection', () => {

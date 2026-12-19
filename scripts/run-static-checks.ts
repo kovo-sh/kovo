@@ -42,7 +42,7 @@
  *   node scripts/run-static-checks.ts --specs <file.tsv> --log-dir <dir> --shard 2/4
  *        # gate lane (scripts/lib/gate-static.sh): run only contiguous block 2 of 4 in registry order (one shared
  *        # parse cache per lane); <i> stays the spec's position in <file.tsv>, so lanes share one log dir
- *   node scripts/run-static-checks.ts --only check-clones,check-test-shape [--json] [--stats]
+ *   node scripts/run-static-checks.ts --only check-empty-catch,check-layer-boundaries [--json] [--stats]
  *   node scripts/run-static-checks.ts --subprocess         # force one process per check (A/B timing)
  *   node scripts/run-static-checks.ts --changed-only --base main  # worker run: skip file-local checks no changed
  *        # .ts/.mts file reaches (scripts/lib/changed-file-static-scope.mts; fails closed to full-repo; never in gate mode)

@@ -685,7 +685,9 @@ export async function settleSensitiveDisclosure<R>(
 function unarmedReasonLabel(r: SensitiveDisclosureUnarmedReason): string {
   switch (r.kind) {
     case 'victim_tenancy_unattested':
+    case 'third_tenant_control_missing':
       return `${r.kind}.${r.reason}`
+    case 'cross_tenant_projection_unowned':
     case 'arm_unrecorded':
     case 'viewer_anonymous':
     case 'secret_mint_unbound':
@@ -714,7 +716,9 @@ export function unarmedControlGapOf(
       return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'anon' } }
     case 'outranked_peer_denial_missing':
     case 'withheld_pair_untagged':
+    case 'third_tenant_control_missing':
       return { kind: 'control_or_budget_gap', gap: { gap: 'missing_leg', leg: 'control' } }
+    case 'cross_tenant_projection_unowned':
     case 'arm_unrecorded':
     case 'viewer_anonymous':
     case 'secret_mint_unbound':
@@ -736,15 +740,16 @@ export type SensitiveDisclosureCausalSettlement =
 
 /**
  * PGT-E2: settle an authorized-read `sensitive_disclosure` (`secret_mint` / `projection_differential` across an
- * `outranked_peer_denied` or, C101 M2, a 2-role `role_withheld_projection` boundary) on `kernel.evaluateCausalProof`. The host only binds the citation to its custody
+ * `outranked_peer_denied` or, C101 M2, a 2-role `role_withheld_projection` boundary; or, canary-less custody W2, a
+ * cross-tenant `secret_mint` under a third-tenant `peer_denied` control) on `kernel.evaluateCausalProof`. The host only binds the citation to its custody
  * and cites the round's raw ledger (`prove-causal-disclosure-producer.ts`); the kernel seals, mints every arm, decides.
  */
-export function settleSensitiveDisclosureCausal(
+export async function settleSensitiveDisclosureCausal(
   core: ProveHostCore,
   state: RoundState,
   spec: SensitiveDisclosureCausalSpec,
-): SensitiveDisclosureCausalSettlement {
-  const bound = bindSensitiveDisclosureSpec(core, state, spec)
+): Promise<SensitiveDisclosureCausalSettlement> {
+  const bound = await bindSensitiveDisclosureSpec(core, state, spec)
   if (bound.kind === 'unarmed') {
     core.onCounter?.(
       `coding_prove.sensitive_disclosure.causal_unarmed.${unarmedReasonLabel(bound.reason)}`,

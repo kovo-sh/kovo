@@ -19,13 +19,8 @@ import {
 } from './worker-self-check-contract.mts'
 
 export const WORKER_FAST_TEST_JOBS = '4'
-export const SIZE_BASELINE_REL = 'scripts/size-baseline.json'
 export const INCREMENTAL_TSC_COMMAND =
   'npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo'
-/** Files with less than this many lines of headroom get an explicit "extract helpers" warning. */
-export const TIGHT_HEADROOM_LINES = 50
-/** Non-baselined files are reported once they are within this many lines of `maxFileLines`. */
-export const NEAR_LIMIT_LINES = 200
 /** Fan-out thresholds referenced by the preamble (kept as constants so tests pin the copy). */
 export const PARALLEL_FILE_THRESHOLD = 4
 export const WIP_CHECKPOINT_FILE_THRESHOLD = 10
@@ -33,20 +28,6 @@ export const WIP_CHECKPOINT_MINUTES = 15
 
 type ReadFile = (path: string) => string
 type Exists = (path: string) => boolean
-
-export interface SizeBaseline {
-  dir: string
-  maxFileLines: number
-  files: Record<string, number>
-}
-
-export interface HeadroomEntry {
-  file: string
-  currentLines: number
-  allowance: number
-  headroom: number
-  baselined: boolean
-}
 
 const defaultReadFile: ReadFile = p => readFileSync(p, 'utf8')
 
@@ -121,131 +102,29 @@ export function workerValidationSteps(selfCheck: boolean): string[] {
 }
 
 /**
- * Line count with the exact semantics of `analyzeSource` in
- * `scripts/check-function-growth.ts` (TypeScript line map: CRLF, CR, LF, U+2028/9
- * are line breaks; a trailing newline opens one more line; empty file = 0).
+ * Line count over the TypeScript line map (CRLF, CR, LF, U+2028/9 are line breaks; a trailing newline opens one
+ * more line; empty file = 0).
  */
 export function countSourceLines(text: unknown): number {
   if (typeof text !== 'string' || text.length === 0) return 0
   return text.split(/\r\n|[\n\r\u2028\u2029]/).length
 }
 
-/** Read `<worktree>/scripts/size-baseline.json`; null when absent/unreadable (headroom is advisory). */
-export function loadSizeBaselineFile(
-  worktree: string,
-  readFile: ReadFile = defaultReadFile,
-): SizeBaseline | null {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(readFile(join(worktree, SIZE_BASELINE_REL)))
-  } catch {
-    return null // advisory: no baseline -> no headroom lines
-  }
-  if (!parsed || typeof parsed !== 'object') return null
-  const p = parsed as Partial<SizeBaseline>
-  if (typeof p.files !== 'object' || p.files === null) return null
-  return {
-    dir: typeof p.dir === 'string' ? p.dir : 'src/server',
-    maxFileLines: Number.isFinite(p.maxFileLines) ? Number(p.maxFileLines) : 2000,
-    files: p.files,
-  }
-}
-
-const TS_PATH_TOKEN_RE = /[A-Za-z0-9_.\/-]*[A-Za-z0-9_-]\.ts(?![A-Za-z0-9_])/g
-
-/**
- * Resolve every `.ts` path the prompt names to repo-relative paths under the
- * baseline dir (default `src/server`). Full `src/server/...` paths resolve as-is;
- * partial paths / bare basenames (`execution.ts`) resolve only when they suffix-match
- * exactly ONE baselined file.
- */
-export function extractPromptServerFiles(prompt: unknown, baseline: SizeBaseline | null): string[] {
-  const dir = (baseline?.dir ?? 'src/server').replace(/\/+$/, '')
-  const baselined = Object.keys(baseline?.files ?? {})
-  const found = new Set<string>()
-  for (const m of String(prompt ?? '').matchAll(TS_PATH_TOKEN_RE)) {
-    const token = m[0].replace(/^(?:\.{1,2}\/)+/, '')
-    if (token.endsWith('.d.ts')) continue
-    const at = token.indexOf(`${dir}/`)
-    if (at >= 0) {
-      found.add(token.slice(at))
-      continue
-    }
-    const hits = baselined.filter(f => f === token || f.endsWith(`/${token}`))
-    if (hits.length === 1) found.add(hits[0])
-  }
-  return [...found].sort()
-}
-
-/**
- * Exact size-ratchet headroom for the server files named in `prompt`.
- * Baselined files: allowance = baseline line count. Non-baselined existing files
- * are reported only within `NEAR_LIMIT_LINES` of `maxFileLines`.
- */
-export function computePromptHeadroom(
-  prompt: string,
-  {
-    worktree,
-    baseline,
-    readFile = defaultReadFile,
-  }: { worktree: string; baseline?: SizeBaseline | null; readFile?: ReadFile },
-): HeadroomEntry[] {
-  const base = baseline === undefined ? loadSizeBaselineFile(worktree, readFile) : baseline
-  if (!base) return []
-  const out: HeadroomEntry[] = []
-  for (const file of extractPromptServerFiles(prompt, base)) {
-    let text: string
-    try {
-      text = readFile(join(worktree, file))
-    } catch {
-      continue // file to be created by the worker: no current size to report
-    }
-    const currentLines = countSourceLines(text)
-    const baselined = Object.prototype.hasOwnProperty.call(base.files, file)
-    const allowance = baselined ? Number(base.files[file]) : base.maxFileLines
-    const headroom = allowance - currentLines
-    if (!baselined && headroom > NEAR_LIMIT_LINES) continue
-    out.push({ file, currentLines, allowance, headroom, baselined })
-  }
-  return out.sort((a, b) => a.headroom - b.headroom || a.file.localeCompare(b.file))
-}
-
-/** `src/server/execution.ts: 4235 / 4236L (1L headroom — extract helpers to a new file!)` */
-export function formatHeadroomLine(h: HeadroomEntry): string {
-  let note: string
-  if (h.headroom < 0)
-    note = `OVER by ${-h.headroom}L — shrink below the allowance or the size ratchet bounces this branch!`
-  else if (h.headroom < TIGHT_HEADROOM_LINES)
-    note = `${h.headroom}L headroom — extract helpers to a new file!`
-  else note = `${h.headroom}L headroom`
-  return `${h.file}: ${h.currentLines} / ${h.allowance}L (${h.baselined ? '' : 'file limit, not baselined; '}${note})`
-}
-
 /** True when `worktree` is a Kovo checkout (the preamble only references Kovo scripts). */
 export function isKovoWorktree(worktree: string, exists: Exists = existsSync): boolean {
-  return (
-    exists(join(worktree, 'scripts', 'worker-gate.sh')) && exists(join(worktree, SIZE_BASELINE_REL))
-  )
+  return exists(join(worktree, 'scripts', 'worker-gate.sh'))
 }
 
-/**
- * Build the Worker Velocity & Headroom preamble. Returns `{ text, headroom }`
- * (`text` ends with a separator line).
- */
-export function buildVelocityPreamble(
-  prompt: string,
-  {
-    worktree,
-    readFile = defaultReadFile,
-    baseline,
-    workerEnv = { KOVO_FAST_TEST_JOBS: WORKER_FAST_TEST_JOBS },
-  }: {
-    worktree: string
-    readFile?: ReadFile
-    baseline?: SizeBaseline | null
-    workerEnv?: { KOVO_FAST_TEST_JOBS: string }
-  },
-): { text: string; headroom: HeadroomEntry[] } {
+/** Build the Worker Velocity & Headroom preamble (`text` ends with a separator line). */
+export function buildVelocityPreamble({
+  worktree,
+  readFile = defaultReadFile,
+  workerEnv = { KOVO_FAST_TEST_JOBS: WORKER_FAST_TEST_JOBS },
+}: {
+  worktree: string
+  readFile?: ReadFile
+  workerEnv?: { KOVO_FAST_TEST_JOBS: string }
+}): { text: string } {
   let selfCheck: boolean
   try {
     readFile(join(worktree, WORKER_SELF_CHECK_SCRIPT))
@@ -253,7 +132,6 @@ export function buildVelocityPreamble(
   } catch {
     selfCheck = false // older target-branch checkout: no self-check script, so tsc + targeted tests instead
   }
-  const headroom = computePromptHeadroom(prompt, { worktree, baseline, readFile })
   const lines = [
     '## Worker velocity & headroom (auto-injected by scripts/dispatch-worker.mjs)',
     '- NEVER run the full `scripts/worker-gate.sh`; the merge gate runs it once on the merged tree. ' +
@@ -270,15 +148,6 @@ export function buildVelocityPreamble(
     `- Test parallelism is capped (\`KOVO_FAST_TEST_JOBS=${workerEnv.KOVO_FAST_TEST_JOBS}\`) so worker runs never ` +
       'starve the main merge gate.',
   ]
-  if (headroom.length > 0) {
-    lines.push(
-      `- Size-ratchet headroom (\`${SIZE_BASELINE_REL}\`; growth past the allowance bounces at merge — plan extractions up front):`,
-    )
-    for (const h of headroom) lines.push(`  - ${formatHeadroomLine(h)}`)
-    lines.push(
-      '  Find extractable functions: `node scripts/check-function-growth.ts --suggest --json`.',
-    )
-  }
   lines.push('---', '')
-  return { text: lines.join('\n'), headroom }
+  return { text: lines.join('\n') }
 }

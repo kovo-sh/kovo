@@ -1,8 +1,8 @@
 /**
- * Prove-host extra settlement (`layer: verify`): routes round-recorded exchanges to five untouched
- * confirmation-kernel evaluators (`auth_state_machine`, `header_contract`, `missing_authentication`,
- * `signed_url_upload_policy`, `egress_exfil`) plus the shared `file_boundary` relay / hint helpers and the Plane-1 seal
- * (`prove-file-boundary-settlement.ts` owns the `file_boundary` mode gate). Never decides a verdict itself; relays only
+ * Prove-host extra settlement (`layer: verify`): routes round-recorded exchanges to four untouched
+ * confirmation-kernel evaluators (`auth_state_machine`, `header_contract`, `signed_url_upload_policy`, `egress_exfil`)
+ * plus the shared `file_boundary` relay / hint helpers and the Plane-1 seal (`prove-file-boundary-settlement.ts` owns
+ * the `file_boundary` mode gate; `prove-missing-auth-settlement.ts` owns `missing_authentication`). Never decides a verdict itself; relays only
  * the kernel's own verdict and host-witnessed evidence. Arms are read by role tag with the registry's role synonyms
  * (`ORACLE_SPEC_REGISTRY` `roleAliases`, canonical tag first); settlement params are the round's effective args
  * (`--args` overlaid with `kovo.bind({ params })`).
@@ -41,15 +41,12 @@ import {
   evaluateSignedUrlUploadPolicy,
   type SignedUrlHandlerWitness,
 } from '../../kernel/oracles/signed-url-upload-policy.ts'
-import { assessMissingAuthenticationDifferential } from '../../kernel/support/missing-authentication.ts'
 import { sealWitnessedWireExchange, type WitnessedWireExchange } from '../../kernel/wire-leaves.ts'
-import type { ImpactStep } from '../../oracle-invariants.ts'
-import { assertNever } from '../../run-status.ts'
 import {
   attestSignedUrlHandler,
   mintedStorageBucketOf,
 } from '../inline/signed-url-handler-witness.ts'
-import { ensureAnonControl } from './prove-host-dispatch.ts'
+import { armPlannedNegControls } from './prove-neg-control-planner.ts'
 import { personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { signedUrlMintPrivilege } from './prove-persona-privilege.ts'
 import { nonAuthzMintLedgerOf, type FsSentinelRecord } from './prove-host-mints.ts'
@@ -418,7 +415,7 @@ export async function settleHeaderContract(
     state.exchanges.find(e => e.roleTag === 'control') ??
     state.exchanges.find(e => e.roleTag === 'anon')
   if (!control) {
-    await ensureAnonControl(core, state, variant)
+    await armPlannedNegControls(core, state, { family: 'header_contract', variant })
     control = state.exchanges.find(e => e.roleTag === 'anon' && e.actorPersona === 'anonymous')
   }
   if (!control || control.exchangeId === variant.exchangeId) {
@@ -524,72 +521,6 @@ function relayHeaderContract(
     vulnClass,
     evidence: v.evidence,
     exchangeIds: [...exchangeIds],
-  })
-}
-
-/** `missing_authentication` (CWE-306) -> `assessMissingAuthenticationDifferential` over round fact-log entries. */
-export function settleMissingAuthentication(
-  core: ProveHostCore,
-  state: RoundState,
-  input: ProofScriptInput,
-): RoundExecutionResult {
-  const pathTemplate = inferPathTemplate(input, state.exchanges)
-  switch (core.evidence.kind) {
-    case 'recorded':
-      break
-    case 'unbound':
-      return rejectedSettlement(
-        pathTemplate,
-        FACT_LOG_UNBOUND,
-        `Oracle "missing_authentication" requires a bound host fact log (${core.evidence.reason}).`,
-        FACT_LOG_UNBOUND,
-      )
-    default:
-      return assertNever(core.evidence, 'ProveEvidenceBinding')
-  }
-  const { factLog, recordedIds } = core.evidence
-  const recorded = state.exchanges.filter(e => recordedIds.has(e.exchangeId))
-  if (recorded.length === 0) {
-    return rejectedSettlement(
-      pathTemplate,
-      'evidence_not_in_fact_log',
-      'Oracle "missing_authentication" requires recorded fact-log evidence.',
-      'evidence_not_in_fact_log',
-    )
-  }
-  const control =
-    recorded.find(e => e.roleTag === 'control') ??
-    recorded.find(e => e.actorPersona !== 'anonymous' && e.status >= 200 && e.status < 300)
-  const probe =
-    recorded.find(e => e.roleTag === 'probe') ??
-    recorded.find(e => e.actorPersona === 'anonymous' && e.exchangeId !== control?.exchangeId)
-  const armOverrides = new Map<string, ImpactStep['arm']>()
-  if (control) armOverrides.set(control.exchangeId, 'control')
-  if (probe) armOverrides.set(probe.exchangeId, 'probe')
-  const roundIds = new Set(recorded.map(e => e.exchangeId))
-  const entries = (factLog.toReceiptTranscript({ armOverrides }).entries ?? []).filter(e =>
-    roundIds.has(e.exchangeId),
-  )
-  const res = assessMissingAuthenticationDifferential({
-    entries,
-    ...(control ? { controlId: control.exchangeId } : {}),
-    ...(probe ? { probeId: probe.exchangeId } : {}),
-    ...(probe ? { target: { method: probe.method, pathAndQuery: probe.pathAndQuery } } : {}),
-  })
-  const resolvedPath = probe ? normalizePathTemplate(probe.path) : pathTemplate
-  if (!res.confirmed) {
-    return rejectedSettlement(
-      resolvedPath,
-      machineCode('missing_authentication_rejected', res.rejectedBy),
-      res.reason,
-      'missing_authentication',
-    )
-  }
-  return confirmedSettlement(res.confirmed, resolvedPath, 'confirmed', {
-    oracle: 'missing_authentication',
-    vulnClass: 'missing_authentication',
-    evidence: res.evidence,
-    exchangeIds: recorded.map(e => e.exchangeId),
   })
 }
 

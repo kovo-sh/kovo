@@ -43,6 +43,7 @@ import {
   medianExpectedMs,
   planDynamicShards,
   readGateTimings,
+  readPlacementTimings,
   readShard1PreloadMs,
 } from './gate-shard-balance.mts'
 import {
@@ -294,15 +295,12 @@ export function planPreEnqueueStream(
     all: readonly string[],
     parts: readonly (readonly string[])[],
   ) => { ok: boolean },
+  repoRoot: string,
 ): { readonly heads: string[][]; readonly batches: string[][] } {
   const path = gateTimingsPath()
   const capacities = [...held, ...Array.from({ length: slots }, () => Math.min(...held))]
-  const plan = planDynamicShards(
-    tests,
-    capacities,
-    readGateTimings(path),
-    readShard1PreloadMs(path),
-  )
+  const timings = readPlacementTimings(path, repoRoot, process.env)
+  const plan = planDynamicShards(tests, capacities, timings, readShard1PreloadMs(path))
   const heads = plan.heads.map(h => h.files)
   const out = {
     heads: heads.slice(0, held.length),

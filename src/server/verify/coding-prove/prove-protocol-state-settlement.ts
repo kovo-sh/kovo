@@ -2,8 +2,8 @@
  * Prove-host `protocol_state` settlement (`layer: verify`): maps a finished round's role-tagged, host-recorded
  * exchanges onto the six untouched protocol-state kernel sub-oracles (`jwt_oauth_bypass`, `csrf_bypass`,
  * `serial_twin_race`, `mixed_op_race`, `authority_twin_mass_assign`, `step_up_bypass`) through the shared non-authz
- * custody adapters (`dispatchNonAuthzCustody`, `stepUpBypassCustodyRequest`; the race sub-oracles shape in
- * `prove-protocol-race-settlement.ts`). Every arm field is a
+ * custody adapters (`dispatchNonAuthzCustody`; step-up shapes in `prove-protocol-step-up-settlement.ts`, the race
+ * sub-oracles in `prove-protocol-race-settlement.ts`). Every arm field is a
  * host fact (persona custody, presented-credential digest, fact-log timing / credential carrier, host mints) or stays
  * absent so the kernel rejects fail-closed; the host never decides a verdict and never reads the script's return value.
  * Settlement params are the round's effective args (`--args` overlaid with `kovo.bind({ params })`, conflicts already
@@ -22,8 +22,6 @@ import type {
   JwtTokenCustody,
   ProtocolReadArm,
   ProtocolStateOracleRequest,
-  StepUpFactorBypassInput,
-  CredentialRotationInput,
 } from '../../kernel/oracles/protocol-state.ts'
 import { jwtTokenCustodyGap } from '../../kernel/oracles/protocol-state-jwt.ts'
 import { isScalar, readPath, type Scalar } from '../../kernel/oracles/protocol-state-helpers.ts'
@@ -31,10 +29,8 @@ import { decodeOp } from '../../kernel/oracles/protocol-state-mass-premise.ts'
 import { assertNever } from '../../run-status.ts'
 import {
   dispatchNonAuthzCustody,
-  stepUpBypassCustodyRequest,
   type NonAuthzCustodyRequest,
 } from '../inline/non-authz-dispatch.ts'
-import { STEP_UP_FACTOR_TWIN_GAP } from '../inline/step-up-factor-twin.ts'
 import { credentialFingerprintOf, personaInfoOf, type ProveHostCore } from './prove-host-core.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { protocolArmWireOf } from './prove-exchange-views.ts'
@@ -56,9 +52,8 @@ import { roundHostOrder } from './prove-host-order.ts'
 import { sourceMassAssignPremise } from './prove-mass-assign-premise.ts'
 import { firstRoleArm } from './prove-oracle-routing.ts'
 import { shapeSessionLifecycle } from './prove-protocol-session-lifecycle.ts'
+import { shapeStepUp } from './prove-protocol-step-up-settlement.ts'
 import {
-  CROSS_OP_FACTOR_GUARD_GAP,
-  CROSS_OP_GUARD_ROLE,
   PROTOCOL_STATE_CONTRACTS as CONTRACTS,
   PROTOCOL_STATE_SUB_ORACLES as SUB_ORACLES,
   protocolStateSubOracleNamed,
@@ -450,7 +445,14 @@ function shapeRequest(core: ProveHostCore, state: RoundState, oracle: SubOracle)
     case 'authority_twin_mass_assign':
       return shapeMassAssign(core, state)
     case 'step_up_bypass':
-      return shapeStepUp(core, state)
+      return shapeStepUp(core, state, {
+        effect: stringParam(state, 'effect'),
+        statePath: () => pathArg(state, 'statePath'),
+        contract: contractOf(oracle),
+        malformed: (subGap, message) => {
+          throw new ProtocolParamError(subGap, message)
+        },
+      })
     case 'forced_session_invalidation':
     case 'credential_redemption':
       return shapeSessionLifecycle(oracle, {
@@ -579,128 +581,6 @@ function shapeMassAssign(core: ProveHostCore, state: RoundState): ShapedRequest 
     ...(writerRoleGap ? { writerRoleGap } : {}),
   }
   return { request, cited, vulnClass, ...gaps }
-}
-
-type InSessionStepUpEffect = Exclude<StepUpFactorBypassInput['effect'], 'session_elevation'>
-/** Every `step_up_bypass` effect the kernel judges (`evaluateStepUpFactorBypass`), as one closed settlement union. */
-type StepUpEffect = StepUpFactorBypassInput['effect'] | CredentialRotationInput['effect']
-
-const STEP_UP_EFFECTS = [
-  'factor_removal',
-  'resource_deletion',
-  'secret_rotation',
-  'identity_rebind',
-  'session_elevation',
-  'credential_rotation',
-] as const satisfies readonly StepUpEffect[]
-
-/**
- * Login-stage elevation needs the credential the factor-less PROBE login minted, bound to the principal it resolves to.
- * The host attests credential identity per persona (`credentialFingerprintOf`), and a `persona_login` generation
- * (`<persona>#g<n>`) rides a credential the broker's own vault login minted, not the probe: crediting it would pass the
- * kernel's freshness invariant on a clean twin whose factor-less login only reaches a pending second factor. Settlement
- * refuses the effect up front instead of shaping an input the kernel would mis-credit (pmr-da5088bd3bea).
- */
-const LOGIN_SESSION_CUSTODY_GAP =
-  "effect 'session_elevation' is not settleable: the host attests credential identity per persona (and per " +
-  'persona_login vault generation), not the session a factor-less probe login mints, so it cannot prove the after ' +
-  'readback rides a probe-minted credential'
-
-/**
- * C56 M10a rotation needs recorded anonymous login twins (original / old-credential replay / canary-credential twin)
- * whose responses the host attests as minting a session for the probe principal, plus a host-minted `passwordCanary`.
- * `persona_login` mints are broker-internal (no recorded request body to twin) and no password-canary mint exists, so
- * settlement refuses the effect up front rather than shaping unattested login arms.
- */
-const ROTATION_LOGIN_CUSTODY_GAP =
-  "effect 'credential_rotation' is not settleable: the host attests no session minted by a recorded anonymous " +
-  'login exchange and mints no passwordCanary, so the original / old / new credential login twins are unattested'
-
-/** Step-up arms in the shaper's slot order (wrong factor, anonymous control, before, factorless probe, after). */
-const STEP_UP_ARMS = ['wrongFactor', 'unauthControl', 'beforeRead', 'probe', 'afterRead'] as const
-
-/** Step-up factor bypass: an exhaustive switch over the kernel's effects (login-stage effects fail closed up front). */
-function shapeStepUp(core: ProveHostCore, state: RoundState): ShapeOutcome {
-  const raw = stringParam(state, 'effect')
-  // An absent effect is diagnosed only once every arm is recorded, so a round naming the wrong sibling oracle keeps its
-  // missing-arm / sibling-class hint; an explicit unrecognised effect is malformed up front.
-  if (raw === '') return shapeInSessionStepUp(core, state, { kind: 'absent' })
-  const effect = STEP_UP_EFFECTS.find(e => e === raw)
-  if (effect === undefined) throw malformedStepUpEffect(raw)
-  switch (effect) {
-    case 'factor_removal':
-    case 'resource_deletion':
-    case 'secret_rotation':
-    case 'identity_rebind':
-      return shapeInSessionStepUp(core, state, { kind: 'known', effect })
-    case 'session_elevation':
-      return {
-        reasonCode: 'missing_protocol_state_custody',
-        gap: LOGIN_SESSION_CUSTODY_GAP,
-        subGap: null,
-      }
-    case 'credential_rotation':
-      return {
-        reasonCode: 'missing_protocol_state_custody',
-        gap: ROTATION_LOGIN_CUSTODY_GAP,
-        subGap: null,
-      }
-    default:
-      return assertNever(effect, 'step_up_bypass effect')
-  }
-}
-
-/** The `effect` param as the in-session shaper sees it: a kernel effect, or absent (malformed once arms are complete). */
-type StepUpEffectParam =
-  | { readonly kind: 'known'; readonly effect: InSessionStepUpEffect }
-  | { readonly kind: 'absent' }
-
-const malformedStepUpEffect = (raw: string) =>
-  new ProtocolParamError(
-    { gap: raw === '' ? 'param_missing' : 'param_malformed', name: 'effect' },
-    `effect ${JSON.stringify(raw)}: expected one of [${STEP_UP_EFFECTS.join(', ')}]`,
-  )
-
-/** In-session step-up over the run fact log's host-recorded exchanges (`null` = no recording fact log or arm). */
-function shapeInSessionStepUp(
-  core: ProveHostCore,
-  state: RoundState,
-  param: StepUpEffectParam,
-): ShapeOutcome {
-  const factLog = evidenceFactLog(core.evidence)
-  if (!factLog) return null
-  const factOf = (ex: RecordedRoundExchange) => {
-    const fact = factLog.getExchange(ex.exchangeId)
-    if (!fact) return null
-    const authed = personaInfoOf(core, ex.actorPersona).authenticated
-    return { ...fact, actor: authed ? ex.actorPersona : null }
-  }
-  const contract = [contractOf('step_up_bypass')]
-  const arms = STEP_UP_ARMS.map(role => firstRoleArm(state.exchanges, contract, role))
-  const facts = arms.map(ex => (ex ? factOf(ex) : null))
-  const [wrong, unauth, before, probe, after] = facts
-  if (!arms[0] && state.exchanges.some(ex => ex.roleTag === CROSS_OP_GUARD_ROLE)) {
-    const subGap = { gap: 'role_arm_missing', role: STEP_UP_ARMS[0] } as const
-    return { reasonCode: 'missing_protocol_state_custody', gap: CROSS_OP_FACTOR_GUARD_GAP, subGap }
-  }
-  if (!wrong || !unauth || !before || !probe || !after) return null
-  if (param.kind === 'absent') throw malformedStepUpEffect('')
-  const request = stepUpBypassCustodyRequest({
-    effect: param.effect,
-    statePath: pathArg(state, 'statePath'),
-    wrongFactorControl: wrong,
-    unauthControl: unauth,
-    beforeStateReadback: before,
-    factorlessProbe: probe,
-    afterStateReadback: after,
-    transcript: state.exchanges.flatMap(ex => factOf(ex) ?? []),
-    credentialFingerprintOf: p => (p === null ? null : credentialFingerprintOf(core, p)),
-  })
-  if (request === null) {
-    const subGap = armTargetMismatchOf(contract[0]!, state.exchanges, STEP_UP_ARMS[0])
-    return { reasonCode: 'missing_protocol_state_custody', gap: STEP_UP_FACTOR_TWIN_GAP, subGap }
-  }
-  return { request, cited: arms, vulnClass: 'auth_bypass' }
 }
 
 /** `protocol_state` -> `dispatchNonAuthzCustody` -> the untouched `evaluateProtocolStateOracle` verdict, relayed. */

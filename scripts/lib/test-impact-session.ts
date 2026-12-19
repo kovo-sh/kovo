@@ -8,8 +8,13 @@
  * follows the same traversal rule from every root, so a graph built over a superset of roots holds exactly the
  * forward entries a fresh build over the subset would, for every file reachable from it. Only `forward` is served
  * that way: the graph-wide fields (opaque, dirRefs, telemetry counts) are not root-independent.
+ *
+ * Below the in-process memo sits the tree-SHA keyed disk tier (`test-impact-graph-cache.mts`): over a clean checkout
+ * (and a clean selector checkout) the graph, repo-guard scan and machinery closure are read back across processes.
  */
 import { buildImportGraph, type ImportGraph } from './test-impact-graph.ts'
+import { treeGraphCache } from './test-impact-graph-cache.mts'
+import { SELECTOR_ROOT } from './test-impact-routes.mts'
 
 type RepoGuardLister = typeof import('./test-impact-repo-guards.mts').repoGuardTests
 export type RepoGuardScan = ReturnType<RepoGuardLister>
@@ -49,26 +54,35 @@ export function createImportGraphSession(
   scanMachinery: () => ReadonlySet<string>,
 ): ImportGraphSession {
   const memo = new Map<string, ImportGraph>()
+  const disk = treeGraphCache(process.env, SELECTOR_ROOT)
   /** Graphs per (tree root, concreteOnly, ghosts, guard edges): the inputs every file's forward edges depend on. */
   const families = new Map<string, ImportGraph[]>()
   const scans = new Map<string, RepoGuardScan>()
   let machinery: ReadonlySet<string> | undefined
+  /** Every input a file's forward edges depend on except the tree itself (the disk tier keys that by tree SHA). */
+  const treeArgs = (
+    concreteOnly: boolean,
+    ghosts: ReadonlySet<string>,
+    guardEdges: RepoGuardEdges | undefined,
+  ): unknown => {
+    // Cache hits and misses can change guard scan order without changing the edges.
+    const sortedGuardEdges = [...(guardEdges ?? [])].sort(([a], [b]) => a.localeCompare(b))
+    return [concreteOnly, [...ghosts].sort(), sortedGuardEdges]
+  }
   const familyKey = (
     root: string,
     concreteOnly: boolean,
     ghosts: ReadonlySet<string>,
     guardEdges: RepoGuardEdges | undefined,
-  ): string => {
-    // Cache hits and misses can change guard scan order without changing the edges.
-    const sortedGuardEdges = [...(guardEdges ?? [])].sort(([a], [b]) => a.localeCompare(b))
-    return JSON.stringify([root, concreteOnly, [...ghosts].sort(), sortedGuardEdges])
-  }
+  ): string => JSON.stringify([root, treeArgs(concreteOnly, ghosts, guardEdges)])
   const graph: ImportGraphSession['graph'] = (root, roots, concreteOnly, ghosts, guardEdges) => {
     const family = familyKey(root, concreteOnly, ghosts, guardEdges)
     const key = JSON.stringify([family, roots])
     let built = memo.get(key)
     if (!built) {
-      built = buildImportGraph(root, roots, concreteOnly, ghosts, true, guardEdges)
+      built = disk.graph(root, [treeArgs(concreteOnly, ghosts, guardEdges), roots], () =>
+        buildImportGraph(root, roots, concreteOnly, ghosts, true, guardEdges),
+      )
       memo.set(key, built)
       families.set(family, [...(families.get(family) ?? []), built])
     }
@@ -83,9 +97,9 @@ export function createImportGraphSession(
     },
     guards: root => {
       let scan = scans.get(root)
-      if (!scan) scans.set(root, (scan = scanGuards(root)))
+      if (!scan) scans.set(root, (scan = disk.guards(root, () => scanGuards(root))))
       return scan
     },
-    machinery: () => (machinery ??= scanMachinery()),
+    machinery: () => (machinery ??= disk.machinery(scanMachinery)),
   }
 }

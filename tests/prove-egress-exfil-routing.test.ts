@@ -10,6 +10,7 @@
  *   - an owner-checking clean twin and a callback without the HMAC'd preamble both reject (0 FP);
  *   - the route is a preflight-accepted, AuthZ, unleased settlement.
  */
+import { SECRET_READBACK_REPLY } from '../src/server/boundary/transport/canary-broker-readback-reply.ts'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { createServer, type Server } from 'node:http'
@@ -221,7 +222,7 @@ describe('egress_exfil routing: broker watchedSecretEchoes -> assessEgressExfil'
       value: secret,
     })
     try {
-      const live = port.mintOobCallback('live')
+      const live = port.mintOobCallback('live', SECRET_READBACK_REPLY)
       const [name = '', value = ''] = labEgressPreambleHeaderLine({
         runId: id,
         containerId: 'c1',

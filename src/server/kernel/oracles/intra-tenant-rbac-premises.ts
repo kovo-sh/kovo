@@ -50,9 +50,7 @@ import {
   ownerWriteStateDelta,
   sameCred,
   unboundAddressPeer,
-  validateParentEntityReadGate,
   validateSameHandlerReadFraming,
-  type ParentEntityReadGatePremise,
   type SameHandlerReadFramingPremise,
   type TxEntry,
 } from './intra-tenant-rbac-read-premise.ts'
@@ -98,12 +96,10 @@ export type DynamicRolePremise =
   | ServerPageGatePremise
   | DynamicSiblingDenialPremise
   | SameHandlerReadFramingPremise
-  | ParentEntityReadGatePremise
 export const isDynamicRolePremise = (p: { readonly kind: string }): p is DynamicRolePremise =>
   p.kind === 'server_page_gate' ||
   p.kind === 'dynamic_sibling_denial' ||
-  p.kind === 'same_handler_read_framing' ||
-  p.kind === 'parent_entity_read_gate'
+  p.kind === 'same_handler_read_framing'
 export interface DynamicPremiseContext {
   readonly graph: EvidenceFactGraph
   readonly transcript: readonly Ex[]
@@ -1380,8 +1376,6 @@ export function validateDynamicPremise(
   if (p.kind === 'server_page_gate') return validateServerPageGate(p, ctx)
   if (p.kind === 'dynamic_sibling_denial') return validateDynamicSiblingDenial(p, ctx)
   const memberSuccess = (m: (f: FactExchange) => boolean) => hasContradictingMemberSuccess(ctx, m)
-  if (p.kind === 'parent_entity_read_gate')
-    return validateParentEntityReadGate(p, ctx, memberSuccess)
   return validateSameHandlerReadFraming(p, ctx, memberSuccess)
 }
 const bindsEntity = (f: FactExchange, eid: string): boolean =>
@@ -1397,7 +1391,7 @@ export function verifyDynamicReadback(
   rawAF: FactExchange,
   delEffect: boolean,
 ): DynamicCheckResult {
-  if (p.kind === 'same_handler_read_framing' || p.kind === 'parent_entity_read_gate')
+  if (p.kind === 'same_handler_read_framing')
     return no('read_framing_probe_not_read', 'read premise licenses no write readback')
   const ctx = sealCtx(withAttestedCarriers(rawCtx, p.attestedAuthHeaders))
   if (!ctx) return UNSEALED

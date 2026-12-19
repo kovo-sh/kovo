@@ -3,7 +3,7 @@
  * decoded and baseline sub-runs, and the issued-capability floor a run must clear (baseline id, >128-char token, 6+
  * digit code, base64 / path token, or mailbox). The caller supplies its oracle family's minimum capability length.
  */
-import { hasPeriodicBody, isValidBaselineObjectId } from './entity-id-floors.ts'
+import { hasPeriodicBody, isValidBaselineObjectId } from './value-provenance.ts'
 
 const isDigitCode = (c: number): boolean => c >= 48 && c <= 57
 const hasAsciiDigit = (s: string): boolean => {

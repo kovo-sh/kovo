@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it, type TestContext } from 'node:test'
+import { SEED_NEED_EXCERPT_MAX_BYTES } from '../src/server/core/budgets/run-safety-budgets-lab.ts'
 import { verifyNeedEvidence } from '../src/server/runtime/lab/seed-symbolic-recorder.ts'
 import {
   type SeedSynthesizeInput,
@@ -17,9 +18,6 @@ import {
   type SeedSynthToolCall,
   type SeedSynthTurnRequest,
 } from '../src/server/runtime/lab/seed-synthesizer.ts'
-
-/** Pins the module-private `SEED_NEED_EXCERPT_MAX_BYTES` ceiling in `seed-symbolic-recorder.ts`. */
-const SEED_NEED_EXCERPT_MAX_BYTES = 1_024
 
 const PIN = {
   baseTreeSha256: 'a'.repeat(64),
