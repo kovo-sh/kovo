@@ -212,3 +212,60 @@ describe('prove-reject-guidance', () => {
     assert.deepEqual(doc.fix, ['kovo.diff({ probe: () => user.fetch(url, init), ... })'])
   })
 })
+
+describe('topology / field-scope fix: snippets interpolate the typed persona ids', () => {
+  const find = (id: string): string => `kovo.users.all.find(u => u.id === ${JSON.stringify(id)})`
+  const diff = (control: string, probe: string): string =>
+    `kovo.diff({ control: () => ${control}.fetch(url, init), probe: () => ${probe}.fetch(url, init) })`
+  const topology = (
+    over: Partial<FactsOf<'tenancy_topology_gap'>> = {},
+  ): FactsOf<'tenancy_topology_gap'> => ({
+    kind: 'tenancy_topology_gap',
+    pivot: { gap: 'same_tenant_not_cross_tenant', oracle: 'intra_tenant_rbac', mode: 'bfla' },
+    probePersona: 'tenant_a_viewer',
+    probeTenant: 't1',
+    peers: ['tenant_a_mgr'],
+    ...over,
+  })
+  const parses = (line: string): void =>
+    assert.doesNotThrow(() => new Function('kovo', 'admin', 'owner', 'outsider', 'url', 'init', line), line)
+  const noDefaults = (line: string): void => assert.doesNotMatch(line, /\b(admin|owner|outsider)\.fetch/, line)
+
+  it('same-tenant pivot: the peer is the control, the probe persona the probe', () => {
+    const fix = rejectGuidanceOf(topology()).fix[1]!
+    assert.equal(fix, diff(find('tenant_a_mgr'), find('tenant_a_viewer')))
+    noDefaults(fix)
+    parses(fix)
+  })
+
+  it('cross-tenant pivot: the probe persona is the owner-side control, the other-tenant peer the probe', () => {
+    const pivot = { gap: 'cross_tenant_denial_not_role_premise', oracle: 'cross_tenant_read', mode: 'read' } as const
+    const fix = rejectGuidanceOf(topology({ pivot, peers: ['tenant_b_viewer'] })).fix[1]!
+    assert.equal(fix, diff(find('tenant_a_viewer'), find('tenant_b_viewer')))
+    noDefaults(fix)
+    parses(fix)
+  })
+
+  it('field_scope_claim_gap: the baseline persona is the control, the probe persona the probe', () => {
+    const fix = rejectGuidanceOf({
+      kind: 'field_scope_claim_gap',
+      binarySteps: [2],
+      contentType: 'application/pdf',
+      baselinePersona: 'tenant_a_mgr',
+      probePersona: 'tenant_b_viewer',
+    }).fix[1]!
+    assert.equal(fix, diff(find('tenant_a_mgr'), find('tenant_b_viewer')))
+    noDefaults(fix)
+    parses(fix)
+  })
+
+  it('an id with quotes / dots / hyphens stays one JS string literal', () => {
+    const fix = rejectGuidanceOf(topology({ probePersona: 'o\'r"g.a-1' })).fix[1]!
+    assert.ok(fix.includes('u.id === "o\'r\\"g.a-1"'), fix)
+    parses(fix)
+  })
+
+  it('only an empty typed peer list falls back to the topology slot placeholder', () => {
+    assert.equal(rejectGuidanceOf(topology({ peers: [] })).fix[1], diff('admin', find('tenant_a_viewer')))
+  })
+})

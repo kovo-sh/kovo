@@ -285,7 +285,8 @@ async function settleResourceScopedRound(
       rejectedSettlement(
         inferPathTemplate(input, state.exchanges),
         SLOT_GAP,
-        "resource_scoped_rbac: tag principal_a's request on the resource role:'probe'",
+        "resource_scoped_rbac: send principal_a's request on the resource as the kovo.diff probe arm: " +
+          'kovo.diff({ control, probe: () => user.fetch(url, init) })',
         'resource_scoped_rbac.probe_unbound',
       ),
       roundRoleSlotGap(core.personaMap.keys(), state.exchanges, 'role_tag', {

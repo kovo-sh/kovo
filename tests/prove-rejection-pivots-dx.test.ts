@@ -80,6 +80,11 @@ function assertPureV2(lines: readonly string[]): void {
   }
 }
 
+/** The `kovo.diff` fix of a typed control / probe persona-id pair (each arm a `kovo.users.all` id lookup). */
+const personaDiff = (control: string, probe: string): string =>
+  `kovo.diff({ control: () => kovo.users.all.find(u => u.id === "${control}").fetch(url, init), ` +
+  `probe: () => kovo.users.all.find(u => u.id === "${probe}").fetch(url, init) })`
+
 const sameTenantPivot: FactsOf<'tenancy_topology_gap'> = {
   kind: 'tenancy_topology_gap',
   pivot: { gap: 'same_tenant_not_cross_tenant', oracle: 'intra_tenant_rbac', mode: 'bfla' },
@@ -135,7 +140,7 @@ describe('front-loaded why: / fix: in kovo-run --prove stdout', () => {
       'why: stage settlement reason same_tenant_not_cross_tenant',
       'why: same_tenant_not_cross_tenant probe=bob@t1 peers=[alice]',
       'fix: kovo-run --prove intra_tenant_rbac --mode bfla',
-      'fix: kovo.diff({ control: () => admin.fetch(url, init), probe: () => owner.fetch(url, init) })',
+      `fix: ${personaDiff('alice', 'bob')}`,
     ])
     const diagnosis = lines.flatMap((l, i) => (/^(why|fix): /.test(l) ? [i + 1] : []))
     assert.ok(
@@ -226,7 +231,7 @@ describe('typed topology / slot / field-scope / bfla pivots', () => {
     assert.deepEqual(g.why, ['cross_tenant_denial_not_role_premise probe=bob@t1 peers=[carol]'])
     assert.deepEqual(g.fix, [
       'kovo-run --prove cross_tenant_write --mode delete',
-      'kovo.diff({ control: () => owner.fetch(url, init), probe: () => outsider.fetch(url, init) })',
+      personaDiff('bob', 'carol'),
     ])
     assertPureV2(g.fix)
   })
@@ -261,11 +266,14 @@ describe('typed topology / slot / field-scope / bfla pivots', () => {
       kind: 'field_scope_claim_gap',
       binarySteps: [2, 3],
       contentType: 'application/pdf',
+      baselinePersona: 'tenant_a_mgr',
+      probePersona: 'tenant_a.viewer-2',
     })
     assert.deepEqual(g.why, ['binary body [#2,#3] application/pdf'])
     assert.deepEqual(g.fix, [
       'kovo-run --prove intra_tenant_rbac --mode resource_scoped_rbac',
-      'kovo.diff({ control: () => admin.fetch(url, init), probe: () => owner.fetch(url, init) })',
+      'kovo.diff({ control: () => kovo.users.all.find(u => u.id === "tenant_a_mgr").fetch(url, init), ' +
+        'probe: () => kovo.users.all.find(u => u.id === "tenant_a.viewer-2").fetch(url, init) })',
     ])
     assertPureV2(g.fix)
   })

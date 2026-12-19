@@ -20,7 +20,13 @@ const NONE: RejectGuidance = { why: [], fix: [] }
 const list = (xs: readonly string[]): string => `[${xs.join(',')}]`
 const proveCall = (oracle: string, mode: string): string =>
   `kovo-run --prove ${oracle} --mode ${mode}`
-/** The pure SDK v2 `kovo.diff` arm pair of a pivot, as `kovo.users` slots. */
+/**
+ * The `kovo.users` entry of a typed fact's persona id (`JSON.stringify` quotes any id as a JS string literal), else
+ * the topology slot placeholder when the fact carries no persona for that arm.
+ */
+const userOf = (id: string | undefined, slot: string): string =>
+  id === undefined || id === '' ? slot : `kovo.users.all.find(u => u.id === ${JSON.stringify(id)})`
+/** The pure SDK v2 `kovo.diff` arm pair of a pivot, as `kovo.users` expressions. */
 const diffCall = (control: string, probe: string): string =>
   `kovo.diff({ control: () => ${control}.fetch(url, init), probe: () => ${probe}.fetch(url, init) })`
 
@@ -169,7 +175,11 @@ function topology(f: FactsOf<'tenancy_topology_gap'>): RejectGuidance {
     why: [`${p.gap} probe=${f.probePersona}@${f.probeTenant ?? '-'} peers=${list(f.peers)}`],
     fix: [
       proveCall(p.oracle, p.mode),
-      p.oracle === 'intra_tenant_rbac' ? diffCall('admin', 'owner') : diffCall('owner', 'outsider'),
+      // Same-tenant pivot: a peer is the privileged control, the probe persona re-probes. Cross-tenant pivot: the
+      // probe persona is the owner-side control, the other-tenant peer is the outsider probe.
+      p.oracle === 'intra_tenant_rbac'
+        ? diffCall(userOf(f.peers[0], 'admin'), userOf(f.probePersona, 'owner'))
+        : diffCall(userOf(f.probePersona, 'owner'), userOf(f.peers[0], 'outsider')),
     ],
   }
 }
@@ -199,7 +209,10 @@ function privateReadCustody(f: FactsOf<'private_read_custody_gap'>): RejectGuida
 function fieldScopeClaim(f: FactsOf<'field_scope_claim_gap'>): RejectGuidance {
   return {
     why: [`binary body ${list(f.binarySteps.map(s => `#${s}`))} ${f.contentType ?? '-'}`],
-    fix: [proveCall('intra_tenant_rbac', 'resource_scoped_rbac'), diffCall('admin', 'owner')],
+    fix: [
+      proveCall('intra_tenant_rbac', 'resource_scoped_rbac'),
+      diffCall(userOf(f.baselinePersona, 'admin'), userOf(f.probePersona, 'owner')),
+    ],
   }
 }
 
