@@ -646,7 +646,6 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/boundary/browser/wire-tap.ts": 9,
     "src/server/boundary/transport/broker-captured-body.ts": 2,
     "src/server/boundary/transport/broker-exchange-h1.ts": 1,
-    "src/server/boundary/transport/broker-exchange-stages.ts": 3,
     "src/server/boundary/transport/broker-http.ts": 1,
     "src/server/boundary/transport/broker-session-liveness.ts": 1,
     "src/server/discovery/detectors/deterministic-engine.ts": 1,
