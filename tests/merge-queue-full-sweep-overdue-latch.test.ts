@@ -1,0 +1,148 @@
+/**
+ * QA 6552abd0b: the gate unit cache consult latch follows the full-sweep state instead of sticking. Real process:
+ * `merge-queue-daemon.mjs --status` on a temp repo + gate state dir + custody dir, driven ok -> overdue -> ok, and an
+ * unreadable sweep ledger (typed `FULL_SWEEP_STATUS_UNREADABLE fault=ledger` line, latch closes once readable). The
+ * daemon tick path (`withFullSweepLatchSync`, wrapped around every consume cycle) runs the same sequence in process.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { latchConsult, readConsultLatch } from '../scripts/lib/gate-unit-cache-latch.mts'
+import { withFullSweepLatchSync } from '../scripts/lib/merge-queue-full-sweep-overdue.mts'
+
+const DAEMON = fileURLToPath(new URL('../scripts/merge-queue-daemon.mjs', import.meta.url))
+const HOUR_MS = 60 * 60_000
+
+function fixture(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'mq-sweep-latch-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo')
+  const state = join(dir, 'state')
+  mkdirSync(repo)
+  mkdirSync(state)
+  const env: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !/^(?:_?KOVO_|GIT_)/.test(k)),
+    ),
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_DATA_DIR: join(dir, 'data'),
+    KOVO_TMPDIR: join(dir, 'tmp'),
+    KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_CONFIG_NOSYSTEM: '1',
+  }
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, env, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'landed')
+  const sha = git('rev-parse', 'HEAD')
+  const ledger = join(state, 'post-merge-full-sweep.jsonl')
+  const writeLedger = (ageMs: number, settled: boolean) => {
+    rmSync(ledger, { recursive: true, force: true })
+    const at = new Date(Date.now() - ageMs).toISOString()
+    const rows: object[] = [{ at, sha, event: 'scheduled', base: 'main' }]
+    if (settled) rows.push({ at, sha, event: 'passed', logPath: '/dev/null' })
+    writeFileSync(ledger, rows.map(r => `${JSON.stringify(r)}\n`).join(''))
+  }
+  const breakLedger = () => {
+    rmSync(ledger, { recursive: true, force: true })
+    mkdirSync(ledger) // a directory where the jsonl should be: every read faults
+  }
+  const status = () => {
+    const r = spawnSync(process.execPath, [DAEMON, '--status', '--repo', repo], {
+      cwd: repo,
+      env,
+      encoding: 'utf8',
+    })
+    assert.equal(r.status, 0, `${r.stdout}\n${r.stderr}`)
+    return { stdout: r.stdout, stderr: r.stderr }
+  }
+  const latch = () => readConsultLatch(env)
+  return { repo, state, env, writeLedger, breakLedger, status, latch }
+}
+
+test('--status: ok -> overdue -> ok latches the consult off, then closes the latch', t => {
+  const f = fixture(t)
+  f.writeLedger(2 * HOUR_MS, true)
+  assert.doesNotMatch(f.status().stdout, /FULL_SWEEP_/)
+  assert.deepEqual(f.latch(), { kind: 'open' })
+
+  f.writeLedger(2 * HOUR_MS, false)
+  const overdue = f.status()
+  assert.match(overdue.stdout, /FULL_SWEEP_OVERDUE sha=[0-9a-f]{40} /)
+  assert.match(overdue.stderr, /GATE_UNIT_CACHE_UNSOUND latch=\S+ reason=full_sweep_overdue /)
+  const held = f.latch()
+  assert.ok(held.kind === 'latched' && held.reason === 'full_sweep_overdue')
+
+  f.writeLedger(2 * HOUR_MS, true)
+  const ok = f.status()
+  assert.doesNotMatch(ok.stdout, /FULL_SWEEP_/)
+  assert.match(ok.stderr, /GATE_UNIT_CACHE_LATCH_RELEASED latch=\S+ reason=full_sweep_overdue /)
+  assert.deepEqual(f.latch(), { kind: 'open' })
+})
+
+test('--status: an unreadable ledger is a typed fault line and latches; the latch closes once it reads on time', t => {
+  const f = fixture(t)
+  f.breakLedger()
+  const bad = f.status()
+  assert.match(bad.stdout, /FULL_SWEEP_STATUS_UNREADABLE fault=ledger detail="[^"]+"/)
+  const held = f.latch()
+  assert.ok(held.kind === 'latched' && held.reason === 'full_sweep_unreadable', JSON.stringify(held))
+
+  f.writeLedger(30 * 60_000, false) // owed, but not yet overdue
+  assert.doesNotMatch(f.status().stdout, /FULL_SWEEP_/)
+  assert.deepEqual(f.latch(), { kind: 'open' }, 'the unreadable latch is not stuck')
+})
+
+test('a regression latch supersedes a sweep-state latch and survives an on-time sweep', t => {
+  const f = fixture(t)
+  f.writeLedger(2 * HOUR_MS, false)
+  f.status()
+  latchConsult(f.env, { reason: 'full_sweep_regression', sha: 'b'.repeat(40) }, () => {})
+  f.writeLedger(2 * HOUR_MS, true)
+  const ok = f.status()
+  assert.doesNotMatch(ok.stderr, /GATE_UNIT_CACHE_LATCH_RELEASED/)
+  const held = f.latch()
+  assert.ok(held.kind === 'latched' && held.reason === 'full_sweep_regression')
+})
+
+test('daemon tick: each consume cycle re-syncs the latch (ok -> overdue -> ok, unreadable -> ok)', async t => {
+  const f = fixture(t)
+  const lines: string[] = []
+  let cycles = 0
+  const tick = withFullSweepLatchSync(async (n: number) => (cycles += n), {
+    repo: f.repo,
+    stateDir: f.state,
+    env: f.env,
+    log: l => lines.push(l),
+  })
+
+  f.writeLedger(2 * HOUR_MS, true)
+  assert.equal(await tick(1), 1)
+  assert.deepEqual(f.latch(), { kind: 'open' })
+  f.writeLedger(2 * HOUR_MS, false)
+  await tick(1)
+  assert.ok(lines.some(l => l.startsWith('FULL_SWEEP_OVERDUE sha=')))
+  assert.equal(f.latch().kind, 'latched')
+  f.writeLedger(2 * HOUR_MS, true)
+  await tick(1)
+  assert.deepEqual(f.latch(), { kind: 'open' })
+
+  f.breakLedger()
+  await tick(1)
+  assert.ok(lines.some(l => l.startsWith('FULL_SWEEP_STATUS_UNREADABLE fault=ledger ')))
+  const held = f.latch()
+  assert.ok(held.kind === 'latched' && held.reason === 'full_sweep_unreadable')
+  f.writeLedger(2 * HOUR_MS, true)
+  await tick(1)
+  assert.deepEqual(f.latch(), { kind: 'open' })
+  assert.equal(cycles, 5, 'every wrapped cycle still runs')
+})
