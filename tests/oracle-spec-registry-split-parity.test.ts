@@ -34,7 +34,8 @@
  * `kovo.bind`, `role:'<slot>'` note prose to backticked slots) re-pinned every route it touched; the CSO-R2b
  * general `kovo.crossSite(routes?)` primitive re-pinned browser_csrf; the W1b async Web Response
  * reader migration (`await r.json()`, `r.headers.get('location')`) re-pinned every route whose example reads a
- * response body or `Location`.
+ * response body or `Location`; the CSO-R2c Mode 2 `browser_clickjacking` (cross-origin frame
+ * embedding) route adds its own row.
  * The `same_tenant_principals` persona preamble binds two distinct same-tenant principals with equal or
  * undeclared (custom-role) ranks, where the ranked `same_tenant` preamble refuses an equal-rank pair; the
  * `resource_scoped_rbac` mode (equal-role pairs that each dominate the other) compiles with it, not the ranked one.
@@ -80,6 +81,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['route:xff_ratelimit_bypass', '12a394a6143efa3d'],
   ['route:app_stated_limits', '9ca60ae314bbc610'],
   ['route:browser_csrf', 'f39a1aaae639dcee'],
+  ['route:browser_clickjacking', 'd959c7e202aa7aa5'],
   ['route:xss_stored', '807480e7ea286e0d'],
   ['v8_family:dual_tenant_abac', '9a4d781d1da1324e'],
   ['v8_family:temporal_revocation', 'b78d0a8c0824af3d'],
@@ -88,7 +90,7 @@ const PRE_SPLIT_DIGESTS: readonly (readonly [string, string])[] = [
   ['v8_family:parser_cache_differential', '152e488044c07d1d'],
   ['v8_family:cross_surface_pivot', 'e8d2090eaba653ef'],
 ]
-const PRE_SPLIT_REGISTRY_SHA256 = 'f0ffcd075271524712c0a71696b4daaa2061256e267a371cbb67af43ae83affe'
+const PRE_SPLIT_REGISTRY_SHA256 = '8f9e38ac12ac18640aab114ae1fb4ca2fef874ffbffa1bd04e6b0f48e0c8a127'
 
 describe('oracle-spec-registry AuthZ row split: byte parity', () => {
   it('every resolved oracle spec matches its pre-split digest, in routing-table order', () => {

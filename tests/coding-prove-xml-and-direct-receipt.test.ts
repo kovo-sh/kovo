@@ -148,6 +148,7 @@ describe('(b)/(c) direct host-confirmed receipt persistence', () => {
     credential_redemption: 'auth_bypass',
     app_stated_limits: 'auth_bypass',
     browser_csrf: 'csrf',
+    browser_clickjacking: 'clickjacking',
   }
 
   it('persists every canonical prove route under its exact settled sub-class', () => {

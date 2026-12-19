@@ -95,6 +95,7 @@ import { bindDiffPageResponse, kovoDiffApi, type DiffCallRecord } from './prove-
 import { crossSiteDiffResponseView, kovoCrossSiteApi } from './prove-cross-site.ts'
 import {
   buildCrossSiteDiffRecord,
+  recordCrossSiteClickjackingRound,
   recordCrossSitePage,
   recordCrossSiteRound,
   recordExchangeHostSpan,
@@ -530,6 +531,7 @@ export function openRoundSandbox(
         record: diffInput => {
           const built = buildCrossSiteDiffRecord(diffInput)
           recordCrossSiteRound(state, built.record)
+          recordCrossSiteClickjackingRound(state, diffInput)
           const mask = (t: string) => scrubMintedSecretsFromBody(t, state)
           return {
             control: crossSiteDiffResponseView(built.twinExchange, mask),
