@@ -418,8 +418,12 @@ describe('persona_login generation isolation on one run-scoped host', () => {
       r2.api.loginAs(ALICE, r2.state.signal),
     ])
     assert.deepEqual([a.id, b.id], ['alice#g0', 'alice#g1'])
-    assert.equal(core.hostPersonaSessions.get('alice#g0')?.owner, r1.state)
-    assert.equal(core.hostPersonaSessions.get('alice#g1')?.owner, r2.state)
+    const ownerOf = (id: string) => {
+      const slot = core.hostPersonaSessions.get(id)
+      return slot?.kind === 'registered' ? slot.owner : undefined
+    }
+    assert.equal(ownerOf('alice#g0'), r1.state)
+    assert.equal(ownerOf('alice#g1'), r2.state)
     r1.teardown()
     assert.ok(!core.personaMap.has('alice#g0'))
     assert.equal(core.hostPersonaSessions.get('alice#g0')?.kind, 'tombstone')
