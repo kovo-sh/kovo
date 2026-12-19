@@ -17,13 +17,19 @@ test('the expired-OAuth result text is a login prompt', () => {
 })
 
 test('a reviewer outcome carrying the expired-OAuth text is classified auth_missing', () => {
-  const r = classifyReviewError(`review shard 1: ${EXPIRED}`, { authMissing: false, transportError: false })
+  const r = classifyReviewError(`review shard 1: ${EXPIRED}`, {
+    authMissing: false,
+    transportError: false,
+  })
   assert.equal(r.errorClass, 'auth_missing')
   assert.match(r.reason, /^auth-missing: /)
 })
 
 test('ordinary review failures stay review_failed', () => {
   assert.equal(isClaudeLoginPrompt('API Error: 503 upstream overloaded'), false)
-  const r = classifyReviewError('reviewer exited 1: verdict file missing', { authMissing: false, transportError: false })
+  const r = classifyReviewError('reviewer exited 1: verdict file missing', {
+    authMissing: false,
+    transportError: false,
+  })
   assert.equal(r.errorClass, 'review_failed')
 })
