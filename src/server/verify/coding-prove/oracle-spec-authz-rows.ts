@@ -132,7 +132,8 @@ export const AUTHZ_ROUTE_ROWS = Object.freeze({
       {
         spec: `tenancy_write write | victimCanary mutationCanary +anon | ${TENANCY_ROLES}`,
         ex: tenancyMutation(
-          "await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH /fixture-a/items/' + id, { json: { name: kovo.mint('mutationCanary') } }) })",
+          "await kovo.diff({ probe: () => kovo.http(a.id, 'PATCH /fixture-a/items/' + id, " +
+            "{ json: { name: kovo.mint('mutationCanary') } }) })",
         ),
       },
       {

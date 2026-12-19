@@ -173,9 +173,9 @@ function pathSegmentsOf(raw: unknown, where: string, usage: string): string[] {
 /**
  * Apply one `kovo.bind(...)` call: rewrites the round's slot tags in place (a bound single slot leaves every exchange
  * a send-time / `kovo.diff` / host tag put there, while a slot an earlier `kovo.bind` call of the round bound keeps
- * that exchange: binding `freshState` once per twin tags both twins; array slots tag every listed exchange), records `fkLeafPath`, the guard anchor and the
- * settlement params (`params` plus their top-level spelling). Unknown keys, unrecorded ids, slot conflicts and
- * params that disagree with `--args` or an earlier binding fail closed.
+ * that exchange: binding `freshState` once per twin tags both twins; array slots tag every listed exchange), records
+ * `fkLeafPath`, the guard anchor and the settlement params (`params` plus their top-level spelling). Unknown keys,
+ * unrecorded ids, slot conflicts and params that disagree with `--args` or an earlier binding fail closed.
  */
 export function applyProveBindCall(
   bindings: ProveRoundBindings,
