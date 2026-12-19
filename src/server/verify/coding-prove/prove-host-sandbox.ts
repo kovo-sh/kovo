@@ -43,7 +43,6 @@ import {
   roundStateApi,
   type ExploreRoundIo,
 } from './prove-explore.ts'
-import { recordFreshSeedBirth } from './prove-fresh-object-reanchor.ts'
 import {
   openVmRejectionScope,
   realmCallValue,
@@ -63,7 +62,6 @@ import {
 } from './prove-sandbox-api.ts'
 import { frameProveHttpResponse } from './prove-response-helpers.ts'
 import {
-  dispatchPersonaOf,
   releaseRoundQuiesce,
   sandboxPersonasOf,
   sandboxPersonaViews,
@@ -96,10 +94,8 @@ import {
   beginScopedSeries,
   recordScopedExchange,
   runExchangeScope,
-  scopedExchangeRole,
   type ChoreographyDeps,
-} from './prove-bracket.ts'
-import { kovoPrincipalsApi, kovoSeedApi } from './prove-role-builder.ts'
+} from './prove-exchange-scope.ts'
 import { roundBrowserCustody } from './prove-browser-exec-settlement.ts'
 import { roundLiveEntry } from './prove-live-nav-arms.ts'
 import { withLiveWitnessEntry } from './prove-browser-exec-live-witness.ts'
@@ -113,7 +109,7 @@ const EMPTY_STATE_SNAPSHOT: Readonly<Record<string, unknown>> = Object.freeze({}
 
 const KOVO_SETTLE_USAGE =
   'await kovo.settle(() => kovo.http(persona, url), { windowMs?: number }) -> { outcome, budgetMs, reads }'
-const SETTLE_READ_SCOPE = { role: null, seriesRead: true } as const
+const SETTLE_READ_SCOPE = { seriesRead: true } as const
 const AFTER_EACH_USAGE = 'afterEach(async () => { await owner.fetch(url, { method: "DELETE" }) })'
 
 const settleMisuse = (problem: string) =>
@@ -341,12 +337,10 @@ export function openRoundSandbox(
   state.deferred.push(() => closeRoundSockets(state))
 
   const normalize = core.wire.byteBodies ? normalizeProveByteHttpCall : normalizeProveHttpCall
-  // Inside a `kovo.diff` arm / `kovo.settle` read: the forced role tag wins; the scopes record it.
   const normalizeScoped = (...args: unknown[]) => {
     const call = normalize(...args)
     assertNoStringifiedPathSegment(call.req.url, state.exchanges)
-    const role = scopedExchangeRole()
-    return role !== null ? { ...call, req: { ...call.req, role } } : call
+    return call
   }
   const scriptFile = proveScriptFilenameOf(round)
   // C96 M2: a `kovo.*` entry's call site, captured synchronously before the gate queues work (presentation only).
@@ -420,18 +414,11 @@ export function openRoundSandbox(
     core.allowedOrigins,
     sandboxPersonasOf(core, state),
   )
-  // C96 M4 choreography primitives: every hop rides this round's own `kovo.http` / `kovo.mint`.
+  // The `kovo.diff` choreography primitive: every hop rides this round's own `kovo.http`.
   const choreography: ChoreographyDeps = {
     gate: op => callGate(op),
     callScript,
-    mintCanary: kind => String(mint(kind)),
-    http,
     onCounter: core.onCounter,
-  }
-  const plaintextOf = (handle: string) => {
-    const minted = state.mints.get(handle)
-    if (minted === undefined) throw new Error(`kovo: ${handle} is not a round mint`)
-    return minted.plaintext
   }
   /**
    * Global `afterEach(fn)`: `fn` (sync or async, any return value) runs as a LIFO cleanup after settlement whose
@@ -505,14 +492,6 @@ export function openRoundSandbox(
     sync,
     users,
     user: kovoUserApi(users),
-    principals: kovoPrincipalsApi(scopeMetadata.personas, choreography),
-    seed: kovoSeedApi({
-      ...choreography,
-      plaintextOf,
-      dispatchPersona: persona => dispatchPersonaOf(core, state, persona),
-      roundExchanges: () => state.exchanges,
-      recordBirth: birth => recordFreshSeedBirth(state, birth, core.onCounter),
-    }),
     diff: kovoDiffApi({
       ...choreography,
       bind: slots => applyProveBindCall(state.bindings, state.exchanges, slots),

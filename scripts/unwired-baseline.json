@@ -113,8 +113,6 @@
     "src/server/verify/coding-prove/prove-binding-ledger.ts::openBindingLedger",
     "src/server/verify/coding-prove/prove-binding-ledger.ts::recordBindingObservation",
     "src/server/verify/coding-prove/prove-binding-ledger.ts::sealBindingLedger",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-    "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
     "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",
     "src/server/verify/coding-prove/prove-wire-diff.ts::PUBLIC_ANCHOR_PIVOT",
     "src/server/verify/inline/exec-verify.ts::serializeCompositeProofReceiptRow",
@@ -552,18 +550,6 @@
       "owner": "ob-w0c-binding-ledger",
       "ticket": "OB-W1C-GRAPH-CUTOVER",
       "expires": "2027-01-15"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::hostDisclosureControlReplayer",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
-    },
-    {
-      "key": "src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts::settleSensitiveDisclosure",
-      "owner": "c94-m4-sensitive-disclosure",
-      "ticket": "C94-M4-DISCLOSURE-EVALUATOR-WIRING",
-      "expires": "2027-01-31"
     },
     {
       "key": "src/server/verify/coding-prove/prove-webauthn-mint.ts::mintWebauthnCredential",

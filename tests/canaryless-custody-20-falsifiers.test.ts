@@ -40,7 +40,7 @@ import {
   newRoundExecLedgers,
   type RoundState,
 } from '../src/server/verify/coding-prove/prove-round-state.ts'
-import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-settlement.ts'
+import { settleSensitiveDisclosureCausal } from '../src/server/verify/coding-prove/prove-sensitive-disclosure-route.ts'
 
 const ORIGIN = 'https://app.example.test'
 const JSON_HDR = { 'content-type': 'application/json' }

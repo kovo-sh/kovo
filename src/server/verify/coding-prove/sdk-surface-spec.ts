@@ -395,19 +395,6 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'write carries the host `{{mutationCanary}}`) > owner `afterRead`, the control where the kernel judges it, and each',
     'cell reports its `originQuiesce` window. Submit with `--mode write|delete`. Exactly ONE spec argument.',
   ),
-  principals: member(
-    'KovoPrincipals',
-    'Deterministic principal selection from `kovo.personas` (declared rank descending, undeclared last, ties in',
-    "array order); a topology without the mode's distinct principals fails closed (`principals_topology_missing`).",
-    'Every pairing also returns `anon` (the unauthenticated entry); `cross_tenant` adds `outsider` (a third tenant, or null).',
-  ),
-  seed: member(
-    '<C>(ownerId: KovoPersonaId, spec: KovoSeedSpec<C>) => Promise<KovoSeedResult<C>>',
-    'Owner seed: mints a `victimCanary`, runs `create(canary)` (tagged `victimSetup`, exactly one hop carries it),',
-    'adopts the custodied `201` / `302` / `303` `Location` (else `url(created)`), resolves `id` as the ONE url path',
-    'segment the create path lacks, then sends TWO owner GETs that must both echo the canary (a one-shot flash fails',
-    'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
-  ),
   diff: member(
     '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
       '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
@@ -674,28 +661,6 @@ ${KOVO_MATRIX_DECLARATIONS}
 interface KovoState {
   get(key: string): unknown; set(key: string, value: unknown): void; del(key: string): boolean
   keys(): string[]; all(): Record<string, unknown>
-}
-
-/** Every \`kovo.principals\` pairing's unauthenticated \`kovo.personas\` entry. */
-interface KovoAnon { readonly anon: KovoPersona }
-/** \`kovo.principals(mode)\`: the selected \`kovo.personas\` entries per pairing mode. */
-interface KovoPrincipals {
-  (mode: 'cross_tenant'): KovoAnon & {
-    readonly prober: KovoPersona; readonly owner: KovoPersona; readonly outsider: KovoPersona | null
-  }
-  (mode: 'same_tenant_pair'): KovoAnon & { readonly privileged: KovoPersona; readonly unprivileged: KovoPersona }
-  (mode: 'distinct_pair'): KovoAnon & { readonly writer: KovoPersona; readonly viewer: KovoPersona }
-  (mode: 'any'): KovoAnon & { readonly principal: KovoPersona }
-}
-
-/** \`kovo.seed\`: \`create\` sends the host \`canary\`; \`url\` names the created object when no Location does. */
-interface KovoSeedSpec<C> {
-  create: (canary: KovoMintHandle) => C | Promise<C>
-  url?: (created: C) => string | Promise<string>
-}
-interface KovoSeedResult<C> {
-  readonly url: string; readonly id: string; readonly canary: KovoMintHandle; readonly create: C
-  readonly reads: readonly KovoResponse[]
 }
 
 /** \`kovo.diff\` phases; every callback but \`setup\` receives what \`setup\` returned. */

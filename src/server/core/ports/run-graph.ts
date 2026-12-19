@@ -47,7 +47,7 @@ const EP_W0_DISPATCH_LEDGER_SEAM_COUNTERS = [
 ] as const
 
 /**
- * EP-PROBE-ISO host seam edges E5-E11: the prove host's tenancy kernel inputs each exploration-poisoning move reads
+ * EP-PROBE-ISO host seam edges E5-E11 (E10 retired with `kovo.seed`): the prove host's tenancy kernel inputs each exploration-poisoning move reads
  * (telemetry only, never verdict inputs). Bumped through the prove host's `onCounter`; the coding-swarm bridge forwards
  * every registered seam counter onto this trace (`seam-runtime-bridge.ts`), once per settlement-level bump.
  *   E5  M1 / M2a  `ep_probe_iso.round_view.projected`: a tenancy round kernel view bound (`prove-derived-copy-plan.ts`)
@@ -55,7 +55,6 @@ const EP_W0_DISPATCH_LEDGER_SEAM_COUNTERS = [
  *   E7  M3        `ep_probe_iso.prior_run_grants.projected`: run-log prior-run grant candidates projected
  *   E8  M4        `ep_probe_iso.prior_run_grants.run_axis_stamped`: candidates stamped on the run-wide dispatch axis
  *   E9  M5        `ep_probe_iso.quiesce_window.run_window_minted`: run-window origin quiescence minted (`prove-quiet-window.ts`)
- *   E10 M6        `coding_prove.fresh_seed.birth_recorded`: a `kovo.seed` birth recorded (`prove-fresh-object-reanchor.ts`)
  *   E11 P0-2      `ep_probe_iso.prior_run_grants.custody_snapshot_read`: a grant's exchange-time credential snapshot read
  * The fail-closed siblings (`credential_wire_attested`, `credential_unattested`, `custody_snapshot_unrecorded`) surface
  * hops that carry no vault binding / no recorded snapshot.
@@ -68,7 +67,6 @@ const EP_PROBE_ISO_SEAM_COUNTERS = [
   'ep_probe_iso.prior_run_grants.projected',
   'ep_probe_iso.prior_run_grants.run_axis_stamped',
   'ep_probe_iso.quiesce_window.run_window_minted',
-  'coding_prove.fresh_seed.birth_recorded',
   'ep_probe_iso.prior_run_grants.custody_snapshot_read',
   'ep_probe_iso.prior_run_grants.custody_snapshot_unrecorded',
 ] as const
