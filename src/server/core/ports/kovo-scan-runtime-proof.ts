@@ -459,4 +459,3 @@ export interface AutoRefusedThenDoneReceipt {
   readonly hypothesis: string
   readonly settlement: 'single_hop'
 }
-

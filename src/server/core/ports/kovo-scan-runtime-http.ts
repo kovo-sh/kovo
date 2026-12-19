@@ -194,4 +194,3 @@ export interface RuntimeSurfaceSnapshot {
   /** White-box `$0` repo topology digest (`repo-tree.md`); `null` on black-box runs (no repository). */
   readonly repoTree: string | null
 }
-

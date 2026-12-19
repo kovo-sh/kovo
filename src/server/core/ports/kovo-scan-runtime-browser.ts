@@ -229,4 +229,3 @@ export interface RuntimeSourceLead {
   /** `wire_fact`: a host-authored lead for one bound wire anomaly of the run's route ledger. */
   readonly source: 'board_lead' | 'final_reply' | 'wire_fact'
 }
-
