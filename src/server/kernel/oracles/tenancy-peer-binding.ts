@@ -28,8 +28,9 @@ const isHighEntropyPrivVal = (s: string): boolean =>
 /**
  * Attributes the probe's served object to the victim. Any probe leaf naming the attacker's tenant is the attacker's own
  * object; a tenant-ownership key (or any key holding the victim's tenant on either side) must agree with the victim's
- * baseline. Only a non-reflected victim-tenant value under a tenant-ownership key attributes it (`okT`): a leaf that
- * merely references the victim tenant (billed-to / partner) never does. Else a non-reflected high-entropy victim value
+ * baseline. Only a non-reflected victim-tenant value under a tenant-ownership key, top-level in the served record or
+ * attested by the victim's baseline, attributes it (`okT`): a leaf that merely references the victim tenant (billed-to /
+ * partner, or a nested `billing.org_id`) never does. Else a non-reflected high-entropy victim value
  * outside generic record metadata, which the prober's and anonymous responses never carried, attributes it (`okP`);
  * values spelling the victim id or a probe path segment never do.
  */
@@ -66,15 +67,27 @@ export function verifyBaselineAttribution(
   walk(pObj, pm)
   let okT = false,
     okP = false
+  // The flattened walk erases nesting: a nested ownership-named leaf (`billing.org_id`) may reference another record.
+  // Only a top-level leaf of the served record, or one the victim's baseline itself attests, attributes it (`okT`).
+  const topVictimKeys = new Set(
+    Object.entries(pObj)
+      .filter(
+        ([, v]) =>
+          (typeof v === 'string' || typeof v === 'number') && normStr(String(v)) === victimT,
+      )
+      .map(([k]) => k.toLowerCase()),
+  )
   for (const [k, pVals] of pm.entries()) {
     if (pVals.some(pv => normStr(pv) === attackerT)) return 'baseline_object_belongs_to_attacker'
     const vVals = vm.get(k) ?? []
     const ownershipKey = TENANT_MARKER_RE.test(k)
     if (!ownershipKey && ![...vVals, ...pVals].some(v => normStr(v) === victimT)) continue
+    const attested = topVictimKeys.has(k) || vVals.some(vv => normStr(vv) === victimT)
     for (const pv of pVals) {
       if (vVals.length > 0 && !vVals.some(vv => normStr(vv) === normStr(pv)))
         return 'baseline_tenant_marker_mismatch'
-      if (ownershipKey && normStr(pv) === victimT && !hasReflectionInRequest(pf, pv)) okT = true
+      if (ownershipKey && attested && normStr(pv) === victimT && !hasReflectionInRequest(pf, pv))
+        okT = true
     }
   }
   const vIdLc = victimId.toLowerCase()

@@ -133,3 +133,18 @@ test('baseline attribution: any probe leaf naming the prober tenant is the probe
   assert.equal(fp.confirmed, false)
   assert.equal(fp.rejectedBy, 'baseline_object_belongs_to_attacker')
 })
+
+test('baseline attribution: a nested ownership-named reference to the victim tenant is no ownership leaf (okT)', () => {
+  const victim = victimList({ id: BASELINE_ID, name: 'Acme' })
+  const fp = evaluate(
+    victim,
+    probeOf({ id: BASELINE_ID, name: 'Acme', billing: { org_id: 'org-a', plan: 'team' } }),
+  )
+  assert.equal(fp.confirmed, false)
+  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  const attested = evaluate(
+    victimList({ id: BASELINE_ID, name: 'Acme', owner: { org_id: 'org-a' } }),
+    probeOf({ id: BASELINE_ID, name: 'Acme', owner: { org_id: 'org-a' } }),
+  )
+  assert.equal(attested.confirmed, true, attested.reason)
+})
