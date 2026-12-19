@@ -8,7 +8,9 @@ import type { PlaywrightLivePage as Page, PlaywrightLocator as Locator } from '.
 import type { BrokerExchangeResult } from '../transport/broker.ts'
 import type { ObservedDialog } from './scoped-browser-attestor.ts'
 import type { BrowserInputFile } from './scoped-browser-types.ts'
+import type { RawCallerHeaders } from '../../core/http/header-planes.ts'
 import type { BrowserQuiesceOf, WireTapHopFacts } from './wire-tap.ts'
+import type { TappedBody } from './wire-tap-resource-types.ts'
 import type { BrowserRequestGuard } from './wire-tap-request-guard.ts'
 import type { RootNavAttempt, SubmitResponseFact } from './wire-tap-nav-ledger.ts'
 
@@ -208,6 +210,24 @@ export interface LiveRoundHop {
   readonly sentOrder: number
   /** Round host tick taken when its response landed, before Chromium was fulfilled with it. */
   readonly doneOrder: number
+  /**
+   * Round exchange id of the committed hop of the same lease this hop is Chromium's redirect of (Playwright
+   * `request.redirectedFrom()`), `null` for a hop no committed hop redirected to.
+   */
+  readonly redirectedFrom: string | null
+}
+
+/**
+ * One operation-bearing round-bound page hop at its pre-send point (admitted to the broker, not yet sent): the request
+ * Chromium issued, its headers credential-less (`browserForwardedHeaders`), handed to the round's `beforeSend` hook.
+ */
+export interface LiveRoundPendingHop {
+  readonly url: URL
+  /** The lease's persona, `null` for the unauthenticated persona. */
+  readonly persona: string | null
+  readonly method: string
+  readonly headers: RawCallerHeaders
+  readonly body: TappedBody
 }
 
 /** The round jar's broker assignment ({@link LiveRoundTap.assignment}). */
@@ -230,7 +250,15 @@ export interface LiveRoundTap {
    */
   readonly assignment: LiveRoundJarAssignment
   readonly tick: () => number
-  readonly commit: (hop: LiveRoundHop) => void
+  /** Commit one hop into the round ledger: its round exchange id, `null` when it has no lossless ledger row. */
+  readonly commit: (hop: LiveRoundHop) => string | null
+  /**
+   * Hook 1, awaited before the hop's send tick: the round's host-brokered pre-probe arms for the hop. Runs in the async
+   * context that opened the lease, like `commit`.
+   */
+  readonly beforeSend: (hop: LiveRoundPendingHop) => Promise<void>
+  /** An admitted operation-bearing hop the broker never answered (it may have reached the wire); like `commit`. */
+  readonly onUnrecorded: () => void
   /** Subscribe to the round's jar rotations (the rotated origin); returns the unsubscribe. */
   readonly onJarRotated: (listener: (origin: string) => void) => () => void
 }

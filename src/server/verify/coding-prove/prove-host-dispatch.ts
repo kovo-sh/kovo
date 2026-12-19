@@ -541,7 +541,7 @@ function sendHostControl(
  * The round's causal-arm send on `jar` (the round's own, or an ephemeral class: the credential-free `control` jar):
  * the arm's request under its host-owned role tag (failures surface to the sandwich).
  */
-const hostArmDispatch =
+export const hostArmDispatch =
   (
     core: ProveHostCore,
     state: RoundState,
