@@ -187,6 +187,7 @@ function browserOf(model: PageModel) {
     kind: 'bound',
     port,
     personas: ['alice', 'bob'],
+    credentialOf: p => `fp-${p}`,
     budget: { remainingMs: () => 30_000 },
     emitCounter: name => void counters.push(name),
   }
