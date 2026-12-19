@@ -1,7 +1,8 @@
 /**
  * Runtime handle-leak detector preload for `node --test` children (handle-teardown Pillar A).
  *
- * Wired by `buildHermeticNodeTestArgs` (`scripts/runtime-profile.ts`) as `--import <this file>`.
+ * Wired by `buildHermeticNodeTestArgs` (`scripts/runtime-profile.ts`) as `--import <this file>`; it also hosts the gate
+ * unit tracer (`scripts/lib/test-import-trace.mts`), which is why `off` still loads it under `KOVO_GATE_UNIT_CACHE`.
  * Mode comes from `KOVO_LEAK_DETECT=enforce|report|off` (default `report`):
  *   - `report`: print still-referenced leaked handles to stderr after the root suite; never fail.
  *   - `enforce`: fail the run with a `LeakError` naming `kind @ <file>:<line>` + creation stack for
@@ -16,6 +17,9 @@
  * A SIGTERM handler dumps live tracked handles so an outer timeout names the exact leaker, then arms a 2s SIGKILL so a
  * test's own SIGTERM listener can never keep a timed-out `node --test` process spinning.
  */
+// One hook site (GATE-CACHE-S1): the gate unit tracer installs first (with `KOVO_GATE_UNIT_TRACE_DIR` set), so the
+// spawn / listen / connect patches below wrap the tracer's instead of shadowing them, under every leak mode.
+import './test-import-trace.mts'
 import { ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'

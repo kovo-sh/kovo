@@ -142,7 +142,9 @@ export const LEAK_DETECTOR_PRELOAD_PATH = join(dirname(fileURLToPath(import.meta
  * repos copy `runtime-profile.ts` alone) and the operator has not opted out.
  */
 function leakDetectorImportArgs(env: NodeJS.ProcessEnv): string[] {
-  if (env.KOVO_LEAK_DETECT === 'off' || !existsSync(LEAK_DETECTOR_PRELOAD_PATH)) return []
+  // The preload also hosts the gate unit tracer: a shadow unit cache keeps it loaded under KOVO_LEAK_DETECT=off.
+  const unitCache = env.KOVO_GATE_UNIT_CACHE !== undefined && !['', 'off'].includes(env.KOVO_GATE_UNIT_CACHE)
+  if ((env.KOVO_LEAK_DETECT === 'off' && !unitCache) || !existsSync(LEAK_DETECTOR_PRELOAD_PATH)) return []
   return ['--import', LEAK_DETECTOR_PRELOAD_PATH]
 }
 
