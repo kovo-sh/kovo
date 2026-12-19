@@ -83,6 +83,7 @@ import { ensureCachedGitBundle } from './lib/git-bundle-cache.mts'
 import { resolveKovoTmpDir } from './lib/kovo-tmpdir.mjs'
 import { appendPoolEvent } from './lib/pool-events.mjs'
 import { formatPlaceScores, scoreGatePlacement } from './lib/pool-coordinator-reserve.mts'
+import { formatCpuPressureRank } from './lib/pool-cpu-pressure-rank.mts'
 import { formatGateRank, idlePreferredGateNodes, rankGateRemotes } from './lib/pool-gate-rank.mts'
 import { CANONICAL_LAYOUT, REMOTE_PATH_PREFIX, remoteDirExpr, remotePrelude, remoteTmpExpr, resolveRemoteTarget } from './lib/kovo-paths.mts'
 import { POOL_GUARDIAN_ROOT_VAR, resolveExternalMirrorDir } from './lib/pool-remote-worktree.mts'
@@ -1796,6 +1797,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     const res = transactPlacement({ select, lease, jobKind: job, journal: !dryRun, trackGateDemand, ...leaseOpts,
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
+    // Live CPU-pressure rank term per candidate (lib/pool-cpu-pressure-rank.mts); null on an unpressured fleet.
+    const cpuRank = formatCpuPressureRank(job, open, res.decision)
+    if (cpuRank) scoreLines.push(cpuRank)
     // c89 E3 counters (pool-admission-order): every gate-class pick reports static-check/merge-gate overlap.
     if (workloadClass !== 'worker') {
       const counters = placementTelemetry(res.decision, workloadClass, seen)
