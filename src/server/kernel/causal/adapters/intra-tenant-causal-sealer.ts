@@ -142,8 +142,10 @@ type SmallDomainArm = 'create' | 'ownerBefore' | 'ownerAfter' | 'anonControl' | 
  */
 export type CitedSmallDomainTransition = Omit<
   SmallDomainTransitionEffect,
-  SmallDomainArm | 'stability' | 'write' | 'entityOrigin' | 'target' | 'probeField'
+  SmallDomainArm | 'outsider' | 'stability' | 'write' | 'entityOrigin' | 'target' | 'probeField'
 > & { readonly [K in SmallDomainArm]: ArmId } & {
+  /** The cited outsider's host persona tenancy (the sealer binds it to `outsiderControl` as the effect's `outsider`). */
+  readonly outsiderTenancy: PersonaTenancy
   readonly stability: { readonly kind: 're_read'; readonly arm: ArmId }
   /** Track 3: a dependent-child existence cites its child, twin creates and twin read (`../linked-existence.ts`). */
   readonly target: SmallDomainTarget<ArmId>
@@ -518,8 +520,14 @@ export function smallDomainTransition(
     ownerBefore: cite.arm(e.ownerBefore),
     ownerAfter: cite.arm(e.ownerAfter),
     anonControl: cite.arm(e.anonControl),
-    outsiderControl: cite.arm(e.outsiderControl),
   }
+  // The cited grammar's outsider is a same-request third-tenant denial; the stage discharges this control verbatim.
+  const { outsiderControl, outsiderTenancy, ...citedEffect } = e
+  const outsider = {
+    kind: 'peer_denied',
+    ctrl: cite.arm(outsiderControl),
+    tenancy: outsiderTenancy,
+  } as const
   const check = cite.arm(e.stability.arm)
   const target = mapTargetArms(e.target, id => cite.arm(id))
   const f = e.probeField
@@ -532,6 +540,7 @@ export function smallDomainTransition(
     ]
     const stable = { kind: 're_read', arm: check } as const
     const sealed = {
+      outsider,
       target,
       probeField,
       stability: stable,
@@ -539,10 +548,12 @@ export function smallDomainTransition(
       otherWrites,
       entityOrigin,
     }
-    return { ...e, ...arms, ...sealed }
+    return { ...citedEffect, ...arms, ...sealed }
   }
   const linked = targetLinkArms(target)
-  const cited = [probe, check, ...Object.values(arms), ...linked].map(a => a.fact.exchangeId)
+  const cited = [probe, check, ...Object.values(arms), outsider.ctrl, ...linked].map(
+    a => a.fact.exchangeId,
+  )
   if ('crossTenant' in req) {
     const custody = req.crossTenant
     const named = new Set(cited)

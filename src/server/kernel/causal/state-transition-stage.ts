@@ -67,7 +67,7 @@ export function smallDomainStage(
     baseline: e.ownerBefore.fact.exchangeId,
     write: probe.fact.exchangeId,
     readback: e.ownerAfter.fact.exchangeId,
-    outsider: e.outsiderControl.fact.exchangeId,
+    outsider: e.outsider.ctrl.fact.exchangeId,
   }
   const groups = { otherWrites: e.otherWrites }
   // Only a served `2xx` or a non-auth-sink redirect (a PRG candidate) reaches the effect; control order is custody.
@@ -103,7 +103,7 @@ export function smallDomainStage(
   }
   // Gap 2A H2: both write controls precede the probe and the owner's re-read (a post-delete `404` never discharges).
   const order = smallDomainArmOrder(e, 'host_controls')
-  const stale = freshControls(p, probe, [e.anonControl, e.outsiderControl], e, order)
+  const stale = freshControls(p, probe, [e.anonControl, e.outsider.ctrl], e, order)
   if (stale !== null) return stale
   const miss = (reason: string): Fail =>
     primitiveMiss('causal_effect_unwitnessed', 'small_domain_transition', reason)
@@ -156,7 +156,7 @@ export function smallDomainStage(
   const outsider = dischargeNegControl(
     p,
     { dimension: 'cross_tenant', probe },
-    { kind: 'peer_denied', ctrl: e.outsiderControl, tenancy: e.outsiderTenancy },
+    e.outsider,
     acceptance,
   )
   if (!outsider.ok) return boundaryMiss(outsider.reject)

@@ -120,8 +120,7 @@ function run(
     ownerAfter: armOf(a.ownerAfter),
     probeField: { kind: 'none' },
     anonControl: write,
-    outsiderControl: write,
-    outsiderTenancy: 'cross_tenant',
+    outsider: { kind: 'peer_denied', ctrl: write, tenancy: 'cross_tenant' },
     otherWrites: [],
   }
   return judgeRehomeMove(p, write, e)
