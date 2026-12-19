@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import {
-  canShardPreEnqueue,
+  BATCH_POLL_MS,
   deliverGateBatch,
+  parseShardTestList,
   PRE_ENQUEUE_REMOTE_TIMEOUT_MS,
 } from './gate-batch-dispatch.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
@@ -19,7 +20,13 @@ import { loadPoolConfig } from './pool-registry.mts'
 import { shellQuote } from './pool-remote-run.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
-import { addPhaseMs, type PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
+import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
+import {
+  awaitPlanLine,
+  overlapPhases,
+  PLAN_SCRIPT,
+  type ShardPlan,
+} from './pre-enqueue-plan-overlap.mts'
 import {
   headroomRetryPick,
   withCriticalWaitScope,
@@ -61,9 +68,10 @@ type Request = {
   tip: string
   merged: string
   primary: Node
-  tests: string[]
 }
-type FanoutResult = InfraVerdict<PreEnqueueResult | null>
+/** A started fanout: the plan it ran (shard 1's node selected it beside its checks) and its verdict. */
+type Fanned = { plan: ShardPlan; result: PreEnqueueResult }
+type FanoutResult = InfraVerdict<Fanned | null>
 type ShardHandle = ReturnType<typeof import('./remote-sharded-gate.mts').spawnShardProcess>
 
 const shardPeers = (primary: Node, env: Env) =>
@@ -101,14 +109,15 @@ const attestedRan = (r: ShardResult): string[] | null =>
   r.kind === 'conclusive' && r.value.ok ? (r.value.ran ?? []) : null
 
 /**
- * The fanout over the shared shard engine (`pre-enqueue-shard-run.mts`): headroom + floor picks, a dynamic plan, a
- * streamed tail queue with late join, then cross-node retries of every inconclusive shard's handed files, a
+ * The fanout over the shared shard engine (`pre-enqueue-shard-run.mts`): shard 1's checks (tsc + static) start on the
+ * primary at once with the test-impact plan beside them in the same checkout (`pre-enqueue-plan-overlap.mts`); once
+ * the plan line arrives: headroom + floor picks, a dynamic plan, a streamed test-only tail queue with late join (the
+ * primary runs a test-only stream shard too), then cross-node retries of every inconclusive shard's handed files, a
  * single-node fallback for whatever is still unattested, and an exact cover of the selection over every receipt.
  */
 async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   const pool = shardPeers(req.primary, process.env)
-  if (!canShardPreEnqueue(req.tests, process.env) || leasesDisabled() || !pool.length)
-    return conclusive(null)
+  if (leasesDisabled() || !pool.length) return conclusive(null)
   const lib = await preEnqueuePoolLibs()
   const { spawnShardProcess } = await import('./remote-sharded-gate.mts')
   const dir = mkdtempSync(join(resolveKovoTmpDir(), 'kovo-pre-enqueue-shards-'))
@@ -127,23 +136,20 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   }
   const cancelled = () => inconclusive('crash', 'pre-enqueue shard dispatch cancelled')
   /** The first conclusive shard failure (a closure read: retries may set it after an earlier check). */
-  const failedWith = (sharded: number): FanoutResult | null =>
-    failure ? conclusive({ ...failure, sharded }) : null
+  const failedWith = (plan: ShardPlan, sharded: number): FanoutResult | null =>
+    failure ? conclusive({ plan, result: { ...failure, sharded } }) : null
   process.on('SIGTERM', cancel)
   process.on('SIGINT', cancel)
 
-  const spawnTree = (
-    node: Node,
-    files: readonly string[],
-    testOnly: boolean,
-    stream: string | null,
-    log: string,
-  ) => {
+  /** `tree --test-only` over `files` (streamed when `stream`), or (`null`) shard 1's plan + checks overlap. */
+  const spawnTree = (node: Node, files: readonly string[] | null, stream: string | null, log: string) => {
     const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
-    const tree =
-      `node scripts/lib/pre-enqueue-check.mts tree --main ${req.main} --tip ${req.tip}` +
-      ` --files ${shellQuote(JSON.stringify(files))}${testOnly ? ' --test-only' : ''}` +
-      (stream ? ` --files-stream ${stream}` : '')
+    const range = `--main ${req.main} --tip ${req.tip}`
+    const tree = files
+      ? `node scripts/lib/pre-enqueue-check.mts tree ${range}` +
+        ` --files ${shellQuote(JSON.stringify(files))} --test-only` +
+        (stream ? ` --files-stream ${stream}` : '')
+      : `node ${PLAN_SCRIPT} ${range} --checks`
     const command = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd('advisory', tree)}`
     const handle = spawnShardProcess(
       [
@@ -203,11 +209,11 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     }
     return result
   }
-  const run = async (node: Node, files: string[], testOnly: boolean): Promise<ShardResult> => {
+  const run = async (node: Node, files: string[]): Promise<ShardResult> => {
     if (stopped.signal.aborted) return cancelled()
     const log = join(dir, `attempt-${++attempt}.log`)
-    const status = await spawnTree(node, files, testOnly, null, log).done
-    return settleTree(node, files, testOnly, status, log)
+    const status = await spawnTree(node, files, null, log).done
+    return settleTree(node, files, true, status, log)
   }
 
   const retry = async (
@@ -258,19 +264,47 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         `pre-enqueue retry shard ${shard + 1} attempt ${n}/${SHARD_RETRIES} on ${placement.node}: ${result.detail}`,
       )
       pendingLeases.delete(placement.leaseId)
-      result = await onShardLease(placement.leaseId, () =>
-        run(placement, files, shard !== 0 || primaryTsc !== null),
-      )
+      result = await onShardLease(placement.leaseId, () => run(placement, files))
     }
     return result
   }
 
   try {
-    const placed = await placePreEnqueuePeers(lib, pool, [], req.tests.length - 1, say)
+    // Shard 1's checks start before the plan resolves: the plan's wall overlaps tsc + static (critical path = max).
+    const fanStart = performance.now()
+    const checksLog = join(dir, 'shard-1-checks.log')
+    let checksExited = false
+    const checks = spawnTree(req.primary, null, null, checksLog).done.then(status => {
+      checksExited = true
+      return settleTree(req.primary, [], false, status, checksLog)
+    })
+    work.push(checks)
+    const arrival = await awaitPlanLine({
+      logPath: checksLog,
+      exited: () => checksExited,
+      signal: stopped.signal,
+      pollMs: BATCH_POLL_MS,
+    })
+    if (arrival.kind === 'no-fanout') {
+      say(
+        `[pre-enqueue] PRE_ENQUEUE_PLAN_REMOTE host=${req.primary.host} ${arrival.detail}: ` +
+          'no fanout (the single-node remote check selects on its node)',
+      )
+      return conclusive(null)
+    }
+    const { plan: selected, planMs } = arrival
+    const tests = selected.tests
+    say(
+      `PRE_ENQUEUE_PLAN_READY selected=${tests.length} plan_ms=${planMs} ` +
+        `checks=${checksExited ? 'settled' : 'running'} wall_ms=${Math.round(performance.now() - fanStart)}`,
+    )
+    const placed = await placePreEnqueuePeers(lib, pool, [], tests.length - 1, say)
     for (const p of placed.picks) pendingLeases.add(p.leaseId)
+    const earlyFailure = failedWith(selected, 1)
+    if (earlyFailure) return earlyFailure
     if (stopped.signal.aborted) return cancelled()
     // Literally one reachable node: the ordinary single-node check; a busy pool starts on the primary alone.
-    const start = decideFanoutStart(placed, req.tests.length)
+    const start = decideFanoutStart(placed, tests.length)
     if (start.kind === 'single-node') return conclusive(null)
     const { slots } = start
     if (!placed.picks.length)
@@ -278,21 +312,20 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         `pre-enqueue fanout: no peer placed yet; ${req.primary.node} starts, ${slots} late-join slot(s)`,
       )
     const plan = planPreEnqueueStream(
-      req.tests,
+      tests,
       start.capacities,
       slots,
       verifyExactCover,
       req.repo,
     )
     const gate = newStreamGateId()
-    const fanStart = performance.now()
     const shards: StreamShard[] = [req.primary, ...placed.picks].map((node, i) => ({
       node: { node: node.node, host: node.host },
       leaseId: i === 0 ? null : placed.picks[i - 1].leaseId,
       head: plan.heads[i],
       token: streamToken(gate, i + 1),
       logPath: join(dir, `shard-${i + 1}.log`),
-      checks: i === 0,
+      checks: false,
     }))
     const late: LateJoin | null = slots
       ? {
@@ -319,18 +352,18 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       signal: stopped.signal,
       deliver: deliverGateBatch,
       launch: s => {
-        const handle = spawnTree(s.node, s.head, !s.checks, s.token, s.logPath)
+        const handle = spawnTree(s.node, s.head, s.token, s.logPath)
         if (!s.leaseId) return handle
         pendingLeases.delete(s.leaseId)
         return { done: onShardLease(s.leaseId, () => handle.done), cancel: () => handle.cancel() }
       },
-      verdict: (s, status, attests) => settleTree(s.node, attests, !s.checks, status, s.logPath),
+      verdict: (s, status, attests) => settleTree(s.node, attests, true, status, s.logPath),
       say,
     })
     work.push(stream)
     const { settled, pending } = await stream
     const sharded = settled.length
-    const firstFailure = failedWith(sharded)
+    const firstFailure = failedWith(selected, sharded)
     if (firstFailure) return firstFailure
     if (stopped.signal.aborted) return cancelled()
     const attested: string[][] = []
@@ -342,7 +375,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     })
     work.push(...retries)
     const results = await Promise.all(retries)
-    const retryFailure = failedWith(sharded)
+    const retryFailure = failedWith(selected, sharded)
     if (retryFailure) return retryFailure
     if (stopped.signal.aborted) return cancelled()
     const stranded = results.find(
@@ -358,35 +391,47 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       say(
         `pre-enqueue single-node fallback for ${remaining.length} remaining files on ${req.primary.node}:\n${faults.join('\n')}`,
       )
-      const fallback = await run(req.primary, remaining, primaryTsc !== null)
+      const fallback = await run(req.primary, remaining)
       if (fallback.kind === 'inconclusive') return fallback
-      if (!fallback.value.ok) return conclusive({ ...fallback.value, sharded })
+      if (!fallback.value.ok) return conclusive({ plan: selected, result: { ...fallback.value, sharded } })
       attested.push(fallback.value.ran ?? [])
     }
+    const checked1 = await checks
+    const checksFailure = failedWith(selected, sharded)
+    if (checksFailure) return checksFailure
+    if (checked1.kind === 'inconclusive') return checked1
     if (primaryTsc === null)
       return inconclusive('no_verdict', 'pre-enqueue fanout missing primary check')
-    // `tests`: the fanout wall beyond shard 1's overlapped checks (pre-enqueue-phase-ms.mts critical path).
-    // A closure write (settleTree): TS narrows the `let` to its initializer here.
+    // `plan` / `tests`: the plan's wall beyond shard 1's overlapped checks, then the fanout wall beyond both
+    // (pre-enqueue-phase-ms.mts critical path). A closure write (settleTree): TS narrows the `let` here.
     const checked = primaryPhases as PreEnqueuePhaseMs | null
     const fanMs = Math.round(performance.now() - fanStart)
-    const tests = checked ? Math.max(0, fanMs - Math.max(checked.tsc, checked.static)) : 0
-    const phases = checked ? { phasesMs: { ...checked, tests } } : {}
-    const cover = verifyExactCover(req.tests, attested)
+    const overlap = checked ? overlapPhases(checked, planMs, fanMs) : null
+    if (checked && overlap)
+      say(
+        `PRE_ENQUEUE_PLAN_OVERLAP plan_ms=${planMs} tsc_ms=${checked.tsc} static_ms=${checked.static} ` +
+          `plan_exposed_ms=${overlap.plan} fanout_ms=${fanMs}`,
+      )
+    const phases = checked && overlap ? { phasesMs: { ...checked, ...overlap } } : {}
+    const cover = verifyExactCover(tests, attested)
     if (!cover.ok)
       return inconclusive(
         'no_verdict',
         `pre-enqueue fanout: selected files unaccounted ${JSON.stringify(cover)}`,
       )
     return conclusive({
-      ok: true,
-      tsc: primaryTsc,
-      ran: req.tests,
-      selected: req.tests.length,
-      deferredBuild: 0,
-      selection: 'sharded',
-      elapsedMs: 0,
-      sharded,
-      ...phases,
+      plan: selected,
+      result: {
+        ok: true,
+        tsc: primaryTsc,
+        ran: tests,
+        selected: tests.length,
+        deferredBuild: 0,
+        selection: 'sharded',
+        elapsedMs: 0,
+        sharded,
+        ...phases,
+      },
     })
   } finally {
     cancel()
@@ -402,22 +447,21 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
 }
 
 /**
- * Null permits the ordinary unsharded check only when fanout did not start (one reachable node). A started fanout
- * reports `sharded` = its settled shards: 1 when no busy peer freed in time to late-join the primary.
+ * Null permits the ordinary unsharded check only when fanout did not start (no plan, or one reachable node). A started
+ * fanout reports `sharded` = its settled shards: 1 when no busy peer freed in time to late-join the primary. The plan
+ * runs inside the fanout, on the primary beside shard 1's checks (`pre-enqueue-plan-overlap.mts`).
  */
 export function tryPreEnqueueFanout(
-  range: Omit<Request, 'tests'>,
+  range: Request,
   stats: (selected: number, deferredBuild: number, selection: string) => PreEnqueueStats,
   {
     spawn,
     env,
-    plan,
     step,
     say: log,
   }: {
     spawn: SpawnText
     env: Env
-    plan: () => { tests: string[]; selection: string } | null
     step: BlockingStep
     say: (line: string) => void
   },
@@ -428,16 +472,12 @@ export function tryPreEnqueueFanout(
     !shardPeers(range.primary, env).length
   )
     return null
-  const planStart = performance.now()
-  const pick = plan()
-  const planMs = Math.round(performance.now() - planStart)
-  if (!pick) return null
   const timeout = PRE_ENQUEUE_REMOTE_TIMEOUT_MS
   const r = step(timeout, () =>
     spawn(process.execPath, [CLI, 'pre-enqueue-fanout'], {
       env,
       cwd: range.repo,
-      input: JSON.stringify({ ...range, tests: pick.tests }),
+      input: JSON.stringify(range),
       timeout,
       encoding: 'utf8',
       maxBuffer: 64 << 20,
@@ -448,9 +488,9 @@ export function tryPreEnqueueFanout(
   if (exit.kind === 'inconclusive') return exit
   if (exit.value !== 0)
     return inconclusive('no_verdict', `pre-enqueue fanout exited ${exit.value}: ${r.stderr}`)
-  let outcome: FanoutResult
+  let outcome: InfraVerdict<{ plan?: unknown; result?: unknown } | null>
   try {
-    outcome = JSON.parse(r.stdout) as FanoutResult
+    outcome = JSON.parse(r.stdout) as typeof outcome
   } catch (err) {
     return inconclusive('no_verdict', `pre-enqueue fanout returned invalid JSON: ${String(err)}`)
   }
@@ -458,19 +498,21 @@ export function tryPreEnqueueFanout(
   if (outcome?.kind !== 'conclusive')
     return inconclusive('no_verdict', 'pre-enqueue fanout returned no outcome')
   if (outcome.value === null) return null
-  const result = parseTreeResult(JSON.stringify(outcome.value))
+  const plan = outcome.value.plan as Partial<ShardPlan> | null | undefined
+  const tests = plan ? parseShardTestList(JSON.stringify(plan.tests)) : null
+  const result = parseTreeResult(JSON.stringify(outcome.value.result))
   if (
+    !tests ||
+    typeof plan?.selection !== 'string' ||
     !result ||
     !result.sharded ||
-    (result.ok && (!result.ran || !verifyExactCover(pick.tests, [result.ran]).ok))
+    (result.ok && (!result.ran || !verifyExactCover(tests, [result.ran]).ok))
   )
     return inconclusive('no_verdict', 'pre-enqueue fanout returned an incomplete result')
-  const phases = result.phasesMs ? { phasesMs: addPhaseMs(result.phasesMs, { plan: planMs }) } : {}
   return conclusive({
     ...result,
-    ...stats(pick.tests.length, 0, pick.selection),
+    ...stats(tests.length, 0, plan.selection),
     sharded: result.sharded,
-    ...phases,
   })
 }
 
