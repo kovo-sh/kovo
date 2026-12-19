@@ -85,6 +85,7 @@ import type { ProveRedeemedTokenPort } from './prove-redeemed-token-custody.ts'
 import { tappedSettlementKernel } from './prove-settlement-tenancy-tap.ts'
 import type { RoundIsolation } from './prove-quiet-window.ts'
 import type { SealedHostBindingLedger } from './prove-binding-ledger.ts'
+import type { RunGrantIsolationCustody } from './prove-prior-run-custody.ts'
 
 export interface CodingProvePersonaInfo {
   readonly id: string
@@ -213,11 +214,12 @@ export type ProveKernelSnapshotPort =
   | {
       readonly kind: 'bound'
       readonly onRbacKernel: (input: IntraTenantRbacInput, verdict: IntraTenantRbacVerdict) => void
-      /** OB-W1C: the settlement's sealed host binding ledger rides into the capsule beside the kernel input. */
+      /** OB-W1C / PGI E5: the sealed host binding ledger and the probe's run-grant custody ride into the capsule. */
       readonly onTenancyCanaryEvaluated: (
         input: TenancyCanaryInput,
         verdict: TenancyCanaryVerdict,
         bindingLedger: SealedHostBindingLedger,
+        runGrantCustody: RunGrantIsolationCustody,
       ) => void
       /** C94 M6: the one non-authz tap (`browser_exec`, key-safe `oob_custody`, ...). */
       readonly onNonAuthzEvaluated: NonAuthzSnapshotTap

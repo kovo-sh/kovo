@@ -25,6 +25,9 @@ import {
 import { inlineInsertedSnapshotJson, parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 import { liveKisSink } from '../src/server/verify/replay/live-kis-sink.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+/** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
+const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
 /** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
 const NO_BINDING_LEDGER = sealHostBindingLedger({
@@ -170,7 +173,7 @@ function persistLive(input: TenancyCanaryInput) {
     new Map<string, ResolvedPersona>(),
   )
   const verdict = evaluateTenancyCanary(input)
-  taps.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER)
+  taps.onTenancyCanaryEvaluated(input, verdict, NO_BINDING_LEDGER, NO_RUN_GRANT_CUSTODY)
   assert.equal(rows.length, 1, 'every tenancy evaluation persists exactly one capsule')
   const parsed = parseKernelInputSnapshot(rows[0]!)
   assert.ok(parsed, 'persisted tenancy capsule must parse')

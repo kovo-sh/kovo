@@ -34,6 +34,7 @@ import { headerCI } from '../src/server/core/http/header-read.ts'
 import { HostFactLog } from '../src/server/host-fact-log.ts'
 import {
   noteRunGrantIsolationCustody,
+  runGrantIsolationCustodyOf,
   PRE_RUN_VAULT_ATOMS_ATTESTED,
   preRunVaultCustodyOf,
   PRIOR_RUN_WIRE_AUTH_PROJECTED,
@@ -469,8 +470,8 @@ describe('per-persona pre_run_vault custody and prober identity ports', () => {
     bindProberIdentityPort(factLog, new Map([['alice', ['alice@org-a.test']]]))
     const counts = new Map<string, number>()
     const bump = (name: string, delta = 1) => counts.set(name, (counts.get(name) ?? 0) + delta)
-    noteRunGrantIsolationCustody(factLog, 'alice', bump)
-    noteRunGrantIsolationCustody(factLog, 'bob', bump)
+    noteRunGrantIsolationCustody(runGrantIsolationCustodyOf(factLog, 'alice'), bump)
+    noteRunGrantIsolationCustody(runGrantIsolationCustodyOf(factLog, 'bob'), bump)
     assert.equal(counts.get(PRE_RUN_VAULT_ATOMS_ATTESTED), 4)
     assert.equal(counts.get(PROBER_IDENTITY_ATTESTED), 1)
     assert.equal(counts.get(PROBER_IDENTITY_UNATTESTED), 1)

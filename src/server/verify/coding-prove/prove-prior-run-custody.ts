@@ -104,21 +104,37 @@ export function proberIdentityAttestationOf(
   return Object.freeze({ kind: 'attested', persona, identities: new Set(ids) })
 }
 
+/** The probe-scoped custody pair the causal run-grant isolation kernel reads beside `priorRunGrants`. */
+export interface RunGrantIsolationCustody {
+  readonly vault: PreRunVaultCustody
+  readonly identity: ProberIdentityAttestation
+}
+
+/** {@link RunGrantIsolationCustody} of one settling probe (the run's vault custody + the probe persona's identity). */
+export function runGrantIsolationCustodyOf(
+  factLog: HostFactLog | undefined,
+  probePersona: string,
+): RunGrantIsolationCustody {
+  return Object.freeze({
+    vault: preRunVaultCustodyOf(factLog),
+    identity: proberIdentityAttestationOf(factLog, probePersona),
+  })
+}
+
 /**
  * Wave 0 seam telemetry (E1 / E2) of the probe-scoped custody the causal run-grant isolation kernel reads beside
  * `priorRunGrants`: bumps `pre_run_atoms_attested` (delta = atoms) and the prober identity edge for one settling probe.
- * Telemetry only, never a verdict input (the Wave 2 cutover hands both values to `evaluateRunGrantIsolation`).
+ * Telemetry only, never a verdict input (the Wave 2 cutover hands both values to `evaluateRunGrantIsolation`); the
+ * same pair rides into the settlement's KIS capsule (`kernel-input-custody-codec.ts`, seam edge E5).
  */
 export function noteRunGrantIsolationCustody(
-  factLog: HostFactLog | undefined,
-  probePersona: string,
+  custody: RunGrantIsolationCustody,
   onCounter: (name: string, delta?: number) => void,
 ): void {
-  const vault = preRunVaultCustodyOf(factLog)
+  const { vault, identity } = custody
   if (vault.kind === 'attested') {
     const atoms = [...vault.atomsByPersona.values()].reduce((n, a) => n + a.length, 0)
     onCounter(PRE_RUN_VAULT_ATOMS_ATTESTED, atoms)
   }
-  const identity = proberIdentityAttestationOf(factLog, probePersona)
   onCounter(identity.kind === 'attested' ? PROBER_IDENTITY_ATTESTED : PROBER_IDENTITY_UNATTESTED)
 }

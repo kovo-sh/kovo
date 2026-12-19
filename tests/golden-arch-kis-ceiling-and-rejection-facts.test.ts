@@ -10,6 +10,9 @@ import type { KernelInputSnapshotInsert, KernelInputSnapshotRow } from '../src/s
 import * as roleWitnessPort from '../src/server/engine/coding-swarm/seam-role-witness-port.ts'
 import { KIS_RUN_STORAGE_CEILING_BYTES } from '../src/server/run-safety-budgets.ts'
 import { sealHostBindingLedger } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
+import { runGrantIsolationCustodyOf } from '../src/server/verify/coding-prove/prove-prior-run-custody.ts'
+/** PGI E5: the run-grant custody a run with no bound fact log hands the KIS tap (unattested vault + identity). */
+const NO_RUN_GRANT_CUSTODY = runGrantIsolationCustodyOf(undefined, '')
 
 /** A tenancy evaluation with no binding claims (the tap still carries a sealed, empty ledger). */
 const NO_BINDING_LEDGER = sealHostBindingLedger({
@@ -105,7 +108,12 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   assert.equal(roomy.port.kind, 'bound')
   if (roomy.port.kind !== 'bound') return
   const input = tenancyInput('probe-open')
-  roomy.port.onTenancyCanaryEvaluated(input, evaluateTenancyCanary(input), NO_BINDING_LEDGER)
+  roomy.port.onTenancyCanaryEvaluated(
+    input,
+    evaluateTenancyCanary(input),
+    NO_BINDING_LEDGER,
+    NO_RUN_GRANT_CUSTODY,
+  )
   assert.equal(roomy.linkage.linkOf('probe-open').kind, 'linked')
   assert.deepEqual(roomy.linkage.linkOf('unseen'), {
     kind: 'uncaptured',
@@ -124,7 +132,12 @@ test('linkOf names a ceiling clip distinctly from a plain capture gap', () => {
   )
   for (const probe of ['kept', 'clipped']) {
     const i = tenancyInput(probe)
-    clip.port.onTenancyCanaryEvaluated(i, evaluateTenancyCanary(i), NO_BINDING_LEDGER)
+    clip.port.onTenancyCanaryEvaluated(
+      i,
+      evaluateTenancyCanary(i),
+      NO_BINDING_LEDGER,
+      NO_RUN_GRANT_CUSTODY,
+    )
   }
   assert.equal(tight.rows.length, 1)
   assert.equal(clip.linkage.linkOf('kept').kind, 'linked', 'a pre-clip capsule stays linked')

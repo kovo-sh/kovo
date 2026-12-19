@@ -30,6 +30,7 @@ import {
 import { kisBytesSecretFree, sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
 import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
+import { sanitizeCustodyPlane } from './kernel-input-custody-codec.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -539,6 +540,8 @@ export function sanitizeKernelInputSnapshotWith(
       : null,
     verdict: { ...s.verdict, reason: str(s.verdict.reason) },
     ...(bindingLedger ? { bindingLedger } : {}),
+    // PGI E5: vault atoms are run-scoped HMACs; a prober identity redaction would rewrite is withheld whole.
+    ...(s.runGrantCustody ? { runGrantCustody: sanitizeCustodyPlane(s.runGrantCustody, str) } : {}),
   }
   if (s.browserExec !== undefined)
     return { ...s, ...envelope, browserExec: sanitizeBrowserExecInput(s.browserExec) }

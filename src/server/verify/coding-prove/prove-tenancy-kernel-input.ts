@@ -19,7 +19,10 @@ import { roundKernelView } from './prove-derived-copy-plan.ts'
 import { priorRunGrantsOf, type ProveHostCore } from './prove-host-core.ts'
 import { roundHostOrder } from './prove-host-order.ts'
 import { originQuiesceInputOf } from './prove-prior-run-grants.ts'
-import { noteRunGrantIsolationCustody } from './prove-prior-run-custody.ts'
+import {
+  noteRunGrantIsolationCustody,
+  runGrantIsolationCustodyOf,
+} from './prove-prior-run-custody.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { roundQuiesceWindowOf } from './prove-quiet-window.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
@@ -145,10 +148,6 @@ export function tenancyKernelInputOf(
     normStr(kernelAnchor.actorPersona) !== normStr(probe.actorPersona) &&
     assessPeerTier(kernelAnchor.actorRole, probe.actorRole)
   if (peerIsolation) core.onCounter?.('coding_prove.tenancy.peer_isolation_claimed')
-  // PGI W0 seam edges E1 / E2: the probe persona's run-wide `pre_run_vault` custody and identity attestation.
-  noteRunGrantIsolationCustody(evidenceFactLog(core.evidence), probe.actorPersona, (n, d) =>
-    core.onCounter?.(n, d),
-  )
   // C53 host stamps + BH95 host event order
   const toKernel = roundKernelView(core.evidence, state, n => core.onCounter?.(n))
   const window = [victimSetup, attackerBaseline, beforeRead, probe, afterRead]
@@ -192,8 +191,13 @@ export function evaluateTenancyCanaryWithKis(core: ProveHostCore, settled: Ledge
     freshTenantAttestation: HOST_TENANTS_UNATTESTED,
   }
   const verdict = core.kernel.evaluateTenancyCanary(input)
+  // PGI seam edges E1 / E2 (telemetry) and E5 (the capsule): the probe persona's run-wide `pre_run_vault` custody and
+  // identity attestation, read off the run fact log once per evaluation (secondary-FK plans included).
+  const persona = settled.probeExchange.actorPersona ?? ''
+  const custody = runGrantIsolationCustodyOf(evidenceFactLog(core.evidence), persona)
+  noteRunGrantIsolationCustody(custody, (n, d) => core.onCounter?.(n, d))
   if (core.kernelSnapshots.kind === 'bound')
-    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict, settled.bindingLedger)
+    core.kernelSnapshots.onTenancyCanaryEvaluated(input, verdict, settled.bindingLedger, custody)
   else core.onCounter?.(`coding_prove.kis_unavailable.${core.kernelSnapshots.reason}`)
   return verdict
 }
