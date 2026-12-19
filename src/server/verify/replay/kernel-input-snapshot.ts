@@ -31,9 +31,11 @@ import {
   type KisOobCustodyInput,
 } from './kis-oob-custody-capsule.ts'
 import { KIS_SNAPSHOT_JSON_CEILING } from '../../run-safety-budgets.ts'
+import { sealHostBindingLedger, type SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
+import { isKisBindingLedger } from './kis-binding-ledger-capsule.ts'
 import type { CausalProofFacadeResult } from '../../kernel/index.ts'
 import {
-  kisWireExchange, kisWireWitness, remintedWitness, remintWireWitness, resealWireExchange, scenarioCapsuleParses,
+  headerContractRemintable, kisWireExchange, kisWireWitness, remintedWitness, resealWireExchange, scenarioCapsuleParses,
   type KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
 import {
@@ -155,6 +157,8 @@ export interface KisSnapshotEnvelope<V extends number = typeof KIS_SCHEMA_VERSIO
   readonly canaries: readonly KisCanary[]
   readonly policyPremise: IntraTenantRolePremise | null
   readonly verdict: KisKernelResult
+  /** OB-W1C: the settlement's sealed host binding ledger (tenancy live settlements); absent on other / legacy capsules. */
+  readonly bindingLedger?: SealedHostBindingLedger
 }
 /** Exchange-fact families (flow / tenancy / RBAC): the kernel input is hydrated from `facts` + `claims`. */
 export interface KisExchangeSnapshotV1 extends KisSnapshotEnvelope {
@@ -236,7 +240,10 @@ export type KernelInputSnapshotV1 = KisScenarioSnapshotV1 | NoScenario<
   KisExchangeSnapshotV1 | KisBrowserExecSnapshotV1 | KisHeaderContractSnapshotV1 | KisOobCustodySnapshotV1 | KisCausalSnapshotV2>
 /** C103-W0-D: every non-scenario family carries no `scenario` capsule (`kis-extended-capsules.ts`). */
 type NoScenario<T> = T extends unknown ? T & { readonly scenario?: never } : never
-export interface KisCaptureMeta { readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[] }
+export interface KisCaptureMeta {
+  readonly opId?: string | null; readonly failedStage?: string | null; readonly personas?: readonly KisPersona[]
+  readonly bindingLedger?: SealedHostBindingLedger
+}
 
 // ------------------------------------------------------------------------------------------------
 // Capture (native kernel input -> snapshot)
@@ -249,12 +256,6 @@ const windowStamps = ({ factLogSeq: s, evidenceInvalid: t, attestedAuthHeaders: 
   ...(s !== undefined ? { factLogSeq: s } : {}), ...(t !== undefined ? { evidenceInvalid: t } : {}),
   ...(h !== undefined ? { attestedAuthHeaders: h } : {}) })
 const isRec = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
-const latin1 = (b: string | Uint8Array | undefined): string | undefined => {
-  if (b === undefined || typeof b === 'string') return b
-  let s = ''
-  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000))
-  return s
-}
 export function headerMapToLines(h: Readonly<Record<string, string>> | undefined): string | undefined {
   if (h === undefined) return undefined
   return Object.entries(h).map(([k, v]) => (k.startsWith('x-kis-raw-') ? v : `${k}: ${v}`)).join('\r\n')
@@ -322,7 +323,7 @@ function exchangeFamilySnapshot(
   return {
     schemaVersion: KIS_SCHEMA_VERSION, oracle, opId: meta.opId ?? verdict.operationKey, outcome: outcomeOf(verdict.confirmed),
     reasonCode: verdict.rejectedBy, failedStage: meta.failedStage ?? null, facts, personas: personasFromFacts(facts, meta.personas),
-    ...rest,
+    ...rest, ...(meta.bindingLedger ? { bindingLedger: meta.bindingLedger } : {}),
     verdict: { confirmed: verdict.confirmed, reasonCode: verdict.rejectedBy, rejectedBy: verdict.rejectedBy, reason: verdict.reason },
   }
 }
@@ -518,13 +519,6 @@ export const hydrateOobCustodyInput = (s: KisOobCustodySnapshotV1): OobCustodyIn
 /** The captured `causal_authz` kernel request, verbatim (the kernel re-seals its ledger on every evaluation). */
 export const hydrateCausalProofInput = (s: KisCausalSnapshotV2): KisCausalProofInput => s.causal
 
-/** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
-function headerContractRemintable(h: Record<string, unknown>): boolean {
-  const arms = h.mode === 'open_redirect'
-    ? [h.variantProbe, h.benignControl, ...(Array.isArray(h.transcript) ? h.transcript : [null])] : [h.victimRead, h.anonControl]
-  const witness = [h.browserExecWitness, h.browserNavWitness].filter(w => w !== null && w !== undefined)
-  return [...arms, ...witness].every(e => isRec(e) && remintWireWitness(e.hostWitness) !== null)
-}
 /** The captured `header_contract` kernel input with every host witness re-branded and every exchange re-sealed. */
 export function hydrateHeaderContractInput(s: KisHeaderContractSnapshotV1): HeaderContractInput {
   const h = s.headerContract
@@ -656,7 +650,7 @@ export function recordKernelCall(value: unknown): unknown {
     try {
       if (v instanceof Map) return tagged('map', { entries: [...v].map(([k, x]) => [enc(k), enc(x)]) })
       if (v instanceof Set) return tagged('set', { values: [...v].map(enc) })
-      if (v instanceof Uint8Array) return tagged('bytes', { latin1: latin1(v) })
+      if (v instanceof Uint8Array) return tagged('bytes', { latin1: Buffer.from(v.buffer, v.byteOffset, v.byteLength).toString('latin1') })
       const toJSON = (v as { toJSON?: unknown }).toJSON
       if (typeof toJSON === 'function') return enc(toJSON.call(v))
       if (Array.isArray(v)) return v.map(x => (x === undefined ? null : enc(x)))
@@ -727,8 +721,11 @@ export function readKernelInputSnapshot(json: string, exchanges: KisExchangeReso
     }
     delete (v as Record<string, unknown>).codec
   }
-  const snapshot = validatedCapsule(v)
-  return snapshot ? { ok: true, snapshot, storage } : { ok: false, reason: 'invalid_capsule' }
+  const snapshot = validatedCapsule(v), recorded = snapshot?.bindingLedger
+  if (!snapshot || (recorded !== undefined && !isKisBindingLedger(recorded))) return { ok: false, reason: 'invalid_capsule' }
+  // OB-W1C: the recorded binding ledger re-sealed into the live seal's canonical host order (the identical value).
+  if (recorded === undefined) return { ok: true, snapshot, storage }
+  return { ok: true, snapshot: { ...snapshot, bindingLedger: sealHostBindingLedger({ kind: 'replay', recorded }) }, storage }
 }
 
 /** Self-contained (`kis-tagged/v1`) JSON value of a hydrated capsule, readable with no `kis_exchanges` backing. */

@@ -265,6 +265,15 @@ const SCENARIO_FAMILIES: ReadonlySet<string> = new Set<KisScenarioFamily>([
   'same_tenant_refused_then_done',
   'economic_conservation',
 ])
+/** Parse gate: every arm (and the browser witness) of a persisted header-contract capsule carries a re-mintable witness. */
+export function headerContractRemintable(h: Record<string, unknown>): boolean {
+  const arms =
+    h.mode === 'open_redirect'
+      ? [h.variantProbe, h.benignControl, ...(Array.isArray(h.transcript) ? h.transcript : [null])]
+      : [h.victimRead, h.anonControl]
+  const witness = [h.browserExecWitness, h.browserNavWitness].filter(w => w !== null && w !== undefined)
+  return [...arms, ...witness].every(e => isRec(e) && remintWireWitness(e.hostWitness) !== null)
+}
 const isWireArm = (e: unknown): boolean => isRec(e) && remintWireWitness(e.hostWitness) !== null
 const isTwin = (t: unknown): boolean =>
   isRec(t) &&

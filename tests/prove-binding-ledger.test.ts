@@ -14,10 +14,18 @@ import {
   openBindingLedger,
   recordBindingObservation,
   sealBindingLedger,
+  sealHostBindingLedger,
 } from '../src/server/verify/coding-prove/prove-binding-ledger.ts'
 import type { CodingProvePersonaInfo } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import type { HostOrderFields } from '../src/server/verify/coding-prove/prove-host-order.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
+import { evaluateTenancyCanary, type TenancyCanaryInput } from '../src/server/kernel/index.ts'
+import {
+  captureTenancyCanarySnapshot,
+  inlineKernelInputSnapshot,
+  sanitizeKernelInputSnapshot,
+} from '../src/server/verify/replay/kernel-input-snapshot.ts'
+import { parseKernelInputSnapshot } from './helpers/kis-inline-read.ts'
 
 interface Hop {
   readonly id: string
@@ -32,6 +40,8 @@ interface Hop {
   readonly body?: string
   readonly response?: string
   readonly responseHeaders?: Readonly<Record<string, string>>
+  readonly wireHeaders?: Readonly<Record<string, string>>
+  readonly role?: string | null
 }
 
 const PERSONA_TENANT: Readonly<Record<string, string>> = {
@@ -52,7 +62,7 @@ function exchangeOf(h: Hop): RecordedProveExchange {
     pathAndQuery: target,
     query: {},
     rawRequestUrl: target,
-    rawRequestHeaders: {},
+    rawRequestHeaders: h.wireHeaders ?? {},
     rawRequestBody: h.body,
     requestHeaders: {},
     requestBody: h.body,
@@ -63,7 +73,7 @@ function exchangeOf(h: Hop): RecordedProveExchange {
     responseJson: undefined,
     actorPersona: persona,
     actorTenant: h.tenant === undefined ? (PERSONA_TENANT[persona] ?? null) : h.tenant,
-    actorRole: 'member',
+    actorRole: h.role === undefined ? 'member' : h.role,
     credentialFingerprint: h.fp === undefined ? `fp-${persona}` : h.fp,
     usedHandles: [],
   }
@@ -508,5 +518,115 @@ describe('sealBindingLedger', () => {
     assert.throws(() => {
       ;(sealed.entries as unknown[]).push(null)
     })
+  })
+})
+
+describe('sealHostBindingLedger (OB-W1C live capture + KIS replay round trip)', () => {
+  const COOKIE = 'sid=7c1e0d4a9b2f4e18a6d3c5b7e9f1a2c4'
+  const create: Hop = { ...CREATE, wireHeaders: { cookie: COOKIE, 'x-trace': 't-1' }, role: 'owner' }
+  const read: Hop = { ...READ, wireHeaders: { cookie: COOKIE }, role: 'owner' }
+  const carrier: Hop = { id: 'carrier', sent: 7, done: 8, persona: 'bob', target: '/x/obj-5521', role: null }
+  const order = new Map(
+    [create, read, carrier].map(h => [h.id, { sentOrder: h.sent, doneOrder: h.done }]),
+  )
+  const claims: readonly BindingObservationClaim[] = [
+    { kind: 'owner_readback', create: 'create', readback: 'read' },
+    { kind: 'owner_create', create: 'create' },
+    { kind: 'owner_readback', create: 'create', readback: 'read' },
+    { kind: 'owner_create', create: 'read' },
+    { kind: 'owner_readback', create: 'create', readback: 'read' },
+    { kind: 'id_lineage', value: 'obj-5521', mintedIn: 'create', carriedBy: 'carrier' },
+  ]
+  const live = () =>
+    sealHostBindingLedger({
+      kind: 'live',
+      source: {
+        exchanges: [create, read, carrier].map(exchangeOf),
+        hostOrder: id => order.get(id) ?? { sentOrder: null, doneOrder: null },
+        personas: [personaOf('alice'), personaOf('bob')],
+      },
+      claims,
+    })
+  const input: TenancyCanaryInput = {
+    mode: 'read',
+    victimCanary: 'kovo-canary-unbound',
+    hostMintLedger: [],
+    probeExchange: {
+      exchangeId: 'carrier',
+      origin: 'http://127.0.0.1:4310',
+      method: 'GET',
+      path: '/x/obj-5521',
+      status: 200,
+      actorPersona: 'bob',
+      actorTenant: 'tenant-b',
+    },
+    priorRunGrants: [],
+  }
+
+  it('seals each cited exchange role tier, raw wire headers and credential fingerprint in host order', () => {
+    const sealed = live()
+    assert.deepEqual(
+      sealed.entries.map(e => [e.observation.kind, e.anchor.exchangeId]),
+      [
+        ['owner_create', 'create'],
+        ['owner_readback', 'read'],
+        ['id_lineage', 'carrier'],
+      ],
+    )
+    assert.deepEqual(
+      sealed.refusals.map(r => r.code),
+      ['create_unrecorded', 'method_mismatch', 'duplicate_observation'],
+    )
+    assert.deepEqual(
+      sealed.principals.map(p => [
+        p.span.exchangeId,
+        p.principal,
+        p.roleTier,
+        p.wireHeaders,
+        p.credentialFingerprint,
+      ]),
+      [
+        ['create', 'alice\u0000tenant-a', 'owner', { cookie: COOKIE, 'x-trace': 't-1' }, 'fp-alice'],
+        ['read', 'alice\u0000tenant-a', 'owner', { cookie: COOKIE }, 'fp-alice'],
+        ['carrier', 'bob\u0000tenant-b', null, {}, 'fp-bob'],
+      ],
+    )
+    assert.ok(Object.isFrozen(sealed.principals[0]?.wireHeaders))
+  })
+
+  it('the KIS capsule round trip carries the identical sealed ledger (live == replay)', () => {
+    const sealed = live()
+    const snapshot = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), {
+      bindingLedger: sealed,
+    })
+    const replayed = parseKernelInputSnapshot(JSON.stringify(inlineKernelInputSnapshot(snapshot)))
+    assert.deepEqual(replayed?.bindingLedger, sealed)
+    // Re-sealing a scrambled recorded ledger restores the live seal's canonical host order.
+    const scrambled = {
+      entries: [...sealed.entries].reverse(),
+      refusals: sealed.refusals,
+      principals: [...sealed.principals].reverse(),
+    }
+    const resealed = sealHostBindingLedger({ kind: 'replay', recorded: scrambled })
+    assert.deepEqual(resealed, sealed)
+    assert.ok(Object.isFrozen(resealed.entries))
+  })
+
+  it('persisted capsules scrub the raw wire credential, and a malformed ledger refuses the capsule', () => {
+    const sealed = live()
+    const snapshot = captureTenancyCanarySnapshot(input, evaluateTenancyCanary(input), {
+      bindingLedger: sealed,
+    })
+    const clean = sanitizeKernelInputSnapshot(snapshot)
+    const json = JSON.stringify(inlineKernelInputSnapshot(clean))
+    assert.ok(!json.includes(COOKIE.slice(4)), 'raw session credential persisted')
+    const replayed = parseKernelInputSnapshot(json)
+    const [p0, p1] = replayed?.bindingLedger?.principals ?? []
+    assert.equal(p0?.roleTier, 'owner')
+    assert.equal(p0?.wireHeaders.cookie, p1?.wireHeaders.cookie, 'one credential stays one principal')
+    assert.notEqual(p0?.credentialFingerprint, 'fp-alice')
+    assert.equal(p0?.credentialFingerprint, p1?.credentialFingerprint)
+    const broken = { ...snapshot, bindingLedger: { ...sealed, principals: [{ span: null }] } }
+    assert.equal(parseKernelInputSnapshot(JSON.stringify(inlineKernelInputSnapshot(broken as never))), null)
   })
 })

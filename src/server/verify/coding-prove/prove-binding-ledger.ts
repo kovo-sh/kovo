@@ -20,11 +20,12 @@
  * every leg on the sealed view.
  */
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
-import { sameSealedCustody, sealedPlantedRowOf, type SealedPlantedRow } from '../../../domain.ts'
+import { sealedPlantedRowOf, type SealedPlantedRow } from '../../../domain.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
 import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
 import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
+import { plantedRowSlotOf } from './prove-db-plant-binding.ts'
 import type { CodingProvePersonaInfo } from './prove-host-core.ts'
 import type { HostOrderFields } from './prove-host-order.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -447,24 +448,23 @@ function derivePlanted(
   l: BindingLedger,
   c: Extract<BindingObservationClaim, { readonly kind: 'planted_row_custody' }>,
 ): Derived {
-  const held = l.personas.flatMap(p =>
-    p.authenticated
-      ? (p.seedRows ?? []).filter(r => r.plaintext === c.plaintext).map(row => ({ p, row }))
-      : [],
+  const held = l.personas.filter(
+    p => p.authenticated && (p.seedRows ?? []).some(r => r.plaintext === c.plaintext),
   )
-  const first = held[0]
-  if (first === undefined)
+  const handle = held[0]?.seedRows?.find(r => r.plaintext === c.plaintext)
+  if (handle === undefined)
     return no('planted_row_unknown', 'no authenticated persona vaults a row for the marker')
-  const sealed = held.map(h => sealedPlantedRowOf(h.row))
-  const row = sealed[0]
-  if (row === null || row === undefined || sealed.some(s => s === null))
+  // The one planted-row custody closure (`plantedRowSlotOf` over `sealedPlantedRowOf` / `sameSealedCustody`).
+  const slot = plantedRowSlotOf(held, c.plaintext)
+  const row = sealedPlantedRowOf(handle)
+  if (slot.kind === 'legacy_pk_only')
     return no(
       'planted_row_unsealed',
       'a holder vaults only a legacy { table, pk } handle (no column custody)',
     )
-  if (sealed.some(s => s !== null && !sameSealedCustody(s, row)))
+  if (slot.kind === 'none' || row === null)
     return no('planted_custody_disagreement', 'holders vault different rows for one marker')
-  const holders = [...new Set(held.map(h => personaKey(h.p)))].sort()
+  const holders = [...new Set(held.map(personaKey))].sort()
   const r = ownedSend(l, c.readback, true)
   if (!r.ok) return r
   if (!holders.includes(r.value.owner))
@@ -565,4 +565,103 @@ function deepFreeze<T>(value: T): T {
 export function sealBindingLedger(l: BindingLedger): SealedBindingLedger {
   const entries = structuredClone([...l.entries]).sort(compareEntries)
   return deepFreeze({ entries, refusals: structuredClone([...l.refusals]) })
+}
+
+/**
+ * Host custody of one ledger-cited exchange: its host order span, the host-attested principal (`null`: none, e.g. a
+ * lineage carrier another party sent), the sender's host role tier (`actorRole`, never a script role tag), the raw
+ * request headers as sent on the wire, and the host credential fingerprint.
+ */
+export interface SealedBindingPrincipal {
+  readonly span: HostOrderSpan
+  readonly principal: PrincipalCustodyKey | null
+  readonly roleTier: string | null
+  readonly wireHeaders: Readonly<Record<string, string>>
+  readonly credentialFingerprint: string | null
+}
+
+/** The sealed host binding ledger: the observation stream plus the custody of every exchange it cites (host order). */
+export interface SealedHostBindingLedger extends SealedBindingLedger {
+  readonly principals: readonly SealedBindingPrincipal[]
+}
+
+/**
+ * What a seal is taken over: `live` = the round's host custody + the settlement's claims (each re-checked); `replay` =
+ * a recorded sealed ledger (KIS capsule), re-sealed into the identical canonical host order, deep-frozen.
+ */
+export type HostBindingLedgerSeal =
+  | {
+      readonly kind: 'live'
+      readonly source: BindingLedgerSource
+      readonly claims: readonly BindingObservationClaim[]
+    }
+  | { readonly kind: 'replay'; readonly recorded: SealedHostBindingLedger }
+
+/** Every exchange id one observation cites. */
+function citedIds(o: BindingObservation): readonly string[] {
+  switch (o.kind) {
+    case 'owner_create':
+      return [o.create]
+    case 'owner_readback':
+      return [o.create, o.readback]
+    case 'bracket_span':
+      return [o.listBefore, o.create, o.listAfter]
+    case 'id_lineage':
+      return [o.mintedIn, o.carriedBy]
+    case 'containment_edge':
+      return [o.container, o.child]
+    case 'planted_row_custody':
+      return [o.readback]
+    default:
+      return assertNever(o, 'BindingObservation')
+  }
+}
+
+function principalsOf(l: BindingLedger): SealedBindingPrincipal[] {
+  const ids = new Set(l.entries.flatMap(x => citedIds(x.observation)))
+  return [...ids].flatMap(id => {
+    const slot = l.slots.get(id)
+    if (slot?.kind !== 'stamped') return []
+    const e = slot.exchange
+    return [
+      {
+        span: slot.span,
+        principal: principalOf(l, e),
+        roleTier: e.actorRole,
+        wireHeaders: { ...e.rawRequestHeaders },
+        credentialFingerprint: e.credentialFingerprint,
+      },
+    ]
+  })
+}
+
+const comparePrincipals = (a: SealedBindingPrincipal, b: SealedBindingPrincipal): number =>
+  a.span.sentOrder - b.span.sentOrder ||
+  a.span.doneOrder - b.span.doneOrder ||
+  (a.span.exchangeId < b.span.exchangeId ? -1 : a.span.exchangeId > b.span.exchangeId ? 1 : 0)
+
+/**
+ * Seal the host binding ledger (OB-W1C): live, every claim is re-checked against host custody in order (refusals kept),
+ * and each cited exchange's role tier, raw wire headers and credential fingerprint are sealed beside the stream; on
+ * replay the recorded ledger is re-sealed into the same canonical order, so live and replay carry the identical value.
+ */
+export function sealHostBindingLedger(seal: HostBindingLedgerSeal): SealedHostBindingLedger {
+  switch (seal.kind) {
+    case 'live': {
+      let l = openBindingLedger(seal.source)
+      for (const claim of seal.claims) l = recordBindingObservation(l, claim).ledger
+      const principals = structuredClone(principalsOf(l)).sort(comparePrincipals)
+      return deepFreeze({ ...sealBindingLedger(l), principals })
+    }
+    case 'replay': {
+      const { entries, refusals, principals } = structuredClone(seal.recorded)
+      return deepFreeze({
+        entries: [...entries].sort(compareEntries),
+        refusals: [...refusals],
+        principals: [...principals].sort(comparePrincipals),
+      })
+    }
+    default:
+      return assertNever(seal, 'HostBindingLedgerSeal')
+  }
 }
