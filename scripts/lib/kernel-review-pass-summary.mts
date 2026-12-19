@@ -32,6 +32,8 @@ export interface AcceptedReviewPassInput {
 
 export function acceptedReviewPassLine(r: AcceptedReviewPassInput): string {
   const family = `${r.reviewerFamily}${r.sameFamilyReview ? ', same-family fresh session' : ''}`
-  return `check-kernel-review [${r.sourceLabel}]: PASS (${r.kernelFileCount} kernel file(s) reviewed by ${r.reviewerModelId} `
-    + `[${family}], rejecting negative-control case=${r.caseNote}${r.pendingNote}; ${r.durationMs}ms)`
+  return (
+    `check-kernel-review [${r.sourceLabel}]: PASS (${r.kernelFileCount} kernel file(s) reviewed by ${r.reviewerModelId} ` +
+    `[${family}], rejecting negative-control case=${r.caseNote}${r.pendingNote}; ${r.durationMs}ms)`
+  )
 }
