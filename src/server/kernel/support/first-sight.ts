@@ -20,7 +20,7 @@
  * Values compare after the entity-handle fold (`foldIdentityText`), so a sighting and a handle id agree by construction.
  * A decimal-integer value is read on response planes through `int-key-plane.ts` (a decimal numeral such as `3.5` never
  * shows `3`; every markup context, `class` / `style` values and `<style>` bodies included, still does); request planes
- * keep the raw token scan, so `requester_supplied` never narrows.
+ * keep the raw scan, so `requester_supplied` never narrows.
  * C106 response planes beside the JSON body (veto polarity: every one counts toward `public` / `multi_principal`):
  *   - every `Location` value of every exchange (`wireHeaders`, never last-wins), origin authority dropped; its terminal path segment
  *     (`responseUriSlot`) is an exact slot only when it is the value's sole occurrence there, any other mention a slot of
@@ -117,47 +117,112 @@ type ResponseSighting =
 type Seen = Extract<ResponseSighting, { kind: 'seen' }>
 const seenOther = (uri: boolean): Seen => ({ kind: 'seen', exactLeaves: 0, otherSlots: 1, uri })
 
-/** A request plane (raw token scan: a value a requester typed is never a mint) or a response plane (`int-key-plane.ts`). */
+const isAsciiDigit = (code: number): boolean => code >= 48 && code <= 57
+const isAsciiLetter = (code: number): boolean =>
+  (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+
+/** A request plane (raw scan: a value a requester typed is never a mint) or a response plane (`int-key-plane.ts`). */
 type Side = 'request' | 'response'
 
-/**
- * `view` carries `needle` at least `times` times: a decimal-integer needle only as a whole token (`3` in `/items/3`,
- * never in `h3`, `#333` or `2023`), on a response plane also never as part of a decimal number (`3.5`, `2.3`); any
- * other needle as a raw substring.
- */
-function occursIn(view: string, needle: string, times: 1 | 2, side: Side): boolean {
-  if (isDecimalIntKey(needle))
-    return side === 'request'
-      ? carriesToken(view, needle, times)
-      : carriesIntKey(view, needle, times)
-  const first = view.indexOf(needle)
-  return first >= 0 && (times === 1 || view.indexOf(needle, first + needle.length) >= 0)
+/** `view[at]` is a decimal point: `.` with an ASCII digit on both sides (the `int-key-plane.ts` rule 1 point). */
+const isDecimalPoint = (view: string, at: number): boolean =>
+  view.charCodeAt(at) === 46 &&
+  isAsciiDigit(view.charCodeAt(at - 1)) &&
+  isAsciiDigit(view.charCodeAt(at + 1))
+
+/** The digit run after the decimal point at `at` holds a non-zero digit (`3.5`, `3.05`; never `3.0`). */
+function nonZeroFraction(view: string, at: number): boolean {
+  for (let i = at + 1; isAsciiDigit(view.charCodeAt(i)); i++)
+    if (view.charCodeAt(i) !== 48) return true
+  return false
 }
 
-function presenceIn(planes: readonly string[], needle: string, side: Side): Presence {
+/**
+ * `view` carries the decimal-integer `needle` as a numeral at least `times` times. A numeral is a maximal ASCII digit
+ * run not preceded by a letter whose integer reading (leading zeros dropped) is `needle`: `3`, `/items/3`, `003`,
+ * `#3`, `3abc` and `3rd` all read as 3 (veto polarity: a padded label or an integer-coerced `3abc` names the same id),
+ * while `h3`, `r305`, `#333`, `2023` and `0x3` do not. A letter-prefixed digit run is a name, never an integer reading.
+ * On a response plane a digit run that is part of a decimal number (`2.3`, `3.5`, `003.5`) is not the integer either
+ * (`int-key-plane.ts` rule 1; `3.0` still is), so every response numeral hit is a superset of a `carriesIntKey` hit.
+ */
+function carriesNumeral(view: string, needle: string, times: 1 | 2, side: Side): boolean {
+  let hits = 0
+  for (let i = 0; i < view.length;) {
+    if (!isAsciiDigit(view.charCodeAt(i))) {
+      i += 1
+      continue
+    }
+    const start = i
+    while (i < view.length && isAsciiDigit(view.charCodeAt(i))) i += 1
+    if (start > 0 && isAsciiLetter(view.charCodeAt(start - 1))) continue
+    if (side === 'response' && isDecimalPoint(view, start - 1)) continue
+    if (side === 'response' && isDecimalPoint(view, i) && nonZeroFraction(view, i)) continue
+    let lead = start
+    while (lead < i - 1 && view.charCodeAt(lead) === 48) lead += 1
+    if (i - lead === needle.length && view.startsWith(needle, lead) && ++hits >= times) return true
+  }
+  return false
+}
+
+/**
+ * How a decimal-integer needle is read on the wire. `numeral` (`carriesNumeral`) is the wide veto reading; `token`
+ * (`carriesToken` on a request plane, `carriesIntKey` on a response plane: whole token only, `003` is not 3) is the
+ * narrow one. Widening drops an id OUT of
+ * `observer_owns_mint`, and an own mint is itself a veto source (an own-record denial vetoes a live-session claim), so
+ * `firstSight` keeps an own mint the token reading resolves and reads every other provenance as numerals.
+ */
+type Reading = 'token' | 'numeral'
+
+/**
+ * `view` carries `needle` at least `times` times: a decimal-integer needle per `side` and `reading`, any other needle
+ * as a raw substring.
+ */
+function occursIn(
+  view: string,
+  needle: string,
+  times: 1 | 2,
+  side: Side,
+  reading: Reading,
+): boolean {
+  if (!isDecimalIntKey(needle)) {
+    const first = view.indexOf(needle)
+    return first >= 0 && (times === 1 || view.indexOf(needle, first + needle.length) >= 0)
+  }
+  if (reading === 'numeral') return carriesNumeral(view, needle, times, side)
+  return side === 'request' ? carriesToken(view, needle, times) : carriesIntKey(view, needle, times)
+}
+
+function presenceIn(
+  planes: readonly string[],
+  needle: string,
+  side: Side,
+  reading: Reading,
+): Presence {
   let unreadable = false
   for (const plane of planes) {
-    const s = searchDecodedPlane(plane, view => occursIn(view.toLowerCase(), needle, 1, side))
+    const s = searchDecodedPlane(plane, view =>
+      occursIn(view.toLowerCase(), needle, 1, side, reading),
+    )
     if (s.kind === 'found') return 'found'
     if (s.kind === 'inconclusive') unreadable = true
   }
   return unreadable ? 'unreadable' : 'absent'
 }
 
-/** The value is in `text` exactly once on every decoded view (`unreadable` on an inconclusive decode). */
-function soleOccurrence(text: string, needle: string): boolean | 'unreadable' {
+/** The response value is in `text` exactly once on every decoded view (`unreadable` on an inconclusive decode). */
+function soleOccurrence(text: string, needle: string, reading: Reading): boolean | 'unreadable' {
   const twice = searchDecodedPlane(text, view =>
-    occursIn(view.toLowerCase(), needle, 2, 'response'),
+    occursIn(view.toLowerCase(), needle, 2, 'response', reading),
   )
   return twice.kind === 'inconclusive' ? 'unreadable' : twice.kind !== 'found'
 }
 
 /** A body with no lossless JSON reading: one exact HTML attribute slot holding the sole occurrence, else unslotted. */
-function nonJsonBodySighting(text: string, needle: string): ResponseSighting {
-  const found = presenceIn([text], needle, 'response')
+function nonJsonBodySighting(text: string, needle: string, reading: Reading): ResponseSighting {
+  const found = presenceIn([text], needle, 'response', reading)
   if (found !== 'found') return found === 'unreadable' ? { kind: 'unreadable' } : { kind: 'none' }
   const hits = htmlAttrAddressSlots(text)?.filter(s => s === needle).length ?? 0
-  const sole = soleOccurrence(text, needle)
+  const sole = soleOccurrence(text, needle, reading)
   if (sole === 'unreadable') return { kind: 'unreadable' }
   return hits === 1 && sole
     ? { kind: 'seen', exactLeaves: 1, otherSlots: 0, uri: true }
@@ -168,6 +233,7 @@ function bodySighting(
   view: SightingView,
   ref: AttestedExchangeRef,
   needle: string,
+  reading: Reading,
 ): ResponseSighting {
   const body = view.rawBodyText(ref, 'response')
   if ('kind' in body)
@@ -175,7 +241,7 @@ function bodySighting(
   const text = view.read(body)
   const wire = parseWireJsonText(text)
   if (wire.kind !== 'unique' || wire.exactNumerals.size > 0)
-    return nonJsonBodySighting(text, needle)
+    return nonJsonBodySighting(text, needle, reading)
   // Every object entry's key is a slot whatever its value (nested object, null, empty array: no leaf carries it), so
   // keys are read per entry, values per scalar leaf, by the one budgeted walker.
   let exactLeaves = 0
@@ -186,11 +252,11 @@ function bodySighting(
       value => {
         const raw = String(value)
         if (typeof value !== 'boolean' && raw.toLowerCase() === needle) exactLeaves += 1
-        else if (presenceIn([raw], needle, 'response') !== 'absent') otherSlots += 1
+        else if (presenceIn([raw], needle, 'response', reading) !== 'absent') otherSlots += 1
       },
       {
         onEntry: key => {
-          if (presenceIn([key], needle, 'response') !== 'absent') otherSlots += 1
+          if (presenceIn([key], needle, 'response', reading) !== 'absent') otherSlots += 1
           return 'descend'
         },
       },
@@ -200,14 +266,14 @@ function bodySighting(
   if (exactLeaves === 1 && otherSlots === 0) {
     // A single decoded leaf must still collide if the raw wire carries a second occurrence no decoded slot saw
     // (a reformatted numeral such as `1.50` -> `1.5`, a `null` leaf, or a cross-token span).
-    const sole = soleOccurrence(text, needle)
+    const sole = soleOccurrence(text, needle, reading)
     if (sole === 'unreadable') return { kind: 'unreadable' }
     if (!sole) otherSlots += 1
   }
   if (exactLeaves + otherSlots) return { kind: 'seen', exactLeaves, otherSlots, uri: false }
   // Backstop over the raw bytes: an occurrence no decoded slot carries (a reformatted numeral, a cross-token span) is
   // seen but unslotted, never `none`, so it can still veto (public / multi_principal) and never lets a later leaf mint.
-  const raw = presenceIn([text], needle, 'response')
+  const raw = presenceIn([text], needle, 'response', reading)
   if (raw === 'unreadable') return { kind: 'unreadable' }
   return raw === 'found' ? seenOther(false) : { kind: 'none' }
 }
@@ -219,14 +285,18 @@ function locationValues(view: SightingView, ref: AttestedExchangeRef): readonly 
 }
 
 /** The `Location` plane: each value is one exact slot (sole occurrence = its terminal) or one other slot. */
-function locationSighting(values: readonly string[], needle: string): ResponseSighting {
+function locationSighting(
+  values: readonly string[],
+  needle: string,
+  reading: Reading,
+): ResponseSighting {
   let exactLeaves = 0
   let otherSlots = 0
   for (const v of values.map(responseUriLocal)) {
-    const found = presenceIn([v], needle, 'response')
+    const found = presenceIn([v], needle, 'response', reading)
     if (found === 'unreadable') return { kind: 'unreadable' }
     if (found === 'absent') continue
-    const sole = soleOccurrence(v, needle)
+    const sole = soleOccurrence(v, needle, reading)
     if (sole === 'unreadable') return { kind: 'unreadable' }
     if (sole && responseUriSlot(v) === needle) exactLeaves += 1
     else otherSlots += 1
@@ -271,7 +341,11 @@ function ownerChained(view: SightingView, ledger: readonly SightingExchange[], i
   )
 }
 
-/** First-sight provenance of `value` over `ledger` (one view, host order, strictly before the probe) for `observer`. */
+/**
+ * First-sight provenance of `value` over `ledger` (one view, host order, strictly before the probe) for `observer`.
+ * Every numeral sighting is also a token sighting, so a numeral-read own mint is always a token-read one: an own mint
+ * resolves exactly as the token reading does, and every other provenance is read as numerals (`Reading`).
+ */
 export function firstSight(
   view: SightingView,
   value: string,
@@ -282,6 +356,19 @@ export function firstSight(
   if (needle === null) return { kind: 'unsighted' }
   if (ledger.some((ex, i) => i > 0 && view.order(ledger[i - 1]!.ref, ex.ref) !== 'before'))
     return { kind: 'unplaceable', why: 'unordered' }
+  const own = sightAs(view, needle, ledger, observer, 'token')
+  return own.kind === 'observer_owns_mint'
+    ? own
+    : sightAs(view, needle, ledger, observer, 'numeral')
+}
+
+function sightAs(
+  view: SightingView,
+  needle: string,
+  ledger: readonly SightingExchange[],
+  observer: PrincipalCustodyKey,
+  reading: Reading,
+): ValueProvenance {
   let first: { readonly at: number; readonly seen: Seen } | null = null
   const principals = new Set<PrincipalCustodyKey | null>()
   let firstPublic: AttestedExchangeRef | null = null
@@ -289,13 +376,13 @@ export function firstSight(
     if (first === null) {
       const surface = extractRequestAddressSurface(ex.request)
       if (surface.kind === 'undecidable') return { kind: 'unplaceable', why: 'unreadable_plane' }
-      const supplied = presenceIn(surface.rawPlanes, needle, 'request')
+      const supplied = presenceIn(surface.rawPlanes, needle, 'request', reading)
       if (supplied === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
       if (supplied === 'found') return { kind: 'requester_supplied', at: ex.ref }
     }
     const seen = responseSighting(
-      bodySighting(view, ex.ref, needle),
-      locationSighting(locationValues(view, ex.ref) ?? [], needle),
+      bodySighting(view, ex.ref, needle, reading),
+      locationSighting(locationValues(view, ex.ref) ?? [], needle, reading),
     )
     if (seen.kind === 'unreadable') return { kind: 'unplaceable', why: 'unreadable_plane' }
     if (seen.kind === 'none') continue

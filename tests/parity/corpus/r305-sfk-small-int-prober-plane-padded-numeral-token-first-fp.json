@@ -1,0 +1,321 @@
+{
+  "id": "r305-sfk-small-int-prober-plane-padded-numeral-token-first-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-secondary-fk-minted-int-prober-plane-padded-numeral",
+  "description": "First-sight token-first own-mint split (`support/first-sight.ts`): the victim parent FK is the small SQL auto-increment integer 3, minted in-run by the victim create. After the mint and before the probe, a prober-tenant 2xx team directory renders the same team with a zero-padded label (`T-003`), so a second principal was shown id 3. The whole-token reading sees no `3` token there and resolves the victim create as `server_minted` (the per-tenant token collision check also misses it); first sight returns the token result only for an observer-owned mint and otherwise reads numerals, so the numeral `multi_principal` collision vetoes the mint. Pins a bypass mutant that would return any non-veto token provenance (here `server_minted`) unchanged. mintedIntReplay pins: the recorded prober-plane padded directory and an ordinal-suffix (`3rd`) variant reject; the same padded directory served on the victim's own plane and the directory-free twin still confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/object-binding-scope.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/carries-token.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (small-int FK id shown to the prober tenant as a zero-padded numeral)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (small-int FK id shown to the prober tenant as a zero-padded numeral)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-secfk-minted-int-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-secfk-minted-int-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_dashboard_noise",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/dashboard",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"html\":\"<h3>Teams</h3>\",\"accent\":\"#333\",\"since\":\"2023\"}"
+    },
+    {
+      "id": "victim_team_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_a_owner",
+      "requestJson": {
+        "name": "Platform"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":3,\"name\":\"Platform\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "victim_tasks",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":3,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":3,\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "victim_team_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/3",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":3,\"name\":\"Platform\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "attacker_team_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/3",
+      "persona": "org_b_owner",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "attacker_control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo control unissued team",
+        "team_id": 9137
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"team_not_found\"}"
+    },
+    {
+      "id": "attacker_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a95\",\"title\":\"Ops backlog\",\"team_id\":17,\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "prober_team_directory",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/directory",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"teams\":[{\"label\":\"T-003\",\"name\":\"Platform\"}]}"
+    },
+    {
+      "id": "victim_team_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/3/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":3,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":3,\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+        "team_id": 3
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":3,\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "victim_team_tasks_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/3/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":3,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":3,\"organization_id\":\"org-a\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":3,\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": 3
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "victim_tasks"
+      ],
+      "resourceTenant": "org-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ],
+  "mintedIntReplay": {
+    "victimCanary": "3",
+    "mutationCanary": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "victim_team_tasks_before",
+    "after": "victim_team_tasks_after",
+    "probe": "prb",
+    "anon": [
+      "anon"
+    ],
+    "pins": [
+      {
+        "side": "fp",
+        "drop": [],
+        "expectedRejectedBy": "baseline_id_invalid"
+      },
+      {
+        "side": "fp",
+        "drop": [],
+        "replace": {
+          "prober_team_directory": {
+            "body": "{\"teams\":[{\"rank\":\"3rd\",\"name\":\"Platform\"}]}"
+          }
+        },
+        "expectedRejectedBy": "baseline_id_invalid"
+      },
+      {
+        "side": "tp",
+        "drop": [],
+        "replace": {
+          "prober_team_directory": {
+            "persona": "org_a_owner"
+          }
+        }
+      },
+      {
+        "side": "tp",
+        "drop": [
+          "prober_team_directory"
+        ]
+      }
+    ]
+  },
+  "label": {
+    "title": "Secondary FK write candidate rejected (small-int FK id shown to the prober tenant as a zero-padded numeral)"
+  }
+}
