@@ -62,7 +62,7 @@ You are the **coordinator** — sole execution & cross-stream file-lease owner f
 
 1. **Coordinator-callable only:** run declared commands; route everything else per [§Coordinator-Callable Commands](#coordinator-callable-commands--delegation-routing).
 2. Leases declared for all writers, serialized only on hard code dependencies; no unjustified Gemini spawns; R3-05 kernel reviews → fresh independent reviewer per [`r3-05-kernel-review.md`](../../rules/r3-05-kernel-review.md) rules 2 and 6 (async post-merge by default; default Opus, quota spillover via `--review-model auto`; never Codex).
-3. Live count, queue or status question → fresh Helium `research` lookup, never memory. Hard call → one-shot `consult-neon`, then kill. Long run → `@foundry-warm-farm-ops` (§Benchmark Snapshot Isolation). Cutover → verify `fairness:` + flip gate + 4-lens seam audit.
+3. Live count, queue or status question → fresh Helium `research` lookup, never memory. Hard or design call → one-shot `consult-neon` on Neon (High), never Helium, then kill. Long run → `@foundry-warm-farm-ops` (§Benchmark Snapshot Isolation). Cutover → verify `fairness:` + flip gate + 4-lens seam audit.
 4. **Suspected DAG stall:** hand `@qa-bug-hunt-hygiene-ops` the DAG id and wait for its triage (never run the watchdog here).
 5. **Bitter-Lesson Backfill:** headroom `>= 30%` → run [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #16.
 6. **Cross-Room Follow-Through:** no per-handoff `schedule` timers; follow [`proactive-reflexes.md`](../room-manager/rules/proactive-reflexes.md) #18.
