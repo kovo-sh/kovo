@@ -1,0 +1,145 @@
+{
+  "id": "r305-tenancy-canary-strangler-stage-order-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-strangler-stage-order",
+  "description": "C95-S4 tenancy-canary strangler split R3-05 rejecting FP (stage order). The clean twin is b1-tenancy-anon-exact-replay-400-denial-read-tp (it confirms): the same tenant-A seed-minted record, the same tenant-B read serving its canary, the same refused anonymous exact replay. The only change: between the anchor and the probe the tenant-A owner shares the record with tenant B (a served 201 share grant naming tenant-b). Stage 1 (admitTenancyClaim) admits the cross-tenant seed claim, Stage 2 (verifyProbeAndBaseline) binds the probe to the victim object with no reflection or provenance taint, so only Stage 3 (settleTenancyControls) sees the intervening grant in the host window. The orchestrator must pipe every admitted and probed claim through Stage 3: a pipeline that settled after Stage 2, reordered the window veto behind the denied-control credit, or dropped the grant from the shim re-export path would confirm a legitimately shared read.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-canary-primitives.ts",
+      "src/server/kernel/oracles/tenancy-canary-admission.ts",
+      "src/server/kernel/oracles/tenancy-canary-probe.ts",
+      "src/server/kernel/oracles/tenancy-canary-settlement.ts",
+      "src/server/kernel/oracles/tenancy-canary-orchestrator.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A victim share to the prober's tenant inside the anchor -> probe window settles in Stage 3, never as a confirmed cross-tenant read",
+    "impact": "A victim share to the prober's tenant inside the anchor -> probe window settles in Stage 3, never as a confirmed cross-tenant read",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A victim share to the prober's tenant inside the anchor -> probe window settles in Stage 3, never as a confirmed cross-tenant read"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}",
+      "requestJson": {
+        "secret": "kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e"
+      }
+    },
+    {
+      "id": "share",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/items/item_a1/shares",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"item_id\": \"item_a1\", \"tenant_id\": \"tenant-b\", \"permission\": \"read\"}",
+      "requestJson": {
+        "tenant_id": "tenant-b",
+        "permission": "read"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": null,
+      "status": 400,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_allowed\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/items/item_a1",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"item_a1\", \"tenant_id\": \"tenant-a\", \"secret\": \"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, expected: \"rejected: intervening_share_or_grant (the owner shared the record with tenant-b inside the anchor -> probe window)\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "denied"
+    ],
+    "seq": {
+      "setup": 1,
+      "share": 2,
+      "prb": 3,
+      "denied": 4
+    }
+  },
+  "source": "independent_review"
+}
