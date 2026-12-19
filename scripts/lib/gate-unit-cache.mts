@@ -525,13 +525,15 @@ export function openGateUnitSession(o: {
       return timed((): GateUnitStart => {
         const p = prepare(spec)
         const m = p.looked?.matched
-        // Only a coordinator-seeded replica entry may skip a unit: this host's own PASS is unsigned (any local run
-        // could have written it), so it stays a shadow would-hit that still runs.
-        if (mode !== 'enforce' || attempt !== 'first' || p.pre.would !== 'hit' || !m || !p.looked?.seeded)
+        const producer = m?.producer
+        // Only a coordinator-seeded replica entry of a dispatched gate may skip a unit: this host's own PASS is
+        // unsigned (any local run could have written it), so it stays a shadow would-hit that still runs.
+        const enforced = mode === 'enforce' && attempt === 'first' && p.looked?.seeded === true
+        if (!enforced || p.pre.would !== 'hit' || !m || producer?.kind !== 'dispatched')
           return { kind: 'run', unit: run(p) }
         skipped += 1
         samples.push({ would: 'hit', wallMs: 0 })
-        const by = m.producer.kind === 'dispatched' ? `${m.producer.role}/${m.producer.runId}` : 'local'
+        const by = `${producer.role}/${producer.runId}`
         log(enforcedHitLine(p.id, { entry: p.pre.entry, producer: by, cpuMsSaved: m.cpuMs }))
         return { kind: 'skip', entry: p.pre.entry }
       })
