@@ -58,8 +58,44 @@ const REJECT_CALLEES: Readonly<Record<string, number>> = {
   verdict: 0,
   mk: 1,
   rejectModernSaasVerdict: 1,
+  // The object-binding legs (`kernel/support/object-binding-*.ts`): `rejected(code, detail)` and the PRG arms' `refuse`.
+  rejected: 0,
+  refuse: 0,
 }
 const CODE_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/
+
+/**
+ * Leg-tag callees: the argument is a member of a kernel-internal refusal union that never surfaces as a verdict reason
+ * code (it rides only in a veto `detail` or a `===` branch; pinned by the `PrgRefusal` test below). The members are
+ * read off the union's own declaration, so a literal outside the union still fails totality as an unclassified code.
+ */
+const LEG_TAG_UNIONS: Readonly<Record<string, { readonly file: string; readonly alias: string }>> =
+  {
+    refuse: { file: 'object-binding-prg-arms.ts', alias: 'PrgRefusal' },
+  }
+
+/** The string-literal members of type alias `alias` declared in `kernel/support/<file>` (empty: not found). */
+function unionMembersOf(file: string, alias: string): Set<string> {
+  const sf = ts.createSourceFile(
+    file,
+    readFileSync(join(SUPPORT_DIR, file), 'utf8'),
+    ts.ScriptTarget.Latest,
+    true,
+  )
+  const decl = sf.statements.find(
+    (st): st is ts.TypeAliasDeclaration => ts.isTypeAliasDeclaration(st) && st.name.text === alias,
+  )
+  const members = decl && ts.isUnionTypeNode(decl.type) ? decl.type.types : []
+  return new Set(
+    members.flatMap(m =>
+      ts.isLiteralTypeNode(m) && ts.isStringLiteral(m.literal) ? [m.literal.text] : [],
+    ),
+  )
+}
+
+const LEG_TAGS: ReadonlyMap<string, Set<string>> = new Map(
+  Object.entries(LEG_TAG_UNIONS).map(([callee, u]) => [callee, unionMembersOf(u.file, u.alias)]),
+)
 
 /**
  * Reject-helper names whose EVERY same-file declaration is annotated `: never`: a throw helper carries an internal
@@ -109,7 +145,17 @@ function rejectLiteralsOf(
       !throwHelpers.has(n.expression.text)
     ) {
       const arg = n.arguments[REJECT_CALLEES[n.expression.text]!]
-      if (arg && ts.isStringLiteralLike(arg) && CODE_RE.test(arg.text) && arg.text !== 'confirmed')
+      const legTag =
+        arg !== undefined &&
+        ts.isStringLiteralLike(arg) &&
+        LEG_TAGS.get(n.expression.text)?.has(arg.text) === true
+      if (
+        arg &&
+        ts.isStringLiteralLike(arg) &&
+        CODE_RE.test(arg.text) &&
+        arg.text !== 'confirmed' &&
+        !legTag
+      )
         out.set(arg.text, file)
     }
     if (
@@ -245,6 +291,96 @@ test('every object-binding graph refusal is a registered, typed lattice disposit
   for (const [code, cls] of Object.entries(OBJECT_BINDING_DISPOSITION)) {
     assert.ok(isClassifiedRejectCode(code), code)
     assert.equal(classifyKernelRejectCode(code), cls, code)
+  }
+})
+
+/**
+ * OB sign-off gap 5: the totality scan reads the object-binding emitters. Every `kernel/support/object-binding-*.ts`
+ * `rejected(code, ..)` literal is scanned (non-vacuous) and is an `ObjectBindingRejectCode` with a typed disposition;
+ * every PRG-leg `refuse(tag)` literal is a `PrgRefusal` member, and a `PrgRefusal` reaches the verdict only as the
+ * `prg_unbound` veto's `detail` text or a `===` branch, never as a reason code.
+ */
+test('object-binding emitters are in the totality scan; PRG refusals stay leg tags, never reason codes', () => {
+  const perFile = kernelOracleRejectLiterals()
+  const obFiles = tsFilesOf(SUPPORT_DIR).filter(f => f.startsWith('object-binding-'))
+  const sourceOf = (f: string): ts.SourceFile =>
+    ts.createSourceFile(f, readFileSync(join(SUPPORT_DIR, f), 'utf8'), ts.ScriptTarget.Latest, true)
+  const callArgsOf = (sf: ts.SourceFile, callee: string): ts.Expression[] => {
+    const out: ts.Expression[] = []
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === callee)
+        out.push(n.arguments[0]!)
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    return out
+  }
+  let rejectedSites = 0
+  for (const f of obFiles) {
+    const scanned = perFile.get(`kernel/support/${f}`)!
+    // A computed code (`rejected(code, ..)`) is an `ObjectBindingRejectCode`: the `satisfies` table above covers it.
+    for (const arg of callArgsOf(sourceOf(f), 'rejected')) {
+      if (!ts.isStringLiteralLike(arg)) continue
+      rejectedSites++
+      assert.ok(scanned.has(arg.text), `${f}: rejected('${arg.text}') is scanned`)
+      assert.ok(
+        Object.hasOwn(OBJECT_BINDING_DISPOSITION, arg.text),
+        `${f}: ${arg.text} has a typed disposition`,
+      )
+    }
+  }
+  assert.ok(rejectedSites > 0, 'the scan reads object-binding rejected(..) sites')
+
+  const tags = LEG_TAGS.get('refuse')!
+  assert.ok(tags.size > 0, 'PrgRefusal members are read off its declaration')
+  let refuseSites = 0
+  for (const f of obFiles)
+    for (const arg of callArgsOf(sourceOf(f), 'refuse')) {
+      if (!ts.isStringLiteralLike(arg)) continue // typed `PrgRefusal` (`refuse`'s parameter)
+      refuseSites++
+      assert.ok(tags.has(arg.text), `${f}: refuse('${arg.text}') is a PrgRefusal`)
+      assert.equal(
+        perFile.get(`kernel/support/${f}`)!.has(arg.text),
+        false,
+        `${f}: ${arg.text} is no reject code`,
+      )
+    }
+  assert.ok(refuseSites > 0, 'the scan reads PRG refuse(..) sites')
+
+  // Every `.refusal` read of a `prgObjectLeg` result rides in a template (`detail`) or a `===` branch.
+  const consumers = [
+    ...tsFilesOf(ORACLES_DIR).map(f => join(ORACLES_DIR, f)),
+    ...tsFilesOf(SUPPORT_DIR).map(f => join(SUPPORT_DIR, f)),
+  ]
+    .filter(path => !path.endsWith('object-binding-prg-legs.ts'))
+    .map(path =>
+      ts.createSourceFile(path, readFileSync(path, 'utf8'), ts.ScriptTarget.Latest, true),
+    )
+    .filter(sf => callArgsOf(sf, 'prgObjectLeg').length > 0)
+  assert.ok(consumers.length > 0, 'prgObjectLeg has kernel consumers')
+  for (const sf of consumers) {
+    const reads: ts.PropertyAccessExpression[] = []
+    const visit = (n: ts.Node): void => {
+      if (ts.isPropertyAccessExpression(n) && n.name.text === 'refusal') reads.push(n)
+      ts.forEachChild(n, visit)
+    }
+    visit(sf)
+    for (const read of reads) {
+      const parent = read.parent
+      const inDetail =
+        ts.isTemplateSpan(parent) &&
+        ts.isPropertyAssignment(parent.parent.parent) &&
+        parent.parent.parent.name.getText(sf) === 'detail'
+      const inBranch =
+        ts.isBinaryExpression(parent) &&
+        parent.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+        ts.isStringLiteralLike(parent.right) &&
+        tags.has(parent.right.text)
+      assert.ok(
+        inDetail || inBranch,
+        `${sf.fileName}: ${parent.getText(sf)} keeps PrgRefusal a leg tag`,
+      )
+    }
   }
 })
 
