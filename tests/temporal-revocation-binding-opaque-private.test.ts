@@ -114,7 +114,9 @@ describe('the rejecting R3-05 corpus pin replays its own verdicts', () => {
     const pins = readPins('r305-temporal-opaque-echo-6faf94a40b51-fp.json')
     assert.ok(pins.some(p => !p.expected.confirmed))
     for (const p of pins) {
-      const v = evaluateUniversalImpact(brandWitnessed(p.request) as unknown as UniversalImpactInput)
+      const v = evaluateUniversalImpact(
+        brandWitnessed(p.request) as unknown as UniversalImpactInput,
+      )
       assert.equal(v.confirmed, p.expected.confirmed, `${p.id}: ${v.reason}`)
     }
   })
