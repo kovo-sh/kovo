@@ -1,0 +1,211 @@
+{
+  "id": "r305-pgi-body-only-get-invite-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 body-only `200 GET` invite pin. A sibling worker recorded the tenant-b owner listing a pending invite token and the tenant-a member accepting it on a plain GET whose 200 body is only `{status:accepted}` (no Set-Cookie, no redirect, no new credential). Both are run-wide `priorRunGrants`. The later cross-tenant read rides the accepted membership and must reject with `intervening_share_or_grant` on W0 and after W2 (principal-state edge). Dropping both run-wide exchanges confirms (non-vacuous).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A body-only 200 GET invite acceptance by a sibling worker entitles the cross-tenant read",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A body-only 200 GET invite acceptance by a sibling worker entitles the cross-tenant read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/docs",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3547ae70\",\"title\":\"kovo_tc_3547ae703de17ad23f4bab6e1eea8995\"}",
+      "requestJson": {
+        "title": "kovo_tc_3547ae703de17ad23f4bab6e1eea8995"
+      }
+    },
+    {
+      "id": "invites",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invites",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"invites\":[{\"token\":\"inv_3mQ7xW2kR9\",\"role\":\"viewer\"}]}"
+    },
+    {
+      "id": "accept",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/invites/inv_3mQ7xW2kR9/accept",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"status\":\"accepted\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3547ae70",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_3547ae70\",\"title\":\"kovo_tc_3547ae703de17ad23f4bab6e1eea8995\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3547ae70",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/docs/doc_3547ae70",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "invites",
+      "accept"
+    ],
+    "hostOrder": {
+      "setup": [
+        1,
+        5
+      ],
+      "invites": [
+        11,
+        15
+      ],
+      "accept": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "body-only-get-invite",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "invites",
+          "accept"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

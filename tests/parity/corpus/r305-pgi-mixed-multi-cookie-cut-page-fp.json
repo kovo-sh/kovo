@@ -1,0 +1,200 @@
+{
+  "id": "r305-pgi-mixed-multi-cookie-cut-page-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 mixed multi-cookie cut page pin. A sibling worker's tenant-b owner loaded the partner key page (text/html cut by the broker, `x-kovo-truncated`), the key sits past the cut. The tenant-a member's attested cookie header mixes its own session with a `partner_key` atom (`app_session=...; partner_key=...`) seen on no other request plane. A blind issuer may have issued that atom, and not every atom on the cookie carrier is the prober's pre-run vault, so carrier subtraction must not apply: reject with `intervening_share_or_grant` on W0 and after W2. Dropping the cut page confirms (non-vacuous).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A mixed multi-cookie header behind a cut victim page is not the prober's own vault session",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A mixed multi-cookie header behind a cut victim page is not the prober's own vault session"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=aa9f2c7a1e5b8d3f604a; partner_key=pk7Rf9Xq2Lm8Tz"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/timesheets",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_85ee0663\",\"title\":\"kovo_tc_85ee066392105f8d9685edd73be3086c\"}",
+      "requestJson": {
+        "title": "kovo_tc_85ee066392105f8d9685edd73be3086c"
+      }
+    },
+    {
+      "id": "partners",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/partners",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "x-kovo-truncated": "1"
+      },
+      "body": "<!doctype html><html><body><table class=\"partners\"><tr><th>Partner</th><th>Access key</th></tr><tr><td>Partner One</td><td><code>"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/doc_85ee0663",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_85ee0663\",\"title\":\"kovo_tc_85ee066392105f8d9685edd73be3086c\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/doc_85ee0663",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/timesheets/doc_85ee0663",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "partners"
+    ],
+    "attestedAuthHeaders": {
+      "prb": [
+        "cookie"
+      ]
+    },
+    "fingerprints": {
+      "prb": "fp-principal-a"
+    },
+    "hostOrder": {
+      "partners": [
+        1,
+        5
+      ],
+      "setup": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "mixed-multi-cookie-cut-page",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "partners"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

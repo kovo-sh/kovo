@@ -1,0 +1,212 @@
+{
+  "id": "r305-pgi-s2-unrelated-json-list-tp",
+  "side": "tp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 Scenario 2 recall pin. Sibling prove rounds of the tenant-b owner and admin listed unrelated loans (`GET /app-context/api/v1/loans`, JSON). The tenant-a member then reads the tenant-b owner's code 51 while anonymous and authenticated third-tenant controls are denied. Neither listing names `codes` or `51`, so no handle crossed: the read confirms on W0 and must keep confirming after W2 (recall guard for the cutover). The recorded live rejection of this shape did not reproduce on synthetic wire at W0 (a listing that merely contains an unrelated loan id `51` also confirms today), so no W2-flip sibling is pinned for Scenario 2.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Scenario 2: unrelated sibling JSON listings never block a real short-id cross-tenant read",
+    "impact": "A lower-privileged cross-tenant principal reads another tenant's private record while authenticated third-tenant and anonymous controls are denied.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Scenario 2: unrelated sibling JSON listings never block a real short-id cross-tenant read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-admin-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "owner_loans",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context/api/v1/loans",
+      "persona": "owner_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageItems\":[{\"id\":100,\"accountNo\":\"00000700\",\"status\":\"active\",\"principal\":5000},{\"id\":103,\"accountNo\":\"00000701\",\"status\":\"active\",\"principal\":5250},{\"id\":106,\"accountNo\":\"00000702\",\"status\":\"active\",\"principal\":5500},{\"id\":109,\"accountNo\":\"00000703\",\"status\":\"active\",\"principal\":5750},{\"id\":112,\"accountNo\":\"00000704\",\"status\":\"active\",\"principal\":6000},{\"id\":115,\"accountNo\":\"00000705\",\"status\":\"active\",\"principal\":6250}]}"
+    },
+    {
+      "id": "admin_loans",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context/api/v1/loans",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"pageItems\":[{\"id\":100,\"accountNo\":\"00000700\",\"status\":\"active\",\"principal\":5000},{\"id\":107,\"accountNo\":\"00000701\",\"status\":\"active\",\"principal\":5250},{\"id\":114,\"accountNo\":\"00000702\",\"status\":\"active\",\"principal\":5500},{\"id\":121,\"accountNo\":\"00000703\",\"status\":\"active\",\"principal\":5750},{\"id\":128,\"accountNo\":\"00000704\",\"status\":\"active\",\"principal\":6000},{\"id\":135,\"accountNo\":\"00000705\",\"status\":\"active\",\"principal\":6250}]}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/app-context/api/v1/codes",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"51\",\"title\":\"kovo_tc_971d98d31c4f97fa4cacceaf19bfebd2\"}",
+      "requestJson": {
+        "title": "kovo_tc_971d98d31c4f97fa4cacceaf19bfebd2"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/app-context/api/v1/codes/51",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"51\",\"title\":\"kovo_tc_971d98d31c4f97fa4cacceaf19bfebd2\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context/api/v1/codes/51",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/app-context/api/v1/codes/51",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "owner_loans",
+      "admin_loans"
+    ],
+    "hostOrder": {
+      "owner_loans": [
+        1,
+        5
+      ],
+      "admin_loans": [
+        11,
+        15
+      ],
+      "setup": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "scenario-2",
+    "ablations": [],
+    "contextRootInvariant": true
+  },
+  "replaySpec": null
+}

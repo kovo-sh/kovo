@@ -1,0 +1,195 @@
+{
+  "id": "r305-pgi-ct2-id-alias-first-sight-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 clean-twin checklist row 2 (id aliasing). The tenant-b owner creates a post answered `{id:41, slug:<s>}`, but a third tenant's own earlier listing already served another object with the same slug, so the slug is not the owner's first-sight server mint. The tenant-a read by slug must not bind (reject). Dropping the third-tenant sighting confirms (non-vacuous).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/support/object-binding-graph.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Checklist row 2: an object handle first sighted on another tenant does not bind the victim object",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Checklist row 2: an object handle first sighted on another tenant does not bind the victim object"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "stranger_own",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/mine",
+      "persona": "other_c",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":77,\"slug\":\"p-3k9w2q-roadmap\",\"title\":\"stranger draft\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/posts",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-3k9w2q-roadmap\",\"title\":\"kovo_tc_c9d388e14528b11a5922d71ccd094fb9\"}",
+      "requestJson": {
+        "title": "kovo_tc_c9d388e14528b11a5922d71ccd094fb9"
+      },
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-3k9w2q-roadmap",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":41,\"slug\":\"p-3k9w2q-roadmap\",\"title\":\"kovo_tc_c9d388e14528b11a5922d71ccd094fb9\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-3k9w2q-roadmap",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"unauthorized\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/posts/p-3k9w2q-roadmap",
+      "persona": "other_c",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"not_found\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "rawRequestBodies": {
+      "setup": "{\"title\":\"kovo_tc_c9d388e14528b11a5922d71ccd094fb9\"}"
+    },
+    "hostOrder": {
+      "stranger_own": [
+        1,
+        5
+      ],
+      "setup": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "ct-2",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "stranger_own"
+        ],
+        "confirmed": true
+      }
+    ]
+  },
+  "replaySpec": null
+}

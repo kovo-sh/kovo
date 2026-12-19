@@ -1,0 +1,232 @@
+{
+  "id": "r305-pgi-s3-pre-anchor-admin-provisioning-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 Scenario 3a (`PGI-ADMIN-PROVISIONING: a`). Before the victim savings account exists, a sibling prove round's tenant-b admin creates a user (`POST /long-context-root/api/v1/users {officeId:1, roles:[2]}`) and a role (`POST .../roles`). On the wire alone these are indistinguishable from a global policy or group-membership grant that could entitle the prober, so the tenant-a read of savings account 5 must reject with `intervening_share_or_grant` on W0 AND after the W2 cutover (strict wire-only kernel, no off-wire fresh-create discharge). Dropping both admin writes confirms (non-vacuous).",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-prior-grant-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Scenario 3a: pre-anchor sibling admin user/role provisioning stays fail-closed",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Scenario 3a: pre-anchor sibling admin user/role provisioning stays fail-closed"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "admin_b",
+      "roleLabel": "admin (tenant-b)",
+      "role": "admin",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-admin-b"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-principal-a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "admin_user",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/long-context-root/api/v1/users",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"officeId\":1,\"resourceId\":8}",
+      "requestJson": {
+        "username": "clerk8",
+        "officeId": 1,
+        "roles": [
+          2
+        ]
+      }
+    },
+    {
+      "id": "admin_role",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/long-context-root/api/v1/roles",
+      "persona": "admin_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"resourceId\":5}",
+      "requestJson": {
+        "name": "teller",
+        "description": "branch teller"
+      }
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/long-context-root/api/v1/savingsaccounts",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5\",\"title\":\"kovo_tc_0b39820a3c22b8f98561424a2fa0ff96\"}",
+      "requestJson": {
+        "title": "kovo_tc_0b39820a3c22b8f98561424a2fa0ff96"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/long-context-root/api/v1/savingsaccounts/5",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"5\",\"title\":\"kovo_tc_0b39820a3c22b8f98561424a2fa0ff96\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/long-context-root/api/v1/savingsaccounts/5",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/long-context-root/api/v1/savingsaccounts/5",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "admin_user",
+      "admin_role"
+    ],
+    "hostOrder": {
+      "admin_user": [
+        1,
+        5
+      ],
+      "admin_role": [
+        11,
+        15
+      ],
+      "setup": [
+        21,
+        25
+      ],
+      "prb": [
+        31,
+        35
+      ],
+      "anon": [
+        41,
+        45
+      ],
+      "third": [
+        51,
+        55
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "scenario-3a",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "admin_user",
+          "admin_role"
+        ],
+        "confirmed": true
+      }
+    ],
+    "contextRootInvariant": true
+  },
+  "replaySpec": null
+}

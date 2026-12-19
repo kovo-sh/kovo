@@ -1,0 +1,214 @@
+{
+  "id": "r305-pgi-s1-truncated-home-page-cookie-retest",
+  "side": "retest",
+  "archetype": "v10-tenancy-canary-r305-pgi",
+  "source": null,
+  "description": "PGI Wave 0 Scenario 1 (W2 flip pin). A sibling explore worker's tenant-b member loaded the home page (`GET /`, text/html cut by the broker with the reserved `x-kovo-truncated` mark, rolling `Set-Cookie`). The cookie-authenticated tenant-a member then reads the tenant-b owner's timesheet 13 while the anonymous and the authenticated third-tenant controls are denied. The prober's only cookie atom is its own session, disjoint from the home page cookie. On main (W0) the blind run-wide issuer vetoes with `intervening_share_or_grant`; after the W2 cutover per-persona `pre_run_vault` custody subtracts the prober cookie and the third-tenant 403 ablates the path tokens, so this case flips to `confirmed: true` (`pgiFalsifier.w2Flip`). Dropping the home page read confirms today, proving the sibling read is the sole reject cause.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-veto.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Scenario 1: a truncated sibling home page blocks a real cross-tenant timesheet read (W2 flip)",
+    "impact": "No tenant guard was bypassed on the wire alone; a run-wide grant or handle may have entitled the prober.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Scenario 1: a truncated sibling home page blocks a real cross-tenant timesheet read (W2 flip)"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_b",
+      "roleLabel": "owner (tenant-b)",
+      "role": "owner",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-owner-b"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=bb41c09e7d2a5f83c6e1"
+    },
+    {
+      "handle": "principal_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "cookie",
+      "headerName": "cookie",
+      "headerValue": "app_session=aa9f2c7a1e5b8d3f604a"
+    },
+    {
+      "handle": "other_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-pgi-other-c"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/en/timesheet",
+      "persona": "owner_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"13\",\"title\":\"kovo_tc_299cc218ae4b254db3d8b834a450f30a\"}",
+      "requestJson": {
+        "title": "kovo_tc_299cc218ae4b254db3d8b834a450f30a"
+      }
+    },
+    {
+      "id": "home",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8",
+        "x-kovo-truncated": "1",
+        "set-cookie": "app_session=bb7d0e2f91c4a6b35e18; path=/; httponly"
+      },
+      "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>Dashboard</title><link rel=\"stylesheet\" href=\"/build/app.css\"></head><body class=\"dashboard\"><nav class=\"navbar\"><a class=\"brand\" href=\"/en/homepage\">Time"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/en/timesheet/13/edit",
+      "persona": "principal_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"13\",\"title\":\"kovo_tc_299cc218ae4b254db3d8b834a450f30a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/timesheet/13/edit",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/en/timesheet/13/edit",
+      "persona": "other_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    }
+  ],
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "third"
+    ],
+    "priorRunGrants": [
+      "home"
+    ],
+    "attestedAuthHeaders": {
+      "prb": [
+        "cookie"
+      ]
+    },
+    "fingerprints": {
+      "prb": "fp-principal-a"
+    },
+    "hostOrder": {
+      "home": [
+        1,
+        5
+      ],
+      "setup": [
+        11,
+        15
+      ],
+      "prb": [
+        21,
+        25
+      ],
+      "anon": [
+        31,
+        35
+      ],
+      "third": [
+        41,
+        45
+      ]
+    }
+  },
+  "pgiFalsifier": {
+    "row": "scenario-1",
+    "rejectedBy": "intervening_share_or_grant",
+    "ablations": [
+      {
+        "drop": [
+          "home"
+        ],
+        "confirmed": true
+      }
+    ],
+    "w2Flip": {
+      "confirmed": true,
+      "by": "pgi-w0-vault-prior-custody + pgi-w0-causal-planes-flow (pre_run_vault carrier subtraction, control-ablated tokens)"
+    }
+  },
+  "replaySpec": null
+}
