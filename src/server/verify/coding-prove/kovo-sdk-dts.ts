@@ -62,6 +62,19 @@ const ARCHIVE_DECLARATIONS = [
   '',
 ].join('\n')
 
+/**
+ * The realm `FormData` global (`prove-form-carriers.ts`) the `KovoHttpOptions` carriers name. The inert `DOMParser`
+ * DOM (`prove-dom-linkedom.ts`) stays the standard, training-native API and is left undeclared (the round checker
+ * types undeclared realm globals as `any`), which keeps `kovo.d.ts` under its byte budget.
+ */
+export const DOM_FORM_DECLARATIONS = `interface FormData {
+  append(name: string, value: string | Blob, filename?: string): void; get(name: string): string | File | null
+  set(name: string, value: string | Blob, filename?: string): void; delete(name: string): void
+}
+/** \`new FormData(form, submitter?)\`: the HTML entry list of a form element from the inert \`DOMParser\`. */
+const FormData: { new (form?: object, submitter?: object | null): FormData }
+`
+
 /** Render the run's `kovo.d.ts` (deterministic: same catalogs, same bytes). */
 export function renderKovoSdkDts(): string {
   const oracles = describeOracles()
@@ -84,9 +97,8 @@ export function renderKovoSdkDts(): string {
       'Kovo proof-script SDK (generated from the host catalogs at run start; read-only).',
       '',
       'Proof / explore scripts run as async script bodies in a sandbox with exactly one global API, `kovo`, plus',
-      '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa`, `atob`, `Buffer`, `Blob`, `File`',
-      'and `FormData` (a `FormData` / `Blob` `kovo.http` body is sent as multipart / bytes; `new FormData(form)` reads',
-      'a form parsed by the read-only, inert `DOMParser`), the global `afterEach(fn)` cleanup hook, a deterministic',
+      '`console`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `btoa`, `atob`, `Buffer`, `Blob`, `File`,',
+      '`FormData`, an inert read-only `DOMParser`, the global `afterEach(fn)` cleanup hook, a deterministic',
       '`crypto.subtle` (digest / importKey / exportKey / sign / verify / encrypt / decrypt / deriveBits; no key',
       'generation, no `getRandomValues`: mint unique values with `kovo.mint`), and `archive` (exact-name ZIP / TAR',
       'bytes). The host settles every verdict; the script never confirms. Submit with (oracle = `KovoOracleName`,',
@@ -139,6 +151,7 @@ export function renderKovoSdkDts(): string {
     `type KovoExchangeRole = ${unionOf([...new Set([...Object.keys(SDK_SURFACE_SPEC.exchangeRoles), ...REGISTRY_ROLES])].sort())}`,
     SDK_SURFACE_SPEC.supportDeclarations,
     ARCHIVE_DECLARATIONS,
+    DOM_FORM_DECLARATIONS,
     KOVO_PAGE_DECLARATIONS,
     '/** The proof-script sandbox API (no fetch, no require, no timers, no process). */',
     'interface KovoSandbox {',
