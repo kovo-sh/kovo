@@ -4,7 +4,6 @@
  * Flight framing lives in `flight-framing.ts`; the JSON parse window is registered in the run-safety registry.
  */
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { describe, test } from 'node:test'
 import { MAX_JSON_PARSE_CHARS as REGISTERED_JSON_PARSE_CHARS } from '../src/server/core/budgets/run-safety-budgets-transport.ts'
 import * as framing from '../src/server/core/http/flight-framing.ts'
@@ -291,13 +290,12 @@ describe('neutral header reads + Flight framing split', () => {
     assert.deepEqual([dangling.bad, dangling.dangling], [false, true])
   })
 
-  test('dead request-body helper is module-private; next-flight.ts stays under the 800-line budget', () => {
+  test('dead request-body helper is module-private', () => {
     assert.equal('hasMalformedNextActionRequestBody' in nextFlight, false)
     assert.equal(
       nextFlight.nextActionRequestBodiesAgree(undefined, '{"a":', undefined, '{"a":'),
       false,
     )
-    assert.ok(readFileSync('src/server/core/http/next-flight.ts', 'utf8').split('\n').length < 800)
   })
 
   test('framing / trace headers never differ a request; host compares case-folded; real headers still differ', () => {

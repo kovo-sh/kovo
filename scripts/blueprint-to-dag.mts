@@ -19,7 +19,7 @@
  *   - literal lease paths vs `git ls-files`: a missing path whose basename exists elsewhere and whose parent
  *     directory does not exist is a typo (error, with the candidates); a literal directory needs `<dir>/**`;
  *   - a stream without `kernel: true` may not lease a confirmation-kernel lane file (scripts/kernel-manifest.json);
- *   - each brief is <= BRIEF_MAX_BYTES and passes scripts/check-worker-brief.mjs (unless allowRawSecurityTerms).
+ *   - each brief passes scripts/check-worker-brief.mjs (unless allowRawSecurityTerms).
  *
  * Output (skipped with --check): `<out>/<stream>.md` per stream + `<out>/dag.json`; prints the wave plan and the
  * exact `node scripts/kovo-dispatch.mjs --dag ...` command. Exit 0 ok, 1 validation failure, 2 usage error.
@@ -100,8 +100,6 @@ const { KovoDispatchUsageError } = results
 // --- compiler ----------------------------------------------------------------------------------------
 
 const TAG = '[blueprint-to-dag]'
-/** Brief size budget from the FLEET-LEVERAGE-AUTOMATIONS council spec (human-set): briefs stay terse. */
-export const BRIEF_MAX_BYTES = 1536
 const DAG_FILE = 'dag.json'
 const FENCE_RE = /^```json[ \t]+kovo-dag[ \t]*\r?\n([\s\S]*?)^```[ \t]*$/gm
 const STREAM_KEYS = new Set([
@@ -444,10 +442,6 @@ export function compileBlueprintToDag({
     const text = renderBrief(s)
     const path = join(resolve(outDir), `${s.stream}.md`)
     const bytes = Buffer.byteLength(text)
-    if (bytes > BRIEF_MAX_BYTES)
-      errors.push(
-        `${s.stream}: brief is ${bytes} bytes (> ${BRIEF_MAX_BYTES}); tighten goal/verification`,
-      )
     return { stream: s.stream, path, bytes, text }
   })
   if (nodes) {

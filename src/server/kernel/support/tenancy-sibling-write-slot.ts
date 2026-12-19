@@ -20,7 +20,7 @@ import type { OracleExchangeLike } from '../fact-graph/oracle-fact-adapter.ts'
 import { isAnonExchange, normStr } from './tenant-identity.ts'
 import { bindEvidence, operationRequirement } from './evidence-binding.ts'
 import { boundedContains } from './tenancy-grant-provenance.ts'
-import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { respHdr } from './tenancy-static-media.ts'
 
 /** One principal_b response's issued tokens (`null` = blind) as `victimIssuedHandle` reads them. */

@@ -112,6 +112,7 @@ import {
   settlementOracleName,
 } from './prove-oracle-routing.ts'
 import { dispatchArmedSettlement, type ArmedSettlementTable } from './auto-armer/engine.ts'
+import { resolveOracleModule } from './oracle-module-dispatch.ts'
 import { resolveAutoArmerPlan } from './auto-armer/plan.ts'
 import { resolveQueryDifferentialArms } from './prove-query-diff-arms.ts'
 import { replayBooleanPairBaseline } from './prove-control-replay.ts'
@@ -221,7 +222,11 @@ export async function settleRound(
     // Attested browser execution only: an `xss_*` oracle never falls through to a weaker single-hop settlement.
     browser_exec: () => settleHostBrowserExecRound(core, state, input),
     terminal,
-    unrouted: terminal,
+    // An unrouted name a per-oracle module (`oracles/<id>/`, generated index) claims settles there; else terminal.
+    unrouted: p => {
+      const owned = resolveOracleModule(p.oracle, onCounter)
+      return owned.kind === 'module' ? owned.settle(core, state, input) : terminal()
+    },
   }
   return dispatchArmedSettlement(plan, settlementArms, onCounter)
 }

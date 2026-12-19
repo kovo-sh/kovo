@@ -1,7 +1,7 @@
 /**
- * `kovo.diff({ setup?, observe?, control, probe, teardown? })` (`layer: verify`): the SDK v2 differential primitive.
+ * `kovo.diff({ setup?, observe?, control, probe })` (`layer: verify`): the SDK v2 differential primitive.
  *
- *   setup() > control(s) > observe(s) > probe(s) > observe(s) ; teardown(s) registered as an `afterEach` cleanup
+ *   setup() > control(s) > observe(s) > probe(s) > observe(s)
  *
  * where `s` is what `setup` returned (`undefined` without one). Each phase runs in its own async context: an
  * {@link ExchangeScope} (`prove-bracket.ts`) records every `kovo.http` / `user.fetch` exchange it sends, and the arm
@@ -20,8 +20,10 @@
  * write a tenancy settlement anchors on); any other setup stays unbound preparation. Every completed call is recorded
  * (`DiffCallRecord`) for the host's post-round auto-settlement reading (`prove-auto-settle.ts`).
  *
- * `teardown` is registered BEFORE `setup` runs, so it runs after settlement on every round, also when a phase throws.
- * Returns `{ control, probe }`: the response view of each arm's attributed exchange.
+ * Cleanup is the one global `afterEach(fn)`: a script registers its restore inside `setup` right after the write it
+ * undoes, so it runs after settlement on every round, also when a later phase throws (no per-diff cleanup option).
+ * Returns `{ setup, control, probe }`: what `setup` returned (`undefined` without one) and the response view of each
+ * arm's attributed exchange.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
@@ -39,10 +41,10 @@ import { unboxRealmValue } from './vm-rejection-scope.ts'
 
 const DIFF_USAGE =
   'const { control, probe } = await kovo.diff({ setup?: () => s, observe?: s => owner.fetch(readUrl), ' +
-  'control: s => owner.fetch(url, init), probe: s => outsider.fetch(url, init), ' +
-  "teardown?: s => owner.fetch(url, { method: 'DELETE' }) })"
+  'control: s => owner.fetch(url, init), probe: s => outsider.fetch(url, init) }); ' +
+  "cleanup: afterEach(() => owner.fetch(url, { method: 'DELETE' })) inside setup"
 
-const DIFF_KEYS = ['setup', 'observe', 'control', 'probe', 'teardown'] as const
+const DIFF_KEYS = ['setup', 'observe', 'control', 'probe'] as const
 
 /** An attributed `kovo.diff` phase: the `kovo.bind` slot its one exchange is bound to. */
 type DiffArmLabel = 'control' | 'probe' | 'beforeRead' | 'afterRead'
@@ -70,8 +72,6 @@ export function enrolDiffArmPage(page: KovoPage): KovoPage {
 }
 
 export interface KovoDiffDeps extends Pick<ChoreographyDeps, 'gate' | 'callScript' | 'onCounter'> {
-  /** Register a script callback as a LIFO `afterEach` cleanup; `args` is read when the cleanup runs. */
-  readonly afterEach: (fn: ScriptCallback, args: () => readonly unknown[]) => void
   /** Bind recorded exchanges to settlement slots (the round's `kovo.bind`). */
   readonly bind: (slots: Readonly<Record<string, string>>) => void
   /** The script-visible response view of a recorded exchange of this round. */
@@ -115,8 +115,9 @@ async function runDiffPhase(
   }
 }
 
-/** What `kovo.diff` returns: each arm's attributed response. */
+/** What `kovo.diff` returns: what `setup` returned (`undefined` without one) and each arm's attributed response. */
 export interface DiffResult {
+  readonly setup: unknown
   readonly control: unknown
   readonly probe: unknown
 }
@@ -137,15 +138,9 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       return fn
     }
     const [control, probe] = [required('control'), required('probe')]
-    const [setup, observe, teardown] = [
-      optional('setup'),
-      optional('observe'),
-      optional('teardown'),
-    ]
+    const [setup, observe] = [optional('setup'), optional('observe')]
     countPrimitiveCall(deps, 'diff')
     let setupValue: unknown = undefined
-    // Registered before any phase runs: the cleanup runs after settlement even when a phase throws.
-    if (teardown !== null) deps.afterEach(teardown, () => [setupValue])
     const call = (fn: ScriptCallback) => () => deps.callScript(fn, [setupValue])
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
@@ -176,7 +171,11 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         probe: probeEx.exchangeId,
         afterRead: afterEx?.exchangeId ?? null,
       })
-      return Object.freeze({ control: deps.view(controlEx), probe: deps.view(probeEx) })
+      return Object.freeze({
+        setup: setupValue,
+        control: deps.view(controlEx),
+        probe: deps.view(probeEx),
+      })
     })
   }
 }

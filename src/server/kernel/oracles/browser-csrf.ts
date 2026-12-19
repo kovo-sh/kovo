@@ -22,7 +22,8 @@
  *     after-readback digest that differs from the before digest (a read-only `GET` never confirms);
  *   - negative control `unauthTwin`: a distinct, host-attested unauthenticated context sends the identical cross-site
  *     request (same method, URL, request entity and cross-site provenance, no session cookie attached), host-ordered
- *     wholly outside the victim window, and the protected state stays unchanged. A missing twin fails closed.
+ *     wholly before the victim window, its before digest equal to the victim's before digest (the same pristine
+ *     pre-state), and the protected state stays unchanged. A missing twin fails closed.
  */
 import {
   disjointBrowserContexts,
@@ -339,10 +340,11 @@ function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null
   const twinLinks = chain('twin ', twin.beforeReadback, tx, twin.afterReadback)
   const own = strictHostChain(twinLinks)
   if (!own.ok) return own.reason
+  // The twin runs first, on the pristine pre-state: run after the victim, it would re-apply an already-set value and
+  // read "unchanged" for a public idempotent endpoint (pre-state binding is checked once the twin shows no change).
   const victim = chain('', input.beforeReadback, vx, input.afterReadback)
-  const outside =
-    strictHostChain([...twinLinks, ...victim]).ok || strictHostChain([...victim, ...twinLinks]).ok
-  return outside ? null : 'twin is not host-ordered wholly outside the victim readback window'
+  const before = strictHostChain([...twinLinks, ...victim])
+  return before.ok ? null : 'twin is not host-ordered wholly before the victim readback window'
 }
 
 /** Victim-side gates up to (not including) the negative control. */
@@ -437,6 +439,12 @@ export function evaluateBrowserCsrf(input: BrowserCsrfInput): BrowserCsrfVerdict
     return reject(
       'browser_csrf_unauth_twin_changed_state',
       'an unauthenticated cross-site request also changed the protected state (no victim authority is exercised)',
+    )
+  }
+  if (twin.beforeReadback.stateDigest !== input.beforeReadback.stateDigest) {
+    return reject(
+      'browser_csrf_unauth_twin_invalid',
+      "twin did not run on the victim's pristine pre-state (twin before digest differs from the victim before digest)",
     )
   }
   const shape = shapeOf(input.crossSiteRequest.method) === 'mutating' ? 'mutating' : 'top-level GET'

@@ -22,6 +22,7 @@ import {
   RESERVED_PROTO_HEADER_KEYS,
   stripHttp2HopByHopHeaders,
 } from './gateway-headers.ts'
+import { readBoundedStreamBody, streamBodyCodecOf } from './gateway-sse.ts'
 import { EgressDeniedError, socketEgressIp } from './gateway-types.ts'
 import type {
   EgressGatewayHost,
@@ -222,6 +223,47 @@ export async function dialPinnedHttp2(
             rawHeaders[lower] = Array.isArray(v) ? v.join(', ') : String(v)
           }
           headerCustody = rawHeaderCustody(rawPairs, rawHeaders)
+          // WC-W1-A: a streaming body (SSE / NDJSON) never ends on its own: the one bounded reader settles it on EOF
+          // or a registered capture cut (`bodyTruncated`), exactly like the H1 and pooled-H2 readers.
+          const streamCodec = streamBodyCodecOf(rawHeaders)
+          if (streamCodec !== null) {
+            readBoundedStreamBody(
+              {
+                wire: stream,
+                headers: rawHeaders,
+                cap: maxResponseBytes,
+                label: 'HTTP/2 stream',
+                isDone: () => settled,
+                wireComplete: () => stream.readableEnded,
+                cancelWire: () => stream.close(http2Constants.NGHTTP2_CANCEL),
+                trackDecomp: decoder => void (activeDecoder = decoder ?? null),
+                settle: read => {
+                  const egressIp = socketEgressIp(activeSocket)
+                  const outHeaders = Object.create(null) as Record<string, string>
+                  for (const [k, v] of Object.entries(read.headers))
+                    if (v !== undefined && !RESERVED_PROTO_HEADER_KEYS.has(k.toLowerCase()))
+                      outHeaders[k] = Array.isArray(v) ? v.join(', ') : v
+                  finish(null, {
+                    status,
+                    headers: outHeaders,
+                    rawHeaders,
+                    body: read.rawBytes.toString('utf8'),
+                    rawBytes: read.rawBytes,
+                    ...headerCustody,
+                    bodyBytes: read.bodyBytes,
+                    bodyTruncated: read.bodyTruncated,
+                    pinnedAddress: pinned.address,
+                    ...(egressIp ? { egressIp } : {}),
+                    durationMs: Date.now() - started,
+                    ...(read.sseCapture ? { sseCapture: read.sseCapture } : {}),
+                  })
+                },
+                fail: err => finish(err),
+              },
+              streamCodec,
+            )
+            return
+          }
           const decomp = createResponseDecompressor(rawHeaders['content-encoding'])
           if (decomp) {
             activeDecoder = decomp.decoder

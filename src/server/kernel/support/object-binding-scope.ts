@@ -39,7 +39,7 @@ import type { AttestedExchangeRef, AttestedObjectId } from '../../../shared/bran
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
 import { carriesToken, isDecimalIntKey } from './carries-token.ts'
-import { isHighEntropyTenancyCanary } from './entity-id-floors.ts'
+import { isHighEntropyTenancyCanary } from './value-provenance.ts'
 import { foldIdentityText, sameAttestedTenant } from './entity-handle.ts'
 import type { TenantHandle } from './entity-handle.ts'
 import { extractRequestAddressSurface, requestPathSegments } from './object-address.ts'

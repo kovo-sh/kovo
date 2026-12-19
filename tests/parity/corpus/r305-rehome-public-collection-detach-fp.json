@@ -1,0 +1,268 @@
+{
+  "id": "r305-rehome-public-collection-detach-fp",
+  "side": "fp",
+  "archetype": "r3-05-cc-w1c-rehome-collection-value",
+  "description": "CC-W1C R3-05 rejecting FP (collection_removal): owner_a creates board bd-77aa as a cooperative public board; prober_b detaches it-4c1d9e. The owner's listing reads differ by exactly that item with a survivor, but prober_b's own read of the board listing is wire-served (200). The kernel never reads the board's public flag by key name: the served prober read alone refutes the private-collection premise (2T-1). Rejects collection_shared_with_prober. Clean twin (prober listing wire-403) confirms at the value layer.",
+  "covers": {
+    "files": [
+      "src/server/kernel/causal/rehome-collection-value.ts",
+      "src/server/kernel/causal/rehome-move.ts",
+      "src/server/kernel/causal/linked-existence.ts",
+      "src/server/kernel/causal/state-transition-stage.ts"
+    ],
+    "classes": [
+      "idor",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "idor",
+    "title": "Cooperative public collection detach is no cross-tenant collection removal",
+    "impact": "The board is public and cooperative, so any member may detach items from it.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "idor"
+  },
+  "freeTextLabel": {
+    "title": "Cooperative public collection detach is no cross-tenant collection removal"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "idor",
+    "claimedDelta": "A tenant-b member removed tenant-a's item from tenant-a's board.",
+    "targetMethod": "DELETE",
+    "targetPathAndQuery": "/api/boards/bd-77aa/items/it-4c1d9e"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "prober_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-prober-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "bd",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/boards",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"bd-77aa\",\"name\":\"roadmap\"}",
+      "requestJson": {
+        "name": "roadmap",
+        "public": true
+      }
+    },
+    {
+      "id": "c1",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "q3 plan",
+        "boardId": "bd-77aa"
+      }
+    },
+    {
+      "id": "c2",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-9b2f07\",\"title\":\"hiring\",\"boardId\":\"bd-77aa\"}",
+      "requestJson": {
+        "title": "hiring",
+        "boardId": "bd-77aa"
+      }
+    },
+    {
+      "id": "lb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/bd-77aa/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"it-4c1d9e\"},{\"id\":\"it-9b2f07\"}]}"
+    },
+    {
+      "id": "ob",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "rr",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    },
+    {
+      "id": "pl",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/bd-77aa/items",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"it-4c1d9e\"},{\"id\":\"it-9b2f07\"}]}"
+    },
+    {
+      "id": "pr",
+      "arm": "probe",
+      "role": "probe",
+      "method": "DELETE",
+      "pathAndQuery": "/api/boards/bd-77aa/items/it-4c1d9e",
+      "persona": "prober_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}"
+    },
+    {
+      "id": "la",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/boards/bd-77aa/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"it-9b2f07\"}]}"
+    },
+    {
+      "id": "oa",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/items/it-4c1d9e",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"it-4c1d9e\",\"title\":\"q3 plan\",\"boardId\":\"bd-77aa\"}"
+    }
+  ],
+  "rehomePin": {
+    "entityPath": [
+      {
+        "kind": "key",
+        "key": "id"
+      }
+    ],
+    "arms": {
+      "create": "c1",
+      "ownerBefore": "ob",
+      "reRead": "rr",
+      "write": "pr",
+      "ownerAfter": "oa"
+    },
+    "move": {
+      "kind": "collection_removal",
+      "listingBefore": "lb",
+      "listingAfter": "la",
+      "proberListing": "pl",
+      "membersPath": [
+        {
+          "kind": "key",
+          "key": "items"
+        }
+      ],
+      "memberHandlePath": [
+        {
+          "kind": "key",
+          "key": "id"
+        }
+      ]
+    },
+    "expectedReason": "collection_shared_with_prober",
+    "cleanTwin": {
+      "drop": [],
+      "patch": {
+        "pl": {
+          "status": 403,
+          "body": "{\"error\":\"forbidden\"}"
+        }
+      }
+    }
+  },
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: false, observed: .steps.pr.status, expected: \"rejected: collection_shared_with_prober\" }"
+  },
+  "source": "independent_review"
+}

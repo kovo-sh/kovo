@@ -39,15 +39,19 @@ const PLAYWRIGHT_UI_RE = /^tests\/(?:ux|fix)-[^/]+\.test\.ts$/
 export const SAFE_TEST_PATH_RE = /^tests\/[\w./-]+\.test\.ts$/
 /** worker-gate.sh `--shard k/K` in a gate command line. */
 const SHARD_SPEC_RE = /(?:^|\s)--shard\s+(\d+)\/(\d+)(?=\s|$)/g
+/** worker-gate.sh `--shard-role tests` (a test-only shard: worker-gate-roles.sh). */
+const SHARD_ROLE_TESTS_RE = /(?:^|\s)--shard-role\s+tests(?=\s|$)/
 
 /**
  * Whether a gate command typechecks, so its remote node needs the host's incremental tsc seeds (pool-scheduler
  * runRemoteGate): `worker-gate.sh --shard k/K` runs tsc on shard 1 only, so exactly one well-formed spec with
- * 1 < k <= K is a test-only shard. No spec, shard 1, or several / malformed specs ship the seeds (a seed only warms a
- * typecheck; it never decides a verdict).
+ * 1 < k <= K is a test-only shard, and so is any `--shard k/K --shard-role tests` shard (the gate's 0/K check shard
+ * owns tsc; worker-gate-roles.sh). No spec, shard 0 / 1 without the tests role, or several / malformed specs ship the
+ * seeds (a seed only warms a typecheck; it never decides a verdict).
  */
 export function gateCmdTypechecks(gateCmd: string): boolean {
   const specs = [...gateCmd.matchAll(SHARD_SPEC_RE)]
+  if (specs.length === 1 && SHARD_ROLE_TESTS_RE.test(gateCmd)) return false
   if (specs.length !== 1) return true
   const k = Number(specs[0]![1])
   const n = Number(specs[0]![2])

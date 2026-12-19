@@ -291,7 +291,7 @@ class GuardScan {
       (call.expression.kind === ts.SyntaxKind.ImportKeyword ||
         (ts.isIdentifier(call.expression) && call.expression.text === 'require'))
     )
-      out.reasons.add(`loads an unanalyzed module (${sf.fileName})`)
+      return this.dynamicLoad(call, out)
     let folded: Value[] | undefined
     const argValues = (): Value[] =>
       (folded ??= call.arguments.map(a =>
@@ -303,6 +303,24 @@ class GuardScan {
     if (!fn) return
     const bound = new Map([...env, ...this.folder.bindParams(fn, argValues())])
     mergeEffects(out, this.follow(fn, bound, out.subprocess))
+  }
+
+  /**
+   * A spawned script's `import()` / `require()`: a literal specifier loads exactly what a static import would (a repo
+   * module is scanned with its closure; a builtin or npm package adds nothing); any other specifier is unknown.
+   */
+  private dynamicLoad(call: ts.CallExpression, out: Effects): void {
+    const file = call.getSourceFile().fileName
+    const arg = call.arguments[0]
+    const unknown = `loads an unanalyzed module (${file})`
+    if (!arg || !ts.isStringLiteralLike(arg)) return void out.reasons.add(unknown)
+    const r = this.folder.classifyExact(file, arg.text)
+    if (r.kind === 'module') {
+      addEdge(out, r.target, 'import')
+      return mergeEffects(out, this.inspectScript(r.target))
+    }
+    if (!isBuiltin(arg.text) && !(r.kind === 'external' && isPackageSpecifier(arg.text)))
+      out.reasons.add(unknown)
   }
 
   private repoSpawn(call: ts.CallExpression, env: Env, out: Effects, name: string): void {

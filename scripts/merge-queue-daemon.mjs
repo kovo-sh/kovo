@@ -75,6 +75,7 @@ import {
   acquireQueueLock, queuePath, queueStandingConsumerPath, readQueue, runRollingTrain, trainPush,
 } from './lib/merge-train-queue.mjs'
 import { attemptRedRevert, defaultRedRevertDeps, readRedRevertRecord, redRevertStatusLine } from './lib/merge-train-red-revert.mts'
+import { ciRedStatusLines, collectCiRedStatus } from './lib/ci-red-status.mts'
 import { collectSilentFailures, defaultSilentFailureDeps, silentFailureLines } from './lib/merge-queue-silent-failures.mts'
 import { collectP0Status, p0StatusLines } from './lib/post-merge-p0-dispatch.mts'
 import { p0RetryRows, p0RetryStatusLines, startP0UnownedRetryTimer } from './lib/post-merge-p0-retry-timer.mts'
@@ -968,6 +969,7 @@ export function collectStatus(opts) {
     landingPushBlocked: readLandingPushIncident(p.dir), // LANDING_PUSH_BLOCKED: origin refuses landings (halted)
     forceLand: readForceLandRows(p.dir), // operator force-landings (merge-train-force-land.mts `force-land.jsonl`)
     redRevert: readRedRevertRecord(p.dir), // last red-revert attempt (RED_REVERT_REVERTED / RED_REVERT_FAIL_CLOSED)
+    ciRed: collectCiRedStatus(process.env), // GitHub red never locks main: newest ci_red_no_lock / lock retirement
     criticalLane: readCriticalLaneRecord(p.dir), // last critical-lane run (CRITICAL_LANE start / land)
     fastLaneWait: readFastLaneWait(p.dir), // a live --fast-lane waiting for the running batch (consumers yield)
     lastClaim: queueDoc.lastClaim ?? null, // the last claim's lane + oldest-normal rider (merge-train-priority.mts)
@@ -1004,6 +1006,7 @@ function printStatus(s) {
   const redRevert = redRevertStatusLine(s.redRevert)
   if (redRevert) lines.push(redRevert)
   lines.push(...forceLandStatusLines(s.forceLand))
+  lines.push(...ciRedStatusLines(s.ciRed))
   lines.push(...criticalLaneStatusLines(s.criticalLane))
   const fastLaneWait = fastLaneWaitStatusLine(s.fastLaneWait)
   if (fastLaneWait) lines.push(fastLaneWait)

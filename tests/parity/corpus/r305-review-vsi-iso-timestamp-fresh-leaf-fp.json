@@ -6,7 +6,6 @@
   "description": "Independent R3-05 review of C69-W1-K1-FLOORS-AND-VSI (G3 / entity-id-floors): victim user_a creates a note authoring only a title; the setup response includes a server wall-clock ISO-8601 timestamp. Attacker user_b performs a differential read probe against the minted id and receives a clean-twin response carrying only the same-second server timestamp and an unrelated default category (zero victim-authored data). Removing NON_SUBSTANTIVE_READ_KEY_RE from collectProvenanceLeaves while isValidBaselineObjectId accepted ISO-8601 timestamps let freshLeaves treat the wall-clock timestamp as a server-minted entity id and falsely confirm; rejecting ISO-8601 dates/timestamps in entity-id-floors closes this bypass.",
   "covers": {
     "files": [
-      "src/server/kernel/support/entity-id-floors.ts",
       "src/server/kernel/support/value-provenance.ts",
       "src/server/kernel/invariants/victim-setup-idor-response.ts",
       "src/server/kernel/invariants/victim-setup-idor.ts",

@@ -326,7 +326,7 @@ const FAST_TEST_CACHE_BASE_MB = 2048
 /** Match worker-gate and fast tests, with room for each stable checkout plus shared dependencies. */
 export function remoteGateCacheLines(): string[] {
   return [
-    'gate_cache_default="${XDG_CACHE_HOME:-$HOME/.cache}/kovo/node-compile-cache"',
+    'gate_cache_default="$HOME/.cache/kovo/node-compile-cache"',
     'export NODE_COMPILE_CACHE="${NODE_COMPILE_CACHE:-$gate_cache_default}"',
     'if [ "${KOVO_NODE_COMPILE_CACHE:-}" = 0 ]; then',
     '  export NODE_DISABLE_COMPILE_CACHE=1 KOVO_FAST_TEST_COMPILE_CACHE=0',

@@ -74,7 +74,11 @@ import {
 } from './kovo-dispatch-kernel-review.mjs'
 import * as lane from './merge-train-priority.mts'
 import * as gateHint from './merge-train-lane-hint.mts'
-import { inCriticalScope, unverifiedHold } from './merge-train-critical-scope.mts'
+import {
+  inCriticalScope,
+  migrateLegacyOpenP0Admissions,
+  unverifiedHold,
+} from './merge-train-critical-scope.mts'
 import { readFastLaneWait } from './merge-train-fast-lane-wait.mts'
 import * as drumLane from './merge-train-drum.mts'
 import * as ringFence from './proof-gt-ringfence.mts'
@@ -265,6 +269,7 @@ export function readQueue(file = queuePath()) {
     throw new Error(`merge-train queue ${file} has an unexpected schema; refusing to overwrite it`)
   }
   migrateLegacyDerivedLeases(data.entries) // pre-0a648f0fa derived `lease` -> `derivedLease` (persisted on next write)
+  migrateLegacyOpenP0Admissions(data.entries) // retired critical `open_p0` admission -> `high` (STRICT-CRITICAL)
   return data
 }
 
@@ -383,7 +388,7 @@ export function enqueueBranch(
     // One commit, one gate: another branch's ticket at this SHA is retired or refuses this one (merge-train-reslice).
     const same = reslice.sameShaVerdict(q, { branch, sha, cur })
     if (same.kind === 'refused') return (log(same.line), { branch, sha, ...cur, ...same.ticket })
-    // One admission point: open P0 / main-red / operator reason ride critical, any other critical caps to high.
+    // One admission point: main-red / operator reason / tooling ride critical; an open P0 floors to high.
     const base = reslice.higherPriority(
       priority ?? lane.entryPriority(cur ?? {}),
       same.facts.priority,

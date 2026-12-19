@@ -65,6 +65,7 @@ import {
   validateDiffPath,
 } from '../src/server/unified-diff.ts'
 import { withEnv } from './helpers/with-env.ts'
+import { checkPerfBudget } from './helpers/perf-budget.ts'
 import { getReceiptSigningPublicKey, verifyProofReceiptBundle } from './helpers/receipt-bundle-verify.ts'
 
 // Consolidated from tests/audit-admission-fixes.test.ts.
@@ -670,13 +671,9 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
    * (CLAUDE_AUDIT H-33, H-34, H-35, H-36). The H-33 / H-36 Program-Graph crawler cases were deleted with the crawler.
    */
 
-  // Unloaded targets are 50ms / 100ms (test titles). Asserted ceilings carry a fixed 6x CPU-contention margin everywhere,
-  // not just on CI: local `run-fast-tests.sh` runs 24-way in parallel and stretched ~29ms cases past a bare 50ms ceiling.
-  // The guarded failure modes stay orders of magnitude above 300ms / 600ms on these 50K-line / 60-100 KB inputs:
-  // catastrophic backtracking is exponential, quadratic rescans are billions of char ops, router cycles never terminate.
-  const CONTENTION_MULT = 6
-  const MAX_50MS = 50 * CONTENTION_MULT
-  const MAX_100MS = 100 * CONTENTION_MULT
+  // Unloaded targets are 50ms (test titles), recorded through `checkPerfBudget` (asserted only under KOVO_PERF_LANE=1).
+  // The guarded failure modes stay orders of magnitude above that on these 60-100 KB inputs: catastrophic
+  // backtracking is exponential and quadratic rescans are billions of char ops.
 
   function measureMs(fn: () => void): number {
     const start = performance.now()
@@ -702,7 +699,7 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
         const elapsed = measureMs(() => {
           responseSimilarity(payload, other)
         })
-        assert.ok(elapsed < MAX_50MS, `responseSimilarity payload #${idx} took ${elapsed.toFixed(2)}ms (expected < ${MAX_50MS}ms)`)
+        checkPerfBudget({ file: import.meta.filename, name: `responseSimilarity-adversarial-${idx}`, ms: elapsed, budgetMs: 50 })
       }
     })
 
@@ -715,7 +712,7 @@ describe('host ReDoS, quadratic parsing, and router cycle hardening', () => {
       const elapsed = measureMs(() => {
         sim = responseSimilarity(a, b)
       })
-      assert.ok(elapsed < MAX_50MS, `responseSimilarity on 100KB bodies took ${elapsed.toFixed(2)}ms (expected < ${MAX_50MS}ms)`)
+      checkPerfBudget({ file: import.meta.filename, name: 'responseSimilarity-100kb', ms: elapsed, budgetMs: 50 })
       // No key name masks a value: rotating fields count, and only a repeat read's similarity (the caller's noise floor)
       // discounts them.
       assert.ok(sim < 1 && sim > 0.99, `shell-dominated similarity ${sim}`)
