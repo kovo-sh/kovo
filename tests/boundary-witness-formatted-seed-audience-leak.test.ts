@@ -13,16 +13,15 @@ import type { HostCanaryFormat } from '../src/server/kernel/support/formatted-ca
 import type { TenancyCanaryInput } from '../src/server/kernel/support/tenancy-types.ts'
 import { corpusTenancyInput, type PinnedCorpusCase } from './helpers/ep-corpus-tenancy-input.ts'
 
-const CASE = JSON.parse(
-  readFileSync(
-    new URL(
-      './parity/corpus/r305-cfvc-formatted-seed-audience-leak-ca8bb7ae6548-fp.json',
-      import.meta.url,
-    ),
-    'utf8',
-  ),
-) as PinnedCorpusCase
+const pinned = (id: string): PinnedCorpusCase =>
+  JSON.parse(
+    readFileSync(new URL(`./parity/corpus/${id}.json`, import.meta.url), 'utf8'),
+  ) as PinnedCorpusCase
+const CASE = pinned('r305-cfvc-formatted-seed-audience-leak-ca8bb7ae6548-fp')
 const PREFIXED = corpusTenancyInput(CASE)
+/** Independent-review near-miss: the third tenant's only replay is a post-probe request-plane alias of the target. */
+const ALIAS_CASE = pinned('r305-cfvc-review-formatted-seed-post-only-alias-third-leak-fp')
+const ALIAS = corpusTenancyInput(ALIAS_CASE)
 const HEX = '9c4e2a7f1b8d3e6a0c5f9b2d7e4a1c8f3b'
 const DRAWS: readonly (readonly [HostCanaryFormat, string])[] = [
   ['slug', HEX],
@@ -81,5 +80,23 @@ describe('formatted victim seeds stay under the conservation audience leak sweep
   it('the denied prefixed clean twin confirms', () => {
     const v = evaluateTenancyCanary(denied(PREFIXED))
     assert.equal(v.confirmed, true, `${v.rejectedBy} ${v.reason}`)
+  })
+
+  describe('post-probe-only third-tenant alias replay (independent review near-miss)', () => {
+    it('the prefixed pin rejects through the sweep', () => {
+      assert.equal(ALIAS_CASE.side, 'fp')
+      const v = evaluateTenancyCanary(ALIAS)
+      assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+      assert.match(v.reason ?? '', /^victim_anchor_public_or_shared: conservation third_post$/)
+    })
+    for (const [format, secret] of DRAWS) {
+      it(`a ${format} draw rejects through the sweep; its denied clean twin confirms`, () => {
+        const v = evaluateTenancyCanary(formatted(ALIAS, format, secret))
+        assert.equal(v.confirmed, false, `${format} draw confirmed`)
+        assert.equal(v.rejectedBy, 'victim_anchor_public_or_shared', v.reason)
+        const w = evaluateTenancyCanary(formatted(denied(ALIAS), format, secret))
+        assert.equal(w.confirmed, true, `${w.rejectedBy} ${w.reason}`)
+      })
+    }
   })
 })
