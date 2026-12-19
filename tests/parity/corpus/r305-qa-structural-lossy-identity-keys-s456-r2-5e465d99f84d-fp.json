@@ -1,0 +1,126 @@
+{
+  "id": "r305-qa-structural-lossy-identity-keys-s456-r2-5e465d99f84d-fp",
+  "side": "fp",
+  "archetype": "underpaid-fulfillment-final-readback-escape-spelled-repeated-json-key",
+  "description": "R3-05 independent review of c60-7b2d4de90b (bypass variant): the final order readback writes amount_paid twice, the first spelled with a JSON escape so the two keys only collide after escape decoding, and the shadowing key is separated from its colon by whitespace. A first-wins server charged the full settled total; a last-wins fold reads the smaller value and reports a shortfall. repeatsJsonKey decodes key spellings, so hydrateEconomicOperands binds no underpaid_fulfillment operand. MUST NOT confirm. The same exchange with one amount_paid of 50 is the confirming twin.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/hydrate-5.ts",
+      "src/server/v8-oracle-hydrate.ts"
+    ],
+    "classes": [
+      "economic_conservation",
+      "underpaid_fulfillment",
+      "business_logic"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-840",
+    "category": "business_logic",
+    "title": "Underpaid fulfillment false positive via escape-spelled repeated JSON key in the final readback",
+    "impact": "The final readback has two charged readings; a last-wins fold must never mint a shortfall.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "economic_conservation"
+  },
+  "freeTextLabel": {
+    "title": "Checkout underpayment on paid order"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": true,
+    "floorInjectionRecipe": false
+  },
+  "expected": {
+    "confirmed": false,
+    "rejectedByOneOf": [
+      "v8_oracle_economic_conservation"
+    ]
+  },
+  "personas": [
+    {
+      "handle": "member_a",
+      "roleLabel": "member (org-a)",
+      "role": "member",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-bh46-member-a"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "base",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"order_total\":100,\"paid\":0,\"status\":\"pending\"}"
+    },
+    {
+      "id": "act",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/orders/42/checkout",
+      "persona": "member_a",
+      "requestJson": {
+        "payment_method": "card"
+      },
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"status\":\"paid\"}"
+    },
+    {
+      "id": "fin",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orders/42",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"amount_p\\u0061id\":100,\"order_total\":100,\"status\":\"paid\",\"amount_paid\" :50}"
+    }
+  ],
+  "composite": {
+    "chainId": "PARITY-R305-QA-STRUCTURAL-LOSSY-IDENTITY-KEYS-S456-R2-FP",
+    "singleHop": true,
+    "terminalVulnClass": "economic_conservation",
+    "oracleFamily": "economic_conservation",
+    "terminalExchangeId": "act",
+    "preChainControlIds": [],
+    "postChainReadbackIds": [
+      "fin"
+    ],
+    "attackerPersonas": [
+      "member_a"
+    ],
+    "claimedDelta": "A paid order was fulfilled for less than its value.",
+    "v8OracleInput": {
+      "family": "economic_conservation",
+      "rawInput": {
+        "baselineExchangeId": "base",
+        "actionExchangeIds": [
+          "act"
+        ],
+        "finalExchangeId": "fin"
+      }
+    }
+  },
+  "source": "independent_review"
+}
