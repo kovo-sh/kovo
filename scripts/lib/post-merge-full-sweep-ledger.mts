@@ -4,7 +4,7 @@
  * Every append and every rewrite holds the ledger lock (`<ledger>.lock`, file-lock.mts `withFileLockSync`), so a
  * landing's `scheduled` append can never be lost under the runner's compaction rewrite (tmp + rename).
  *
- * - A `scheduled` row whose commit object is gone (`git cat-file -e <sha>` exits 1: gc pruned an unreachable tip)
+ * - A `scheduled` row whose commit object is gone (`git cat-file --batch-check` answers `missing`: gc pruned an unreachable tip)
  *   can never be swept nor contained by a base head: it reads as retired (`FULL_SWEEP_ROW_RETIRED`), and a `retired`
  *   row is ledgered once so the object check never repeats for it. Every other git fault throws (fail closed).
  * - Compaction (`appendConclusiveSweepRow`): a conclusive row (`passed` / `regression` / `not_reproduced`) for a
@@ -103,18 +103,59 @@ export function containsCommit(repo: string, ancestor: string, tip: string): boo
   return v.value
 }
 
-/** `git cat-file -e <sha>`: exit 0 present, exit 1 missing object; any other fault throws (fail closed). */
-function objectPresent(repo: string, sha: string): boolean {
-  if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha))
-    throw new Error(`scheduled row sha ${JSON.stringify(sha)} is not a full object name`)
-  const r = git(repo, ['cat-file', '-e', sha])
+const verdictOf = (r: ReturnType<typeof git>, what: string): string => {
   const v = childVerdict(
     r.error ? { kind: 'spawn_error', message: r.error.message } : closeExit(r.status, r.signal, ''),
-    'cat-file -e',
-    code => (code === 0 ? true : code === 1 ? false : null),
+    what,
+    code => (code === 0 ? r.stdout : null),
   )
   if (v.kind === 'inconclusive') throw new Error(`${v.detail}: ${(r.stderr || '').trim()}`)
   return v.value
+}
+
+/**
+ * The `scheduled` shas whose commit object is missing, in one `git cat-file --batch-check` spawn (`<sha> missing`
+ * per absent object). A malformed sha, a git fault, or an answer that does not name every asked sha throws.
+ */
+function missingObjects(repo: string, shas: readonly string[]): string[] {
+  if (!shas.length) return []
+  for (const sha of shas)
+    if (!/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(sha))
+      throw new Error(`scheduled row sha ${JSON.stringify(sha)} is not a full object name`)
+  const r = spawnSync('git', ['cat-file', '--batch-check=%(objectname)'], {
+    cwd: repo,
+    encoding: 'utf8',
+    input: `${shas.join('\n')}\n`,
+    env: ensureKovoTmpEnv({ ...process.env }),
+    maxBuffer: Infinity,
+  })
+  const lines = verdictOf(r, 'cat-file --batch-check').split('\n').filter(Boolean)
+  if (lines.length !== shas.length)
+    throw new Error(`cat-file --batch-check answered ${lines.length} of ${shas.length} shas`)
+  return shas.filter((sha, i) => {
+    if (lines[i] === `${sha} missing`) return true
+    if (lines[i] === sha) return false
+    throw new Error(`cat-file --batch-check: unexpected answer ${JSON.stringify(lines[i])} for ${sha}`)
+  })
+}
+
+/**
+ * Every commit reachable from `heads` (heads included) as full object names, in one `git rev-list --stdin` walk:
+ * one spawn however many rows ask, so an ancestry check per (row, head) pair is a set lookup. An empty head name or a
+ * git fault (an unknown head included) throws (fail closed).
+ */
+export function reachableFrom(repo: string, heads: readonly string[]): ReadonlySet<string> {
+  const unique = [...new Set(heads)]
+  if (!unique.length) return new Set()
+  if (unique.some(h => !h.trim())) throw new Error('rev-list: empty head name in sweep ledger')
+  const r = spawnSync('git', ['rev-list', '--stdin'], {
+    cwd: repo,
+    encoding: 'utf8',
+    input: `${unique.join('\n')}\n`,
+    env: ensureKovoTmpEnv({ ...process.env }),
+    maxBuffer: Infinity,
+  })
+  return new Set(verdictOf(r, 'rev-list --stdin').split('\n').filter(Boolean))
 }
 
 const sayRetired = (sha: string) =>
@@ -130,7 +171,7 @@ export function readSweepLedger(repo: string, stateDir: string): SweepRecord[] {
     const shas = new Set(
       rows.filter(r => r.event === 'scheduled' && !retired.has(r.sha)).map(r => r.sha),
     )
-    return [...shas].filter(sha => !objectPresent(repo, sha))
+    return missingObjects(repo, [...shas])
   }
   const rows = readRows(stateDir)
   if (!isRetirable(rows).length) return rows
@@ -161,16 +202,16 @@ export function appendConclusiveSweepRow(
     writeFileSync(file, rowLine(sha, body), { flag: 'a' })
     const rows = readRows(stateDir)
     const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
+    const live = [
+      ...new Set(rows.filter(r => r.event === 'scheduled' && !retired.has(r.sha)).map(r => r.sha)),
+    ]
+    const missing = new Set(missingObjects(repo, live))
+    for (const m of missing) sayRetired(m)
+    const swept = live.length ? reachableFrom(repo, [sha]) : new Set<string>()
     const keep = (r: SweepRecord): boolean => {
       switch (r.event) {
-        case 'scheduled': {
-          if (retired.has(r.sha)) return false
-          if (!objectPresent(repo, r.sha)) {
-            sayRetired(r.sha)
-            return false
-          }
-          return !containsCommit(repo, r.sha, sha)
-        }
+        case 'scheduled':
+          return !retired.has(r.sha) && !missing.has(r.sha) && !swept.has(r.sha)
         case 'retired':
           return false
         case 'coalesced':

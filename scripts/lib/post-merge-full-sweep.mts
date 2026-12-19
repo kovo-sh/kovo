@@ -73,6 +73,7 @@ import {
   appendConclusiveSweepRow,
   appendSweepRow,
   containsCommit,
+  reachableFrom,
   readSweepLedger,
 } from './post-merge-full-sweep-ledger.mts'
 import { acquireSweepLock, releaseSweepLock } from './post-merge-full-sweep-lock.mts'
@@ -475,24 +476,31 @@ function baseHeads(repo: string, base: string): string[] {
 function sweepTarget(repo: string, base: string, stateDir: string): string | null {
   const heads = baseHeads(repo, base)
   const pending = owedFullSweeps(repo, stateDir).map(r => r.sha)
-  return heads.find(h => pending.some(s => contains(repo, s, h))) ?? null
+  if (!pending.length) return null
+  return (
+    heads.find(h => {
+      const reach = reachableFrom(repo, [h])
+      return pending.some(s => reach.has(s))
+    }) ?? null
+  )
 }
 
 /**
  * Every still-owed `scheduled` row of `<state>/post-merge-full-sweep.jsonl` in ledger (append) order: no conclusive row
  * (`passed` / `regression` / `not_reproduced`) names a head containing it. The runner's `sweepTarget` and the
- * merge-queue `--status` FULL_SWEEP_OVERDUE line both read the obligation here. A git fault throws.
+ * merge-queue `--status` FULL_SWEEP_OVERDUE line both read the obligation here. Coverage is one `rev-list` walk over
+ * every covering head, then a set lookup per row (git spawns stay constant in the ledger size). A git fault throws.
  */
 export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
   const rows = readSweepLedger(repo, stateDir)
-  const covered = rows.filter(r => COVERING.has(r.event)).map(r => r.sha)
   const retired = new Set(rows.filter(r => r.event === 'retired').map(r => r.sha))
-  return rows.filter(
-    (r): r is ScheduledSweep =>
-      r.event === 'scheduled' &&
-      !retired.has(r.sha) &&
-      !covered.some(c => contains(repo, r.sha, c)),
+  const open = rows.filter((r): r is ScheduledSweep => r.event === 'scheduled' && !retired.has(r.sha))
+  if (!open.length) return []
+  const covered = reachableFrom(
+    repo,
+    rows.filter(r => COVERING.has(r.event)).map(r => r.sha),
   )
+  return open.filter(r => !covered.has(r.sha))
 }
 
 /**
@@ -501,17 +509,15 @@ export function owedFullSweeps(repo: string, stateDir: string): ScheduledSweep[]
  * could never sweep it anyway). The merge-queue `--status` FULL_SWEEP_OVERDUE line reads this. A git fault throws.
  */
 export function landedOwedFullSweeps(repo: string, stateDir: string): ScheduledSweep[] {
-  const heads = new Map<string, string[]>()
-  const headsOf = (base: string) => {
-    const hit = heads.get(base)
+  const landed = new Map<string, ReadonlySet<string>>()
+  const landedOn = (base: string) => {
+    const hit = landed.get(base)
     if (hit) return hit
-    const got = baseHeads(repo, base)
-    heads.set(base, got)
+    const got = reachableFrom(repo, baseHeads(repo, base))
+    landed.set(base, got)
     return got
   }
-  return owedFullSweeps(repo, stateDir).filter(r =>
-    headsOf(r.base).some(h => contains(repo, r.sha, h)),
-  )
+  return owedFullSweeps(repo, stateDir).filter(r => landedOn(r.base).has(r.sha))
 }
 
 type SweepRun =
