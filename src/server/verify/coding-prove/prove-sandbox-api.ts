@@ -55,7 +55,7 @@ export * from './prove-handle-subst.ts'
 
 const KOVO_HTTP_REQ_FIELDS =
   'method?, headers?, query?, cookies?, body? | json? | form? | bodyBase64? | ' +
-  "multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, csrf?: 'omit', role?, followRedirects?"
+  "multipart?: [{ name, value? | base64?, filename?, contentType? }], skipOrigin?, csrf?: 'omit', followRedirects?"
 const KOVO_HTTP_USAGE =
   `kovo.http(persona, url | 'METHOD /path', { ${KOVO_HTTP_REQ_FIELDS} }) | kovo.http(persona, METHOD, url, options?) | ` +
   'kovo.http(persona, { url (or path), ... }) | ' +
@@ -132,6 +132,7 @@ export interface ProveHttpRequest extends ProveWireBody {
   readonly skipOrigin?: boolean | undefined
   /** `omit`: no host-bound anti-forgery token / same-origin `Origin` (absent = `auto`). */
   readonly csrf?: RuntimeCsrfMode | undefined
+  /** Host-owned settlement tag of a host arm send (never script-supplied: `kovo.http` takes no `role` option). */
   readonly role?: string | undefined
 }
 
@@ -156,7 +157,6 @@ const KOVO_HTTP_OPTIONS = {
   multipart: true,
   skipOrigin: true,
   csrf: true,
-  role: true,
   followRedirects: true,
 }
 export const KOVO_HTTP_OPTION_KEYS: ReadonlySet<string> = new Set(Object.keys(KOVO_HTTP_OPTIONS))
@@ -316,6 +316,7 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
     throw misuse('persona must be a non-empty string')
   }
   const raw = urlFromPathAlias(shaped)
+  if (Object.hasOwn(raw, 'role')) throw misuse('no role option: slots are kovo.diff arms or kovo.bind({ <slot>: res })')
   const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
   if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']
@@ -341,7 +342,6 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
   applyCookies(headers, raw['cookies'])
   const { body, wire } = normalizeBody(raw, headers, byteBodies)
   const method = optionalString(raw, 'method')
-  const role = optionalString(raw, 'role')
   for (const key of ['skipOrigin', 'followRedirects']) {
     if (isSet(raw, key) && typeof raw[key] !== 'boolean') throw misuse(`"${key}" must be a boolean`)
   }
@@ -369,7 +369,6 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
       ...(raw['json'] !== undefined ? { json: raw['json'] } : {}),
       ...(typeof skipOrigin === 'boolean' ? { skipOrigin } : {}),
       ...(csrf === 'auto' || csrf === 'omit' ? { csrf } : {}),
-      ...(role !== undefined ? { role } : {}),
     },
   }
 }

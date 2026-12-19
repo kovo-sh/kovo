@@ -1,7 +1,7 @@
 /**
  * Prove-host wire dispatch (`layer: verify`): one brokered `kovo.http` exchange (mint substitution on
  * egress, scope pinning, custody stamping, round recording, host pre-probe causal arms via `brokerPreProbeArms` on a
- * `role: 'probe'` hop or a `kovo.diff` probe phase's first hop) and
+ * `kovo.diff` probe phase's first hop) and
  * the mandatory anonymous control replay (a `kovo.ws` probe's stream controls: `prove-stream-controls.ts`).
  */
 import { setTimeout as delay } from 'node:timers/promises'
@@ -269,8 +269,8 @@ export async function prepareExchange(
       'off_scope_origin',
     )
   }
-  // `diffPhase === 'probe'`: a `kovo.diff` probe phase's FIRST hop is the round's probe hop (no script `role` rides a
-  // `user.fetch`), so the host arms its pre-probe negative controls on it exactly like on a `role: 'probe'` hop.
+  // A `kovo.diff` probe phase's FIRST hop is the round's probe hop (a script request carries no `role`; only a host
+  // arm send carries its host-owned tag), so the host arms its pre-probe negative controls on it.
   const role = rawReq.role ?? (claimDiffProbeHop() ? 'probe' : undefined)
   const hop = { persona, role, method, resolvedHref, resolvedUrl, resolvedHeaders }
   const query = queryRecordOf(resolvedUrl)
@@ -573,7 +573,7 @@ const hostArmDispatch =
     jar: 'round' | RoundEphemeralJarClass,
   ): ArmDispatch<CausalArm> =>
   arm => {
-    const { role: _scriptRole, ...request } = arm.request
+    const { role: _priorTag, ...request } = arm.request
     const tagged = arm.role === null ? request : { ...request, role: arm.role }
     return sendHostControl(core, state, arm.persona, tagged, jar).catch((err: unknown) => {
       const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'

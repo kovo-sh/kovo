@@ -231,7 +231,7 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
   },
 }
 
-/** Role tags the host settlements read off `kovo.http(..., { role })` (any other tag is recorded verbatim). */
+/** Slot tags the host settlements read off `kovo.diff` arms and `kovo.bind` slots (plus host-sent tags). */
 const EXCHANGE_ROLES: Readonly<Record<string, string>> = {
   probe: 'The attack request the oracle judges.',
   control: 'Paired twin of the probe the target must deny or answer benignly.',
@@ -454,8 +454,6 @@ interface KovoHttpOptions {
    * token). Never call account-deletion or other destructive self-service endpoints on seeded personas.
    */
   csrf?: 'auto' | 'omit'
-  /** Settlement role tag of this exchange (custom tags are recorded verbatim). */
-  role?: KovoExchangeRole | (string & {})
   /** Explore-only redirect following (the host decides whether it is allowed). */
   followRedirects?: boolean
 }
@@ -501,8 +499,8 @@ interface KovoHttp {
 type KovoSync = (thunks: ReadonlyArray<() => Promise<KovoResponse>>) => Promise<KovoResponse[]>
 /** One host-custodied cookie jar. */
 interface KovoJar {
-  /** No \`role\`: \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
-  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects' | 'role'>): Promise<KovoResponse>
+  /** \`kovo.diff\` attributes by jar. \`csrf\` defaults to \`'auto'\` (\`anon\` too: its own jar's token). */
+  fetch(url: string, init?: Omit<KovoHttpOptions, 'followRedirects'>): Promise<KovoResponse>
 }
 /** One \`kovo.users\` entry: its \`kovo.personas\` view plus brokered capabilities bound to it. */
 interface KovoUser extends KovoPersona, KovoJar {
