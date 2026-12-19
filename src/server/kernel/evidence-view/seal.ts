@@ -805,10 +805,7 @@ const LOSSY_BODY = Object.freeze({ kind: 'pre_parsed_lossy' } as const)
 /** Unreachable after `witnessedExchangeError` admitted the exchange; reads as lossy (fail closed) if it ever is. */
 const LOSSY_CUSTODY: WireBodyCustody = Object.freeze({ kind: 'withheld', text: null })
 
-/**
- * The one framing of a response body custody (witnessed and fact adapters): exact wire text frames with its cut flag,
- * a lossy decode of binary bytes (or malformed custody: `null`) never frames as wire text.
- */
+/** The one response custody framing (both adapters): a lossy decode or malformed custody never frames as wire text. */
 function custodyResponseBody(custody: WireBodyCustody | null, frame: ResponseFrame) {
   const read = custodyTextRead(custody ?? LOSSY_CUSTODY)
   if (read.kind === 'lossy') return LOSSY_BODY
@@ -951,10 +948,7 @@ function admitWitnessedExchanges(
   return { inputs, excluded, auth: NO_AUTH }
 }
 
-/**
- * `FactExchange` adapter: validated host order (`hostOrder`), raw bodies first, pre-parsed-only records lossy; a body
- * with host binary custody (`responseBinary`) frames through the same custody reader as a witnessed exchange.
- */
+/** `FactExchange` adapter: validated host order, raw bodies first, pre-parsed lossy, `responseBinary` via custody. */
 function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchange[]): Admitted {
   const inputs: SealInput[] = []
   const excluded = new Map<string, UnobservedRejectSuffix>()
@@ -966,6 +960,8 @@ function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchan
     }
     const requestHeaders = headerLines(f.requestHeaders)
     const responseHeaders = headerLines(f.responseHeaders)
+    const frame = frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders)
+    const bin = f.responseBinary
     inputs.push({
       exchangeId: f.exchangeId,
       epoch,
@@ -974,21 +970,12 @@ function admitFactExchanges(epoch: TimelineEpoch, exchanges: readonly FactExchan
       done: f.hostOrder?.done ?? null,
       target: f.pathAndQuery,
       status: f.status,
-      responseBody: f.responseBinary
+      responseBody: bin
         ? custodyResponseBody(
-            decodeWireBodyCustody(
-              f.responseBody,
-              f.responseBinary.bodyBase64,
-              f.responseBinary.truncated,
-            ),
-            frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders),
+            decodeWireBodyCustody(f.responseBody, bin.bodyBase64, bin.truncated),
+            frame,
           )
-        : frameResponseWireBody(
-            f.responseBody,
-            f.responseJson,
-            frameOf(f.method, f.status, f.pathAndQuery, requestHeaders, responseHeaders),
-            false,
-          ),
+        : frameResponseWireBody(f.responseBody, f.responseJson, frame, false),
       request: {
         origin: f.origin,
         method: f.method,
