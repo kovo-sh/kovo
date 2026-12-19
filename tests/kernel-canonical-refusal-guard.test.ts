@@ -55,11 +55,13 @@ const RESIDUE: Readonly<Record<string, number>> = {
   'src/server/kernel/oracles/tenancy-peer-unauth.ts': 2,
   // Provenance `refused` port (already GraphQL-partial guarded); migration tracked separately.
   'src/server/kernel/oracles/tenancy-prior-grant-scope.ts': 1,
-  'src/server/kernel/oracles/tenancy-visibility-wire-control.ts': 4,
+  'src/server/kernel/oracles/tenancy-visibility-wire-control.ts': 2,
   'src/server/kernel/oracles/tenancy-visibility.ts': 2,
   // Hydration demotion of wire-denied steps (no credit), not an oracle refusal decision.
   'src/server/kernel/support/hydrate-6.ts': 1,
   'src/server/kernel/support/hydrate-7.ts': 1,
+  // PGI-W0-4: the two DRV002 liveness / baseline-denial sites moved verbatim out of tenancy-visibility-wire-control.ts.
+  'src/server/kernel/support/tenancy-visibility-defaults.ts': 2,
 }
 
 /** The oracle sites c60-4dbb02aa5b (and fix-systemic-2xx-denial-guard-v2) routed through the canonical predicate, and the call each must keep. */

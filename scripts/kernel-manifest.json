@@ -364,6 +364,7 @@
     "src/server/kernel/support/tenancy-static-media.ts",
     "src/server/kernel/support/tenancy-third-party-reach.ts",
     "src/server/kernel/support/tenancy-types.ts",
+    "src/server/kernel/support/tenancy-visibility-defaults.ts",
     "src/server/kernel/support/tenancy-visibility-helpers.ts",
     "src/server/kernel/support/tenancy-window-soundness.ts",
     "src/server/kernel/support/tenancy-wire-primitives.ts",
@@ -5795,6 +5796,16 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/tenancy-canary.ts::re-export"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/tenancy-visibility-defaults.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
       ]
     },
     {
