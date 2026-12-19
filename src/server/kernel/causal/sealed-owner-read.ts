@@ -13,6 +13,7 @@ import type { SmallDomainOwnerRead } from './transition-value.ts'
 import type { CodecDocument } from './entity-binding.ts'
 import { probeBodyCodecOf, type ProbeBodyCodec } from './form-request-body.ts'
 import { decodeHtmlFormDocument } from './html-form-document.ts'
+import { htmlDomTextById, type HtmlDomTextReading } from '../../core/http/html-wire-codec.ts'
 
 /** The single sealed `content-type` of one plane (`''`: none sent; `null`: unobserved or repeated). */
 function sealedContentType(
@@ -26,23 +27,56 @@ function sealedContentType(
   return only === undefined ? '' : p.view.read(only)
 }
 
+/** The arm's response is read whole: an uncontradicted payload walk under a complete envelope. */
+function wholeResponse(p: FactEvidenceProjection, arm: CustodyArm): boolean {
+  const walked = p.view.walkPayload(arm.ref, 'response', '')
+  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted') return false
+  return p.view.envelope(arm.ref).kind === 'complete'
+}
+
+/** The raw text of a response body under a single sealed `text/html` content type (`null`: anything else). */
+function htmlBodyText(p: FactEvidenceProjection, arm: CustodyArm): string | null {
+  const essence = sealedContentType(p, arm, 'response')?.split(';')[0]?.trim().toLowerCase()
+  const text = p.view.rawBodyText(arm.ref, 'response')
+  return essence !== 'text/html' || 'kind' in text ? null : p.view.read(text)
+}
+
 /**
  * The arm's complete raw-wire response as a positional codec document: its JSON tree, or (a single sealed `text/html`
  * content type and a non-JSON body) the page's named form controls (`./html-form-document.ts`, fail closed to
  * `html_document`). Anything else is `unobserved`.
  */
 export function codecDocumentOf(p: FactEvidenceProjection, arm: CustodyArm): CodecDocument {
-  const walked = p.view.walkPayload(arm.ref, 'response', '')
-  if (walked.kind === 'unwalked' && walked.fact.kind === 'contradicted')
-    return { kind: 'unobserved' }
-  if (p.view.envelope(arm.ref).kind !== 'complete') return { kind: 'unobserved' }
+  if (!wholeResponse(p, arm)) return { kind: 'unobserved' }
   const json = p.view.responseJson(arm.ref)
   if (!('kind' in json)) return { kind: 'json', root: p.view.read(json) }
-  const contentType = sealedContentType(p, arm, 'response')
-  const essence = contentType?.split(';')[0]?.trim().toLowerCase()
-  const text = p.view.rawBodyText(arm.ref, 'response')
-  if (essence !== 'text/html' || 'kind' in text) return { kind: 'unobserved' }
-  return decodeHtmlFormDocument(p.view.read(text))
+  const html = htmlBodyText(p, arm)
+  return html === null ? { kind: 'unobserved' } : decodeHtmlFormDocument(html)
+}
+
+/**
+ * CC-R3 opt-in `html_dom_text`: an owner read of one element's text (`htmlDomTextById`) on a served substantive whole
+ * HTML page (`served`, its reading possibly `absent` / `ambiguous`), a wire-credited `404`, or neither.
+ */
+export type DomTextOwnerRead =
+  | { readonly kind: 'served'; readonly reading: HtmlDomTextReading }
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'unsettled' }
+
+export function domTextRead(
+  p: FactEvidenceProjection,
+  arm: CustodyArm,
+  id: string,
+): DomTextOwnerRead {
+  const o = foldSealedOutcome(p.view, arm.ref)
+  if (o.kind === 'ok' && o.payload === 'substantive') {
+    const json = wholeResponse(p, arm) ? p.view.responseJson(arm.ref) : null
+    const page = json !== null && 'kind' in json ? htmlBodyText(p, arm) : null
+    return page === null
+      ? { kind: 'unsettled' }
+      : { kind: 'served', reading: htmlDomTextById(page, id) }
+  }
+  return outcomeAdmits(o, 'not_found', 'credit') ? { kind: 'absent' } : { kind: 'unsettled' }
 }
 
 /**

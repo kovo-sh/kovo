@@ -2,8 +2,10 @@
  * @kernel
  * Canary-less custody Wave 1a: the small-domain state-transition custody bar lives in its own pure module
  * (`state-transition-types.ts`), keyed by the owner reads' `TransitionReadBinding`. These pins keep the two bindings
- * identical except for their one target leaf, and keep the exact REST `delta` leaf on the `rest_resource` bar (the
- * extraction must never weaken custody: dropping that leaf would let an unbound owner read discharge the transition).
+ * identical. CC-R3 lifts the exact REST `delta` leaf off the bar to `TRANSITION_REST_DELTA` (owed by every REST read
+ * with a JSON state, never by a self existence's `404`); a `rest_resource` read keeps the delta's binding through
+ * `restObjectUnbound` (the probe and readback share one REST resource key), so an unbound owner read never discharges
+ * the transition (end to end: `tests/cc-r3-html-dom-target.test.ts`, `tests/pgt-d-small-domain-delta-witness.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
@@ -12,6 +14,8 @@ import {
   TRANSITION_AFTER_WHOLE,
   TRANSITION_CUSTODY,
   TRANSITION_RE_READ,
+  TRANSITION_REST_DELTA,
+  restObjectUnbound,
   type TransitionReadBinding,
 } from '../src/server/kernel/causal/state-transition-types.ts'
 
@@ -26,10 +30,11 @@ describe('state-transition custody bar', () => {
     for (const b of BINDINGS) assert.ok(Object.isFrozen(TRANSITION_CUSTODY[b]))
   })
 
-  test('rest_resource keeps the exact REST delta leaf on the probe write', () => {
-    const rest = TRANSITION_CUSTODY.rest_resource.of
-    assert.ok(rest.includes(OWN_TARGET_DELTA))
-    assert.deepEqual(OWN_TARGET_DELTA.leaf, {
+  test('rest_resource no longer carries the exact REST delta; it moves to TRANSITION_REST_DELTA', () => {
+    for (const b of BINDINGS)
+      assert.ok(!(TRANSITION_CUSTODY[b].of as readonly unknown[]).includes(OWN_TARGET_DELTA), b)
+    assert.equal(TRANSITION_REST_DELTA, OWN_TARGET_DELTA)
+    assert.deepEqual(TRANSITION_REST_DELTA.leaf, {
       kind: 'delta',
       baseline: 'baseline',
       probe: 'write',
@@ -38,17 +43,15 @@ describe('state-transition custody bar', () => {
     })
   })
 
-  test('form_origin swaps only the target leaf for a write/readback origin binding', () => {
-    const rest = TRANSITION_CUSTODY.rest_resource.of
-    const form = TRANSITION_CUSTODY.form_origin.of
-    assert.equal(rest.length, form.length)
-    const same = (x: unknown, y: unknown): boolean => JSON.stringify(x) === JSON.stringify(y)
-    const diff = rest.flatMap((n, i) => (same(n, form[i]) ? [] : [i]))
-    assert.deepEqual(diff, [rest.indexOf(OWN_TARGET_DELTA)])
-    const target = form[diff[0]!]!
-    assert.ok(target.op === 'need')
-    assert.deepEqual(target.leaf, { kind: 'same', a: 'write', b: 'readback', axis: ['origin'] })
-    assert.ok(!(form as readonly unknown[]).includes(OWN_TARGET_DELTA))
+  test('both bindings share one bar binding the readback to the probe origin', () => {
+    assert.equal(TRANSITION_CUSTODY.rest_resource, TRANSITION_CUSTODY.form_origin)
+    const origin = TRANSITION_CUSTODY.rest_resource.of.find(
+      n => n.op === 'need' && n.leaf.kind === 'same' && n.leaf.a === 'write',
+    )
+    assert.ok(origin?.op === 'need')
+    assert.deepEqual(origin.leaf, { kind: 'same', a: 'write', b: 'readback', axis: ['origin'] })
+    assert.equal(origin.code, 'round_readback_unbound')
+    assert.equal(typeof restObjectUnbound, 'function')
   })
 
   test('every binding pins order, observer, outsider, whole baseline and both quiet windows', () => {

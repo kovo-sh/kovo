@@ -13,6 +13,7 @@
  * control's path is its form's WHATWG submission-target key (`HtmlForm.key`: method plus declared `action`) plus its
  * exact `name`, and its value is the one entry the form submits under that name; page text never has a path. A form
  * whose submission target is undecidable (`method=dialog`, a submitter override, a colliding key) reads nothing.
+ * CC-R3: page text reads only through an explicitly opted-in `HtmlDomTextTarget` (one unique element `id`).
  * Ordering, principal and exchange custody stay with the obligation core; this module only judges values by position.
  */
 
@@ -94,6 +95,19 @@ export type CodecDocument =
   | { readonly kind: 'html_document' }
   | { readonly kind: 'redirect' }
   | { readonly kind: 'unobserved' }
+
+/**
+ * CC-R3 opt-in `html_dom_text` small-domain target: the one position page text may hold, and only when a target names
+ * it. The text of the owner page's ONE live element whose `id` is `id` (`core/http/html-wire-codec.ts`
+ * `htmlDomTextById`: a duplicate, non-leaf or undecodable element reads nothing), over closed `members`; judged on
+ * sealed arms by `./state-transition-stage.ts`. It never carries a dependent link (`link?: never`).
+ */
+export interface HtmlDomTextTarget {
+  readonly kind: 'html_dom_text'
+  readonly id: string
+  readonly members: readonly string[]
+  readonly link?: never
+}
 
 /** A scalar leaf read at an exact codec path. */
 export type CodecLeaf =
