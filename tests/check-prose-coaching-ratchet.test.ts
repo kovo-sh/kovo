@@ -6,10 +6,8 @@ import { dirname, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { main } from '../scripts/check-prose-coaching-ratchet.mts'
-import {
-  gateStaticSpecs,
-  scriptContractSuites,
-} from '../scripts/lib/pre-enqueue-static-ratchets.mts'
+import { gateStaticSpecs } from '../scripts/lib/pre-enqueue-static-ratchets.mts'
+import { selectPreEnqueueTests } from '../scripts/lib/preflight-test-select.ts'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCRIPT = 'scripts/check-prose-coaching-ratchet.mts'
@@ -74,8 +72,8 @@ test('the current tree passes and both gate entry points use the new checker', (
     specs.value.some(spec => spec.script === 'scripts/check-coaching-prose-ratchet.mts'),
     false,
   )
-  assert.ok(scriptContractSuites(ROOT, [SCRIPT]).tests.includes(SUITE))
-  assert.ok(scriptContractSuites(ROOT, [BASELINE]).tests.includes(SUITE))
+  // The baseline's derived data route traces it through its reader (the checker), which this suite imports.
+  assert.ok(selectPreEnqueueTests(ROOT, [BASELINE], {}).tests.includes(SUITE))
 })
 
 test('the five rules detect folded and short prose, discriminants, typed catalog copies, and witness debt', t => {
