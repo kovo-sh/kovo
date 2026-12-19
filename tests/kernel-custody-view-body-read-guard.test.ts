@@ -30,6 +30,7 @@ const C111_EXTRACTED_SUPPORT = [
   'tenancy-types.ts',
   'tenancy-visibility-helpers.ts',
   'tenancy-window-soundness.ts',
+  'tenancy-wire-primitives.ts',
 ].map(f => join(ROOT, 'src', 'server', 'kernel', 'support', f))
 const LOSSY = 'pre_parsed_lossy'
 const ABSENT = 'envelope_absent'
@@ -47,11 +48,12 @@ const LOSSY_TO_EMPTY_FOLD_ALLOWLIST: Counts = {
   // Follow-up: out-of-lease tenancy / RLS oracles with the same `rawBodyText(.., 'response')` fold.
   'src/server/kernel/oracles/field-scope-rls.ts::sealedResponseText': 1,
   'src/server/kernel/oracles/tenancy-control-audience.ts::sealedResponseText': 1,
-  'src/server/kernel/oracles/tenancy-location-id.ts::sealedBodies': 1,
   'src/server/kernel/oracles/tenancy-peer-unauth.ts::unissuedCapabilityGap': 1,
   'src/server/kernel/oracles/tenancy-secondary-fk.ts::responseCanaryPresence': 1,
   // `responseJson` is read first, so the lossy arm is unreachable here; `''` is its documented "no state" sentinel.
   'src/server/kernel/support/rbac-premise-helpers.ts::serializedState': 1,
+  // Moved verbatim from oracles/tenancy-location-id.ts; the same `rawBodyText(.., 'response')` fold awaits migration.
+  'src/server/kernel/support/tenancy-wire-primitives.ts::sealedBodies': 1,
 }
 
 function listTsFiles(dir: string): string[] {
