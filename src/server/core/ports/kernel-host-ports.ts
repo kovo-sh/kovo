@@ -223,3 +223,35 @@ export function freezeHostWireAuthCustody(
     ),
   })
 }
+
+/** One body field the broker's CSRF binder attached on the wire: its own carrier field or a same-`<form>` companion. */
+export interface WireCsrfBodyField {
+  readonly name: string
+  readonly kind: 'carrier' | 'companion'
+}
+
+/**
+ * ABN R6 (Rule 8): what the broker's CSRF binder put on one hop's wire, stamped from the raw outbound plane BEFORE
+ * redaction (`[redacted:csrf:...]`), names only — never a token value. `headerName`: the lower-cased anti-forgery header
+ * the binder itself injected (`null` = none, or a caller-supplied value won). `mirroredCookie`: the one outgoing cookie
+ * `N` whose raw value the injected header copies, set only for a session-jar cookie (never vault custody, never
+ * `HttpOnly`) the token was read from. `bodyFields`: the field names the binder attached to the body (the recorded
+ * request body is the caller's own, so this is the only record of them).
+ */
+export interface WireCsrfBinding {
+  readonly headerName: string | null
+  readonly mirroredCookie: string | null
+  readonly bodyFields: readonly WireCsrfBodyField[]
+}
+
+/** Deep-frozen copy of one hop's CSRF wire binding (the host fact never aliases the broker's arrays). */
+export function freezeWireCsrfBinding(
+  binding: WireCsrfBinding | undefined,
+): Readonly<WireCsrfBinding> | undefined {
+  if (binding === undefined) return undefined
+  return Object.freeze({
+    headerName: binding.headerName,
+    mirroredCookie: binding.mirroredCookie,
+    bodyFields: Object.freeze(binding.bodyFields.map(f => Object.freeze({ ...f }))),
+  })
+}

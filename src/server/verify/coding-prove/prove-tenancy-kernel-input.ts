@@ -10,6 +10,8 @@ import { assessPeerTier } from '../../kernel/oracles/tenancy-peer-unauth.ts'
 import type { HostTenantProvisioning } from '../../kernel/support/tenancy-grant-provenance.ts'
 import { normStr } from '../../kernel/support/tenant-identity.ts'
 import {
+  bracketSpanClaims,
+  containmentChainClaims,
   sealHostBindingLedger,
   type BindingObservationClaim,
   type SealedHostBindingLedger,
@@ -73,8 +75,10 @@ export interface TenancyBindingHops {
 
 /**
  * OB-W1C live capture: seal the round's host binding ledger over its recorded exchanges, host order stamps and personas.
- * Claims name only settlement-bound hops (owner create, owner readbacks, the planted victim marker's custody); every
- * one is re-checked against host custody and an unprovable claim is kept as a typed refusal, never dropped.
+ * Claims name settlement-bound hops (owner create, owner readbacks, the planted victim marker's custody), OB R4, the
+ * owner create's container chain (`id_lineage` + `containment_edge`, `containmentChainClaims`) and, OB R5, its list
+ * creation bracket (`bracket_span`, `bracketSpanClaims`); every one is re-checked
+ * against host custody and an unprovable claim is kept as a typed refusal, never dropped.
  */
 export function tenancyBindingLedgerOf(
   core: ProveHostCore,
@@ -89,6 +93,10 @@ export function tenancyBindingLedgerOf(
     claims.push({ kind: 'owner_create', create })
     for (const r of [beforeRead, afterRead])
       if (r) claims.push({ kind: 'owner_readback', create, readback: r.exchangeId })
+    // OB R4: the owner create's container chain (read by the kernel's `containment_edge` leg).
+    claims.push(...containmentChainClaims(state.exchanges, victimSetup))
+    // OB R5: the owner create's list creation bracket (read by the kernel's `list_bracketed` mint leg).
+    claims.push(...bracketSpanClaims(state.exchanges, victimSetup, victimCanary))
   }
   const plantedReadback = victimSetup ?? beforeRead
   const planted = personas.some(p => (p.seedRows ?? []).some(r => r.plaintext === victimCanary))

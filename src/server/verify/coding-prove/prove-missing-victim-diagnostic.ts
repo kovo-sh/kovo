@@ -28,9 +28,9 @@ export type MissingVictimCanaryCode =
   | 'missing_host_victim_canary'
 
 /**
- * Strict-field advice per mode. A slug / email / httpsUrl mint clears the 128-bit seed bar and binds in every mode; a
- * uuid (122 bits) is a read-mode baseline id only, so write / delete advice never names it. A write needs no canary at
- * all (the causal kernel judges the owner's before / after reads around the probe).
+ * Strict-field advice per mode. A slug / email / httpsUrl / uuid `victimCanary` clears its seed bar and binds in every
+ * mode; a `mutationCanary` needs 128 bits, so a uuid (122 bits) never fits it and delete advice names only slug / email /
+ * httpsUrl. A write needs no canary at all (the causal kernel judges the owner's before / after reads around the probe).
  */
 function strictFieldAdvice(mode: TenancyHintMode): string {
   switch (mode) {
@@ -41,8 +41,8 @@ function strictFieldAdvice(mode: TenancyHintMode): string {
     case 'delete':
       return (
         'delete-mode proofs need kovo.mint("victimCanary") / kovo.mint("mutationCanary"): when a strict field rejects ' +
-        'the default token, mint it with { format: "slug" | "email" | "httpsUrl" } (a uuid is read-only: below the ' +
-        '128-bit seed bar)'
+        'the default token, mint it with { format: "slug" | "email" | "httpsUrl" } (a uuid fits victimCanary only: ' +
+        'below the 128-bit mutationCanary bar)'
       )
     default:
       return assertNever(mode, 'tenancy hint mode')
@@ -94,7 +94,7 @@ function probeDeniedNote(exchanges: readonly RecordedProveExchange[]): string {
  *   - the seed was sent only by an authenticated persona with no configured tenant
  *     (`victim_owner_not_tenant_attributed`);
  *   - the seed was sent, but only anonymously or under the `probe` tag (`victim_canary_not_owner_sent`);
- *   - no seed mint at all, or only a uuid mint (a read-mode baseline id only: write / delete never bind one), with
+ *   - no seed mint at all, or only a formatted mint below the seed bar (a read-mode baseline id only), with
  *     no bound `adoptRecordedValue` value (`missing_host_victim_canary`); the hint names `kovo.mint` /
  *     `adoptRecordedValue`, never host id observation.
  * Every hint appends `probe_already_denied` when the round's `probe` already answered 401 / 403.
@@ -183,9 +183,9 @@ function missingVictimHop(
       (mode === 'delete' ? deleteSeedPairLine(canaries, exchanges) : '') +
       ineligibleTargetedIdNote(exchanges) +
       (formatted.length > 0 && mode !== 'read'
-        ? `A uuid victimCanary never binds in ${mode} mode (below the 128-bit seed bar): ${strictFieldAdvice(mode)}.`
+        ? `A formatted victimCanary below the seed bar never binds in ${mode} mode: ${strictFieldAdvice(mode)}.`
         : formatted.length > 0
-          ? 'A uuid victimCanary binds as a baseline object id (read mode only) once the ' +
+          ? 'A formatted victimCanary below the seed bar binds as a baseline object id (read mode only) once the ' +
             'tenant-owner persona sends it outside the probe in an authenticated 2xx exchange (kovo.bind({ victimSetup: ' +
             'res })) and reads the object back (kovo.bind({ beforeRead: res })); the cross-tenant kovo.diff probe arm ' +
             'must then target it in its path, query, or JSON body.'

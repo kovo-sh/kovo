@@ -7,6 +7,7 @@
  * pinned shrink-only by `scripts/check-zero-contention-registries.ts`). The validator below fails closed on any
  * unknown key, wrong value type, or a case pinned in both places.
  */
+import type { HostCanaryFormat } from '../../src/server/kernel/support/formatted-canary-custody.ts'
 
 export interface TenancyPin {
   mode: 'read' | 'write' | 'delete' | 'secondary_fk_write' | 'derived_copy'
@@ -62,6 +63,10 @@ export interface TenancyPin {
   responseBinary?: Readonly<
     Record<string, { readonly bodyBase64: string; readonly truncated: boolean }>
   >
+  /** CFVC sign-off R2: the victim mint record's host draw (`draw: { kind: 'formatted_mint', format }`). */
+  victimDraw?: HostCanaryFormat
+  /** CFVC sign-off R2: the `attacker_mutation` mint record's host draw (`draw: { kind: 'formatted_mint', format }`). */
+  mutationDraw?: HostCanaryFormat
   /** pmr-ffcab819c9df: the host's `own_fk_differential` attach witness (exchange ids + own canaries). */
   ownFkWitness?: OwnFkWitnessPin
 }
@@ -148,6 +153,7 @@ type FieldKind =
   | 'plantedRow'
   | 'binaryRecord'
   | 'ownFkWitness'
+  | 'canaryFormat'
 
 /** Every `TenancyPin` key with its JSON value kind; the `Record<keyof …>` type keeps it exhaustive at compile time. */
 const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
@@ -182,6 +188,8 @@ const TENANCY_PIN_FIELDS: Readonly<Record<keyof TenancyPin, FieldKind>> = {
   plantedRow: 'plantedRow',
   responseBinary: 'binaryRecord',
   ownFkWitness: 'ownFkWitness',
+  victimDraw: 'canaryFormat',
+  mutationDraw: 'canaryFormat',
 }
 
 const TENANCY_PIN_MODES: readonly TenancyPin['mode'][] = [
@@ -199,6 +207,8 @@ const REQUESTER_OWNED_MINTS: readonly NonNullable<TenancyPin['requesterOwnedMint
   'victim_seed',
   'attacker_mutation',
 ]
+
+const CANARY_FORMATS: readonly HostCanaryFormat[] = ['slug', 'email', 'uuid', 'httpsUrl']
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -277,6 +287,8 @@ function fieldMatches(kind: FieldKind, v: unknown): boolean {
         v.ownWrites.every(isArm)
       )
     }
+    case 'canaryFormat':
+      return CANARY_FORMATS.some(f => f === v)
     default: {
       const never: never = kind
       throw new Error(`unhandled tenancy pin field kind ${String(never)}`)

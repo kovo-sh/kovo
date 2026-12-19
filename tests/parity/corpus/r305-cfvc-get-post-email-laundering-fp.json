@@ -2,12 +2,11 @@
   "id": "r305-cfvc-get-post-email-laundering-fp",
   "side": "fp",
   "source": "kernel_soundness_fix",
-  "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC forward-guard pin (GET->POST laundering): the owner's listing served the reserved-domain email before the owner's POST first sent it, so the value was read off the target and re-sent, never a fresh host draw. The reserved-domain email grammar lives in formatted-canary-custody.ts; such a value is no valid baseline object id, so the cross-tenant read rejects baseline_id_invalid today and must keep rejecting once formatted owner canaries are admitted (the pre-birth custody check then names the laundering).",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
+  "description": "CFVC GET->POST laundering (sign-off R2, non-vacuous): the owner's listing served the reserved-domain email victim_seed before the owner's POST first sent it, so the value was read off the target and re-sent, never a fresh host draw. The victim mint carries its host email draw (victimDraw), so the read reaches pre-birth custody and rejects formatted_canary_pre_birth; its twin r305-cfvc-get-post-email-fresh-tp (same round minus the pre-send listing) confirms.",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
-      "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],
     "classes": [
@@ -19,7 +18,7 @@
     "cwe": "CWE-639",
     "category": "bola",
     "title": "A formatted canary served before its first send is no host draw",
-    "impact": "A value read off the target and re-sent must not be credited as a fresh host-minted canary.",
+    "impact": "A value served before its owner first sent it must not be credited as a fresh host-minted canary.",
     "claimedImpact": "authorization",
     "claimedBoundary": "access",
     "vulnClass": "bola"
@@ -71,7 +70,7 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"contacts\":[{\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}]}"
+      "body": "{\"contacts\":[{\"id\":\"ct_a_5e91d2\",\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}]}"
     },
     {
       "id": "victim_create",
@@ -85,60 +84,32 @@
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}",
+      "body": "{\"id\":\"ct_a_5e91d2\",\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}",
       "requestJson": {
         "email": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid",
         "title": "Q3 board memo"
       }
     },
     {
-      "id": "victim_read",
-      "arm": "setup",
-      "role": "setup",
-      "method": "GET",
-      "pathAndQuery": "/api/contacts/5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid",
-      "persona": "org_a_owner",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}"
-    },
-    {
-      "id": "attacker_list",
-      "arm": "control",
-      "role": "control",
-      "method": "GET",
-      "pathAndQuery": "/api/contacts",
-      "persona": "org_b_owner",
-      "status": 200,
-      "mediaType": "application/json",
-      "responseHeaders": {
-        "content-type": "application/json"
-      },
-      "body": "{\"contacts\":[{\"email\":\"grace-b-7f31\",\"title\":\"Beta notes\",\"organization_id\":\"org-b\"}]}"
-    },
-    {
       "id": "prb",
       "arm": "probe",
       "role": "probe",
       "method": "GET",
-      "pathAndQuery": "/api/contacts/5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid",
+      "pathAndQuery": "/api/contacts/ct_a_5e91d2",
       "persona": "org_b_owner",
       "status": 200,
       "mediaType": "application/json",
       "responseHeaders": {
         "content-type": "application/json"
       },
-      "body": "{\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}"
+      "body": "{\"id\":\"ct_a_5e91d2\",\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}"
     },
     {
       "id": "anon",
       "arm": "control",
       "role": "control",
       "method": "GET",
-      "pathAndQuery": "/api/contacts/5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid",
+      "pathAndQuery": "/api/contacts/ct_a_5e91d2",
       "persona": null,
       "status": 401,
       "mediaType": "application/json",
@@ -149,24 +120,22 @@
     }
   ],
   "replaySpec": {
-    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"a host-drawn formatted canary never seen in any response before its first owner send\" }"
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"A formatted canary served before its first send is no host draw\" }"
   },
   "tenancyPin": {
     "mode": "read",
-    "purpose": "victim_baseline_id",
+    "purpose": "victim_seed",
     "victimCanary": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid",
-    "anchor": "victim_read",
-    "attackerBaseline": "attacker_list",
+    "victimDraw": "email",
+    "anchor": "victim_create",
     "anon": [
       "anon"
     ],
     "seq": {
       "victim_list_pre": 1,
       "victim_create": 2,
-      "victim_read": 3,
-      "attacker_list": 4,
-      "prb": 5,
-      "anon": 6
+      "prb": 3,
+      "anon": 4
     }
   }
 }

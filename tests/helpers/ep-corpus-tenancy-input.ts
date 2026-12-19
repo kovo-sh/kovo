@@ -194,6 +194,9 @@ export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
       mintedInExchangeId: pin.mintedIn ?? anchor.exchangeId,
       ...(pin.strayMintFormat ? { format: pin.strayMintFormat } : {}),
       ...(pin.plantedRow ? { plantedRow: pin.plantedRow } : {}),
+      ...(pin.victimDraw
+        ? { draw: { kind: 'formatted_mint' as const, format: pin.victimDraw } }
+        : {}),
     },
     ...(isWrite && mutationCanary
       ? [
@@ -202,6 +205,9 @@ export function corpusTenancyInput(c: PinnedCorpusCase): TenancyCanaryInput {
             ownerPersona: probe.actorPersona ?? '',
             ownerTenant: probe.actorTenant ?? '',
             purpose: 'attacker_mutation' as const,
+            ...(pin.mutationDraw
+              ? { draw: { kind: 'formatted_mint' as const, format: pin.mutationDraw } }
+              : {}),
           },
         ]
       : []),

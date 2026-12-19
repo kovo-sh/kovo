@@ -1,4 +1,8 @@
-import type { WireCredentialProvenance } from '../../core/ports/kernel-host-ports.ts'
+import type {
+  HostWireAuthCustody,
+  WireCredentialProvenance,
+  WireCsrfBinding,
+} from '../../core/ports/kernel-host-ports.ts'
 
 type TranscriptPrivilege = 'viewer' | 'member' | 'admin' | 'owner'
 
@@ -31,6 +35,10 @@ export interface HydratableEntry {
   sessionId?: string | null
   consumedCapabilityId?: string | null
   wireCredentialProvenance?: Readonly<WireCredentialProvenance> | null
+  /** C104a W0-A2: broker wire-auth custody (run-scoped HMAC atoms, never values). */
+  wireAuthCustody?: Readonly<HostWireAuthCustody>
+  /** ABN R6: the broker CSRF binder's pre-redaction, names-only wire binding. */
+  csrfWireBinding?: Readonly<WireCsrfBinding>
   step: {
     arm: string
     method: string

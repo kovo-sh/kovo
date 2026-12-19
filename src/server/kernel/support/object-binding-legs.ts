@@ -18,6 +18,11 @@
  * A fourth leg reads the created-object ledger: the sealed host binding ledger's `containment_edge` observations of the
  * owner chain the node's mint to its containers (child create -> container create -> ...) as ONE `contained_in` claim.
  * Any ambiguity (two containers recorded for one child, a cycle, an exchange the view cannot place) yields no chain.
+ * OB R5: a ledger observation names its owner in host custody space, so it crosses into the kernel only through the
+ * sealed `principals` custody of every exchange it cites (`ledgerOwnerRow`: the observation's owner, the kernel owner's
+ * row, one recorded credential); the same crosswalk names the `ledger_created` and `list_bracketed` mint legs.
+ * A probe path slot before the node that spells the PROBER's own host-attested tenant (distinct from the victim's) is
+ * claimed as `prober_scope` (`proberScopeClaim`): it keys the swapped-scope slot and proves nothing victim-owned.
  *
  * A claimed slot that does not resolve as an ancestor slot of the node in the probe address is dropped before the
  * claims are returned, so the claims always resolve together (`resolveScopedAddress`). Every claim is verified by the
@@ -36,6 +41,7 @@ import { foldIdentityText, objectBindingKey, victimPrivateObjectHandle } from '.
 import { firstSight } from './first-sight.ts'
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import { carriesCanaryBytes } from './canary-bytes.ts'
+import { ledgerBracket, ledgerOwnerRow } from './object-binding-bracket.ts'
 import { canaryAncestors, canaryListed, directScalars } from './object-binding-containment.ts'
 import {
   collectionOf,
@@ -50,7 +56,7 @@ import {
   prgObjectLeg,
 } from './object-binding-prg-legs.ts'
 import type { PrgClaim, PrgLegCase } from './object-binding-prg-legs.ts'
-import { resolveScopedAddress } from './object-binding-scope.ts'
+import { proberScopeClaim, resolveScopedAddress } from './object-binding-scope.ts'
 import { leafVisitor, walkJsonBounded } from './bounded-json-walk.ts'
 import { planesWitnessAbsence } from './plane-decode.ts'
 import type { ContainmentHop, ScopeAnchorClaim, ScopedAddress } from './object-binding-scope.ts'
@@ -215,20 +221,32 @@ function mintedEarlier(c: ObjectBindingLegsCase, mint: BindingExchange): boolean
   return later.length > 0 && later.every(x => surelyBefore(c.view, mint, x))
 }
 
-/** Leg 4: the owner's `containment_edge` chain from the node's mint outward, as ONE claim (`null`: none / ambiguous). */
+/** The sealed ledger's custody case over this legs case (`null`: the input carries no ledger). */
+const custodyCase = (c: ObjectBindingLegsCase) =>
+  c.bindingLedger.kind === 'absent' ? null : { ...c, sealed: c.bindingLedger.ledger }
+
+/**
+ * Leg 4: the owner's `containment_edge` chain from the node's mint outward, as ONE claim (`null`: none / ambiguous).
+ * An edge is the owner's when its child crosses into the kernel as the owner's (`ledgerOwnerRow`); its container must
+ * cross too, else the chain fails closed.
+ */
 function ledgerContainment(c: ObjectBindingLegsCase): ScopeAnchorClaim | null {
-  if (c.bindingLedger.kind === 'absent' || c.nodeMint === null) return null
-  const edges = c.bindingLedger.ledger.entries.flatMap(({ observation: o }) =>
-    o.kind === 'containment_edge' && o.owner === c.owner ? [o] : [],
-  )
+  const k = custodyCase(c)
+  if (k === null || c.nodeMint === null) return null
+  const edges = k.sealed.entries.flatMap(({ observation: o }) => {
+    if (o.kind !== 'containment_edge') return []
+    const child = ledgerOwnerRow(k, o.child, o.owner)?.ref ?? null
+    const container = ledgerOwnerRow(k, o.container, o.owner)?.ref ?? null
+    return child === null ? [] : [{ child, container, containerId: o.containerId }]
+  })
   const hops: ContainmentHop[] = []
   const seen = new Set<AttestedExchangeRef>()
   let child: AttestedExchangeRef = c.nodeMint.ref
   for (;;) {
     const at: AttestedExchangeRef = child
-    const out = edges.filter(e => c.refOf(e.child) === at)
+    const out = edges.filter(e => e.child === at)
     if (out.length === 0) break
-    const next = out.length === 1 ? c.refOf(out[0]!.container) : null
+    const next = out.length === 1 ? out[0]!.container : null
     if (next === null || seen.has(at)) return null
     seen.add(at)
     hops.push({ container: out[0]!.containerId, edge: at })
@@ -258,8 +276,27 @@ export function resolveObjectBindingLegs(c: ObjectBindingLegsCase): readonly Sco
     if (resolveScopedAddress(c.probe.request, c.node, [...scopes, claim]).kind === 'scoped')
       scopes.push(claim)
   }
+  const prober = proberScopeOf(c, scopes)
   const chain = ledgerContainment(c)
-  return chain === null ? scopes : [...scopes, chain]
+  return [...scopes, ...(prober === null ? [] : [prober]), ...(chain === null ? [] : [chain])]
+}
+
+/**
+ * OB R5 Primitive 3: the ONE probe ancestor slot that spells the prober's own host-attested tenant, distinct from the
+ * victim's (the owner rows' tenant), as a `prober_scope` claim that resolves beside `scopes` (`null`: none, or two).
+ */
+function proberScopeOf(
+  c: ObjectBindingLegsCase,
+  scopes: readonly ScopeAnchorClaim[],
+): ScopeAnchorClaim | null {
+  const victim = (c.nodeMint ?? c.shows[0])?.tenant
+  if (victim === undefined) return null
+  const hits = probeAncestorSlots(c).flatMap(s => proberScopeClaim(c.probe, victim, s.folded) ?? [])
+  const claim = hits.length === 1 ? hits[0]! : null
+  return claim !== null &&
+    resolveScopedAddress(c.probe.request, c.node, [...scopes, claim]).kind === 'scoped'
+    ? claim
+    : null
 }
 
 /** How the selected object is tied to the owner (provenance), read from host custody alone. */
@@ -270,6 +307,8 @@ export type BoundObjectLegKind =
   | 'redirect_created'
   /** The sealed binding ledger records the owner's create of the node at `nodeMint` (`owner_create`). */
   | 'ledger_created'
+  /** OB R5: a sealed `bracket_span` on `nodeMint` binds the node through the owner's list creation bracket. */
+  | 'list_bracketed'
   /** The object is an owner-minted container of the node (or the node itself) minted surely before `shows` / the mint. */
   | 'parent_mint'
   /** OB-W2A prep 6: the probe is a slot-free collection read whose served listing holds the node's canary record. */
@@ -335,13 +374,13 @@ function mintLeg(c: ObjectBindingLegsCase): BoundObjectLegKind {
   const mint = c.nodeMint
   if (mint === null) return 'shown_record'
   if (prgCreatesNode(c.view, mint, c.node)) return 'redirect_created'
-  const ledger = c.bindingLedger
-  const created =
-    ledger.kind === 'sealed' &&
-    ledger.ledger.entries.some(
-      ({ observation: o }) =>
-        o.kind === 'owner_create' && o.owner === c.owner && c.refOf(o.create) === mint.ref,
-    )
+  const k = custodyCase(c)
+  if (k === null) return 'shown_record'
+  if (ledgerBracket(k, mint) !== null) return 'list_bracketed'
+  const created = k.sealed.entries.some(
+    ({ observation: o }) =>
+      o.kind === 'owner_create' && ledgerOwnerRow(k, o.create, o.owner)?.ref === mint.ref,
+  )
   return created ? 'ledger_created' : 'shown_record'
 }
 

@@ -392,6 +392,7 @@ export abstract class BrokerH2ExchangeBase extends BrokerExchangeStagesBase {
           redirectPaths: [],
           injectedCsrfHeaderName: csrf?.injectedHeaderName,
           csrfCarriers: csrf?.carriers ?? [],
+          csrfWireBinding: csrf?.wireBinding ?? null,
         })
       },
     }

@@ -33,6 +33,7 @@ import type { Grant, RequestBroker } from './broker.ts'
 import { shouldBlockSessionDestructiveLogout } from './session-destructive-path.ts'
 import { NO_SESSION_END_BODY, sessionEndBodyOf } from './session-end-carriers.ts'
 import { type CsrfWireCarriers, mergeCsrfWireCarriers } from './broker-csrf-wire-binding.ts'
+import type { WireCsrfBinding } from '../../core/ports/kernel-host-ports.ts'
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
 type H1Options = Parameters<RequestBroker['executePreparedHttp']>[4]
@@ -52,6 +53,8 @@ interface H1HopState extends ExchangeHopState {
   injectedCsrfHeaderName: string | undefined
   /** CSRF carriers the binder bound on ANY hop so far (a redirect never erases an earlier hop's token). */
   csrfCarriers: CsrfWireCarriers
+  /** ABN R6: the latest hop's CSRF wire binding (`bindCsrfCarrier`). */
+  csrfWireBinding: WireCsrfBinding | null
   /** Form companions this hop attached; surfaced only when the app rejects the submit. */
   formConsumed: FormTokenConsumedFact | null
   readonly redirectPaths: string[]
@@ -78,6 +81,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
       isCrossOriginHop: false,
       redirectPaths: [],
       csrfCarriers: [],
+      csrfWireBinding: null,
       formConsumed: null,
       stripSensitiveHeaders: false,
       stripEntityHeaders: false,
@@ -320,6 +324,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
     s.hopBody = bound.body
     s.injectedCsrfHeaderName = bound.injectedHeaderName
     s.csrfCarriers = mergeCsrfWireCarriers(s.csrfCarriers, bound.carriers)
+    s.csrfWireBinding = bound.wireBinding
     s.vaultHeaderNames = bound.vaultHeaderNames
     s.formConsumed = bound.formConsumed
 
@@ -514,6 +519,7 @@ export abstract class BrokerH1ExchangeBase extends BrokerH2ExchangeBase {
           redirectPaths: s.redirectPaths,
           injectedCsrfHeaderName: s.injectedCsrfHeaderName,
           csrfCarriers: s.csrfCarriers,
+          csrfWireBinding: s.csrfWireBinding,
         })
       },
     }

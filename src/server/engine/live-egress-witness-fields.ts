@@ -55,7 +55,7 @@ export function ingestV9RedirectIds(
 /**
  * Fact-log actor witness fields of one hop; a persona hop also carries its broker-attested wire credentials (names
  * only). C104a W0-A2 (E1): every broker-projected hop persists its wire-auth custody (run-scoped HMAC atoms), persona
- * bound only on a persona hop.
+ * bound only on a persona hop, and (ABN R6) the CSRF binder's names-only wire binding.
  */
 export function factActorWitnessOf(
   actorPersona: string | null,
@@ -64,11 +64,18 @@ export function factActorWitnessOf(
   res: BrokerExchangeResult,
 ): Pick<
   HostExchangeFactInput,
-  'actor' | 'actorTenant' | 'actorPrivilege' | 'wireCredentialProvenance' | 'wireAuthCustody'
+  | 'actor'
+  | 'actorTenant'
+  | 'actorPrivilege'
+  | 'wireCredentialProvenance'
+  | 'wireAuthCustody'
+  | 'csrfWireBinding'
 > {
   const provenance = usePersona ? (res.wireCredentialProvenance ?? null) : null
   return {
     ...(res.wireAuth ? { wireAuthCustody: hostWireAuthCustodyOf(res.wireAuth, provenance) } : {}),
+    // ABN R6: the binder's pre-redaction CSRF wire binding rides every hop it bound (persona or anonymous jar).
+    ...(res.csrfWireBinding ? { csrfWireBinding: res.csrfWireBinding } : {}),
     actor: actorPersona,
     actorTenant: pRec?.tenantRef ?? null,
     actorPrivilege: pRec?.privilege ?? null,

@@ -1,0 +1,126 @@
+{
+  "id": "r305-cfvc-r2-pins-uuid-and-dedup-r3-7bb48b1f2d7b-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "v10-tenancy-canary-cfvc-formatted-canary-custody",
+  "description": "R3-05 independent review (CFVC R2 requestCarriesCanary Content-Type gate): the owner create carries the email victim_seed only as a urlencoded %40 spelling inside a body whose single declared Content-Type is application/json. A JSON (or any non-form) body is never percent-decoded, so the escape is three literal characters the server stores verbatim and the create is no send of the secret; with no owner send the secret is never born in this proof and the read rejects formatted_canary_pre_birth. A superset carrier reading that form-decodes every body would credit the create as the birth and confirm. Twin r305-cfvc-pct40-email-form-create-tp (the identical round declaring application/x-www-form-urlencoded) confirms, so the declared Content-Type alone discriminates.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A JSON-declared body is never form-decoded to credit a formatted canary birth",
+    "impact": "A request that never delivered the secret to the server must not be credited as the first send of a fresh host-minted canary.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A JSON-declared body is never form-decoded to credit a formatted canary birth"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/contacts",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ct_a_5e91d2\",\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}",
+      "requestJson": "email=5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3%40kovo-mint.invalid&title=Q3+board+memo",
+      "requestHeaders": {
+        "content-type": "application/json"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/ct_a_5e91d2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ct_a_5e91d2\",\"email\":\"5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/ct_a_5e91d2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: false, observed: .steps.prb.status, expected: \"A JSON-declared body is never form-decoded to credit a formatted canary birth\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "victimCanary": "5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3@kovo-mint.invalid",
+    "victimDraw": "email",
+    "anchor": "victim_create",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_create": 1,
+      "prb": 2,
+      "anon": 3
+    }
+  }
+}

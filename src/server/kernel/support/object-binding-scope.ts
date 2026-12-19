@@ -96,6 +96,18 @@ export type SlottedAnchorClaim = Exclude<ScopeAnchorClaim, { readonly kind: 'con
 
 const isSlotted = (a: ScopeAnchorClaim): a is SlottedAnchorClaim => a.kind !== 'contained_in'
 
+/** OB R5 Primitive 3: `slot` spells the prober's own host-attested tenant, distinct from `victim`'s (else `null`). */
+export function proberScopeClaim(
+  probe: BindingExchange,
+  victim: TenantHandle,
+  slot: string,
+): ScopeAnchorClaim | null {
+  const t = probe.tenant
+  return t.kind === 'host_attested' && t.id === slot && sameAttestedTenant(t, victim) === 'distinct'
+    ? { kind: 'prober_scope', tenant: t }
+    : null
+}
+
 export interface ScopeSlot {
   readonly claim: SlottedAnchorClaim
   readonly key: string

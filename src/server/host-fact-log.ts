@@ -20,7 +20,10 @@ import {
 } from './oracle-invariants.ts'
 export type { ArmProvenance, WireCredentialProvenance }
 import { sha256Hex, signHostRecord } from './kernel/invariants/crypto-forgery.ts'
-import type { HostTranscriptEntry as SignedEntry } from './kernel/ir/transcript-entry.ts'
+import type {
+  HostTranscriptEntry as SignedEntry,
+  HydratableEntry,
+} from './kernel/ir/transcript-entry.ts'
 import { creditReading, parseWireJsonText } from './core/json/wire-json.ts'
 import type {
   HostAsyncPollRecord,
@@ -255,6 +258,8 @@ interface HostExchangeCommonFields {
   artifact?: Loose<NonNullable<ScriptProofExchange['artifact']>> | null
   /** C104a W0-A2 (E1): broker wire-auth custody (run-scoped HMAC atoms, never values); absent when unprojected. */
   wireAuthCustody?: Readonly<Ports.HostWireAuthCustody>
+  /** ABN R6: the broker CSRF binder's pre-redaction wire binding (names only); absent when it bound nothing. */
+  csrfWireBinding?: Readonly<Ports.WireCsrfBinding>
 }
 
 export interface HostExchangeFact extends Readonly<HostExchangeCommonFields> {
@@ -419,6 +424,10 @@ const COMMON_EXCHANGE_KEYS = [
   'consumedCapabilityId',
 ] as const
 
+/** ABN R6: broker wire custody projected onto every entry (the fact copies are frozen in `recordExchange`). */
+const HOST_WIRE_BINDING_KEYS = ['wireAuthCustody', 'csrfWireBinding'] as const
+type HostWireBindingKey = (typeof HOST_WIRE_BINDING_KEYS)[number]
+
 const FACT_SCALAR_KEYS = [
   ...COMMON_EXCHANGE_KEYS, // the object-valued ones are re-set (frozen / derived) after the pick in `recordExchange`
   'actorRoleLabel',
@@ -434,6 +443,7 @@ const FACT_SCALAR_KEYS = [
 
 const BASE_ENTRY_KEYS = [
   ...COMMON_EXCHANGE_KEYS,
+  ...HOST_WIRE_BINDING_KEYS,
   'sessionId',
   'hostRedirectCanary',
   'armProvenance',
@@ -1334,6 +1344,7 @@ export class HostFactLog {
       secretMatches: freezeStringList(input.secretMatches),
       artifact: input.artifact ? Object.freeze({ ...input.artifact }) : input.artifact,
       wireAuthCustody: Ports.freezeHostWireAuthCustody(input.wireAuthCustody),
+      csrfWireBinding: Ports.freezeWireCsrfBinding(input.csrfWireBinding),
     })
     this.exchanges.set(exchangeId, fact)
     if (this.signingKey && !fact.hostSignature) {
@@ -1738,6 +1749,10 @@ export class HostFactLog {
       log.recordExchange(
         omitUndefined({
           ...pickKeys(entry, TRANSCRIPT_PASSTHROUGH_KEYS),
+          ...pickKeys(
+            rawEntry as Pick<HydratableEntry, HostWireBindingKey>,
+            HOST_WIRE_BINDING_KEYS,
+          ),
           seq: seqOrIndex(entry.seq, index),
           exchangeId: entry.exchangeId,
           op: entry.op || undefined,

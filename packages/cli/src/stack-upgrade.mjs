@@ -1,0 +1,172 @@
+// `kovo upgrade`: active-scan detection + in-place stack upgrade (pull, recreate, wait for /health).
+import { AGENT_EXIT_CODES, AGENT_SCHEMA_VERSION, emitAgentEnvelope } from './agent-envelope.mjs'
+import { redactText } from './fix-prompt.mjs'
+import {
+  checkHealth, DEGRADED_DOCKER_HINT, degradedDockerRemediation, describeHealth, listWorkspace, normalizeServerUrl, resolveConnection,
+  resolveHome,
+} from './rpc.mjs'
+import { maybePrintUpdateHint } from './stack-release.mjs'
+import {
+  assertDockerPreflights, compose, composeUpFailure, dockerFailure, materializeStack, pullStackImages, readContainerSessionToken,
+  renderPinFile, requireStack, resolveStackConfig, runCompose, stackPaths, waitForHealth, writeAtomic, writeState,
+} from './stack.mjs'
+import { CliError, isNonTerminalRunStatus, parseIntOption, readState } from './util.mjs'
+import { DEFAULT_IMAGE_TAG } from './version.mjs'
+
+function activeRuns(workspace) {
+  const seen = new Map()
+  for (const run of [...workspace.recentRuns, ...workspace.projects.map(p => p?.latestRun)]) {
+    if (run && typeof run.id === 'string' && isNonTerminalRunStatus(run.status)) seen.set(run.id, { id: run.id, status: run.status })
+  }
+  return [...seen.values()]
+}
+
+/**
+ * Ask the running server whether any scan has not finished (running, queued, waiting, paused, budget-paused).
+ * A stopped stack reports `{ reachable: false }`, and an unauthenticated/failed lookup reports
+ * `{ checked: false, reason }`. An insecure or malformed session.json throws, as everywhere else in the CLI.
+ * Session: KOVO_TOKEN > saved session.json for this URL > the container's local session (local stack).
+ */
+export async function detectActiveScans(ctx, config, flags = {}) {
+  let conn
+  try {
+    conn = flags.url ? { url: normalizeServerUrl(flags.url), origin: normalizeServerUrl(flags.url) } : { url: config.url, origin: config.origin }
+  } catch (error) {
+    return { reachable: false, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
+  }
+  const health = await checkHealth(ctx, conn, { timeoutMs: 3_000 })
+  if (!health.ok) return { reachable: false, checked: true, reason: 'not running', active: [] }
+  let token = resolveConnection(ctx, { url: conn.url, home: config.home }).token
+  if (!token && !flags.url) {
+    try {
+      token = await readContainerSessionToken(ctx, config)
+    } catch {
+      token = undefined
+    }
+  }
+  if (!token) return { reachable: true, checked: false, reason: 'not signed in', active: [] }
+  try {
+    const workspace = await listWorkspace(ctx, { ...conn, token })
+    return { reachable: true, checked: true, active: activeRuns(workspace) }
+  } catch (error) {
+    return { reachable: true, checked: false, reason: redactText(error?.message ?? error, { max: 200 }), active: [] }
+  }
+}
+
+/**
+ * `kovo upgrade`: refuse while scans are active (unless --force), refresh the CLI-managed stack files
+ * (compose + seccomp; `.env`, compose.override.yml, and Docker volumes are never touched), always pull
+ * the pinned kovo + kovo-worker images, recreate the containers with `docker compose up -d`, and wait
+ * for /health. Kovo never updates itself from inside the container.
+ */
+export async function cmdUpgrade(ctx, flags) {
+  if (!flags.json) return upgradeStack(ctx, flags)
+  const started = ctx.now()
+  const envelope = (status, data, remediation) => ({
+    schemaVersion: AGENT_SCHEMA_VERSION,
+    command: 'upgrade',
+    status,
+    exitCode: AGENT_EXIT_CODES[status],
+    data,
+    warnings: [],
+    remediation,
+    telemetry: { durationMs: Math.max(0, Math.floor(ctx.now() - started)), runId: null },
+  })
+  let summary
+  try {
+    summary = await upgradeStack(ctx, flags)
+  } catch (error) {
+    if (!(error instanceof CliError)) throw error
+    const status = error.exitCode === 8 ? 'usage' : error.exitCode === 4 ? 'env_missing' : 'error'
+    const message = redactText(error.message)
+    const fixes = error.hint ? [{ code: 'next_step', message: redactText(error.hint), command: null }] : []
+    return emitAgentEnvelope(envelope(status, { message }, fixes), { write: ctx.write })
+  }
+  const message = `Kovo ${summary.healthy ? 'upgraded' : 'upgrading'} to ${summary.tag}.`
+  return emitAgentEnvelope(envelope('ok', { ...summary, message }, []), { write: ctx.write })
+}
+
+/** Upgrade in place; with `--json` the caller wraps the returned summary in a `kovo.agent/v1` envelope. */
+async function upgradeStack(ctx, flags) {
+  const home = resolveHome(ctx, flags.dir)
+  const config = resolveStackConfig(ctx, home, flags, { forUp: true })
+  const timeoutSec = parseIntOption('timeout', flags.timeout ?? '180', { min: 1, max: 3600 })
+  const log = flags.json ? () => {} : ctx.err
+  requireStack(config)
+  const previousTag = readState(home).tag ?? null
+
+  const version = await runCompose(ctx, config, ['version', '--short'], { cwd: ctx.cwd })
+  if (version.code !== 0) throw dockerFailure('`docker compose version`', version)
+  await assertDockerPreflights(ctx, config)
+
+  const scans = await detectActiveScans(ctx, config, flags)
+  // Fail closed: an unchecked running server is treated like one with active scans.
+  const unchecked = scans.reachable && !scans.checked
+  if (scans.active.length) {
+    if (!flags.force) {
+      throw new CliError('Active scan(s) in progress — wait until they finish or re-run with --force', {
+        hint: `${scans.active.length} run(s) ${scans.active.map(r => `${r.id} (${r.status})`).join(', ')}. Upgrading restarts Kovo and interrupts them.`,
+      })
+    }
+    log(`[kovo] --force: upgrading with ${scans.active.length} active scan(s); they will be interrupted.`)
+  } else if (unchecked) {
+    if (!flags.force) {
+      throw new CliError(`Could not check for active scans (${scans.reason}) — refusing to restart a running Kovo`, {
+        hint: 'Run `kovo login` (or set KOVO_TOKEN) so the CLI can check, or re-run with --force to upgrade anyway.',
+      })
+    }
+    log(`[kovo] --force: upgrading without an active-scan check (${scans.reason}); any running scan will be interrupted.`)
+  }
+
+  if (!flags.tag) await maybePrintUpdateHint(ctx, flags, DEFAULT_IMAGE_TAG)
+
+  const files = materializeStack(home, { now: ctx.now })
+  for (const backup of files.backups) log(`[kovo] Backed up your edited stack file to ${backup}`)
+  writeAtomic(stackPaths(home).pin, renderPinFile(config))
+  writeState(home, { tag: config.tag, port: config.port, bind: config.bind, project: config.project, kovoImage: config.kovoImage, workerImage: config.workerImage })
+
+  const pulled = await pullStackImages(ctx, config, { ...flags, pull: true })
+  log(`[kovo] Recreating containers in ${home} (data volumes kept) ...`)
+  const up = await compose(ctx, config, ['up', '-d', '--no-build', '--remove-orphans'])
+  if (up.code !== 0) throw await composeUpFailure(up)
+
+  let healthy = null
+  if (flags.wait !== false) {
+    log(`[kovo] Waiting for ${config.url}/health (timeout ${timeoutSec}s) ...`)
+    const health = await waitForHealth(ctx, { url: config.url, origin: config.origin }, timeoutSec)
+    if (!health.ok) {
+      const last = describeHealth(health)
+      if (health.degraded) {
+        throw new CliError(`Kovo ${config.tag} started but its Docker engine is unavailable (${last}).`, {
+          hint: `${DEGRADED_DOCKER_HINT} Then run: ${degradedDockerRemediation(flags.dir).command}`,
+        })
+      }
+      throw new CliError(`Kovo did not become healthy within ${timeoutSec}s after upgrading to ${config.tag} (last: ${last}).`, {
+        hint: 'Inspect `kovo logs --service kovo`; roll back with `kovo upgrade --tag <previous tag>`.',
+      })
+    }
+    healthy = true
+  }
+
+  const summary = {
+    dir: home,
+    url: config.origin,
+    from: previousTag,
+    tag: config.tag,
+    kovoImage: config.kovoImage,
+    workerImage: config.workerImage,
+    pulled,
+    files,
+    healthy,
+    activeScans: { checked: scans.checked, count: scans.active.length },
+    forced: Boolean(flags.force && (scans.active.length || unchecked)),
+  }
+  if (flags.json) return summary
+  ctx.out('')
+  ctx.out(`  ${healthy ? 'Upgraded' : 'Upgrading'} Kovo to ${config.tag}${previousTag && previousTag !== config.tag ? ` (from ${previousTag})` : ''}`)
+  ctx.out(`  URL        : ${config.origin}${healthy ? '' : '  (starting — check `kovo status`)'}`)
+  ctx.out(`  Images     : ${config.kovoImage}, ${config.workerImage}`)
+  ctx.out(`  Stack dir  : ${home} (.env and data volumes kept)`)
+  ctx.out('')
+  return 0
+}

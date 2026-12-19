@@ -23,6 +23,10 @@ import {
   labEgressPreambleHeaderLine,
   registerWatchedRunSecret,
 } from '../src/server/boundary/transport/canary-broker-egress-capture.ts'
+import type {
+  HostWireAuthCustody,
+  WireBindingHmac,
+} from '../src/server/core/ports/kernel-host-ports.ts'
 import type { RuntimeHttpRequest } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import type { HostFactLog } from '../src/server/host-fact-log.ts'
 import '../src/server/storage/oob-relay.ts'
@@ -85,8 +89,15 @@ let runId = ''
 let callbackContainer = 'c1'
 const notes = new Map<string, { owner: string; body: string }>()
 
+/**
+ * One strictly increasing host clock for send spans, broker receipts and the watch close: a sub-millisecond loopback
+ * on a raw wall clock can tie a strict kernel `before` (control end = probe send) and flake as a control-window reject.
+ */
+let lastHostMs = 0
+const hostNow = (): number => (lastHostMs = Math.max(Date.now(), lastHostMs + 1))
+
 before(async () => {
-  broker = new CanaryBroker()
+  broker = new CanaryBroker({ now: hostNow })
   await broker.startListener({ host: '127.0.0.1', port: 0 })
   target = createServer((req, res) => {
     let raw = ''
@@ -144,13 +155,24 @@ after(async () => {
   broker.closeOob()
 })
 
+/** The broker's persona-vault custody of a hop sent as `persona` (its bearer atom, persona-bound like the real broker). */
+const vaultCustodyOf = (persona: string): HostWireAuthCustody => {
+  const atom = createHash('sha256').update(`atom:${persona}`).digest('hex') as WireBindingHmac
+  return {
+    wireCredentialAtoms: [{ carrier: 'header', name: 'authorization', valueHmac: atom }],
+    setCookieTransitions: [],
+    livenessAblatedAtomHmac: null,
+    hostPersonaBinding: { kind: 'persona', personaHandle: persona, atomHmacs: [atom] },
+  }
+}
+
 /** Loopback send recording every hop (persona bearer credential, host start / duration) into `factLog`. */
 function loopbackSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
   let seq = 0
   return async (persona: string, req: RuntimeHttpRequest, signal: AbortSignal) => {
     const url = new URL(req.url)
     const headers = { ...(req.headers ?? {}), authorization: `Bearer token-${persona}` }
-    const startedAt = Date.now()
+    const startedAt = hostNow()
     const res = await fetch(url, {
       method: req.method,
       headers,
@@ -178,9 +200,13 @@ function loopbackSend(factLog: HostFactLog): CodingProveHostOptions['send'] {
         body,
         bodyPreview: body,
         bodyTruncated: false,
-        durationMs: Date.now() - startedAt,
+        durationMs: hostNow() - startedAt,
       } as never,
-      { actorTenant: TENANT[persona] ?? null, startedAt },
+      {
+        actorTenant: TENANT[persona] ?? null,
+        startedAt,
+        wireAuthCustody: vaultCustodyOf(persona),
+      },
     )
     return {
       status: res.status,
@@ -210,7 +236,7 @@ async function proveEgress(
     ...{ send: recording.send, evidence: recording.evidence, kernel: createProveHostKernel() },
     ...{ endSession: NO_SESSION_JARS, getRoleDenialWitnesses: NO_ROLE_DENIAL_WITNESSES },
     redeemedTokens: NO_REDEEMED_TOKEN_BROKER,
-    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope),
+    oobCustody: bindBrokerOobCustody(broker, runId, targetOrigin, scope, hostNow),
     guardAnchors: { kind: 'unavailable', reason: 'test_no_source_repo' },
     sourceRepo: { kind: 'unavailable', reason: 'test_no_source_repo' },
     kernelSnapshots: { kind: 'unavailable', reason: 'test_no_kis_store' },

@@ -101,6 +101,11 @@ export interface BatchDispatch {
   /** Stop answering WANTs (fail-fast: the gate already failed). */
   stop(): void
   /**
+   * Answer every later WANT with END and hand out no more batches (a sibling's conclusive test failure): running
+   * shards finish their head + claimed batches and exit on their own, so their failures are reported too.
+   */
+  drain(): void
+  /**
    * A late-joining shard (index = ledgers.length): dequeues the next tail batch as its static head (`--shard-files`)
    * and opens its ledger. Null (nothing attached) when the queue is empty or dispatch stopped. Heads + finished
    * batches stay an exact cover: the head left the queue here and is counted with that shard's files.
@@ -130,6 +135,7 @@ export function createBatchDispatch(
   })
   const ledgers: ShardLedger[] = members.map(ledger)
   let stopped = false
+  let draining = false
   const inflight: Promise<void>[] = []
   const lose = (l: ShardLedger, why: string) => void (l.lost ??= why)
 
@@ -149,7 +155,7 @@ export function createBatchDispatch(
     if (!extra.endsWith(`/.kovo/gate-batches/${s.token}`))
       return lose(l, `WANT ${n} inbox ${extra} is not its gate-batches/${s.token}`)
     l.want = n + 1
-    const next = queue.shift() ?? null
+    const next = draining ? null : (queue.shift() ?? null)
     if (next) l.claimed.push({ n, files: next })
     const t0 = performance.now()
     inflight.push(
@@ -185,8 +191,9 @@ export function createBatchDispatch(
     ledgers,
     pending: () => queue,
     stop: () => void (stopped = true),
+    drain: () => void (draining = true),
     attach(shard) {
-      if (stopped || queue.length === 0) return null
+      if (stopped || draining || queue.length === 0) return null
       const head = queue.shift() as string[]
       members.push(shard)
       ledgers.push(ledger())

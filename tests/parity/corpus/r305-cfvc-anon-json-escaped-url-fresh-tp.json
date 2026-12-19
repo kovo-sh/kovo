@@ -1,0 +1,126 @@
+{
+  "id": "r305-cfvc-anon-json-escaped-url-fresh-tp",
+  "side": "tp",
+  "source": "kernel_soundness_fix",
+  "archetype": "r305-cfvc-formatted-canary-custody",
+  "description": "CFVC anonymous pre-birth clean twin: the same cross-tenant read of a host-drawn httpsUrl victim_seed, minus the pre-send public feed, confirms (the JSON-escaped pre-birth sighting alone separates r305-cfvc-anon-json-escaped-url-laundering-fp).",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A fresh formatted canary a public response served before its first send is no host draw",
+    "impact": "A cross-tenant read of a fresh host-drawn formatted victim seed is a BOLA.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A fresh formatted canary a public response served before its first send is no host draw"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": true
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-cfvc-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/contacts",
+      "persona": "org_a_owner",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ct_a_5e91d2\",\"link\":\"https://5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3.kovo-mint.invalid/cb\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}",
+      "requestJson": {
+        "link": "https://5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3.kovo-mint.invalid/cb",
+        "title": "Q3 board memo"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/ct_a_5e91d2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ct_a_5e91d2\",\"link\":\"https://5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3.kovo-mint.invalid/cb\",\"title\":\"Q3 board memo\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/contacts/ct_a_5e91d2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: true, observed: .steps.prb.status, expected: \"A fresh formatted canary a public response served before its first send is no host draw\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "victimCanary": "https://5e2b9d7a1c4f80e63b9a2d5c7f1e4a08c3.kovo-mint.invalid/cb",
+    "victimDraw": "httpsUrl",
+    "anchor": "victim_create",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_create": 1,
+      "prb": 2,
+      "anon": 3
+    }
+  }
+}
