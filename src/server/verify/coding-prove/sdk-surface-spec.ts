@@ -442,12 +442,13 @@ const SUPPORT_DECLARATIONS = `
 type KovoMintHandle = string
 interface KovoHttpOptions {
   method?: string; headers?: Record<string, string | number | boolean>
-  query?: Record<string, string | number | boolean> | URLSearchParams
+  query?: Record<string, string | number | boolean> | URLSearchParams | FormData
   cookies?: Record<string, string | number | boolean>
   /** Exactly one body carrier: body | json | form | bodyBase64 | multipart. A non-string \`body\` is encoded by the host:
-   *  URLSearchParams as a form, Uint8Array / Blob / FormData as bytes, any other object as JSON. */
+   *  URLSearchParams url-encoded, FormData as multipart/form-data, Uint8Array / Blob as bytes, other objects as JSON. */
   body?: string | number | boolean | object; json?: unknown
-  form?: Record<string, string | number | boolean> | URLSearchParams
+  /** Url-encoded; a FormData sends its text entries (empty file inputs skipped; a File throws: use \`body\`). */
+  form?: Record<string, string | number | boolean> | URLSearchParams | FormData
   bodyBase64?: string
   multipart?: ReadonlyArray<{ name: string; value?: string; base64?: string; filename?: string; contentType?: string }>
   /** Do not send the target Origin header. */
@@ -552,8 +553,6 @@ type KovoBrowserStep =
   | { kind: 'waitForSelector'; selector: string; timeoutMs?: number }
   | { kind: 'waitForXhr'; urlPattern?: string; timeoutMs?: number }
   | { kind: 'navigate'; url: string; timeoutMs?: number }
-  /** Genuine top-level \`<form method="post">\` navigation Chromium submits from the current visit-origin page. */
-  | { kind: 'formPost'; url: string; fields: Record<string, string>; timeoutMs?: number }
   /** In-memory upload into one \`<input type="file">\` (basename names; utf8 text or canonical base64 bytes). */
   | {
       kind: 'setInputFiles'; selector: string; timeoutMs?: number

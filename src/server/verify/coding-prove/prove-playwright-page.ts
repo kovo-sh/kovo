@@ -46,7 +46,7 @@ import { HOP_LEASE_ONLY } from '../../boundary/browser/wire-tap.ts'
 import { UNGUARDED_REQUESTS } from '../../boundary/browser/wire-tap-request-guard.ts'
 import { assertNever } from '../../../shared/run-status.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
-import { browserInputFilesOf } from './prove-browser.ts'
+import { browserInputFilesOf } from './prove-form-carriers.ts'
 import type { ProveBrowserBinding } from './prove-host-core.ts'
 import type { ProveRoundQuiesceOf } from './prove-round-quiesce.ts'
 import {
@@ -421,8 +421,13 @@ function locatorOf(l: ScopedLiveLocator, io: PageIo, site: ActionSite): KovoLoca
   const values = (v: unknown): string[] =>
     (Array.isArray(v) ? v : [v]).map(x => io.text(x, 'selectOption value'))
   const files = (f: unknown) =>
-    browserInputFilesOf(Array.isArray(f) ? f : [f], 'setInputFiles files', FILES_USAGE, s =>
-      io.text(s, 'setInputFiles file'),
+    browserInputFilesOf(
+      Array.isArray(f) ? f : [f],
+      'setInputFiles files',
+      problem => {
+        throw new ProveSandboxApiMisuseError(problem, FILES_USAGE)
+      },
+      s => io.text(s, 'setInputFiles file'),
     )
   const act = (verb: string, ...args: unknown[]) => recordArmActionTranscript(site, verb, args)
   return Object.freeze({
