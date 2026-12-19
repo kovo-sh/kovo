@@ -84,7 +84,7 @@ import { accessSync, closeSync, constants as fsConstants, existsSync, mkdirSync,
 import { tmpdir, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { kovoStateDir } from './sync-priorities.mjs'
+import { resolveKovoStateDir } from './lib/kovo-state-dir.mts'
 import { buildScopeArgs, createMemCap, DEFAULT_WORKER_MEM_MAX, memCapToken, MEM_TIERS, OOM_EXIT_CODE, parseMemSize, resolveMemCapConfig, WORKERS_SLICE } from './lib/worker-memcap.mjs'
 import { HEAVY_WORKER_MEM_MAX, HIGH_RAM_HOST_BYTES, HIGH_RAM_WORKER_MEM_MAX, resolveDefaultWorkerMemMax } from './lib/worker-memcap.mjs'
 import { checkpointWorktree, WORKTREE_CHECKPOINT_EXCLUDES } from './lib/kovo-dispatch-timeout-rescue.mjs'
@@ -775,7 +775,7 @@ export function resolveWorkerLogPath({ opts = {}, worktree, branch = null, env =
   let dir = env?.KOVO_DISPATCH_LOG_DIR?.trim()
   if (!dir) {
     const hermetic = (env?.NODE_TEST_CONTEXT || process.env.NODE_TEST_CONTEXT) && !env?.KOVO_STATE_DIR
-    dir = hermetic ? join(tmpdir(), `kovo-${WORKER_LOG_DIRNAME}`) : join(kovoStateDir(env ?? {}), WORKER_LOG_DIRNAME)
+    dir = hermetic ? join(tmpdir(), `kovo-${WORKER_LOG_DIRNAME}`) : join(resolveKovoStateDir(env ?? {}), WORKER_LOG_DIRNAME)
   }
   const named = workerLogLabel({ mode: opts.mode, branch: branch !== 'HEAD' ? branch : null, stream: workerStreamName(env) })
   const label = String(named || basename(worktree ?? 'worker')).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 80) || 'worker'

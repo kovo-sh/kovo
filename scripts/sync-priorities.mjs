@@ -11,7 +11,7 @@
  * otherwise (legacy hand-curated mode) this sync never touches it. Completed / closed-`Status:`
  * plans go to `priorities-archive.md` via `--archive-completed`. Back-compat: an explicit `--out` file that already carries
  * `<!-- AUTO:LIVE-START --> ... <!-- AUTO:LIVE-END -->` markers has only that block spliced.
- * Writes are atomic (`<file>.tmp.<pid>` + chmod 0600 + rename). $0 LLM, zero deps.
+ * Writes are atomic (`lib/atomic-write.mts`: temp + chmod 0600 + rename). $0 LLM, zero deps.
  * Triggered by `merge-stream.sh` (after a PASS fast-forward) and `dispatch-worker.mjs`
  * (worker start/exit). Never fails its caller: errors go to stderr and the CLI exits 0.
  * Worktree `git status` fan-out is bounded (<= 8 in flight) and cached by HEAD/index stat fingerprint in
@@ -29,20 +29,34 @@
  *      Section 1 real-world recall lives in scripts/lib/north-star-recall.mts).
  */
 import { execFile } from 'node:child_process'
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { writeFileAtomic } from './lib/atomic-write.mts'
 import { envLayoutPath, resolveLocalPath } from './lib/kovo-paths.mts'
-import { resolveKovoStatePath, resolveMergeTrainQueueDir } from './lib/kovo-state-dir.mts'
+import {
+  resolveKovoStateDir as kovoStateDir,
+  resolveKovoStatePath,
+  resolveMergeTrainQueueDir,
+} from './lib/kovo-state-dir.mts'
+import {
+  ARCHIVE_TITLE,
+  CLOSED_STATUS_RE,
+  hasLiveMarkers,
+  LIVE_END,
+  LIVE_START,
+  stripLiveBlock,
+} from './lib/live-block.mts'
+import {
+  FINISHED_PRUNE_MS,
+  pidAlive,
+  readJson,
+  reconcileRegistry,
+  STALE_PRUNE_MS,
+  SYNC_PRIORITIES_REPO_ENV,
+  underTestRunner,
+} from './lib/worker-registry.mjs'
 import {
   ORG_BENCH_SCOREBOARD,
   readGate0Ceiling,
@@ -57,33 +71,18 @@ import {
   worktreeDirtyStates,
 } from './lib/sync-priorities-wt-cache.mts'
 import { readLiveRegistry, scanProcesses, spawnRunner } from './fleet-gc.mts'
-import {
-  RECALL_FUNNEL_SNAPSHOT,
-  readRecallFunnelSnapshot,
-  renderRecallFunnelLines,
-} from './recall-cliff-detector.mts'
+import { renderRecallFunnelLines } from './lib/recall-funnel-render.mts'
+import { RECALL_FUNNEL_SNAPSHOT, readRecallFunnelSnapshot } from './lib/recall-funnel-snapshot.mts'
 
-export const LIVE_START = '<!-- AUTO:LIVE-START -->'
-export const LIVE_END = '<!-- AUTO:LIVE-END -->'
 /** Quarantine entries expiring before this date are the kernel-verdict burn-down set. */
 export const KERNEL_EXPIRY_CUTOFF = '2026-12-20'
-/** A `running` entry whose PID is dead is shown as stale, then pruned after 15 minutes. */
-export const STALE_PRUNE_MS = 15 * 60 * 1000
-/** Finished (`done`/`handoff`/`failed`) entries are pruned after 2 hours. */
-export const FINISHED_PRUNE_MS = 2 * 60 * 60 * 1000
 export const RECENT_MERGES = 8
 /** `handoff` / `failed` workers stay visible in the streams table for this long after finishing. */
 export const ACTIVE_FINISHED_MS = 24 * 60 * 60 * 1000
 export const LIVE_STATUS_TITLE = '# Kovo Live Status'
-/** A `Status: <closed>` line closes a plan section (same grammar as parallel-pulse + next-council-ledger). */
-export const CLOSED_STATUS_RE =
-  /^\s*status\s*:\s*\**\s*(done|closed|complete|completed|superseded|abandoned|cancell?ed)\b/i
 const REF_FORMAT = '%(refname:short)%09%(committerdate:unix)%09%(ahead-behind:main)%09%(objectname)'
 const DEFAULT_REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
-export function kovoStateDir(env = process.env) {
-  return resolveLocalPath('state', { node: null, env })
-}
 export function defaultPaths(env = process.env) {
   const state = kovoStateDir(env)
   const gate = resolveKovoStatePath('gate', env) // the merge-train state dir (main-red.lock), one resolver
@@ -94,65 +93,24 @@ export function defaultPaths(env = process.env) {
   }
 }
 
-export function readJson(path) {
-  try {
-    return JSON.parse(readFileSync(path, 'utf8'))
-  } catch {
-    return null
-  }
-}
-
-/** Atomic write: `<file>.tmp.<pid>` (mode 0600) then rename, so readers never see a partial file. */
-export function writeFileAtomic(path, text) {
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
-  const tmp = `${path}.tmp.${process.pid}`
-  try {
-    writeFileSync(tmp, text, { mode: 0o600 })
-    chmodSync(tmp, 0o600)
-    renameSync(tmp, path)
-  } catch (err) {
-    rmSync(tmp, { force: true })
-    throw err
-  }
-}
-
-export function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    return err?.code === 'EPERM'
-  }
-}
-
-/**
- * Normalize a registry object: dead `running` PIDs become `exited (stale pid)` (pruned after
- * STALE_PRUNE_MS); finished entries are pruned after FINISHED_PRUNE_MS. Pure given `isAlive`.
- */
-export function reconcileRegistry(raw, { now = Date.now(), isAlive = pidAlive } = {}) {
-  const src =
-    raw && typeof raw === 'object' && raw.workers && typeof raw.workers === 'object'
-      ? raw.workers
-      : {}
-  const workers = {}
-  for (const [key, entry] of Object.entries(src)) {
-    if (!entry || typeof entry !== 'object') continue
-    const e = { ...entry }
-    const touched = Date.parse(e.finishedAt ?? e.updatedAt ?? e.startedAt ?? '') || 0
-    if (e.status === 'running' && !e.finishedAt && !isAlive(e.pid)) {
-      if (now - touched > STALE_PRUNE_MS) continue
-      e.status = 'exited (stale pid)'
-    } else if (
-      e.status !== 'running' &&
-      e.status !== 'exited (stale pid)' &&
-      now - touched > FINISHED_PRUNE_MS
-    ) {
-      continue
-    }
-    workers[key] = e
-  }
-  return { version: 1, workers }
+// Leaf primitives (atomic write, state dir, LIVE-block grammar, worker-registry reconcile) live in kernel-free
+// `lib/` modules so their importers never load this module's graph; re-exported here for existing callers.
+export {
+  ARCHIVE_TITLE,
+  CLOSED_STATUS_RE,
+  FINISHED_PRUNE_MS,
+  hasLiveMarkers,
+  kovoStateDir,
+  LIVE_END,
+  LIVE_START,
+  pidAlive,
+  readJson,
+  reconcileRegistry,
+  STALE_PRUNE_MS,
+  stripLiveBlock,
+  SYNC_PRIORITIES_REPO_ENV,
+  underTestRunner,
+  writeFileAtomic,
 }
 
 /** Extract the canonical KERNEL_TEST_RE from scripts/test-tiers.ts (single source of truth). */
@@ -192,12 +150,6 @@ export function summarizeQuarantine(q, { kernelRe = null, cutoff = KERNEL_EXPIRY
     maxTotal: q?.maxQuarantinedCases ?? null,
     maxKernel: q?.maxKernelVerdictQuarantinedCases ?? null,
   }
-}
-
-/** Replace only the fenced block; prepend it when the file is empty or lacks markers. */
-export function hasLiveMarkers(text) {
-  const s = String(text ?? '').indexOf(LIVE_START)
-  return s >= 0 && String(text).indexOf(LIVE_END, s + LIVE_START.length) >= 0
 }
 
 /** Full standalone `live-status.md` document (no markers, nothing curated). */
@@ -494,19 +446,6 @@ export async function syncPriorities(opts = {}) {
   return { out, wrote: true, wtStatus: data.wtStatus }
 }
 
-export const ARCHIVE_TITLE = '# Kovo Priorities Archive'
-
-/** Remove a legacy fenced AUTO:LIVE block (and its surrounding blank lines) from curated text. */
-export function stripLiveBlock(text) {
-  const src = String(text ?? '')
-  if (!hasLiveMarkers(src)) return src
-  const s = src.indexOf(LIVE_START)
-  const e = src.indexOf(LIVE_END, s + LIVE_START.length) + LIVE_END.length
-  const head = src.slice(0, s).replace(/\s+$/, '')
-  const tail = src.slice(e).replace(/^\s+/, '')
-  return head && tail ? `${head}\n\n${tail}` : head || tail
-}
-
 /**
  * Split curated markdown into `## ...` (level <= 2) sections, ignoring headings inside code
  * fences. Plan sections are complete when an `Exit Gate` checklist item is `[x]` and no
@@ -593,20 +532,6 @@ export async function renderPlansIfPresent({
     stderr.write(`[sync-priorities] plans.json render skipped: ${err?.message ?? err}\n`)
     return null
   }
-}
-
-/** Env var naming the repo a test-context registry sync may inspect (passed through as `--repo`). */
-export const SYNC_PRIORITIES_REPO_ENV = 'KOVO_SYNC_PRIORITIES_REPO'
-
-/**
- * True under the `node --test` runner: NODE_TEST_CONTEXT (per-file child processes) or, for this process's
- * own env, a `--test` execArgv (`--test-isolation=none` batches set no NODE_TEST_CONTEXT).
- */
-export function underTestRunner(
-  env = process.env,
-  execArgv = env === process.env ? process.execArgv : [],
-) {
-  return !!env.NODE_TEST_CONTEXT || execArgv.some(a => a === '--test' || a.startsWith('--test='))
 }
 
 export function parseCliArgs(argv) {

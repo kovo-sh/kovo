@@ -12,7 +12,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { writeFileAtomic } from '../sync-priorities.mjs'
+import { writeFileAtomic } from './atomic-write.mts'
 
 /** Per-shard no-output stall watchdog: any stdout/stderr chunk resets it. */
 export const STALL_TIMEOUT_SEC = 300

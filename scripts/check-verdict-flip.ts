@@ -25,6 +25,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   isParityCorpusFile,
   parseUnifiedDiff,
+  readProtectedPathspecDiff,
   resolveCommitBaseRef,
   type ParsedDiffFile,
 } from './check-contract-change.ts'
@@ -479,6 +480,12 @@ function detectKernelTestHits(fileEntry: ParsedDiffFile, meta: DiffFileMeta | un
   return hits
 }
 
+/** Every path `detectVerdictFlips` can hit: parity corpus JSON or a `tests/` `.test.ts` suite. */
+function isVerdictFlipDiffPath(relPath: string): boolean {
+  const norm = normalizePath(relPath)
+  return isParityCorpusFile(norm) || (norm.startsWith('tests/') && norm.endsWith('.test.ts'))
+}
+
 export function detectVerdictFlips(
   diffText: string,
   opts: { rootDir?: string; taggedKernelFiles?: ReadonlySet<string> } = {},
@@ -606,11 +613,16 @@ export function checkVerdictFlipRepo(opts: CheckVerdictFlipRepoOptions = {}): Ve
   for (const sha of targetShas) {
     const commitMessage = gateGitRead(rootDir, ['show', '-s', '--format=%B', sha])
     const subject = commitMessage.split(/\r?\n/).find(l => l.trim().length > 0)?.trim() ?? ''
-    const diffText = gateGitRead(rootDir, [
-      '-c', 'diff.mnemonicPrefix=false',
-      '-c', 'diff.noprefix=false',
-      'show', '--no-ext-diff', '--first-parent', '-m', '--format=', '--unified=3', sha,
-    ])
+    // Pathspec diffing: only parity-corpus JSON and `tests/` `.test.ts` suites can carry verdict-flip hits.
+    const diffText = readProtectedPathspecDiff(rootDir, {
+      nameStatusArgs: ['show', '--name-status', '-z', '--first-parent', '-m', '--format=', sha],
+      diffArgs: [
+        '-c', 'diff.mnemonicPrefix=false',
+        '-c', 'diff.noprefix=false',
+        'show', '--no-ext-diff', '--first-parent', '-m', '--format=', '--unified=3', sha,
+      ],
+      isProtected: isVerdictFlipDiffPath,
+    })
     const changedFiles = listLines(['diff-tree', '--no-commit-id', '--name-only', '-r', '--first-parent', '-m', sha])
     const input = { sha, subject, commitMessage, diffText, changedFiles, rootDir }
     const first = evaluateVerdictFlipCommit(input)

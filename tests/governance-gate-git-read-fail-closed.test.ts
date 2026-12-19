@@ -5,6 +5,8 @@
  * kernel verdict edit) used to be scanned as an EMPTY diff, so an un-trailered verdict flip or tunable
  * edit passed. Real-process twins: the oversized repo must exit `GATE_GIT_READ_FAILED_EXIT` with a
  * `git read failed:` message; the clean twin (same edit, no oversized file) keeps today's exit-1 verdict.
+ * The oversized file sits on a path the gate inspects (pathspec diffing skips uninspected paths, so an
+ * oversized file elsewhere no longer overflows: `tests/gate-pathspec-diff.test.ts`).
  */
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -76,7 +78,7 @@ for (const oversized of [false, true]) {
       KERNEL_TEST,
       "import assert from 'node:assert/strict'\nassert.equal(res.confirmed, false)\n",
     )
-    if (oversized) write('tests/fixtures/cassette.txt', oversizedText())
+    if (oversized) write('tests/cassette-replay.test.ts', oversizedText())
     commit('test: re-record cassette')
     const res = runGate(VERDICT_FLIP, repo, 'main')
     if (oversized) {
@@ -95,7 +97,7 @@ for (const oversized of [false, true]) {
   test(`check-contract-change: un-trailered tunable edit — ${label}`, t => {
     const { repo, write, commit } = makeRepo(t)
     write(TUNABLE, 'export const MAX_WIDGET_ROWS = 50\n')
-    if (oversized) write('tests/fixtures/cassette.txt', oversizedText())
+    if (oversized) write('src/server/cassette-table.ts', oversizedText())
     commit('feat: widen widget rows')
     const res = runGate(CONTRACT_CHANGE, repo, 'main')
     if (oversized) {
