@@ -210,9 +210,13 @@ test('defaultReview: the second review runs on the reused worktree at exactly it
       ...{ tier: 'opus', repo: f.repo, baseSha, headSha },
       ...{ queueFile: join(f.dir, 'queue.json'), signal: null },
     })
-  const h1 = f.commit('one', () => writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 1\n'))
+  const h1 = f.commit('one', () =>
+    writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 1\n'),
+  )
   assert.equal((await review(f.base, h1)).verdict, 'PASS')
-  const h2 = f.commit('two', () => writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 2\n'))
+  const h2 = f.commit('two', () =>
+    writeFileSync(join(f.repo, 'scripts', 'a.mjs'), 'export const a = 2\n'),
+  )
   assert.equal((await review(h1, h2)).verdict, 'PASS')
   const [wt1, wt2, ...rest] = readFileSync(seen, 'utf8').trim().split('\n')
   assert.equal(wt2, wt1)
