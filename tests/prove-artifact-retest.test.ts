@@ -456,7 +456,10 @@ test('retest: a formatted slug seed artifact reproduces on fresh mints, then is 
     },
   })
   t.after(() => rt.dispose())
-  const script = TENANCY_SCRIPT.replace("kovo.mint('victimCanary')", "kovo.mint('victimCanary', { format: 'slug' })")
+  const script = TENANCY_SCRIPT.replace(
+    "kovo.mint('victimCanary')",
+    "kovo.mint('victimCanary', { format: 'slug' })",
+  )
   assert.notEqual(script, TENANCY_SCRIPT)
   const artifact = buildPersistedProveArtifact({
     proof: { oracle: 'tenancy_canary', mode: 'read', script, hypothesis: 'idor' },

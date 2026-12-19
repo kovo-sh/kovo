@@ -79,7 +79,11 @@ async function startApp(): Promise<{
       return send(res, 201, note)
     }
     if (url.pathname === '/api/pages' && req.method === 'GET')
-      return send(res, 200, [...pages.values()].filter(p => p.tenant === tenant).map(p => ({ id: p.id, name: p.name })))
+      return send(
+        res,
+        200,
+        [...pages.values()].filter(p => p.tenant === tenant).map(p => ({ id: p.id, name: p.name })),
+      )
     const page = /^\/api\/pages\/([^/]+)$/.exec(url.pathname)?.[1]
     if (page !== undefined) {
       const key = decodeURIComponent(page)
@@ -87,7 +91,8 @@ async function startApp(): Promise<{
         if (!STRICT_SLUG.test(key)) return send(res, 422, { error: 'invalid_slug' })
         const id = `space:Main.${key}`
         const prior = pages.get(id)
-        if (prior) return send(res, prior.tenant === tenant ? 200 : 409, { ok: prior.tenant === tenant })
+        if (prior)
+          return send(res, prior.tenant === tenant ? 200 : 409, { ok: prior.tenant === tenant })
         pages.set(id, { id, tenant, name: f.name ?? '' })
         created.push(key)
         return send(res, 201, { ok: true })
@@ -182,7 +187,7 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
   })
 
-  it('a 400 -> 201 retry reusing the rejected send\'s secret stays tainted on both twins (fail closed)', async () => {
+  it("a 400 -> 201 retry reusing the rejected send's secret stays tainted on both twins (fail closed)", async () => {
     const script = `${RETRIED_CREATE('slug', 'same')}
       await kovo.diff({ probe: () => kovo.http('org_b', { method: 'GET', url: '/api/notes/' + created.id }) });
     `
@@ -247,7 +252,11 @@ describe('CFVC: a formatted victimCanary settles in every tenancy mode (vulnerab
     `
     const { vulnerable, clean } = await twins(script, 'read')
     assert.equal(vulnerable.confirmed, false, JSON.stringify(vulnerable))
-    assert.equal(vulnerable.reasonCode, 'missing_attacker_baseline_control', JSON.stringify(vulnerable))
+    assert.equal(
+      vulnerable.reasonCode,
+      'missing_attacker_baseline_control',
+      JSON.stringify(vulnerable),
+    )
     assert.equal(clean.confirmed, false, JSON.stringify(clean))
     for (const out of [vulnerable, clean])
       assert.notEqual(out.reasonCode, 'canary_reflected_from_request', JSON.stringify(out))

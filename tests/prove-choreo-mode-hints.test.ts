@@ -130,7 +130,7 @@ describe('a) formatted victimCanary hints follow the settlement mode', () => {
         assert.doesNotMatch(out.hint, seedPair)
         assert.match(
           out.hint,
-          /write-mode proofs need no canary .*kovo\.bind\(\{ afterRead: res \}\)/,
+          /write-mode proofs need no canary: .*kovo\.bind\(\{ afterRead: res \}\)/,
         )
       }
     }

@@ -21,11 +21,7 @@
  */
 import type { PlantedRowRef } from './prove-db-plant-binding.ts'
 import type { AuthenticatedPersona } from '../../core/ports/surface-types.ts'
-import {
-  formattedDrawOf,
-  isSeedVictimMint,
-  type ProveCanaryFormat,
-} from './prove-mint-formats.ts'
+import { formattedDrawOf, isSeedVictimMint, type ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import {
   formattedCanaryFormatOf,
@@ -117,7 +113,9 @@ export function readSeedOf(
   seed: ProveCanaryMint | undefined,
 ): ProveCanaryMint | undefined {
   if (seed?.format === undefined) return seed
-  const addressed = exchanges.some(e => e.roleTag === 'probe' && e.usedHandles.includes(seed.handle))
+  const addressed = exchanges.some(
+    e => e.roleTag === 'probe' && e.usedHandles.includes(seed.handle),
+  )
   return addressed ? undefined : seed
 }
 
