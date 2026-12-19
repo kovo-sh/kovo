@@ -364,9 +364,8 @@ export async function dispatchKernelPostReviews(
       const started = { kind: 'review_started' as const, ...fields, backstopSec: BACKSTOP_SEC }
       appendLedger(ledger, [{ ...started, reviewer: route }])
       const log = reviewLogPath(resolveStateDir(env), rid)
-      const args = [SELF, 'run', '--review-id', id, '--pending-sha', commit, '--base', range.base]
-      args.push('--head', range.head, '--repo-dir', o.repoDir, '--state-dir', o.stateDir)
-      args.push('--reviewer', route.kind)
+      const childArgs = { id, pendingSha: commit, ...range, repoDir: o.repoDir, stateDir: o.stateDir, route }
+      const args = [SELF, ...reviewChildArgv(childArgs)]
       // A spawn / scope failure is reviewer infra: a replayable `transport_failed` row (the next landing re-dispatches),
       // never a throw out of the orchestrator nor a dangling `review_started`.
       const spawnError = (f: ReviewSpawnFailure) => {
@@ -724,39 +723,65 @@ async function drainAfterRecovery(o: Omit<ChildOptions, 'priorGateFailures'>): P
   )
 }
 
-async function main(argv: readonly string[]): Promise<number> {
-  const [cmd, ...rest] = argv
-  if (cmd !== 'run') {
-    process.stderr.write(
-      'usage: kernel-post-merge-review.mts run --review-id <id> --pending-sha <sha> --base <sha> --head <sha> --repo-dir <dir> --state-dir <dir>\n',
-    )
-    return 2
-  }
-  const flags = ['review-id', 'pending-sha', 'base', 'head', 'repo-dir', 'state-dir', 'reviewer']
-  const options = Object.fromEntries(flags.map(k => [k, { type: 'string' as const }]))
+/** The dispatcher -> child contract: every flag the dispatcher passes (`reviewChildArgv`), `main` parses back. */
+export interface ReviewChildArgs {
+  readonly id: string
+  readonly pendingSha: string
+  readonly base: string
+  readonly head: string
+  readonly repoDir: string
+  readonly stateDir: string
+  readonly route: KernelReviewerRoute
+}
+const CHILD_USAGE =
+  'usage: kernel-post-merge-review.mts run --review-id <id> --pending-sha <sha> --base <sha> --head <sha> --repo-dir <dir> --state-dir <dir> [--reviewer opus|cyber]'
+const CHILD_FLAGS = ['review-id', 'pending-sha', 'base', 'head', 'repo-dir', 'state-dir', 'reviewer'] as const
+
+/** The child argv (after the script path) the dispatcher spawns; `parseReviewChildArgv` is its one inverse. */
+export function reviewChildArgv(a: ReviewChildArgs): string[] {
+  const args = ['run', '--review-id', a.id, '--pending-sha', a.pendingSha, '--base', a.base]
+  args.push('--head', a.head, '--repo-dir', a.repoDir, '--state-dir', a.stateDir)
+  args.push('--reviewer', a.route.kind)
+  return args
+}
+
+/** Strict parse of the child argv; throws on an unknown flag, a missing value or an unknown route. */
+function parseReviewChildArgv(rest: readonly string[]): ReviewChildArgs {
+  const options = Object.fromEntries(CHILD_FLAGS.map(k => [k, { type: 'string' as const }]))
   const { values: v } = parseArgs({ args: [...rest], options, strict: true })
-  const need = (k: string): string => {
+  const need = (k: (typeof CHILD_FLAGS)[number]): string => {
     const value = v[k]
     if (typeof value !== 'string' || !value) throw new Error(`--${k} is required`)
     return value
   }
-  const repoDir = resolve(need('repo-dir'))
-  const say: Say = l => void process.stderr.write(`${l}\n`)
   // A manual run without --reviewer is the Opus route.
-  if (v.reviewer !== undefined && !['opus', 'cyber'].includes(String(v.reviewer)))
-    throw new Error(`--reviewer must be opus or cyber, got ${JSON.stringify(v.reviewer)}`)
-  const route: KernelReviewerRoute = v.reviewer === 'cyber' ? { kind: 'cyber' } : { kind: 'opus' }
-  return runKernelPostMergeReview({
+  const reviewer = v.reviewer ?? 'opus'
+  if (reviewer !== 'opus' && reviewer !== 'cyber')
+    throw new Error(`--reviewer must be opus or cyber, got ${JSON.stringify(reviewer)}`)
+  return {
     id: need('review-id'),
     pendingSha: need('pending-sha'),
     base: need('base'),
     head: need('head'),
-    repoDir,
+    repoDir: resolve(need('repo-dir')),
     stateDir: resolve(need('state-dir')),
+    route: { kind: reviewer },
+  }
+}
+
+async function main(argv: readonly string[]): Promise<number> {
+  const [cmd, ...rest] = argv
+  if (cmd !== 'run') {
+    process.stderr.write(`${CHILD_USAGE}\n`)
+    return 2
+  }
+  const a = parseReviewChildArgv(rest)
+  const say: Say = l => void process.stderr.write(`${l}\n`)
+  return runKernelPostMergeReview({
+    ...a,
     env: process.env,
     say,
-    pool: schedulerPool(repoDir, process.env.KOVO_R305_POOL_SCHEDULER_BIN),
-    route,
+    pool: schedulerPool(a.repoDir, process.env.KOVO_R305_POOL_SCHEDULER_BIN),
   })
 }
 
