@@ -84,7 +84,6 @@ export const crossSiteCookieHmac = (sessionKey: Buffer, value: string): string =
 /** Host clock (ms): one monotonic axis shared with every host readback stamp of the same process. */
 export const crossSiteHostNow = (): number => performance.timeOrigin + performance.now()
 
-
 interface MutableRecord {
   url: string | null
   method: string | null

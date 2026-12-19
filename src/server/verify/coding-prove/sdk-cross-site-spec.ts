@@ -1,7 +1,8 @@
 /**
  * `kovo.crossSite` SDK surface (`layer: verify`, documentation only): the member doc + inline type the rendered
  * `kovo.d.ts` carries for the host cross-site forgery primitive (`prove-cross-site.ts`; `victim` also accepts a persona
- * id, `form` also `URLSearchParams`, and the result also carries `reason`, `status`, `twinStatus`). Kept terse: the `kovo.d.ts` byte budget is shared by every member.
+ * id, `form` also `URLSearchParams`, and the result also carries `reason`, `status`, `twinStatus`). Kept terse: the
+ * `kovo.d.ts` byte budget is shared by every member.
  */
 import type { SdkMemberSpec } from './sdk-surface-spec.ts'
 
