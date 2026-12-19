@@ -48,6 +48,7 @@ import {
   formBindingMiss,
   judgeCalibratedSubmitter,
   judgeHtmlFormTransition,
+  jsonFieldDeltaMiss,
   type CalibratedSubmitterReject,
   type FormSubmissionLine,
   type HtmlFormTransitionReject,
@@ -606,6 +607,15 @@ function judgeFieldTransition(
   )
     return no('reference_kind_drift')
   if (sameLeaf(before.leaf, after.leaf)) return no('no_transition')
+  // Gap 4b: a JSON readback binds only its sole changed scalar position (volatile re-read positions aside).
+  const reRead = stability[0] === undefined ? null : docOf(stability[0])
+  const json = jsonFieldDeltaMiss(
+    docOf(w.ownerBefore),
+    reRead,
+    docOf(w.ownerAfter),
+    target.fieldPath,
+  )
+  if (json !== null) return no(json)
   const bound = intentBinds(intent, w.ownerAfter, target, after.leaf)
   if (!bound.ok) return bound
   const html = htmlFormMiss(w, target.fieldPath)
@@ -616,6 +626,9 @@ function judgeFieldTransition(
   }
   return bound
 }
+
+const docOf = (r: SmallDomainOwnerRead): CodecDocument =>
+  r.kind === 'served' ? r.document : { kind: 'unobserved' }
 
 type FieldTarget = Extract<SmallDomainTarget, { readonly kind: 'field' }>
 type CalibratedIntent = Extract<
