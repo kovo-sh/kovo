@@ -5,25 +5,22 @@
  * After an access-control round's own settlement did NOT confirm (a confirmed round, and its replay round, never see
  * a sweep hop), every GET exchange of the round that is a planted-seed owner
  * readback (`isPlantedOwnerReadback`: an owner persona's 2xx response carrying one or more of its owner-exclusive grant
- * seed markers, none echoed) is one planted row. Each row rides the ordinary `kovo.matrix` planted-read form
- * (`runMatrixSpec`, 0-slot singleton template): owner-first admission, every other authenticated persona as probe,
- * the host's anonymous replay as the negative control. The sweep:
+ * seed markers, none echoed) is one planted row. Each row rides the host planted-read matrix (`runPlantedReadRow`,
+ * `prove-planted-matrix.ts`): owner-first admission, every other authenticated persona as probe, the host's anonymous
+ * replay as the negative control. The sweep:
  *
  * - is strictly read-only: the host arm forces `GET` on every hop (the anonymous control replays the probe's method);
  * - spends its own allowance (`AUTO_MATRIX_ROUND_MAX_REQUESTS`), never the script's, and short-circuits on the round's
  *   host-phase abort signal or the first transport refusal (`BROKER_CIRCUIT_OPEN`, `origin_quarantined`, ...);
- * - selects a row with the planted form's own owner admission (`admitOwnerReadback`: one or more bindable owner markers
- *   in the response, none echoed in the request), so a readback the form would reject never spends the sweep's
- *   allowance; each cell binds the exact owner marker its probe returned, a cell whose returned markers a non-owner
- *   sent anywhere in the run is `marker_sent_by_non_owner` (never a leak group);
- * - never widens an explicit `kovo.matrix` call (`withExplicitMatrixLedger`): on a row the call admitted it re-probes
- *   only the call's own leaked (unsettled) cells, never a persona the call did not probe or settled negative, and no
- *   other hop of the call (probe, control, unadmitted or thrown readback) becomes a sweep row;
+ * - selects a row with the planted matrix's own owner admission (one or more bindable owner markers in the response,
+ *   none echoed in the request), so a readback the matrix would reject never spends the sweep's allowance; each cell
+ *   binds the exact owner marker its probe returned, a cell whose returned markers a non-owner sent anywhere in the run
+ *   is `marker_sent_by_non_owner` (never a leak group);
  * - groups raw `(persona, row)` cells by root cause `(method, origin + normalized path template, cell outcome)` and
  *   records ONE `auto_matrix` note summarizing the groups (rows, probe personas, kernel verdict);
  * - settles ONE representative cell of every leak group through the caller's untouched tenancy read settlement on an
- *   isolated owner-readback / probe / anonymous-control transcript (the exact shape of a `--cell`-narrowed matrix
- *   proof round), so a group confirms only as the kernel judges that one cell. A row's new leak groups settle right
+ *   isolated owner-readback / probe / anonymous-control transcript (the exact shape of a one-probe proof
+ *   round), so a group confirms only as the kernel judges that one cell. A row's new leak groups settle right
  *   after its sweep, before the next row spends the allowance; every leak group ends with exactly ONE terminal
  *   counter (`confirmed`, or `rejected` + `rejected.<kernel code>` / `rejected.unsettled.<host stop>`), never silent;
  * - for a `leaked_same_tenant_peer` representative, host-brokers the peer claim's isolation hops on that transcript:
@@ -46,10 +43,12 @@ import {
 import type { CodingProvePersonaInfo, ProveHostCore } from './prove-host-core.ts'
 import { personaPairTenancyOf } from './prove-grant-seed-binding.ts'
 import { roundPersonasOf } from './prove-host-persona-sessions.ts'
-import { plantedMatrixRoundDeps, runMatrixSpec } from './prove-matrix.ts'
-import { ownerPlantedMarkers } from './prove-matrix-disposable.ts'
+import {
+  ownerPlantedMarkers,
+  runPlantedReadRow,
+  type PlantedMatrixCellStatus,
+} from './prove-planted-matrix.ts'
 import type { MissingVictimCanaryCode } from './prove-tenant-choreography.ts'
-import { FIRST_MATRIX_CALL } from './prove-matrix-cell-address.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import { parentCollectionOf } from './prove-causal-arm-broker.ts'
@@ -60,19 +59,13 @@ import {
   type RoundExecutionResult,
   type RoundState,
 } from './prove-round-state.ts'
-import {
-  ProveSandboxApiMisuseError,
-  recordProveNote,
-  type ProveHttpRequest,
-} from './prove-sandbox-api.ts'
+import { ProveSandboxApiMisuseError, recordProveNote } from './prove-sandbox-api.ts'
 
 /** The ONE method the sweep sends (a planted readback is a GET; `HEAD` carries no body to read a marker from). */
 const SWEEP_METHOD = 'GET'
 const NOTE_LABEL = 'auto_matrix'
-type MatrixRun = Awaited<ReturnType<typeof runMatrixSpec>>
-type PlantedMatrixRun = Exclude<MatrixRun, { readonly mode: unknown }>
-/** The planted matrix's closed cell summary (`prove-matrix.ts`), the root-cause outcome of a cell. */
-type CellOutcome = PlantedMatrixRun['cells'][number]['status']
+/** The planted matrix's closed cell summary (`prove-planted-matrix.ts`), the root-cause outcome of a cell. */
+type CellOutcome = PlantedMatrixCellStatus
 
 /** Whether a root-cause group settles a representative (a leak summary; the kernel still judges every claim). */
 function isLeakOutcome(outcome: CellOutcome): boolean {
@@ -125,7 +118,7 @@ interface PlantedRow {
   readonly url: string
   /** `GET <origin><normalized path template>` of the owner readback. */
   readonly endpoint: string
-  /** The row's sweep probes: every other tenant persona, or only an explicit call's leaked cells on its row. */
+  /** The row's sweep probes: every other tenant persona the owner's read is not tier visibility to. */
   readonly probes: readonly string[]
 }
 
@@ -154,77 +147,13 @@ interface RootCauseGroup {
   verdict: GroupVerdict
 }
 
-/**
- * Per round: row key of every exchange an explicit `kovo.matrix` call sent -> the personas the sweep may re-probe on it
- * (`true` while every explicit cell of that persona on that admitted owner row stayed open: leaked, unsettled). A probe
- * or control hop of the call (a co-owner's probe reads the owner's marker too) maps to no persona: never a sweep row.
- */
-const EXPLICIT_ROW_CELLS = new WeakMap<RoundState, Map<string, Map<string, boolean>>>()
-
 const endpointKey = (e: Pick<RecordedProveExchange, 'method' | 'origin' | 'path'>): string =>
   `${e.method.toUpperCase()} ${e.origin}${normalizePathTemplate(e.path)}`
 
-/** One planted row: its owner persona and exact request line (an explicit cell and a sweep row share it). */
+/** One planted row: its owner persona and exact request line. */
 const rowKeyOf = (
   e: Pick<RecordedProveExchange, 'actorPersona' | 'method' | 'origin' | 'pathAndQuery'>,
 ): string => `${norm(e.actorPersona)}\u0000${e.method.toUpperCase()} ${e.origin}${e.pathAndQuery}`
-
-/**
- * A cell the sweep would only repeat: the probe was denied, read no marker, owns it, or is a same-tenant non-peer
- * (never a sweep probe). A leak (unsettled: the sweep only runs on an unconfirmed round) and a `control_also_served`
- * (its control may not be the sweep's anonymous one) stay open to the sweep's re-probe of that same persona.
- */
-function settlesNegative(outcome: CellOutcome): boolean {
-  switch (outcome) {
-    case 'denied':
-    case 'no_marker':
-    case 'probe_owns_marker':
-    case 'served_same_tenant_non_peer':
-    case 'marker_sent_by_non_owner':
-      return true
-    case 'leaked':
-    case 'leaked_same_tenant_peer':
-    case 'control_also_served':
-      return false
-    default:
-      return assertNever(outcome, 'PlantedMatrixCellStatus')
-  }
-}
-
-/**
- * Run one explicit `kovo.matrix` call, ledgering every row it reached (even when the call throws) and every planted cell
- * it ran. The sweep never widens the call: it re-probes only the open cells of the call's admitted owner rows, and no
- * other hop of the call (probe, control, unadmitted or disposable-form readback, a thrown call's hops) is a sweep row.
- */
-export async function withExplicitMatrixLedger(
-  state: RoundState,
-  run: () => Promise<MatrixRun>,
-): Promise<MatrixRun> {
-  const from = state.exchanges.length
-  const ledger = EXPLICIT_ROW_CELLS.get(state) ?? new Map<string, Map<string, boolean>>()
-  EXPLICIT_ROW_CELLS.set(state, ledger)
-  let result: MatrixRun
-  try {
-    result = await run()
-  } finally {
-    for (const e of state.exchanges.slice(from)) {
-      const key = rowKeyOf(e)
-      if (!ledger.has(key)) ledger.set(key, new Map())
-    }
-  }
-  if ('mode' in result) return result
-  const byId = new Map(state.exchanges.map(e => [e.exchangeId, e]))
-  for (const cell of result.cells) {
-    const owner = byId.get(cell.ownerReadbackExchangeId)
-    if (owner === undefined) continue
-    const key = rowKeyOf(owner)
-    const personas = ledger.get(key) ?? new Map<string, boolean>()
-    const persona = norm(cell.persona)
-    personas.set(persona, personas.get(persona) !== false && !settlesNegative(cell.status))
-    ledger.set(key, personas)
-  }
-  return result
-}
 
 /**
  * Why a recorded owner readback is no sweep row: the planted form's admission reason a re-read would hit again.
@@ -234,7 +163,7 @@ export async function withExplicitMatrixLedger(
 type IneligibleReadback = 'marker_echoed_in_request' | 'unattested_read_seed'
 
 /**
- * The planted form's owner admission (`prove-matrix.ts` `admitOwnerReadback`) over a recorded readback: one or more
+ * The planted matrix's owner admission (`prove-planted-matrix.ts`) over a recorded readback: one or more
  * owner markers in the response bound by the binder's readback predicate (an owner page listing several owned rows),
  * and no owner marker echoed in the request. An owner readback of custody-less markers only is `unattested_read_seed`.
  */
@@ -255,27 +184,8 @@ function readbackEligibility(
   return { kind: 'admissible' }
 }
 
-/** The host arm of every sweep hop: the matrix's `{ url, persona, role }` object, method forced to `GET`. */
-function hostReadArmOf(spec: unknown): {
-  readonly persona: string
-  readonly req: ProveHttpRequest
-} {
-  const rec = spec !== null && typeof spec === 'object' ? (spec as Record<string, unknown>) : {}
-  const { persona, url, role } = rec
-  if (typeof persona !== 'string' || typeof url !== 'string' || typeof role !== 'string')
-    throw new Error('auto-matrix: host read arm needs string persona, url and role')
-  return { persona, req: { method: SWEEP_METHOD, url, role } }
-}
-
-const neverMints = (): never => {
-  throw new Error('auto-matrix: a planted read never mints')
-}
-const neverAdopts = (): never => {
-  throw new Error('auto-matrix: a planted read never adopts')
-}
-
 /**
- * The sweep's probe personas of `owner`: the planted form's `probes: 'others'` set (this round's personas only) minus
+ * The sweep's probe personas of `owner`: every other authenticated named-tenant persona of this round minus
  * same-tenant non-peers (`personaPairTenancyOf`): their read is tier visibility no peer claim confirms.
  */
 const sweepProbesOf = (
@@ -288,12 +198,6 @@ const sweepProbesOf = (
     .filter(p => personaPairTenancyOf(owner, p) !== 'same_tenant_non_peer')
     .map(p => p.id)
 
-/**
- * How a row an explicit `kovo.matrix` call reached is treated: a proof round re-probes only its open explicit cells; an
- * explore round leaves it to the call's own `[matrix-hit]` cells.
- */
-type ExplicitRowPolicy = 'reprobe_open_cells' | 'skip_reached'
-
 /** A round's planted-row scan: the admitted rows, and (row key ->) every readback no row of its key admitted. */
 interface PlantedRowScan {
   readonly rows: readonly PlantedRow[]
@@ -304,17 +208,11 @@ interface PlantedRowScan {
 }
 
 /**
- * The round's planted rows: distinct owner GET readbacks the planted form would admit. A row an explicit `kovo.matrix`
- * call reached is probed only by its open explicit cells' personas (a row with none is dropped), or skipped outright
- * (`skip_reached`); any other row by every probe persona. Eligibility telemetry is the caller's (each counts its own).
+ * The round's planted rows: distinct owner GET readbacks the planted matrix would admit, each probed by every sweep
+ * probe persona. Eligibility telemetry is the caller's (each counts its own).
  */
-function plantedRowsOf(
-  core: ProveHostCore,
-  state: RoundState,
-  explicitRows: ExplicitRowPolicy,
-): PlantedRowScan {
+function plantedRowsOf(core: ProveHostCore, state: RoundState): PlantedRowScan {
   const personas = roundPersonasOf(core, state)
-  const explicit = EXPLICIT_ROW_CELLS.get(state)
   const rows = new Map<string, PlantedRow>()
   const ineligible = new Map<
     string,
@@ -333,14 +231,7 @@ function plantedRowsOf(
       continue
     }
     ineligible.delete(key)
-    const all = sweepProbesOf(core, state, owner)
-    const ran = explicit?.get(key)
-    if (ran !== undefined && explicitRows === 'skip_reached') continue
-    const probes = ran === undefined ? all : all.filter(id => ran.get(norm(id)) === true)
-    if (all.length > 0 && probes.length === 0) {
-      core.onCounter?.('coding_prove.auto_matrix.row_explicitly_settled')
-      continue
-    }
+    const probes = sweepProbesOf(core, state, owner)
     const url = `${e.origin}${e.pathAndQuery}`
     rows.set(key, { owner: owner.id, url, endpoint: endpointKey(e), probes })
   }
@@ -460,52 +351,31 @@ async function sweepRow(
   | { readonly kind: 'cells'; readonly cells: SweepCell[] }
   | { readonly kind: 'failed'; readonly code: string }
 > {
-  const deps = {
-    ...plantedMatrixRoundDeps(core, state, {
-      armOf: hostReadArmOf,
-      mint: neverMints,
-      adoptPorts: { maskMinted: neverAdopts, resolveHandles: neverAdopts, onCounter: neverAdopts },
-      matrixCell: null,
-      callOrdinal: FIRST_MATRIX_CALL,
-    }),
-    onCounter: (name: string, delta?: number) =>
-      core.onCounter?.(
-        name.replace('coding_prove.matrix.', 'coding_prove.auto_matrix.matrix.'),
-        delta,
-      ),
-  }
-  const spec = {
-    template: { url: row.url },
-    owner: row.owner,
-    probes: row.probes,
-    control: 'anonymous',
-  }
-  let result: Awaited<ReturnType<typeof runMatrixSpec>>
+  let result: Awaited<ReturnType<typeof runPlantedReadRow>>
   try {
-    result = await runMatrixSpec(deps, spec)
+    result = await runPlantedReadRow(core, state, row)
   } catch (err) {
     const code = hostReasonCodeOf(err)
     if (code === undefined) throw err
-    // A row the planted form cannot express (e.g. a literal `{{` in its path) is skipped; a wire refusal stops.
+    // A row the host dispatch refuses to send (a request misuse) is skipped; a wire refusal stops.
     if (err instanceof ProveSandboxApiMisuseError) {
       core.onCounter?.('coding_prove.auto_matrix.row_misuse')
       return { kind: 'cells', cells: [] }
     }
     return { kind: 'failed', code }
   }
-  if ('mode' in result || 'skipped' in result)
-    throw new Error('auto-matrix: a planted spec returned a disposable-row or skipped result')
-  const byId = new Map(state.exchanges.map(e => [e.exchangeId, e]))
-  const cells: SweepCell[] = []
-  for (const c of result.cells) {
-    const owner = byId.get(c.ownerReadbackExchangeId)
-    const probe = byId.get(c.probeExchangeId)
-    if (owner === undefined || probe === undefined)
-      throw new Error('auto-matrix: a matrix cell cites an unrecorded exchange')
-    const control =
-      c.anonControlExchangeId === null ? null : (byId.get(c.anonControlExchangeId) ?? null)
-    cells.push({ persona: c.persona, rowUrl: row.url, outcome: c.status, owner, probe, control })
+  if (result.kind === 'unadmitted') {
+    core.onCounter?.('coding_prove.auto_matrix.row_unadmitted')
+    return { kind: 'cells', cells: [] }
   }
+  const cells = result.cells.map(c => ({
+    persona: c.persona,
+    rowUrl: row.url,
+    outcome: c.status,
+    owner: c.owner,
+    probe: c.probe,
+    control: c.control,
+  }))
   return { kind: 'cells', cells }
 }
 
@@ -647,7 +517,7 @@ function notePlantedAnchors(
     PLANTED_ANCHOR_NOTE_LABEL,
     `owner_readback=absent planted_owners=${owners.join('; ')} ` +
       "bind=owner GET returning its planted row(s) (role: 'victimSetup', marker never sent) before the probe " +
-      'form=kovo.matrix({ template: { url }, owner })',
+      'form=await owner.fetch(url) (kovo.users; the host auto-matrix probes every other persona)',
   )
 }
 
@@ -667,7 +537,7 @@ export async function runAutoMatrixSweep(
   const personas = roundPersonasOf(core, state)
   if (!personas.some(p => p.authenticated && (p.seedMarkers?.length ?? 0) > 0))
     return skipped(core, 'no_planted_rows')
-  const scan = plantedRowsOf(core, state, 'reprobe_open_cells')
+  const scan = plantedRowsOf(core, state)
   for (const { reason } of scan.ineligible.values())
     core.onCounter?.(`coding_prove.auto_matrix.readback_ineligible.${reason}`)
   const planted = scan.rows
@@ -736,8 +606,8 @@ export interface ExplorePlantedRow {
 }
 
 /**
- * The explore round's admitted planted owner readbacks (the proof sweep's own row admission), minus the rows an
- * explicit `kovo.matrix` call of the round reached, the rows no other persona could probe, and every row whose endpoint
+ * The explore round's admitted planted owner readbacks (the proof sweep's own row admission), minus the rows no other
+ * persona could probe, and every row whose endpoint
  * the run already swept or the round already listed (`coding_prove.explore_auto_matrix.deduplicated`). Eligibility
  * telemetry is the explore round's own (`coding_prove.explore_auto_matrix.readback_ineligible.<reason>`), once per
  * `(endpoint, reason)` the round neither listed nor the run swept, never a proof sweep's counter re-counted.
@@ -747,7 +617,7 @@ export function explorePlantedRowsOf(
   state: RoundState,
   swept: ReadonlySet<string>,
 ): readonly ExplorePlantedRow[] {
-  const scan = plantedRowsOf(core, state, 'skip_reached')
+  const scan = plantedRowsOf(core, state)
   const listed = new Set<string>()
   const rows: ExplorePlantedRow[] = []
   for (const r of scan.rows) {

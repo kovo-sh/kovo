@@ -42,7 +42,7 @@ import {
 } from './kovo-run-render.ts'
 import type { KovoRunArgs } from './kovo-run-render.ts'
 import { kovoRunScriptOf } from './kovo-run-inline.ts'
-import { exploreMatrixHitsOf, renderExploreOutput } from './kovo-run-explore-output.ts'
+import { renderExploreOutput } from './kovo-run-explore-output.ts'
 import {
   autoSettleProveArgs,
   promotedRoundOutput,
@@ -608,14 +608,11 @@ class MinimalCodingWorker {
     // Run-wide differentials (`/kovo-shared/route-ledger.jsonl`) ride the round's host notes (`kovo-run-diff.ts`).
     this.recordRunExchanges(out.exchanges)
     this.activity.noteRoundSignals(id, out.exchanges)
-    const matrix = exploreMatrixHitsOf(out)
-    if (matrix.hits.length > 0) this.swarmCounter('explore.matrix_hit', matrix.hits.length)
-    if (matrix.unbound > 0) this.swarmCounter('explore.matrix_hit_unbound', matrix.unbound)
     // `kovo.diff` auto-settle: a `promote` replays this round through `--prove` (once per oracle, mode, op).
     const plan = this.autoSettle.plan(out.autoSettle, this.o.signal.aborted)
     this.counter(`kovo_run.auto_settle.${plan.kind}`)
     this.activity.noteCrossPrincipalMatches(id, unpromotedMatchesOf(plan))
-    const text = renderExploreOutput(id, out, this.scratch.shared, a.json, matrix, plan)
+    const text = renderExploreOutput(id, out, this.scratch.shared, a.json, plan)
     try {
       this.scratch.shareExploreArchive(out.exchanges)
     } catch (err) {
@@ -680,7 +677,6 @@ class MinimalCodingWorker {
         ...(args.args ? { args: args.args } : {}),
         ...(args.dryRun ? { dryRun: true } : {}),
         ...(args.parentReceiptIds.length > 0 ? { parentReceiptIds: args.parentReceiptIds } : {}),
-        ...(args.cell ? { matrixCell: args.cell } : {}),
         ...anchored,
       })
     } catch (err) {

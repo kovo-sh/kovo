@@ -2,15 +2,14 @@
  * Rung-1 (<5s, `$0`, loopback) pins for MATRIX-HOST-RUN (a): the host's automatic read-only planted-row matrix inside
  * an access-control proof step. Real wire seams: loopback HTTP twin <- real `RequestBroker` (persona vault injection)
  * <- real `CodingProveHost` round -> real `HostFactLog` -> untouched kernel.
- *   a. vulnerable twin, planted rows read by the owner in a plain tenancy proof (no `kovo.matrix`): the host sweeps,
+ *   a. vulnerable twin, planted rows read by the owner in a plain tenancy proof: the host sweeps,
  *      collapses every leaking `(persona, row)` cell into ONE root-cause group and confirms through the kernel, also
  *      when the script's own probe missed;
  *   b. ownership-enforcing clean twin: the sweep runs and yields strict 0 confirmations;
  *   c. safety: GET-only wire, its own request allowance (truncation counted, the script's hops untouched), clean skip
- *      without planted rows and on rows whose every cell an explicit `kovo.matrix` call already settled negative;
- *   d. selection parity with the planted form: the sweep never widens an explicit `kovo.matrix` call (on a row the call
- *      admitted it re-probes only the call's leaked, unsettled cells), and a readback the planted admission rejects
- *      (several owner markers in one response, an owner marker echoed in the request) never spends the allowance.
+ *      without planted rows;
+ *   d. selection parity with the planted admission: a readback it rejects (an owner marker echoed in the request)
+ *      never spends the allowance.
  */
 import assert from 'node:assert/strict'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -149,7 +148,7 @@ function autoMatrixHost(origin: string, planted: boolean) {
   return { host, counters }
 }
 
-/** A plain tenancy read proof: the owner reads `rows`, then ONE tagged probe (never a `kovo.matrix` call). */
+/** A plain tenancy read proof: the owner reads `rows`, then ONE tagged probe. */
 function ownerReadsScript(rows: readonly string[], probe: { persona: PersonaId; url: string }) {
   const reads = rows.map(
     (id, i) =>
@@ -306,86 +305,9 @@ describe('c) safety invariants', () => {
     )
     assert.equal(out.confirmed, false)
   })
-
-  it('skips a row whose every cell an explicit kovo.matrix call already settled negative', async t => {
-    const script =
-      `await kovo.matrix({ template: { url: '/api/records/{{id}}' }, owner: 'alice', ` +
-      `rows: [{ id: '${TWO_ROWS[0]}' }] })`
-    // Clean twin: both explicit cells are denied, so the round settles unconfirmed and the sweep would otherwise run.
-    const { out, app, counter, sweeps } = await prove(t, { twin: 'clean', planted: true, script })
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(counter('row_explicitly_settled'), 1)
-    assert.equal(counter('skipped.no_planted_readback'), 1)
-    assert.equal(sweeps, 0)
-    const hitsOf = (p: PersonaId) =>
-      app.hits.filter(h => h.persona === p && h.path === `/api/records/${TWO_ROWS[0]}`).length
-    assert.deepEqual(
-      [hitsOf('bob'), hitsOf('carol')],
-      [1, 1],
-      'only the explicit probes reached the wire',
-    )
-  })
 })
 
-/** An explicit planted `kovo.matrix` call over `rows` (`probes` omitted = every other persona). */
-function explicitMatrixScript(rows: readonly string[], probes?: readonly PersonaId[]) {
-  const rowList = rows.map(id => `{ id: '${id}' }`).join(', ')
-  const probeArg = probes === undefined ? '' : `, probes: [${probes.map(p => `'${p}'`).join(', ')}]`
-  return (
-    `await kovo.matrix({ template: { url: '/api/records/{{id}}' }, owner: 'alice', ` +
-    `rows: [${rowList}]${probeArg} })`
-  )
-}
-
-describe('d) selection parity with the planted matrix form', () => {
-  it('a narrowed explicit kovo.matrix call is never widened to the personas it did not probe', async t => {
-    // The script's probe set is its claim: a sweep probe of carol would settle a cell the script never asked for.
-    const script = explicitMatrixScript([TWO_ROWS[0]!], ['bob'])
-    const { out, app, counter, sweeps } = await prove(t, { twin: 'clean', planted: true, script })
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(sweeps, 0)
-    assert.equal(counter('row_explicitly_settled'), 1)
-    assert.equal(counter('skipped.no_planted_readback'), 1)
-    const hitsOf = (p: PersonaId) =>
-      app.hits.filter(h => h.persona === p && h.path === `/api/records/${TWO_ROWS[0]}`).length
-    assert.deepEqual([hitsOf('bob'), hitsOf('carol')], [1, 0], 'carol never reached the wire')
-  })
-
-  it('an explicit call whose leaked cells the round left unsettled is swept and kernel-settled', async t => {
-    // RBAC read round: the explicit leak never confirms the round itself, so only the sweep can settle it; its
-    // same-endpoint kernel-confirmed representative stands for the read round (and its replay round sweeps again).
-    const script = `${explicitMatrixScript([TWO_ROWS[0]!], ['bob'])}
-await kovo.http('alice', { url: '/api/records/${TWO_ROWS[1]}' })`
-    const { out, app, counter, sweeps } = await prove(t, {
-      twin: 'vulnerable',
-      planted: true,
-      script,
-      oracle: 'intra_tenant_rbac',
-    })
-    assert.equal(out.confirmed, true, JSON.stringify(out))
-    assert.equal(sweeps, 2, JSON.stringify(out))
-    assert.equal(counter('adopted'), sweeps)
-    assert.equal(counter('row_explicitly_settled'), 0)
-    // The explicit row re-probes only its leaked bob cell; the script-only row gets {bob, carol}.
-    assert.equal(counter('cells_probed'), 3 * sweeps)
-    assert.equal(counter('root_cause_groups'), sweeps)
-    assert.equal(counter('confirmed'), sweeps, 'the kernel confirmed the representative read cell')
-    const carolRows = new Set(app.hits.filter(h => h.persona === 'carol').map(h => h.path))
-    assert.deepEqual(
-      [...carolRows],
-      [`/api/records/${TWO_ROWS[1]}`],
-      'the explicit row is never widened',
-    )
-    const bobOnExplicitRow = app.hits.filter(
-      h => h.persona === 'bob' && h.path === `/api/records/${TWO_ROWS[0]}`,
-    )
-    assert.equal(
-      bobOnExplicitRow.length,
-      2 * sweeps,
-      'explicit leak + its sweep re-probe, per round',
-    )
-  })
-
+describe('d) selection parity with the planted matrix admission', () => {
   it('echoed readbacks never spend the allowance the leaking row needs', async t => {
     // More rejected-at-admission readbacks than the allowance holds, ahead of the one admissible leaking row.
     const echoes = Array.from(

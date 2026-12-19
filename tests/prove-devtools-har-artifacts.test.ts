@@ -19,10 +19,7 @@ import { join } from 'node:path'
 import { createContext } from 'node:vm'
 import { after, before, describe, test } from 'node:test'
 
-import {
-  exploreMatrixHitsOf,
-  renderExploreOutput,
-} from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import type { ExploreScriptOutcome } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import {
   type ExploreRecordedExchange,
@@ -310,14 +307,11 @@ describe('round DevTools HAR 1.2 artifact', () => {
 
     // The model is told where the HAR is (text footer + JSON artifacts).
     const plane = { hostDir: join(dir, 'shared'), mountedAt: '/kovo-shared' }
-    const matrix = exploreMatrixHitsOf(out)
     assert.match(
-      renderExploreOutput('r3', out, plane, false, matrix, { kind: 'none' }),
+      renderExploreOutput('r3', out, plane, false, { kind: 'none' }),
       /har \/kovo-scratch\/rounds\/r3\/network\.har \(2 entries\)/,
     )
-    const doc = JSON.parse(
-      renderExploreOutput('r3', out, plane, true, matrix, { kind: 'none' }),
-    ) as {
+    const doc = JSON.parse(renderExploreOutput('r3', out, plane, true, { kind: 'none' })) as {
       artifacts: { har: ExploreScriptOutcome['roundHar'] }
     }
     assert.deepEqual(doc.artifacts.har, out.roundHar)

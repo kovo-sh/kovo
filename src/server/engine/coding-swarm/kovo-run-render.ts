@@ -27,7 +27,6 @@ import { isAbsolute } from 'node:path'
 import type {
   ExploreScriptOutcome,
   ProofScriptGuardAnchor,
-  ProofScriptMatrixCell,
   ProofScriptOutcome,
 } from '../../core/ports/kovo-scan-runtime.ts'
 import { PROVE_DRY_RUN_STAGE } from '../../core/ports/kovo-scan-runtime.ts'
@@ -56,7 +55,6 @@ import {
   type KovoRunFlag,
   flagUsage,
   kovoRunFlagAllowsMode,
-  parseKovoRunCell,
   kovoRunModeOf,
   renderKovoRunExploreArgs,
   renderKovoRunPremiseArgs,
@@ -93,8 +91,6 @@ export interface KovoRunArgs {
   readonly json: boolean
   /** `--parent-receipt <id[,id]>`: distinct lineage receipt ids (`[]` when absent); the host validates them. */
   readonly parentReceiptIds: readonly string[]
-  /** `--cell <persona>@<rowId>`: the one `kovo.matrix` cell the proof replays. */
-  readonly cell?: ProofScriptMatrixCell
   /** `--premise '<METHOD> <path>'` (+ `--as`): the zero-send RBAC premise query; '' = argument-less guard listing. */
   readonly premise?: string
   readonly as?: string
@@ -103,14 +99,8 @@ export interface KovoRunArgs {
 }
 
 /** Flags whose values map directly to string fields on `KovoRunArgs`. */
-type KovoRunValueFlag = Exclude<
-  KovoRunFlag,
-  'args' | 'dry-run' | 'json' | 'parent-receipt' | 'cell'
->
-type KovoRunStringKey = Exclude<
-  keyof KovoRunArgs,
-  'args' | 'dryRun' | 'json' | 'parentReceiptIds' | 'cell'
->
+type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run' | 'json' | 'parent-receipt'>
+type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun' | 'json' | 'parentReceiptIds'>
 const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   prove: 'prove',
   mode: 'mode',
@@ -291,8 +281,6 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
   if (typeof parsedArgs === 'string') return parsedArgs
   const parentReceiptIds = parentReceiptIdsOf(out['parent-receipt'])
   if (typeof parentReceiptIds === 'string') return parentReceiptIds
-  const cell = out.cell === undefined ? undefined : parseKovoRunCell(out.cell)
-  if (typeof cell === 'string') return cell
   const routeWhy = out.prove === undefined ? undefined : proveRouteWhy(out.prove, out.mode)
   if (routeWhy !== undefined) return routeWhy
   const args: Partial<Record<KovoRunStringKey, string>> = {}
@@ -304,7 +292,6 @@ function parseKovoRunArgvOrWhy(rawArgv: readonly string[]): KovoRunArgs | string
     dryRun: out['dry-run'] !== undefined,
     json: out.json !== undefined,
     parentReceiptIds,
-    ...(cell !== undefined ? { cell } : {}),
     ...(inline !== undefined ? { inline } : {}),
   }
 }
