@@ -56,10 +56,11 @@ import {
 import type { EffectStageMove } from './effects/event-plane-race-effect.ts'
 import type { SelfControlledEffectClaim } from './effects/generated-effects-index.ts'
 import type { OobBlindStageMove } from './effects/oob-blind-exec-effect.ts'
-import type {
-  ReadDisclosureEffect,
-  ReadDisclosureRejectCode,
-  ReadDisclosureStageMove,
+import {
+  wireDenied,
+  type ReadDisclosureEffect,
+  type ReadDisclosureRejectCode,
+  type ReadDisclosureStageMove,
 } from './effects/read-disclosure-effect.ts'
 
 /** One alternation round of a typed state delta: sealed baseline read, the actor's write, sealed readback read. */
@@ -454,7 +455,17 @@ export function controlQuietWrites(effect: DimensionBoundedEffect): readonly str
   }
 }
 
-export function victimOwnsTarget(effect: DimensionBoundedEffect): boolean {
+/**
+ * Whether the victim arm owns the effect's target, so `victim_tenancy` puts the actor across a tenant line. A secret's
+ * plant is the victim's own write. A canary-less `projection_differential` is `wire_attested_private` only when EVERY
+ * target's privileged read is the victim's principal and EVERY viewer canonical read of that target is a wire denial:
+ * a masked-but-served canonical read means the viewer already reaches the entity (a shared target), and another
+ * principal's privileged read owns nothing for the victim. R1-R6 privateness stays the effect stage's obligation.
+ */
+export function victimOwnsTarget(
+  p: FactEvidenceProjection,
+  effect: DimensionBoundedEffect,
+): boolean {
   switch (effect.kind) {
     case 'typed_state_delta':
     case 'small_domain_transition':
@@ -462,8 +473,19 @@ export function victimOwnsTarget(effect: DimensionBoundedEffect): boolean {
       return true
     case 'count_dose':
       return false
-    case 'read_disclosure':
-      return effect.disclosure.kind === 'secret_mint'
+    case 'read_disclosure': {
+      const d = effect.disclosure
+      if (d.kind === 'secret_mint') return true
+      const victim = d.targets[0].privileged
+      return d.targets.every(
+        t =>
+          wireDenied(p, t.lowBefore) &&
+          (t.privileged.fact.exchangeId === victim.fact.exchangeId ||
+            !(
+              'kind' in p.view.bind(victim.ref, t.privileged.ref, ['principal'], { baseline: null })
+            )),
+      )
+    }
     default:
       return assertNeverEffect(effect)
   }

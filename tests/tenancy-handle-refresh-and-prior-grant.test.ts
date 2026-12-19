@@ -9,8 +9,8 @@
  * - the issuer value plane keeps dotted code identifiers whole (a value equal to a `.`-piece confirms; the whole value vetoes);
  * - a blind plain-read GET issuer (a cut run-wide listing) handed over no token the prober persona already sent earlier in
  *   the host fact log; the probe itself never counts, and a write / queried / token-addressed blind issuer still vetoes;
- * - only the host provisioning boundary's sealed fresh-tenant attestation (C10V14-P0-2-FRESH-TENANT-PRODUCER) clears
- *   H2; a structurally complete but unsealed attestation smuggled onto the input stays `FRESH_TENANTS_UNATTESTED`
+ * - no host producer releases the provisioning boundary's sealed fresh-tenant attestation (C10V14-P0-2), so H2 always
+ *   holds: a structurally complete but unsealed attestation smuggled onto the input stays `FRESH_TENANTS_UNATTESTED`
  *   (pmr-b3a0256e7095);
  * - an H2 value a public (unauthenticated) response showed before any owner carrier and any sender is public, not a link.
  *
@@ -29,7 +29,6 @@ import {
   type FreshTenantAttestation,
   type ProvenanceExchange,
 } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
-import { createHostFreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 
 const ORIGIN = 'http://127.0.0.1:4473'
 const CANARY = 'kovo_tc_3d8b1f6a9c2e7d4b0a5f8c3e6b1d9a72'
@@ -340,13 +339,10 @@ describe('P0-2: causal grant provenance honours only the host-sealed fresh-tenan
     linked('smuggled unattested', smuggle(FRESH_TENANTS_UNATTESTED))
     linked('smuggled complete attestation', smuggle(ATTESTED))
     linked(
-      'JSON round-trip of a sealed attestation',
-      smuggle(JSON.parse(JSON.stringify(createHostFreshTenantAttestation()))),
+      'JSON round-trip of a complete attestation',
+      smuggle(JSON.parse(JSON.stringify(ATTESTED))),
     )
-  })
-
-  it('C10V14-P0-2: the host-sealed attestation clears the pre-run link premise', () => {
-    confirms('host attested', run({ freshTenantAttestation: createHostFreshTenantAttestation() }))
+    linked('frozen copy of a complete attestation', smuggle(Object.freeze({ ...ATTESTED })))
   })
 
   it('a value a public response showed before any owner carrier is public data, not a link', () => {

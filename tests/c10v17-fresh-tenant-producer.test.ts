@@ -4,13 +4,14 @@
  *
  * - settlement (pmr-9eb8b008b849): no host producer attests yet. The retracted `KOVO_HOST_FRESH_TENANTS_ATTESTED` env
  *   flag is not wire evidence, so the live `CodingProveHost` settlement vetoes a pre-run link whatever the env says;
- * - kernel: the host-sealed attestation clears H2 `unattested_cross_tenant_link`, while the I2 / I3 / I8 wire-grant
- *   vetoes (an owner in-window write naming a prober identity, a real run-wide invite POST, a principal_b-issued handle
- *   the prober redeemed) still veto; an unattested run still vetoes the pre-run link (0 FP);
- * - forgery: a structurally complete but unsealed attestation (smuggled object, JSON round-trip, frozen copy) and a
- *   host env value never attest;
- * - KIS: no capsule carries the host attestation (JSON is never a host seal), so `$0` replay of an attested confirm
- *   and of a legacy capsule's `freshTenantsAttested` flag both stay unattested (fail closed).
+ * - kernel: no host producer releases the module-private seal (the test-only factory is retired), so every run is
+ *   unattested: the pre-run link vetoes H2 `unattested_cross_tenant_link`, and the I2 / I3 / I8 wire-grant vetoes (an
+ *   owner in-window write naming a prober identity, a real run-wide invite POST, a principal_b-issued handle the prober
+ *   redeemed) still veto (0 FP);
+ * - forgery: a structurally complete but unsealed attestation (smuggled object, JSON round-trip, frozen copy, Proxy)
+ *   and a host env value never attest;
+ * - KIS: no capsule carries a host attestation (JSON is never a host seal), so a legacy capsule's
+ *   `freshTenantsAttested` flag replays unattested (fail closed).
  *
  * Rung-1 (<1s, zero LLM) through the real `evaluateTenancyCanary`, live KIS tap and `evaluateSnapshot` entry points.
  */
@@ -27,10 +28,7 @@ import type {
   TenancyCanaryExchange,
   TenancyCanaryInput,
 } from '../src/server/kernel/support/tenancy-types.ts'
-import {
-  createHostFreshTenantAttestation,
-  isHostFreshTenantAttestation,
-} from '../src/server/kernel/support/tenancy-grant-provenance.ts'
+import { isHostFreshTenantAttestation } from '../src/server/kernel/support/tenancy-grant-provenance.ts'
 import { liveKernelKisTaps } from '../src/server/verify/adjudicator/v11-claim-adjudicator.ts'
 import { evaluateSnapshot } from '../src/server/verify/diagnostics/counterfactual-diff.ts'
 import {
@@ -142,10 +140,6 @@ function input(
     priorRunGrants: o.prior ?? [],
   }
 }
-const attested = (i: TenancyCanaryInput): TenancyCanaryInput => ({
-  ...i,
-  freshTenantAttestation: createHostFreshTenantAttestation(),
-})
 type Verdict = ReturnType<typeof evaluateTenancyCanary>
 const confirms = (label: string, v: Verdict) =>
   assert.equal(v.confirmed, true, `${label}: ${v.rejectedBy} (${v.reason})`)
@@ -301,7 +295,7 @@ describe('live settlement: no host env flag waives the H2 pre-run link veto', ()
   })
 })
 
-describe('C10V14-P0-2 kernel: the host attestation clears H2 only', () => {
+describe('C10V14-P0-2 kernel: the I2 / I3 / I8 wire-grant vetoes hold on an unattested run', () => {
   it('unattested: the pre-run cross-tenant link vetoes (0 FP)', () => {
     vetoes('omitted', evaluateTenancyCanary(input()), H2)
     vetoes(
@@ -314,17 +308,13 @@ describe('C10V14-P0-2 kernel: the host attestation clears H2 only', () => {
     )
   })
 
-  it('host-attested: the same pre-run link no longer vetoes', () => {
-    confirms('host attested', evaluateTenancyCanary(attested(input())))
-  })
-
   it('I3: an anchor naming a prober identity still vetoes (causal provenance)', () => {
     const me = ex('me', 0, 'member_a', { path: '/api/me', responseJson: { id: PROBER_ID } })
     const i = input({ transcript: [me, ...LINK] })
     const setup = { ...i.victimSetupExchange!, requestBody: { title: CANARY, reviewer: PROBER_ID } }
     vetoes(
       'anchor identity',
-      evaluateTenancyCanary(attested({ ...i, victimSetupExchange: setup })),
+      evaluateTenancyCanary({ ...i, victimSetupExchange: setup }),
       'causal grant provenance prober_identity_in_anchor',
     )
   })
@@ -341,7 +331,7 @@ describe('C10V14-P0-2 kernel: the host attestation clears H2 only', () => {
         responseJson: { ok: true },
       }),
     ]
-    const v = evaluateTenancyCanary(attested(input({ transcript })))
+    const v = evaluateTenancyCanary(input({ transcript }))
     assert.equal(v.confirmed, false, v.reason)
     // The in-window owner write is refused before provenance runs (window mutation or causal grant), never confirmed.
     assert.ok(
@@ -360,11 +350,7 @@ describe('C10V14-P0-2 kernel: the host attestation clears H2 only', () => {
       responseJson: { ok: true },
       factLogSeq: 2,
     })
-    vetoes(
-      'run-wide invite',
-      evaluateTenancyCanary(attested(input({ prior: [invite] }))),
-      'run_invite',
-    )
+    vetoes('run-wide invite', evaluateTenancyCanary(input({ prior: [invite] })), 'run_invite')
   })
 
   it('I2: a principal_b-issued handle the prober redeemed still vetoes', () => {
@@ -383,13 +369,13 @@ describe('C10V14-P0-2 kernel: the host attestation clears H2 only', () => {
     })
     vetoes(
       'redeemed handle',
-      evaluateTenancyCanary(attested(input({ prior: [issued, redeem], transcript: [] }))),
+      evaluateTenancyCanary(input({ prior: [issued, redeem], transcript: [] })),
       'owner_inv',
     )
   })
 })
 
-describe('C10V17 R3-05: the attestation rules out pre-run links only, never an in-run owner grant', () => {
+describe('C10V17 R3-05: an in-run owner grant always vetoes', () => {
   const me = (seq: number) =>
     ex('me', seq, 'member_a', { path: '/api/me', responseJson: { id: PROBER_ID } })
   const dir = ex('dir', 2, 'owner_b', { path: '/api/users', responseJson: [{ id: PROBER_ID }] })
@@ -405,7 +391,6 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
     const i = input({ transcript: [own, me(3)] })
     const setup = { ...i.victimSetupExchange!, requestBody: { title: CANARY, assignee: PROBER_ID } }
     refused('unattested', evaluateTenancyCanary({ ...i, victimSetupExchange: setup }))
-    refused('attested', evaluateTenancyCanary(attested({ ...i, victimSetupExchange: setup })))
   })
   it('owner directory read then an in-window neutral-key write naming the prober id vetoes', () => {
     const watch = ex('owner_watch', 5, 'owner_b', {
@@ -416,7 +401,7 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
       requestBody: { ref: PROBER_ID },
       responseJson: { ok: true },
     })
-    const v = evaluateTenancyCanary(attested(input({ transcript: [dir, me(3), watch] })))
+    const v = evaluateTenancyCanary(input({ transcript: [dir, me(3), watch] }))
     assert.equal(v.confirmed, false, v.reason)
     assert.ok(
       ['intervening_victim_mutation', 'intervening_share_or_grant'].includes(v.rejectedBy ?? ''),
@@ -432,18 +417,9 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
       requestBody: { ref: PROBER_ID },
       responseJson: { ok: true },
     })
-    refused(
-      'attested',
-      evaluateTenancyCanary(attested(input({ transcript: [seat, dir, ...LINK, me(6)] }))),
-    )
+    refused('unattested', evaluateTenancyCanary(input({ transcript: [seat, dir, ...LINK, me(6)] })))
   })
-  it('the pre-run-only link (owner reads alone) still confirms under the host attestation', () => {
-    confirms(
-      'owner reads only',
-      evaluateTenancyCanary(attested(input({ transcript: [dir, ...LINK, me(6)] }))),
-    )
-  })
-  it('write-mode read-only beforeReadExchange anchor naming the prober id after dir still vetoes when attested', () => {
+  it('write-mode read-only beforeReadExchange anchor naming the prober id after dir still vetoes', () => {
     const MUT = 'kovo_tc_8b1e4d6a2f9c3e7b5a0d8f2c4e6a9b17'
     const setup = ex('setup', 1, 'owner_b', {
       method: 'POST',
@@ -505,28 +481,8 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
       priorRunGrants: [],
     }
     refused('unattested write anchor', evaluateTenancyCanary(wInput))
-    vetoes(
-      'attested write anchor',
-      evaluateTenancyCanary(attested(wInput)),
-      'causal grant provenance prober_identity_in_anchor before',
-    )
-    // Clean twin: beforeReadExchange without prober identity (only pre-run dir/me reads) confirms when attested.
-    const cleanBefore = ex('before', 4, 'owner_b', {
-      path: DOC_PATH,
-      responseJson: { id: DOC_ID, title: CANARY },
-    })
-    const cleanAfter = ex('after', 6, 'owner_b', {
-      path: DOC_PATH,
-      responseJson: { id: DOC_ID, title: MUT },
-    })
-    confirms(
-      'attested clean write twin',
-      evaluateTenancyCanary(
-        attested({ ...wInput, beforeReadExchange: cleanBefore, afterReadExchange: cleanAfter }),
-      ),
-    )
   })
-  it('baseline read-only anchor whose id is volunteered in priorRunGrants bookmarks still vetoes when attested', () => {
+  it('baseline read-only anchor whose id is volunteered in priorRunGrants bookmarks still vetoes', () => {
     const sharedDoc = 'doc_Shared8291'
     const victimList = ex('victim_list', 1, 'owner_b', {
       path: '/api/docs',
@@ -578,14 +534,13 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
       transcript: [victimList, attackerList, prb, anon],
       priorRunGrants: [bookmarks],
     }
-    refused('unattested baseline bookmarks', evaluateTenancyCanary(bInput))
     vetoes(
-      'attested baseline bookmarks',
-      evaluateTenancyCanary(attested(bInput)),
+      'unattested baseline bookmarks',
+      evaluateTenancyCanary(bInput),
       'causal grant provenance unattested_cross_tenant_link bookmarks',
     )
   })
-  it('broker-cut setup anchor response after owner/outsider directory read still vetoes when attested (and replays corpus pin)', () => {
+  it('broker-cut setup anchor response after owner/outsider directory read still vetoes (and replays corpus pin)', () => {
     const raw = JSON.parse(
       readFileSync(
         join(
@@ -660,11 +615,7 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
       transcript: [byId.get('dir')!, byId.get('me')!, byId.get('anon')!],
       priorRunGrants: [],
     }
-    vetoes(
-      'attested cut anchor (corpus pin)',
-      evaluateTenancyCanary(attested(cutInput)),
-      'causal grant provenance prober_identity_in_anchor setup',
-    )
+    refused('unattested cut anchor (corpus pin)', evaluateTenancyCanary(cutInput))
     // Also rejects when a third-tenant outsider directory read precedes `me` alongside an owner read.
     const outsiderDir: TenancyCanaryExchange = {
       ...byId.get('dir')!,
@@ -675,54 +626,43 @@ describe('C10V17 R3-05: the attestation rules out pre-run links only, never an i
       actorRole: 'member',
       requestHeaders: { authorization: 'kovo-credential:persona:member_c' },
     }
-    vetoes(
-      'attested cut anchor with outsider dir',
-      evaluateTenancyCanary(
-        attested({ ...cutInput, transcript: [outsiderDir, ...cutInput.transcript!] }),
-      ),
-      'causal grant provenance prober_identity_in_anchor setup',
-    )
-    // Clean twin: complete (uncut) anchor response with only pre-run owner reads confirms when attested.
-    const cleanSetup: TenancyCanaryExchange = {
-      ...byId.get('setup')!,
-      responseHeaders: JSON_HDR,
-    }
-    confirms(
-      'attested clean uncut twin',
-      evaluateTenancyCanary(attested({ ...cutInput, victimSetupExchange: cleanSetup })),
+    refused(
+      'unattested cut anchor with outsider dir',
+      evaluateTenancyCanary({ ...cutInput, transcript: [outsiderDir, ...cutInput.transcript!] }),
     )
   })
 })
 
 describe('C10V14-P0-2 forgery: an attestation outside the host boundary is ignored', () => {
+  /** A structurally complete attestation: no host producer releases the module-private seal, so none attests. */
+  const COMPLETE = Object.freeze({
+    kind: 'attested',
+    freshTenantsAttested: true,
+    noPreRunCrossTenantLinks: true,
+  } as const)
   const forged = (a: unknown) =>
     evaluateTenancyCanary({
       ...input(),
       freshTenantAttestation: a,
     } as unknown as TenancyCanaryInput)
   it('smuggled plain, JSON round-tripped and spread copies of a sealed attestation never attest', () => {
-    const sealed = createHostFreshTenantAttestation()
     vetoes(
       'plain',
       forged({ kind: 'attested', freshTenantsAttested: true, noPreRunCrossTenantLinks: true }),
       H2,
     )
-    vetoes('json', forged(JSON.parse(JSON.stringify(sealed))), H2)
+    vetoes('json', forged(JSON.parse(JSON.stringify(COMPLETE))), H2)
     vetoes('string', forged('attested'), H2)
     vetoes('true', forged(true), H2)
-    vetoes('mutated kind', forged({ ...sealed, kind: 'unattested' }), H2)
-    vetoes('mutated flag', forged({ ...sealed, noPreRunCrossTenantLinks: false }), H2)
-    vetoes('spread copy', forged({ ...sealed }), H2)
-    vetoes('frozen spread copy', forged(Object.freeze({ ...sealed })), H2)
+    vetoes('mutated kind', forged({ ...COMPLETE, kind: 'unattested' }), H2)
+    vetoes('mutated flag', forged({ ...COMPLETE, noPreRunCrossTenantLinks: false }), H2)
+    vetoes('spread copy', forged({ ...COMPLETE }), H2)
+    vetoes('frozen spread copy', forged(Object.freeze({ ...COMPLETE })), H2)
   })
   it('a Proxy answering every key (seal symbol included) never attests', () => {
-    const sealed = createHostFreshTenantAttestation()
     const trap = new Proxy({}, { get: (_t, k) => (k === 'kind' ? 'attested' : true) })
     vetoes('get-trap proxy', forged(trap), H2)
-    vetoes('proxy over the sealed value', forged(new Proxy(sealed, {})), H2)
-  })
-  it('the seal is frozen: a host attestation cannot be retargeted in place', () => {
-    assert.equal(Object.isFrozen(createHostFreshTenantAttestation()), true)
+    vetoes('proxy over the sealed value', forged(new Proxy(COMPLETE, {})), H2)
   })
 })
 
@@ -754,15 +694,6 @@ function persistLive(i: TenancyCanaryInput) {
 }
 
 describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay never re-seals it', () => {
-  it('an attested live confirm records no claim and replays unattested (fail closed)', () => {
-    const live = persistLive(attested(input()))
-    confirms('live', live.verdict)
-    assert.equal(Object.hasOwn(live.parsed.claims, 'freshTenantsAttested'), false)
-    assert.equal(hydrateTenancyCanaryInput(live.parsed).freshTenantAttestation, undefined)
-    const replay = evaluateSnapshot(live.parsed)
-    assert.equal(replay?.confirmed, false)
-    assert.ok(replay?.reason.includes(H2), String(replay?.reason))
-  })
   it('an unattested veto persists no claim and replays the same veto', () => {
     const live = persistLive(input())
     assert.equal(Object.hasOwn(live.parsed.claims, 'freshTenantsAttested'), false)
@@ -773,7 +704,7 @@ describe('C10V14-P0-2 KIS: the host attestation never persists, so $0 replay nev
     )
   })
   it('a legacy capsule JSON flag never mints the host seal (fail closed)', () => {
-    const live = persistLive(attested(input()))
+    const live = persistLive(input())
     const legacy = { ...live.parsed, claims: { ...live.parsed.claims, freshTenantsAttested: true } }
     const hydrated = hydrateTenancyCanaryInput(legacy)
     assert.equal(isHostFreshTenantAttestation(hydrated.freshTenantAttestation), false)
