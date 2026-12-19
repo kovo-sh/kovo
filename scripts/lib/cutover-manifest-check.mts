@@ -4,19 +4,23 @@
  * A worker brief may carry one fenced ```json block under a `## Deliverable Check` heading:
  *
  *   { "must_exist":     [{ "kind": "file", "path": "..." }, { "kind": "export", "file": "...", "name": "..." },
- *                        { "kind": "member", "file": "...", "container": "SandboxUser", "name": "WebSocket" }],
+ *                        { "kind": "member", "file": "...", "container": "SandboxUser", "name": "WebSocket" },
+ *                        { "kind": "production_caller", "file": "...", "export": "x", "callerGlob": "src/**\/*.ts" }],
  *     "must_not_exist": [{ "kind": "file", "path": "..." }, { "kind": "member", ... },
  *                        { "kind": "call_signature", "file": "...", "container": "KovoMint" },
  *                        { "kind": "call_pattern", "glob": "src/**\/*.ts", "callee": "kovo.mint" }] }
  *
  * `parseDeliverableCheck` is pure and synchronous (the brief lint calls it at dispatch time); `evaluateDeliverableCheck`
  * reads the repo and checks every rule on the TypeScript AST (comments and string literals never match).
+ * `production_caller` (brief manifests only, never DAG `requires`): `file` exports `export` AND >= 1 non-test file
+ * matching `callerGlob` (default `src/**\/*.ts`) imports it and references it (scripts/lib/deliverable-production-caller.mts).
  * Fail closed: a `member` / `call_signature` rule whose anchor (file + container) is gone, or a `call_pattern` glob that
  * matches zero source files, fails as DELIVERABLE_ANCHOR_MISSING — assert a whole-file deletion with `kind: "file"`.
  */
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { isAbsolute, join, normalize, sep } from 'node:path'
 import type ts from 'typescript-v6'
+import { findProductionCallers } from './deliverable-production-caller.mts'
 
 export const DELIVERABLE_CHECK_HEADING = '## Deliverable Check'
 
@@ -45,11 +49,23 @@ export type CallPatternRule = {
   readonly callee: string
 }
 
+/** `callerGlob` is optional in the brief JSON; `parseDeliverableCheck` fills `DEFAULT_PRODUCTION_CALLER_GLOB`. */
+export type ProductionCallerRule = {
+  readonly kind: 'production_caller'
+  readonly file: string
+  readonly export: string
+  readonly callerGlob: string
+}
+const DEFAULT_PRODUCTION_CALLER_GLOB = 'src/**/*.ts'
+
+/** `must_exist` shapes shared with DAG `requires` (snapshot-evaluable: no repo-wide glob). */
 export type MustExistRule = FileRule | ExportRule | MemberRule
+/** `must_exist` shapes a brief's `## Deliverable Check` manifest accepts (working-tree evaluation). */
+export type ManifestMustExistRule = MustExistRule | ProductionCallerRule
 export type MustNotExistRule = FileRule | MemberRule | CallSignatureRule | CallPatternRule
 
 export interface DeliverableManifest {
-  readonly must_exist: readonly MustExistRule[]
+  readonly must_exist: readonly ManifestMustExistRule[]
   readonly must_not_exist: readonly MustNotExistRule[]
 }
 
@@ -71,22 +87,60 @@ const RULE_KEYS = {
   member: ['file', 'container', 'name'],
   call_signature: ['file', 'container'],
   call_pattern: ['glob', 'callee'],
+  production_caller: ['file', 'export'],
 } as const
+/** Optional rule keys per kind (absent = no optional keys). */
+const OPTIONAL_RULE_KEYS: Partial<Record<RuleKind, readonly string[]>> = {
+  production_caller: ['callerGlob'],
+}
 type RuleKind = keyof typeof RULE_KEYS
 const MUST_EXIST_KINDS: readonly RuleKind[] = ['file', 'export', 'member']
+const MANIFEST_MUST_EXIST_KINDS: readonly RuleKind[] = [...MUST_EXIST_KINDS, 'production_caller']
 const MUST_NOT_EXIST_KINDS: readonly RuleKind[] = [
   'file',
   'member',
   'call_signature',
   'call_pattern',
 ]
-const PATH_KEYS = new Set(['path', 'file', 'glob'])
+const PATH_KEYS = new Set(['path', 'file', 'glob', 'callerGlob'])
 const IDENT = /^[A-Za-z_$][\w$]*$/
 const CALLEE = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/
 
 /** Cutover-shaped stream slugs (`*-cutover*`, `*-delete-*`, `*-retire-*`) must carry a Deliverable Check block. */
 export function isCutoverStream(stream: string): boolean {
   return /(?:^|-)(?:cutover|delete|retire)(?:-|$)/.test(stream)
+}
+
+/** A markdown heading carrying a backticked Design-Jam authority token: `` `DESIGN-JAM-<ID>: <option>` ``. */
+const DESIGN_JAM_AUTHORITY = /^#{1,6}\s.*`(DESIGN-JAM-[A-Z0-9][A-Z0-9-]*:\s*[^`\s]+)`/
+
+/** The Design-Jam authority token a brief's heading cites (e.g. `DESIGN-JAM-META-V2: b`), or null. */
+function designJamAuthority(brief: string): string | null {
+  for (const line of String(brief).split(/\r?\n/)) {
+    const m = DESIGN_JAM_AUTHORITY.exec(line)
+    if (m) return m[1]!
+  }
+  return null
+}
+
+export type DeliverableRequirement =
+  | { readonly kind: 'required'; readonly why: string }
+  | { readonly kind: 'optional' }
+
+/**
+ * Whether a dispatched brief MUST carry a `## Deliverable Check` block: a cutover-shaped stream slug, or a brief
+ * whose heading cites a Design-Jam authority (every jam-originated stream). Legacy ad-hoc briefs stay optional.
+ */
+export function deliverableCheckRequirement(o: {
+  readonly stream: string
+  readonly brief: string
+}): DeliverableRequirement {
+  if (isCutoverStream(o.stream))
+    return { kind: 'required', why: `cutover-shaped stream "${o.stream}"` }
+  const jam = designJamAuthority(o.brief)
+  return jam === null
+    ? { kind: 'optional' }
+    : { kind: 'required', why: `Design-Jam stream (\`${jam}\`)` }
 }
 
 function repoRelativeProblem(p: string): string | null {
@@ -112,11 +166,12 @@ function validateRule(
     return void errors.push(`${where}: kind ${JSON.stringify(kind)} not one of ${kinds.join('|')}`)
   }
   const want: readonly string[] = RULE_KEYS[kind as RuleKind]
+  const optional: readonly string[] = OPTIONAL_RULE_KEYS[kind as RuleKind] ?? []
   for (const key of Object.keys(raw)) {
-    if (key !== 'kind' && !want.includes(key))
+    if (key !== 'kind' && !want.includes(key) && !optional.includes(key))
       errors.push(`${where}: unknown key "${key}" for kind ${kind}`)
   }
-  for (const key of want) {
+  for (const key of [...want, ...optional.filter(k => k in raw)]) {
     const v = raw[key]
     if (typeof v !== 'string' || !v.trim()) {
       errors.push(`${where}: "${key}" must be a non-empty string`)
@@ -128,6 +183,8 @@ function validateRule(
       errors.push(`${where}: "${key}" must be an identifier`)
     if (key === 'name' && kind === 'export' && v !== 'default' && !IDENT.test(v))
       errors.push(`${where}: "name" must be an identifier`)
+    if (key === 'export' && v !== 'default' && !IDENT.test(v))
+      errors.push(`${where}: "export" must be an identifier`)
     if (key === 'callee' && !CALLEE.test(v))
       errors.push(`${where}: "callee" must be a dotted identifier path`)
   }
@@ -150,7 +207,7 @@ export function validateDeliverableManifest(value: unknown): string[] {
   }
   let total = 0
   for (const [key, kinds] of [
-    ['must_exist', MUST_EXIST_KINDS],
+    ['must_exist', MANIFEST_MUST_EXIST_KINDS],
     ['must_not_exist', MUST_NOT_EXIST_KINDS],
   ] as const) {
     const list = value[key]
@@ -209,11 +266,22 @@ export function parseDeliverableCheck(text: string): DeliverableParse {
   }
   const errors = validateDeliverableManifest(value)
   if (errors.length) return { kind: 'invalid', line, errors }
-  const v = value as { must_exist?: MustExistRule[]; must_not_exist?: MustNotExistRule[] }
+  const v = value as {
+    must_exist?: (
+      | MustExistRule
+      | (Omit<ProductionCallerRule, 'callerGlob'> & { callerGlob?: string })
+    )[]
+    must_not_exist?: MustNotExistRule[]
+  }
+  const mustExist = (v.must_exist ?? []).map((r): ManifestMustExistRule =>
+    r.kind === 'production_caller'
+      ? { ...r, callerGlob: r.callerGlob ?? DEFAULT_PRODUCTION_CALLER_GLOB }
+      : r,
+  )
   return {
     kind: 'present',
     line,
-    manifest: { must_exist: v.must_exist ?? [], must_not_exist: v.must_not_exist ?? [] },
+    manifest: { must_exist: mustExist, must_not_exist: v.must_not_exist ?? [] },
   }
 }
 
@@ -246,7 +314,7 @@ function workingTreeSnapshot(repo: string): SourceSnapshot {
   }
 }
 
-export function describeDeliverableRule(rule: MustExistRule | MustNotExistRule): string {
+export function describeDeliverableRule(rule: ManifestMustExistRule | MustNotExistRule): string {
   switch (rule.kind) {
     case 'file':
       return `file ${rule.path}`
@@ -258,6 +326,8 @@ export function describeDeliverableRule(rule: MustExistRule | MustNotExistRule):
       return `call_signature on ${rule.container} in ${rule.file}`
     case 'call_pattern':
       return `call ${rule.callee}(...) in ${rule.glob}`
+    case 'production_caller':
+      return `production_caller of ${rule.export} (${rule.file}) in ${rule.callerGlob}`
   }
 }
 
@@ -472,9 +542,42 @@ function evalCallPattern(
     : null
 }
 
+/** `file` exports `export` and >= 1 non-test `callerGlob` file imports + references it; else DELIVERABLE_MISSING. */
+function evalProductionCaller(
+  api: TsApi,
+  unwrap: Unwrap,
+  repo: string,
+  snapshot: SourceSnapshot,
+  rule: ProductionCallerRule,
+): DeliverableFailure | null {
+  const missing = (detail: string): DeliverableFailure => ({
+    code: 'DELIVERABLE_MISSING',
+    rule: describeDeliverableRule(rule),
+    detail,
+  })
+  const anchor = loadAnchor(api, snapshot, rule.file)
+  if (anchor.kind === 'missing') return missing(anchor.why)
+  if (!exportedNames(api, anchor.sf).has(rule.export))
+    return missing(`${rule.file} does not export ${rule.export}`)
+  const found = findProductionCallers(api, unwrap, repo, rule)
+  if (found.kind === 'no-files')
+    return missing(`callerGlob ${rule.callerGlob} matched 0 non-test source files`)
+  if (found.callers.length > 0) return null
+  const tests = found.testOnlyCallers.length
+    ? `; only test callers: ${found.testOnlyCallers.join(', ')}`
+    : ''
+  return missing(
+    `no production caller: 0 of ${found.scanned} non-test ${rule.callerGlob} files import and reference ` +
+      `${rule.export} from ${rule.file}${tests} — wire a live caller in production code`,
+  )
+}
+
 function failureSink(failures: DeliverableFailure[]) {
-  return (code: DeliverableFailureCode, rule: MustExistRule | MustNotExistRule, detail: string) =>
-    void failures.push({ code, rule: describeDeliverableRule(rule), detail })
+  return (
+    code: DeliverableFailureCode,
+    rule: ManifestMustExistRule | MustNotExistRule,
+    detail: string,
+  ) => void failures.push({ code, rule: describeDeliverableRule(rule), detail })
 }
 
 /** `must_exist` failures (`DELIVERABLE_MISSING`) of `rules` read from `snapshot` (TypeScript AST). */
@@ -526,8 +629,16 @@ export async function evaluateDeliverableCheck(
   const api = (await import('typescript-v6')).default
   const { unwrapExpression: unwrap } = await import('./ts-unwrap-expression.mts')
   const snapshot = workingTreeSnapshot(repo)
-  const failures = mustExistFailures(api, unwrap, manifest.must_exist, snapshot)
+  const shared = manifest.must_exist.filter(
+    (r): r is MustExistRule => r.kind !== 'production_caller',
+  )
+  const failures = mustExistFailures(api, unwrap, shared, snapshot)
   const fail = failureSink(failures)
+  for (const rule of manifest.must_exist) {
+    if (rule.kind !== 'production_caller') continue
+    const f = evalProductionCaller(api, unwrap, repo, snapshot, rule)
+    if (f) failures.push(f)
+  }
 
   for (const rule of manifest.must_not_exist) {
     if (rule.kind === 'file') {
