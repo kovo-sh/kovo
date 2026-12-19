@@ -146,7 +146,11 @@ export function compareBaselineToBase(
   const column = (b: ArbitraryCapBaseline, rule: ArbitraryCapRule): Record<string, number> =>
     Object.fromEntries(Object.entries(b.files).map(([file, counts]) => [file, counts[rule] ?? 0]))
   for (const rule of ARBITRARY_CAP_RULES) {
-    for (const v of evaluateAliasedCountBaseline(column(candidate, rule), column(base, rule), ledger)) {
+    for (const v of evaluateAliasedCountBaseline(
+      column(candidate, rule),
+      column(base, rule),
+      ledger,
+    )) {
       if (Object.keys(v.files).every(file => isBootstrap(base, file, rule))) continue
       raised.push(`${v.group.join(' + ')} ${rule} ${v.allowed} -> ${v.actual}`)
     }

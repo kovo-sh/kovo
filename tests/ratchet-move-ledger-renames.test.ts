@@ -15,14 +15,23 @@ import { parseMoveLedger } from '../scripts/lib/path-aliases.ts'
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const SCRIPT = join(ROOT, 'scripts', 'check-no-new-mjs.mts')
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }
-const MOVE = { from: 'scripts/old-loop.mjs', to: 'scripts/new-loop.mjs', wave: 'W5', shimExpiresWave: 'W5', kind: 'move' }
+const MOVE = {
+  from: 'scripts/old-loop.mjs',
+  to: 'scripts/new-loop.mjs',
+  wave: 'W5',
+  shimExpiresWave: 'W5',
+  kind: 'move',
+}
 const LEDGER = parseMoveLedger({ version: 1, moves: [MOVE] })
 
 test('addedMjsBaselineEntries: a recorded move is conserved; unrecorded or duplicated entries are new', () => {
   const base = ['scripts/old-loop.mjs']
   assert.deepEqual(addedMjsBaselineEntries(base, ['scripts/new-loop.mjs'], LEDGER), [])
   assert.equal(addedMjsBaselineEntries(base, ['scripts/new-loop.mjs']).length, 1)
-  assert.equal(addedMjsBaselineEntries(base, ['scripts/new-loop.mjs', 'scripts/old-loop.mjs'], LEDGER).length, 1)
+  assert.equal(
+    addedMjsBaselineEntries(base, ['scripts/new-loop.mjs', 'scripts/old-loop.mjs'], LEDGER).length,
+    1,
+  )
 })
 
 test('compareBaselineToBase: a recorded move carries its per-rule allowance, never more', () => {
@@ -45,9 +54,13 @@ test('compareBaselineToBase: a recorded move carries its per-rule allowance, nev
 test('check-no-new-mjs process: a renamed legacy .mjs passes the base ratchet only with a ledger move', t => {
   const dir = mkdtempSync(join(tmpdir(), 'kovo-mjs-move-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { env: ENV, stdio: 'pipe' })
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', dir, ...args], { env: ENV, stdio: 'pipe' })
   const baseline = (file: string) =>
-    writeFileSync(join(dir, 'scripts', 'mjs-legacy-baseline.json'), JSON.stringify({ version: 1, files: [file] }))
+    writeFileSync(
+      join(dir, 'scripts', 'mjs-legacy-baseline.json'),
+      JSON.stringify({ version: 1, files: [file] }),
+    )
   mkdirSync(join(dir, 'scripts'))
   writeFileSync(join(dir, 'scripts', 'old-loop.mjs'), 'export {}\n')
   baseline('scripts/old-loop.mjs')
@@ -57,12 +70,18 @@ test('check-no-new-mjs process: a renamed legacy .mjs passes the base ratchet on
   renameSync(join(dir, 'scripts', 'old-loop.mjs'), join(dir, 'scripts', 'new-loop.mjs'))
   baseline('scripts/new-loop.mjs')
   const run = () =>
-    spawnSync(process.execPath, [SCRIPT, '--root', dir], { env: { ...ENV, KOVO_GATE_BASE_REF: 'main' }, encoding: 'utf8' })
+    spawnSync(process.execPath, [SCRIPT, '--root', dir], {
+      env: { ...ENV, KOVO_GATE_BASE_REF: 'main' },
+      encoding: 'utf8',
+    })
   const unrecorded = run()
   assert.equal(unrecorded.status, 1, unrecorded.stderr)
   assert.match(unrecorded.stderr, /scripts\/new-loop\.mjs added to the legacy \.mjs baseline/)
   mkdirSync(join(dir, 'scripts', 'path-moves.d'))
-  writeFileSync(join(dir, 'scripts', 'path-moves.d', 'rename.json'), JSON.stringify({ version: 1, moves: [MOVE] }))
+  writeFileSync(
+    join(dir, 'scripts', 'path-moves.d', 'rename.json'),
+    JSON.stringify({ version: 1, moves: [MOVE] }),
+  )
   const recorded = run()
   assert.equal(recorded.status, 0, recorded.stderr)
   assert.match(recorded.stdout, /OK 1 legacy \.mjs file\(s\), 0 new/)

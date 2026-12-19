@@ -15,7 +15,11 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { EMPTY_MOVE_LEDGER, loadRepoMoveLedger, resolveHistoricalSources } from './lib/path-aliases.ts'
+import {
+  EMPTY_MOVE_LEDGER,
+  loadRepoMoveLedger,
+  resolveHistoricalSources,
+} from './lib/path-aliases.ts'
 import type { PathMoveLedger } from './lib/path-aliases.ts'
 import { enforceBaseRatchet } from './lib/ratchet-base-compare.ts'
 
