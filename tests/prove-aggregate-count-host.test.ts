@@ -156,14 +156,14 @@ describe('tenancy_aggregate_count prove-host settlement', () => {
     const out = await proveOn(
       t,
       'vulnerable',
-      example().replace("role: 'unplant'", "role: 'other'"),
+      example().replace('kovo.bind({ unplant: ', 'void ({ unplant: '),
     )
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'aggregate_count_missing_witness_role', JSON.stringify(out))
   })
 
   it('fails closed before the kernel without a plant role', async t => {
-    const out = await proveOn(t, 'vulnerable', example().replace("role: 'plant'", "role: 'other'"))
+    const out = await proveOn(t, 'vulnerable', example().replace('kovo.bind({ plant: r })', ''))
     assert.equal(out.confirmed, false)
     assert.equal(out.reasonCode, 'aggregate_count_missing_witness_role', JSON.stringify(out))
   })

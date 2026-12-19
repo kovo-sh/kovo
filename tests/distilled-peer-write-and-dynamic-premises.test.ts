@@ -195,8 +195,8 @@ describe('timing_dose worked example carries its zero-dose baseline', () => {
     assert.ok(examples.length >= 5, `found ${examples.length} timing_dose examples`)
     for (const ex of examples) {
       const lines = ex.split('\n')
-      const baseline = lines.find(l => l.includes("role: 'baseline'"))
-      const probe = lines.find(l => l.includes("role: 'probe'")) ?? assert.fail('no probe step')
+      const baseline = lines.find(l => l.includes('kovo.bind({ baseline: '))
+      const probe = lines.find(l => l.includes('kovo.diff({ probe: ')) ?? assert.fail('no probe step')
       assert.ok(
         baseline && !/\bd\b/.test(baseline.replace(/'[^']*'/g, '')),
         'baseline carries no handle',

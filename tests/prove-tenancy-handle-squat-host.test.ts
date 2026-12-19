@@ -142,7 +142,10 @@ describe('tenancy_handle_squat prove-host settlement', () => {
     const a = await proveOn(t, 'vulnerable', 'sequential_prediction', noHandle)
     assert.equal(a.confirmed, false)
     assert.equal(a.reasonCode, 'handle_param_missing', JSON.stringify(a))
-    const noCommit = exampleOf('sequential_prediction').replace("{ role: 'commit' }", '{}')
+    const noCommit = exampleOf('sequential_prediction').replace(
+      'kovo.bind({ commit: ',
+      'void ({ commit: ',
+    )
     const b = await proveOn(t, 'vulnerable', 'sequential_prediction', noCommit)
     assert.equal(b.confirmed, false)
     assert.equal(b.reasonCode, 'missing_witness_role', JSON.stringify(b))
@@ -181,7 +184,7 @@ describe('tenancy_handle_squat prove-host settlement', () => {
   it('sequential_prediction: an earlier owner mint never displaces the victimSetup binding', async t => {
     // principal_b's untagged 2xx read carrying its own victimCanary, sent before the seeding create.
     const seed =
-      "await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') }, role: 'victimSetup' })"
+      "kovo.bind({ victimSetup: await kovo.http(b.id, 'POST /fixture-a/items', { json: { name: kovo.mint('victimCanary') } }) })"
     const script = exampleOf('sequential_prediction').replace(
       seed,
       `await kovo.http(b.id, '/fixture-a/handles/next?c=' + kovo.mint('victimCanary'))\n${seed}`,
