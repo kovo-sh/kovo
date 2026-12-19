@@ -4,7 +4,8 @@
  *   - a `src/server/discovery/**` edit takes the graph lane in merge AND standalone gates with exactly its dependent
  *     suites + the always-on spine, even when that closure is a large share of the fast suite (no ratio fallback),
  *     and `FAST_LANE=graph` names the lane reason;
- *   - a confirmation-kernel edit and an unresolvable import keep the full lane (fail closed); preflight is unchanged;
+ *   - a confirmation-kernel edit keeps the full lane (fail closed), an unresolvable import makes only its file opaque;
+ *     preflight is unchanged;
  *   - a `src/server/boundary/**` edit takes the graph lane (its importer, not an unrelated suite), while an edit to the
  *     gate's own selection machinery (`scripts/worker-gate.sh`) keeps the full lane;
  *   - a scoped npm package template path (`` require.resolve(`@scope/pkg/${name}`) ``) is not an opaque repo import.
@@ -71,7 +72,12 @@ function fixtureRepo(t: TestContext) {
   put('scripts/kernel-manifest.json', `{"version":1,"files":["${KERNEL_SRC}"]}\n`)
   mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
   copyFileSync(join(ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
-  for (const name of ['lib/gate-graph-select.mts', 'gen-kernel-manifest.ts', 'test-tiers.ts'])
+  for (const name of [
+    'lib/gate-graph-select.mts',
+    'lib/gate-lane-plan.mts',
+    'gen-kernel-manifest.ts',
+    'test-tiers.ts',
+  ])
     symlinkSync(join(ROOT, 'scripts', name), join(repo, 'scripts', name))
   git('add', '-A')
   git('commit', '-qm', 'base')
@@ -140,13 +146,12 @@ test('a discovery edit takes the graph lane with its dependents; kernel / unreso
   assert.equal(plan().mode, 'full', 'standalone gate keeps the kernel full too')
   git('checkout', '-q', '--', KERNEL_SRC)
 
+  // An unresolved import makes only the loader opaque: its suite joins the selection, the lane stays graph.
   put(LOADER, "import { gone } from './gone.ts'\nexport const load = gone\n")
   const unresolved = plan()
-  assert.equal(unresolved.mode, 'full')
-  assert.match(
-    unresolved.reason,
-    /unresolved import '\.\/gone\.ts' in src\/server\/discovery\/loader\.ts$/,
-  )
+  assert.equal(unresolved.mode, 'graph', unresolved.reason)
+  assert.ok(unresolved.scopedTestFiles.includes('tests/loader.test.ts'), unresolved.reason)
+  assert.ok(!unresolved.scopedTestFiles.includes('tests/unrelated.test.ts'))
 })
 
 test('a boundary-layer edit takes the graph lane; a gate machinery edit keeps the full lane', t => {

@@ -63,11 +63,12 @@ function graphRepo(t: TestContext) {
   put('tests/kernel-existing.test.ts', 'export {}\n')
   mkdirSync(join(repo, 'scripts/lib'), { recursive: true })
   copyFileSync(join(ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
-  symlinkSync(
-    join(ROOT, 'scripts/lib/gate-graph-select.mts'),
-    join(repo, 'scripts/lib/gate-graph-select.mts'),
-  )
-  for (const name of ['gen-kernel-manifest.ts', 'test-tiers.ts'])
+  for (const name of [
+    'lib/gate-graph-select.mts',
+    'lib/gate-lane-plan.mts',
+    'gen-kernel-manifest.ts',
+    'test-tiers.ts',
+  ])
     symlinkSync(join(ROOT, 'scripts', name), join(repo, 'scripts', name))
   put('scripts/kernel-manifest.json', '{"version":1,"files":["scripts/protected.mts"]}\n')
   put('scripts/protected.mts', 'export {}\n')

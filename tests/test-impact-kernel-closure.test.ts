@@ -74,6 +74,7 @@ function fixtureRepo(repo: string) {
   copyFileSync(join(ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
   for (const name of [
     'lib/gate-graph-select.mts',
+    'lib/gate-lane-plan.mts',
     'lib/test-impact.ts',
     'gen-kernel-manifest.ts',
     'test-tiers.ts',
@@ -161,7 +162,6 @@ describe('worker-gate.sh kernel-core lane (real process)', () => {
   test('force-full, gate tooling, deleted test, missing anchor, and a broken manifest fail closed to FULL', () => {
     const { git, put, plan } = fixture
     put('src/server/kernel/oracle.ts', 'export const k = 10\n')
-    const kernelWhy = /touches confirmation-kernel file: src\/server\/kernel\/oracle\.ts$/
     const forced = plan({ KOVO_GATE_FORCE_FULL: '1' })
     assert.equal(forced.mode, 'full')
     assert.match(forced.reason, /^forced full gate/)
@@ -192,8 +192,7 @@ describe('worker-gate.sh kernel-core lane (real process)', () => {
     git('rm', '-q', 'tests/sys-contract-canary.test.ts')
     const anchor = plan()
     assert.equal(anchor.mode, 'full')
-    assert.match(anchor.reason, /missing safety anchor\): tests\/sys-contract-canary\.test\.ts; /)
-    assert.match(anchor.reason, kernelWhy)
+    assert.match(anchor.reason, /touches protected test: tests\/sys-contract-canary\.test\.ts$/)
     git('reset', '-q', 'HEAD', '--', 'tests/sys-contract-canary.test.ts')
     git('checkout', '-q', '--', 'tests/sys-contract-canary.test.ts')
 
@@ -201,6 +200,9 @@ describe('worker-gate.sh kernel-core lane (real process)', () => {
     const broken = plan()
     assert.equal(broken.mode, 'full', broken.reason)
     assert.equal(broken.fastTestMode, 'full')
-    assert.match(broken.reason, /graph selection error \(fail-closed\): .*kernel-manifest/)
+    assert.match(
+      broken.reason,
+      /gate lane plan error \(fail-closed\): kernel-manifest: FAIL-CLOSED/,
+    )
   })
 })

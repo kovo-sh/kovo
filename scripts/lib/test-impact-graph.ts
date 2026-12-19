@@ -657,7 +657,9 @@ export function buildImportGraph(
             addDir(asDir, file)
             continue
           }
-          if (isCode(dep.index)) throw new GraphError(`unresolved import '${dep.spec}' in ${file}`)
+          // An unresolved static import makes only this file opaque (its reverse reach is always selected); tsc
+          // still fails a really broken import.
+          if (isCode(dep.index)) opaque.add(file)
           continue
         }
         if (inRepo(target)) addEdge(target, 'import', dep.lazy)

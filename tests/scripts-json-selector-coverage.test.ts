@@ -44,8 +44,8 @@ describe('scripts/*.json pre-enqueue selector coverage', () => {
       missing,
       [],
       `unclassified scripts/*.json: ${missing.join(', ')}. Add each to SCRIPTS_JSON_TEST_ROUTING in ` +
-        "scripts/lib/test-impact.ts as scoped('tests/<guard>.test.ts', ...) for generated " +
-        "ratchet/baseline/pending/ledger data, or { mode: 'full', reason } for structural config.",
+        "scripts/lib/test-impact-routes.mts as scoped('tests/<guard>.test.ts', ...) for generated " +
+        "ratchet/baseline/pending/ledger data, or { mode: 'referrers', tests, reason } for structural config.",
     )
     const stale = entries.map(([f]) => f).filter(f => !onDisk.includes(f))
     assert.deepEqual(
@@ -68,7 +68,9 @@ describe('scripts/*.json pre-enqueue selector coverage', () => {
     }
     for (const [file, r] of entries)
       if (r.mode === 'full') assert.ok(r.reason.trim(), `${file}: empty reason`)
-    assert.equal(SCRIPTS_JSON_TEST_ROUTING['scripts/layer-map.json']?.mode, 'full')
+    // Structural registries are traced through their referrers (full reverse reach), never the whole inventory.
+    for (const file of ['scripts/layer-map.json', 'scripts/brand-registry.json'])
+      assert.equal(SCRIPTS_JSON_TEST_ROUTING[file]?.mode, 'referrers', file)
   })
 
   it('pins data-backed contracts for checker edits and baseline edits', () => {

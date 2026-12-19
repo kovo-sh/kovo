@@ -5,12 +5,15 @@
  *     CLI lane keeps its ratio fallback).
  *  2. A data file with no path referrer or a nested build input fails closed to FULL, and true global inputs
  *     (`package-lock.json`) stay FULL.
- *  3. Repo-wide guard tests (`test-impact-repo-guards.mts`, GUARD-SET: a) are always on in every scoped selection
+ *  3. Deleted files are ghost graph nodes: a suite still naming one is selected instead of the FULL inventory, and
+ *     a stale import makes only its own file opaque (its suite is always selected), never the FULL inventory.
+ *  4. Repo-wide guard tests (`test-impact-repo-guards.mts`, GUARD-SET: a) are always on in every scoped selection
  *     (merge-gate graph lane and pre-enqueue alike), named as `repo-guards: N`.
  * Every case runs on a hermetic fixture repo (see `guardFixture`); the live repo's routes and guards are pinned by
  * `tests/scripts-json-selector-coverage.test.ts` and `tests/test-impact-repo-guards.test.ts`.
  */
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -20,6 +23,8 @@ import { selectPreEnqueueTests } from '../scripts/lib/preflight-test-select.ts'
 import { computeImpactedTests, type ImpactResult } from '../scripts/lib/test-impact.ts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const SELECTOR = join(REPO_ROOT, 'scripts/lib/test-impact.ts')
+const PREFLIGHT = join(REPO_ROOT, 'scripts/lib/preflight-test-select.ts')
 
 function write(root: string, rel: string, content: string): void {
   const abs = join(root, rel)
@@ -116,6 +121,100 @@ describe('closure-lane precision routing (fixture repo)', () => {
       assert.ok(why.test(r.reason), r.reason)
     }
   })
+
+  test('a deleted file is a ghost node: suites still naming it are selected, not the FULL inventory', t => {
+    const root = fixture(t)
+    assertScoped(closure(root, ['src/pr-gone.ts']), ['tests/gone-ref.test.ts'])
+    assert.equal(computeImpactedTests(root, ['src/pr-gone.ts'], { env: {} }).mode, 'full')
+  })
+
+  test('preflight CLI (real process) ranks the suite naming a deleted file at hop 1', t => {
+    const root = fixture(t)
+    const cli = spawnSync(
+      process.execPath,
+      [
+        PREFLIGHT,
+        '--root',
+        root,
+        '--changed',
+        'src/pr-gone.ts,src/pr-tpl/a.yaml',
+        '--jobs',
+        '1',
+        '--budget-ms',
+        '600000',
+      ],
+      { encoding: 'utf8', env: { ...process.env, KOVO_FAST_TEST_TIMINGS: 'off' }, timeout: 20_000 },
+    )
+    assert.equal(cli.status, 0, cli.stderr)
+    const out = JSON.parse(cli.stdout) as { mode: string; hopsByTest: Record<string, number> }
+    assert.equal(out.mode, 'scoped')
+    assert.equal(out.hopsByTest['tests/gone-ref.test.ts'], 1)
+    assert.equal(
+      out.hopsByTest['tests/loader.test.ts'],
+      2,
+      'runtime loader at hop 1, its importer at hop 2',
+    )
+  })
+
+  test('test-impact CLI (real process): a stale import makes only its file opaque, its suite always selected', t => {
+    const root = fixture(t)
+    write(root, 'tests/stale.test.ts', T("import { nope } from '../src/pr-missing.ts'\nvoid nope"))
+    const cli = spawnSync(
+      process.execPath,
+      [SELECTOR, '--root', root, '--changed', 'src/pr-hub.ts', '--max-ratio', '1'],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, KOVO_GATE_FULL: '0' },
+        timeout: 20_000,
+      },
+    )
+    assert.equal(cli.status, 0, cli.stderr)
+    const out = JSON.parse(cli.stdout) as ImpactResult
+    assert.equal(out.mode, 'scoped', out.reason)
+    assert.ok(out.opaqueTests.includes('tests/stale.test.ts'), out.reason)
+    assert.ok(!cli.stderr.includes('graph resolution error'), cli.stderr)
+  })
+})
+
+test('test-impact CLI (real process): cold and warm repo-guard caches give a byte-identical selection; traffic on stderr', t => {
+  const root = fixture(t)
+  const cacheDir = mkdtempSync(join(tmpdir(), 'kovo-ti-guard-cache-'))
+  t.after(() => rmSync(cacheDir, { recursive: true, force: true }))
+  const select = () =>
+    spawnSync(process.execPath, [SELECTOR, '--root', root, '--changed', 'src/pr-view.ts'], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        KOVO_GATE_FULL: '0',
+        KOVO_CACHE_DIR: cacheDir,
+        KOVO_FAST_TEST_JOBS: '2',
+      },
+      timeout: 20_000,
+    })
+  const cold = select()
+  const warm = select()
+  assert.equal(cold.status, 0, cold.stderr)
+  assert.equal(warm.status, 0, warm.stderr)
+  // Everything but the wall-clock `elapsedMs` is the selection.
+  const selection = (stdout: string): string => {
+    const { elapsedMs: _elapsed, ...rest } = JSON.parse(stdout) as ImpactResult & {
+      elapsedMs?: number
+    }
+    return JSON.stringify(rest)
+  }
+  assert.equal((JSON.parse(cold.stdout) as ImpactResult).mode, 'scoped')
+  assert.equal(selection(warm.stdout), selection(cold.stdout))
+  const traffic = (stderr: string): string[] | undefined =>
+    /test-impact: repo-guards=(\d+) repo_guard_cache_hits=(\d+) repo_guard_cache_misses=(\d+)/
+      .exec(stderr)
+      ?.slice(1)
+  const c = traffic(cold.stderr)
+  const w = traffic(warm.stderr)
+  assert.ok(c && w, `${cold.stderr}\n${warm.stderr}`)
+  assert.equal(w[0], c[0])
+  assert.equal(c[1], '0')
+  assert.ok(Number(c[2]) > 0)
+  assert.deepEqual([w[1], w[2]], [c[2], '0'])
 })
 
 /**

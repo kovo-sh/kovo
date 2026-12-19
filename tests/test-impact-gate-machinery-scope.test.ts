@@ -1,7 +1,8 @@
 /**
- * GATE-MACHINERY-SCOPE (a): the gate's always-FULL machinery set is the code the gate itself executes. Entry roots'
- * call-site loads run in the gate and count; below the roots only static imports do, so dispatcher-only helpers a
- * pool-scheduler subcommand loads lazily (`gc`, the orphan reaper) and merge-batch reruns stay graph-scoped.
+ * The gate machinery split: the RUNNER (`gateRunnerFiles`: the files that run the suites or plan the lane) always runs
+ * the full lane; the SELECTOR (`gateSelectorFiles`: the selection code's import closure) is FULL for every caller but
+ * the gate's lane plan, which traces it and unions the base selector. Every other `scripts/**` helper (pool, lease,
+ * lock, hang classifier, dispatcher-only loads) is graph-scoped like any code.
  */
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -9,54 +10,90 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { buildImportGraph, gateMachineryFiles } from '../scripts/lib/test-impact.ts'
+import {
+  buildImportGraph,
+  computeImpactedTests,
+  gateRunnerFiles,
+  gateSelectorFiles,
+} from '../scripts/lib/test-impact.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 describe('gate machinery scope', () => {
-  const machinery = gateMachineryFiles()
+  const runner = gateRunnerFiles()
+  const selector = gateSelectorFiles()
 
-  test('keeps the picker, the runners, their lazily loaded selector helpers, and the shell-loaded modules', () => {
+  test('the runner is the suite runner and lane planner only', () => {
+    for (const f of [
+      'scripts/worker-gate.sh',
+      'scripts/run-fast-tests.sh',
+      'scripts/run-fast-tests.mjs',
+      'scripts/pool-scheduler.mjs',
+      'scripts/runtime-profile.ts',
+      'scripts/test-tiers.ts',
+      'scripts/lib/gate-lane-plan.mts',
+    ])
+      assert.ok(runner.has(f), `${f} must stay a gate runner file`)
+    for (const f of ['scripts/lib/test-impact.ts', 'scripts/lib/gate-graph-select.mts'])
+      assert.ok(!runner.has(f), `${f} is selector code, not the runner`)
+  })
+
+  test('the selector is the selection code closure (roots, their call-site loads, static imports below)', () => {
     for (const f of [
       'scripts/lib/test-impact.ts',
+      'scripts/lib/test-impact-graph.ts',
+      'scripts/lib/test-impact-routes.mts',
       'scripts/lib/gate-graph-select.mts',
       'scripts/lib/preflight-test-select.ts',
-      'scripts/test-tiers.ts',
-      'scripts/run-fast-tests.mjs',
-      'scripts/run-fast-tests.sh',
-      'scripts/worker-gate.sh',
       'scripts/lib/test-impact-repo-guards.mts', // a root's call-site load (require(esm))
       'scripts/lib/test-impact-url-barrel.mts',
-      'scripts/pool-scheduler.mjs',
-      'scripts/lib/pool-leases.mjs', // pool-scheduler gate/shard placement path (static)
-      'scripts/lib/forbid-local-heavy.mts',
-      'scripts/lib/fast-test-hang-classifier.mts',
-      'scripts/runtime-profile.ts',
     ])
-      assert.ok(machinery.has(f), `${f} must stay gate machinery`)
+      assert.ok(selector.has(f), `${f} must be selector code`)
+    for (const f of runner) assert.ok(!selector.has(f), `${f} is a runner file, not selector code`)
   })
 
-  test('frees dispatcher-only helpers and merge-batch reruns reached only through call-site loads', () => {
+  test('pool, lease, lock and hang-classifier helpers are neither runner nor selector', () => {
     for (const f of [
+      'scripts/lib/pool-leases.mjs',
+      'scripts/lib/file-lock.mts',
+      'scripts/lib/gate-worker-health.mts',
+      'scripts/lib/fast-test-hang-classifier.mts',
+      'scripts/lib/forbid-local-heavy.mts',
       'scripts/lib/docker-node-gc.mjs',
-      'scripts/lib/pool-orphan-reaper.mts',
-      'scripts/lib/merge-batch-remote-rerun.mts',
       'scripts/lib/merge-batch-publish.mts',
-    ])
-      assert.ok(!machinery.has(f), `${f} is not gate machinery`)
+    ]) {
+      assert.ok(!runner.has(f), `${f} is not a runner file`)
+      assert.ok(!selector.has(f), `${f} is not selector code`)
+    }
   })
 
-  test('every shell-loaded machinery module is named by a shell root (no stale pin)', () => {
+  test('every shell-loaded runner module is named by a shell root (no stale pin)', () => {
     const shell = ['scripts/run-fast-tests.sh', 'scripts/worker-gate.sh']
       .map(f => readFileSync(join(ROOT, f), 'utf8'))
       .join('\n')
     for (const f of [
       'scripts/pool-scheduler.mjs',
-      'scripts/lib/fast-test-hang-classifier.mts',
       'scripts/runtime-profile.ts',
+      'scripts/test-tiers.ts',
     ])
       assert.ok(shell.includes(f), `${f} not named by a shell root`)
-    assert.ok(shell.includes('lib/forbid-local-heavy.mts'))
+    assert.ok(shell.includes('scripts/lib/gate-lane-plan.mts'))
+  })
+
+  test('selector code is FULL by default and traced only on request; a runner file is always FULL', () => {
+    const lane = { kernelScope: 'pre-enqueue-closure', maxClosureRatio: 1 } as const
+    const sel = computeImpactedTests(ROOT, ['scripts/lib/test-impact-session.ts'], lane)
+    assert.equal(sel.mode, 'full')
+    assert.match(
+      sel.reason,
+      /touches gate selection machinery: scripts\/lib\/test-impact-session\.ts$/,
+    )
+    const run = computeImpactedTests(ROOT, ['scripts/run-fast-tests.mjs'], {
+      ...lane,
+      selectorCode: 'traced',
+    })
+    assert.equal(run.mode, 'full')
+    assert.match(run.reason, /touches gate selection machinery: scripts\/run-fast-tests\.mjs$/)
   })
 
   test('lazyImports holds import targets reached only by call-site loads', t => {
