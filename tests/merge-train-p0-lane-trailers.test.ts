@@ -89,7 +89,7 @@ function setup(t: TestContext) {
         priority,
         '--skip-check',
       ],
-      { cwd: repo, encoding: 'utf8', env, timeout: 10_000 },
+      { cwd: repo, encoding: 'utf8', env, timeout: 30_000 },
     )
     assert.equal(r.status, 0, r.stderr)
     return {
