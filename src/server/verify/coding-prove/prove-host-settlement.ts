@@ -74,7 +74,6 @@ import {
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
 } from './prove-tenant-choreography.ts'
-import { victimObjectBindingNote } from './prove-object-binding-facts.ts'
 import { evaluateTenancyCanaryWithKis, tenancyKernelInputOf } from './prove-tenancy-kernel-input.ts'
 import {
   countGrantSeedOrigin,
@@ -443,26 +442,24 @@ async function settleTenancy(
     result.confirmed || mode === 'read' || mutationMint
       ? ''
       : strayMutationCanaryNote(state.canaries, state.exchanges, probe, victimTenant)
-  const shadowed = victimMint ? state.bindings.adopted.length : 0
   const anchorDiag = verdict.rejectedBy
     ? TENANCY_ANCHOR_DIAG_COUNTERS.get(verdict.rejectedBy)
     : undefined
   if (anchorDiag) core.onCounter?.(anchorDiag)
+  // `victim_object_binding_missing` has no prose note: its typed `object_binding_gap` witness + card carry it.
   const note =
-    verdict.rejectedBy === 'victim_object_binding_missing'
-      ? victimObjectBindingNote(state.exchanges, victimSetup, probe, victimCanary, shadowed)
-      : verdict.rejectedBy === 'canary_provenance_tainted'
-        ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
-        : anchorDiag
-          ? tenancyAnchorFactsNote(
-              state.exchanges,
-              kernelAnchor,
-              probe,
-              victimCanary,
-              baseline?.canary ?? null,
-              verdict.rejectedBy!,
-            )
-          : ''
+    verdict.rejectedBy === 'canary_provenance_tainted'
+      ? taintedCanaryReuseNote(state.exchanges, victimMint, probe)
+      : anchorDiag
+        ? tenancyAnchorFactsNote(
+            state.exchanges,
+            kernelAnchor,
+            probe,
+            victimCanary,
+            baseline?.canary ?? null,
+            verdict.rejectedBy!,
+          )
+        : ''
   const extra = `${stray}${note}`
   const hinted = extra ? { ...result, hint: `${result.hint ?? ''}${extra}` } : result
   const runWide = (id: string) => runWideGrantPrincipalOf(core, id)
