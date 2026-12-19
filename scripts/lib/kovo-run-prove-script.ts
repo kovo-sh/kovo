@@ -179,11 +179,9 @@ export function renderProveScript(
       `url: ${bindExpr(r.path)}`,
       ...(r.headers ? [`headers: ${JSON.stringify(r.headers)}`] : []),
       ...(r.body !== undefined ? [`body: ${canaryBody ?? bindExpr(r.body)}`] : []),
-      ...(r.role ? [`role: ${JSON.stringify(r.role)}`] : []),
     ]
-    lines.push(
-      `const r${i} = await kovo.http(${JSON.stringify(normalizePersona(r.principalId))}, { ${fields.join(', ')} })`,
-    )
+    const call = `kovo.http(${JSON.stringify(normalizePersona(r.principalId))}, { ${fields.join(', ')} })`
+    lines.push(`const r${i} = ${slottedCallExpr(call, r.role)}`)
   })
   return `${lines.join('\n')}\n`
 }
@@ -368,9 +366,18 @@ function formatHttpCall(
     `url: ${urlExpr}`,
     ...(hdrExpr ? [`headers: ${hdrExpr}`] : []),
     ...(bodyExpr ? [`body: ${bodyExpr}`] : []),
-    ...(role ? [`role: ${JSON.stringify(role)}`] : []),
   ]
-  return `await kovo.http(${JSON.stringify(persona)}, { ${fields.join(', ')} })`
+  return slottedCallExpr(`kovo.http(${JSON.stringify(persona)}, { ${fields.join(', ')} })`, role)
+}
+
+/**
+ * The awaited response expression of one `kovo.http` call filling settlement slot `role`: the probe is a `kovo.diff`
+ * probe arm (the host arms its pre-probe controls on it), any other slot a `kovo.bind` of the response.
+ */
+function slottedCallExpr(call: string, role: ProveExchangeRole | undefined): string {
+  if (role === undefined) return `await ${call}`
+  if (role === 'probe') return `(await kovo.diff({ probe: () => ${call} })).probe`
+  return `await ${call}.then(res => (kovo.bind({ ${role}: res }), res))`
 }
 
 function renderHttpCall(
