@@ -222,6 +222,7 @@ const DIFF_DELETE_SCRIPT = `
 `
 
 describe('kovo.diff over the production seam (loopback): host pre-probe anonymous control', () => {
+  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('a control-less diff delete probe gets its anonymous control first; the clean twin rejects', async () => {
     const app = await startApp()
     const rt = await createSeamScanRuntime({

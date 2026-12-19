@@ -256,6 +256,7 @@ describe('a) vulnerable twin: every planted leak group is filed through the unto
 })
 
 describe('b) clean twins: strict 0 confirmations, every leak group a counted rejection', () => {
+  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('tenant-enforced with a shared tenant collection: bob denied, the peer claim refuted', async t => {
     const { out, counter, prefixed } = await prove(
       t,
@@ -273,6 +274,7 @@ describe('b) clean twins: strict 0 confirmations, every leak group a counted rej
     )
   })
 
+  // kovo-twin-debt: vacuous:pre-rule-reject-pin
   it('a public route anonymous reads too never confirms', async t => {
     const { out, counter, prefixed } = await prove(
       t,
