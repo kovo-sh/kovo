@@ -1,15 +1,19 @@
 # shellcheck shell=bash
-# Sourced by scripts/merge-stream.sh: every gate / build / docker-fidelity / kernel-review exit of a merge-stream check
-# becomes a branch verdict only through rc_verdict (scripts/lib/merge-infra-verdict.mts gateVerdict; QA 12c462955).
-# Guarded by tests/merge-infra-verdict-guard.test.ts (a failure label beside a raw rc outside these helpers fails).
-# Reads merge-stream globals: SCRIPT_DIR, t0, BASE_REF, BASE_SHA, MERGED_SHA, emit_result; sets TRAIN_ABORT_*.
+# Sourced by scripts/merge-stream.sh and scripts/lib/merge-early-layer1.sh: every gate / build / docker-fidelity /
+# kernel-review / early Layer-1 exit of a merge-stream check becomes a branch verdict only through rc_verdict
+# (scripts/lib/merge-infra-verdict.mts gateVerdict; QA 12c462955). Guarded by tests/merge-shell-verdict-guard.test.ts
+# (a failure label beside a raw rc outside these helpers fails). fail_check / train_check_failed read merge-stream
+# globals: t0, BASE_REF, BASE_SHA, MERGED_SHA, emit_result; train_check_failed sets TRAIN_ABORT_*.
+
+# The trusted classifier beside this file (never the merged tree's copy, and independent of the sourcing script).
+MERGE_RC_VERDICT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # rc_verdict <rc> <label>: THE child-exit classifier of every merge-stream check (scripts/lib/merge-infra-verdict.mts
 # gateVerdict; QA 12c462955). Prints `conclusive` or `inconclusive <fault>: <detail>`: exit 75 (INFRA_FAULT / lease or
 # queue timeout), 124, 126 / 127, > 128 (OOM kill, crash) and a missing rc named no verdict on the branch. A classifier
 # that cannot run is inconclusive too (fail closed: retried, never blamed).
 rc_verdict() {
-  node "${SCRIPT_DIR}/lib/merge-infra-verdict.mts" rc-verdict "$1" "$2" 2>/dev/null \
+  node "${MERGE_RC_VERDICT_DIR}/merge-infra-verdict.mts" rc-verdict "$1" "$2" 2>/dev/null \
     || echo "inconclusive no_verdict: ${2}: exit-status classifier did not run (rc=${1})"
 }
 
