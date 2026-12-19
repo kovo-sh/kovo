@@ -397,7 +397,11 @@ export function buildProveHostCore(opts: CodingProveHostOptions): ProveHostCore 
     runId: opts.runId,
     targetOrigin,
     allowedOrigins: allowedSet,
-    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions),
+    // RSR-W0 P1 #6: every host-persona hop's fact is attributed to the persona incarnation it rode.
+    sendFn: hostPersonaSessionSend(opts.send, hostPersonaSessions, {
+      evidence: opts.evidence,
+      onCounter: name => opts.onCounter?.(name),
+    }),
     browser: opts.browserPort,
     oobCustody: opts.oobCustody,
     guardAnchors: opts.guardAnchors,
