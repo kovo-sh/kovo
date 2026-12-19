@@ -95,10 +95,10 @@ export const realmHeadersPairsOf = (
   v !== null && typeof v === 'object' ? REALM_HEADERS_OF_SHIM.get(v) : undefined
 
 /**
- * A realm `Headers` as the one header record `kovo.http` sends (`undefined` for any other value): a repeated name joins
- * its values with `, ` exactly as `Headers.get` reads it. Host-owned strings only (no script runs).
+ * A realm `Headers` as the `[name, value]` pairs `kovo.http` sends (`undefined` for any other value), one per name: a
+ * repeated name joins its values with `, ` exactly as `Headers.get` reads it. Host-owned strings only (no script runs).
  */
-export function realmHeadersRecordOf(v: unknown): Record<string, string> | undefined {
+export function realmHeadersJoinedPairsOf(v: unknown): readonly (readonly [string, string])[] | undefined {
   const pairs = realmHeadersPairsOf(v)
   if (pairs === undefined) return undefined
   const joined = new Map<string, string>()
@@ -106,7 +106,7 @@ export function realmHeadersRecordOf(v: unknown): Record<string, string> | undef
     const prior = joined.get(name)
     joined.set(name, prior === undefined ? value : `${prior}, ${value}`)
   }
-  return Object.fromEntries(joined)
+  return [...joined]
 }
 
 const REALM_FETCH_WEB_SOURCE = String.raw`'use strict';
