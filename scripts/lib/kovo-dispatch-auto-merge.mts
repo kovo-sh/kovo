@@ -289,6 +289,11 @@ export function rerunIsolatedOnMergedTree(
   const merged = mergedCommit(git, repoRoot, main.stdout, tip.stdout)
   if ('conflict' in merged)
     return { kind: 'failed', detail: `merge conflict with main: ${merged.conflict.join(',')}` }
+  if ('inconclusive' in merged)
+    return {
+      kind: 'failed',
+      detail: `merge with main named no verdict: ${merged.inconclusive.detail}`,
+    }
   const prefix = 'kovo-flake-recheck-'
   const scratch = { repoRoot, sha: merged.sha, env, git, prefix }
   const run = withScratchWorktree(scratch, (wt, runEnv): FlakeRerunResult => {

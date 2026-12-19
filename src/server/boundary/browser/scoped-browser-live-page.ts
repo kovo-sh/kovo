@@ -563,7 +563,7 @@ export async function openIsolatedLivePage(
       }
       const respond = (r: Awaited<ReturnType<Page['goto']>>) => (r === null ? null : attributed(r))
       const scoped: ScopedLivePage = {
-        ...livePageLocators(page, g),
+        ...livePageLocators(page, g, (loc, options) => loc.click(options)),
         goto: async (url, options) => {
           const target = g.screenUrl(url)
           navigation = { origin: target.origin, href: target.href }

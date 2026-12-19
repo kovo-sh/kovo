@@ -124,6 +124,28 @@ function isChildWait(fn: Callable): boolean {
   return async || promiseType
 }
 
+/**
+ * The identifiers a call's callee may resolve to at runtime: transparent wrappers peeled, a member access read as its
+ * member name, and both arms of a logical (`||` / `&&` / `??`) or conditional callee. So a DI call
+ * `(deps.acquireLock || acquireQueueLock)(…)` is indexed under `acquireLock` and `acquireQueueLock`.
+ */
+function calleeIdentifiers(expr: ts.Expression): ts.Identifier[] {
+  const e = unwrapExpression(expr)
+  if (ts.isIdentifier(e)) return [e]
+  if (ts.isPropertyAccessExpression(e)) return ts.isIdentifier(e.name) ? [e.name] : []
+  if (ts.isConditionalExpression(e))
+    return [...calleeIdentifiers(e.whenTrue), ...calleeIdentifiers(e.whenFalse)]
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind
+    const logical =
+      op === ts.SyntaxKind.BarBarToken ||
+      op === ts.SyntaxKind.AmpersandAmpersandToken ||
+      op === ts.SyntaxKind.QuestionQuestionToken
+    if (logical) return [...calleeIdentifiers(e.left), ...calleeIdentifiers(e.right)]
+  }
+  return []
+}
+
 function checkMergeLockNoChildWait(root: string): {
   violations: Violation[]
   missing: string[]
@@ -205,11 +227,9 @@ function checkMergeLockNoChildWait(root: string): {
   const callsNamed = new Map<string, ts.CallExpression[]>()
   const aliasNames = new Map<string, Set<string>>() // exported name -> local names it is imported / bound as
   const indexCalls = (n: ts.Node): void => {
-    if (ts.isCallExpression(n)) {
-      const callee = ts.isPropertyAccessExpression(n.expression) ? n.expression.name : n.expression
-      if (ts.isIdentifier(callee))
-        callsNamed.set(callee.text, [...(callsNamed.get(callee.text) ?? []), n])
-    }
+    if (ts.isCallExpression(n))
+      for (const callee of new Set(calleeIdentifiers(n.expression).map(c => c.text)))
+        callsNamed.set(callee, [...(callsNamed.get(callee) ?? []), n])
     if (
       (ts.isImportSpecifier(n) || ts.isBindingElement(n)) &&
       n.propertyName &&
@@ -234,12 +254,9 @@ function checkMergeLockNoChildWait(root: string): {
     if (!name) return []
     const names = [name, ...(aliasNames.get(name) ?? [])]
     return names.flatMap(n =>
-      (callsNamed.get(n) ?? []).filter(call => {
-        const callee = ts.isPropertyAccessExpression(call.expression)
-          ? call.expression.name
-          : call.expression
-        return callablesOf(callee).includes(fn)
-      }),
+      (callsNamed.get(n) ?? []).filter(call =>
+        calleeIdentifiers(call.expression).some(callee => callablesOf(callee).includes(fn)),
+      ),
     )
   }
 
@@ -280,9 +297,9 @@ function checkMergeLockNoChildWait(root: string): {
       continue
     }
     const visit = (n: ts.Node): void => {
-      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
-        // A locked body calling a parameter: its function is a lock wrapper at that index.
-        const decl = symbolOf(n.expression)?.declarations?.[0]
+      // A locked body calling a parameter (directly or through a wrapped / logical callee): a lock wrapper there.
+      for (const callee of ts.isCallExpression(n) ? calleeIdentifiers(n.expression) : []) {
+        const decl = symbolOf(callee)?.declarations?.[0]
         if (decl && ts.isParameter(decl) && isCallable(decl.parent)) {
           const wrapper = decl.parent
           const index = wrapper.parameters.indexOf(decl)

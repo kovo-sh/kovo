@@ -11,25 +11,58 @@
  * attested tree (`GATE_TREE_CACHE_HIT`) instead of a seed-only delta.
  */
 import { identityEnv } from './merge-batch-landing.mts'
+import { gateVerdict, type InfraFault } from './merge-infra-verdict.mts'
 import { normalizeGeneratedTip } from './merge-train-generated-reset.mts'
 import {
   isGeneratedJsonOnlyConflict,
   resolveManifestConflictDetached,
 } from './merge-train-manifest-conflict.mts'
 
+/**
+ * One git run. `code` is the shell status of the run (merge-infra-verdict `exitStatus`): git's own exit, or 124 /
+ * 127 / 128+n when git named none (timeout, spawn failure or ENOBUFS, kill).
+ */
 type GitOut = { code: number; stdout: string; stderr?: string }
 type Git = (cwd: string, args: string[], timeout?: number) => GitOut
 type Env = Record<string, string | undefined>
 
-/** Detached merge commit of `tip` onto `main` (the tip itself when it already contains main). */
+/** A merge that named no verdict (git exited with no status of its own): the caller defers, never blames the branch. */
+export type MergeNoVerdict = { readonly fault: InfraFault; readonly detail: string }
+
+/**
+ * `out` -> git's own exit code when it is one of `verdicts`, else the no-verdict reason (a kill, timeout or spawn
+ * fault, or any other git exit).
+ */
+function gitVerdict(
+  what: string,
+  out: GitOut,
+  verdicts: readonly number[],
+): { readonly code: number } | { readonly inconclusive: MergeNoVerdict } {
+  const v = gateVerdict(out.code, what, code => (verdicts.includes(code) ? code : null))
+  if (v.kind === 'conclusive') return { code: v.value }
+  const stderr = (out.stderr ?? '').trim().split('\n')[0]
+  return { inconclusive: { fault: v.fault, detail: stderr ? `${v.detail}: ${stderr}` : v.detail } }
+}
+
+/**
+ * Detached merge commit of `tip` onto `main` (the tip itself when it already contains main). Only a real git exit
+ * code is a verdict (merge-tree 1: a conflict); a killed, timed-out or unspawned git, or any other exit, is
+ * `inconclusive`, never a zero-file conflict.
+ */
 export function mergedCommit(
   git: Git,
   repoRoot: string,
   main: string,
   tip: string,
-): { sha: string } | { conflict: string[] } {
-  if (git(repoRoot, ['merge-base', '--is-ancestor', main, tip]).code === 0) return { sha: tip }
-  const merge = git(repoRoot, [
+): { sha: string } | { conflict: string[] } | { inconclusive: MergeNoVerdict } {
+  const ancestor = gitVerdict(
+    `git merge-base --is-ancestor ${main} ${tip}`,
+    git(repoRoot, ['merge-base', '--is-ancestor', main, tip]),
+    [0, 1],
+  )
+  if ('inconclusive' in ancestor) return ancestor
+  if (ancestor.code === 0) return { sha: tip }
+  const out = git(repoRoot, [
     'merge-tree',
     '--write-tree',
     '--name-only',
@@ -37,11 +70,13 @@ export function mergedCommit(
     main,
     tip,
   ])
-  const [tree, ...conflicts] = merge.stdout.split('\n').filter(Boolean)
+  const merge = gitVerdict(`git merge-tree ${main} ${tip}`, out, [0, 1])
+  if ('inconclusive' in merge) return merge
+  const [tree, ...conflicts] = out.stdout.split('\n').filter(Boolean)
   if (merge.code === 1) return { conflict: [...new Set(conflicts)] }
-  if (merge.code !== 0 || !tree) throw new Error(`git merge-tree ${main} ${tip} failed`)
+  if (!tree) throw new Error(`git merge-tree ${main} ${tip} printed no tree`)
   const ident = ['-c', 'user.name=kovo-pre-enqueue', '-c', 'user.email=pre-enqueue@localhost']
-  const commit = git(repoRoot, [
+  const commitOut = git(repoRoot, [
     ...ident,
     'commit-tree',
     tree,
@@ -52,8 +87,10 @@ export function mergedCommit(
     '-m',
     'pre-enqueue merge',
   ])
-  if (commit.code !== 0 || !commit.stdout) throw new Error(`git commit-tree ${tree} failed`)
-  return { sha: commit.stdout }
+  const commit = gitVerdict(`git commit-tree ${tree}`, commitOut, [0])
+  if ('inconclusive' in commit) return commit
+  if (!commitOut.stdout) throw new Error(`git commit-tree ${tree} printed no commit`)
+  return { sha: commitOut.stdout }
 }
 
 /** A merge conflict the check settles as `reason: 'conflict'`. */
@@ -66,7 +103,7 @@ export interface PreEnqueueConflict {
 
 /**
  * `mergedCommit`, with a generated-JSON-only conflict resolved as merge-batch resolves it: `{ sha }` of the merged
- * (or resolved merge) commit, else the conflict failure.
+ * (or resolved merge) commit, else the conflict failure, or `inconclusive` when git named no verdict.
  */
 export function preEnqueueMergedCommit(
   git: Git,
@@ -77,10 +114,13 @@ export function preEnqueueMergedCommit(
     readonly tip: string
   },
   env: Env,
-): { readonly sha: string } | { readonly conflict: PreEnqueueConflict } {
+):
+  | { readonly sha: string }
+  | { readonly conflict: PreEnqueueConflict }
+  | { readonly inconclusive: MergeNoVerdict } {
   const { repoRoot, branch, main, tip } = ref
   const merged = mergedCommit(git, repoRoot, main, tip)
-  if ('sha' in merged) return merged
+  if ('sha' in merged || 'inconclusive' in merged) return merged
   const files = merged.conflict
   const detail = `merge conflict with main ${main.slice(0, 12)}: ${files.join(' ')}`
   const fail = (firstError: string): { conflict: PreEnqueueConflict } => ({

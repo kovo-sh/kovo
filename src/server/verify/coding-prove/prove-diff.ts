@@ -120,6 +120,8 @@ interface DiffArm {
   hops: number
   /** Runs once, on a `probe` phase's claimed first hop: binds the slots staged before the probe. */
   readonly onProbeHop: () => void
+  /** Host step run right before each cross-site page click of this phase dispatches (`null`: none). */
+  readonly beforeCrossSiteClick: (() => Promise<void>) | null
   readonly pageHops: DiffPageHop[]
   /** Page hops of the phase that reached the wire with no lossless ledger row. */
   unrecordedPageHops: number
@@ -166,6 +168,7 @@ export function enrolDiffArmCrossSitePage(page: KovoPage, record: CrossSitePageR
   if (arm !== undefined) {
     arm.pages.push(page)
     arm.crossSitePages.push(record)
+    record.session.setBeforeClickHook(arm.beforeCrossSiteClick)
   }
   return page
 }
@@ -204,6 +207,8 @@ export interface CrossSiteDiffInput {
   readonly twinPages: readonly CrossSitePageRecord[]
   readonly twinAfter: RecordedProveExchange | null
   readonly victimBefore: RecordedProveExchange | null
+  /** The `observe()` readback taken after the pre-click drain, right before the probe's first cross-site click. */
+  readonly preClickStabilityReadback: RecordedProveExchange | null
   readonly victimPages: readonly CrossSitePageRecord[]
   readonly victimAfter: RecordedProveExchange | null
 }
@@ -329,6 +334,7 @@ async function runDiffPhase(
   phase: DiffPhase,
   fn: () => Promise<unknown>,
   onProbeHop: () => void,
+  beforeCrossSiteClick: (() => Promise<void>) | null,
 ): Promise<DiffPhaseRun> {
   const arm: DiffArm = {
     phase,
@@ -336,6 +342,7 @@ async function runDiffPhase(
     crossSitePages: [],
     hops: 0,
     onProbeHop,
+    beforeCrossSiteClick,
     pageHops: [],
     unrecordedPageHops: 0,
   }
@@ -343,6 +350,7 @@ async function runDiffPhase(
   try {
     ran = await diffArmStore.run(arm, () => runExchangeScope({ seriesRead: false }, fn))
   } finally {
+    for (const cs of arm.crossSitePages) cs.session.setBeforeClickHook(null)
     for (const page of arm.pages.splice(0)) if (!page.isClosed()) await page.close()
   }
   // Read once the pages closed: a hop that landed while its page closed still counts against the phase.
@@ -391,7 +399,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
     return deps.gate(async () => {
       let planted: readonly RecordedProveExchange[] = []
       if (setup !== null) {
-        const ran = await runDiffPhase('setup', call(setup), () => {})
+        const ran = await runDiffPhase('setup', call(setup), () => {}, null)
         setupValue = ran.value
         planted = ran.recorded.filter(e => e.usedHandles.some(deps.isOwnerCanary))
       }
@@ -403,7 +411,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
         staged = {}
       }
       const runObserve = async (label: 'beforeRead' | 'afterRead') =>
-        attributedExchange(label, await runDiffPhase(label, call(observe!), () => {}))
+        attributedExchange(label, await runDiffPhase(label, call(observe!), () => {}, null))
       const crossSiteActive =
         deps.crossSite.kind === 'bound' && deps.crossSite.hasOrigin() ? deps.crossSite : null
       const twinBefore =
@@ -414,7 +422,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       let controlCrossSitePages: readonly CrossSitePageRecord[] = []
       let twinAfter: RecordedProveExchange | null = null
       if (control !== null) {
-        const controlRun = await runDiffPhase('control', call(control), bindStaged)
+        const controlRun = await runDiffPhase('control', call(control), bindStaged, null)
         if (controlRun.crossSitePages.length > 0) {
           controlCrossSitePages = controlRun.crossSitePages
           if (observe !== null) twinAfter = await runObserve('afterRead')
@@ -432,7 +440,16 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
       const beforeEx = observe !== null ? await runObserve('beforeRead') : null
       if (beforeEx !== null && controlCrossSitePages.length === 0)
         staged['beforeRead'] = beforeEx.exchangeId
-      const probeRun = await runDiffPhase('probe', call(probe), bindStaged)
+      // The probe's FIRST cross-site click reads the victim state once more right before it dispatches (the
+      // framed-click stability readback); later clicks reuse it.
+      let preClickStabilityReadback: RecordedProveExchange | null = null
+      const beforeCrossSiteClick =
+        observe !== null && crossSiteActive !== null
+          ? async () => {
+              preClickStabilityReadback ??= await runObserve('beforeRead')
+            }
+          : null
+      const probeRun = await runDiffPhase('probe', call(probe), bindStaged, beforeCrossSiteClick)
       if (probeRun.crossSitePages.length > 0) {
         if (deps.crossSite.kind !== 'bound') throw misuse('cross-site diff binding is unavailable')
         if (control !== null && controlCrossSitePages.length === 0)
@@ -443,6 +460,7 @@ export function kovoDiffApi(deps: KovoDiffDeps): (raw: unknown) => Promise<DiffR
           twinPages: controlCrossSitePages,
           twinAfter,
           victimBefore: beforeEx,
+          preClickStabilityReadback,
           victimPages: probeRun.crossSitePages,
           victimAfter: afterEx,
         })

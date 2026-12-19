@@ -149,6 +149,9 @@ import {
 import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
 import { remoteJobEndExit } from './lib/merge-infra-verdict.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, armRemoteGateCeiling, remoteGateRunLines } from './lib/remote-gate-ceiling.mts'
+import {
+  REMOTE_GATE_RUN_PHASE_LINE, REMOTE_GATE_SETUP_PHASE_LINE, remoteGateSetupFault, remoteGateSetupFaultTrapLine,
+} from './lib/remote-gate-setup-fault.mts'
 import { ATTACH_FLAG, ATTACHMENTS_DIR_ENV, shipAttachments } from './lib/dispatch-attachments.mts'
 import { installHangupAsTerm } from './lib/dispatch-teardown.mts'
 export { SSH_KILL_GRACE_MS, shellQuote } from './lib/pool-remote-run.mts'
@@ -717,6 +720,8 @@ export function buildRemoteGateScript({
   const baseTransferRef = `refs/kovo-transfer/${runId}-base`
   const lines = [
     'set -eu',
+    // A setup fault (bundle / git / checkout under set -eu) is no verdict: the trap names it (remote-gate-setup-fault.mts).
+    REMOTE_GATE_SETUP_PHASE_LINE,
     // Pool role for worker-gate.sh (worker-memcap nodeRole): a headless node gets the headless gate slice.
     ...remotePrelude({ nodeName, jobKind: 'merge-gate', layout: { ...layout, repo: remoteRepoDir } }),
     `REMOTE_REPO=${repoExpr}`,
@@ -730,6 +735,7 @@ export function buildRemoteGateScript({
     REMOTE_WORKTREE_LOCK,
     'cleanup() {',
     '  rc=$?',
+    remoteGateSetupFaultTrapLine(runId),
     REMOTE_WORKTREE_CLEANUP,
     ...REMOTE_GATE_SLOT_RELEASE_LINES,
     `  git -C "$REMOTE_REPO" update-ref -d ${shellQuote(transferRef)} >/dev/null 2>&1 || true`,
@@ -763,6 +769,7 @@ export function buildRemoteGateScript({
     ...remoteGateMemoSeedLines(gateMemoEntries),
     // A role-dispatched gate shadows the gate unit cache: signed PASSes ride in, this run's ride back (remote-gate-memo.mts).
     ...(gateUnit?.seedLines ?? []),
+    REMOTE_GATE_RUN_PHASE_LINE,
     ...remoteGateRunLines(gateCmd),
     ...remoteGateMemoPullLines(),
     ...(gateUnit?.pullLines ?? []),
@@ -1174,8 +1181,10 @@ async function runRemoteGateOverMux({
     let tscOut = false
     let cleanupFailed = false
     const memoPulled = { installed: 0, rejected: [] }
+    let setupFault = null
     const onStderrLine = (line) => {
       if (line.startsWith(REMOTE_WORKTREE_CLEANUP_FAILED)) cleanupFailed = true
+      setupFault ??= remoteGateSetupFault(line, runId, host)
       if (gateUnit?.take(line)) return true
       const memo = takeRemoteGateMemoLine(line, env)
       if (memo === 'installed') memoPulled.installed++
@@ -1216,7 +1225,8 @@ async function runRemoteGateOverMux({
     }
     // Only a gate that ran and exited is a verdict (fail closed on it); worker-gate exit 75 (INFRA_FAULT), a
     // killed ssh run (128 + n, 255), an unspawnable ssh or the wall-clock ceiling is no verdict -> 75, run it elsewhere.
-    const verdict = ceilingVerdict ?? (runRes.code === null
+    // A setup-phase fault (REMOTE_GATE_SETUP_FAULT) is no verdict whatever status the script exited with.
+    const verdict = ceilingVerdict ?? setupFault ?? (runRes.code === null
       ? inconclusive('spawn', `remote gate @${host}: ssh spawn failed (${runRes.error ?? 'unknown'})`)
       : gateVerdict(runRes.code, `remote gate @${host}`, (code) => code))
     return foldInfraVerdict(verdict, {
