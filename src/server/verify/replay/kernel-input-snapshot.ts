@@ -43,7 +43,8 @@ import {
   type KisScenarioSnapshotV1,
 } from './kis-extended-capsules.ts'
 import {
-  externalizeKisExchanges, KIS_CAS_CODEC, KisExchangeIntegrityError, resolveKisExchange, type KisExchangeIntegrityReason, type KisExchangeResolver,
+  externalizeKisExchanges, KIS_CAS_CODEC, KisExchangeIntegrityError, resolveKisExchange, type KisExchangeIntegrityReason,
+  type KisExchangeResolver,
 } from './kis-v3-store-codec.ts'
 import {
   causalCapsuleCanaryValues, causalCapsuleClaimsOf, causalKisVerdictOf, isKisCausalCapsule, KIS_CAUSAL_ORACLE, KIS_CAUSAL_SCHEMA_VERSION,

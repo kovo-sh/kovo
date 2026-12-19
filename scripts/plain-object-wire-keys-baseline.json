@@ -117,7 +117,7 @@
     "src/server/verify/inline/race-twin-request-identity.ts": 1,
     "src/server/verify/policy-corroboration/attorney-runner.ts": 1,
     "src/server/verify/replay/composite-grant-helpers.ts": 2,
-    "src/server/verify/replay/kernel-input-snapshot.ts": 1,
+    "src/server/verify/replay/kis-kernel-record.ts": 1,
     "src/server/verify/replay/kis-sanitize.ts": 2
   }
 }
