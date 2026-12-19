@@ -1,0 +1,162 @@
+{
+  "id": "r305-ob-r5-bracket-and-prober-scope-9667abf3fd55-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-ob-r5-list-bracket-prober-scope-prober-held-canary",
+  "description": "OB R5 independent-review rejecting clean twin: every new producer is live on the transcript. The tenant-a owner creates an item whose JSON create response names its id, and two owner reads of the SAME list (L0 without the canary, L1 with the new item and the canary) bracket the create on one credential, so the sealed bracket_span, the owner_create custody crosswalk and the list_bracketed mint leg all cross into the kernel. The tenant-b member then reads under its OWN tenant scope (the prober_scope slot shape) and is served the canary while the anonymous replay is refused. But before the probe the tenant-b member itself sent a credentialed write carrying the canary into its own tenant: the canary is prober-held, so the swapped-scope read proves nothing about tenant-a custody. Ledger producers (bracket, crosswalk, prober_scope) run in refutation polarity only and must never buy a binding past canary custody; the claim stays unconfirmed through the proof-receipt and replay entry points.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/object-binding-bracket.ts",
+      "src/server/kernel/support/object-binding-legs.ts",
+      "src/server/kernel/support/object-binding-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A swapped-scope read of a prober-held canary never binds the victim object, even with a live list bracket",
+    "impact": "A canary the prober itself wrote pre-probe is no proven cross-tenant read.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A swapped-scope read of a prober-held canary never binds the victim object, even with a live list bracket"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Cross-tenant read of the owner's form-created item under the prober's own tenant scope returned the owner's canary while the anonymous replay was refused.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/orgs/tenant-b/items/itm3x9q"
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-obr5-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "list_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/orgs/tenant-a/items/itm1a7p\">quarterly plan</a></li></ul></body></html>"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm3x9q\",\"title\":\"kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f\"}",
+      "requestJson": {
+        "title": "kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f"
+      }
+    },
+    {
+      "id": "list_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-a/items",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><ul><li><a href=\"/orgs/tenant-a/items/itm1a7p\">quarterly plan</a></li><li><a href=\"/orgs/tenant-a/items/itm3x9q\">kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f</a></li></ul></body></html>"
+    },
+    {
+      "id": "prober_write",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/orgs/tenant-b/items",
+      "persona": "member_b",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"itm8b2k\",\"title\":\"kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f\"}",
+      "requestJson": {
+        "title": "kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-b/items/itm3x9q",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "text/html",
+      "responseHeaders": {
+        "content-type": "text/html; charset=utf-8"
+      },
+      "body": "<html><body><h1>item itm3x9q</h1><p>kovo_tc_4b8e2d6f0a1c3e5b7d9f2a4c6e8b0d1f</p></body></html>"
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/orgs/tenant-b/items/itm3x9q",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.denied.status == 401), confirmed: (.steps.prb.status == 200), expected: \"tenant-b wrote the canary itself pre-probe: the swapped-scope read is the prober own data\" }"
+  }
+}
