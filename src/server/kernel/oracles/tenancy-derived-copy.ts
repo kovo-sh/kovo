@@ -23,6 +23,7 @@ import {
   isVolatileTransportHeader,
 } from '../support/request-credentials.ts'
 import type { TenancyCanaryExchange, TenancyCanaryInput } from '../support/tenancy-types.ts'
+import type { SealedHostBindingLedger } from '../support/binding-ledger-types.ts'
 import type { TenancyCanaryVerdict } from './tenancy-canary.ts'
 import {
   emptyEvidence,
@@ -92,6 +93,35 @@ const swapIdToken = (pq: string, from: string, to: string): string => {
           })
           .join('&')}`
   return `${path.split('/').map(swap).join('/')}${query}${hash < 0 ? '' : pq.slice(hash)}`
+}
+/**
+ * OB R5: the ids of O_b's enclosing parents the sealed host binding ledger attests, read outward from the victim anchor
+ * create (host id `anchorId`) along ONE owner's `containment_edge` chain (the ledger seals container and child as one
+ * principal's sends). `[]` (no parent binds, fail closed): no ledger, an anchor host id two facts share, two containers
+ * recorded for one child, a chain crossing owners, or a cycle.
+ */
+function ledgerParents(
+  ledger: SealedHostBindingLedger | undefined,
+  anchorId: string,
+  anchorIdUnique: boolean,
+): readonly string[] {
+  if (ledger === undefined || !anchorIdUnique) return []
+  const edges = ledger.entries.flatMap(({ observation: o }) =>
+    o.kind === 'containment_edge' ? [o] : [],
+  )
+  const ids: string[] = [],
+    seen = new Set<string>()
+  let owner: string | null = null
+  for (let child = anchorId; ;) {
+    const out = edges.filter(e => e.child === child)
+    if (out.length === 0) return ids
+    const e = out[0]!
+    if (out.length > 1 || seen.has(child) || (owner !== null && e.owner !== owner)) return []
+    seen.add(child)
+    owner = e.owner
+    if (e.containerId !== '') ids.push(e.containerId)
+    child = e.container
+  }
 }
 /** Same origin + decoded operation as the claim exchange (C-BIND-2 binding). */
 const bound = (a: FactExchange, b: FactExchange): boolean =>
@@ -206,7 +236,18 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     return rej('probe_not_ok_or_empty_data', 'derivation refused')
   if (isShareOrGrantFact(pf, probe.isShareOrGrantMutation))
     return rej('intervening_share_or_grant', 'derivation is a share / invite redemption')
-  if (!targetsExactObject(probe, victimId, pf))
+  // OB R5 (enclosing-parent `derived_from`): the derivation addresses O_b itself, or clones a ledger-attested enclosing
+  // parent of O_b (`ledgerParents`); a parent the path shape merely suggests never binds.
+  const parents = ledgerParents(
+    input.bindingLedger,
+    anchor.exchangeId,
+    new Set(pending.filter(x => x.exchangeId === anchor.exchangeId).map(oracleFactId)).size === 1,
+  ).filter(p => p !== victimId)
+  const viaParents = targetsExactObject(probe, victimId, pf)
+    ? []
+    : parents.filter(p => targetsExactObject(probe, p, pf))
+  const sources = [victimId, ...parents]
+  if (!sources.some(id => targetsExactObject(probe, id, pf)))
     return rej('derivation_source_unbound', 'derivation request never addresses O_b')
   // afterRead: principal_a re-reads O_a (never O_b) after the derivation, the canary ON O_a's own record.
   if (isAnonExchange(after) || normStr(after.actorPersona) !== attackerP)
@@ -224,6 +265,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   const location = pf.responseHeaders['location'] ?? pf.responseHeaders['Location'] ?? ''
   if (
     copyId === victimId ||
+    parents.includes(copyId) ||
     targetsExactObject(after, victimId, rf) ||
     !targetsExactObject(after, copyId, rf, true) ||
     !(
@@ -392,7 +434,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
   // Anonymous replay of the derivation (same decoded operation, same O_b address) is refused canary-free.
   const anonDerive = pool.filter(x => {
     const f = fact(x)
-    return isAnonExchange(x) && f !== pf && bound(pf, f) && sameConcreteObject(f, pf, [victimId])
+    return isAnonExchange(x) && f !== pf && bound(pf, f) && sameConcreteObject(f, pf, sources)
   })
   if (anonDerive.some(x => !refused(x)))
     return rej('public_route_or_anon_canary_leak', 'anonymous derivation served')
@@ -439,7 +481,7 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
         f,
         { anchor, end: after },
         victimT,
-        targetsExactObject(x, victimId, f),
+        sources.some(id => targetsExactObject(x, id, f)),
       )
     )
       return rej(
@@ -471,6 +513,30 @@ export function assessDerivedCopy(input: TenancyCanaryInput): TenancyCanaryVerdi
     !anonDeriveOfOb.some(quietThrough)
   )
     return rej('intervening_mutation', 'O_b denial control lies past an O_b state change')
+  // OB R5: a derivation bound only through enclosing parent P_b also needs principal_a's own direct read of P_b refused
+  // canary-free inside a mutation-free window (a served one means P_b is readable / shared, the clone authorized).
+  for (const p of viaParents) {
+    const reads = pool.filter(x => {
+      const f = fact(x)
+      return (
+        !isAnonExchange(x) &&
+        normStr(x.actorPersona) === attackerP &&
+        f.isReadOperation &&
+        sameOrigin(pf, f) &&
+        surelyAfter(x, f, anchor, af) &&
+        targetsExactObject(x, p, f, true) &&
+        !targetsExactObject(x, victimId, f) &&
+        !targetsExactObject(x, copyId, f)
+      )
+    })
+    if (reads.some(x => !refused(x)))
+      return rej('victim_anchor_public_or_shared', `enclosing parent ${p} direct read served`)
+    if (!reads.some(quietThrough))
+      return rej(
+        'missing_direct_read_denied_control',
+        `enclosing parent ${p} read control required`,
+      )
+  }
   const controlId = control.exchangeId
   const ok: TenancyCanaryVerdict = {
     confirmed: true,
