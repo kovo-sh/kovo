@@ -1,0 +1,126 @@
+{
+  "id": "r305-2xx-guard-v2-handle-squat-text-2xx-denied-control-fp",
+  "side": "fp",
+  "source": "kernel_soundness_fix",
+  "archetype": "tenancy-handle-squat-text-basis-2xx-denied-control",
+  "description": "fix-systemic-2xx-denial-guard-v2 rejecting clean-twin FP pin. The sequential_prediction handle-squat transcript of tenancy-handle-squat-fp, except that the only control D is a same-origin anonymous read answered 200 with a prose denial message beside served record data (`{error:{message}, data:{...}}`). That body reads `denied` only on a text basis, so it is no refusal under the canonical `exchangeRefusal` (the retired `isDeniedOrNotFoundFact` credited it). `tenancy_handle_squat` must never credit it as a denied control (0.0% FP); the oracle-level gate is pinned in tests/kernel-2xx-denial-guard-v2-clean-twin.test.ts.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-handle-squat.ts",
+      "src/server/kernel/support/canonical-refusal.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A prose 2xx denial beside served data never stands in for a denied control",
+    "impact": "The only control D was served data under a text-only denial message, so the hit origin's refusal of unrelated callers is unproven.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Text-basis 2xx denial with body data is no denied control"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/orders/ord7731",
+    "claimedDelta": "Tenant-B member reads a Tenant-A order through a predicted handle."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6g-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-s6g-member-b-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "commit",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 404,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": \"not_found\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/orders",
+      "persona": "owner_a",
+      "status": 201,
+      "responseHeaders": {
+        "location": "/api/orders/ord7731"
+      },
+      "body": "",
+      "requestJson": {
+        "note": "kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\": \"ord7731\", \"note\": \"kovo_tc_9c4e2a7b1d8f43e6a0b5c3d7e1f9a264\"}"
+    },
+    {
+      "id": "anon_text_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orders/ord7731",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\": {\"message\": \"permission denied\"}, \"data\": {\"id\": \"ord7731\", \"region\": \"north\"}}"
+    }
+  ]
+}

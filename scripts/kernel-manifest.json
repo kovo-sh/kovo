@@ -287,6 +287,7 @@
     "src/server/kernel/support/json-leaves.ts",
     "src/server/kernel/support/kernel-citations.ts",
     "src/server/kernel/support/lattice-role-order.ts",
+    "src/server/kernel/support/login-bounce.ts",
     "src/server/kernel/support/missing-authentication-anon-carriers.ts",
     "src/server/kernel/support/missing-authentication-binary-upload.ts",
     "src/server/kernel/support/missing-authentication-helpers.ts",
@@ -4640,6 +4641,18 @@
       "matchedExports": [],
       "reachableFrom": [
         "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac"
+      ]
+    },
+    {
+      "file": "src/server/kernel/support/login-bounce.ts",
+      "reasons": [
+        "call_graph_reachable"
+      ],
+      "matchedExports": [],
+      "reachableFrom": [
+        "src/server/kernel/oracles/intra-tenant-rbac.ts::evaluateIntraTenantRbac",
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary",
+        "src/server/kernel/oracles/tenancy-handle-squat.ts::evaluateTenancyHandleSquat"
       ]
     },
     {

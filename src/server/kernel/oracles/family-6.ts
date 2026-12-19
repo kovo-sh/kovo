@@ -36,7 +36,8 @@ import {
   tsOf,
   denyVia,
   primitiveOf,
-  authDeniedStatus,
+  deniedControl,
+  refusedAct,
   opMismatch,
   withVerifier,
 } from './family-2.ts'
@@ -202,10 +203,11 @@ export function evaluateCryptographicScopeReplay(input: CryptographicScopeReplay
     [r, 'replayed_acceptance'],
   )
   if (recErr) return deny(F_CRYPTO, recErr)
-  // ORACLE-SHAPE-9: an auth denial (401/403, typed envelope or login bounce) witnesses any tampered arm; a 400/422
-  // validation refusal only an isolated tampered carrier. A succeeding (2xx) tampered/omitted arm never verifies.
+  // ORACLE-SHAPE-9: a canonical attested auth denial (401/403 or typed envelope; a login bounce is untyped, never a
+  // control) witnesses any tampered arm; a 400/422 validation refusal only an isolated tampered carrier. A succeeding
+  // (2xx) tampered/omitted arm never verifies.
   const tOut = foldStatus(t.status),
-    authDenied = authDeniedStatus(t) !== null
+    authDenied = deniedControl(t)
   const refusal =
     !authDenied &&
     input.tamperedSignatureCarrier === 'isolated' &&
@@ -218,9 +220,9 @@ export function evaluateCryptographicScopeReplay(input: CryptographicScopeReplay
   const isPrg =
     Object.keys(s.responseHeaders ?? {}).filter(k => normKey(k) === 'location').length === 1 &&
     exchangeIsPostRedirectGet({ ...s, status: s.status ?? null })
-  if ((!isOk(s.status) || authDeniedStatus(s) !== null) && !isPrg)
+  if ((!isOk(s.status) || refusedAct(s)) && !isPrg)
     return deny(F_CRYPTO, 'source_signature_issuance_failed')
-  if (!isOk(r.status) || authDeniedStatus(r) !== null)
+  if (!isOk(r.status) || refusedAct(r))
     return deny(F_CRYPTO, 'replayed_signature_rejected_hardened')
   if (s.id === r.id) return deny(F_CRYPTO, 'issuance_and_replay_same_exchange')
   if (t.id === s.id || t.id === r.id) return deny(F_CRYPTO, 'control_reuses_probe_exchange')

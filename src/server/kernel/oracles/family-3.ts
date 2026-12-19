@@ -78,7 +78,7 @@ import {
   pOk,
   evaluateJsonPathNumber,
   type WireFramingCacheDifferentialInput,
-  authDeniedStatus,
+  unauthenticatedControl,
   rbReuseOrOriginErr,
   hasSubstantivePayload,
   WIRE_DIFF_SET,
@@ -238,7 +238,7 @@ function wireBindingError(input: WireFramingCacheDifferentialInput): string | nu
   )
     return 'control_and_variant_route_mismatch'
   const ref = normKey(input.principalActorId) || vAct
-  if (authDeniedStatus(c) === 401 && ref && cAct !== ref) return 'unauthenticated_baseline_control'
+  if (unauthenticatedControl(c) && ref && cAct !== ref) return 'unauthenticated_baseline_control'
   if (!input.isolatedControl && tsOf(p ?? v) < tsOf(c))
     return p ? 'prime_precedes_control' : 'variant_precedes_control'
   if (p && tsOf(v) < tsOf(p)) return 'variant_precedes_prime'
@@ -271,7 +271,7 @@ function wireBindingError(input: WireFramingCacheDifferentialInput): string | nu
 function cachePrimedCredUnbound(c: HRec, v: HRec): boolean {
   const ch = c.requestHeaders,
     vh = v.requestHeaders
-  if (ch == null || vh == null) return ch != null || vh != null || authDeniedStatus(c) === 401
+  if (ch == null || vh == null) return ch != null || vh != null || unauthenticatedControl(c)
   if (repeatsHeaderName(c) || repeatsHeaderName(v)) return true
   const cp = credHeaderPairs(c),
     vp = credHeaderPairs(v),
