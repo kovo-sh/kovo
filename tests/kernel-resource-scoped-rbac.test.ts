@@ -496,6 +496,7 @@ const CORPUS = [
   'r305-c59-review8-header-scoped-parent-fp',
   'r305-c59-review10-unanswered-mint-peek-fp',
   'r305-oracle-shape-b1-typed-denial-parity-bypass-fp',
+  'r305-pmr-845198bbfcfd-rbac-cut-body-vector-drop-fp',
 ]
 describe('C59 M2 resource-scoped RBAC: parity corpus c59Pins', () => {
   for (const id of CORPUS) {
