@@ -45,7 +45,7 @@
 - **Docker & deps:** `Execution` workers need Docker (run agentic benchmarks as `newgrp docker -c '<cmd> --verifier docker'`). `~/.npmrc` (`ignore-scripts=true`, `min-release-age=7`) and `~/.config/uv/uv.toml` (`exclude-newer = "7 days"`) apply (`~/dev-aux/dev-safety/`); use `sandbox-dev npm ci` / `sandbox-dev uv sync --frozen`.
 - **Public repo hygiene (permanent):** public `~/guardian` never holds a `plans/` directory or any real OSS app name, benchmark target name or real-app vulnerability, in code, tests, docs, scripts or commit messages; that material lives only in private `~/foundry`. Use generic synthetic names (`app-a`, `app-b`) in examples.
 - **Keep `/tmp` small:** put runs, reruns, worktrees, and large output on disk (`~/runs/<slug>/`, `~/.cache/<project>/`); use RAM-backed `/tmp` only for small short-lived scratch and delete it after; if `df -i /tmp` or `df -h /tmp` > 80%, clean your own files, then tell `@pino`.
-- **Fleet & workstation onboarding:** follow [`.agents/skills/pool-onboarding/SKILL.md`](.agents/skills/pool-onboarding/SKILL.md) for coordinator vs headless worker setup, credential custody, Codex local-only policy, and capability preflights.
+- **Fleet & workstation onboarding:** follow [`.agents/skills/pool-onboarding/SKILL.md`](.agents/skills/pool-onboarding/SKILL.md) for coordinator vs headless worker setup, credential custody, Codex attested-node policy, and capability preflights.
 
 ## Systemic fixes over point patches
 

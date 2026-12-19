@@ -1,7 +1,7 @@
 ---
 name: pool-onboarding
 description: >-
-  Internal fleet/workstation onboarding runbook: coordinator (`local`) vs headless worker (`kovo-worker-N`) setup via `scripts/pool-join.sh`, credential custody matrix, Codex local-only policy (`AUTH_MISSING` vs `exit=42`), and the fleet failure-mode ledger.
+  Internal fleet/workstation onboarding runbook: coordinator (`local`) vs headless worker (`kovo-worker-N`) setup via `scripts/pool-join.sh`, credential custody matrix, Codex attested-node policy (`AUTH_MISSING` vs `exit=42`), and the fleet failure-mode ledger.
 ---
 
 # Pool & Workstation Onboarding
@@ -13,19 +13,19 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
 
 ## 1. Role Comparison: Coordinator (`local`) vs Headless Worker (`kovo-worker-N`)
 
-| Surface                   | Coordinator / Dev Workstation (`local`)                                                                                                                               | Headless Compute Worker (`kovo-worker-N`)                                                               |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| **Git checkouts**         | Full R/W checkouts (`~/guardian`, `~/foundry`, `~/dev-aux`); sole merge and `git push origin main` host                                                               | Fast-forward git-bundle mirrors under `~/guardian-lab/{repo,foundry}` (`0700`); never pushes            |
-| **GitHub auth**           | Required locally (`gh auth login` keyring helper `'!gh auth git-credential'`)                                                                                         | **Prohibited** (`scripts/kovo-pool-sync.mjs` refuses `*.pat`, `github*`, and `~/.config/guardian-git`)  |
-| **Provider keys & DB**    | Source keys (`0600`) + authoritative `$KOVO_DATA_DIR/kovo.sqlite` (`scripts/configure-model-pool.ts`)                                                                 | Mirrored from coordinator via `kovo-pool-sync.mjs --with-creds`; per-node `.pin` ledgers stay local     |
-| **Pool registries**       | `~/.config/kovo/compute-pool.json` (`0600`) & `~/.config/kovo/warm-farm-topology.json`                                                                                | Coordinator-managed                                                                                     |
-| **Node & dev-safety**     | Node `>=24.13.1`, npm, `~/.npmrc`, `~/.config/uv/uv.toml`, `sandbox-dev` (`bwrap`)                                                                                    | Same, and reachable on non-interactive SSH PATH (`~/.local/bin`, `~/.local/share/mise/shims`)           |
-| **Docker & worker image** | Rootful Docker `>=26.0`, user in `docker` group, `kovo-worker:v4` matching `HEAD:worker`                                                                              | Required; `/var/run/docker.sock` must be directly writable in non-interactive SSH (no `newgrp`)         |
-| **KVM / QEMU**            | Needed only for local `scripts/release-smoke-vm.sh`                                                                                                                   | Needed for `kvm-cert` / OSS VMs: `/dev/kvm` R/W (`kvm` group) + `qemu-system-x86_64` + `qemu-img`       |
-| **Playwright shell**      | Pinned `@playwright/test` `chromium_headless_shell-<rev>` under `~/.cache/ms-playwright/`                                                                             | Exact revision parity via `scripts/sync-warm-farm.sh --preflight`                                       |
-| **Coding CLIs**           | `claude` (`/login`), **`codex` (local-only, hardware-key auth)**, `opencode`                                                                                          | `claude` (interactive `/login` per node); **NO Codex** (local-only); `opencode` optional                |
-| **Systemd user slices**   | `loginctl enable-linger`, `systemd-run --user` (proportional `kovo.slice` caps: host RAM minus the interactive reserve, `scripts/lib/worker-memcap-proportional.mts`) | `loginctl enable-linger`, `systemd-run --user` (proportional caps: host RAM minus the headless reserve) |
-| **SSH / network**         | Tailscale + `~/.ssh/config` `Host` blocks (`User <name>`; never pass `user@` to `pool-join.sh`)                                                                       | Tailscale joined, passwordless key (`BatchMode=yes`), SFTP subsystem enabled                            |
+| Surface                   | Coordinator / Dev Workstation (`local`)                                                                                                                               | Headless Compute Worker (`kovo-worker-N`)                                                                                           |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| **Git checkouts**         | Full R/W checkouts (`~/guardian`, `~/foundry`, `~/dev-aux`); sole merge and `git push origin main` host                                                               | Fast-forward git-bundle mirrors under `~/guardian-lab/{repo,foundry}` (`0700`); never pushes                                        |
+| **GitHub auth**           | Required locally (`gh auth login` keyring helper `'!gh auth git-credential'`)                                                                                         | **Prohibited** (`scripts/kovo-pool-sync.mjs` refuses `*.pat`, `github*`, and `~/.config/guardian-git`)                              |
+| **Provider keys & DB**    | Source keys (`0600`) + authoritative `$KOVO_DATA_DIR/kovo.sqlite` (`scripts/configure-model-pool.ts`)                                                                 | Mirrored from coordinator via `kovo-pool-sync.mjs --with-creds`; per-node `.pin` ledgers stay local                                 |
+| **Pool registries**       | `~/.config/kovo/compute-pool.json` (`0600`) & `~/.config/kovo/warm-farm-topology.json`                                                                                | Coordinator-managed                                                                                                                 |
+| **Node & dev-safety**     | Node `>=24.13.1`, npm, `~/.npmrc`, `~/.config/uv/uv.toml`, `sandbox-dev` (`bwrap`)                                                                                    | Same, and reachable on non-interactive SSH PATH (`~/.local/bin`, `~/.local/share/mise/shims`)                                       |
+| **Docker & worker image** | Rootful Docker `>=26.0`, user in `docker` group, `kovo-worker:v4` matching `HEAD:worker`                                                                              | Required; `/var/run/docker.sock` must be directly writable in non-interactive SSH (no `newgrp`)                                     |
+| **KVM / QEMU**            | Needed only for local `scripts/release-smoke-vm.sh`                                                                                                                   | Needed for `kvm-cert` / OSS VMs: `/dev/kvm` R/W (`kvm` group) + `qemu-system-x86_64` + `qemu-img`                                   |
+| **Playwright shell**      | Pinned `@playwright/test` `chromium_headless_shell-<rev>` under `~/.cache/ms-playwright/`                                                                             | Exact revision parity via `scripts/sync-warm-farm.sh --preflight`                                                                   |
+| **Coding CLIs**           | `claude` (`/login`), **`codex` (hardware-key auth)**, `opencode`                                                                                                      | `claude` (interactive `/login` per node); **`codex` only on `codexAttested` nodes**, each with its own sign-in; `opencode` optional |
+| **Systemd user slices**   | `loginctl enable-linger`, `systemd-run --user` (proportional `kovo.slice` caps: host RAM minus the interactive reserve, `scripts/lib/worker-memcap-proportional.mts`) | `loginctl enable-linger`, `systemd-run --user` (proportional caps: host RAM minus the headless reserve)                             |
+| **SSH / network**         | Tailscale + `~/.ssh/config` `Host` blocks (`User <name>`; never pass `user@` to `pool-join.sh`)                                                                       | Tailscale joined, passwordless key (`BatchMode=yes`), SFTP subsystem enabled                                                        |
 
 ## 2. Track A — Headless Worker Onboarding (`kovo-worker-N`)
 
@@ -63,7 +63,7 @@ custody and CLI placement rules. Public-safe contributor setup stays in `docs/` 
      'PATH="$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH" claude -p "reply OK" --no-session-persistence --output-format text'
    ```
    Confirm a clean text reply (not `Not logged in · Please run /login`).
-4. **Codex policy:** Do **not** install or copy `~/.codex/auth.json` onto worker nodes (see §5).
+4. **Codex policy:** Never copy `~/.codex/auth.json` onto a node; a worker runs Codex only when it is `codexAttested` with its own hardware-key sign-in (see §5).
 5. **Playwright OS deps (minimal Linux only):** Run
    `npx playwright install-deps chromium-headless-shell` once if Chromium shared libraries are absent.
 
@@ -116,7 +116,7 @@ bash scripts/pool-join.sh kovo-worker-<N> --with-creds [--targets <csv>]
    ```
 5. **Local agent CLIs:**
    - `claude`: run `/login`; verify no stale `ANTHROPIC_BASE_URL` lingers in shell rc files.
-   - `codex` (**local-only**): run `codex login` with hardware key; do **not** hardcode
+   - `codex` (local machine and `codexAttested` nodes, each signed in on that node): run `codex login` with hardware key; do **not** hardcode
      `daybreak = true` globally in `~/.codex/config.toml` (dispatch passes per-tier flags).
    - `opencode`: install for Tier 5 fallback (`opencode-go/deepseek-v4.1-flash`).
 6. **Verification gate:**
@@ -143,12 +143,12 @@ never symlinks), and is **never printed, logged, passed in argv/env, or committe
 | **Provider source keys**                | `~/.config/guardian-fixtures/{morph.key,opencode-go.key}` (legacy `openrouter.key` for `release-smoke-vm.sh`); Vercel `--vercel-key-file`                                                                                | **Local only.** Consumed by `scripts/configure-model-pool.ts` to populate `$KOVO_DATA_DIR/credentials/`.                                                                                                                                          |
 | **Derived runtime provider creds**      | `$KOVO_DATA_DIR/credentials/<profile-id>` + `$KOVO_DATA_DIR/kovo.sqlite` (`KOVO_DATA_DIR="$HOME/guardian-data"`)                                                                                                         | Synced coordinator → workers **only** via `scripts/kovo-pool-sync.mjs --with-creds` (key-free digest check first; drifted keys base64-streamed over SSH stdin into `0600` files). Node-local `.pin` ledgers and HMAC keys never leave their host. |
 | **Held-out bench salt**                 | `~/.config/guardian-bench/heldout.salt` (48 hex chars → `KOVO_RB_HELDOUT_SALT`)                                                                                                                                          | **Local only** (seeds `>=1,000,000`). Not distributed by pool tooling.                                                                                                                                                                            |
-| **Coding CLI sessions**                 | `~/.claude/` (per-node); `~/.codex/auth.json` (local-only)                                                                                                                                                               | `claude` authenticated interactively per node; `~/.codex/auth.json` **never** copied to workers.                                                                                                                                                  |
+| **Coding CLI sessions**                 | `~/.claude/` (per-node); `~/.codex/auth.json` (per attested node)                                                                                                                                                        | `claude` authenticated interactively per node; `~/.codex/auth.json` **never** copied between nodes.                                                                                                                                               |
 | **Cyber Claude proxy env**              | `~/.config/kovo/anthropic-cyber.env` (canonical root; ignores `KOVO_STATE_DIR`; `0600`; `ANTHROPIC_BASE_URL` + `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`; optional `KOVO_CYBER_OPUS_MODEL`/`KOVO_CYBER_FABLE_MODEL`) | Synced coordinator → `kovo-worker-N` via `scripts/kovo-pool-sync.mjs --with-creds`; sourced **ONLY** for `--model opus-cyber` / `--model fable-cyber`, never printed, logged, or committed.                                                       |
 
-## 5. Codex Local-Only Policy & `AUTH_MISSING` vs Safety Stops
+## 5. Codex Attested-Node Policy & `AUTH_MISSING` vs Safety Stops
 
-- **No `~/.codex/auth.json` on workers:** Daybreak Blue hardware-key attestation cannot pass headlessly and shared `auth.json` races OAuth refresh; remove any copy from `kovo-worker-*`.
+- **Never copy `~/.codex/auth.json` between nodes:** a shared `auth.json` races OAuth refresh, and hardware-key attestation needs an interactive sign-in on each node; remove any copied file from `kovo-worker-*`.
 - **Attested placement (`scripts/lib/dispatch-codex.mjs` `placeCodexJob`):** Codex models (`CODEX_MODELS` aliases and `gpt-6.x` passthrough ids) run on `local` whenever it is `codexAttested` (registry flag; unset = `local` only), even under `--pool auto|remote`; an unattested `local` routes them over SSH to attested remote nodes (`splitCodexRemotePlan`), and with none it fails closed `CODEX_AUTH_MISSING`. A node's Codex sign-in never leaves it.
 - **`AUTH_MISSING` vs `exit=42` safety stop:**
   - Unauthenticated `claude` on a worker prints `Not logged in · Please run /login` as `<synthetic>`.
