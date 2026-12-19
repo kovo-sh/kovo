@@ -12,7 +12,7 @@ import {
 } from './gate-batch-dispatch.mts'
 import { laneExecCmd } from './gate-priority-lane.mts'
 import { resolveKovoTmpDir } from './kovo-tmpdir.mjs'
-import { conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
+import { assertNever, conclusive, inconclusive, type InfraVerdict } from './merge-infra-verdict.mts'
 import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
 import type { BlockingStep } from './pool-lease-hold.mts'
 import { leasesDisabled } from './pool-leases.mjs'
@@ -21,6 +21,7 @@ import { shellQuote } from './pool-remote-run.mts'
 import type { PreEnqueueResult, PreEnqueueStats } from './pre-enqueue-check.mts'
 import { decideFanoutStart } from './pre-enqueue-fanout-start.mts'
 import type { PreEnqueuePhaseMs } from './pre-enqueue-phase-ms.mts'
+import { type RetryJob, retryShard } from './pre-enqueue-shard-retry.mts'
 import {
   awaitPlanLine,
   overlapPhases,
@@ -52,7 +53,6 @@ const { verifyExactCover } = createRequire(import.meta.url)('./remote-sharded-ga
 }
 const CLI = fileURLToPath(import.meta.url)
 const SCHEDULER = fileURLToPath(new URL('../pool-scheduler.mjs', import.meta.url))
-const SHARD_RETRIES = 2
 const say = (line: string) => process.stderr.write(`${line}\n`)
 
 type Env = NodeJS.ProcessEnv
@@ -73,6 +73,11 @@ type Request = {
 type Fanned = { plan: ShardPlan; result: PreEnqueueResult }
 type FanoutResult = InfraVerdict<Fanned | null>
 type ShardHandle = ReturnType<typeof import('./remote-sharded-gate.mts').spawnShardProcess>
+/** What one remote tree run checks: shard 1's plan + checks overlap, a checks-only retry, or a test-only shard. */
+type TreeRole =
+  | { readonly kind: 'plan-checks' }
+  | { readonly kind: 'checks' }
+  | { readonly kind: 'tests'; readonly files: readonly string[]; readonly stream: string | null }
 
 const shardPeers = (primary: Node, env: Env) =>
   loadPoolConfig({ env }).filter(
@@ -90,6 +95,8 @@ const attestedRan = (r: ShardResult): string[] | null =>
  * the plan line arrives: headroom + floor picks, a dynamic plan, a streamed test-only tail queue with late join (the
  * primary runs a test-only stream shard too), then cross-node retries of every inconclusive shard's handed files, a
  * single-node fallback for whatever is still unattested, and an exact cover of the selection over every receipt.
+ * An inconclusive checks run gets the same cross-node retry (`tree --checks-only`, `pre-enqueue-shard-retry.mts`):
+ * the test-only fallback cannot attest tsc + static, so only a second inconclusive defers to the merge gate.
  */
 async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   const pool = shardPeers(req.primary, process.env)
@@ -117,20 +124,27 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
   process.on('SIGTERM', cancel)
   process.on('SIGINT', cancel)
 
-  /** `tree --test-only` over `files` (streamed when `stream`), or (`null`) shard 1's plan + checks overlap. */
-  const spawnTree = (
-    node: Node,
-    files: readonly string[] | null,
-    stream: string | null,
-    log: string,
-  ) => {
+  /** `tree --test-only` over a test shard's files (streamed when `stream`), `tree --checks-only`, or the overlap. */
+  const spawnTree = (node: Node, role: TreeRole, log: string) => {
     const clean = process.env.KOVO_NO_TSC_CACHE === '1' || process.env.KOVO_TSC_INCREMENTAL === '0'
     const range = `--main ${req.main} --tip ${req.tip}`
-    const tree = files
-      ? `node scripts/lib/pre-enqueue-check.mts tree ${range}` +
-        ` --files ${shellQuote(JSON.stringify(files))} --test-only` +
-        (stream ? ` --files-stream ${stream}` : '')
-      : `node ${PLAN_SCRIPT} ${range} --checks`
+    const treeCmd = `node scripts/lib/pre-enqueue-check.mts tree ${range}`
+    let tree: string
+    switch (role.kind) {
+      case 'plan-checks':
+        tree = `node ${PLAN_SCRIPT} ${range} --checks`
+        break
+      case 'checks':
+        tree = `${treeCmd} --checks-only`
+        break
+      case 'tests':
+        tree =
+          `${treeCmd} --files ${shellQuote(JSON.stringify(role.files))} --test-only` +
+          (role.stream ? ` --files-stream ${role.stream}` : '')
+        break
+      default:
+        return assertNever(role)
+    }
     const command = `${clean ? 'KOVO_NO_TSC_CACHE=1 ' : ''}${laneExecCmd('advisory', tree)}`
     const handle = spawnShardProcess(
       [
@@ -192,72 +206,61 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     }
     return result
   }
-  const run = async (node: Node, files: string[]): Promise<ShardResult> => {
+  /** A checks-only (`'checks'`) or test-only run on `node`, outside the stream. */
+  const run = async (node: Node, job: RetryJob): Promise<ShardResult> => {
     if (stopped.signal.aborted) return cancelled()
     const log = join(dir, `attempt-${++attempt}.log`)
-    const status = await spawnTree(node, files, null, log).done
-    return settleTree(node, files, true, status, log)
+    if (job === 'checks') {
+      const status = await spawnTree(node, { kind: 'checks' }, log).done
+      return settleTree(node, [], false, status, log)
+    }
+    const status = await spawnTree(node, { kind: 'tests', files: job, stream: null }, log).done
+    return settleTree(node, job, true, status, log)
   }
 
-  const retry = async (
-    shard: number,
-    files: string[],
-    first: Node,
-    result: ShardResult,
-  ): Promise<ShardResult> => {
-    const tried = [first]
-    for (
-      let n = 1;
-      n <= SHARD_RETRIES && result.kind === 'inconclusive' && result.fault !== 'stranded';
-      n++
-    ) {
-      const candidates = pool.filter(p => tried.every(t => t.node !== p.name && t.host !== p.host))
-      if (stopped.signal.aborted || !candidates.length) break
-      const placement = await withCriticalWaitScope(lib, () =>
-        lib.pickWithBoundedWait(
-          async (): Promise<RetryPick> => {
-            if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
-            const state = await lib.probePool({ nodes: candidates })
-            if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
-            const next = headroomRetryPick(lib, state.nodes)
-            if (next.action === 'place') pendingLeases.add(next.leaseId)
-            return next
-          },
-          {
-            tag: `pre-enqueue retry shard ${shard + 1}`,
-            sleep: async (ms: number) => {
-              try {
-                await delay(ms, undefined, { signal: stopped.signal })
-              } catch (err) {
-                if (!stopped.signal.aborted) throw err
-              }
+  /** Cross-node retries of one inconclusive shard: `'checks'` re-runs shard 1's tsc + static, else its files. */
+  const retry = (shard: number, job: RetryJob, first: Node, result: ShardResult) =>
+    retryShard(first, result, {
+      shard,
+      job,
+      pool,
+      cancelled: () => stopped.signal.aborted,
+      pick: (candidates, label) =>
+        withCriticalWaitScope(lib, () =>
+          lib.pickWithBoundedWait(
+            async (): Promise<RetryPick> => {
+              if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
+              const state = await lib.probePool({ nodes: candidates })
+              if (stopped.signal.aborted) return { action: 'wait', reason: 'cancelled' }
+              const next = headroomRetryPick(lib, state.nodes)
+              if (next.action === 'place') pendingLeases.add(next.leaseId)
+              return next
             },
-          },
+            {
+              tag: `pre-enqueue retry ${label}`,
+              sleep: async (ms: number) => {
+                try {
+                  await delay(ms, undefined, { signal: stopped.signal })
+                } catch (err) {
+                  if (!stopped.signal.aborted) throw err
+                }
+              },
+            },
+          ),
         ),
-      )
-      // A wait outlived the bounded poll; a refuse is permanent (every candidate's role refuses the job).
-      if (placement.action !== 'place') {
-        say(
-          `pre-enqueue retry shard ${shard + 1}: no retry node (${placement.action}: ${placement.reason})`,
-        )
-        break
-      }
-      tried.push(placement)
-      say(
-        `pre-enqueue retry shard ${shard + 1} attempt ${n}/${SHARD_RETRIES} on ${placement.node}: ${result.detail}`,
-      )
-      pendingLeases.delete(placement.leaseId)
-      result = await onShardLease(placement.leaseId, () => run(placement, files))
-    }
-    return result
-  }
+      run: (placement, retried) => {
+        pendingLeases.delete(placement.leaseId)
+        return onShardLease(placement.leaseId, () => run(placement, retried))
+      },
+      say,
+    })
 
   try {
     // Shard 1's checks start before the plan resolves: the plan's wall overlaps tsc + static (critical path = max).
     const fanStart = performance.now()
     const checksLog = join(dir, 'shard-1-checks.log')
     let checksExited = false
-    const checks = spawnTree(req.primary, null, null, checksLog).done.then(status => {
+    const checks = spawnTree(req.primary, { kind: 'plan-checks' }, checksLog).done.then(status => {
       checksExited = true
       return settleTree(req.primary, [], false, status, checksLog)
     })
@@ -276,6 +279,11 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       return conclusive(null)
     }
     const { plan: selected, planMs } = arrival
+    // An inconclusive checks run (lost node, infra fault) gets the test shards' cross-node retry, checks role.
+    const checked1 = checks.then(r =>
+      r.kind === 'inconclusive' ? retry(1, 'checks', req.primary, r) : r,
+    )
+    work.push(checked1)
     const tests = selected.tests
     say(
       `PRE_ENQUEUE_PLAN_READY selected=${tests.length} plan_ms=${planMs} ` +
@@ -329,7 +337,11 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
       signal: stopped.signal,
       deliver: deliverGateBatch,
       launch: s => {
-        const handle = spawnTree(s.node, s.head, s.token, s.logPath)
+        const handle = spawnTree(
+          s.node,
+          { kind: 'tests', files: s.head, stream: s.token },
+          s.logPath,
+        )
         if (!s.leaseId) return handle
         pendingLeases.delete(s.leaseId)
         return { done: onShardLease(s.leaseId, () => handle.done), cancel: () => handle.cancel() }
@@ -347,7 +359,7 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
     const retries = settled.map(async ({ shard, result, handed }, i) => {
       const ran = attestedRan(result)
       if (ran) return { files: handed, result, ran }
-      const again = await retry(i, [...handed], shard.node, result)
+      const again = await retry(i + 1, [...handed], shard.node, result)
       return { files: handed, result: again, ran: attestedRan(again) }
     })
     work.push(...retries)
@@ -374,10 +386,10 @@ async function dispatchPreEnqueue(req: Request): Promise<FanoutResult> {
         return conclusive({ plan: selected, result: { ...fallback.value, sharded } })
       attested.push(fallback.value.ran ?? [])
     }
-    const checked1 = await checks
+    const checksResult = await checked1
     const checksFailure = failedWith(selected, sharded)
     if (checksFailure) return checksFailure
-    if (checked1.kind === 'inconclusive') return checked1
+    if (checksResult.kind === 'inconclusive') return checksResult
     if (primaryTsc === null)
       return inconclusive('no_verdict', 'pre-enqueue fanout missing primary check')
     // `plan` / `tests`: the plan's wall beyond shard 1's overlapped checks, then the fanout wall beyond both
