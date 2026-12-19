@@ -109,7 +109,7 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   const sampleOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string[] =>
     KOVO_RUN_FLAG_SPEC[f].arg === null
       ? []
-      : [f === 'args' ? '{}' : f === 'cell' ? 'bob@id=1' : 'v']
+      : [f === 'args' ? '{}' : 'v']
   const tokenOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string => {
     const { arg } = KOVO_RUN_FLAG_SPEC[f]
     return arg === null ? `--${f}` : `--${f} ${arg}`

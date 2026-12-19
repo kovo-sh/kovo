@@ -443,16 +443,13 @@ function renderSighting(s: RouteSighting): string {
 
 /**
  * The host-authored board lead text of one anomaly: kind, route, raw detail, the exchange ids it rests on and the
- * copy-paste replay handle (`--from r<N>` of the worker round that showed it, or the browser capture line).
+ * replay handle (`--from r<N>` of the worker round that showed it, or the browser capture line).
  */
 export function renderWireAnomaly(a: WireAnomaly): string {
   const head = `[wire_fact ${a.kind}] ${a.method} ${a.pathTemplate} · ${a.detail} · exchanges=${a.exchangeIds.join(',')}`
   switch (a.origin.kind) {
     case 'round':
-      return (
-        `${head} · replay (round ${a.origin.workerId}:${a.origin.roundId}): ` +
-        `kovo-run --prove <oracle> --dry-run --from ${a.origin.roundId}`
-      )
+      return `${head} · round ${a.origin.workerId}:${a.origin.roundId} (a proof replays it with --from ${a.origin.roundId})`
     case 'browser':
       return `${head} · capture ${a.origin.visit}#L${a.origin.line} (never sent by an explore round)`
     default:

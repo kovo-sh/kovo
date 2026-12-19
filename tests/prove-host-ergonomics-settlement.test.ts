@@ -4,7 +4,7 @@
  *     bound victim canary (`coding_prove.before_read.canary_matched`), and anchor / target-mismatch facts name the
  *     anchor step, bound id, anchor id keys, probe-targeted ids and owner canary echoes;
  *   - frozen `kovo.state` in proving rounds (snapshot readable, writes round-local, explore file untouched);
- *   - `kovo.matrix` takes exactly ONE spec object: the retired persona x value callback form is misuse (sends nothing);
+ *   - the retired `kovo.matrix` is no sandbox member: a script calling it fails and sends nothing;
  *   - `kovo.bind({ control, guardAnchor, guardScope })` aliases reach settlement, and a mounted repo auto-resolves the
  *     probe operation's verified route guard ONLY when its body has a live deny exit (clean twin: 0 FP);
  *   - single settlement: a host-confirmed receipt persists via `persistHostConfirmedReceipt` (sub-class verbatim) and
@@ -173,7 +173,7 @@ function stubHost(counters: Map<string, number>, guardAnchors?: ProveGuardAnchor
   })
 }
 
-describe('sandbox: frozen kovo.state and kovo.matrix', () => {
+describe('sandbox: frozen kovo.state and the retired kovo.matrix', () => {
   it('a proving round reads the frozen snapshot; its writes stay round-local', async () => {
     const counters = new Map<string, number>()
     const out = await stubHost(counters).runProofScript({
@@ -192,20 +192,15 @@ describe('sandbox: frozen kovo.state and kovo.matrix', () => {
     assert.equal(counters.get('coding_prove.state.round_local_writes'), 1)
   })
 
-  it('kovo.matrix takes ONE spec object: the retired persona x value callback form is misuse and sends nothing', async () => {
+  it('kovo.matrix is no sandbox member: a script calling it fails and sends nothing', async () => {
     const counters = new Map<string, number>()
     const host = stubHost(counters)
     const out = await host.runExploreScript({
-      script: `return await kovo.matrix(['owner', 'member'], ['1', '2'], async (p, v) => kovo.http(p, '/api/x?v=' + v))`,
+      script: `return await kovo.matrix({ template: { url: '/api/x' }, owner: 'owner' })`,
     })
     assert.equal(out.ok, false)
-    assert.equal(out.error?.reasonCode, 'sandbox_api_misuse')
-    assert.match(
-      out.error?.message ?? '',
-      /kovo\.matrix: takes ONE spec object \(got 3 arguments\)/,
-    )
+    assert.match(out.error?.message ?? '', /kovo\.matrix/)
     assert.equal(out.exchanges.length, 0)
-    assert.equal(counters.get('coding_prove.matrix.cells'), undefined)
   })
 })
 

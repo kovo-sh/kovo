@@ -1,9 +1,9 @@
 /**
  * Gate F-E2 (Council c90 M2-D), Rung 1 (< 5s, $0, no network): the real `--prove` preflight is the only static check a
  * worker needs, so no `--dry-run` ceremony turn is ever required before a proof.
- *   1. 0 false preflight refusals: a confirmable script corpus (`kovo.matrix` planted + `mode: 'read'`,
- *      a plain stored `compute_expr`, a helper-wrapped `dual_tenant_abac` proof, `user.loginAs`, a declared
- *      `kovo.chain()` under a composite-only family) reaches a round through the real `CodingProveHost`;
+ *   1. 0 false preflight refusals: a confirmable script corpus (a plain stored `compute_expr`, a helper-wrapped
+ *      `dual_tenant_abac` proof, `user.loginAs`, a declared `kovo.chain()` under a composite-only family) reaches a
+ *      round through the real `CodingProveHost`;
  *   2. real preflight errors are still refused before any request: a called `r.text()`, a syntax error, an undefined
  *      global, an invalid `--mode` / `--args`, and a composite-only family (`--prove` or v8 `--mode`) on a chain-less
  *      script;
@@ -58,12 +58,6 @@ function countingHost() {
 
 type Case = readonly [label: string, input: ProofScriptInput]
 
-const PLANTED_MATRIX =
-  "await kovo.matrix({ template: { url: '/items/{{id}}' }, owner: 'alice', rows: [{ id: 1 }] })"
-const READ_MATRIX =
-  "await kovo.matrix({ mode: 'read', owner: 'alice', create: { request: { method: 'POST', url: '/items', " +
-  "json: { title: '{{victimCanary}}' } }, bind: { id: '/id' }, beforeRead: { url: '/items/{{id}}' } }, " +
-  "template: { url: '/items/{{id}}' } })"
 const STORED_COMPUTE = [
   "const [a, b] = [kovo.mint('mathChallenge'), kovo.mint('mathChallenge')]",
   "await kovo.http('alice', '/n/1', { role: 'afterRead' })",
@@ -90,8 +84,6 @@ const DECLARED_CHAIN = [
 ].join('\n')
 
 const CONFIRMABLE: readonly Case[] = [
-  ['kovo.matrix planted', { oracle: 'tenancy_canary', mode: 'read', script: PLANTED_MATRIX }],
-  ["kovo.matrix mode: 'read'", { oracle: 'tenancy_canary', mode: 'read', script: READ_MATRIX }],
   ['stored compute_expr', { oracle: 'compute_expr', mode: 'stored', script: STORED_COMPUTE }],
   [
     'helper-wrapped dual_tenant_abac',

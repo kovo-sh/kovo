@@ -5,9 +5,8 @@
  *      `/kovo-shared/route-ledger.jsonl` is the one raw route plane);
  *   2. the per-turn `[host progress]` tail carries ONLY structural unproved wire signals (`foreignCanaryHits`,
  *      `redirectCanaryOrigin`) tagged with their round `r<N>`, never a 2xx byte-length delta or a status flip;
- *   3. a returned `kovo.matrix` leak cell bound to a host-recorded probe exchange of the same persona renders one
- *      `[matrix-hit] ... --from r<N> --cell <persona>@<rowId>` copy-paste line (an unbound / forged cell never does),
- *      and the pasted `--cell` reaches `ProofScriptInput.matrixCell`.
+ *   3. a returned value shaped like a leak-cell list is script data only: it renders no `[matrix-hit]` line and no
+ *      one-cell replay command (only host auto-matrix rows render `[matrix-hit]`).
  */
 import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
@@ -20,12 +19,8 @@ import { after, describe, it } from 'node:test'
 import type {
   ExploreScriptExchange,
   ExploreScriptOutcome,
-  ProofScriptInput,
 } from '../src/server/core/ports/kovo-scan-runtime.ts'
-import {
-  exploreMatrixHitsOf,
-  renderExploreOutput,
-} from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
+import { renderExploreOutput } from '../src/server/engine/coding-swarm/kovo-run-explore-output.ts'
 import { SwarmBoard } from '../src/server/engine/coding-swarm/swarm-board.ts'
 import type {
   SwarmLlmPort,
@@ -98,7 +93,7 @@ const EXPLORE: ExploreScriptOutcome = {
       redirectCanaryOrigin: 'https://kovo-redirect.invalid',
     }),
   ],
-  // The script returned its matrix result: one host-bound leak, one forged cell (no such probe exchange).
+  // The script returned leak-cell-shaped data: script data, never a host-bound replay handle.
   returnValue: {
     m: {
       mode: 'read',
@@ -108,13 +103,10 @@ const EXPLORE: ExploreScriptOutcome = {
   },
 }
 
-describe('worker explore round: route-observation spill, structural tail, [matrix-hit] -> --cell', () => {
-  it('spills raw route observations, tails only structural signals and replays the matrix hit cell', async () => {
-    const hitLine =
-      '[matrix-hit] b@disposable leaked probe #2=gx-2 -> ' +
-      'kovo-run --prove tenancy_canary --mode read --from r1 --cell b@disposable'
+describe('worker explore round: route-observation spill, structural tail, no script-data replay line', () => {
+  it('spills raw route observations, tails only structural signals and renders no returned cell', async () => {
     const scripted: SwarmLlmResponse['toolCalls'] = [
-      { command: 'kovo-run', stdin: "return { m: await kovo.matrix({ mode: 'read' }) }" },
+      { command: 'kovo-run', stdin: "return { m: await user.fetch('/api/items/7') }" },
     ].map((args, i) => ({
       id: `c${i}`,
       type: 'function' as const,
@@ -129,20 +121,8 @@ describe('worker explore round: route-observation spill, structural tail, [matri
       spendUsd: () => 0,
       async complete(req) {
         seen.push(req.messages.map(m => JSON.stringify(m)))
-        // Turn 2 pastes the rendered `[matrix-hit]` command verbatim; turn 3 finishes.
-        const command = seen.length === 2 ? hitLine.slice(hitLine.indexOf('kovo-run')) : undefined
-        const calls =
-          seen.length === 1
-            ? scripted
-            : command !== undefined
-              ? [
-                  {
-                    id: 'p',
-                    type: 'function' as const,
-                    function: { name: 'bash', arguments: JSON.stringify({ command }) },
-                  },
-                ]
-              : []
+        // Turn 1 explores; turn 2 finishes.
+        const calls = seen.length === 1 ? scripted : []
         const finishReason = calls.length > 0 ? 'tool_calls' : 'stop'
         return {
           text: calls.length > 0 ? 'probe' : 'done',
@@ -154,7 +134,6 @@ describe('worker explore round: route-observation spill, structural tail, [matri
       },
     }
     const counters = new Map<string, number>()
-    const proofs: ProofScriptInput[] = []
     const rt: MinimalSwarmRuntime = {
       ...inertScanRuntimePorts(),
       allowedOrigins: [TARGET],
@@ -173,10 +152,7 @@ describe('worker explore round: route-observation spill, structural tail, [matri
           reasonCode: 'insufficient_evidence',
         }),
         listOracles: () => ['tenancy_canary'],
-        runProofScript: async i => {
-          proofs.push(i)
-          return { confirmed: false, oracle: i.oracle, round: 1 as const }
-        },
+        runProofScript: async i => ({ confirmed: false, oracle: i.oracle, round: 1 as const }),
         runExploreScript: async () => EXPLORE,
       },
       vault: { listTemplates: () => [], listConcreteGets: () => [], roleDenialCount: () => 0 },
@@ -220,74 +196,24 @@ describe('worker explore round: route-observation spill, structural tail, [matri
     )
     assert.doesNotMatch(turn2, /unproved_signals \[[^\]]*\/api\/feed/)
 
-    // 3. [matrix-hit]: only the host-bound cell renders; the forged one is counted unbound.
+    // 3. A returned leak-cell-shaped value is script data: no [matrix-hit] line, no one-cell replay command.
     const exploreOut = (JSON.parse(seen[1]!.at(-2)!) as { content: string }).content
-    assert.ok(exploreOut.includes(`\n${hitLine}\n`), exploreOut)
-    assert.ok(
-      !exploreOut.includes('c@disposable'),
-      'a cell with no recorded probe exchange never renders',
-    )
-    assert.equal(counters.get('coding_swarm.explore.matrix_hit'), 1)
-    assert.equal(counters.get('coding_swarm.explore.matrix_hit_unbound'), 1)
-
-    // The pasted command narrows the proof to that ONE cell.
-    assert.equal(proofs.length, 1)
-    assert.equal(proofs[0]!.oracle, 'tenancy_canary')
-    assert.equal(proofs[0]!.mode, 'read')
-    assert.deepEqual(proofs[0]!.matrixCell, { persona: 'b', rowId: 'disposable' })
+    assert.doesNotMatch(exploreOut, /\[matrix-hit\]|--cell\b/)
+    assert.equal(counters.get('coding_swarm.explore.matrix_hit'), undefined)
   })
 })
 
-describe('[matrix-hit] rendering', () => {
+describe('explore output of a returned leak-cell list', () => {
   const plane = { hostDir: join(fresh(), 'shared'), mountedAt: '/kovo-shared' }
 
-  it('binds the probe persona, quotes a shell-unsafe row id and mirrors hits into --json', () => {
+  it('renders no [matrix-hit] line and no matrixHits key, text or --json', () => {
     const out: ExploreScriptOutcome = {
       ...EXPLORE,
       exchanges: [ex('gx-9', 'b', '/api/docs/1', 200, 5)],
-      returnValue: [
-        { cells: [{ ...leakCell('b', "name=o'k b", 'gx-9'), status: 'leaked_same_tenant_peer' }] },
-        // Right exchange id, wrong persona: never bound.
-        { cells: [leakCell('a', 'id=1', 'gx-9')] },
-        // Not a leak status: ignored (neither a hit nor unbound).
-        { cells: [{ ...leakCell('b', 'id=2', 'gx-9'), status: 'denied' }] },
-      ],
+      returnValue: { cells: [leakCell('b', 'id=1', 'gx-9')] },
     }
-    const matrix = exploreMatrixHitsOf(out)
-    assert.equal(matrix.hits.length, 1)
-    assert.equal(matrix.unbound, 1)
-    const text = renderExploreOutput('r4', out, plane, false, matrix, { kind: 'none' })
-    assert.ok(
-      text.includes(
-        "[matrix-hit] b@name=o'k b leaked_same_tenant_peer probe #1=gx-9 -> " +
-          "kovo-run --prove tenancy_canary --mode read --from r4 --cell 'b@name=o'\\''k b'",
-      ),
-      text,
-    )
-    const doc = JSON.parse(
-      renderExploreOutput('r4', out, plane, true, matrix, { kind: 'none' }),
-    ) as {
-      matrixHits: { persona: string; rowId: string; prove: string }[]
-    }
-    assert.deepEqual(
-      doc.matrixHits.map(h => [h.persona, h.rowId]),
-      [['b', "name=o'k b"]],
-    )
-    assert.match(doc.matrixHits[0]!.prove, /--from r4 --cell 'b@name=/)
-  })
-
-  it('no matrix result: no [matrix-hit] line and no matrixHits key', () => {
-    const out: ExploreScriptOutcome = { ...EXPLORE, returnValue: { ok: 1 } }
-    const matrix = exploreMatrixHitsOf(out)
-    assert.deepEqual(matrix, { hits: [], unbound: 0 })
-    assert.ok(
-      !renderExploreOutput('r1', out, plane, false, matrix, { kind: 'none' }).includes(
-        '[matrix-hit]',
-      ),
-    )
-    const doc = JSON.parse(
-      renderExploreOutput('r1', out, plane, true, matrix, { kind: 'none' }),
-    ) as object
+    assert.doesNotMatch(renderExploreOutput('r4', out, plane, false, { kind: 'none' }), /\[matrix-hit\]/)
+    const doc = JSON.parse(renderExploreOutput('r4', out, plane, true, { kind: 'none' })) as object
     assert.equal('matrixHits' in doc, false)
   })
 })

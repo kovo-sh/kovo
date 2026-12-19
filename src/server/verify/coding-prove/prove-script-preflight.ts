@@ -363,7 +363,7 @@ export interface ProofContractChecklist {
   readonly lines: readonly string[]
   /** The closest mode's roles (`null` when no route contract applies). */
   readonly expectedRoles: ProofScriptExpectedRoles | null
-  /** A literal `kovo.matrix` / `kovo.seed` call was credited its host-sent roles (telemetry). */
+  /** A literal `kovo.seed` call was credited its host-sent roles (telemetry). */
   readonly hostArmsInferred: boolean
 }
 

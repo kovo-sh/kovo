@@ -14,7 +14,7 @@
  *     `normalizeConfigureInput` builds: it overlays `--args`; a value disagreeing with it or an earlier bind fails closed.
  *   - `kovo.bind({ guardAnchor: 'relPath:line', guardScope?: 'target' | 'sibling' })` is the in-script spelling of
  *     `--guard-anchor` / `--guard-scope`: the RBAC settlement host-verifies it per round exactly like the flag.
- *   - `adoptRecordedValue(exchange, pointer, { from? })` (a `kovo.matrix` bind; RFC 6901 `/a/0/b` or dotted `a.0.b`,
+ *   - `adoptRecordedValue(exchange, pointer, { from? })` (a host adopt; RFC 6901 `/a/0/b` or dotted `a.0.b`,
  *     both root-relative) returns a target-generated scalar from a recorded authenticated, tenant-attributed response
  *     and records its provenance, so settlement binds it as a `victim_baseline_id` anchored on that exact exchange
  *     instead of guessing which response produced it. `from: 'body'` (the default on a 2xx) reads the parsed JSON body,
@@ -67,7 +67,7 @@ const KOVO_BIND_USAGE =
   'exchangeId or a kovo.http response of this round; params (or the same keys top-level: ' +
   `${[...CONFIGURE_PARAM_KINDS.keys()].join(', ')}) overlay kovo.args and must agree with --args`
 const KOVO_ADOPT_USAGE =
-  "kovo.matrix({ create: { bind: { id: '/id' | '/data/0/id' | 'data.0.id' | { pointer, from?: 'body' | 'location' } } } }) " +
+  "adoptRecordedValue(exchange, '/id' | '/data/0/id' | 'data.0.id', { from?: 'body' | 'location' }) " +
   '(RFC 6901 pointer or dotted path, relative to the parsed JSON response root of the recorded authenticated tenant ' +
   "2xx owner create; from: 'location' reads the created-object Location of a 201 / 302 / 303 (a PRG 302 / 303 " +
   "defaults to it): '/location/path/<i>' | '/location/query/<name>'); an HTML / text 2xx body: " +
@@ -95,7 +95,7 @@ export interface ProveAdoptedValue {
   readonly pointer: string
 }
 
-/** Per-round explicit-binding state (`kovo.bind` / `kovo.matrix` bind), discarded with the round. */
+/** Per-round explicit-binding state (`kovo.bind` / host `adoptRecordedValue`), discarded with the round. */
 export interface ProveRoundBindings {
   /** True once `kovo.bind` assigned at least one slot or control (settlement counter). */
   explicit: boolean
@@ -584,7 +584,7 @@ function adoptOptionsOf(raw: unknown): ProveAdoptOptions {
       ? 'null'
       : typeof raw
   throw new ProveSandboxApiMisuseError(
-    "kovo.matrix bind: options must be { from?: 'body' | 'location' } or { from: 'text', until: '<non-empty text>', " +
+    "adoptRecordedValue: options must be { from?: 'body' | 'location' } or { from: 'text', until: '<non-empty text>', " +
       "near?: '<non-empty text>' } " +
       `(got ${got})`,
     KOVO_ADOPT_USAGE,
@@ -607,7 +607,7 @@ function adoptDocumentOf(
   const located = from === 'body' || (from === undefined && ok) ? null : createdLocationDocument(ex)
   if (from === undefined && located !== null && !locationNamesId(located)) {
     throw new ProveAdoptUnusableResponseError(
-      `kovo.matrix bind: ${ex.exchangeId}'s ${ex.status} Location names no id-shaped segment (a listing redirect), so it ` +
+      `adoptRecordedValue: ${ex.exchangeId}'s ${ex.status} Location names no id-shaped segment (a listing redirect), so it ` +
         `cannot name the created object; read the id from the owner's 2xx listing page: ${TEXT_SPAN_ADOPT_HINT}, ` +
         `${SHOW_PAGE_READBACK_HINT}; or pass { from: 'location' } to read a non-id segment deliberately ` +
         `[${unusableResponseFacts(ex, maskMinted)}]`,
@@ -615,14 +615,14 @@ function adoptDocumentOf(
   }
   if (from === 'location' && located === null) {
     throw new ProveAdoptUnusableResponseError(
-      `kovo.matrix bind: ${ex.exchangeId} names no adoptable created Location (${unusableResponseFacts(ex, maskMinted)}); ` +
+      `adoptRecordedValue: ${ex.exchangeId} names no adoptable created Location (${unusableResponseFacts(ex, maskMinted)}); ` +
         "from: 'location' needs a 201 Created / 302 / 303 with exactly one same-origin, non-login Location header " +
         '(never duplicated, clipped or cross-origin)',
     )
   }
   if (!ok && located === null) {
     throw new ProveAdoptUnusableResponseError(
-      `kovo.matrix bind: ${ex.exchangeId} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, maskMinted)}); ` +
+      `adoptRecordedValue: ${ex.exchangeId} answered HTTP ${ex.status}, not 2xx (${unusableResponseFacts(ex, maskMinted)}); ` +
         'check res.status before adopting — a failed source never names a target-generated object',
     )
   }
@@ -657,22 +657,22 @@ export function adoptRecordedValue(
 ): string {
   const { maskMinted } = ports
   const carriesMintedSecret = (text: string): boolean => maskMinted(text) !== text
-  const id = exchangeIdOf(rawExchange, 'kovo.matrix bind', KOVO_ADOPT_USAGE)
-  const ex = exchanges[indexOfRecorded(exchanges, id, 'kovo.matrix bind', KOVO_ADOPT_USAGE)]!
+  const id = exchangeIdOf(rawExchange, 'adoptRecordedValue', KOVO_ADOPT_USAGE)
+  const ex = exchanges[indexOfRecorded(exchanges, id, 'adoptRecordedValue', KOVO_ADOPT_USAGE)]!
   const options = adoptOptionsOf(rawOptions)
   const from = options.kind === 'structured' ? options.from : 'body'
   // Prove mode never follows redirects: a PRG 302 / 303 or a header-only 201 names its object in its `Location`.
   const located = adoptDocumentOf(ex, from, maskMinted)
   if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
     throw new ProveSandboxApiMisuseError(
-      `kovo.matrix bind: ${id} was not sent by an authenticated persona with a configured tenant`,
+      `adoptRecordedValue: ${id} was not sent by an authenticated persona with a configured tenant`,
       KOVO_ADOPT_USAGE,
     )
   }
   if (options.kind === 'text') {
     if (!isNonEmptyString(rawPointer)) {
       throw new ProveSandboxApiMisuseError(
-        "kovo.matrix bind: { from: 'text' } needs the pointer argument to be the non-empty literal text right before the value",
+        "adoptRecordedValue: { from: 'text' } needs the pointer argument to be the non-empty literal text right before the value",
         KOVO_ADOPT_USAGE,
       )
     }
@@ -683,7 +683,7 @@ export function adoptRecordedValue(
       id,
       (what, focusOffset) =>
         new ProveAdoptUnusableResponseError(
-          `kovo.matrix bind: ${what} [${unusableResponseFacts(ex, maskMinted, focusOffset)}]`,
+          `adoptRecordedValue: ${what} [${unusableResponseFacts(ex, maskMinted, focusOffset)}]`,
         ),
     )
     // A markup span is entity-encoded on the wire: adopt the value a browser shows or submits, not its spelling.
@@ -698,12 +698,12 @@ export function adoptRecordedValue(
   }
   if (typeof rawPointer !== 'string') {
     throw new ProveSandboxApiMisuseError(
-      'kovo.matrix bind: pointer must be an RFC 6901 JSON pointer or a dotted path string',
+      'adoptRecordedValue: pointer must be an RFC 6901 JSON pointer or a dotted path string',
       KOVO_ADOPT_USAGE,
     )
   }
   const segs =
-    rawPointer === '' ? [] : pathSegmentsOf(rawPointer, 'kovo.matrix bind', KOVO_ADOPT_USAGE)
+    rawPointer === '' ? [] : pathSegmentsOf(rawPointer, 'adoptRecordedValue', KOVO_ADOPT_USAGE)
   const v = valueAtPointer(located ?? ex.responseJson, segs)
   const value =
     typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null
@@ -716,14 +716,14 @@ export function adoptRecordedValue(
     // An empty body (a 204, a header-only 201) names nothing to read as text: point at the Location or a readback.
     if (ex.responseBody.trim().length === 0)
       throw new ProveAdoptUnusableResponseError(
-        `kovo.matrix bind: ${id} response has an empty body (HTTP ${ex.status}, ${ex.responseBody.length} chars)` +
+        `adoptRecordedValue: ${id} response has an empty body (HTTP ${ex.status}, ${ex.responseBody.length} chars)` +
           (hint ||
             "; read the id from an owner readback GET (the object's listing / show response), or omit " +
               'the bind (a minted handle or an id you already hold can name the object directly)') +
           ` [${unusableResponseFacts(ex, maskMinted)}]`,
       )
     throw new ProveAdoptUnusableResponseError(
-      `kovo.matrix bind: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); a server-rendered ` +
+      `adoptRecordedValue: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); a server-rendered ` +
         "app names its object in HTML or a redirect, so read it there: { pointer: '<text right before " +
         "the id>', from: 'text', until: '<text right after>', near? } over this 2xx body or the owner's 2xx " +
         "readback page, or { from: 'location' } on a 201 / PRG 302 / 303 create; or omit the bind " +
@@ -733,7 +733,7 @@ export function adoptRecordedValue(
   }
   if (value === null || value.length === 0) {
     const problem =
-      `kovo.matrix bind: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
+      `adoptRecordedValue: ${rawPointer || '""'} of ${id} is not a non-empty string or number ` +
       (located
         ? `(Location of HTTP ${ex.status}: ${locationPointerFacts(located)})`
         : `(Content-Type: ${responseContentType(ex)})${pointerMissFacts(ex.responseJson, rawPointer, segs, carriesMintedSecret)}`)
@@ -759,7 +759,7 @@ function refuseMintedAdopt(
 ): void {
   if (!carriesMintedSecret(value)) return
   throw new ProveSandboxApiMisuseError(
-    `kovo.matrix bind: ${String(rawPointer)} of ${id} reflects a host-minted value; omit the bind when it is the bare ` +
+    `adoptRecordedValue: ${String(rawPointer)} of ${id} reflects a host-minted value; omit the bind when it is the bare ` +
       'minted handle (the minted handle already names this object and carries host custody). Otherwise it is a ' +
       `${MINTED_DERIVED_VALUE_HINT}`,
     KOVO_ADOPT_USAGE,

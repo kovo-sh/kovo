@@ -8,11 +8,11 @@
  * ran under; a retest whose personas drifted is inconclusive, never `fixed`.
  *
  * `scriptSha256` always seals the ORIGINAL (pre-redaction) script. A `sealed` artifact replays `scriptSource`, which must
- * hash to it; a `redacted_display_only` artifact had a replay input (script, args, target path, role bindings or matrix cell) changed
+ * hash to it; a `redacted_display_only` artifact had a replay input (script, args, target path or role bindings) changed
  * by persistence custody, so its `scriptSource` is display text only and a retest refuses it (`inconclusive`).
  */
 import { createHash } from 'node:crypto'
-import type { ProofScriptInput, ProofScriptMatrixCell } from '../../core/ports/kovo-scan-runtime.ts'
+import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { redact, redactJsonValue } from '../../redact.ts'
 import { DEFAULT_PROVE_DIALECTS_CATALOG } from './prove-dialects-catalog.ts'
 import type { CodingProvePersonaInfo } from './prove-host.ts'
@@ -58,11 +58,6 @@ export interface PersistedProveArtifact {
   readonly targetOrigin: string
   readonly targetPath: string | null
   readonly roleBindings: ProveArtifactRoleBindings
-  /**
-   * `kovo-run --cell` of the confirming input (`null`: no narrowing). A retest replays the SAME single matrix cell, never
-   * the full persona x row fan-out; a stored artifact without this key predates cell custody and fails validation.
-   */
-  readonly matrixCell: ProofScriptMatrixCell | null
   /** Epoch ms. */
   readonly createdAt: number
 }
@@ -120,12 +115,12 @@ export function buildPersistedProveArtifact(input: {
         authenticated: p.authenticated,
       })),
     },
-    matrixCell: proof.matrixCell
-      ? { persona: proof.matrixCell.persona, rowId: proof.matrixCell.rowId }
-      : null,
     createdAt: input.createdAt,
   })
 }
+
+/** The retired one-cell narrowing key rows persisted before it was deleted (read-only: never written again). */
+const LEGACY_MATRIX_CELL_KEY = 'matrixCell'
 
 const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'version',
@@ -139,7 +134,7 @@ const ARTIFACT_KEYS: ReadonlySet<string> = new Set([
   'targetOrigin',
   'targetPath',
   'roleBindings',
-  'matrixCell',
+  LEGACY_MATRIX_CELL_KEY,
   'createdAt',
 ])
 
@@ -202,23 +197,13 @@ function parseRoleBindings(v: unknown): ProveArtifactRoleBindings {
   return { rolePremise: nullableRecord(v['rolePremise'], 'roleBindings.rolePremise'), personas }
 }
 
-const MATRIX_CELL_KEYS = ['persona', 'rowId'] as const
-
-/** Required key: `null` or exactly `{ persona, rowId }` (an absent key cannot prove the confirmed cell set). */
-function parseMatrixCell(v: unknown): ProofScriptMatrixCell | null {
-  if (v === null) return null
-  const keys = isPlainObject(v) ? Object.keys(v).sort() : []
-  if (
-    !isPlainObject(v) ||
-    keys.join(',') !== MATRIX_CELL_KEYS.join(',') ||
-    typeof v['persona'] !== 'string' ||
-    !v['persona'] ||
-    typeof v['rowId'] !== 'string' ||
-    !v['rowId']
-  ) {
-    return fail('prove_artifact_field_invalid', 'matrixCell must be { persona, rowId } or null')
-  }
-  return { persona: v['persona'], rowId: v['rowId'] }
+/**
+ * A stored artifact's retired one-cell replay narrowing: absent or `null` replays the whole script as confirmed; a
+ * stored cell names a narrowing no round can reproduce any more, so that artifact fails closed (never a wider replay).
+ */
+function assertNoLegacyMatrixCell(v: unknown): void {
+  if (v === undefined || v === null) return
+  fail('prove_artifact_field_invalid', 'matrixCell: a one-cell replay narrowing is retired; re-prove the finding')
 }
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
@@ -236,6 +221,7 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
   }
   const unknown = Object.keys(raw).filter(k => !ARTIFACT_KEYS.has(k))
   if (unknown.length > 0) fail('prove_artifact_unknown_key', unknown.sort().join(', '))
+  assertNoLegacyMatrixCell(raw[LEGACY_MATRIX_CELL_KEY])
   const { oracle, scriptSource, scriptSha256, targetOrigin, createdAt } = raw
   if (typeof oracle !== 'string' || !oracle.trim()) {
     fail('prove_artifact_field_invalid', 'oracle must be a non-empty string')
@@ -269,7 +255,6 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
     targetOrigin,
     targetPath: nullableString(raw['targetPath'], 'targetPath'),
     roleBindings: parseRoleBindings(raw['roleBindings']),
-    matrixCell: parseMatrixCell(raw['matrixCell']),
     createdAt,
   }
 }
@@ -284,14 +269,13 @@ export function validatePersistedProveArtifact(raw: unknown): PersistedProveArti
  */
 function redactPersistedProveArtifact(artifact: PersistedProveArtifact): PersistedProveArtifact {
   const replayInputs = (a: PersistedProveArtifact) =>
-    JSON.stringify([a.scriptSource, a.args, a.targetPath, a.roleBindings, a.matrixCell])
+    JSON.stringify([a.scriptSource, a.args, a.targetPath, a.roleBindings])
   const scrubbed: PersistedProveArtifact = {
     ...artifact,
     scriptSource: redact(artifact.scriptSource),
     args: redactJsonValue(artifact.args),
     targetPath: artifact.targetPath === null ? null : redact(artifact.targetPath),
     roleBindings: redactJsonValue(artifact.roleBindings),
-    matrixCell: redactJsonValue(artifact.matrixCell),
   }
   const unchanged = replayInputs(scrubbed) === replayInputs(artifact)
   return validatePersistedProveArtifact({

@@ -57,7 +57,6 @@ export const PENDING_V1_KOVO_MEMBERS: readonly string[] = [
   'fetchPageBundles',
   'hop',
   'http',
-  'matrix',
   'personas',
   'principals',
   'seed',

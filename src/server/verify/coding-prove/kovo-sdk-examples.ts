@@ -49,23 +49,17 @@ const EXAMPLES: readonly SdkExample[] = [
   {
     file: 'a01-cross-tenant-idor.ts',
     owasp: 'A01',
-    title: 'cross-tenant object read (IDOR / BOLA) via the kovo.matrix read form',
+    title: 'cross-tenant object read (IDOR / BOLA) of an owner-seeded object',
     oracle: 'cross_tenant_read',
     mode: 'read',
-    body: `${CROSS_TENANT_PAIR}// The host sends principal_b's create carrying {{victimCanary}} (victimSetup), principal_b's
-// beforeRead, principal_a's probe and the anonymous control, then settles the verdict.
-const result = await kovo.matrix({
-  mode: 'read',
-  owner: principal_b.id,
-  create: {
-    request: { method: 'POST', url: '/fixture-a/items', json: { name: '{{victimCanary}}' } },
-    bind: { id: '/id' },
-    beforeRead: { url: '/fixture-a/items/{{id}}' },
-  },
-  template: { url: '/fixture-a/items/{{id}}' },
-  probes: [principal_a.id],
+    body: `${CROSS_TENANT_PAIR}// kovo.seed sends principal_b's create carrying the victim canary (victimSetup) and two owner
+// readbacks; principal_a's probe follows, then the host sends the anonymous control and settles the verdict.
+const seeded = await kovo.seed(principal_b.id, {
+  create: canary =>
+    kovo.http(principal_b.id, '/fixture-a/items', { method: 'POST', json: { name: canary } }),
 })
-console.log('admitted', result.admitted)
+const probe = await kovo.http(principal_a.id, seeded.url, { role: 'probe' })
+console.log('probe', probe.status)
 `,
   },
   {

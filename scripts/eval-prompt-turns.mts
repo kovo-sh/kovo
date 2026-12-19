@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 /**
  * Single-turn prompt & tool-surface evaluator (SPEED-PROCESS-V2 a): measure a prompt / SDK / tool-surface change in
- * seconds before spending a container scan on it. Renders the 20 frozen decision-point fixtures
+ * seconds before spending a container scan on it. Renders the 16 frozen decision-point fixtures
  * (`lib/eval-prompt-turn-fixtures.mts`) through the live coding-swarm prompt builders, then:
  *
  *   --mode dry-run  ($0, offline) checks every snapshot assembles, every session tool schema is well formed, every
  *                   replayed / canned call fits the offered schemas, every grader passes its positive mock and rejects
  *                   its negative mock, and no fixture-authored text carries a corpus-manifest repo token (exit 1 on
  *                   any failure).
- *   --mode live     sends all 20 turns concurrently through the production LLM provider (`runtime/llm/provider.ts`
+ *   --mode live     sends all 16 turns concurrently through the production LLM provider (`runtime/llm/provider.ts`
  *                   `provider()` over the profile resolver `preflight-provider-canary.mjs` uses: enabled,
  *                   non-open-circuit profiles in `$KOVO_DATA_DIR/kovo.sqlite`), grades each reply and prints
  *                   per-category adoption, total score, orientation reads (turns spent on `--help` or re-reading

@@ -131,22 +131,12 @@ import {
   KOVO_SDK_ORACLE_DOCS_DIR,
 } from '../src/server/verify/coding-prove/kovo-sdk-oracle-docs.ts'
 import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-spec-registry.ts'
+import { KOVO_RUN_FLAG_SPEC } from '../src/server/verify/coding-prove/kovo-run-grammar.ts'
 import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
 import { oobMintCarrierOf } from '../src/server/verify/coding-prove/prove-oob-custody.ts'
 import { SDK_SURFACE_SPEC } from '../src/server/verify/coding-prove/sdk-surface-spec.ts'
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
-import {
-  KOVO_MATRIX_PLANTED_EXAMPLE,
-  KOVO_MATRIX_READ_EXAMPLE,
-  KOVO_MATRIX_SPEC_FORMS,
-  KOVO_LOGIN_AS_FORM,
-} from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
-import { KOVO_MATRIX_DECLARATIONS } from '../src/server/verify/coding-prove/prove-matrix-surface-doc.ts'
-import {
-  MATRIX_FORM_USAGE,
-  normalizeMatrixSpec,
-} from '../src/server/verify/coding-prove/prove-matrix-spec.ts'
-import { FIRST_MATRIX_CALL } from '../src/server/verify/coding-prove/prove-matrix-cell-address.ts'
+import { KOVO_LOGIN_AS_FORM } from '../src/server/verify/coding-prove/sdk-inline-forms.ts'
 import {
   KOVO_HTTP_OPTION_KEYS,
   normalizeProveHttpCall,
@@ -2016,50 +2006,18 @@ test('Check 29: the bash tool inlines user.loginAs with the kovo.d.ts-declared s
   const signIn = lines.filter(l => l.startsWith('  user.loginAs('))
   assert.deepEqual(signIn, [KOVO_LOGIN_AS_FORM])
   assert.ok(KOVO_LOGIN_AS_FORM.startsWith(`  user.${signature}: `))
-  // The planted-row example follows the forms line: template method / url slot and the rows shape.
-  assert.equal(lines[lines.indexOf(KOVO_MATRIX_SPEC_FORMS) + 1], KOVO_MATRIX_PLANTED_EXAMPLE)
-  for (const part of ["template: { method: 'GET', url: '/<path>/{{id}}' }", "rows: [{ id: '<seedId>' }"])
-    assert.ok(KOVO_MATRIX_PLANTED_EXAMPLE.includes(part), part)
 })
 
-test('Check 30: kovo.matrix is ONE spec schema across kovo.d.ts, the bash inline forms and normalizeMatrixSpec', () => {
-  const dts = renderKovoSdkDts()
-  assert.ok(dts.includes(KOVO_MATRIX_DECLARATIONS), 'kovo.d.ts renders the matrix surface doc verbatim')
-  const memberDoc = (SDK_SURFACE_SPEC.members.matrix?.doc ?? []).join(' ')
-  // The retired persona x value callback form is gone from every surface (runtime: misuse on any other arity).
+test('Check 30: the retired kovo.matrix member and --cell replay flag are gone from every worker surface', () => {
+  assert.ok(!Object.hasOwn(SDK_SURFACE_SPEC.members, 'matrix'), 'kovo.matrix is no sandbox member')
+  assert.ok(!Object.hasOwn(KOVO_RUN_FLAG_SPEC, 'cell'), '--cell is no kovo-run flag')
+  const bash = CODING_SWARM_TOOLS.find(t => t.function.name === 'bash')!.function.description
   for (const [name, text] of [
-    ['kovo.d.ts', dts],
-    ['member doc', memberDoc],
-    ['bash forms', KOVO_MATRIX_SPEC_FORMS],
+    ['kovo.d.ts', renderKovoSdkDts()],
+    ['bash tool', bash],
   ] as const) {
-    assert.ok(!text.includes('KovoMatrixCell') && !text.includes('Cell form'), name)
-    assert.ok(!text.includes('kovo.matrix(personas'), name)
+    assert.doesNotMatch(text, /kovo\.matrix|KovoMatrix|--cell\b/, name)
   }
-  // Flat create members and custody mode inference are documented on every surface the worker reads.
-  assert.ok(KOVO_MATRIX_DECLARATIONS.includes('interface KovoInferredMatrixSpec extends KovoCreateMatrixFields'))
-  for (const text of [KOVO_MATRIX_SPEC_FORMS, memberDoc, MATRIX_FORM_USAGE.read, MATRIX_FORM_USAGE.mutation])
-    assert.ok(text.includes('infer'), text)
-  // The bash tool's mode-less read example normalizes through the one schema with a custody-inferred read.
-  const spec = KOVO_MATRIX_READ_EXAMPLE.slice(KOVO_MATRIX_READ_EXAMPLE.indexOf('kovo.matrix(') + 12)
-  const literal = spec.slice(0, spec.lastIndexOf('})') + 1).replaceAll("'", '"')
-  const raw = JSON.parse(literal.replace(/([{,]\s*)(\w+):/g, '$1"$2":')) as Record<string, unknown>
-  const personas = ['alice', 'bob'].map(id => ({
-    id,
-    tenant: `t-${id}`,
-    role: 'member',
-    authenticated: true,
-    routingHeaders: {},
-  }))
-  const normalized = normalizeMatrixSpec(
-    {
-      personas,
-      personaOf: id => personas.find(p => p.id === id) ?? 'anonymous',
-      callOrdinal: FIRST_MATRIX_CALL,
-      mintCustody: { canaryMints: () => [], retire: () => undefined },
-    },
-    { ...raw, owner: 'alice' },
-  )
-  assert.deepEqual(normalized.modeSource, { kind: 'inferred', mode: 'read' })
 })
 
 test('Check 31: the kovo.diff cutover is ONE contract across the member table, kovo.d.ts and the topic docs', () => {
