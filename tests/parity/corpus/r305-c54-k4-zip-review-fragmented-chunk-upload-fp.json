@@ -6,7 +6,7 @@
   "covers": {
     "files": [
       "src/server/kernel/oracles/file-boundary.ts",
-      "src/server/kernel/oracles/zip-boundary-parse.ts"
+      "src/server/kernel/wire-archive-leaves.ts"
     ],
     "classes": [
       "path_traversal",

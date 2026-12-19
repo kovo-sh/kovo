@@ -484,6 +484,27 @@
       "kind": "move"
     },
     {
+      "from": "src/server/kernel/support/zip-directory.ts",
+      "to": "src/server/core/http/zip-directory.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "move"
+    },
+    {
+      "from": "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "to": "src/server/kernel/wire-archive-leaves.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
+    },
+    {
+      "from": "src/server/kernel/oracles/zip-boundary-parse.ts",
+      "to": "src/server/kernel/oracles/file-boundary.ts",
+      "wave": "W4",
+      "shimExpiresWave": "W4-D",
+      "kind": "split"
+    },
+    {
       "from": "src/server/kernel/support/entity-id-floors.ts",
       "to": "src/server/kernel/support/value-provenance.ts",
       "wave": "W4",
