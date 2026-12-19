@@ -469,7 +469,8 @@ function settleLaunches(
     encoding: 'utf8',
   })
   if (wait.error || wait.status !== 0 || wait.stdout.length !== count) {
-    const why = wait.error?.message ?? `head exit ${wait.status}, ${wait.stdout.length}/${count} signals`
+    const why =
+      wait.error?.message ?? `head exit ${wait.status}, ${wait.stdout.length}/${count} signals`
     return inconclusive('spawn', `static ratchets: launch signal wait failed: ${why}`)
   }
   const failed: CheckFailure[] = []

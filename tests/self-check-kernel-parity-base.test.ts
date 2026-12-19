@@ -29,7 +29,17 @@ function checkout(t: { after(fn: () => void): void }): { dir: string; head: stri
   const git = (...args: string[]) =>
     execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim()
   git('init', '-q', '-b', 'main')
-  git('-c', 'user.email=t@example.test', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'base')
+  git(
+    '-c',
+    'user.email=t@example.test',
+    '-c',
+    'user.name=t',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  )
   return { dir, head: git('rev-parse', 'HEAD') }
 }
 
