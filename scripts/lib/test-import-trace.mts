@@ -161,6 +161,11 @@ export const UNIT_TRACE_DIR_ENV = 'KOVO_GATE_UNIT_TRACE_DIR'
 export const UNIT_ROOT_ENV = 'KOVO_GATE_UNIT_ROOT'
 /** JSON array of the unit's own temp dirs (its hermetic sandbox, suite state dir): reads there are not inputs. */
 export const UNIT_TEMP_ROOTS_ENV = 'KOVO_GATE_UNIT_TEMP_ROOTS'
+/**
+ * JSON array of the env keys the runner gave the unit root: only those are env inputs. Keys the runtime adds before
+ * any preload (`NODE_TEST_WORKER_ID` from `node --test`) are functions of node version + argv, both in the index key.
+ */
+export const UNIT_ENV_KEYS_ENV = 'KOVO_GATE_UNIT_ENV_KEYS'
 /** The root process's one-time handshake token (deleted from `process.env` on install: children get their own). */
 export const UNIT_TOKEN_ENV = 'KOVO_GATE_UNIT_TOKEN'
 export const UNIT_TRACE_VERSION = 'gate-unit-trace-v1'
@@ -278,6 +283,9 @@ type UnitGlobal = typeof globalThis & { [UNIT_STATE]?: UnitState }
 
 const under = (abs: string, dirs: readonly string[]): boolean =>
   dirs.some(d => abs === d || abs.startsWith(d.endsWith(sep) ? d : d + sep))
+/** Case-variant spellings of a root (a filesystem case-sensitivity probe, e.g. a swapped-case `__filename`). */
+const underFolded = (abs: string, dirs: readonly string[]): boolean =>
+  under(abs.toLowerCase(), dirs.map(d => d.toLowerCase()))
 
 function taint(st: UnitState, t: Taint): void {
   st.taints.set(JSON.stringify(t), t)
@@ -295,11 +303,23 @@ let noting = false
 function noteRead(st: UnitState, raw: RawFs, p: unknown, deep: boolean): void {
   if (noting) return
   const abs = toAbs(p)
-  if (abs === null || abs === '/dev/null' || under(abs, st.ownDirs) || under(abs, st.tempRoots)) return
-  if (under(abs, st.depsRoots)) return // installed deps: keyed by the toolchain's lockfile digest
-  const treeRoot = st.treeRoots.find(r => under(abs, [r]))
-  if (treeRoot === undefined) return taint(st, { kind: 'outside_tree', path: abs })
-  const rel = relative(treeRoot, abs).split(sep).join('/')
+  if (abs === null || abs === '/dev/null') return
+  // The most specific root wins: a temp dir inside the checkout is own scratch, a checkout inside a temp dir (a
+  // nested unit's fixture) is the tree, `<root>/node_modules` is installed deps (keyed by the lockfile digest).
+  const classes = [
+    { kind: 'own', dirs: [...st.ownDirs, ...st.tempRoots] },
+    { kind: 'deps', dirs: st.depsRoots },
+    { kind: 'tree', dirs: st.treeRoots },
+  ] as const
+  const best = (match: typeof under) =>
+    classes
+      .flatMap(c => c.dirs.filter(d => match(abs, [d])).map(d => ({ kind: c.kind, dir: d })))
+      .sort((a, b) => b.dir.length - a.dir.length)[0]
+  const hit = best(under) ?? best(underFolded)
+  if (hit === undefined) return taint(st, { kind: 'outside_tree', path: abs })
+  if (hit.kind !== 'tree') return
+  const treeRoot = hit.dir
+  const rel = abs.slice(treeRoot.length + 1).split(sep).join('/')
   const key = `${deep ? 'deep' : 'path'}:${rel}`
   if (st.reads.has(key)) return
   // fs internals call patched exports (`readFileSync` -> `fs.openSync`): the digest's own reads are not unit reads.
@@ -469,7 +489,10 @@ function patchNetwork(st: UnitState): void {
 /** Every env read of the ROOT process, against its initial env (a value the unit wrote itself is not an input). */
 function proxyEnv(st: UnitState): void {
   const real = process.env
-  const initial = { ...real }
+  const keysJson = real[UNIT_ENV_KEYS_ENV]
+  if (keysJson === undefined) taint(st, { kind: 'trace_write_failed', detail: `no_${UNIT_ENV_KEYS_ENV}` })
+  const given = new Set(JSON.parse(keysJson ?? '[]') as string[])
+  const initial = Object.fromEntries(Object.entries(real).filter(([k]) => given.has(k)))
   const written = new Set<string>()
   const noteEnv = (k: string | symbol) => {
     if (typeof k !== 'string' || k.startsWith(UNIT_ENV_PREFIX) || written.has(k) || st.reads.has(`env:${k}`)) return
@@ -536,8 +559,10 @@ export function installUnitTrace(outDir: string): void {
   const raw: RawFs = { statSync: fs.statSync, readFileSync: fs.readFileSync, readdirSync: fs.readdirSync }
   const writeRaw = fs.writeFileSync
   const renameRaw = fs.renameSync
-  // The tracer and its preload host load before the resolve hook exists: they are inputs too.
-  noteRead(st, raw, fileURLToPath(UNIT_TRACER_HREF), false)
+  // The tracer and its preload host load before the resolve hook exists: they are inputs too. An injected tracer
+  // (URL token) is the very file its parent installed from, so only a root preload notes it (in a nested unit root
+  // the injected file is the OUTER unit's plumbing, whose unanswered handshake fails the outer unit closed).
+  if (urlToken === null) noteRead(st, raw, fileURLToPath(UNIT_TRACER_HREF), false)
   process.execArgv.forEach((a, i) => {
     const spec = a === '--import' ? process.execArgv[i + 1] : a.startsWith('--import=') ? a.slice(9) : undefined
     if (spec && !spec.startsWith(UNIT_TRACER_HREF)) noteRead(st, raw, spec, false)

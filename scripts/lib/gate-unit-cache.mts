@@ -36,6 +36,7 @@ import {
   envValueDigest,
   pathState,
   UNIT_RECORD_PREFIX,
+  UNIT_ENV_KEYS_ENV,
   UNIT_ROOT_ENV,
   UNIT_TEMP_ROOTS_ENV,
   UNIT_TOKEN_ENV,
@@ -333,13 +334,13 @@ interface Sample {
 /** Simulated gate wall delta of one run had every would-hit unit been skipped: + host overhead, − hit walls / jobs. */
 function simulatedDeltaS(samples: readonly Sample[], overheadMs: number, jobs: number): number {
   const hitMs = samples.filter(s => s.would === 'hit').reduce((a, s) => a + s.wallMs, 0)
-  return Math.round(((overheadMs - hitMs) / Math.max(1, jobs)) * 1000) / 1e6
+  return Math.round((overheadMs - hitMs) / Math.max(1, jobs)) / 1000
 }
 
 function median(xs: readonly number[]): number {
   const s = [...xs].sort((a, b) => a - b)
   const m = Math.floor(s.length / 2)
-  return s.length === 0 ? 0 : s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2
+  return Math.round((s.length === 0 ? 0 : s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2) * 1000) / 1000
 }
 
 /** A shadow session for one gate lane, or `null` when `KOVO_GATE_UNIT_CACHE` is off. */
@@ -365,7 +366,7 @@ export function openGateUnitSession(o: {
   const samples: Sample[] = []
   let overheadMs = 0
   let unsound = 0
-  const timed = <T>(f: () => T): T => {
+  const timed = <T,>(f: () => T): T => {
     const t0 = performance.now()
     try {
       return f()
@@ -381,8 +382,9 @@ export function openGateUnitSession(o: {
   return {
     begin(spec) {
       return timed(() => {
-        const id = `${o.lane}:${spec.name}` as UnitId
-        const norm = (s: string) => spec.tempRoots.reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
+        const norm = (s: string) =>
+          [...spec.tempRoots].sort((a, b) => b.length - a.length).reduce((a, r) => a.split(r).join('<unit-tmp>'), s)
+        const id = `${o.lane}:${norm(spec.name)}` as UnitId
         const argv = spec.argv.map(norm).join('\0')
         const inputs = sha256(spec.inputs.join('\0'))
         const digest = sha256(JSON.stringify([ENTRY_VERSION, id, argv, toolchain, inputs]))
@@ -398,6 +400,7 @@ export function openGateUnitSession(o: {
             [UNIT_ROOT_ENV]: root,
             [UNIT_TEMP_ROOTS_ENV]: JSON.stringify(spec.tempRoots),
             [UNIT_TOKEN_ENV]: rootToken,
+            [UNIT_ENV_KEYS_ENV]: JSON.stringify(Object.keys(spec.env).filter(k => spec.env[k] !== undefined)),
           },
           finish({ pass, wallMs }) {
             if (finished) throw new Error(`gate-unit-cache: ${id} finished twice`)

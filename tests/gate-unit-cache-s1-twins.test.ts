@@ -169,3 +169,26 @@ test('summary: counts, overhead and the simulated p50 delta', () => {
   )
   assert.equal(openGateUnitSession({ lane: 'x', root: t.root, jobs: 1, env: {} }), null)
 })
+
+test('static lane: run-static-checks re-runs as one traced unit and keeps the lane exit status', () => {
+  const repo = join(dirname(fileURLToPath(import.meta.url)), '..')
+  const dir = join(scratch, 'static-lane')
+  mkdirSync(join(dir, 'logs'), { recursive: true })
+  writeFileSync(join(dir, 'ok.mjs'), `export function main() { console.log('synthetic check ok') }\n`)
+  writeFileSync(join(dir, 'bad.mjs'), `export function main() { process.exitCode = 1 }\n`)
+  const env: NodeJS.ProcessEnv = { ...process.env, KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(dir, 'c') }
+  for (const name of ['KOVO_GATE_BASE_REF', 'KOVO_CONTRACT_BASE', 'KOVO_MERGE_STREAM_BASE', 'NODE_TEST_CONTEXT'])
+    delete env[name]
+  for (const [check, status] of [['ok.mjs', 0], ['bad.mjs', 1]] as const) {
+    writeFileSync(join(dir, 'specs.tsv'), `synthetic\tnode\t${join(dir, check)}\n`)
+    const args = ['scripts/run-static-checks.ts', '--specs', join(dir, 'specs.tsv'), '--log-dir', join(dir, 'logs')]
+    const r = spawnSync(process.execPath, args, { cwd: repo, env, encoding: 'utf8' })
+    assert.equal(r.status, status, r.stderr)
+    // The synthetic check sits outside the checkout: an untraceable input, so never cacheable.
+    assert.match(
+      r.stderr,
+      new RegExp(`GATE_UNIT_SHADOW unit=static:--specs <unit-tmp> --log-dir <unit-tmp> would=uncacheable reason=outside_tree:${join(dir, check)}`),
+    )
+    assert.match(r.stderr, /GATE_UNIT_SHADOW_SUMMARY lane=static units=1 /)
+  }
+})

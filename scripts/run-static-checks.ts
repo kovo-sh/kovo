@@ -752,13 +752,17 @@ function invokedAsCli(argv1: string | undefined): boolean {
   }
 }
 
-/** GATE-CACHE-S1 shadow: a check-running lane re-runs as one traced gate unit (its spec list keys it). */
+/**
+ * GATE-CACHE-S1 shadow: a check-running lane re-runs as one traced gate unit. Its `--specs` list keys it by content
+ * (so that one file, like the `--log-dir` it writes, is the unit's own and not a traced read).
+ */
 function gateUnitShadow(argv: readonly string[]): number | null {
   if (gateUnitCacheMode(process.env) === 'off') return null
   const opts = parseCli(argv)
   if (opts.printLanes !== undefined || opts.resolveCiBase !== undefined) return null
   const inputs = opts.specsPath === undefined ? [] : [readFileSync(opts.specsPath, 'utf8')]
-  return runGateUnitShadowed({ lane: 'static', inputs, tempRoots: opts.logDir === undefined ? [] : [opts.logDir] })
+  const tempRoots = [opts.logDir, opts.specsPath].filter((p): p is string => p !== undefined)
+  return runGateUnitShadowed({ lane: 'static', inputs, tempRoots })
 }
 
 if (invokedAsCli(process.argv[1])) {
