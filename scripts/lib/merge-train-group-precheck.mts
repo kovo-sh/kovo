@@ -15,7 +15,15 @@
  *   - `GROUP_PRECHECK clean|ejected|kept|unplaced ...`: one line per recheck, also appended to the queue's
  *     `group-precheck.jsonl` ledger; merge-queue-daemon `--status` reports its UNPLACED ticket counts per hour.
  */
-import { appendFileSync, existsSync, readFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  readSync,
+  statSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { GitRunner, OwnedBranch, TestOwnershipIo } from './merge-batch-blame.mts'
 import { redGateOwnership } from './merge-batch-static-findings.mts'
@@ -268,9 +276,24 @@ export function formatGroupPrecheck(r: GroupPrecheckRow): string {
 /** The ledger beside the queue file it rechecks. */
 const ledgerPath = (queueFile: string) => join(dirname(queueFile), 'group-precheck.jsonl')
 
-/** Append one row to the queue's group pre-check ledger. */
+/** Whether `file` exists and its last byte is not `\n` (a torn append left a partial row). */
+function endsTorn(file: string): boolean {
+  const size = existsSync(file) ? statSync(file).size : 0
+  if (!size) return false
+  const fd = openSync(file, 'r')
+  try {
+    const last = Buffer.alloc(1)
+    readSync(fd, last, 0, 1, size - 1)
+    return last[0] !== 0x0a
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** Append one row to the queue's group pre-check ledger, on its own line even after a torn trailing row. */
 export function recordGroupPrecheck(queueFile: string, row: GroupPrecheckRow): void {
-  appendFileSync(ledgerPath(queueFile), `${JSON.stringify(row)}\n`)
+  const file = ledgerPath(queueFile)
+  appendFileSync(file, `${endsTorn(file) ? '\n' : ''}${JSON.stringify(row)}\n`)
 }
 
 /** `--status` view of the ledger over `[sinceMs, nowMs]`: UNPLACED tickets per UTC hour and outcome counts. */
