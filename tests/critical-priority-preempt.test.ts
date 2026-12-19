@@ -20,17 +20,25 @@ import { describe, it } from 'node:test'
 import { jobCriticalReason } from '../scripts/lib/kovo-dispatch-pressure.mts'
 import { admit } from '../scripts/lib/merge-train-pressure.mts'
 import { createMemoryLeaseStore } from '../scripts/lib/pool-leases.mjs'
-import { memoryBoard, placementLane, type WaiterBoard } from '../scripts/lib/pool-scheduler-priority.mts'
+import {
+  memoryBoard,
+  placementLane,
+  type WaiterBoard,
+} from '../scripts/lib/pool-scheduler-priority.mts'
 
 type Row = Record<string, unknown>
 type Decision = { action: string; reason?: string; node?: string; behind?: string }
-const { nodeTicketFacts } = (await import('../scripts/lib/kovo-dispatch-dag-lease.mjs' as string)) as {
+const { nodeTicketFacts } = (await import(
+  '../scripts/lib/kovo-dispatch-dag-lease.mjs' as string
+)) as {
   nodeTicketFacts: (job: Row) => { priority?: string; criticalReason: string | null }
 }
 const { leaseInflight } = (await import('../scripts/lib/pool-headroom.mjs' as string)) as {
   leaseInflight: (leases: Row[], now: number) => Row
 }
-const { pickWithLeases, selectNode } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
+const { pickWithLeases, selectNode } = (await import(
+  '../scripts/pool-scheduler.mjs' as string
+)) as {
   selectNode: (nodes: Row[], job: string, inflight: Row, opts: Row) => Decision
   pickWithLeases: (
     nodes: Row[],
