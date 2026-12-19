@@ -254,7 +254,6 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
       () =>
         adoptRecordedValue(newProveRoundBindings(), [ex], 'x1', pointer, undefined, {
           maskMinted: t => (minted ? `${t}__KOVO_MINT_0000000000000001__` : t),
-          resolveHandles: t => t,
           onCounter: () => {},
         })
     assert.throws(
@@ -264,7 +263,7 @@ describe('kovo.bind / adoptRecordedValue fail closed and drive the diagnostics',
           e.message,
         ) &&
         !/Accept: application\/json/.test(e.message) &&
-        /from: 'text'/.test(e.message) &&
+        /new DOMParser\(\)/.test(e.message) &&
         /omit the bind/.test(e.message),
     )
     const text = recorded({ responseHeaders: {}, responseBody: 'ok' })

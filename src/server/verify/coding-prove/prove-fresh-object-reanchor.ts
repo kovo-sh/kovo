@@ -307,7 +307,7 @@ function adoptOn(
   const plaintexts = [...state.mints.values()].map(m => m.plaintext).filter(p => p.length > 0)
   const maskMinted = (t: string): string =>
     plaintexts.reduce((acc, p) => acc.split(p).join('\u0000'), t)
-  const ports = { maskMinted, resolveHandles: (t: string) => t, onCounter: () => {} }
+  const ports = { maskMinted, onCounter: () => {} }
   try {
     return adoptRecordedValue(into, exchanges, ex.exchangeId, source.pointer, source.from, ports)
   } catch (err) {

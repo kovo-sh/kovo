@@ -34,6 +34,7 @@ import { KOVO_SHORT_EXECUTION_ATTESTATION_BINDING } from '../../boundary/browser
 import { dispatchNonAuthzCustody } from '../inline/non-authz-dispatch.ts'
 import type { ProveBrowserCustody, ProveBrowserNavigation } from './prove-browser.ts'
 import { projectBrowserTrace } from './prove-browser-composite-bridge.ts'
+import { mintHandle } from './prove-host-mints-nonauthz.ts'
 import { evidenceFactLog, type ProveEvidenceBinding } from './prove-host-ports.ts'
 import { assertNever } from '../../run-status.ts'
 import { replaceHandlesRaw, substituteUrlHandles } from './prove-sandbox-api.ts'
@@ -198,13 +199,14 @@ export function mintBrowserExecNonce(
   runId: string,
   nowMs: number,
 ): BrowserExecNonceMintRecord {
-  const handle = `__KOVO_MINT_${randomBytes(8).toString('hex')}__`
+  const nonce = randomBytes(24).toString('base64url')
   const rec: BrowserExecNonceMintRecord = {
-    handle,
+    handle: mintHandle(nonce),
     runId,
-    nonce: randomBytes(24).toString('base64url'),
+    nonce,
     mintedAtMs: nowMs,
   }
+  const { handle } = rec
   state.mints.set(handle, { handle, kind: 'browserExecNonce', plaintext: rec.nonce })
   state.browserExecNonces.push(rec)
   return rec

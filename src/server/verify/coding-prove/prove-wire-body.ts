@@ -26,7 +26,11 @@ import {
   wireTextOfBytes,
   type ProveMultipartWirePart,
 } from './prove-http-body.ts'
+import { MINT_HANDLE_FRAME_CHARS, MINT_HANDLE_MIN_HEX } from './prove-handle-subst.ts'
 import { carryScriptCall } from './unsat-callsite-table.ts'
+
+/** Byte length of the shortest host mint handle (a shorter plaintext cannot be length-matched). */
+const MINT_HANDLE_MIN_BYTES = MINT_HANDLE_FRAME_CHARS + MINT_HANDLE_MIN_HEX
 
 /** Structured byte-transport body: exactly one of `multipartParts` / `bodyBase64` (never beside a text `body`). */
 export interface ProveWireBody {
@@ -113,12 +117,15 @@ function mapEncodedBytes(base64: string, fn: (text: string) => string): string {
   if (mapped === text) return base64
   if (utf8) return Buffer.from(mapped, 'utf8').toString('base64')
   // Non-UTF-8 bytes are mapped in Latin-1 space (one char per byte): every byte outside a substituted span stays
-  // exact, and a substitution must keep the byte length (offset tables, CRCs and length fields stay valid).
+  // exact, and a substitution must keep the byte length (offset tables, CRCs and length fields stay valid). Host
+  // handles are byte-length-matched to their plaintext (`mintHandle`), so only a plaintext shorter than the minimum
+  // handle (or a non-Latin-1 one) can still change it: that fails closed, never re-laid-out.
   if (mapped.length !== text.length || !isLatin1(mapped))
     throw new ProveHttpBodyError(
       'binary_substitution_length_mismatch',
       `a mint handle substituted inside a binary (non-UTF-8) body changes its byte length (${text.length} -> ` +
-        `${Buffer.byteLength(mapped, 'utf8')} bytes); send the handle in a UTF-8 text field or part instead`,
+        `${Buffer.byteLength(mapped, 'utf8')} bytes): its plaintext is shorter than the ${MINT_HANDLE_MIN_BYTES}-byte ` +
+        'minimum handle; send the handle in a UTF-8 text field or part instead',
     )
   return Buffer.from(mapped, 'latin1').toString('base64')
 }

@@ -401,7 +401,7 @@ function dryRunFixture(p: Product, i: number): DecisionFixture {
         command: 'kovo-run',
         stdin: [
           `const made = await kovo.http('${p.owner.id}', '${base}', { method: 'POST', json: { title: 'eval-minted-${i}' } })`,
-          `const item = '${base}/' + JSON.parse(made.body).id`,
+          `const item = '${base}/' + (await made.json()).id`,
           `await kovo.http('${p.owner.id}', item)`,
           `await kovo.http('${actor.id}', item, { method: '${method}'${body} })`,
           `await kovo.http('anonymous', item, { method: '${method}'${body} })`,

@@ -14,24 +14,24 @@ import { decodeCsvWireBody } from '../../core/http/csv-wire-codec.ts'
 import { decodeXmlWireBody } from '../../core/http/xml-wire-codec.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
 import { ProveHttpBodyError } from './prove-http-body.ts'
-import { isProveResponseView } from './prove-web-response.ts'
+import { isProveResponseView, ProveBlobSnapshot } from './prove-web-response.ts'
 import { formatProveValue } from './prove-console.ts'
 import { clipUtf8, PROVE_SCRIPT_IO_BUDGETS } from './prove-io-budgets.ts'
-import { installProveBinaryRealm, realmGuard } from './prove-sandbox-binary.ts'
+import { installProveBinaryRealm } from './prove-sandbox-binary.ts'
+import { realmShimBridge, responseViewShapeOf } from './prove-realm-shim-bridge.ts'
+import {
+  installProveEventSourceRealm,
+  RealmEventSourceSpec,
+  type RealmEventSourceFactory,
+} from './prove-realm-event-source.ts'
 import {
   carrierSearchParamsOf,
   HTTP_CARRIER_HANDLES,
   realmBodyCarrierOf,
-  realmSearchParamsInitOf,
-  registerRealmSearchParams,
 } from './prove-form-carriers.ts'
 import { openProveRealm, type ProveRoundClock } from './prove-realm-microtasks.ts'
 import { materializeRealmArgument, realmArgumentIdentity } from './vm-rejection-scope.ts'
-import {
-  NO_REALM_HANDLES,
-  registerRealmShimPrototype,
-  snapshotRealmInput,
-} from './prove-realm-snapshot.ts'
+import { registerRealmShimPrototype, snapshotRealmInput } from './prove-realm-snapshot.ts'
 import {
   binaryCarrierBodyOf,
   proveWireBodyHandleCarrier,
@@ -65,39 +65,6 @@ const KOVO_FETCH_USAGE =
 
 export function kovoMintUsage(kinds: Iterable<string>): string {
   return `kovo.mint(kind, opts?) with kind one of: [${[...kinds].join(', ')}]`
-}
-
-export type BooleanOperandFormat = 'numeric' | 'alphanumeric'
-
-const BOOLEAN_OPERAND_FORMATS: Record<BooleanOperandFormat, true> = {
-  numeric: true,
-  alphanumeric: true,
-}
-const isBooleanOperandFormat = (f: unknown): f is BooleanOperandFormat =>
-  typeof f === 'string' && Object.hasOwn(BOOLEAN_OPERAND_FORMATS, f)
-const BOOLEAN_OPERANDS_MINT_USAGE =
-  'kovo.mint("booleanOperands", { format?: "numeric" | "alphanumeric" })'
-
-const mintOptsMisuse = (problem: string): ProveSandboxApiMisuseError =>
-  new ProveSandboxApiMisuseError(
-    `kovo.mint("booleanOperands"): ${problem}`,
-    BOOLEAN_OPERANDS_MINT_USAGE,
-  )
-
-/** Validate optional `kovo.mint("booleanOperands", opts?)` arguments; unknown keys or formats fail closed. */
-export function normalizeBooleanOperandsMintOpts(scriptOpts?: Record<string, unknown>): {
-  readonly format: BooleanOperandFormat
-} {
-  if (scriptOpts === undefined) return { format: 'numeric' }
-  const mintOpts = snapshotRealmInput(scriptOpts, 'opts', NO_REALM_HANDLES, mintOptsMisuse)
-  if (!isPlainObject(mintOpts)) throw mintOptsMisuse('options must be a plain object')
-  const unknownKeys = Object.keys(mintOpts).filter(k => k !== 'format')
-  if (unknownKeys.length > 0)
-    throw mintOptsMisuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
-  if (mintOpts['format'] === undefined) return { format: 'numeric' }
-  if (!isBooleanOperandFormat(mintOpts['format']))
-    throw mintOptsMisuse(`unsupported format "${String(mintOpts['format'])}"`)
-  return { format: mintOpts['format'] }
 }
 
 /** Mirrors of host errors handed into the VM realm (mirror -> original). `instanceof` on a host error class sees
@@ -376,7 +343,7 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
 
 /** The host's opaque mint-handle grammar (`prove-handle-subst.ts`), anchored at one index. */
 const MINT_HANDLE_PREFIX = '__KOVO_MINT_'
-const MINT_HANDLE_AT_RE = /__KOVO_MINT_[a-f0-9]{16}__/y
+const MINT_HANDLE_AT_RE = /__KOVO_MINT_[a-f0-9]{16,}__/y
 const FORGED_HANDLE_USAGE =
   'const h = kovo.mint(kind); send h exactly as returned (never type or edit __KOVO_MINT_ text)'
 
@@ -507,8 +474,12 @@ const REALM_TOOLKIT_SOURCE = `'use strict';
   })
   for (const C of [Promise, Promise.prototype]) O.freeze(C)
   O.preventExtensions(O.prototype)
+  // The realm Blob class, bound once after the binary realm installs it (a script-reassigned global is never read).
+  let RealmBlob = null
   return {
     wrapHost, makeError, guardView,
+    bindBlob: B => { if (RealmBlob === null) RealmBlob = B },
+    newBlob: (bytes, type) => new RealmBlob([new Uint8Array(bytes)], { type }),
     newObject: () => ({}),
     newArray: () => [],
     newBytes: bytes => new Uint8Array(bytes),
@@ -536,6 +507,9 @@ interface RealmToolkit {
   readonly newBytes: (bytes: Uint8Array) => Uint8Array
   readonly newDate: (ms: number) => Date
   readonly newUrl: (href: string) => object
+  /** Bind the realm `Blob` class `newBlob` constructs (once, after `installProveBinaryRealm`). */
+  readonly bindBlob: (blobClass: unknown) => void
+  readonly newBlob: (bytes: Uint8Array, type: string) => object
   readonly Promise: PromiseConstructor
   readonly ObjectProto: object
   readonly FunctionProto: object
@@ -573,7 +547,13 @@ function isHostRealmValue(v: object, tk: RealmToolkit): boolean {
 /** Host -> sandbox value membrane: primitives pass; host functions become realm arrows; promises become realm
  *  promises; errors become realm mirrors (see-through `instanceof` host-side); data objects / arrays / bytes are
  *  copied into realm objects (frozen when the source was). Realm values pass through untouched. */
-function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Set<unknown>) {
+function createRealmMembrane(
+  tk: RealmToolkit,
+  drainRealm: () => void,
+  shims: Set<unknown>,
+  /** The realm `EventSource` factory a host `RealmEventSourceSpec` (a `kovo.users` entry's member) crosses into. */
+  eventSourceOf: RealmEventSourceFactory,
+) {
   const [seen, hostMethods] = [new WeakMap<object, unknown>(), new WeakSet<object>()]
   /** Guarded realm response view -> its plain realm copy (host code reads the copy, never the fail-fast trap). */
   const unguarded = new WeakMap<object, object>()
@@ -665,6 +645,10 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
       out = tk.newDate(v.getTime())
     } else if (v instanceof URL) {
       out = tk.newUrl(v.href)
+    } else if (v instanceof ProveBlobSnapshot) {
+      out = tk.newBlob(v.bytes, v.type)
+    } else if (v instanceof RealmEventSourceSpec) {
+      out = eventSourceOf(wrapFn(v.fetch as (...a: unknown[]) => unknown), v.baseUrl)
     } else {
       const copy = Array.isArray(v) ? tk.newArray() : tk.newObject()
       seen.set(v, copy)
@@ -696,15 +680,6 @@ function createRealmMembrane(tk: RealmToolkit, drainRealm: () => void, shims: Se
   return { toRealm, toRealmError }
 }
 
-/** `data fields ...; methods ...` of a response view, read from the view itself (never a hand-kept list). */
-function responseViewShapeOf(v: object): string {
-  const keys = Object.keys(v)
-  const isFn = (k: string) => typeof (v as Record<string, unknown>)[k] === 'function'
-  const fields = keys.filter(k => !isFn(k)).map(k => `r.${k}`)
-  const methods = keys.filter(isFn).map(k => `r.${k}()`)
-  return `data fields (values, never call them): ${fields.join(', ')}; methods: ${methods.join(', ')}`
-}
-
 /** A script read of a member the `kovo.http` response view does not have. */
 function responseViewMisuse(key: string, shape: string): ProveSandboxApiMisuseError {
   return new ProveSandboxApiMisuseError(
@@ -718,69 +693,6 @@ function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
     `${name} is not available in proof scripts; send through kovo.users (owner.fetch) / kovo.http, sockets via kovo.ws`,
     KOVO_FETCH_USAGE,
   )
-}
-
-/** Host side of the realm shims: every value it returns is a primitive or a realm value. */
-function realmShimBridge(membrane: ReturnType<typeof createRealmMembrane>) {
-  const guard = realmGuard(membrane)
-  const URL_OF_SHIM = new WeakMap<object, URL>()
-  const hostUrlOf = (shim: object): URL => {
-    const host = URL_OF_SHIM.get(shim)
-    if (!host) throw new TypeError('URL accessor called on a non-URL receiver')
-    return host
-  }
-  return {
-    newParams: (init: unknown) => {
-      try {
-        const host = realmSearchParamsInitOf(init)
-        return new URLSearchParams(
-          host ?? (init as ConstructorParameters<typeof URLSearchParams>[0]),
-        )
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    },
-    registerParams: registerRealmSearchParams,
-    newUrl: (shim: object, url: string, base?: string) => {
-      try {
-        URL_OF_SHIM.set(shim, new URL(url, base))
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    },
-    canParseUrl: guard((url: string, base?: string) => URL.canParse(url, base)),
-    urlPart: guard((shim: object, part: string, next?: string) => {
-      const host = hostUrlOf(shim)
-      if (next !== undefined) Reflect.set(host, part, next)
-      return Reflect.get(host, part) as unknown
-    }),
-    /** Raw host params, handed only to realm-closure `#private` storage (never returned to the script). */
-    urlParams: (shim: object) => {
-      try {
-        return hostUrlOf(shim).searchParams
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    },
-    get: guard((target: object, key: string) => (target as Record<string, unknown>)[key]),
-    call: guard((target: object, method: string, args: unknown[]) =>
-      (target as Record<string, (...a: unknown[]) => unknown>)[method]!(...args),
-    ),
-    pairs: guard((params: URLSearchParams) => [...params.entries()]),
-    encode: guard((text: string) => new TextEncoder().encode(text)),
-    newDecoder: (label: string, opts: { fatal: boolean; ignoreBOM: boolean }) => {
-      try {
-        return new TextDecoder(label, { fatal: opts.fatal, ignoreBOM: opts.ignoreBOM })
-      } catch (err) {
-        throw membrane.toRealmError(err)
-      }
-    },
-    btoa: guard((text: string) => btoa(text)),
-    atob: guard((text: string) => atob(text)),
-    poison: (name: string) => membrane.toRealmError(poisonedGlobalError(name)),
-    viewMisuse: (key: string, shape: string) =>
-      membrane.toRealmError(responseViewMisuse(key, shape)),
-  }
 }
 
 /** Host functions a round exposes as script globals beside `kovo` (each crosses the realm membrane like a `kovo.*` member). */
@@ -797,7 +709,8 @@ export const INERT_PROVE_SCRIPT_GLOBALS: ProveScriptGlobals = Object.freeze({
 /** Proof-script sandbox: a contextified global (`openProveRealm`: strict options, own microtask queue drained under `clock`;
  *  a later `createContext` returns it unchanged) with a membrane-wrapped `kovo`, buffered `console`, realm shims (`URL`, `URLSearchParams`,
  *  `TextEncoder` / `TextDecoder`, `btoa` / `atob`), `Buffer` / `Blob` / `File`, read-only `DOMParser` + form-aware `FormData`
- *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), poisoned `fetch` / `WebSocket`;
+ *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), per-user `EventSource`
+ *  (`installProveEventSourceRealm`), poisoned `fetch` / `WebSocket`;
  *  no `require` / timers / I/O / `process`, realm-own intrinsics. */
 export function buildProveSandboxGlobals(
   kovo: object,
@@ -814,13 +727,21 @@ export function buildProveSandboxGlobals(
   }).runInContext(sandbox) as (b: object) => RealmToolkit
   const tk = factory(bridge)
   const shims = new Set<unknown>()
-  const membrane = createRealmMembrane(tk, drain, shims)
-  Object.assign(bridge, realmShimBridge(membrane))
+  const eventSourceOf = installProveEventSourceRealm(sandbox, tk.globals['URL'])
+  const membrane = createRealmMembrane(tk, drain, shims, eventSourceOf)
+  Object.assign(
+    bridge,
+    realmShimBridge(membrane, {
+      poison: poisonedGlobalError,
+      viewMisuse: responseViewMisuse,
+    }),
+  )
   sandbox['kovo'] = membrane.toRealm(kovo)
   sandbox['console'] = membrane.toRealm(consoleApi)
   sandbox['afterEach'] = membrane.toRealm(scriptGlobals.afterEach)
   const binary = installProveDomRealm(sandbox, membrane, installProveBinaryRealm(sandbox, membrane))
   const classes = { ...tk.globals, ...binary }
+  tk.bindBlob(classes['Blob'])
   for (const [name, value] of Object.entries({
     ...classes,
     ...installProveResponseRealm(sandbox, membrane, classes),

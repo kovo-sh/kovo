@@ -61,21 +61,20 @@ const json = (value: unknown) => ({
 })
 
 describe('adoptRecordedValue on a server-rendered response', () => {
-  it('never advises a JSON Accept header; names the text-span, Location and owner-readback reads', () => {
+  it('never advises a JSON Accept header; names the DOMParser, Location and owner-readback reads', () => {
     const page = exchange({ seq: 1, path: '/items', ...html('<a href="/items/k7">k7</a>') })
     let message = ''
     assert.throws(
       () =>
         adoptRecordedValue(newProveRoundBindings(), [page], page.exchangeId, '/id', undefined, {
           maskMinted: t => t,
-          resolveHandles: t => t,
           onCounter: () => {},
         }),
       (e: Error) => ((message = e.message), true),
     )
     assert.match(message, /response is not JSON \(Content-Type: text\/html; charset=utf-8\)/)
     assert.doesNotMatch(message, /Accept/i)
-    assert.match(message, /from: 'text', until:/)
+    assert.match(message, /new DOMParser\(\)\.parseFromString/)
     assert.match(message, /owner's 2xx readback page/)
     assert.match(message, /from: 'location' \} on a 201 \/ PRG 302 \/ 303 create/)
   })

@@ -161,7 +161,7 @@ export async function sendChainDecoyFirst(
   for (const handle of handles) {
     const decoy = synthesizeChainDecoy(state.mints.get(handle)!.plaintext)
     if (decoy === null) return notSent('handle_unresolved')
-    const decoyHandle = mintHandle() as ChainValueHandle
+    const decoyHandle = mintHandle(decoy) as ChainValueHandle
     state.mints.set(decoyHandle, { handle: decoyHandle, kind: 'chainValue', plaintext: decoy })
     swaps.set(handle, decoyHandle)
   }

@@ -19,8 +19,8 @@ import { PROOF_ROUND_IO } from '../src/server/verify/coding-prove/prove-explore.
 import { buildProveHostCore } from '../src/server/verify/coding-prove/prove-host-core.ts'
 import { prepareExchange } from '../src/server/verify/coding-prove/prove-host-dispatch.ts'
 import { openRoundSandbox } from '../src/server/verify/coding-prove/prove-host-sandbox.ts'
+import { normalizeBooleanOperandsMintOpts } from '../src/server/verify/coding-prove/prove-boolean-operands-opts.ts'
 import {
-  normalizeBooleanOperandsMintOpts,
   normalizeProveHttpCall,
   normalizeProveByteHttpCall,
   buildProveSandboxGlobals,
@@ -577,7 +577,11 @@ describe('prove realm membrane snapshot: static guard', () => {
   /** Script-boundary entries: (file, function, index of the parameter carrying raw script input). */
   const SCRIPT_ENTRIES = [
     ['src/server/verify/coding-prove/prove-sandbox-api.ts', 'normalizeHttpArgs', 0],
-    ['src/server/verify/coding-prove/prove-sandbox-api.ts', 'normalizeBooleanOperandsMintOpts', 0],
+    [
+      'src/server/verify/coding-prove/prove-boolean-operands-opts.ts',
+      'normalizeBooleanOperandsMintOpts',
+      0,
+    ],
     ['src/server/verify/coding-prove/prove-host-dispatch.ts', 'prepareHop', 3],
     ['src/server/verify/coding-prove/prove-ws-dispatch.ts', 'runProveWebsocket', 1],
   ] as const

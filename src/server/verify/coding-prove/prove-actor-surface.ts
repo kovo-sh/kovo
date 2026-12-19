@@ -47,6 +47,7 @@ import type { SandboxPersonaView } from './prove-host-core.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
+import { RealmEventSourceSpec } from './prove-realm-event-source.ts'
 import { BURST_ARM_CEILING, type ProveBurstArm } from './prove-burst.ts'
 import type { KovoPage, UserPagesPort } from './prove-playwright-page.ts'
 import { enrolDiffArmPage } from './prove-diff.ts'
@@ -72,6 +73,8 @@ export interface SandboxUser extends SandboxPersonaView, SandboxJar {
   readonly waitForEvent: (event: unknown, options?: unknown) => Promise<KovoPage>
   /** A fresh host sign-in (`target`'s vault login or a script-built external flow) as a new user. */
   readonly loginAs: (target: unknown) => Promise<SandboxUser>
+  /** A standard `EventSource` constructor over this persona's brokered `fetch` (a realm class at the membrane). */
+  readonly EventSource: RealmEventSourceSpec
 }
 
 /** What `user.loginAs` signs in: a `kovo.users` entry's vault persona login, or a script-built external flow. */
@@ -99,6 +102,8 @@ export interface KovoUsersDeps {
   readonly personas: readonly SandboxPersonaView[]
   /** The round's own `kovo.http`. */
   readonly http: (...args: unknown[]) => Promise<unknown>
+  /** The target origin a relative `user.EventSource` URL resolves against. */
+  readonly origin: string
   /** The round's vault-value placeholder of `persona`'s `slot` (`user.secret`). */
   readonly secret: (persona: unknown, slot: unknown) => unknown
   /** The round's live browser pages (required: an unbound run browser rejects `browser_unavailable`). */
@@ -147,19 +152,62 @@ export function userSlotsOf<P extends SandboxPersonaView>(
   }
 }
 
+const USER_FETCH_USAGE =
+  "user.fetch(url, { method?, headers?: { name: value } | [[name, value], ...], body?, redirect?: 'manual' | 'follow', " +
+  'json? | form? | multipart?, query?, cookies?, csrf? }); attribute control / probe arms with kovo.diff (or kovo.bind)'
+
+const userFetchMisuse = (problem: string): ProveSandboxApiMisuseError =>
+  new ProveSandboxApiMisuseError(`user.fetch: ${problem}`, USER_FETCH_USAGE)
+
 /**
- * `user.fetch` init: the brokered `kovo.http` options minus `role`. Slot attribution of a user request is `kovo.diff`
- * (or `kovo.bind`): a `role` key fails closed instead of silently tagging a settlement slot.
+ * Fetch `HeadersInit` `[name, value]` pairs as the one header record `kovo.http` takes: a repeated name (any case) joins
+ * its values with `, ` exactly as `Headers.append`; a record passes through.
+ */
+function headersInitOf(raw: unknown): unknown {
+  if (!Array.isArray(raw)) return raw
+  const joined = new Map<string, readonly [string, string]>()
+  for (const pair of raw) {
+    const ok = Array.isArray(pair) && pair.length === 2 && typeof pair[0] === 'string'
+    const value: unknown = ok ? pair[1] : undefined
+    if (
+      !ok ||
+      (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean')
+    )
+      throw userFetchMisuse('headers pairs must each be [name, string | number | boolean]')
+    const prior = joined.get(pair[0].toLowerCase())
+    joined.set(
+      pair[0].toLowerCase(),
+      prior ? [prior[0], `${prior[1]}, ${String(value)}`] : [pair[0], String(value)],
+    )
+  }
+  return Object.fromEntries(joined.values())
+}
+
+/**
+ * `user.fetch` init: the Fetch `RequestInit` spelling of the brokered `kovo.http` options. `headers` takes a record or
+ * `[name, value]` pairs; `redirect: 'manual'` (the default: a 3xx is the response) or `'follow'` (the explore-only
+ * `followRedirects`, refused by the host in a proof round); `role` fails closed: slot attribution of a user request is
+ * `kovo.diff` (or `kovo.bind`), never a silent settlement tag.
  */
 function userFetchInit(init: unknown): unknown {
-  if (init !== null && typeof init === 'object' && Object.hasOwn(init, 'role')) {
+  if (init === null || typeof init !== 'object' || Array.isArray(init)) return init
+  const { redirect, headers, ...rest } = init as Record<string, unknown>
+  if (Object.hasOwn(rest, 'role')) {
     throw new ProveSandboxApiMisuseError(
       'user.fetch takes no role option; attribute control / probe arms with kovo.diff (or kovo.bind)',
       'const { control, probe } = await kovo.diff({ control: () => owner.fetch(url, init), ' +
         'probe: () => outsider.fetch(url, init) })',
     )
   }
-  return init
+  if (Object.hasOwn(rest, 'followRedirects'))
+    throw userFetchMisuse("followRedirects is a kovo.http option; pass redirect: 'follow'")
+  if (redirect !== undefined && redirect !== 'manual' && redirect !== 'follow')
+    throw userFetchMisuse(`redirect must be 'manual' or 'follow' (got ${JSON.stringify(redirect)})`)
+  return {
+    ...rest,
+    ...(headers !== undefined ? { headers: headersInitOf(headers) } : {}),
+    ...(redirect === 'follow' ? { followRedirects: true } : {}),
+  }
 }
 
 /** `kovo.users` over the round's persona views (every entry a frozen view + bound capabilities). */
@@ -202,6 +250,10 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
         return deps.pages.waitForPage(view.id, options)
       },
       loginAs: async (target: unknown) => userOf(await deps.loginAs(loginTargetOf(target))),
+      EventSource: new RealmEventSourceSpec(
+        (url, init) => deps.http(view.id, url, init),
+        deps.origin,
+      ),
     })
     userIds.add(view.id)
     return user

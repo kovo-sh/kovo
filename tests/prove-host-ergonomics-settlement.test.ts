@@ -366,7 +366,6 @@ describe('RBAC: kovo.bind guard anchors and auto-resolved route guards', () => {
     const adopt = (pointer: string) =>
       adoptRecordedValue(bindings, rows, 'a', pointer, undefined, {
         maskMinted: t => t,
-        resolveHandles: t => t,
         onCounter: () => {},
       })
     assert.equal(adopt('data.0.id'), 'obj-9')

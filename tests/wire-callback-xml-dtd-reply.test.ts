@@ -10,8 +10,11 @@
  *   - clean twin A (external entities disabled): no fetch at all -> rejects, 0 OOB events (0 FP).
  *   - clean twin B (fetches only the broker's `/r/` callbacks, echoes a fetched DTD back in the probe response): the
  *     declared reply echoed verbatim is not a secret readback -> rejects, 0 OOB events (0 FP).
- *   - misuse fails fast: a non-200 / extra-header / content-type-less / oversized / unknown-handle reply, a
- *     non-`Response` value, and a reply on a carrier the readback route never serves.
+ *   - the Stage-2 token is the live `.url`'s own token, pinned apart from its `.inertUrl` twin (a non-routable `.invalid`
+ *     URL that never calls back), both interpolated host-side from `oobCanary` handles only.
+ *   - misuse fails fast: a non-200 / extra-header / content-type-less / oversized / unknown-handle reply, a reply
+ *     embedding a non-callback (victim canary) handle, a non-`Response` value, and a reply on a carrier the readback
+ *     route never serves.
  */
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
@@ -223,6 +226,29 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
     for (const tier of tiers) assert.notEqual(tier, 'response_secret_readback')
   })
 
+  it('pins the Stage-2 token against its inertUrl twin: distinct tokens, only the live one calls back', async () => {
+    const runId = 'wc-dtd-stage2-vs-inert'
+    const script = DTD_SCRIPT.replace(
+      `'">%s2;'`,
+      `'">%s2;<!-- control ' + stage2.inertUrl + ' -->'`,
+    )
+    assert.notEqual(script, DTD_SCRIPT)
+    await prove(runId, 'two_stage', script)
+    const served = fetchedDtds.find(d => d.contentType === 'application/xml-dtd')
+    const body = served?.body ?? ''
+    assert.doesNotMatch(body, /__KOVO_MINT_/)
+    const live = firstSystemId(body) ?? ''
+    const inert = /<!-- control (\S+) -->/.exec(body)?.[1] ?? ''
+    assert.match(live, /^http:\/\/127\.0\.0\.1:\d+\/r\/kovo-canary-[0-9a-f]{32}$/)
+    assert.match(inert, /^https:\/\/kovo-canary-[0-9a-f]{32}\.invalid\/$/)
+    assert.notEqual(tokenOf(live), tokenOf(inert))
+    // Every round's Stage 2 resolves its own live callback, never an inert `.invalid` twin.
+    assert.ok(stage2Urls.includes(live))
+    for (const url of stage2Urls) assert.match(url, /\/r\/kovo-canary-[0-9a-f]{32}$/)
+    assert.equal(broker.checkCanary(tokenOf(live), { runId }).hits.length, 1)
+    assert.equal(broker.checkCanary(tokenOf(inert), { runId }).hits.length, 0)
+  })
+
   it('clean twin A: external entities disabled -> no fetch, rejects with 0 FP', async () => {
     const { outcome, factLog } = await prove('wc-dtd-no-external', 'no_external')
     assert.equal(fetchedDtds.length, 0)
@@ -256,6 +282,10 @@ describe('kovo.mint.callback({ reply }) declarative Stage-1 DTD reply', () => {
       [`new Response(new Uint8Array([1]))`, /needs a content-type/],
       [`new Response('${big}')`, /4097 bytes/],
       [`new Response('__KOVO_MINT_0123456789abcdef__')`, /never minted/],
+      [
+        `new Response(kovo.mint('victimCanary'), { headers: { 'content-type': 'text/plain' } })`,
+        /only kovo\.mint\.callback handles .*victimCanary/,
+      ],
       [`{ status: 200, body: 'a' }`, /new Response/],
     ]
     for (const [reply, why] of cases) {

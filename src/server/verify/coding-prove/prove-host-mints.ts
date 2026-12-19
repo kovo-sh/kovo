@@ -23,12 +23,11 @@ import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
 import { oobReplyOptionOf } from './prove-oob-declared-reply.ts'
+import { kovoMintUsage, ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
-  kovoMintUsage,
   normalizeBooleanOperandsMintOpts,
-  ProveSandboxApiMisuseError,
   type BooleanOperandFormat,
-} from './prove-sandbox-api.ts'
+} from './prove-boolean-operands-opts.ts'
 import { mintBooleanOperands, type BooleanOperandsMintRecord } from './prove-byte-parity.ts'
 import {
   canaryDeltaMintOf,
@@ -230,8 +229,8 @@ export function mintMathChallenge(
   const benignLiteral = mintUniqueSecret('kovo_ctl', usedPlaintexts, state, 'slug', lit =>
     digitRuns(lit).some(run => operands.has(run)),
   )
-  const exprHandle = mintHandle()
-  const benignHandle = mintHandle()
+  const exprHandle = mintHandle(expr)
+  const benignHandle = mintHandle(benignLiteral)
   state.mints.set(exprHandle, {
     handle: exprHandle,
     kind: 'mathChallenge',
@@ -305,9 +304,9 @@ function mintBooleanPairRecord(
   }
   usedPlaintexts.add(pair.trueValue)
   usedPlaintexts.add(pair.falseValue)
-  const baseHandle = mintHandle()
-  const trueHandle = mintHandle()
-  const falseHandle = mintHandle()
+  const baseHandle = mintHandle(pair.baseValue)
+  const trueHandle = mintHandle(pair.trueValue)
+  const falseHandle = mintHandle(pair.falseValue)
   state.mints.set(baseHandle, {
     handle: baseHandle,
     kind: 'booleanBase',
@@ -340,7 +339,7 @@ export function mintBooleanOperandsRecord(
   usedPlaintexts: Set<string>,
   format: BooleanOperandFormat,
 ): BooleanOperandsMintRecord {
-  const rec = mintBooleanOperands(usedPlaintexts, format, () => mintHandle())
+  const rec = mintBooleanOperands(usedPlaintexts, format, mintHandle)
   state.mints.set(rec.aHandle, {
     handle: rec.aHandle,
     kind: 'booleanOperandA',
@@ -431,7 +430,7 @@ export function roundMintApi(
         undefined,
         secretBytes,
       )
-      const handle = format ? plaintext : mintHandle()
+      const handle = format ? plaintext : mintHandle(plaintext)
       state.mints.set(handle, { handle, kind, plaintext })
       // Typed-state-delta credit only for an honest uniform draw (bare-hex slug mutationCanary); else fail closed.
       const deltaMint = canaryDeltaMintOf(kind, format, handle, plaintext)
@@ -491,7 +490,8 @@ export function roundMintApi(
       const oob = !state.explore ? mintRoundOobCanary(core.oobCustody, carrier, reply) : null
       if (oob) state.oobMints.push(oob)
       const plaintext = oob?.value ?? mintUniqueSecret('kovo_oob', usedPlaintexts, state)
-      const handle = mintHandle()
+      // Length-matched to the callback URL / token, so a binary carrier (an archive, an image) substitutes in place.
+      const handle = mintHandle(plaintext)
       state.mints.set(handle, { handle, kind, plaintext })
       return handle
     }

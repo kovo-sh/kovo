@@ -156,6 +156,7 @@ describe('kovo.diff: AsyncLocalStorage arms, kovo.bind attribution, setup result
         },
       ],
       http: async () => ({ status: 200 }),
+      origin: 'http://127.0.0.1:1',
       secret: () => 'kovo-secret-x',
       pages: {
         newPage: async persona => fakePage(`${persona}#${++opened}`, closed),
@@ -202,6 +203,7 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
         },
       ],
       http: async (...args) => (calls.push(args), { status: 200 }),
+      origin: 'http://127.0.0.1:1',
       secret: () => 'kovo-secret-x',
       pages: {
         newPage: async () => assert.fail('unused'),
@@ -229,7 +231,9 @@ describe('user.fetch: no { role } (SDK v2 cutover)', () => {
     const dts = renderKovoSdkDts()
     assert.ok(
       dts.includes('fetch(url: string, init?: KovoFetchInit)') &&
-        dts.includes("type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body'>") &&
+        dts.includes(
+          "type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'>",
+        ) &&
         !/\brole\?:/.test(/interface KovoHttpOptions \{[\s\S]*?\n\}/.exec(dts)?.[0] ?? 'role?:'),
       'neither KovoUser.fetch (KovoFetchInit) nor kovo.http offers a role',
     )

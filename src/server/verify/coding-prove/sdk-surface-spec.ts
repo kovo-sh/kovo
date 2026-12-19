@@ -21,7 +21,7 @@ import type { ProveOobCarrier } from './prove-host-ports.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import type { ProveMintKind } from './prove-round-state.ts'
-import type { BooleanOperandFormat } from './prove-sandbox-api.ts'
+import type { BooleanOperandFormat } from './prove-boolean-operands-opts.ts'
 import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
@@ -470,19 +470,23 @@ type KovoResponseHeaders = Readonly<Record<string, string>> & {
   entries(): [string, string][]; keys(): string[]; values(): string[]
 }
 /**
- * Web Platform \`Response\` (read-only, mint-scrubbed; body reads are repeatable): \`await res.text()\`,
- * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`. Read HTML
- * with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with \`res.headers.get('location')\`.
+ * Web Platform \`Response\` (read-only, mint-scrubbed; body reads are repeatable, \`clone()\` optional): \`await res.text()\`,
+ * \`await res.json()\` (\`JSON.parse\`: rejects with SyntaxError on a non-JSON body), \`await res.bytes()\`, \`await res.blob()\`.
+ * Read HTML with \`new DOMParser().parseFromString(await res.text(), 'text/html')\`; \`Location\` with
+ * \`res.headers.get('location')\` (redirects are never followed: \`redirected\` is false, a 3xx is the response).
  */
 interface KovoResponse {
   readonly status: number; readonly ok: boolean
+  /** Always \`''\` (no recorded reason phrase; HTTP/2 has none). */
+  readonly statusText: string; readonly type: 'basic'; readonly redirected: boolean
   /** The request URL (origin + path and query). */
   readonly url: string
   readonly headers: KovoResponseHeaders
   /** Trailer fields (HTTP/1.1 chunked / HTTP/2 trailing HEADERS; send \`te: 'trailers'\` to ask for them); empty if none. */
   readonly trailers: KovoResponseHeaders
   text(): Promise<string>; json(): Promise<any>
-  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>
+  bytes(): Promise<Uint8Array<ArrayBuffer>>; arrayBuffer(): Promise<ArrayBuffer>; blob(): Promise<Blob>
+  clone(): KovoResponse
   /** The broker cut the body at its response-size cap: every body reader returns only the prefix. */
   readonly bodyTruncated: boolean
   /** Pass to \`kovo.bind\` / \`kovo.hop\`. */
@@ -490,8 +494,16 @@ interface KovoResponse {
 }
 /** Fetch \`BodyInit\`: a string, \`URLSearchParams\`, \`FormData\`, or bytes (\`Blob\` / \`ArrayBuffer\` / any view, byte-exact). */
 type KovoBodyInit = string | Blob | ArrayBuffer | ArrayBufferView | FormData | URLSearchParams
-/** \`user.fetch\` init: the Fetch \`RequestInit\` fields plus the kovo carriers (\`json\`, \`form\`, \`multipart\`, ...). */
-type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body'> & { body?: KovoBodyInit | null }
+/** Fetch \`HeadersInit\`: a record or \`[name, value]\` pairs (repeated names join with \`, \`). */
+type KovoHeadersInit = Record<string, string | number | boolean> | ReadonlyArray<readonly [string, string]>
+/**
+ * \`user.fetch\` init: the Fetch \`RequestInit\` fields (\`method\`, \`headers\`, \`body\`, \`redirect\`) plus the kovo carriers
+ * (\`json\`, \`form\`, \`multipart\`, ...). \`redirect\` defaults to \`'manual'\` (a 3xx is the response); \`'follow'\` is
+ * explore-only (a proof exchange pairs one request with its own response).
+ */
+type KovoFetchInit = Omit<KovoHttpOptions, 'followRedirects' | 'body' | 'headers'> & {
+  headers?: KovoHeadersInit; body?: KovoBodyInit | null; redirect?: 'manual' | 'follow'
+}
 
 /** Pass the url once: \`(persona, url | 'METHOD /path', opts?)\`, \`(persona, req)\` or \`({ persona, url, ... })\`. */
 interface KovoHttp {
@@ -517,6 +529,22 @@ interface KovoUser extends KovoPersona, KovoJar {
    * with a \`KovoLoginError\` when no session was established; the script never sees a cookie, token or secret.
    */
   loginAs(target: KovoUser | KovoLoginFlow): Promise<KovoUser>
+  /**
+   * Standard \`EventSource\` over this user's jar: \`new owner.EventSource('/events')\` captures ONE bounded stream and
+   * replays its events in order (\`open\`, \`message\` / named events), then the stream ends: \`readyState\` CLOSED plus
+   * one \`error\` event, never a reconnect. Collect with \`es.onmessage\` and settle on \`es.onerror\`.
+   */
+  readonly EventSource: new (url: string | URL, init?: { withCredentials?: boolean }) => KovoEventSource
+}
+/** A \`MessageEvent\` of a \`user.EventSource\` (\`type\` is \`'message'\` or the stream's \`event:\` name). */
+interface KovoMessageEvent { readonly type: string; readonly data: string; readonly lastEventId: string; readonly origin: string }
+interface KovoEventSource {
+  readonly url: string; readonly withCredentials: boolean; readonly readyState: 0 | 1 | 2
+  onopen: ((ev: { readonly type: 'open' }) => unknown) | null; onmessage: ((ev: KovoMessageEvent) => unknown) | null
+  onerror: ((ev: { readonly type: 'error' }) => unknown) | null
+  addEventListener(type: string, listener: (ev: KovoMessageEvent) => unknown, options?: { once?: boolean }): void
+  removeEventListener(type: string, listener: (ev: KovoMessageEvent) => unknown): void
+  close(): void
 }
 interface KovoUsers {
   readonly owner: KovoUser | undefined; readonly outsider: KovoUser | undefined; readonly peer: KovoUser | undefined

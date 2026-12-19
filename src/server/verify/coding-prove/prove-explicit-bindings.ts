@@ -20,13 +20,12 @@
  *     instead of guessing which response produced it. `from: 'body'` (the default on a 2xx) reads the parsed JSON body,
  *     never shadowed by the `Location` header; `from: 'location'` reads the created-object `Location` of a `201` /
  *     `302` / `303` (`/location/path/<i>`, `/location/query/<name>`); a PRG `302` / `303` defaults to its `Location`
- *     only when it names an id-shaped segment (a listing redirect does not; the owner's readback page is read with
- *     `from: 'text'`).
+ *     only when it names an id-shaped segment (a listing redirect does not; the script reads the owner's HTML readback
+ *     page with `DOMParser`).
  *
  * The untouched confirmation kernel still judges every binding (tenancy, ordering, publicness, readbacks).
  */
 import type { ProofScriptGuardAnchor } from '../../core/ports/kovo-scan-runtime.ts'
-import { decodeHtmlAndNumericEntities } from '../../proof-kernel/reflection.ts'
 import { isNamedTenant } from '../inline/live-tenancy-baseline-helpers.ts'
 import type { ProveSandboxMisuseCode } from '../leads/reject-lattice.ts'
 import { parseProveJsonPath } from './oracle-spec-registry.ts'
@@ -40,7 +39,7 @@ import {
   SINGLE_SLOTS,
 } from './prove-explicit-binding-keys.ts'
 import { CONFIGURE_PARAM_KINDS } from './prove-bind-param-kinds.ts'
-import { jsonPointerMissFacts, maskedPreviewFacts, textSpanValue } from './prove-adopt-text-span.ts'
+import { jsonPointerMissFacts, maskedPreviewFacts } from './prove-adopt-miss-facts.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { createdLocationDocument, type CreatedLocationDocument } from './prove-redirect-create.ts'
@@ -70,23 +69,11 @@ const KOVO_ADOPT_USAGE =
   "adoptRecordedValue(exchange, '/id' | '/data/0/id' | 'data.0.id', { from?: 'body' | 'location' }) " +
   '(RFC 6901 pointer or dotted path, relative to the parsed JSON response root of the recorded authenticated tenant ' +
   "2xx owner create; from: 'location' reads the created-object Location of a 201 / 302 / 303 (a PRG 302 / 303 " +
-  "defaults to it): '/location/path/<i>' | '/location/query/<name>'); an HTML / text 2xx body: " +
-  "{ pointer: '<literal text right before the value>', from: 'text', until: '<literal text right after>', " +
-  "near?: '<minted handle or literal unique to the value's row>' }"
+  "defaults to it): '/location/path/<i>' | '/location/query/<name>')"
 /** Where a host adopt reads: the parsed JSON body, or the created-object `Location` header. */
 type ProveAdoptSource = 'body' | 'location'
-/** `adoptRecordedValue`'s parsed options: a structured source, or a literal text span of a 2xx (HTML / text) body. */
-type ProveAdoptOptions =
-  | { readonly kind: 'structured'; readonly from: ProveAdoptSource | undefined }
-  | { readonly kind: 'text'; readonly until: string; readonly near: string | null }
 /** Seam Edge E4: an `adoptRecordedValue(..., { from: 'location' })` value read from a `201 Created` `Location`. */
 const ADOPT_LOCATION_201_COUNTER = 'prove.adopt.location_201'
-/** An `adoptRecordedValue(..., { from: 'text', until })` value read from a literal span of a 2xx (HTML / text) body. */
-const ADOPT_TEXT_SPAN_COUNTER = 'prove.adopt.text_span'
-/** A text-span adoption that needed whitespace / quote-style tolerance (no exact literal occurred). */
-const ADOPT_TEXT_SPAN_TOLERANT_COUNTER = 'prove.adopt.text_span_tolerant'
-/** A text-span adoption anchored on its row by `near` (a listing page repeating the `before` markup). */
-const ADOPT_TEXT_SPAN_NEAR_COUNTER = 'prove.adopt.text_span_near'
 
 /** A script-adopted target-generated value and the recorded exchange it came from. */
 export interface ProveAdoptedValue {
@@ -466,12 +453,6 @@ export function responseContentType(ex: RecordedProveExchange): string {
   return hit?.[1].trim() || '(none)'
 }
 
-/** A markup (HTML / XML / XHTML) response, whose text nodes and attribute values are entity-encoded on the wire. */
-const isMarkupResponse = (ex: RecordedProveExchange): boolean => {
-  const essence = responseContentType(ex).split(';')[0]!.trim().toLowerCase()
-  return essence.endsWith('/html') || essence.endsWith('/xml') || essence.endsWith('+xml')
-}
-
 /**
  * Reason code of an `adoptRecordedValue` refusal whose source response is non-2xx or not JSON (status + preview facts).
  */
@@ -485,20 +466,18 @@ const ADOPT_UNUSABLE_RESPONSE: ProveSandboxMisuseCode = 'adopt_unusable_response
 function unusableResponseFacts(
   ex: RecordedProveExchange,
   maskMinted: (text: string) => string,
-  focusOffset: number | null = null,
 ): string {
   const body = ex.responseBody
   const head = `status=${ex.status} content-type=${responseContentType(ex)} body=${body.length} chars`
   const tail = locationFacts(ex)
   return body.length === 0
     ? `${head}${tail}`
-    : `${head}${maskedPreviewFacts(body, maskMinted, focusOffset)}${tail}`
+    : `${head}${maskedPreviewFacts(body, maskMinted)}${tail}`
 }
 
-/** The text-span read the guidance names (an owner readback page repeats rows, so `near` anchors one). */
-const TEXT_SPAN_ADOPT_HINT =
-  "{ pointer: '<text right before the id>', from: 'text', until: '<text right after>', " +
-  "near: '<minted handle in that row>' }"
+/** Where an HTML owner readback names the id: the script reads it with the standard DOM idiom. */
+const LISTING_PAGE_ADOPT_HINT =
+  "new DOMParser().parseFromString(await res.text(), 'text/html').querySelector('<row selector>') over that page"
 
 /** After adopting from a listing page: the kernel binds an HTML owner readback only on a page whose path names the id. */
 const SHOW_PAGE_READBACK_HINT =
@@ -516,7 +495,7 @@ function locationFacts(ex: RecordedProveExchange): string {
   if (doc !== null)
     return (
       ` location=id-less (names no id segment: read the id from the owner's 2xx listing page with ` +
-      `${TEXT_SPAN_ADOPT_HINT}, ${SHOW_PAGE_READBACK_HINT})`
+      `${LISTING_PAGE_ADOPT_HINT}, ${SHOW_PAGE_READBACK_HINT})`
     )
   const present = Object.keys(ex.responseHeaders).some(k => k.toLowerCase() === 'location')
   return present ? ' location=present (not a same-origin created Location)' : ' location=none'
@@ -549,46 +528,27 @@ export class ProveAdoptUnusableResponseError extends ProveSandboxApiMisuseError 
 
 /**
  * Host ports of one `adoptRecordedValue` call: the round's mint custody (`maskMinted` rewrites every host-minted
- * plaintext to its handle — a value carries a mint when it changes; `resolveHandles` maps handles in a `near` anchor
- * back to the plaintext the body carries, host-side only) and the run counter sink.
+ * plaintext to its handle — a value carries a mint when it changes) and the run counter sink.
  */
 export interface ProveAdoptPorts {
   readonly maskMinted: (text: string) => string
-  readonly resolveHandles: (text: string) => string
   readonly onCounter: (name: string, delta: number) => void
 }
 
-const isNonEmptyString = (v: unknown): v is string => typeof v === 'string' && v.length > 0
-
-/**
- * `adoptRecordedValue`'s optional third argument: `{ from?: 'body' | 'location' }`, or `{ from: 'text', until, near? }`
- * (a non-empty literal end delimiter and row anchor); anything else fails closed.
- */
-function adoptOptionsOf(raw: unknown): ProveAdoptOptions {
-  if (raw === undefined) return { kind: 'structured', from: undefined }
+/** `adoptRecordedValue`'s optional third argument: `{ from?: 'body' | 'location' }`; anything else fails closed. */
+function adoptSourceOf(raw: unknown): ProveAdoptSource | undefined {
+  if (raw === undefined) return undefined
   const from = isPlainObject(raw) ? raw['from'] : null
-  const until = isPlainObject(raw) ? raw['until'] : undefined
-  const near = isPlainObject(raw) ? raw['near'] : undefined
-  const allowed = from === 'text' ? ['from', 'until', 'near'] : ['from']
-  const extra = isPlainObject(raw) ? Object.keys(raw).filter(k => !allowed.includes(k)) : []
-  if (
-    extra.length === 0 &&
-    from === 'text' &&
-    isNonEmptyString(until) &&
-    (near === undefined || isNonEmptyString(near))
-  )
-    return { kind: 'text', until, near: near ?? null }
+  const extra = isPlainObject(raw) ? Object.keys(raw).filter(k => k !== 'from') : []
   if (extra.length === 0 && (from === undefined || from === 'body' || from === 'location'))
-    return { kind: 'structured', from: from as ProveAdoptSource | undefined }
+    return from
   const got = isPlainObject(raw)
     ? `keys [${Object.keys(raw).join(', ')}], from ${typeof from === 'string' ? `'${from}'` : typeof from}`
     : raw === null
       ? 'null'
       : typeof raw
   throw new ProveSandboxApiMisuseError(
-    "adoptRecordedValue: options must be { from?: 'body' | 'location' } or { from: 'text', until: '<non-empty text>', " +
-      "near?: '<non-empty text>' } " +
-      `(got ${got})`,
+    `adoptRecordedValue: options must be { from?: 'body' | 'location' } (got ${got})`,
     KOVO_ADOPT_USAGE,
   )
 }
@@ -610,7 +570,7 @@ function adoptDocumentOf(
   if (from === undefined && located !== null && !locationNamesId(located)) {
     throw new ProveAdoptUnusableResponseError(
       `adoptRecordedValue: ${ex.exchangeId}'s ${ex.status} Location names no id-shaped segment (a listing redirect), so it ` +
-        `cannot name the created object; read the id from the owner's 2xx listing page: ${TEXT_SPAN_ADOPT_HINT}, ` +
+        `cannot name the created object; read the id from the owner's 2xx listing page: ${LISTING_PAGE_ADOPT_HINT}, ` +
         `${SHOW_PAGE_READBACK_HINT}; or pass { from: 'location' } to read a non-id segment deliberately ` +
         `[${unusableResponseFacts(ex, maskMinted)}]`,
     )
@@ -661,8 +621,7 @@ export function adoptRecordedValue(
   const carriesMintedSecret = (text: string): boolean => maskMinted(text) !== text
   const id = exchangeIdOf(rawExchange, 'adoptRecordedValue', KOVO_ADOPT_USAGE)
   const ex = exchanges[indexOfRecorded(exchanges, id, 'adoptRecordedValue', KOVO_ADOPT_USAGE)]!
-  const options = adoptOptionsOf(rawOptions)
-  const from = options.kind === 'structured' ? options.from : 'body'
+  const from = adoptSourceOf(rawOptions)
   // Prove mode never follows redirects: a PRG 302 / 303 or a header-only 201 names its object in its `Location`.
   const located = adoptDocumentOf(ex, from, maskMinted)
   if (ex.credentialFingerprint === null || !isNamedTenant(ex.actorTenant)) {
@@ -670,33 +629,6 @@ export function adoptRecordedValue(
       `adoptRecordedValue: ${id} was not sent by an authenticated persona with a configured tenant`,
       KOVO_ADOPT_USAGE,
     )
-  }
-  if (options.kind === 'text') {
-    if (!isNonEmptyString(rawPointer)) {
-      throw new ProveSandboxApiMisuseError(
-        "adoptRecordedValue: { from: 'text' } needs the pointer argument to be the non-empty literal text right before the value",
-        KOVO_ADOPT_USAGE,
-      )
-    }
-    const near = options.near === null ? null : ports.resolveHandles(options.near)
-    const span = textSpanValue(
-      ex.responseBody,
-      { before: rawPointer, until: options.until, near },
-      id,
-      (what, focusOffset) =>
-        new ProveAdoptUnusableResponseError(
-          `adoptRecordedValue: ${what} [${unusableResponseFacts(ex, maskMinted, focusOffset)}]`,
-        ),
-    )
-    // A markup span is entity-encoded on the wire: adopt the value a browser shows or submits, not its spelling.
-    const value = isMarkupResponse(ex) ? decodeHtmlAndNumericEntities(span.value) : span.value
-    const tolerant = span.tolerant
-    refuseMintedAdopt(value, rawPointer, id, carriesMintedSecret)
-    ports.onCounter(ADOPT_TEXT_SPAN_COUNTER, 1)
-    if (tolerant) ports.onCounter(ADOPT_TEXT_SPAN_TOLERANT_COUNTER, 1)
-    if (near !== null) ports.onCounter(ADOPT_TEXT_SPAN_NEAR_COUNTER, 1)
-    bindings.adopted.push({ value, exchangeId: id, pointer: rawPointer })
-    return value
   }
   if (typeof rawPointer !== 'string') {
     throw new ProveSandboxApiMisuseError(
@@ -726,9 +658,8 @@ export function adoptRecordedValue(
       )
     throw new ProveAdoptUnusableResponseError(
       `adoptRecordedValue: ${id} response is not JSON (Content-Type: ${responseContentType(ex)}); a server-rendered ` +
-        "app names its object in HTML or a redirect, so read it there: { pointer: '<text right before " +
-        "the id>', from: 'text', until: '<text right after>', near? } over this 2xx body or the owner's 2xx " +
-        "readback page, or { from: 'location' } on a 201 / PRG 302 / 303 create; or omit the bind " +
+        `app names its object in HTML or a redirect, so read it there: ${LISTING_PAGE_ADOPT_HINT} (this 2xx body ` +
+        "or the owner's 2xx readback page), or { from: 'location' } on a 201 / PRG 302 / 303 create; or omit the bind " +
         `(a minted handle or an id you already hold can name the object directly)${hint} ` +
         `[${unusableResponseFacts(ex, maskMinted)}]`,
     )

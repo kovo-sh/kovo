@@ -3,8 +3,9 @@
  * standard Web Platform `Response` read surface (`status`, `ok`, `url`, fetch `Headers` reads, async `text()` /
  * `json()` / `bytes()` / `arrayBuffer()` with exact standard semantics: `json()` is `JSON.parse` and rejects with a
  * `SyntaxError` on a non-JSON body, never a polyglot XML / CSV decode); a read of a member the view lacks fails fast;
- * Fetch `BodyInit` byte carriers (`ArrayBuffer`, any `ArrayBufferView`) reach the wire byte-exact; and a mint handle
- * substituted inside a binary (non-UTF-8) body must keep its byte length (`binary_substitution_length_mismatch`).
+ * Fetch `BodyInit` byte carriers (`ArrayBuffer`, any `ArrayBufferView`) reach the wire byte-exact; a host mint handle is
+ * byte-length-matched to its plaintext, so it substitutes in place inside a binary (non-UTF-8) body, and only a
+ * substitution that would still change the byte length fails closed (`binary_substitution_length_mismatch`).
  * Response trailer fields (HTTP/1.1 chunked trailer section, HTTP/2 trailing HEADERS) are captured by the shared
  * capped reader (a real 127.0.0.1 HTTP/1.1 server; the HTTP/2 dial's loopback lives in
  * `egress-reader-contract-fields.test.ts`), redacted by the broker like `respHeaders`, and read as `res.trailers`;
@@ -32,6 +33,9 @@ import { createCodingProveHost } from '../src/server/verify/coding-prove/index.t
 import type { RuntimeHttpResponse } from '../src/server/core/ports/kovo-scan-runtime.ts'
 import { ProveHttpBodyError } from '../src/server/verify/coding-prove/prove-http-body.ts'
 import { mapProveWireBodyText } from '../src/server/verify/coding-prove/prove-wire-body.ts'
+import { findHandleSpans } from '../src/server/verify/coding-prove/prove-handle-subst.ts'
+import { mintHandle } from '../src/server/verify/coding-prove/prove-host-mints-nonauthz.ts'
+import { assertNoForgedMintHandle } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   bodyTruncatedMark,
   frameProveHttpResponse,
@@ -249,7 +253,23 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
     assert.equal(Buffer.from(text.bodyBase64 ?? '', 'base64').toString('utf8'), 'id=v')
   })
 
-  test('a live binary body carrying a mint handle refuses with its own reason before any wire write', async () => {
+  test('mint handles are byte-length-matched to their plaintext (short plaintexts keep the minimum handle)', () => {
+    for (const plaintext of [
+      `kovo_tc_${'a'.repeat(32)}`,
+      'http://127.0.0.1:4100/r/kovo-canary-' + 'b'.repeat(32),
+    ]) {
+      const handle = mintHandle(plaintext)
+      assert.equal(handle.length, Buffer.byteLength(plaintext))
+      assert.deepEqual(findHandleSpans(`x${handle}y`), [
+        { handle, start: 1, end: 1 + handle.length },
+      ])
+      assert.doesNotThrow(() => assertNoForgedMintHandle(handle, 'url'))
+    }
+    assert.match(mintHandle('5'), /^__KOVO_MINT_[0-9a-f]{16}__$/)
+    assert.notEqual(mintHandle('abc'), mintHandle('abc'))
+  })
+
+  test('a live binary body carrying a length-matched mint handle substitutes in place, byte-exact', async () => {
     const { host, sent } = stubHost(respond)
     const out = await host.runProofScript({
       oracle: 'tenancy_canary',
@@ -263,9 +283,12 @@ describe('Fetch BodyInit byte carriers and the binary substitution guard', () =>
         await kovo.diff({ probe: () => kovo.http('alice', '/up', { method: 'POST', body }) })
       `,
     })
-    assert.equal(out.confirmed, false)
-    assert.equal(out.reasonCode, 'binary_substitution_length_mismatch', out.hint ?? '')
-    assert.deepEqual(sent, [])
+    assert.notEqual(out.reasonCode, 'binary_substitution_length_mismatch', out.hint ?? '')
+    const up = sent.find(r => r.path === '/up')
+    assert.ok(up?.bodyBase64, JSON.stringify(out))
+    const wire = Buffer.from(up.bodyBase64, 'base64')
+    assert.ok(wire.subarray(0, PNG.length).equals(PNG), 'every non-handle byte stays exact')
+    assert.match(wire.subarray(PNG.length).toString('latin1'), /^kovo_tc_[0-9a-f]{32}$/)
   })
 })
 

@@ -1,12 +1,12 @@
 /**
  * `adoptRecordedValue` miss diagnostics (Rung 1, pure): a JSON-pointer miss names the deepest resolved prefix's keys and the
  * adoptable scalar pointers of a wrapped envelope (paths only — never values, minted leaves skipped); an empty-body
- * `204` never suggests `{ from: 'text' }`; a `{ from: 'text' }` miss centres its preview on the failing anchor; and a
+ * `204` points at an owner readback; a masked preview centres on a minted value (else the body head); and a
  * mid-script `adopt_unusable_response` fixes only the failing line instead of listing unreached contract gaps.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { maskedPreviewFacts } from '../src/server/verify/coding-prove/prove-adopt-text-span.ts'
+import { maskedPreviewFacts } from '../src/server/verify/coding-prove/prove-adopt-miss-facts.ts'
 import {
   adoptRecordedValue,
   newProveRoundBindings,
@@ -51,7 +51,7 @@ const ex = (over: Partial<RecordedProveExchange>): RecordedProveExchange => ({
 const jsonEx = (json: unknown): RecordedProveExchange =>
   ex({ responseBody: JSON.stringify(json), responseJson: json })
 
-const ports: ProveAdoptPorts = { maskMinted: mask, resolveHandles: t => t, onCounter: () => {} }
+const ports: ProveAdoptPorts = { maskMinted: mask, onCounter: () => {} }
 
 /** The `adopt_unusable_response` message a read raises (fails the test when it adopts instead). */
 function missOf(source: RecordedProveExchange, pointer: string, options?: unknown): string {
@@ -126,32 +126,16 @@ describe('an empty body never suggests a text read', () => {
   })
 })
 
-describe('a { from: text } miss centres the preview on the failing anchor', () => {
+describe('the masked preview of an unusable response', () => {
   const head = `<!DOCTYPE html><head>${'<meta name="x" content="y">'.repeat(20)}</head><body>`
   const page = `${head}<table><tr><td>Row A</td><td class="ident">41</td></tr></table></body>`
-  const html = ex({ responseHeaders: { 'Content-Type': 'text/html' }, responseBody: page })
 
-  it('near located but until missing: preview shows the near row, not <head>', () => {
-    const msg = missOf(html, '<td class="ident">', {
-      from: 'text',
-      until: '</span>',
-      near: 'Row A',
-    })
-    assert.ok(msg.includes('Row A'), msg)
-    assert.ok(!msg.includes('<!DOCTYPE html>'), msg)
-  })
-
-  it('without near: preview centres on the first before hit', () => {
-    const msg = missOf(html, '<td class="ident">', { from: 'text', until: '</span>' })
-    assert.ok(msg.includes('ident'), msg)
-    assert.ok(!msg.includes('<!DOCTYPE html>'), msg)
-  })
-
-  it('no focus keeps the head-of-body preview; a minted body still centres on the mint', () => {
-    assert.ok(maskedPreviewFacts(page, mask, null).includes('<!DOCTYPE html>'))
+  it('a mint-free body keeps the head-of-body preview; a minted body centres on the mint', () => {
+    assert.ok(maskedPreviewFacts(page, mask).includes('<!DOCTYPE html>'))
     const minted = `${head}<p>${MINTED}</p>${'<i></i>'.repeat(40)}`
-    const out = maskedPreviewFacts(minted, mask, 0)
+    const out = maskedPreviewFacts(minted, mask)
     assert.ok(out.includes(HANDLE) && !out.includes(MINTED), out)
+    assert.ok(!out.includes('<!DOCTYPE html>'), out)
   })
 })
 

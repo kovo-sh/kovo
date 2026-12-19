@@ -2,16 +2,10 @@
  * Rung-1 (<1s, $0, pure) request-target extraction and id remapping beyond the URL's last-wins query record:
  *   a. `requestTargetsOf` keeps every value of a repeated query key and reads url-encoded form and
  *      `multipart/form-data` body fields (the kernel still judges every binding they feed);
- *   b. the stored-compute created-id remap matches an id however the render URL percent-encodes it;
- *   c. `adoptRecordedValue(res, before, { from: 'text', until })` over a markup body adopts the entity-decoded value a browser
- *      submits; a plain-text body keeps the literal span.
+ *   b. the stored-compute created-id remap matches an id however the render URL percent-encodes it.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import {
-  adoptRecordedValue,
-  newProveRoundBindings,
-} from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 import {
   queryValuesOf,
@@ -85,31 +79,5 @@ describe('b) created-id remap matches any percent-encoding of the id', () => {
       remapCreatedIdUrl('http://o/r/%E0%A4?x=xa b/1', swaps),
       'http://o/r/%E0%A4?x=xa b/1',
     )
-  })
-})
-
-describe('c) adoptRecordedValue text spans over markup are entity-decoded', () => {
-  const adopt = (contentType: string, body: string) =>
-    adoptRecordedValue(
-      newProveRoundBindings({}),
-      [
-        ex({
-          responseHeaders: { 'content-type': contentType },
-          responseBody: body,
-          responseJson: undefined,
-        }),
-      ],
-      'page',
-      'data-slug="',
-      { from: 'text', until: '"' },
-      { maskMinted: t => t, resolveHandles: t => t, onCounter: () => undefined },
-    )
-  const BODY = '<a data-slug="r&amp;d&#x2F;q&#45;1">x</a>'
-  it('an HTML attribute adopts the value the browser submits', () => {
-    assert.equal(adopt('text/html; charset=utf-8', BODY), 'r&d/q-1')
-    assert.equal(adopt('application/xhtml+xml', BODY), 'r&d/q-1')
-  })
-  it('a plain-text body keeps the literal span', () => {
-    assert.equal(adopt('text/plain', BODY), 'r&amp;d&#x2F;q&#45;1')
   })
 })
