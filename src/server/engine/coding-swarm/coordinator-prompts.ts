@@ -6,7 +6,8 @@
  *     counts + the `$0` repo topology head, inlined once so checkpoint resets re-deliver it verbatim), the resolved
  *     sub-worker topology (`max_children`, `spawn_worker` stays offered even at 0), the shared plane pointers the Root
  *     slices into parallel worker areas and the run-shared wire index, plus one non-mandatory class-balance cue
- *     (`classBalanceLine`), and on a `--focus-report` run 2 factual lines naming the staged report doc.
+ *     (`classBalanceLine`), and on a `--focus-report` run 2 factual lines naming the staged report doc; on a dev-only
+ *     `--focus-endpoint` run 1 line naming the operator endpoints to explore and verify first.
  *   - `renderRootWorkerBrief()` — the FULL, untruncated brief a Root-spawned sub-worker reads before its first turn
  *     (both modes run the full Script API: `audit` source-first, `verify` probe-first). Briefs carry only the assignment: the
  *     goal and workflow line already sit in the worker system prompt. A `spawn_worker` lens / attempt / lead focus
@@ -53,6 +54,19 @@ export interface RootBriefFacts {
   readonly wireIndex: { readonly path: string }
   /** `--focus-report` seeded-lead micro-run: the staged report's plane doc (absent on every other run). */
   readonly focusReport?: { readonly sharedDoc: string }
+  /** Dev-only `--focus-endpoint` specs, verbatim operator text (absent on every unfocused run). */
+  readonly focusEndpoints?: readonly string[]
+}
+
+/** The `--focus-endpoint` lines (none on an unfocused run, so its brief stays byte-identical). */
+function focusEndpointLines(endpoints: RootBriefFacts['focusEndpoints']): string[] {
+  if (endpoints === undefined || endpoints.length === 0) return []
+  return [
+    `Focus endpoints (operator --focus-endpoint): ${endpoints.map(e => JSON.stringify(e)).join(', ')}. Explore and ` +
+      'verify these endpoints first: resolve each against the source and live surface, and trace its routing, ' +
+      'authorization guards, controller, service and policy code paths before any unrelated route; a finding still ' +
+      'counts only once kovo-run --prove confirms it through the kernel.',
+  ]
 }
 
 /** The 2 factual `--focus-report` lines (none on any other run, so their briefs stay byte-identical). */
@@ -124,6 +138,7 @@ export function renderRootBrief(f: RootBriefFacts): string {
     `Run-shared wire index: ${f.wireIndex.path} (every worker's browser rounds append frames to it; jq / rg it ` +
       'any time).',
     ...focusReportLines(f.focusReport),
+    ...focusEndpointLines(f.focusEndpoints),
   ].join('\n')
 }
 

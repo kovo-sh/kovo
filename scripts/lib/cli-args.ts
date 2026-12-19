@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { assetOriginForEnvironment, maxWorkerConcurrency } from '../../src/domain.ts'
 import type { CapabilityTier } from '../../src/domain.ts'
 import { assertLocalLabAllowed } from '../../src/server/lab-runner.ts'
+import { normalizeFocusEndpoints } from '../../src/server/discovery/focus-endpoints-intake.ts'
 import type { CodeAuditorBackendConfig } from '../../src/server/engine/code-auditor-backend.ts'
 import {
   AUDITOR_BACKEND_HELP,
@@ -85,6 +86,9 @@ export interface CliOptions {
   /** `--focus-report` (needs `--report`): a seeded-lead micro-run. The engine skips the full-repo floor crawl and the
    *  depth-0 browser seed (the 1-GET/persona auth preflight still runs) and the Root brief points at the report. */
   focusReport?: true
+  /** `--focus-endpoint <spec>` (repeatable / comma-separated; trimmed, deduplicated): dev / diagnostic only. The Root's
+   *  Turn-0 brief focuses on these endpoints first and the run is stamped `scoredBenchmarkEligible: false`. */
+  focusEndpoints: readonly string[]
   /** Dual-Role Code Auditor backend (`--auditor-*`; absent => the default single-model auditor). */
   auditorBackend?: CodeAuditorBackendConfig
   help: boolean
@@ -145,6 +149,9 @@ export function formatCliHelp(): string {
     '                             The run is stamped scoredBenchmarkEligible=false (never scored as unassisted)',
     '  --focus-report             Seeded-lead micro-run over --report (required): skip the deterministic floor crawl',
     '                             and the browser seed (the 1-GET/persona auth preflight still runs); agentic only',
+    '  --focus-endpoint <spec>    DEV/DIAGNOSTIC ONLY (excluded from graded sweeps): focus the Root on an endpoint',
+    '                             such as "GET /api/records/:id" and its authz / controller / service / policy code',
+    '                             first (repeatable or comma-separated); the run is stamped scoredBenchmarkEligible=false',
     '  --resume-run <runId>       Resume the open coverage frontier a prior run in this --output-dir saved',
     ...AUDITOR_BACKEND_HELP,
     '  -h, --help                 Show this help message',
@@ -184,6 +191,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       timeoutSec: 900,
       workerConcurrencyOverride: null,
       noLlm: false,
+      focusEndpoints: [],
       help: true,
     }
   } else if (args[0] && !args[0].startsWith('-')) {
@@ -205,6 +213,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     timeoutSec: 900,
     workerConcurrencyOverride: null,
     noLlm: false,
+    focusEndpoints: [],
     help: false,
   }
 
@@ -216,6 +225,7 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     return val
   }
 
+  const focusEndpointValues: string[] = []
   const auditorFlags: AuditorBackendFlags = {}
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
@@ -357,6 +367,9 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
       case '--focus-report':
         opts.focusReport = true
         break
+      case '--focus-endpoint':
+        focusEndpointValues.push(nextValue(arg, i++))
+        break
       case '--goal':
         opts.goal = nextValue(arg, i).trim()
         i++
@@ -387,6 +400,11 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
     }
   }
 
+  opts.focusEndpoints = normalizeFocusEndpoints(focusEndpointValues)
+  if (opts.focusEndpoints.length > 0 && opts.noLlm)
+    throw new Error(
+      '--focus-endpoint is agentic only: --no-llm runs no Root agent that reads the focus.',
+    )
   const auditorBackend = resolveAuditorBackendFlags(auditorFlags, opts.noLlm)
   if (auditorBackend.kind !== 'default') opts.auditorBackend = auditorBackend
   if (opts.knownAdvisoriesPath && !opts.advisoryOut)

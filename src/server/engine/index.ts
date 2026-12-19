@@ -116,6 +116,8 @@ export interface V9Option7ExecutionSeam {
     readonly externalReport?: ExternalReportIntake | null
     /** The run's stamped `--seed-manifest` (`readSeedManifestIntake`); absent/null => unseeded (arena cells). */
     readonly seedManifest?: SeedManifest | null
+    /** The run's stamped dev-only `--focus-endpoint` specs (`readFocusEndpointsIntake`); absent/empty => unfocused. */
+    readonly focusEndpoints?: readonly string[]
     readonly closeWorkerShellPool?: () => Promise<void>
     readonly hostBreaker?: SwarmQuarantineView | null
     readonly personas?: ReadonlyMap<string, ResolvedPersona>

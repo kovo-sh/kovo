@@ -19,6 +19,7 @@ import { resolvePoolMinContextWindow, resolveProviderRuntimePolicy } from '../pr
 import { resolveRunScratchRoot } from '../runtime/sandbox/worker-backend-mounts.ts'
 import { readExternalReportIntake } from '../discovery/external-report-intake.ts'
 import { readSeedManifestIntake } from './coding-swarm/seed-manifest-intake.ts'
+import { readFocusEndpointsIntake } from '../discovery/focus-endpoints-intake.ts'
 import {
   resolveProfilePoolForRole,
   type ResolvedModelProfile,
@@ -307,6 +308,7 @@ export function buildV9LiveSeam(
       runScratchDir: resolveRunScratchRoot(host.storage.directory, run.id, runtimeConfigEnv()),
       externalReport: readExternalReportIntake(host.storage, run.id), // operator `--report`: staged on /kovo-shared
       seedManifest: readSeedManifestIntake(host.storage, run.id), // verified `--seed-manifest`: /kovo-shared
+      focusEndpoints: readFocusEndpointsIntake(host.storage, run.id), // dev-only `--focus-endpoint`: Root brief
       ...(workerShellPool ? { closeWorkerShellPool: () => workerShellPool.close() } : {}),
       hostBreaker: breaker,
       personas: grant.personas ?? new Map(),
