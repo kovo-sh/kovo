@@ -1,5 +1,5 @@
 /**
- * CONTROL_FIRST tenancy write arms (`layer: verify`, Gap 2A W0a). A tenancy `write` round's unsafe-method
+ * CONTROL_FIRST tenancy write arms (`layer: verify`, Gap 2A W0a). A tenancy `write` / `delete` round's unsafe-method
  * `role: 'probe'` hop, before it reaches the wire, has the host send the negative controls the causal kernel judges
  * against the authorization state the probe is served in, then re-read the target:
  *
@@ -17,8 +17,11 @@
  *    broker re-injects the owner's credentials), the host-recorded witness that the controls left the target as the
  *    owner's baseline read it.
  *
- * Scope: a CANARY-LESS write round (no `victimCanary` mint), the one the causal kernel settles alone
- * (`prove-canaryless-write-settlement.ts`). A victim-canary round settles on the legacy canary kernel (the causal
+ * Scope: a CANARY-LESS write or delete round (no `victimCanary` mint), the one the causal kernel settles alone
+ * (`prove-canaryless-write-settlement.ts`). A destructive (`delete`) round arms only once the third-tenant peer control
+ * is armed: that control is the cross-tenant settlement's required `outsider`, so without it a pre-probe anonymous
+ * replay could only spend (or erase) the victim target for a round that can never confirm (C93 W0-D: a premise-less
+ * delete with no third tenant brokers nothing, counted `coding_prove.control_first.unarmed.delete_peer_unarmed`). A victim-canary round settles on the legacy canary kernel (the causal
  * kernel only vetoes it): there a SERVED pre-probe peer control (an app every tenant may write) would land the probe's
  * own mutation canary before the probe (`intervening_mutation`) and erase a true finding, so it keeps its post-probe
  * controls (counted `coding_prove.control_first.unarmed.victim_canary_round`).
@@ -94,8 +97,8 @@ function preProbeForgeryPlanePort(
 }
 
 /**
- * Brokers the CONTROL_FIRST arms of a tenancy `write` round's unsafe-method probe hop (module doc); a no-op for any
- * other hop, round or intent.
+ * Brokers the CONTROL_FIRST arms of a tenancy `write` / `delete` round's unsafe-method probe hop (module doc); a no-op
+ * for any other hop, round or intent.
  */
 export async function brokerControlFirstWriteArms(
   core: ProveHostCore,
@@ -105,7 +108,7 @@ export async function brokerControlFirstWriteArms(
 ): Promise<void> {
   const intent = state.settlementIntent
   if (hop.role !== 'probe' || state.explore || isReplaySafeReadMethod(hop.method)) return
-  if (intent.kind !== 'tenancy' || intent.mode !== 'write') return
+  if (intent.kind !== 'tenancy' || intent.mode === 'read') return
   const onCounter: CounterSink = (name, delta) => core.onCounter?.(name, delta)
   if (state.canaries.some(c => c.kind === 'victimCanary'))
     return onCounter('coding_prove.control_first.unarmed.victim_canary_round')
@@ -145,6 +148,8 @@ export async function brokerControlFirstWriteArms(
           onCounter,
         )
   if (peer === null) onCounter('coding_prove.control_first.peer_unavailable')
+  if (intent.mode === 'delete' && peerArm === null)
+    return onCounter('coding_prove.control_first.unarmed.delete_peer_unarmed')
   const anon = {
     ...base,
     code: 'control_first_anon',
