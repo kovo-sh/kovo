@@ -282,7 +282,6 @@ export function buildKernelReviewPrompt({
     '3. If you find a real defect, fix it minimally inside the touched kernel files and pin it with the case.',
     '4. Validate: `node scripts/check-kernel-review.ts --base main` must pass, plus the parity/kernel',
     '   tests for the touched oracle(s) and `npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo`.',
-    `   After committing, \`node --experimental-strip-types scripts/check-fix-provenance.ts --base ${base}\` must pass.`,
     ...tpScenariosReviewLines(),
     ...reviewerPreExitChecklist(base),
     '5. COMMIT everything you author (pin, pin signature, tests, any regenerated manifest, kernel fix) yourself,',

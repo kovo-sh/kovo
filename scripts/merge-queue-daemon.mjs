@@ -487,7 +487,6 @@ const CHECK_RULES = [
   { re: /^typecheck/i, check: 'typecheck' },
   { re: /^fast behavioral suites/i, check: 'test_failure' },
   { re: /^verdict-flip/i, check: 'verdict-flip' },
-  { re: /^fix provenance/i, check: 'fix-provenance' },
   { re: /^test-shape/i, check: 'check-test-shape' },
   { re: /^clone /i, check: 'check-clones' },
   { re: /^production dependency/i, check: 'check-prod-deps' },
@@ -533,7 +532,6 @@ function suggestedFixes(check, { base, text, worktree, branch }) {
     }
     case 'contract-change': return [inWt(`node scripts/check-contract-change.ts --base ${base}`)]
     case 'verdict-flip': return [inWt(`node scripts/check-verdict-flip.ts --base ${base}`)]
-    case 'fix-provenance': return [inWt(`node scripts/check-fix-provenance.ts --base ${base}`)]
     case 'check-unwired': return [inWt('node scripts/check-unwired.ts --json')]
     case 'typecheck': return [inWt('npx tsc --noEmit --incremental --tsBuildInfoFile .kovo/tsc.tsbuildinfo')]
     case 'test_failure': {

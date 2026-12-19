@@ -128,7 +128,6 @@ const LOCK_SCOPE: Readonly<Record<PreEnqueueFailReason, LockScope>> = {
   'prove-flip-not-met': 'own',
   'contract-change': 'own',
   'verdict-flip': 'own',
-  'fix-provenance': 'own',
   'host-deps': 'host',
   'node-runtime': 'host',
 }

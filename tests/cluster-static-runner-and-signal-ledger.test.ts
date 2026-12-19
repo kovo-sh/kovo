@@ -275,7 +275,7 @@ describe('static-check runner, parse cache, and fast-test batching', { concurren
     const ids = specs.map(specId)
     for (const required of [
       'check-v8-contamination', 'check-test-shape', 'check-kernel-purity', 'check-layer-boundaries',
-      'check-boundaries-fast', 'check-prod-deps', 'check-contract-change', 'check-verdict-flip', 'check-fix-provenance',
+      'check-boundaries-fast', 'check-prod-deps', 'check-contract-change', 'check-verdict-flip',
     ]) {
       assert.ok(ids.includes(required), `${required} must stay registered`)
     }

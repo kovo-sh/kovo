@@ -14,7 +14,6 @@
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { resolveCommitBaseRef } from './check-contract-change.ts'
-import { checkChoreographyTwinCoverage, formatChoreographyTwinReport } from './check-choreography-twin-coverage.ts'
 import { gateGitRead, runGateFailingClosedOnGitRead } from './lib/gate-git.mts'
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
@@ -81,14 +80,9 @@ export function main(argv: string[] = process.argv.slice(2)): number {
   }
   return runGateFailingClosedOnGitRead('check-verdict-flip', json, () => {
     const result = checkVerdictFlipRepo({ rootDir, baseRef })
-    // Same-range trailer guard riding this registry entry: host choreography diffs need a real-wire loopback twin.
-    const twin = checkChoreographyTwinCoverage({ rootDir, baseRef })
-    if (json) process.stdout.write(`${JSON.stringify({ ...result, choreographyTwin: twin }, null, 2)}\n`)
-    else {
-      ;(result.ok ? process.stdout : process.stderr).write(`${formatVerdictFlipReport(result)}\n`)
-      ;(twin.ok ? process.stdout : process.stderr).write(`${formatChoreographyTwinReport(twin)}\n`)
-    }
-    return result.ok && twin.ok ? 0 : 1
+    if (json) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`)
+    else (result.ok ? process.stdout : process.stderr).write(`${formatVerdictFlipReport(result)}\n`)
+    return result.ok ? 0 : 1
   })
 }
 

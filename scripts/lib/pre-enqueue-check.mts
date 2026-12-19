@@ -207,7 +207,6 @@ const PHASE_LABEL: Record<Exclude<PreEnqueueFailReason, NoPhaseReason>, string> 
   'parity-pin': 'static: parity FP pin-signature guard (pre-enqueue)',
   'contract-change': trailerGuardPhase('contract-change'),
   'verdict-flip': trailerGuardPhase('verdict-flip'),
-  'fix-provenance': trailerGuardPhase('fix-provenance'),
 }
 const hasGatePhase = (r: PreEnqueueFailReason): r is Exclude<PreEnqueueFailReason, NoPhaseReason> =>
   Object.hasOwn(PHASE_LABEL, r)

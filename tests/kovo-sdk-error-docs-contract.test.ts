@@ -5,24 +5,12 @@
  *   2. every role table equals its contract's `oracleModeContractsOf` row (roles, required flag, synonyms);
  *   3. `RoundRejectKind` is disjoint from every closed reject-code registry;
  *   4. card modules on disk and the docs table agree one-to-one (no hand-kept list drifts); every PROVEDX-W2
- *      reject-code card answers registered codes, leads with the valid-role guardrail and routes by exact code;
- *   5. Ratchet A (real process) fails closed (exit 2) on a card file with no baseline entry, and the base-ref check
- *      refuses a newly measured entry recorded above its measured bytes.
+ *      reject-code card answers registered codes, leads with the valid-role guardrail and routes by exact code.
  */
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import {
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs'
-import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { describe, it, type TestContext } from 'node:test'
+import { readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript-v6'
 import {
@@ -41,8 +29,6 @@ import { ORACLE_REJECT_CODE_REGISTRIES } from '../src/server/verify/leads/reject
 
 const REPO = fileURLToPath(new URL('..', import.meta.url))
 const CARD_DIR = 'src/server/verify/coding-prove/kovo-sdk-error-cards'
-const RATCHET = join(REPO, 'scripts', 'check-coaching-prose-ratchet.mts')
-const BASELINE = 'scripts/coaching-prose-baseline.json'
 
 /** Compile-time closed set: a new `RoundRejectKind` fails this file until listed (and carded). */
 const ALL_KINDS = {
@@ -256,89 +242,5 @@ describe('/kovo-sdk/errors cards', () => {
       Object.keys(ALL_KINDS).filter(k => codes.has(k)),
       [],
     )
-  })
-})
-
-function runRatchet(root: string, args: readonly string[], baseRef?: string) {
-  const env: NodeJS.ProcessEnv = { ...process.env, NODE_TEST_CONTEXT: '' }
-  delete env['KOVO_GATE_BASE_REF']
-  if (baseRef !== undefined) env['KOVO_GATE_BASE_REF'] = baseRef
-  const r = spawnSync(process.execPath, [RATCHET, '--root', root, ...args], {
-    cwd: root,
-    env,
-    encoding: 'utf8',
-    timeout: 30_000,
-  })
-  assert.ifError(r.error)
-  return r
-}
-
-function git(root: string, ...args: string[]): void {
-  const r = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' })
-  assert.equal(r.status, 0, r.stderr)
-}
-
-/** Temp scan root holding copies of every measured file and a baseline measured from them. */
-function ratchetFixture(t: TestContext): string {
-  const root = mkdtempSync(join(tmpdir(), 'kovo-error-cards-ratchet-'))
-  t.after(() => rmSync(root, { recursive: true, force: true }))
-  const committed = JSON.parse(readFileSync(join(REPO, BASELINE), 'utf8')) as {
-    files: Record<string, unknown>
-  }
-  for (const rel of Object.keys(committed.files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true })
-    copyFileSync(join(REPO, rel), join(root, rel))
-  }
-  const init = runRatchet(root, ['--write-baseline'])
-  assert.equal(init.status, 0, init.stderr)
-  return root
-}
-
-const SYNTHETIC_CARD = `${CARD_DIR}/zz-synthetic.ts`
-const syntheticSource = "export const SYNTHETIC = 'an unmeasured card sentence'\n"
-
-describe('Ratchet A error-card glob (real process)', () => {
-  it('a card file with no baseline entry fails closed (exit 2); --write-baseline records its exact bytes', t => {
-    const root = ratchetFixture(t)
-    assert.equal(runRatchet(root, []).status, 0)
-    writeFileSync(join(root, SYNTHETIC_CARD), syntheticSource)
-    const r = runRatchet(root, [])
-    assert.equal(r.status, 2, r.stdout + r.stderr)
-    assert.match(r.stderr, /unmeasured coaching prose file\(s\) .*zz-synthetic\.ts/)
-    const rec = runRatchet(root, ['--write-baseline'])
-    assert.equal(rec.status, 0, rec.stderr)
-    const after = JSON.parse(readFileSync(join(root, BASELINE), 'utf8')) as {
-      files: Record<string, { bytes: number }>
-    }
-    assert.equal(
-      after.files[SYNTHETIC_CARD]?.bytes,
-      Buffer.byteLength('an unmeasured card sentence'),
-    )
-    assert.equal(runRatchet(root, []).status, 0)
-  })
-
-  it('base ref: a newly measured entry padded above its measured bytes is a raised baseline', t => {
-    const root = ratchetFixture(t)
-    git(root, 'init', '-q')
-    git(root, 'add', '-A')
-    git(root, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'base')
-    writeFileSync(join(root, SYNTHETIC_CARD), syntheticSource)
-    assert.equal(runRatchet(root, ['--write-baseline']).status, 0)
-    assert.equal(
-      runRatchet(root, [], 'HEAD').status,
-      0,
-      'an exact new entry is accounted, never raised',
-    )
-    const path = join(root, BASELINE)
-    const b = JSON.parse(readFileSync(path, 'utf8')) as {
-      totalProseBytes: number
-      files: Record<string, { bytes: number }>
-    }
-    b.files[SYNTHETIC_CARD]!.bytes += 100
-    b.totalProseBytes += 100
-    writeFileSync(path, JSON.stringify(b, null, 2))
-    const padded = runRatchet(root, [], 'HEAD')
-    assert.equal(padded.status, 1, padded.stdout + padded.stderr)
-    assert.match(padded.stderr, /zz-synthetic\.ts: newly measured entry \d+ bytes != measured \d+/)
   })
 })

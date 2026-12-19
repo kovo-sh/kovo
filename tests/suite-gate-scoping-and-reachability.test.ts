@@ -63,7 +63,6 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
   const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 
   const STATIC_CHECK_STUBS = [
-    'check-agent-docs-author.mts',
     'check-v8-contamination.ts',
     'check-fixture-contamination.ts',
     'check-direct-db-writes.ts',
@@ -83,7 +82,6 @@ describe('Gate fast lanes and seeded incremental tsc', () => {
     'check-prod-deps.ts',
     'check-contract-change.ts',
     'check-verdict-flip.ts',
-    'check-fix-provenance.ts',
     'check-unwired.ts',
     'check-kernel-review.ts',
   ] as const

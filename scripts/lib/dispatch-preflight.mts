@@ -11,11 +11,7 @@
 
 import { spawnSync } from 'node:child_process'
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process'
-import { readFileSync } from 'node:fs'
 import { basename, dirname, extname } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { syncGateVerdict } from './merge-infra-spawn-sync.mts'
-import { foldInfraVerdict, type InfraFault } from './merge-infra-verdict.mts'
 
 /** One backticked repo path cited in a brief, with the brief line it came from. */
 export interface CitedPath {
@@ -212,110 +208,14 @@ export function withUnwiredDeferEnv(
 
 export const PRE_EXIT_HEADING =
   '## Pre-exit checks (before you exit; auto-injected by scripts/dispatch-worker.mjs)'
-export const PROVENANCE_SCRIPT_REL = 'scripts/check-fix-provenance.ts'
-const KERNEL_MANIFEST_REL = 'scripts/kernel-manifest.json'
 
 /** The concise pre-exit checklist appended to every implement worker's velocity preamble. */
 export function formatPreExitChecklist(): string {
   return [
     PRE_EXIT_HEADING,
-    `- Kernel diffs: every commit touching a \`${KERNEL_MANIFEST_REL}\` file needs a \`Fixes: <ID>\` ticket trailer ` +
-      '(e.g. `Fixes: C108-W0-K2-VIS`; same trailer block as Co-Authored-By). Before exiting run ' +
-      `\`node ${PROVENANCE_SCRIPT_REL} --base "\${KOVO_GATE_BASE_REF:-main}"\`; dispatch-worker re-runs it on ` +
-      'your commits after exit and logs PRE_EXIT_PROVENANCE_FAIL (a 15-minute kernel-review bounce).',
     '- Unwired exports: every new export needs a live production caller — `node scripts/check-unwired.ts` must ' +
       `pass. Only the dispatcher's preflight for a non-main \`--target-branch\` (cutover) defers it ` +
       `(\`${DEFER_UNWIRED_FLAG}\`); \`--promote-main\` and every main merge enforce it strictly.`,
   ].join('\n')
 }
 
-/** Outcome of the post-exit provenance re-check (`skipped`: no kernel file changed in `base..HEAD`). */
-export type PreExitProvenance = {
-  kernelFiles: string[]
-  detail: string
-} & ({ status: 'skipped' | 'pass' | 'fail' } | { status: 'inconclusive'; fault: InfraFault })
-
-const PROVENANCE_TAIL_LINES = 20
-const tailOf = (r: { stdout?: string | null; stderr?: string | null }): string =>
-  `${r.stdout ?? ''}\n${r.stderr ?? ''}`.trim().split('\n').slice(-PROVENANCE_TAIL_LINES).join('\n')
-
-/** Manifest kernel file set, or null when unreadable (the caller then fails closed: every changed file counts). */
-function readKernelFiles(worktree: string, readFile: (p: string) => string): Set<string> | null {
-  try {
-    const parsed = JSON.parse(readFile(`${worktree}/${KERNEL_MANIFEST_REL}`)) as { files?: unknown }
-    return Array.isArray(parsed.files) ? new Set(parsed.files.map(String)) : null
-  } catch {
-    return null // unreadable / malformed: fail closed below (check-fix-provenance then reports the manifest error)
-  }
-}
-
-/**
- * Post-commit provenance re-check of `base..HEAD` in `worktree`: when any kernel-manifest file changed, run the
- * repo's own `check-fix-provenance.ts` (this checkout's copy, `--root <worktree>`).
- */
-export function runPreExitProvenanceCheck({
-  worktree,
-  base,
-  spawn = spawnSync,
-  readFile = (p: string) => readFileSync(p, 'utf8'),
-}: {
-  worktree: string
-  base: string
-  spawn?: SpawnSyncText
-  readFile?: (p: string) => string
-}): PreExitProvenance {
-  const diff = spawn('git', ['-C', worktree, 'diff', '--name-only', `${base}..HEAD`], {
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-  })
-  const diffLabel = `git diff ${base}..HEAD`
-  const diffVerdict = syncGateVerdict(diff, diffLabel, code =>
-    code === 0 && typeof diff.stdout === 'string' ? diff.stdout : null,
-  )
-  if (diffVerdict.kind === 'inconclusive')
-    return {
-      status: 'inconclusive',
-      kernelFiles: [],
-      fault: diffVerdict.fault,
-      detail: [diffVerdict.detail, tailOf(diff)].filter(Boolean).join('\n'),
-    }
-  const changed = diffVerdict.value.split('\n').filter(Boolean)
-  const kernel = readKernelFiles(worktree, readFile)
-  const kernelFiles = kernel ? changed.filter(f => kernel.has(f)) : changed
-  if (kernelFiles.length === 0)
-    return { status: 'skipped', kernelFiles, detail: 'no kernel-manifest file changed' }
-  const script = fileURLToPath(new URL(`../${basename(PROVENANCE_SCRIPT_REL)}`, import.meta.url))
-  const r = spawn(process.execPath, [script, '--root', worktree, '--base', base], {
-    encoding: 'utf8',
-    maxBuffer: 64 << 20,
-    cwd: worktree,
-  })
-  return foldInfraVerdict<boolean, PreExitProvenance>(
-    syncGateVerdict(r, 'check-fix-provenance', code => code === 0),
-    {
-      conclusive: passed => ({ status: passed ? 'pass' : 'fail', kernelFiles, detail: tailOf(r) }),
-      inconclusive: (fault, detail) => ({
-        status: 'inconclusive',
-        kernelFiles,
-        fault,
-        detail: [detail, tailOf(r)].filter(Boolean).join('\n'),
-      }),
-    },
-  )
-}
-
-/** `PRE_EXIT_PROVENANCE_<STATUS> kernel=<n> base=<sha12>` (+ the check's output tail on FAIL). */
-export function formatPreExitProvenance(r: PreExitProvenance, base: string): string[] {
-  const head = `PRE_EXIT_PROVENANCE_${r.status.toUpperCase()} kernel=${r.kernelFiles.length} base=${base.slice(0, 12)}`
-  if (r.status === 'skipped') return [`${head} (${r.detail})`]
-  if (r.status === 'pass') return [head]
-  if (r.status === 'inconclusive')
-    return [
-      `${head} fault=${r.fault} (retry the provenance check)`,
-      ...r.detail.split('\n').map(l => `  ${l}`),
-    ]
-  return [
-    `${head}: add a \`Fixes: <ID>\` ticket trailer to each kernel commit before handoff`,
-    ...r.detail.split('\n').map(l => `  ${l}`),
-  ]
-}

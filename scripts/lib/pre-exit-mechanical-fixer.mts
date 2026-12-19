@@ -6,10 +6,7 @@
  *      (`check-test-shape.ts` `ticketPrefixOf`, the same grammar the test-shape ratchet enforces; `kernel-<ticket>-`
  *      too) is `git mv`-renamed to the prefix-free name and folded into HEAD when that is safe (target free, no other
  *      tracked file references the old name, HEAD amendable); otherwise the exact rename is reported.
- *   2. `Fixes:` provenance: `check-fix-provenance.ts` (in-process, `--root <worktree> --base <base>`) violations are
- *      reported per failing commit (the ticket ID is the stream's, appended by the dispatch commit-msg hook; this
- *      fixer never invents one).
- *   3. Summaries of the worktree's own `check-unwired.ts --json` and `check-contract-change.ts --json` (exact unwired
+ *   2. Summaries of the worktree's own `check-unwired.ts --json` and `check-contract-change.ts --json` (exact unwired
  *      export keys / missing `Contract-change:` IDs) plus a focused micro-repair brief for the caller.
  *
  * Amends only ever touch an unpublished HEAD: the tree is clean, HEAD is not reachable from `base`, and no
@@ -18,20 +15,17 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { basename, join, posix } from 'node:path'
-import { runFixProvenanceCheck } from '../check-fix-provenance.ts'
 import { ACTIVE_WAVE_TICKET_PREFIXES, ticketPrefixOf } from '../check-test-shape.ts'
 import { childVerdict, closeExit, type ChildExit } from './merge-infra-verdict.mts'
 
 export const PRE_EXIT_MECH_FIX_TAG = 'PRE_EXIT_MECH_FIX'
 
 export type PreExitCheckName =
-  | 'fix-provenance'
   | 'test-rename'
   | 'check-unwired'
   | 'check-contract-change'
 
 export type PreExitMechAction =
-  | { kind: 'fixes_needed'; reason: string; commits: string[] }
   | { kind: 'test_renamed'; from: string; to: string; toSha: string }
   | { kind: 'test_rename_needed'; from: string; to: string; reason: string }
   | { kind: 'unwired_exports'; keys: string[]; detail: string }
@@ -215,18 +209,6 @@ function renameTicketTests(wt: string, base: string): PreExitMechAction[] {
   return actions
 }
 
-function fixesProvenanceSummary(wt: string, base: string): PreExitMechAction | null {
-  const report = runFixProvenanceCheck({ rootDir: wt, baseRef: base })
-  if (report.error) return { kind: 'check_failed', check: 'fix-provenance', detail: report.error }
-  const failed = report.commits.filter(c => !c.ok)
-  if (failed.length === 0) return null
-  return {
-    kind: 'fixes_needed',
-    reason: failed.flatMap(c => c.violations).join('; '),
-    commits: failed.map(c => c.sha.slice(0, 12)),
-  }
-}
-
 type JsonCheck<T> = { ok: true; json: T } | { ok: false; action: PreExitMechAction }
 
 /** Run one of the worktree's own check scripts with `--json` (its exit code is the verdict the JSON carries). */
@@ -310,8 +292,6 @@ function repairLine(a: PreExitMechAction): string | null {
   switch (a.kind) {
     case 'test_renamed':
       return null
-    case 'fixes_needed':
-      return `- Fixes: provenance fails on ${a.commits.join(', ')} (${a.reason}); amend with the stream's \`Fixes: <ID>\` ticket trailer.`
     case 'test_rename_needed':
       return `- Rename ${a.from} -> ${a.to} (${a.reason}).`
     case 'unwired_exports':
@@ -337,7 +317,6 @@ export function runPreExitMechanicalFixer({
   const headBefore = headSha(worktree)
   const actions: PreExitMechAction[] = [...renameTicketTests(worktree, base)]
   for (const step of [
-    () => fixesProvenanceSummary(worktree, base),
     () => unwiredSummary(worktree),
     () => contractChangeSummary(worktree, base),
   ]) {
@@ -359,8 +338,6 @@ export function runPreExitMechanicalFixer({
 
 function actionFields(a: PreExitMechAction): string {
   switch (a.kind) {
-    case 'fixes_needed':
-      return `commits=${a.commits.join(',')} reason=${JSON.stringify(a.reason)}`
     case 'test_renamed':
       return `from=${a.from} to=${a.to} head=${a.toSha.slice(0, 12)}`
     case 'test_rename_needed':

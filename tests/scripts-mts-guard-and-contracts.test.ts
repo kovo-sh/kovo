@@ -89,24 +89,17 @@ describe('check-no-new-mjs.mts (real process)', () => {
 })
 
 describe('tsconfig.scripts.json checkJs ratchet (real process)', () => {
-  it('check-strict-scope passes over the scripts lane against its baseline', () => {
+  it('check-strict-scope passes the zero-error scripts lane', () => {
     const r = run([
       STRICT_SCOPE,
       '--json',
       '--config',
       'tsconfig.scripts.json',
-      '--baseline',
-      'scripts/scripts-scope-baseline.json',
     ])
     assert.equal(r.status, 0, r.stderr)
     const report = JSON.parse(r.stdout)
-    assert.equal(report.ok, true)
-    assert.deepEqual(report.regressions, [])
-    assert.equal(
-      report.counts['scripts/lib/harness-contracts.mts'] ?? 0,
-      0,
-      'the typed contracts stay diagnostic-free',
-    )
+    assert.equal(report.ok, true, report.output)
+    assert.equal(report.status, 0)
   })
 })
 

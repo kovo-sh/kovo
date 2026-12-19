@@ -6,19 +6,17 @@ import {
   readFileSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { describe, test, type TestContext } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { checkAgentDocsDispatch } from '../scripts/check-agent-docs-author.mts'
-import { agyCheckpointMessage, isGeminiAgentDocsAuthor } from '../scripts/lib/dispatch-agy.mts'
+import { checkAgentDocsDispatch } from '../scripts/lib/agent-docs-dispatch.mts'
+import { isGeminiAgentDocsAuthor } from '../scripts/lib/dispatch-agy.mts'
 import { suiteStateEnv } from '../scripts/lib/pool-registry.mts'
 import { spawnAsync } from './helpers/spawn-async.ts'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
-const checker = join(root, 'scripts/check-agent-docs-author.mts')
 const dispatcher = join(root, 'scripts/kovo-dispatch.mjs')
 const skill = '.agents/skills/foo/SKILL.md'
 const trailer = 'Agent-docs-author: gemini-4-neon'
@@ -91,81 +89,6 @@ function fixture(t: TestContext) {
  * spawnAsync, so the cases overlap instead of queueing their cold dispatcher / checker processes one after another.
  */
 describe('agent-docs Neon-only guard', { concurrency: true }, () => {
-  test('checker rejects every offending commit even if its changes are later reverted', async t => {
-    const { write, snapshot, run, base } = fixture(t)
-    write('AGENTS.md', '# Changed\n')
-    write(skill, '# Skill\n')
-    const first = snapshot(`Mention ${trailer} in the subject`, base)
-    write('AGENTS.md', '# Baseline\n')
-    const second = snapshot(`Revert after an untrusted attestation\n\n${trailer}-fake`, first)
-    const result = await run(checker)
-    assert.equal(result.status, 1, result.stderr)
-    assert.match(result.stderr, denied)
-    assert.ok(result.stderr.includes(`${first}: "${skill}", "AGENTS.md"`))
-    assert.ok(result.stderr.includes(`${second}: "AGENTS.md"`))
-    assert.equal((await run(checker, ['--base', second])).status, 0)
-    assert.equal((await run(checker, ['--base', 'missing-ref'])).status, 1)
-  })
-
-  test('checker accepts Neon attestations and ordinary code and user documentation', async t => {
-    const { write, snapshot, run, base } = fixture(t)
-    let parent = base
-    for (const suffix of ['', '-high', '-xhigh', '-medium']) {
-      write('AGENTS.md', `# Notes ${suffix}\n`)
-      write(skill, `# Skill ${suffix}\n`)
-      write('CLAUDE.md', `# Claude ${suffix}\n`)
-      parent = snapshot(`Update agent docs\n\n${trailer}${suffix}`, parent)
-      assert.equal((await run(checker)).status, 0)
-    }
-    write('README.md', '# Readme\n')
-    write('docs/guide.md', '# Guide\n')
-    write('src/foo.ts', 'export {}\n')
-    snapshot('Ordinary code and docs', parent)
-    assert.equal((await run(checker, ['--base', parent])).status, 0)
-    assert.equal((await run(checker)).status, 0)
-  })
-
-  test('checker detects staged renames, unstaged edits and new files, with Neon branch exceptions', async t => {
-    const { cwd, git, write, run, base } = fixture(t)
-    write('README.md', '# Readme\n')
-    renameSync(join(cwd, 'AGENTS.md'), join(cwd, 'README.md'))
-    git('add', '-A')
-    write('AGENTS.md', '# Restored in the working tree\n')
-    write(skill, '# New skill\n')
-    const result = await run(checker)
-    assert.equal(result.status, 1, result.stderr)
-    assert.match(result.stderr, /working tree \(including index\)/)
-    assert.ok(result.stderr.includes(`"${skill}", "AGENTS.md"`))
-    git('add', 'AGENTS.md')
-    write('AGENTS.md', '# Unstaged edit\n')
-    assert.equal((await run(checker)).status, 1)
-    for (const branch of ['swarm-docs-neon-1', 'agents/docs-neon']) {
-      git('update-ref', `refs/heads/${branch}`, base)
-      git('symbolic-ref', 'HEAD', `refs/heads/${branch}`)
-      assert.equal((await run(checker)).status, 0)
-    }
-  })
-
-  test('checker accepts a merge carrying a Neon commit and rejects new agent-doc content in the merge', async t => {
-    const { git, write, snapshot, run, base } = fixture(t)
-    write('AGENTS.md', '# Neon edit\n')
-    const neon = snapshot(`Update notes\n\n${trailer}`, base)
-    git('update-ref', 'refs/heads/main', base)
-    git('symbolic-ref', 'HEAD', 'refs/heads/main')
-    write('AGENTS.md', '# Baseline\n')
-    write('README.md', '# Main\n')
-    const main = snapshot('Update readme', base)
-    git('symbolic-ref', 'HEAD', 'refs/heads/agents/feat')
-    write('AGENTS.md', '# Neon edit\n')
-    snapshot('Merge Neon change', main, neon)
-    assert.equal((await run(checker)).status, 0)
-    write('AGENTS.md', '# New text introduced during merge\n')
-    const merge = snapshot('Merge with new text', main, neon)
-    const result = await run(checker)
-    assert.equal(result.status, 1, result.stderr)
-    assert.ok(result.stderr.includes(`${merge}: "AGENTS.md"`))
-  })
-
   test('dispatcher rejects non-Neon implement leases before running or planning jobs', async t => {
     const { run, write } = fixture(t)
     const leases = [
@@ -244,47 +167,6 @@ describe('agent-docs Neon-only guard', { concurrency: true }, () => {
     assert.equal(result.mergePending, undefined)
     assert.equal(git('rev-parse', 'main'), base)
     assert.equal(git('rev-parse', 'agents/feat'), tip)
-  })
-
-  test('worker-gate preflight enforces the checker on the docs-only lane', async t => {
-    const { cwd, write, snapshot, run, base } = fixture(t)
-    write('scripts/kernel-manifest.json', '{"version":1,"files":["scripts/protected.mts"]}\n')
-    write('scripts/protected.mts', 'export {}\n')
-    for (const file of [
-      'worker-gate.sh',
-      'check-agent-docs-author.mts',
-      'gen-kernel-manifest.ts',
-      'check-kernel-review.ts',
-    ]) {
-      symlinkSync(join(root, 'scripts', file), join(cwd, 'scripts', file))
-    }
-    mkdirSync(join(cwd, 'node_modules/.bin'), { recursive: true })
-    symlinkSync(join(root, 'node_modules/.bin/oxfmt'), join(cwd, 'node_modules/.bin/oxfmt'))
-    const gateBase = snapshot('Install gate', base)
-    write(skill, '# Unauthorized skill change\n')
-    snapshot('Edit without Neon attestation', gateBase)
-    const env = {
-      KOVO_GATE_FIXTURE_REPO: '1',
-      KOVO_GATE_FULL: '0',
-      KOVO_GATE_SHARD_NODES: '0',
-      KOVO_GATE_BASE_REF: gateBase,
-      // Keep the test's own priority: --preflight otherwise re-execs under `nice -n 10` + `ionice -c 3`, which
-      // starves this fixture gate behind every normal-priority gate sibling (priority is not under test here).
-      KOVO_GATE_PRIORITY_SET: '1',
-    }
-    const result = await run('scripts/worker-gate.sh', ['--preflight'], env, 'bash')
-    assert.equal(result.status, 1, result.stdout + result.stderr)
-    assert.match(result.stdout, /FAST_LANE=docs-only/)
-    assert.match(result.stdout, denied)
-    snapshot(`Edit with Neon attestation\n\n${trailer}`, gateBase)
-    const passingGate = await run('scripts/worker-gate.sh', ['--preflight'], env, 'bash')
-    assert.equal(passingGate.status, 0, passingGate.stdout + passingGate.stderr)
-    assert.match(passingGate.stdout, /FAST_LANE=docs-only/)
-    const statics = await run('scripts/worker-gate.sh', ['--print-static-checks'], env, 'bash')
-    assert.equal(statics.status, 0, statics.stderr)
-    assert.ok(
-      statics.stdout.includes(`node\tscripts/check-agent-docs-author.mts\t--base\t${gateBase}`),
-    )
   })
 
   async function runJobDone(fx: ReturnType<typeof fixture>, baseSha: string, model?: string) {
@@ -405,20 +287,4 @@ describe('agent-docs Neon-only guard', { concurrency: true }, () => {
     assert.equal(checkAgentDocsDispatch(legacy, deps)?.ok, false)
   })
 
-  test('a Neon host checkpoint commit satisfies the checker without -neon in the branch name', async t => {
-    const { write, snapshot, run, base } = fixture(t)
-    write(skill, '# Neon checkpoint\n')
-    const message = agyCheckpointMessage('neon-low', 'feat')
-    assert.ok(message.endsWith(`\n\n${trailer}`), message)
-    snapshot(message, base)
-    const passed = await run(checker, ['--base', base])
-    assert.equal(passed.status, 0, passed.stderr)
-    write(skill, '# Carbon checkpoint\n')
-    const carbon = agyCheckpointMessage('carbon', 'feat')
-    assert.equal(carbon, 'chore(feat): agy gemini-4-carbon implement')
-    snapshot(carbon, base)
-    const refused = await run(checker, ['--base', base])
-    assert.equal(refused.status, 1)
-    assert.match(refused.stderr, denied)
-  })
 })

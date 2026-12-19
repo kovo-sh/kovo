@@ -159,7 +159,6 @@ const PRE_ENQUEUE_REASONS: ReadonlyMap<string, string> = new Map([
   // The gate's commit-message static phases: a `static-other` gate bounce (a message rewrite).
   ['contract-change', STATIC_OTHER],
   ['verdict-flip', STATIC_OTHER],
-  ['fix-provenance', STATIC_OTHER],
   // worker-gate.sh's static ratchets on the merged tree (scripts/lib/pre-enqueue-static-ratchets.mts).
   ['unwired', 'unwired'],
   ['static', STATIC_OTHER],

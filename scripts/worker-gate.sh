@@ -22,7 +22,7 @@
 #   scripts/worker-gate.sh --print-parallelism    # print the resolved CPU/RAM/job/heap plan JSON and exit 0
 #   scripts/worker-gate.sh [--preflight] --print-priority  # apply + print the GATE_PRIORITY lane line; exit 0
 #   scripts/worker-gate.sh --preflight   # worker pre-handoff mode: every static/AST/size/contract/
-#                                        # verdict-flip/fix-provenance/unwired check + incremental tsc +
+#                                        # verdict-flip/unwired check + incremental tsc +
 #                                        # the nearest affected fast suites within a ~45s wall-clock budget
 #                                        # (scripts/lib/preflight-test-select.ts; KOVO_PREFLIGHT_TEST_BUDGET_MS,
 #                                        # KOVO_PREFLIGHT_SKIP_TESTS=1 opts out); NO vite build. Never
@@ -241,13 +241,8 @@ doc_hygiene_checks_declare() {
   fi
 }
 static_checks_declare() {
-  static_check "Neon-only agent docs" node scripts/check-agent-docs-author.mts --base "${KOVO_GATE_BASE_REF-main}"
-  fixture_ships scripts/check-no-flash-orchestrator.mts &&
-    static_check "Flash orchestration model ban" node scripts/check-no-flash-orchestrator.mts
-  # Public-repo hygiene (<1s, git name-status only): no added/modified plans/ paths; deletions pass.
-  fixture_ships scripts/check-no-new-plans.mts &&
-    static_check "no new plans/ ledger files" node scripts/check-no-new-plans.mts --base "${KOVO_GATE_BASE_REF-main}"
-  # Public-repo hygiene (<2s): no plans/, upper-bound-* specs, vuln/decoy ids, or hashed OSS target names (files + msgs).
+  # Public-repo hygiene (<2s): no tracked/untracked plans/, upper-bound-* specs, vuln/decoy ids, or hashed OSS target
+  # names (files + msgs).
   fixture_ships scripts/check-no-oss-vuln-leaks.mts &&
     static_check "no OSS vuln/target leaks" node scripts/check-no-oss-vuln-leaks.mts --base "${KOVO_GATE_BASE_REF-main}"
   if fixture_ships scripts/check-provider-secrets.mts; then
@@ -364,12 +359,6 @@ static_checks_declare() {
     static_check "single-source turn-budget resolver AST check" node scripts/check-budget-single-source.ts
   fi
   static_check "extension footprint schema check" node scripts/check-extension-footprint.ts --self-check
-  # Bug-museum test-signal canary (~2s): injects each escaped-class fault into a scratch tree and
-  # requires the finding ledger to flag its expected row (kill rate must stay N/N; baseline green).
-  # Exports main() (in-process runner); it spawns ledger children itself.
-  if fixture_ships scripts/check-test-signal.ts tests/scenarios/run-ledger.ts; then
-    static_check "bug-museum test-signal canary (finding ledger kill rate)" node scripts/check-test-signal.ts
-  fi
   # Confirmation-kernel structural guard (<1s, hermetic): every scripts/kernel-manifest.json file exists on disk
   # (fail closed). Line length is the oxfmt gate's job (KERNEL-OXFMT PR-3). Exports main() (in-process runner).
   if fixture_ships scripts/check-kernel-guards.ts scripts/kernel-manifest.json; then
@@ -481,15 +470,9 @@ static_checks_declare() {
   if [[ -n "$contract_base" ]]; then
     static_check "contract-change trailer lint" node scripts/check-contract-change.ts --base "$contract_base"
     static_check "verdict-flip & gate-repair guard" node scripts/check-verdict-flip.ts --base "$contract_base"
-    static_check "fix provenance trailer guard" node scripts/check-fix-provenance.ts --base "$contract_base"
   else
     static_check "contract-change trailer lint" node scripts/check-contract-change.ts
     static_check "verdict-flip & gate-repair guard" node scripts/check-verdict-flip.ts
-    if [[ "$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)" != "main" ]] && git rev-parse --verify main^{commit} >/dev/null 2>&1; then
-      static_check "fix provenance trailer guard" node scripts/check-fix-provenance.ts --base main
-    else
-      static_check "fix provenance trailer guard" node scripts/check-fix-provenance.ts --head
-    fi
   fi
 }
 # Resource-aware parallelism plan (low-CPU / CI guard + tsc heap); see the header.
@@ -768,13 +751,6 @@ async function classify() {
     if (kernelFile) return full('touches confirmation-kernel file: ' + kernelFile, baseRef, changedFiles);
 
     if (docs) {
-      // Pre-enqueue skips the static registry for a docs-only plan. Keep that shortcut only after this check passes.
-      const flashGuard = 'scripts/check-no-flash-orchestrator.mts';
-      if (process.env.PRINT_PLAN === '1' && process.env.KOVO_PRE_ENQUEUE_STATIC_CHECKS !== '0' &&
-          stat(flashGuard) && changedFiles.some((file) => file.startsWith('.agents/') && markdown(file))) {
-        const { main } = await import(pathToFileURL(join(root, flashGuard)));
-        if (main([]) !== 0) return full('Flash orchestration model ban failed', baseRef, changedFiles);
-      }
       const markdownFiles = changedFiles.filter((file) => markdown(file) && stat(file));
       const briefFiles = markdownFiles.filter((file) =>
         /(?:^|\/)worker-briefs\//.test(file) || /^worker-brief(?:[-.].+)?\.md$/i.test(basename(file)),

@@ -60,11 +60,11 @@ const BASE: Knobs = {
   registries: 7,
   p0: 0,
 }
-/** Metrics the fixture produces for `k` (fixture baselines: semantic 2, strict 3, bans 4, wire pins 2+1+2). */
+/** Metrics the fixture produces for `k` (fixture baselines: semantic 2, bans 4, wire pins 2+1+2). */
 const expected = (k: Knobs): Record<string, number> => ({
   mission: k.parityFail + k.kis,
   'bitter-lesson': k.bl + 1 + 2,
-  adts: 3 + k.adtPrimitive + 4,
+  adts: k.adtPrimitive + 4,
   'wire-proof': 5 + k.firewall,
   'host-proves': k.layers,
   'one-path': k.unwired + 1,
@@ -127,7 +127,6 @@ function writeRoot(root: string, k: Knobs): void {
     'scripts/semantic-regex-ratchet.json',
     json({ version: 1, tombstones: [], files: { 'a.ts': { R: 2 } } }),
   )
-  put(root, 'scripts/strict-scope-baseline.json', json({ version: 1, files: { 'a.ts': 3 } }))
   put(
     root,
     'scripts/check-adt-boundary-bans.mts',
