@@ -154,7 +154,13 @@ const landingWhy = (l: BranchQueueLanding) => (l.kind === 'pending' ? l.reason :
 async function missingBranchPresence(
   branchName: string,
   stream: string,
-  o: { stateDir: string; env: Env; selfPid: number; isPidAlive: IsPidAlive; onUndecodable: (f: string, w: string) => void },
+  o: {
+    stateDir: string
+    env: Env
+    selfPid: number
+    isPidAlive: IsPidAlive
+    onUndecodable: (f: string, w: string) => void
+  },
 ): Promise<string | null> {
   const queued = parkedRedispatchPid(o.stateDir, stream, o)
   if (queued !== null) return `queued-redispatch:pid=${queued}`
@@ -522,7 +528,8 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
         const since = missingSince.get(b) ?? now()
         missingSince.set(b, since)
         pending.push(`branch:${b}(missing)`)
-        if (now() - since >= o.missingGraceMs && remoteHasBranch(b, git) === false) deadlocked.push(b)
+        if (now() - since >= o.missingGraceMs && remoteHasBranch(b, git) === false)
+          deadlocked.push(b)
       } else if (landing.kind !== 'landed') pending.push(`branch:${b}(${landingWhy(landing)})`)
     }
     if (deadlocked.length) {
@@ -535,7 +542,12 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
             'no parked re-dispatch, no merge-train ticket: renamed or never dispatched?)',
         )
       const why = deadlocked.map(b => `branch:${b}(deadlock-missing)`).join(' ')
-      return { ok: false, reason: 'deadlock-missing-after-branch', waitedSec: waited(), pending: why }
+      return {
+        ok: false,
+        reason: 'deadlock-missing-after-branch',
+        waitedSec: waited(),
+        pending: why,
+      }
     }
     if (o.waitLeases) {
       const req = { files: o.requestedFiles, exclusive: o.exclusive, selfPid }

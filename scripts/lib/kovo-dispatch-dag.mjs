@@ -447,7 +447,12 @@ export function runDag(nodes, options) {
           const order = nodeReadiness(n, results)
           if (order.kind !== 'skip') continue
           const bad = order.upstream
-          results.set(n.id, { status: DAG_SKIPPED, exit: null, detail: `upstream ${bad}`, upstream: bad })
+          results.set(n.id, {
+            status: DAG_SKIPPED,
+            exit: null,
+            detail: `upstream ${bad}`,
+            upstream: bad,
+          })
           if (!skipLogged.has(`${n.id}\0${bad}`))
             say(`[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${bad}`)
           skipLogged.add(`${n.id}\0${bad}`)

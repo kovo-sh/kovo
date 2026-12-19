@@ -16,7 +16,10 @@ import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-qu
 import { retryStreamLandedOnMainline } from '../scripts/lib/kovo-dispatch-dag-landed.mts'
 import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
 
-type RunDag = (nodes: readonly object[], options: Record<string, unknown>) => Promise<Map<string, unknown>>
+type RunDag = (
+  nodes: readonly object[],
+  options: Record<string, unknown>,
+) => Promise<Map<string, unknown>>
 const { DAG_SKIPPED, runDag } = (await import(
   new URL('../scripts/lib/kovo-dispatch-dag.mjs', import.meta.url).href
 )) as { DAG_SKIPPED: string; runDag: RunDag }
@@ -56,7 +59,10 @@ function fixture() {
   return { root, seed, repo, stateDir }
 }
 
-function waitIn(f: ReturnType<typeof fixture>, over: { missingGraceMs: number; maxWaitSec: number }) {
+function waitIn(
+  f: ReturnType<typeof fixture>,
+  over: { missingGraceMs: number; maxWaitSec: number },
+) {
   const lines: string[] = []
   const run = waitForQueuePreconditions({
     afterBranches: ['agents/renamed-away'],
@@ -105,7 +111,10 @@ describe('afterBranches missing-branch deadlock fail-fast', () => {
     const { run, lines } = waitIn(f, { missingGraceMs: 0, maxWaitSec: 0 })
     const r = await run
     assert.equal(!r.ok && r.reason, 'timeout')
-    assert.ok(lines.some(l => l.includes('missing:merge-train:queued')), lines.join('\n'))
+    assert.ok(
+      lines.some(l => l.includes('missing:merge-train:queued')),
+      lines.join('\n'),
+    )
   })
 
   it('keeps waiting when origin advertises the branch (not yet fetched)', async () => {
@@ -145,7 +154,10 @@ describe('retry landing satisfies a failed dependsOn upstream', () => {
       'agents/foo-r2',
     )
     const future = new Date(Date.now() + 3_600_000).toISOString()
-    assert.equal(retryStreamLandedOnMainline({ repoRoot: f.repo, stream: 'foo', since: future }), null)
+    assert.equal(
+      retryStreamLandedOnMainline({ repoRoot: f.repo, stream: 'foo', since: future }),
+      null,
+    )
   })
 
   it('nodeReadiness treats a retry-satisfied failed upstream as met', () => {
@@ -190,7 +202,9 @@ describe('retry landing satisfies a failed dependsOn upstream', () => {
       retryPollMs: 5,
     })
     const results = (await done) as Map<string, { status: string; satisfiedByRetry?: string }>
-    assert.ok(lines.some(l => l.includes('DAG_PREREQ_SATISFIED_BY_RETRY id=foo branch=agents/foo-r2')))
+    assert.ok(
+      lines.some(l => l.includes('DAG_PREREQ_SATISFIED_BY_RETRY id=foo branch=agents/foo-r2')),
+    )
     assert.equal(results.get('foo')?.status, 'failed')
     assert.equal(results.get('foo')?.satisfiedByRetry, 'agents/foo-r2')
     assert.equal(results.get('bar')?.status, 'ok')
