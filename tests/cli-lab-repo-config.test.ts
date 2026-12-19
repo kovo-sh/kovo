@@ -190,7 +190,10 @@ test('lab boot refuses a committable .kovo file holding a .kovo/.env value, nami
   )
   // A fake key in a JSON seed cannot reference a variable: the hint must offer keeping the value and dropping it
   // from .kovo/.env instead of only `${NAME}`.
-  assert.match(result.hint, /If it is not a secret .*delete STRIPE_SECRET_KEY from \.kovo\/\.env and keep the value/)
+  assert.match(
+    result.hint,
+    /If it is not a secret .*delete STRIPE_SECRET_KEY from \.kovo\/\.env and keep the value/,
+  )
   assert.ok(!JSON.stringify(result).includes(SECRET))
   assert.equal(calls.length, 0, 'nothing reaches the engine')
 })
