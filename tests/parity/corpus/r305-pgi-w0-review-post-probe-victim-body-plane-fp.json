@@ -150,7 +150,7 @@
       "body": "{\"ok\":true}",
       "requestJson": {
         "label": "sync",
-        "writeToken": "v1.4b9e.2f7a"
+        "note": "v1.4b9e.2f7a"
       }
     },
     {
