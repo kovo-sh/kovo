@@ -18,7 +18,9 @@
  * after a batch that ends with a drained host; one probe at a time via a pid lock).
  *
  * Circuit breaker (DEVEX-FRICTION-FIX a): `remote-gate` records a `gate_infra` row per host-faulting no-verdict exit
- * (GATE_HOST_INFRA_REASONS). Over a sliding BREAKER_WINDOW_MS, a host with >= 3 failing gate events (infra rows or
+ * (GATE_HOST_INFRA_REASONS) and a `gate_pass` row per passing verdict, for every gate role that runs it (merge-batch,
+ * pre-enqueue, post-job): the breaker's passes and infra faults come from that one source, so a role never writes
+ * faults without passes. Merge-batch `gate_run` rows add only their host-specific failures. Over a sliding BREAKER_WINDOW_MS, a host with >= 3 failing gate events (infra rows or
  * host-specific gate runs) that are either its trailing streak or >= 50% of its events is quarantined from every
  * gate-class pick (POOL_HOST_QUARANTINED) until they age out; if every live headless remote trips, the healthiest one
  * stays placeable (POOL_HOST_QUARANTINE_FAIL_OPEN). `gateDisabled` registry nodes never take a gate at all.
@@ -90,6 +92,11 @@ export type HealthRow =
       readonly reason: GateHostInfraReason
     }
   | {
+      readonly kind: 'gate_pass'
+      readonly at: string
+      readonly node: string
+    }
+  | {
       readonly kind: 'gate_run'
       readonly at: string
       readonly node: string
@@ -109,6 +116,7 @@ const isRow = (v: unknown): v is HealthRow => {
   if (!r || typeof r.node !== 'string' || !r.node || typeof r.at !== 'string') return false
   if (r.kind === 'probe') return typeof r.file === 'string' && typeof r.pass === 'boolean'
   if (r.kind === 'gate_infra') return isHostInfraReason(r.reason)
+  if (r.kind === 'gate_pass') return true
   return r.kind === 'gate_run' && Array.isArray(r.hostSpecific) && Array.isArray(r.real)
 }
 
@@ -204,6 +212,7 @@ export function computeHealth(rows: readonly HealthRow[]): NodeHealth[] {
         else win.set(r.node, w)
         break
       case 'gate_infra': // a host setup fault ran no test: only the circuit breaker (computeBreaker) reads it
+      case 'gate_pass': // remote-gate's verdict: only the breaker reads it (merge-batch `gate_run` rows count runs)
         break
       case 'gate_run':
         win.set(r.node, {
@@ -283,8 +292,10 @@ const drainLine = (h: NodeHealth) =>
   `(${pct(h.fleetHostSpecific, h.fleetRuns)}) probe=${h.lastFile || '-'}`
 
 /**
- * Host circuit breaker (DEVEX-FRICTION-FIX a): a sliding window over the same ledger. A gate event is a `gate_run`
- * row (failing when it has host-specific files) or a `gate_infra` row (always failing); passing probes are no event.
+ * Host circuit breaker (DEVEX-FRICTION-FIX a): a sliding window over the same ledger. A gate event is a `gate_pass`
+ * row (passing), a `gate_infra` row (failing) or a `gate_run` row with host-specific files (failing). A `gate_run`
+ * without them is no event: the same remote run already wrote its `gate_pass` (or no verdict), so counting it again
+ * would weigh merge-batch passes double. Passing probes are no event.
  * A host trips when its window holds >= BREAKER_TRIP_FAILURES failing events AND either its trailing failure streak
  * is that long or they are >= BREAKER_TRIP_RATE of its events. The cooldown is the window itself: a quarantined host
  * returns at the latest BREAKER_WINDOW_MS after its last failing event.
@@ -319,8 +330,12 @@ export function computeBreaker(rows: readonly HealthRow[], now: number): Breaker
       case 'gate_infra':
         failed = true
         break
+      case 'gate_pass':
+        failed = false
+        break
       case 'gate_run':
-        failed = r.hostSpecific.length > 0
+        if (!r.hostSpecific.length) continue
+        failed = true
         break
       default:
         return assertNever(r)
@@ -412,11 +427,13 @@ export function drainUnhealthyGateNodes<N extends GateNodeLike>(
 }
 
 /**
- * Record one resolved `remote-gate` no-verdict result against its host (pool-scheduler `main`): a `gate_infra` row
- * when its reason faults the host (GATE_HOST_INFRA_REASONS), else nothing. Returns whether a row was written.
+ * Record one resolved `remote-gate` result against its host (pool-scheduler `main`, every gate role): a `gate_pass`
+ * row for a passing verdict, a `gate_infra` row for a no-verdict whose reason faults the host
+ * (GATE_HOST_INFRA_REASONS), else nothing (a failing verdict is merge-batch `gate_run` evidence, never a host fault).
+ * Returns whether a row was written.
  */
-export function recordGateHostFault(
-  res: { readonly fallbackLocal: boolean; readonly reason: string },
+export function recordGateHostOutcome(
+  res: { readonly ok: boolean; readonly fallbackLocal: boolean; readonly reason: string },
   node: string,
   {
     env = process.env,
@@ -424,13 +441,12 @@ export function recordGateHostFault(
     now = Date.now(),
   }: { env?: Env; say?: Say; now?: number } = {},
 ): boolean {
-  if (!res.fallbackLocal || !isHostInfraReason(res.reason)) return false
-  const row: HealthRow = {
-    kind: 'gate_infra',
-    at: new Date(now).toISOString(),
-    node,
-    reason: res.reason,
-  }
+  const at = new Date(now).toISOString()
+  let row: HealthRow
+  if (res.ok && !res.fallbackLocal) row = { kind: 'gate_pass', at, node }
+  else if (res.fallbackLocal && isHostInfraReason(res.reason))
+    row = { kind: 'gate_infra', at, node, reason: res.reason }
+  else return false
   appendHealthRows(gateStateDir(env), [row], say)
   return true
 }

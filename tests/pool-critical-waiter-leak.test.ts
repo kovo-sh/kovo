@@ -177,4 +177,33 @@ describe('a critical pre-enqueue pick never leaves a stale board waiter', () => 
       assert.equal((await quiet(() => normalPick())).action, 'place', end)
     }
   })
+
+  it('a gate-class critical waiter is never posted on a gateDisabled node: a coding pick there never yields', async () => {
+    const board = memoryBoard()
+    const store = createMemoryLeaseStore()
+    const slow = { ...node(), name: 'kovo-slow', host: 'kovo-slow', gateDisabled: true }
+    const critical = await quiet(() =>
+      pickWithLeases(
+        [node(6), slow],
+        { job: 'pre-enqueue-check', priority: 'critical', leasePid: process.pid, noLease: true },
+        { store, board, env: {} },
+      ),
+    )
+    assert.equal(critical.decision.action, 'wait', JSON.stringify(critical.decision))
+    assert.deepEqual(
+      board.list().map(w => w.nodes),
+      [[W1]],
+      'the waiter holds only the node that can take the gate',
+    )
+    const coding = await quiet(
+      () =>
+        pickWithLeases(
+          [slow],
+          { job: 'coding-worker', priority: 'normal', leasePid: process.ppid, noLease: true },
+          { store, board, env: {} },
+        ).decision,
+    )
+    assert.equal(coding.action, 'place', JSON.stringify(coding))
+    assert.equal(coding.node, 'kovo-slow')
+  })
 })

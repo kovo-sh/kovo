@@ -6,6 +6,8 @@
  *
  * A registry node counts unless it is excluded for one structural reason:
  *   - `disabled`: `disabled: true` in the registry, or lifecycle `draining` (operator-parked, takes no new jobs);
+ *   - `gate_disabled`: `gateDisabled: true` in the registry (the node refuses every gate-class job, pool-profiles
+ *     `node_gate_disabled`), so it is never a gate slot;
  *   - `offline`: lifecycle `terminated` / `preempted`, or no fresh probe attests the node online;
  *   - `not_gate_capable`: a `brokerNode`, a capability / `headlessOnly` requirement of the gate profile the node lacks,
  *     or usable cores (nproc minus the node's core reserve) below one gate's admission need even when idle.
@@ -32,7 +34,7 @@ const headroom = (await import(new URL('./pool-headroom.mjs', import.meta.url).h
   HEADLESS_GATE_FLOOR: { readonly cores: number }
 }
 
-export type GateCapacityExclusion = 'disabled' | 'offline' | 'not_gate_capable'
+export type GateCapacityExclusion = 'disabled' | 'gate_disabled' | 'offline' | 'not_gate_capable'
 
 export interface ConfiguredGatePoolCapacity {
   readonly configuredGateNodes: number
@@ -73,7 +75,7 @@ export type GateNodeProbe =
 
 export type GateRegistryNode = Pick<
   PoolNodeConfig,
-  'name' | 'local' | 'interactive' | 'state' | 'brokerNode' | 'reserveCoresRatio'
+  'name' | 'local' | 'interactive' | 'state' | 'brokerNode' | 'reserveCoresRatio' | 'gateDisabled'
 > & { readonly disabled: boolean }
 
 export interface GateCapacityInput {
@@ -145,6 +147,10 @@ export function computeConfiguredGatePoolCapacity(
       void excludedNodes.push({ name: node.name, reason })
     if (node.disabled) {
       exclude('disabled')
+      continue
+    }
+    if (node.gateDisabled === true) {
+      exclude('gate_disabled')
       continue
     }
     const life = lifecycleVerdict(node)

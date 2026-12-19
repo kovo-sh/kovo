@@ -115,7 +115,7 @@ import { formatGateDemandStatus } from './lib/pool-gate-demand.mts'
 import { formatGateCoreReserve } from './lib/pool-gate-core-reserve.mts'
 import { gateReserveInflight } from './lib/pool-gate-reserve-demand.mts'
 import { formatPlacementTelemetry, placementTelemetry } from './lib/pool-admission-order.mts'
-import { drainUnhealthyGateNodes, recordGateHostFault } from './lib/gate-worker-health.mts'
+import { drainUnhealthyGateNodes, recordGateHostOutcome } from './lib/gate-worker-health.mts'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
 import { STALE_JOB_REF_PRUNE_CALL, staleJobRefPruneDefinition } from './lib/pool-stale-job-refs.mts'
 import { REMOTE_KVM_PROBE_SH, assertNodeCapability, localClaudeAvailable, localCodexAvailable } from './lib/pool-capabilities.mts'
@@ -1763,7 +1763,9 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     if (gateCores) scoreLines.push(gateCores)
     if (reserveIdleLine) scoreLines.push(reserveIdleLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
-    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes, now })
+    // A gate-class waiter is posted only on nodes that can ever take it: a gateDisabled node refuses it permanently.
+    const waitNodes = workloadClass === 'worker' ? nodes : nodes.filter((n) => n.gateDisabled !== true)
+    if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes: waitNodes, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
     return res
   } catch (err) {
@@ -1824,9 +1826,10 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
       stderr,
       deps: { signalTarget: process },
     }).then((r) => {
-      // Circuit breaker evidence (lib/gate-worker-health.mts): a host-faulting no-verdict exit; a throw is ours.
+      // Circuit breaker evidence (lib/gate-worker-health.mts): a passing verdict or a host-faulting no-verdict exit,
+      // for every gate role (merge-batch, pre-enqueue, post-job); a throw is ours.
       try {
-        recordGateHostFault(r, opts.nodeName ?? opts.host)
+        recordGateHostOutcome(r, opts.nodeName ?? opts.host)
       } catch (err) {
         stderr.write(`[pool-scheduler] GATE_HEALTH_RECORD_FAILED host=${opts.host} (${err?.message ?? err})\n`)
       }
