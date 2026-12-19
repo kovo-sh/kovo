@@ -231,7 +231,11 @@ test('sole authority: no tenancy oracle calls the object-binding graph itself', 
 })
 
 test('prg_unbound on a write defers to the legacy ladder (no pre-emptive refutation)', () => {
-  const after = ex('after', 4, OWNER, 'GET', `/cards/${CARD}`, { status: 200, body: null, html: cardPage })
+  const after = ex('after', 4, OWNER, 'GET', `/cards/${CARD}`, {
+    status: 200,
+    body: null,
+    html: cardPage,
+  })
   const write = ex('prb', 3, MEMBER, 'POST', `/cards/${CARD}`, {
     status: 303,
     body: null,
