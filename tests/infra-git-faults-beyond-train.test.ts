@@ -1,0 +1,299 @@
+/**
+ * QA bug hunt b479f1c00: a git fault is never a verdict outside the merge train either. Each site runs real git over a
+ * temp repo; a `git` PATH shim (wrapping the real binary) faults exactly one subcommand with exit 128, the code git
+ * shares between "missing object" and a stale index.lock / ENOSPC / corrupt pack.
+ *   1. ratchet-base-compare `enforceBaseRatchet`: a faulted base read or work-tree probe fails closed (exit 2), never
+ *      "absent" / "not-a-checkout" (exit 0); a genuinely absent baseline and a non-git root still pass, a raise fails.
+ *   2. post-merge-p0-stall `p0BranchProgress`: a faulted rev-parse / merge-base throws (the callers' fail-closed
+ *      "progress unreadable" path), never `none`; a missing branch is still `none`.
+ *   3. redblue-repro-gate `gateRepros`: a `worktree add` that registered the tree and then faulted leaves no registered
+ *      worktree behind (shared temp-worktree helper); the finding stays P0 verified with the base unavailable.
+ *   4. pre-enqueue-check `runPlacedPreEnqueueCheck`: a remote tree exit 0 with no PRE_ENQUEUE_RESULT line defers (no
+ *      verdict), never throws.
+ */
+import assert from 'node:assert/strict'
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, join, resolve } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { p0BranchProgress } from '../scripts/lib/post-merge-p0-stall.mts'
+import { runPlacedPreEnqueueCheck } from '../scripts/lib/pre-enqueue-check.mts'
+import { preEnqueueDeferral } from '../scripts/lib/pre-enqueue-deferral.mts'
+import { enforceBaseRatchet } from '../scripts/lib/ratchet-base-compare.ts'
+import { gateRepros } from '../scripts/lib/redblue-repro-gate.mts'
+import { parseVerdict } from '../scripts/lib/redblue-verdict.mts'
+
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
+const FAIL_ENV = 'KOVO_TEST_GIT_FAIL'
+const FAIL_AFTER_ENV = 'KOVO_TEST_GIT_FAIL_AFTER'
+
+function sandbox(t: TestContext) {
+  const dir = mkdtempSync(join(tmpdir(), 'infra-git-faults-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const realGit = spawnSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).stdout.trim()
+  const bin = join(dir, 'bin')
+  mkdirSync(bin)
+  // Faults the one subcommand named by $KOVO_TEST_GIT_FAIL (after running it when $KOVO_TEST_GIT_FAIL_AFTER=1).
+  const shim = [
+    '#!/bin/sh',
+    `case "$*" in *"$${FAIL_ENV}"*) if [ -n "$${FAIL_ENV}" ]; then`,
+    `  if [ "$${FAIL_AFTER_ENV}" = 1 ]; then "${realGit}" "$@" >/dev/null 2>&1; fi`,
+    '  echo "fatal: injected fault" >&2; exit 128',
+    'fi ;; esac',
+    `exec "${realGit}" "$@"`,
+    '',
+  ].join('\n')
+  writeFileSync(join(bin, 'git'), shim)
+  chmodSync(join(bin, 'git'), 0o755)
+  const repo = join(dir, 'repo')
+  mkdirSync(repo)
+  const git = (...args: string[]) => {
+    const r = spawnSync(realGit, args, { cwd: repo, encoding: 'utf8' })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  git('init', '-q', '-b', 'main')
+  git('config', 'user.email', 't@example.com')
+  git('config', 'user.name', 't')
+  git('config', 'commit.gpgsign', 'false')
+  const commit = (rel: string, text: string) => {
+    writeFileSync(join(repo, rel), text)
+    git('add', rel)
+    git('commit', '-q', '-m', `edit ${rel}`)
+    return git('rev-parse', 'HEAD')
+  }
+  const path = `${bin}${delimiter}${process.env.PATH ?? ''}`
+  /** Run `fn` with the shim first on process PATH, faulting `fail` (restored afterwards). */
+  const withFault = async <T>(
+    fail: string,
+    fn: () => T | Promise<T>,
+    after = false,
+  ): Promise<T> => {
+    const saved = {
+      PATH: process.env.PATH,
+      f: process.env[FAIL_ENV],
+      a: process.env[FAIL_AFTER_ENV],
+    }
+    process.env.PATH = path
+    process.env[FAIL_ENV] = fail
+    process.env[FAIL_AFTER_ENV] = after ? '1' : ''
+    try {
+      return await fn()
+    } finally {
+      process.env.PATH = saved.PATH
+      for (const [k, v] of [
+        [FAIL_ENV, saved.f],
+        [FAIL_AFTER_ENV, saved.a],
+      ] as const)
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+    }
+  }
+  return { dir, repo, git, commit, path, withFault }
+}
+
+test('ratchet base read: a git fault fails closed (exit 2); absent / not-a-checkout / raise keep their verdicts', async t => {
+  const s = sandbox(t)
+  const base = s.commit('baseline.json', '{"n":1}\n')
+  const gate = (root: string, rel = 'baseline.json') =>
+    enforceBaseRatchet<{ n: number }>({
+      root,
+      baselineRel: rel,
+      candidate: { n: 2 },
+      parse: text => JSON.parse(text) as { n: number },
+      compare: (b, c) => (c.n > b.n ? [`n ${b.n} -> ${c.n}`] : []),
+      baseRef: base,
+    })
+  assert.equal(gate(s.repo).exitCode, 1, 'a raised allowance fails')
+  assert.equal(gate(s.repo, 'missing.json').exitCode, 0, 'a baseline the base predates is absent')
+  const plain = join(s.dir, 'not-a-repo')
+  mkdirSync(plain)
+  assert.equal(gate(plain).exitCode, 0, 'a non-git root has no base to compare')
+
+  const lsFault = await s.withFault('ls-tree', () => gate(s.repo))
+  assert.equal(lsFault.exitCode, 2, JSON.stringify(lsFault))
+  assert.match(lsFault.messages.join('\n'), /injected fault/)
+  const missingFault = await s.withFault('ls-tree', () => gate(s.repo, 'missing.json'))
+  assert.equal(missingFault.exitCode, 2, 'a faulted listing is never "absent"')
+  const probe = await s.withFault('--is-inside-work-tree', () => gate(s.repo))
+  assert.equal(
+    probe.exitCode,
+    2,
+    'a faulted work-tree probe inside a checkout is never "not-a-checkout"',
+  )
+  assert.match(probe.messages.join('\n'), /is-inside-work-tree failed/)
+})
+
+test('p0BranchProgress: a faulted rev-parse / merge-base throws; a missing branch is still none', async t => {
+  const s = sandbox(t)
+  s.commit('a.txt', 'a\n')
+  s.git('checkout', '-q', '-b', 'agents/fix-p0-x')
+  s.commit('b.txt', 'b\n')
+  s.git('checkout', '-q', 'main')
+  const env = { ...process.env, KOVO_STATE_DIR: join(s.dir, 'state') }
+  assert.deepEqual(await p0BranchProgress(s.repo, 'fix-p0-x', env), {
+    kind: 'unlanded',
+    commits: 1,
+  })
+  assert.deepEqual(await p0BranchProgress(s.repo, 'fix-p0-nobranch', env), { kind: 'none' })
+  for (const fail of ['merge-base', 'rev-parse --verify', 'rev-list'])
+    await assert.rejects(
+      s.withFault(fail, () => p0BranchProgress(s.repo, 'fix-p0-x', env)),
+      /injected fault/,
+      `${fail} fault`,
+    )
+})
+
+test('gateRepros: a worktree add that registered and then faulted is removed; the P0 stays verified', async t => {
+  const s = sandbox(t)
+  const base = s.commit('oracle.ts', 'export const x = 1\n')
+  s.commit('oracle.ts', 'export const x = 2\n')
+  const tmp = join(s.dir, 'kovo-tmp')
+  mkdirSync(tmp)
+  const logDir = join(s.dir, 'logs')
+  mkdirSync(logDir)
+  const verdictFileText = JSON.stringify({
+    verdict: 'REJECTED',
+    findings: [
+      {
+        classification: 'blocking_fp_regression',
+        file: 'oracle.ts',
+        summary: 'pinned FP',
+        reproScript: 'console.log(JSON.stringify({ confirmed: true }))\n',
+      },
+    ],
+  })
+  const parsed = parseVerdict({ verdictFileText })
+  assert.ok(parsed)
+  const runs: string[] = []
+  const env = {
+    ...process.env,
+    PATH: s.path,
+    KOVO_TMPDIR: tmp,
+    [FAIL_ENV]: 'worktree add',
+    [FAIL_AFTER_ENV]: '1',
+  }
+  const gate = await gateRepros(parsed, {
+    run: async (command, args, opts) => {
+      runs.push(`${command} ${opts.cwd}`)
+      return { code: 0, output: '{"confirmed": true}\n' }
+    },
+    worktree: s.repo,
+    base,
+    logDir,
+    round: 1,
+    env,
+    gitTimeoutMs: 60_000,
+  })
+  assert.equal(runs.length, 1, 'only HEAD ran: the base tree never became ready')
+  const [f] = gate.verdict.findings
+  assert.equal(f?.severity, 'P0')
+  assert.equal(f?.provenance.kind, 'repro_verified')
+  assert.match(JSON.stringify(f?.provenance), /base unavailable \(git worktree add/)
+  const listed = s.git('worktree', 'list', '--porcelain')
+  assert.equal(listed.split('\n').filter(l => l.startsWith('worktree ')).length, 1, listed)
+  assert.deepEqual(
+    readdirSync(tmp).filter(n => n.startsWith('kovo-redblue-base-')),
+    [],
+    'no partial base tree left on disk',
+  )
+})
+
+test('runPlacedPreEnqueueCheck: a remote exit 0 without a PRE_ENQUEUE_RESULT line defers, never throws', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'infra-git-faults-placed-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = join(dir, 'repo')
+  const git = (...args: string[]) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: plainGitEnv })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const plainGitEnv = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')),
+  )
+  // A repo sharing this checkout's objects (so the pool serves it) with main at this checkout's HEAD.
+  const commonDir = resolve(
+    ROOT,
+    spawnSync('git', ['rev-parse', '--git-common-dir'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    }).stdout.trim(),
+  )
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], {
+    cwd: ROOT,
+    encoding: 'utf8',
+  }).stdout.trim()
+  mkdirSync(repo)
+  git('init', '-q', '-b', 'scratch')
+  writeFileSync(join(repo, '.git/objects/info/alternates'), `${join(commonDir, 'objects')}\n`)
+  git('update-ref', 'refs/heads/main', head)
+  // One-file branch commit built with plumbing (no checkout of the big tree).
+  const index = join(dir, 'index')
+  const idx = { ...plainGitEnv, GIT_INDEX_FILE: index }
+  const plumb = (args: string[], input?: string) => {
+    const r = spawnSync('git', args, { cwd: repo, encoding: 'utf8', env: idx, input })
+    assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  plumb(['read-tree', 'main'])
+  const blob = plumb(['hash-object', '-w', '--stdin'], 'infra git faults fixture\n')
+  plumb(['update-index', '--add', '--cacheinfo', `100644,${blob},docs/infra-git-faults-fixture.md`])
+  const tree = plumb(['write-tree'])
+  const env = {
+    ...plainGitEnv,
+    GIT_AUTHOR_NAME: 't',
+    GIT_AUTHOR_EMAIL: 't@example.com',
+    GIT_COMMITTER_NAME: 't',
+    GIT_COMMITTER_EMAIL: 't@example.com',
+  }
+  const tipR = spawnSync('git', ['commit-tree', tree, '-p', 'main', '-m', 'docs: fixture'], {
+    cwd: repo,
+    encoding: 'utf8',
+    env,
+  })
+  assert.equal(tipR.status, 0, tipR.stderr)
+  git('update-ref', 'refs/heads/agents/s1', tipR.stdout.trim())
+
+  const state = join(dir, 'state')
+  mkdirSync(state)
+  const runEnv: Record<string, string | undefined> = {
+    ...Object.fromEntries(Object.entries(plainGitEnv).filter(([k]) => !/^_?KOVO_/.test(k))),
+    KOVO_STATE_DIR: state,
+    KOVO_GATE_STATE_DIR: state,
+    KOVO_TMPDIR: join(dir, 'tmp'),
+    KOVO_POOL_LEASES_PATH: join(dir, 'pool-leases.json'),
+    KOVO_PRE_ENQUEUE_RUN_TESTS: '0',
+  }
+  const remoteCalls: string[] = []
+  const reply = (stdout: string, status = 0) =>
+    ({ status, stdout, stderr: '', pid: 1, output: [], signal: null }) as SpawnSyncReturns<string>
+  const spawn = (cmd: string, args: string[], opts: Record<string, unknown>) => {
+    const sub = args[1]
+    if (sub === 'pick')
+      return reply(
+        `${JSON.stringify({ action: 'place', node: 'node-a', host: 'node-a', leaseId: 'L1' })}\n`,
+      )
+    if (sub === 'remote-gate') {
+      remoteCalls.push(args.join(' '))
+      return reply('') // the node's tree check printed no PRE_ENQUEUE_RESULT line
+    }
+    if (cmd === 'git' || cmd.endsWith('/git'))
+      return spawnSync(cmd, args, { ...opts, encoding: 'utf8' })
+    return reply('{}\n')
+  }
+  const said: string[] = []
+  const result = runPlacedPreEnqueueCheck(
+    { repoRoot: repo, branch: 'agents/s1', sha: null, skip: false },
+    { stream: 's1', postJobPool: null, say: l => said.push(l) },
+    { env: runEnv, spawnSync: spawn },
+  )
+  assert.equal(remoteCalls.length, 1, said.join('\n'))
+  assert.match(
+    preEnqueueDeferral(result) ?? '',
+    /^no_verdict .*returned no verdict \(exit 0\)/,
+    JSON.stringify(result),
+  )
+})

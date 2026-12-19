@@ -700,7 +700,7 @@ export async function runRedBlueLoop(options, deps = {}) {
     const verdict = gate.verdict
     writeFileSync(verdictFile, `${JSON.stringify(gatedVerdictDoc(verdict), null, 2)}\n`)
     event('verdict', { round, attempt, verdict: parsed.reviewerVerdict, effective: verdict.verdict, findings: verdict.findings.length,
-      advisories: verdict.advisories.length, reproRuns: gate.runs, reproCleanupFailure: gate.cleanupFailure, source: parsed.source })
+      advisories: verdict.advisories.length, reproRuns: gate.runs, source: parsed.source })
     note(`round ${round}: VERDICT ${parsed.reviewerVerdict} -> ${verdict.verdict} (${verdict.findings.length} P0, `
       + `${verdict.advisories.length} P1 advisory)`)
     return { kind: 'verdict', verdict }

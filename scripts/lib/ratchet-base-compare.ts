@@ -9,9 +9,12 @@
  *
  * Scope: enforced only when the scan root is inside a git work tree (the gate checkout). A non-git scan root
  * (hermetic tmp fixture) has no base commit to compare against and is skipped; a base ref that does not resolve
- * inside a git checkout, or an unparsable base baseline, fails closed (exit 2).
+ * inside a git checkout, a git fault (never read as "absent" / "not a checkout"), or an unparsable base baseline,
+ * fails closed (exit 2).
  */
-import { spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { blobAt, gitVerdict, trainGit } from './merge-infra-git.mts'
 import { evaluateAliasedCountBaseline, EMPTY_MOVE_LEDGER } from './path-aliases.ts'
 import type { PathMoveLedger } from './path-aliases.ts'
 
@@ -23,39 +26,67 @@ type BaseBaselineLoad<T> =
   | { readonly kind: 'not-a-checkout' }
   | { readonly kind: 'error'; readonly message: string }
 
-/** `metric -> key -> count` table (a missing key has allowance 0). */
-export type RatchetCountTable = Readonly<Record<string, Readonly<Record<string, number>>>>
-
-function git(root: string, ...args: string[]) {
-  return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+/** No `.git` entry at `dir` or any ancestor: git has no checkout to discover there (a filesystem fact, not git's exit). */
+function noGitAncestor(dir: string): boolean {
+  for (let d = resolve(dir); ; d = dirname(d)) {
+    if (existsSync(join(d, '.git'))) return false
+    if (dirname(d) === d) return true
+  }
 }
 
-/** Read and parse `<baseRef>:<baselineRel>` (`absent` when the base predates the baseline; `error` fails closed). */
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
+
+/**
+ * Read and parse `<baseRef>:<baselineRel>` (`absent` when the base predates the baseline; `error` fails closed). Git
+ * runs through merge-infra-git, so only git's own answers are verdicts: `not-a-checkout` = `--is-inside-work-tree`
+ * exited 0 without `true`, or exited non-zero where no `.git` exists at all; `absent` = an `ls-tree` listing that exited
+ * 0 without the blob (`blobAt`). Any other git end (missing object, killed child, stale lock) is `error`, never a skip.
+ */
 function loadBaseBaseline<T>(
   root: string,
   baseRef: string,
   baselineRel: string,
   parse: (text: string, label: string) => T,
 ): BaseBaselineLoad<T> {
-  if (git(root, 'rev-parse', '--is-inside-work-tree').stdout.trim() !== 'true')
+  const env = process.env
+  const inside = trainGit(root, ['rev-parse', '--is-inside-work-tree'], env)
+  if (inside.kind === 'exited' && inside.code === 0) {
+    if (inside.stdout.trim() !== 'true') return { kind: 'not-a-checkout' }
+  } else if (inside.kind === 'exited' && noGitAncestor(root)) {
     return { kind: 'not-a-checkout' }
-  const ref = git(root, 'rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`)
-  if (ref.status !== 0)
+  } else {
+    const why =
+      inside.kind === 'fault' ? inside.detail : `exited ${inside.code}: ${inside.stderr.trim()}`
+    return { kind: 'error', message: `git rev-parse --is-inside-work-tree failed: ${why}` }
+  }
+  const ref = gitVerdict(
+    trainGit(root, ['rev-parse', '--verify', '--quiet', `${baseRef}^{commit}`], env),
+    `git rev-parse ${baseRef}`,
+    [0, 1],
+  )
+  if (ref.kind === 'infra_fault') return { kind: 'error', message: ref.detail }
+  if (ref.code !== 0)
     return {
       kind: 'error',
       message: `${GATE_BASE_REF_ENV} ${baseRef} does not resolve to a commit`,
     }
-  const spec = `${ref.stdout.trim()}:./${baselineRel.split('\\').join('/')}`
-  if (git(root, 'cat-file', '-e', spec).status !== 0) return { kind: 'absent' }
-  const shown = git(root, 'show', spec)
-  if (shown.status !== 0)
-    return { kind: 'error', message: `git show ${spec} failed: ${shown.stderr.trim()}` }
+  const rel = baselineRel.split('\\').join('/')
+  let text: string | null
   try {
-    return { kind: 'ok', baseline: parse(shown.stdout, `${baseRef}:${baselineRel}`) }
+    text = blobAt(root, ref.stdout.trim(), rel, env)
   } catch (err) {
-    return { kind: 'error', message: err instanceof Error ? err.message : String(err) }
+    return { kind: 'error', message: `git read ${baseRef}:${rel} failed: ${errText(err)}` }
+  }
+  if (text === null) return { kind: 'absent' }
+  try {
+    return { kind: 'ok', baseline: parse(text, `${baseRef}:${baselineRel}`) }
+  } catch (err) {
+    return { kind: 'error', message: errText(err) }
   }
 }
+
+/** `metric -> key -> count` table (a missing key has allowance 0). */
+export type RatchetCountTable = Readonly<Record<string, Readonly<Record<string, number>>>>
 
 /**
  * Conserved-mass comparison of two count tables: one reason per (metric, ledger-linked key group) whose candidate

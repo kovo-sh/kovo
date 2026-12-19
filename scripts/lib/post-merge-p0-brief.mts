@@ -3,7 +3,7 @@
  * own), the quoted reviewer evidence, the fix-forward chain section (AGENTS.md rule 6) and the grouped-findings
  * section (one stream per shared root, post-merge-p0-group.mts).
  */
-import { spawnSync } from 'node:child_process'
+import { gitStepFault, trainGit } from './merge-infra-git.mts'
 import { isLandingSubject } from './kovo-dispatch-wait-merged.mts'
 import { assertNever } from './merge-infra-verdict.mts'
 import { KERNEL_PARITY_CASE_BRIEF_LINES } from './kernel-parity-case-brief.mts'
@@ -46,20 +46,15 @@ export type P0Landing =
  */
 export function p0LandingOf(repo: string, findings: readonly BriefFinding[]): P0Landing {
   const { base, head } = findings[0]!
-  const r = spawnSync(
-    'git',
-    ['-C', repo, 'log', '--first-parent', '--format=%H%x1f%s', `${base}..${head}`],
-    {
-      encoding: 'utf8',
-      timeout: P0_LANDING_GIT_TIMEOUT_MS,
-      killSignal: 'SIGKILL',
-    },
+  const r = trainGit(
+    repo,
+    ['log', '--first-parent', '--format=%H%x1f%s', `${base}..${head}`],
+    process.env,
+    P0_LANDING_GIT_TIMEOUT_MS,
   )
-  if (r.status !== 0)
-    return {
-      kind: 'unresolved',
-      reason: `git log ${base}..${head} failed: ${r.error?.message ?? r.stderr.trim()}`,
-    }
+  const fault = gitStepFault(r, `git log ${base}..${head}`)
+  if (fault || r.kind !== 'exited')
+    return { kind: 'unresolved', reason: fault?.detail ?? `git log ${base}..${head} failed` }
   const names = findings.flatMap(f =>
     (f.branch ?? '')
       .split(',')
