@@ -144,9 +144,7 @@ async function runDiffPhase(
 ): Promise<{ readonly value: unknown; readonly recorded: readonly RecordedProveExchange[] }> {
   const arm: DiffArm = { phase, pages: [], hops: 0, onProbeHop }
   try {
-    return await diffArmStore.run(arm, () =>
-      runExchangeScope({ seriesRead: false }, fn),
-    )
+    return await diffArmStore.run(arm, () => runExchangeScope({ seriesRead: false }, fn))
   } finally {
     for (const page of arm.pages.splice(0)) if (!page.isClosed()) await page.close()
   }

@@ -66,7 +66,6 @@ export type ProveSandboxMisuseCode =
   | 'browser_scratch_unavailable'
   | 'fs_sentinel_unavailable'
   | 'fs_sentinel_read_only'
-  | 'seed_create_ambiguous'
   | 'burst_not_quiesced'
   | 'burst_over_ceiling'
   | 'burst_partial_arms'
@@ -98,8 +97,6 @@ const PROVE_SANDBOX_MISUSE_KIND = Object.freeze({
   browser_scratch_unavailable: 'environment',
   fs_sentinel_unavailable: 'environment',
   fs_sentinel_read_only: 'environment',
-  // A canary-less write's seeded owner create named more than one candidate (`prove-canaryless-write-settlement.ts`).
-  seed_create_ambiguous: 'script_error',
   burst_not_quiesced: 'environment',
   burst_over_ceiling: 'script_error',
   burst_partial_arms: 'script_error',

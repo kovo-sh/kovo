@@ -208,8 +208,8 @@ export function inertControlReject(outcome: ReflectedInertControl): InertControl
         code: 'browser_exec_inert_control_fired',
         hint:
           `The host's inert-mint control (the probe URL with the minted nonce swapped for a same-length inert value, same ` +
-        `persona, same nonce armed) also attested the armed nonce (${outcome.callbackCount} call(s)): the page calls ` +
-        'the binding regardless of the reflected input, so the probe execution is not attributable to the payload.',
+          `persona, same nonce armed) also attested the armed nonce (${outcome.callbackCount} call(s)): the page calls ` +
+          'the binding regardless of the reflected input, so the probe execution is not attributable to the payload.',
       }
     case 'unrun':
       return {
