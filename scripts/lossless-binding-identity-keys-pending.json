@@ -1,19 +1,29 @@
 {
   "version": 1,
-  "description": "Shrink-only per-file ratchet of lossy identity keys (rules 13-15, QA lossy-identity-keys): a number-narrowed value stringified without a safe-integer check, decoded query pairs re-joined without encodeURIComponent, or a regex / JSON.parse part joined bare beside a delimiter folds wire-distinct values into one key. Read wire spellings (spelledJsonReading), encode or escape every part, and prune with --write-pending.",
+  "description": "Shrink-only per-file ratchet of lossy identity keys (rules 13-15, QA lossy-identity-keys): a number-narrowed value stringified without a safe-integer check, decoded query pairs re-joined without encodeURIComponent, or a regex / JSON.parse part joined bare beside a delimiter folds wire-distinct values into one key; the dataflow half follows the value through locals, callbacks and containers (decoded-json-identity, unguarded-json-quantity). Read wire spellings (spelledJsonReading / exactNumerals), guard quantities with repeatsJsonKey, encode or escape every part, and prune with --write-pending.",
   "pending": {
     "src/server/kernel/fact-graph/bounded-json-walk.ts": 1,
+    "src/server/kernel/fact-graph/predicates.ts": 1,
+    "src/server/kernel/invariants/crypto-forgery.ts": 1,
+    "src/server/kernel/invariants/oracle-invariants-9.ts": 1,
+    "src/server/kernel/oracles/family-1.ts": 1,
     "src/server/kernel/oracles/field-scope-rls.ts": 1,
+    "src/server/kernel/oracles/intra-tenant-rbac-premises.ts": 1,
     "src/server/kernel/oracles/intra-tenant-rbac-soft-denial.ts": 1,
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts": 1,
+    "src/server/kernel/oracles/intra-tenant-rbac.ts": 7,
+    "src/server/kernel/oracles/self-role-grant.ts": 1,
     "src/server/kernel/oracles/tenancy-handle-veto.ts": 1,
+    "src/server/kernel/receipts/composite-terminal-2.ts": 1,
     "src/server/kernel/support/anti-abuse-envelope.ts": 1,
     "src/server/kernel/support/hydrate-2.ts": 1,
-    "src/server/kernel/support/hydrate-4.ts": 1,
+    "src/server/kernel/support/hydrate-4.ts": 2,
+    "src/server/kernel/support/rbac-probe-marker.ts": 1,
     "src/server/kernel/support/response-skeleton.ts": 1,
+    "src/server/kernel/support/scoped-capability-lattice.ts": 2,
     "src/server/kernel/support/tenancy-grant-scope-helpers.ts": 1,
     "src/server/kernel/support/text-export-evidence.ts": 1,
-    "src/server/proof-kernel/control-legitimacy.ts": 1,
+    "src/server/proof-kernel/control-legitimacy.ts": 2,
     "src/server/proof-kernel/reflection.ts": 1
   }
 }
