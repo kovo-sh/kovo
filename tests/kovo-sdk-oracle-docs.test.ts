@@ -30,10 +30,12 @@ import {
 import { renderProveSdkDocs } from '../src/server/verify/coding-prove/prove-sdk-docs.ts'
 
 /**
- * Ratchet ceiling of the rendered `kovo.d.ts` (bytes). The per-oracle contracts moved out (154 KB -> 64 KB); the rest
- * is the still-live SDK member declarations (`sdk-surface-spec.ts`), so lower this as those members retire.
+ * Ratchet ceiling of the rendered `kovo.d.ts` (bytes). The per-oracle contracts moved out (154 KB -> 64 KB), then the
+ * per-kind `kovo.mint` overloads, the oracle / role catalog interfaces and the duplicated bind param keys collapsed
+ * (-> 59.7 KB); the rest is the still-live SDK member declarations (`sdk-surface-spec.ts`), so lower this as those
+ * members retire.
  */
-const KOVO_DTS_MAX_BYTES = 65_536
+const KOVO_DTS_MAX_BYTES = 61_440
 
 /** Every LLM-facing text the run renders: SDK docs, topic docs, plane README, tool schemas, preamble, help. */
 function llmFacingTexts(): ReadonlyArray<readonly [string, string]> {
@@ -128,5 +130,31 @@ describe('kovo.d.ts size', () => {
     assert.match(dts, /\/kovo-sdk\/oracles\/<oracle>\.md/)
     const sample = ROUTE_ORACLE_SPECS[0]!
     assert.equal(dts.includes(renderOracleRecipe(sample.canonicalName, sample.modes[0]!)), false)
+  })
+
+  it('declares generic kovo.mint signatures and flat oracle / role unions (no per-kind overloads or catalogs)', () => {
+    const dts = renderKovoSdkDts()
+    assert.equal(dts.match(/^\s*\(kind: "/gm), null, 'per-kind kovo.mint overloads are back')
+    // One generic signature per opts arity: a required-opts kind called without opts stays a TS2769 overload miss.
+    assert.equal(
+      dts.match(/^ {2}<K extends [^>]*KovoMintOptsRequired>*\(kind: K, opts/gm)?.length,
+      2,
+    )
+    for (const retired of ['KovoOracleCatalog', 'KovoExchangeRoleCatalog'])
+      assert.equal(dts.includes(retired), false, retired)
+    assert.match(dts, /^type KovoCanonicalOracle = "/m)
+    assert.match(dts, /^type KovoExchangeRole = "/m)
+    const bindKeys = /^interface KovoBindSlots extends KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(
+      dts,
+    )?.[1]
+    assert.ok(bindKeys !== undefined, 'KovoBindSlots extends the one KovoBindParamKeys list')
+    const paramKeys = /^interface KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(dts)?.[1] ?? ''
+    const keysOf = (body: string) => [...body.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)
+    assert.ok(keysOf(paramKeys).length > 0)
+    assert.deepEqual(
+      keysOf(bindKeys).filter(k => keysOf(paramKeys).includes(k)),
+      [],
+      'KovoBindSlots restates KovoBindParamKeys keys',
+    )
   })
 })
