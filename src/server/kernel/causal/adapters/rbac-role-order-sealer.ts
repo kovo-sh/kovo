@@ -5,7 +5,8 @@
  *   - `served` / `forbidden`: the sealed outcome fold (a credited substantive `2xx`; a wire-status `403`, never a `401`);
  *   - `requestBytes`: method, exact target and verbatim request body (a lossy or cut body is `unobserved`);
  *   - `objectId` / `operation`: the one wire-minted object the request addresses and the request's address with that
- *     object elided (`../../support/request-subject-ids.ts`; a non-REST transport keeps its codec operation key);
+ *     object elided (`../../support/request-subject-ids.ts`; a non-REST operation is `unobserved`: its object never
+ *     sits in the address, so no peer witness ever discharges there and the veto stays off);
  *   - `persona` / `tenant`: the host-attested canonical actor and its host-resolved tenant;
  *   - `ledger`: every exchange of the transcript (`truncated` when the seal refuses any one of them).
  *
@@ -52,7 +53,8 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
   const rows: readonly SubjectRow[] = arms.map(a => subjectRow(view, a))
   const byId = new Map(arms.map(a => [a.fact.exchangeId, a] as const))
   const subjects = new Map<string, RequestSubject>()
-  const rowOf = (arm: CustodyArm): number => rows.findIndex(r => r.exchangeId === arm.fact.exchangeId)
+  const rowOf = (arm: CustodyArm): number =>
+    rows.findIndex(r => r.exchangeId === arm.fact.exchangeId)
   const subjectOf = (arm: CustodyArm): RequestSubject => {
     const id = arm.fact.exchangeId
     const hit = subjects.get(id)
@@ -69,8 +71,7 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     }).ok
   const sameOperation = (arm: CustodyArm, probe: CustodyArm): boolean => {
     if (!surface(arm, probe)) return false
-    if (arm.fact.transport !== 'rest' || probe.fact.transport !== 'rest')
-      return arm.fact.operationKey === probe.fact.operationKey
+    if (arm.fact.transport !== 'rest' || probe.fact.transport !== 'rest') return false
     const s = subjectOf(arm)
     return s.kind === 'bound' && operationAt(rows[rowOf(probe)]!, s.positions) === s.operation
   }
@@ -83,20 +84,25 @@ function sealPort(view: EvidenceView, arms: readonly CustodyArm[]): SealedRoleOr
     },
     requestBytes: a => {
       const raw = view.rawBodyText(a.ref, 'request')
-      const body = !('kind' in raw) ? view.read(raw) : raw.suffix === 'envelope_absent' ? null : undefined
+      const body = !('kind' in raw)
+        ? view.read(raw)
+        : raw.suffix === 'envelope_absent'
+          ? null
+          : undefined
       if (body === undefined) return { kind: 'unobserved' }
       const key = JSON.stringify([a.fact.method.toUpperCase(), a.fact.pathAndQuery, body])
       return { kind: 'bytes', key }
     },
     operation: a => {
-      if (a.fact.transport !== 'rest') return { kind: 'key', key: `op ${a.fact.operationKey}` }
-      const s = subjectOf(a)
-      return s.kind === 'bound' ? { kind: 'key', key: s.operation } : { kind: 'unobserved' }
+      const s = a.fact.transport === 'rest' ? subjectOf(a) : null
+      return s?.kind === 'bound' ? { kind: 'key', key: s.operation } : { kind: 'unobserved' }
     },
     objectId: a => {
       const s = subjectOf(a)
       const minter = s.kind === 'bound' ? byId.get(s.minter) : undefined
-      return s.kind === 'bound' && minter ? { kind: 'bound', id: s.id, minter } : { kind: 'unbound' }
+      return s.kind === 'bound' && minter
+        ? { kind: 'bound', id: s.id, minter }
+        : { kind: 'unbound' }
     },
     persona: a =>
       a.fact.isAnonymous || a.fact.canonicalActor === null

@@ -107,7 +107,10 @@ function fixture(specs: readonly Spec[], opts: PortOpts = {}): Fixture {
     operation: a =>
       a.spec.object === undefined
         ? { kind: 'unobserved' }
-        : { kind: 'key', key: JSON.stringify([a.spec.method, a.spec.target.split('/').slice(0, -1)]) },
+        : {
+            kind: 'key',
+            key: JSON.stringify([a.spec.method, a.spec.target.split('/').slice(0, -1)]),
+          },
     objectId: a =>
       a.spec.object === undefined
         ? { kind: 'unbound' }
@@ -603,7 +606,12 @@ describe('judgeRoleOrderWitness: evidence-carrying equal-tier peer', () => {
   })
 
   it('WRU-K2: own objects served through two different handlers are no shared operation', () => {
-    const f = fixture([MINT, PEERS[1]!, own('peer', 'p-own', 'n-2', '/api/files/102'), ...PEERS.slice(3)])
+    const f = fixture([
+      MINT,
+      PEERS[1]!,
+      own('peer', 'p-own', 'n-2', '/api/files/102'),
+      ...PEERS.slice(3),
+    ])
     expectReject(judgeRoleOrderWitness(f.port, peer(f)), 'operation_differs')
   })
 
