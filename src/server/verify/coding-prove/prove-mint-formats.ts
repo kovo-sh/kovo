@@ -59,7 +59,8 @@ export function canaryMintFormatOf(
   if (
     kind === 'mutationCanary' &&
     isCanaryFormat(format) &&
-    formattedDrawRandomBits(format === 'url' ? 'httpsUrl' : format) < FORMATTED_CANARY_ENTROPY_BAR_BITS
+    formattedDrawRandomBits(format === 'url' ? 'httpsUrl' : format) <
+      FORMATTED_CANARY_ENTROPY_BAR_BITS
   )
     throw new ProveSandboxApiMisuseError(
       `kovo.mint: mutationCanary refuses { format: "${format}" } (a v4 UUID carries ${UUID_V4_VICTIM_SEED_RANDOM_BITS} ` +

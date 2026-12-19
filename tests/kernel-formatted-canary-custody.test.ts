@@ -189,6 +189,12 @@ describe('pre-birth custody: a host-drawn formatted baseline never appears befor
     assert.equal(verdict(baselineRead(HEX34, SLUG_DRAW)), 'confirmed')
     assert.equal(verdict(baselineRead(UUID, UUID_DRAW)), 'confirmed')
   })
+  it('a role-slot copy of the first send (same exchangeId + seq) is the same exchange, not a rival send', () => {
+    const input = baselineRead(HEX34, SLUG_DRAW)
+    const create = (input.transcript ?? []).find(t => t.exchangeId === 'victim_create')!
+    const copies = { ...input, controlExchanges: [{ ...create }], transcript: [...input.transcript!, { ...create }] }
+    assert.equal(verdict(copies), 'confirmed')
+  })
   it('a 400 -> 201 owner create retry is no pre-birth sighting (the first send echoes it)', () => {
     assert.equal(verdict(baselineRead(HEX34, SLUG_DRAW, [], [], 400)), 'confirmed')
   })

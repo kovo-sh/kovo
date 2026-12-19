@@ -14,6 +14,7 @@
  * Pre-birth custody ({@link formattedBaselinePreBirthVeto}): a host-drawn formatted secret is fresh, so no response may
  * carry it before the owner first sends it. One that does was laundered (read off the target, then claimed as a mint).
  */
+import { hostOrderOf, precedes, type WindowArm } from './host-window.ts'
 
 /** Reserved, never-deliverable / never-resolvable domain of every `email` / `httpsUrl` mint. */
 export const MINT_DOMAIN = 'kovo-mint.invalid'
@@ -44,7 +45,11 @@ export type HostCanaryDraw =
 export type MintRecordDraw = HostCanaryDraw | { readonly kind: 'unattested' }
 
 /** Why the host ledger holds a canary value (`HostCanaryMintRecord.purpose`). */
-export type HostCanaryPurpose = 'victim_seed' | 'attacker_mutation' | 'victim_baseline_id' | 'grant_seed'
+export type HostCanaryPurpose =
+  | 'victim_seed'
+  | 'attacker_mutation'
+  | 'victim_baseline_id'
+  | 'grant_seed'
 
 /** The mint-record fields custody reads (`HostCanaryMintRecord`; structural, so this leaf imports no oracle type). */
 interface CustodyMintRecord {
@@ -56,6 +61,7 @@ interface CustodyMintRecord {
 
 /** The exchange planes pre-birth custody reads (`CustodyExchange`). */
 interface CustodyExchange {
+  readonly exchangeId: string
   readonly seq?: number
   readonly path: string
   readonly query?: Readonly<Record<string, string>>
@@ -146,7 +152,9 @@ export function mintRecordDrawOf(
   switch (record.purpose) {
     case 'victim_seed':
     case 'attacker_mutation':
-      return isPrefixedSeedCanary(record.canary) ? { kind: 'prefixed_seed' } : { kind: 'unattested' }
+      return isPrefixedSeedCanary(record.canary)
+        ? { kind: 'prefixed_seed' }
+        : { kind: 'unattested' }
     case 'victim_baseline_id': {
       const format = formattedCanaryFormatOf(record.canary)
       if (format === null) return { kind: 'unattested' }
@@ -231,25 +239,37 @@ function requestSends(ex: CustodyExchange, spellings: readonly string[]): boolea
 }
 
 /**
- * Did `ex` surely complete after `send` was sent? The run-wide fact-log stamp (`factLogSeq`) orders any pair; within
- * the proof transcript the host event order (`doneOrder` vs `sentOrder`), else completion-ordered `seq`. Unordered pairs
- * are never "after" (fail closed: the response counts as pre-birth).
+ * Is `a` the same recorded exchange as `b`? A role slot and the transcript may hold separate copies of one exchange: on
+ * the proof timeline `seq` is unique per exchange, so an equal `exchangeId` + `seq` is the same exchange.
+ */
+const sameProofExchange = (a: CustodyExchange, b: CustodyExchange): boolean =>
+  a === b || (a.exchangeId === b.exchangeId && a.seq !== undefined && a.seq === b.seq)
+
+/** `ex` placed on one order axis: the run-wide fact log (`factLogSeq`) or the proof timeline (`seq`); unplaced = `null`. */
+function armOf(ex: CustodyExchange, axis: 'run' | 'proof'): WindowArm | null {
+  const seq = axis === 'run' ? ex.factLogSeq : ex.seq
+  return seq === undefined ? null : { seq, hostOrder: hostOrderOf(ex.sentOrder, ex.doneOrder) }
+}
+
+/**
+ * Is `ex` the first send itself, or was it surely sent after `send` completed (`host-window.ts` `precedes`)? The
+ * run-wide fact log orders any pair; the proof timeline orders proof exchanges only. Anything else (an unplaced arm, a
+ * concurrent or straddling pair) is never "after": fail closed, the response counts as pre-birth.
  */
 function surelyAfterSend(
   ex: CustodyExchange,
   send: CustodyExchange,
   sameTimeline: boolean,
 ): boolean {
-  if (ex === send) return true
-  if (ex.factLogSeq !== undefined && send.factLogSeq !== undefined)
-    return ex.factLogSeq > send.factLogSeq
+  if (sameTimeline && sameProofExchange(ex, send)) return true
+  const [runSend, runEx] = [armOf(send, 'run'), armOf(ex, 'run')]
+  if (runSend !== null && runEx !== null) return precedes(runSend, runEx)
   if (!sameTimeline) return false
-  if (typeof ex.doneOrder === 'number' && typeof send.sentOrder === 'number')
-    return ex.doneOrder > send.sentOrder
-  return ex.seq !== undefined && send.seq !== undefined && ex.seq > send.seq
+  const [proofSend, proofEx] = [armOf(send, 'proof'), armOf(ex, 'proof')]
+  return proofSend !== null && proofEx !== null && precedes(proofSend, proofEx)
 }
 
-/** Every proof exchange of a tenancy input once (role slots + transcript), in no particular order. */
+/** Every proof exchange of a tenancy input once (role slots + transcript, copies folded), in no particular order. */
 function proofExchanges(input: CustodyInput): readonly CustodyExchange[] {
   const slots = [
     input.victimSetupExchange,
@@ -261,7 +281,9 @@ function proofExchanges(input: CustodyInput): readonly CustodyExchange[] {
     ...(input.anonExchanges ?? []),
     ...(input.transcript ?? []),
   ]
-  return [...new Set(slots.filter((x): x is CustodyExchange => x !== undefined))]
+  const out: CustodyExchange[] = []
+  for (const x of slots) if (x !== undefined && !out.some(o => sameProofExchange(o, x))) out.push(x)
+  return out
 }
 
 /**
@@ -283,9 +305,11 @@ export function formattedBaselinePreBirthVeto(
   const sends = proof.filter(
     ex => ex.actorPersona === record.ownerPersona && requestSends(ex, spellings),
   )
-  const firstSend = sends.find(s => sends.every(o => o === s || surelyAfterSend(o, s, true)))
+  const firstSend = sends.find(s => sends.every(o => surelyAfterSend(o, s, true)))
   if (firstSend === undefined) return true
   const preBirth = (ex: CustodyExchange, sameTimeline: boolean): boolean =>
     !surelyAfterSend(ex, firstSend, sameTimeline) && responseMayCarry(ex, spellings)
-  return proof.some(ex => preBirth(ex, true)) || input.priorRunGrants.some(ex => preBirth(ex, false))
+  return (
+    proof.some(ex => preBirth(ex, true)) || input.priorRunGrants.some(ex => preBirth(ex, false))
+  )
 }

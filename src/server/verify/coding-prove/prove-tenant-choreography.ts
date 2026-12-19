@@ -505,7 +505,9 @@ export function formattedVictimBinding<E extends RecordedProveExchange>(
     const ownerPersona = toAuthenticatedPersona(anchor.actorPersona)
     const canary = mintedObjectIdOf(anchor, mint.plaintext)
     const format = canary === mint.plaintext ? formattedCanaryFormatOf(canary) : null
-    const draw: MintRecordDraw = format ? { kind: 'formatted_mint', format } : { kind: 'unattested' }
+    const draw: MintRecordDraw = format
+      ? { kind: 'formatted_mint', format }
+      : { kind: 'unattested' }
     if (ownerPersona !== null)
       return { canary, anchor, ownerPersona, ownerTenant: anchor.actorTenant!, draw }
   }
