@@ -11,7 +11,7 @@
 import assert from 'node:assert/strict'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { after, test } from 'node:test'
 
 import { GATE_UNIT_SHADOW_HISTORY_TAIL_BYTES } from '../src/server/core/budgets/run-safety-budgets-merge-gate.ts'
@@ -154,4 +154,36 @@ test('session open: an unwritable store is one GATE_UNIT_SHADOW_FAULT line and n
   })
   assert.equal(s, null)
   assert.match(lines.at(-1)!, /^GATE_UNIT_SHADOW_FAULT kind=session_open detail="[^"]+"$/)
+})
+
+test('pmr-bbfe034cd8db: a faulted coordinator store root never throws from the stderr hook or settle', () => {
+  const env = envFor()
+  const lines: string[] = []
+  const unit = openRemoteGateUnit({
+    role: 'merge',
+    runId: 'run-root',
+    repoDir: repo,
+    targetSha: sha,
+    env,
+    log: l => lines.push(l),
+  })
+  assert.ok(unit, lines.join('\n'))
+  // The whole store root becomes a regular file (stand-in for ENOSPC / EACCES under $KOVO_CACHE_DIR):
+  // every mkdir / write / readdir under it faults.
+  rmSync(gateUnitStoreRoot(env), { recursive: true, force: true })
+  mkdirSync(dirname(gateUnitStoreRoot(env)), { recursive: true })
+  writeFileSync(gateUnitStoreRoot(env), 'not a dir')
+  const framed = Buffer.from(body('run-root')).toString('base64')
+  const line = `${REMOTE_GATE_UNIT_MARKER}${nonceOf(unit.seedLines)}:${framed}`
+  // The synchronous child.stderr 'data' path (pool-scheduler onStderrLine -> take) does no store I/O.
+  assert.doesNotThrow(() => assert.equal(unit.take(line), true))
+  assert.equal(lines.length, 0, 'take() buffers only; admission waits for settle')
+  let summary = ''
+  assert.doesNotThrow(() => (summary = unit.settle(0)))
+  assert.match(summary, /pulled=0 rejected=\[shadow_fault\]$/)
+  assert.ok(
+    lines.some(l => /^GATE_UNIT_SHADOW_FAULT kind=admit detail="[^"]+"$/.test(l)),
+    lines.join('\n'),
+  )
+  assert.ok(!lines.some(l => l.includes('GATE_UNIT_SHADOW_FAULT kind=settle')), lines.join('\n'))
 })
