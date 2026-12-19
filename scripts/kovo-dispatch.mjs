@@ -1673,6 +1673,7 @@ async function executePlan(plan, opts, deps) {
       j.stream,
       { stream: j.stream, mode: j.mode, branch: j.branch, baseSha: j.baseSha, localWorktree: j.local.worktree, out: j.out ?? null,
         promptFile: j.promptFile ?? null, // the brief's `## Deliverable Check` (no-commits-outcome.mts already-on-main)
+        lease: j.lease ?? null, // already-on-main evidence: the landed commits must touch the stream's lease
         autoMerge: Boolean(j.autoMerge), postJobPool: opts.postJobPool ?? 'auto', // decoupled from --pool (local-only CLIs)
         landsOnTarget: Boolean(j.targetMerge), // B-05: --target-branch landings need the R3-05 lane for kernel diffs too
         deferMerge: Boolean(j.autoMerge && deps.mergeTrain), noPreEnqueueCheck: Boolean(opts.noPreEnqueueCheck),
@@ -1866,7 +1867,7 @@ async function retryTransientSynthetic(res, plan, opts, deps, { planFor, started
   return changed ? { exitCode: finalExitCode(res.rows.map((r) => r.exit)), rows: res.rows } : res
 }
 
-/** One lease-widened retry of each `no-commits` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
+/** One lease-widened retry of each typed `blocked_lease` row whose worker asked `LEASE_WIDEN:` (any stream; kovo-dispatch-lease-widen). */
 async function retryWidenedLeases(res, plan, opts, deps, { planFor, say, env }) {
   if (!plan) return res
   const rerun = async (o) => {
