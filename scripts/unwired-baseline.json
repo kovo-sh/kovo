@@ -58,6 +58,7 @@
     "src/server/kernel/invariants/oracle-invariants-1.ts::classifyImpactDescriptor",
     "src/server/kernel/invariants/oracle-invariants-9.ts::assessBoundary",
     "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
+    "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
     "src/server/kernel/oracles/browser-sso.ts::evaluateBrowserSso",
     "src/server/kernel/oracles/egress-exfil.ts::assessEgressExfilReceipt",
     "src/server/kernel/oracles/family-2.ts::serverBoundGrantTenant",
@@ -287,6 +288,12 @@
     {
       "key": "src/server/kernel/oracles/browser-clickjacking.ts::evaluateBrowserClickjacking",
       "owner": "cso-w1-kernel-clickjacking-sso",
+      "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
+      "expires": "2027-01-31"
+    },
+    {
+      "key": "src/server/kernel/oracles/browser-csrf.ts::evaluateBrowserCsrf",
+      "owner": "cso-gap1-browser-csrf-kernel",
       "ticket": "CSO-W1-BROWSER-ORACLE-WIRING",
       "expires": "2027-01-31"
     },
