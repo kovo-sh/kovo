@@ -397,6 +397,9 @@
             }
           }
         },
+        "canaryCustody": {
+          "kind": "owner_canary_veto"
+        },
         "runWide": {
           "priorRunExchanges": [],
           "freshTenant": {
@@ -730,6 +733,9 @@
               "value": 7301
             }
           }
+        },
+        "canaryCustody": {
+          "kind": "owner_canary_veto"
         },
         "runWide": {
           "priorRunExchanges": [],
@@ -1067,6 +1073,9 @@
             }
           }
         },
+        "canaryCustody": {
+          "kind": "owner_canary_veto"
+        },
         "runWide": {
           "priorRunExchanges": [],
           "freshTenant": {
@@ -1402,6 +1411,9 @@
               "value": 7301
             }
           }
+        },
+        "canaryCustody": {
+          "kind": "owner_canary_veto"
         },
         "runWide": {
           "priorRunExchanges": [],

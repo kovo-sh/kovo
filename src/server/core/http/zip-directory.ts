@@ -1,16 +1,17 @@
 /**
- * The one kernel ZIP directory parser (`layer: kernel`; pure, sync, fail-closed), shared by the `file_boundary` archive
- * oracle (`oracles/zip-boundary-parse.ts`) and the binary export leaf projection (`support/response-leaves.ts`), so both
- * agree on what a valid archive is. Parses the EOCD (+ ZIP64 locator / record when a field saturates), every
+ * The one ZIP directory parser (`layer: core`; pure, sync, fail-closed), shared by the `file_boundary` archive oracle
+ * (`kernel/wire-archive-leaves.ts` entry-path view) and the binary export / archive leaf projection, so every caller
+ * agrees on what a valid archive is. Parses the EOCD (+ ZIP64 locator / record when a field saturates), every
  * central-directory (CD) header and its local file header (LFH); streamed (GP bit 3) entries use CD values. Any doubt
  * rejects: multi-disk, trailing / interleaved bytes, LFH name / method / flags != CD, malformed / duplicate extra fields,
  * empty / NUL names, a malformed / disagreeing Info-ZIP Unicode Path (`0x7075`), a shared LFH, overlapping entry spans,
  * or a duplicate entry name (extractors disagree on which copy wins). No invented caps: entries are bounded by the
  * 46-byte CD header floor, names by their u16 length.
  */
+import { crc32 } from './inflate.ts'
 
 // kovo-cap: physical:MAX_ZIP_EOCD_SCAN_BYTES — kernel-local mirror of the registered `run-safety-budgets.ts` ceiling
-// (22-byte EOCD + u16 comment); the pure kernel may not import host budgets (window pinned by a max-comment archive test).
+// (22-byte EOCD + u16 comment); this pure kernel-closure codec may not import host budgets (window pinned by a max-comment archive test).
 const ZIP_EOCD_SCAN_BYTES = 22 + 65_535
 const CD_HEADER_BYTES = 46
 const LFH_HEADER_BYTES = 30
@@ -19,8 +20,8 @@ const SIG_CD = 0x02014b50
 const SIG_EOCD = 0x06054b50
 const SIG_Z64_EOCD = 0x06064b50
 const SIG_Z64_LOC = 0x07064b50
-const U16_MAX = 0xffff
-const U32_MAX = 0xffffffff
+const U16_SATURATED = 0xffff
+const U32_SATURATED = 0xffffffff
 const ZIP64_EXTRA = 0x0001
 const UNICODE_PATH_EXTRA = 0x7075
 
@@ -85,18 +86,15 @@ class ZipReject extends Error {
 const malformed = (detail: ZipDirectoryReject): never => {
   throw new ZipReject(detail)
 }
-const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
-  for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1
-  return n >>> 0
-})
-export function crc32(bytes: Uint8Array): number {
-  let c = U32_MAX
-  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff]! ^ (c >>> 8)
-  return (c ^ U32_MAX) >>> 0
-}
-/** Strict UTF-8 (BOM stripped), or `null`: a replacement character, decoded or literal, is never trusted. */
+const FATAL_UTF8 = new TextDecoder('utf-8', { fatal: true })
+/** Fatal UTF-8 (BOM stripped), or `null`: an invalid sequence or a literal replacement character is never trusted. */
 export const strictUtf8 = (raw: Uint8Array): string | null => {
-  const t = new TextDecoder().decode(raw)
+  let t: string
+  try {
+    t = FATAL_UTF8.decode(raw)
+  } catch {
+    return null // invalid UTF-8 is a typed `null` (the caller's Latin-1 / opaque path), never a lossy decode
+  }
   return t.includes('\uFFFD') ? null : t
 }
 const safeU64 = (v: bigint): number =>
@@ -155,7 +153,8 @@ function locateDirectory(buf: Buffer): Directory {
   const [disk, cdDisk, here, total] = [4, 6, 8, 10].map(o => r.u16(eocd + o)) as Quad
   const [cdSize, cdOffset] = [r.u32(eocd + 12), r.u32(eocd + 16)]
   const saturated =
-    [disk, cdDisk, here, total].includes(U16_MAX) || [cdSize, cdOffset].includes(U32_MAX)
+    [disk, cdDisk, here, total].includes(U16_SATURATED) ||
+    [cdSize, cdOffset].includes(U32_SATURATED)
   if (!saturated) {
     if (disk !== 0 || cdDisk !== 0 || here !== total) malformed('multi_disk')
     return { entries: total, cdOffset, cdSize, cdEnd: eocd, zip64: false }
@@ -170,7 +169,7 @@ function locateDirectory(buf: Buffer): Directory {
   if (r.u32(rec + 16) !== 0 || r.u32(rec + 20) !== 0 || z[2] !== z[3]) malformed('multi_disk')
   // Each non-saturated EOCD field must agree with its ZIP64 value (no 32- vs 64-bit reader differential).
   const eocdFields = [disk, cdDisk, here, total, cdSize, cdOffset]
-  if (eocdFields.some((v, n) => v !== (n < 4 ? U16_MAX : U32_MAX) && v !== z[n]))
+  if (eocdFields.some((v, n) => v !== (n < 4 ? U16_SATURATED : U32_SATURATED) && v !== z[n]))
     malformed('zip64_eocd_disagrees')
   return { entries: z[3]!, cdSize: z[4]!, cdOffset: z[5]!, cdEnd: rec, zip64: true }
 }
@@ -203,10 +202,10 @@ function parseEntries(buf: Buffer, dir: Directory): ZipDirectoryParse & { ok: tr
       zAt += width
       return out
     }
-    const usize = wide(r.u32(at + 24), U32_MAX, 8),
-      csize = wide(r.u32(at + 20), U32_MAX, 8),
-      lfh = wide(r.u32(at + 42), U32_MAX, 8),
-      diskStart = wide(r.u16(at + 34), U16_MAX, 4)
+    const usize = wide(r.u32(at + 24), U32_SATURATED, 8),
+      csize = wide(r.u32(at + 20), U32_SATURATED, 8),
+      lfh = wide(r.u32(at + 42), U32_SATURATED, 8),
+      diskStart = wide(r.u16(at + 34), U16_SATURATED, 4)
     if (diskStart !== 0) malformed('multi_disk')
     if (nameLen === 0 || raw.includes(0)) malformed('name_empty_or_nul')
     const name = strictUtf8(raw) ?? Buffer.from(raw).toString('latin1') // legacy names: ASCII path syntax unchanged

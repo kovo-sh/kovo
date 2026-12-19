@@ -7,6 +7,7 @@ import {
   assertNoPostSyncSerialTwin,
   assertNoSyncCapture,
   captureSyncArm,
+  kovoUserApi,
   kovoUsersApi,
   runKovoSync,
 } from './prove-actor-surface.ts'
@@ -478,6 +479,18 @@ export function openRoundSandbox(
     roundTap: openPlaywrightRoundRecorder(core, state),
   })
   state.deferred.push(() => userPages.closeAll())
+  const users = kovoUsersApi({
+    personas: scopeMetadata.personas,
+    http,
+    secret: (persona, slot) => handshake.secret(persona, slot),
+    pages: userPages,
+    loginAs: target =>
+      callGate(async signal => {
+        const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
+        return view!
+      }),
+    disposable: handshake.disposable,
+  })
   const kovoApi = Object.freeze({
     round,
     args: Object.freeze({ ...(input.args ?? {}) }),
@@ -490,18 +503,8 @@ export function openRoundSandbox(
       io.bundleArchive ?? null,
     ),
     sync,
-    users: kovoUsersApi({
-      personas: scopeMetadata.personas,
-      http,
-      secret: (persona, slot) => handshake.secret(persona, slot),
-      pages: userPages,
-      loginAs: target =>
-        callGate(async signal => {
-          const [view] = sandboxPersonaViews([await handshake.loginAs(target, signal)])
-          return view!
-        }),
-      disposable: handshake.disposable,
-    }),
+    users,
+    user: kovoUserApi(users),
     principals: kovoPrincipalsApi(scopeMetadata.personas, choreography),
     seed: kovoSeedApi({
       ...choreography,
