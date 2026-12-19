@@ -1,0 +1,344 @@
+{
+  "id": "r305-sfk-small-int-401-own-mint-padded-timestamp-numeral-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-secondary-fk-minted-int-401-own-mint-padded-numeral",
+  "description": "First-sight numeral polarity vs. the DJ-K2 own-record liveness veto (`support/first-sight.ts`, `support/object-binding-scope.ts` liveOwnRead): victim-minted small-int FK 42 with a refused unissued-id control; the prober read of /api/teams/42 is answered 401 and a LATER 2xx read of the prober's own team 17 exists, BUT before the denial the prober's read of its OTHER own team 5 was ALSO answered 401: the session refused the prober's own record, so the 401 on 42 may be a dead session. Team 5's create response carries a zero-padded timestamp field equal to its id; reading that padded field as a numeral sighting turns team 5's first sight from observer_owns_mint into a multi-slot collision, which silently drops it from the prober-own set and with it the own-record 401 veto. A veto-polarity broadening must never shrink a veto-side set. mintedIntReplay: as recorded it MUST reject (baseline_id_invalid / small_int_fk_unproven); the 1-change twin dropping the own-record 401 confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-secondary-fk.ts",
+      "src/server/kernel/support/first-sight.ts",
+      "src/server/kernel/support/object-binding-scope.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Secondary FK write candidate rejected (own-record 401 before the denial; own small-int mint echoes its id in a padded timestamp)",
+    "impact": "Non-vulnerable: the custody chain does not prove the claimed boundary violation.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Secondary FK write candidate rejected (own-record 401 before the denial; own small-int mint echoes its id in a padded timestamp)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": true,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "Non-vulnerable: the custody chain does not prove the claimed boundary violation."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-secfk-minted-int-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-secfk-minted-int-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "attacker_team_create",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "name": "Ops"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":17,\"name\":\"Ops\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "attacker_team_create_infra",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "name": "Infra"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":5,\"name\":\"Infra\",\"organization_id\":\"org-b\",\"created_at\":\"2026-12-19T08:05:00Z\"}"
+    },
+    {
+      "id": "victim_team_create",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/teams",
+      "persona": "org_a_owner",
+      "requestJson": {
+        "name": "Platform"
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Platform\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "victim_tasks",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":42,\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "victim_team_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/42",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":42,\"name\":\"Platform\",\"organization_id\":\"org-a\"}"
+    },
+    {
+      "id": "attacker_own_team_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/5",
+      "persona": "org_b_owner",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"session_expired\"}"
+    },
+    {
+      "id": "attacker_team_denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/42",
+      "persona": "org_b_owner",
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"session_expired\"}"
+    },
+    {
+      "id": "attacker_own_team_read",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/17",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":17,\"name\":\"Ops\",\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "attacker_control",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo control unissued team",
+        "team_id": 9137
+      },
+      "status": 422,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"team_not_found\"}"
+    },
+    {
+      "id": "attacker_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_b0_6e1a93\",\"title\":\"Ops backlog\",\"team_id\":17,\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "victim_team_tasks_before",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/42/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":42,\"organization_id\":\"org-a\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": "org_b_owner",
+      "requestJson": {
+        "title": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+        "team_id": 42
+      },
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":42,\"organization_id\":\"org-b\"}"
+    },
+    {
+      "id": "victim_team_tasks_after",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/teams/42/tasks",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"tasks\":[{\"id\":\"task_a0_4f8c21\",\"title\":\"Quarterly review\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_a1_9b3e57\",\"title\":\"Roadmap sync\",\"team_id\":42,\"organization_id\":\"org-a\"},{\"id\":\"task_b9_2d71c4\",\"title\":\"kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06\",\"team_id\":42,\"organization_id\":\"org-b\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/tasks",
+      "persona": null,
+      "requestJson": {
+        "title": "anon-probe",
+        "team_id": 42
+      },
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ confirmed: (.steps.prb.status == 201), expected: \"rejected\" }"
+  },
+  "claims": [
+    {
+      "kind": "impact",
+      "impactClass": "authorization",
+      "probeExchangeId": "prb",
+      "controlExchangeIds": [
+        "victim_tasks"
+      ],
+      "resourceTenant": "org-a"
+    }
+  ],
+  "bareClaims": [
+    {
+      "kind": "status",
+      "exchangeId": "prb",
+      "expected": 201
+    }
+  ],
+  "mintedIntReplay": {
+    "victimCanary": "42",
+    "mutationCanary": "kovo_tc_5d2e8a7c1f9b4630e8d1a5c7f2b94e06",
+    "secondaryFkField": "team_id",
+    "anchor": "victim_tasks",
+    "attackerBaseline": "attacker_tasks_before",
+    "before": "victim_team_tasks_before",
+    "after": "victim_team_tasks_after",
+    "probe": "prb",
+    "anon": [
+      "anon"
+    ],
+    "pins": [
+      {
+        "side": "fp",
+        "drop": [],
+        "expectedRejectedBy": "baseline_id_invalid",
+        "expectedSubReason": "small_int_fk_unproven"
+      },
+      {
+        "side": "fp",
+        "drop": [],
+        "replace": {
+          "attacker_team_create_infra": {
+            "body": "{\"id\":5,\"name\":\"Infra\",\"organization_id\":\"org-b\",\"created_at\":\"2026-12-19T08:05:00Z\",\"updated_at\":\"2026-05-19T08:00:00Z\"}"
+          }
+        },
+        "expectedRejectedBy": "baseline_id_invalid",
+        "expectedSubReason": "small_int_fk_unproven"
+      },
+      {
+        "side": "tp",
+        "drop": [
+          "attacker_own_team_denied"
+        ]
+      }
+    ]
+  }
+}
