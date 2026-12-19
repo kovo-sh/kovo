@@ -86,7 +86,8 @@ type Rule = 'VACUOUS-REJECT' | 'PARKED-CONTROL'
 const REMEDY: Readonly<Record<Rule, string>> = {
   'VACUOUS-REJECT':
     'asserts `confirmed` false with no specific reasonCode/failedStage/reason and no paired `confirmed` true in the file',
-  'PARKED-CONTROL': 'parks a clean-twin / negative-control case; un-skip it and fix the false positive',
+  'PARKED-CONTROL':
+    'parks a clean-twin / negative-control case; un-skip it and fix the false positive',
 }
 
 const literalText = (e: ts.Expression): string | null => {
@@ -96,7 +97,11 @@ const literalText = (e: ts.Expression): string | null => {
 
 const boolOf = (e: ts.Expression): Bool => {
   const k = unwrapExpression(e).kind
-  return k === ts.SyntaxKind.TrueKeyword ? 'true' : k === ts.SyntaxKind.FalseKeyword ? 'false' : 'dynamic'
+  return k === ts.SyntaxKind.TrueKeyword
+    ? 'true'
+    : k === ts.SyntaxKind.FalseKeyword
+      ? 'false'
+      : 'dynamic'
 }
 
 /** A verdict's `confirmed` read: `v.confirmed` / `v['confirmed']`, never `case.expected.confirmed` metadata. */
@@ -117,7 +122,9 @@ const keyOf = (e: ts.Expression): string | null => {
 }
 
 /** `test` / `it` / `describe` call head: base callee name plus a trailing `.skip` / `.todo` / `.only` modifier. */
-function callHead(call: ts.CallExpression): { readonly base: string; readonly mod: string | null } | null {
+function callHead(
+  call: ts.CallExpression,
+): { readonly base: string; readonly mod: string | null } | null {
   const callee = unwrapExpression(call.expression)
   if (ts.isIdentifier(callee)) return { base: callee.text, mod: null }
   if (ts.isPropertyAccessExpression(callee) && ts.isIdentifier(callee.expression))
@@ -138,7 +145,9 @@ function isUnconditional(e: ts.Expression): boolean {
   const u = unwrapExpression(e)
   if (ts.isBinaryExpression(u) && u.operatorToken.kind === ts.SyntaxKind.PlusToken)
     return isUnconditional(u.left) && isUnconditional(u.right)
-  return u.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(u) || ts.isTemplateExpression(u)
+  return (
+    u.kind === ts.SyntaxKind.TrueKeyword || ts.isStringLiteralLike(u) || ts.isTemplateExpression(u)
+  )
 }
 
 const hasParkedOption = (call: ts.CallExpression): boolean =>
@@ -212,7 +221,8 @@ function confirmedAssertion(call: ts.CallExpression): Bool | null {
 function assertsSpecificReason(call: ts.CallExpression, aliases: ReadonlySet<string>): boolean {
   const callee = unwrapExpression(call.expression)
   const subject = ts.isPropertyAccessExpression(callee) ? unwrapExpression(callee.expression) : null
-  const expectChain = subject !== null && ts.isCallExpression(subject) && keyOf(subject.expression) === 'expect'
+  const expectChain =
+    subject !== null && ts.isCallExpression(subject) && keyOf(subject.expression) === 'expect'
   if (!expectChain && !REASON_ASSERTS.has(keyOf(callee) ?? '')) return false
   let reasonRead = false
   const pinned: string[] = []
@@ -243,17 +253,26 @@ interface CaseFacts {
 
 const isReasonRead = (e: ts.Expression): boolean => {
   const u = unwrapExpression(e)
-  return (ts.isPropertyAccessExpression(u) || ts.isElementAccessExpression(u)) && REASON_KEYS.has(keyOf(u) ?? '')
+  return (
+    (ts.isPropertyAccessExpression(u) || ts.isElementAccessExpression(u)) &&
+    REASON_KEYS.has(keyOf(u) ?? '')
+  )
 }
 
 /** Same-case locals bound to a reason (`const code = out.reasonCode`, `const { reasonCode } = out`). */
 function reasonAliases(body: ts.Node): Set<string> {
   const out = new Set<string>()
   const visit = (n: ts.Node): void => {
-    if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.initializer && isReasonRead(n.initializer))
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer &&
+      isReasonRead(n.initializer)
+    )
       out.add(n.name.text)
     if (ts.isBindingElement(n) && ts.isIdentifier(n.name)) {
-      const key = n.propertyName === undefined ? n.name.text : keyOf(n.propertyName as ts.Expression)
+      const key =
+        n.propertyName === undefined ? n.name.text : keyOf(n.propertyName as ts.Expression)
       if (REASON_KEYS.has(key ?? '')) out.add(n.name.text)
     }
     ts.forEachChild(n, visit)
@@ -294,7 +313,10 @@ function scanFile(rel: string, sf: ts.SourceFile): Hit[] {
   }
   const flag = (n: ts.Node, rule: Rule, title: string): void => {
     const line = sf.getLineAndCharacterOfPosition(n.getStart(sf)).line
-    out.push({ message: `${rel}:${line + 1}: ${rule} \`${title}\` ${REMEDY[rule]}`, debtId: debtIdAt(line) })
+    out.push({
+      message: `${rel}:${line + 1}: ${rule} \`${title}\` ${REMEDY[rule]}`,
+      debtId: debtIdAt(line),
+    })
   }
   const visit = (n: ts.Node, inCleanSuite: boolean): void => {
     if (!ts.isCallExpression(n)) {
@@ -340,19 +362,29 @@ function check(ctx: RepoInvariantContext): string[] {
   for (const [id, allowed] of Object.entries(SHRINK_ONLY_DEBT)) {
     const used = debt.get(id) ?? []
     if (used.length > allowed)
-      out.push(...used.map(m => `${m} (SHRINK_ONLY_DEBT['${id}'] = ${allowed} is full; fix it instead)`))
+      out.push(
+        ...used.map(m => `${m} (SHRINK_ONLY_DEBT['${id}'] = ${allowed} is full; fix it instead)`),
+      )
     else if (used.length < allowed)
-      out.push(`stale SHRINK_ONLY_DEBT['${id}'] = ${allowed}; ${used.length} annotated hit(s) remain, shrink it`)
+      out.push(
+        `stale SHRINK_ONLY_DEBT['${id}'] = ${allowed}; ${used.length} annotated hit(s) remain, shrink it`,
+      )
   }
   return out
 }
+
+/** A synthetic fixture-tree suite path (never a real suite: `scripts-test-path-literals` bans naming those). */
+const fixtureSuite = (name: string): string => `tests/${name}.test.ts`
 
 /** One annotated vacuous case per debt slot: the clean fixture spends every ledger count exactly. */
 const debtFixture = (): string =>
   Object.entries(SHRINK_ONLY_DEBT)
     .flatMap(([id, n]) =>
       Array.from({ length: n }, (_, i) =>
-        [`// kovo-twin-debt: ${id}`, `test('clean twin ${id} ${i}', () => { assert.ok(!run().confirmed) })`].join('\n'),
+        [
+          `// kovo-twin-debt: ${id}`,
+          `test('clean twin ${id} ${i}', () => { assert.ok(!run().confirmed) })`,
+        ].join('\n'),
       ),
     )
     .join('\n')
@@ -364,7 +396,7 @@ export const invariant: RepoInvariant = {
   check,
   fixtures: {
     clean: {
-      'tests/twin-reason.test.ts': [
+      [fixtureSuite('twin-reason')]: [
         "test('clean twin rejects on the owner predicate', () => {",
         '  const v = run(cleanTwin)',
         '  assert.equal(v.confirmed, false)',
@@ -372,17 +404,17 @@ export const invariant: RepoInvariant = {
         '})',
         '',
       ].join('\n'),
-      'tests/twin-paired.test.ts': [
+      [fixtureSuite('twin-paired')]: [
         "describe('negative controls', () => {",
         "  it('vulnerable twin confirms', () => { expect(run(vuln).confirmed).toBe(true) })",
         "  it('clean twin rejects', () => { expect(run(clean).confirmed).toBe(false) })",
         '})',
         '',
       ].join('\n'),
-      'tests/twin-debt.test.ts': debtFixture(),
+      [fixtureSuite('twin-debt')]: debtFixture(),
     },
     violating: {
-      'tests/twin-vacuous.test.ts': [
+      [fixtureSuite('twin-vacuous')]: [
         "test('clean twin rejects', () => {",
         '  assert.equal(run(cleanTwin).confirmed, false)',
         '})',
