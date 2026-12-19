@@ -185,7 +185,7 @@ const testFailure = (files: string[]): ShardFailure => ({
   selection: 'stream',
 })
 
-test('merged shard failures: the deduplicated union of every failing test file; a tsc failure leads', () => {
+test('merged shard failures: the deduplicated union of every failing test file; the first failure leads', () => {
   assert.equal(mergeShardFailures([]), null)
   const merged = mergeShardFailures([
     testFailure(['tests/c.test.ts', 'tests/a.test.ts']),
@@ -198,7 +198,26 @@ test('merged shard failures: the deduplicated union of every failing test file; 
     'PRE_ENQUEUE_FAILED_FILES count=3 files=tests/a.test.ts,tests/b.test.ts,tests/c.test.ts',
   )
   const tsc = { ...testFailure(['src/x.ts']), reason: 'tsc' as const }
-  assert.deepEqual(mergeShardFailures([testFailure(['tests/a.test.ts']), tsc]), tsc)
+  assert.deepEqual(mergeShardFailures([tsc, testFailure(['tests/a.test.ts'])]), tsc)
+})
+
+test('merged shard failures: a sibling host fault arriving after a drained fast-test failure never leads', () => {
+  for (const reason of ['host-deps', 'node-runtime'] as const) {
+    const hostFault = { ...testFailure([]), reason, detail: `${reason} fault` }
+    const merged = mergeShardFailures([
+      testFailure(['tests/b.test.ts']),
+      hostFault,
+      testFailure(['tests/a.test.ts']),
+    ])
+    assert.equal(merged?.reason, 'fast-test', reason)
+    assert.deepEqual(merged?.failedFiles, ['tests/a.test.ts', 'tests/b.test.ts'], reason)
+    // Before any fast-test failure, the host fault cancelled the fanout and stays the lead.
+    assert.deepEqual(
+      mergeShardFailures([hostFault, testFailure(['tests/a.test.ts'])]),
+      hostFault,
+      reason,
+    )
+  }
 })
 
 test('a failing shard drains the queue: its in-flight sibling finishes (never cancelled) and both failures are kept', async () => {
