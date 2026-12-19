@@ -1,0 +1,261 @@
+/**
+ * GATE-CACHE-S2b-2 coordinator verification, store hygiene and sweep backstop (loopback: temp dirs + git only; no
+ * unit process is spawned):
+ *  - admit re-derives every claim from the gated `<targetSha>^{tree}`: a forged / mismatched `blob` digest, a foreign
+ *    producer tree, a forged harness digest or harness env claim, a kernel read (against the TREE's kernel manifest),
+ *    a kernel / critical test unit, and a runtime that disagrees with the toolchain are each rejected, never signed;
+ *    the unforged body is the negative control (installed);
+ *  - lookup-time Bedrock: a stored entry whose reads the gate checkout's kernel manifest NOW names is fresh, never a hit;
+ *  - hygiene: a replica hit refreshes atime (mtime kept), `maintain` removes only dead writers' orphan tmp files and
+ *    skips while a live holder owns the lockfile;
+ *  - backstop: the sweep env / command force `KOVO_GATE_UNIT_CACHE=off`; FULL_SWEEP_OVERDUE latches the consult off
+ *    (no seeds shipped, the latch exported, a latched session never consults).
+ */
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+
+import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
+import {
+  ENTRY_VERSION,
+  gateUnitCustodyDir,
+  lookupReplica,
+  openCoordinatorStore,
+  unitIndexDigest,
+} from '../scripts/lib/gate-unit-cache-store.mts'
+import { gateUnitCacheMode, openGateUnitSession } from '../scripts/lib/gate-unit-cache.mts'
+import {
+  latchConsult,
+  readConsultLatch,
+  sweepCacheOffCmd,
+  sweepCacheOffEnv,
+} from '../scripts/lib/gate-unit-cache-latch.mts'
+import { harnessKey, worktreeReader } from '../scripts/lib/gate-unit-cache-tree.mts'
+import { latchConsultIfOverdue } from '../scripts/lib/merge-queue-full-sweep-overdue.mts'
+import { openRemoteGateUnit } from '../scripts/lib/remote-gate-memo.mts'
+import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
+
+const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2-store-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
+
+const repo = join(scratch, 'repo')
+const FIXTURE = '{"a":1}\n'
+const { sha } = commitCheckout(repo, {
+  'fixture.json': FIXTURE,
+  'src/k.ts': 'export {}\n',
+  'scripts/kernel-manifest.json': JSON.stringify({ files: ['src/k.ts'] }),
+})
+
+let n = 0
+function coordinator() {
+  const dir = join(scratch, `coord-${n++}`)
+  const env = { KOVO_DATA_DIR: join(dir, 'data'), KOVO_CACHE_DIR: join(dir, 'cache') }
+  const lines: string[] = []
+  const store = openCoordinatorStore({ env, repoDir: repo, log: l => lines.push(l) })
+  store.recordDispatch('run-1', 'merge')
+  return { env, lines, store }
+}
+const merge = { kind: 'dispatched', runId: 'run-1', role: 'merge' }
+const body = (over: Record<string, unknown> = {}) => pulledBody(repo, sha, merge, over)
+const blob = (path: string, digest: string) => ({ kind: 'blob', path, digest })
+
+test('admit: a forged blob digest vs <targetSha>^{tree} is rejected; the true digest installs', () => {
+  const c = coordinator()
+  const truth = `100644:${sha256(FIXTURE)}`
+  assert.equal(
+    c.store.admit(body({ reads: [blob('fixture.json', `100644:${'0'.repeat(64)}`)] }), sha),
+    'blob',
+  )
+  assert.match(
+    c.lines.at(-1)!,
+    /^GATE_UNIT_REJECT reason=blob entry=pull unit=\S+ target=[0-9a-f]+ path=fixture\.json$/,
+  )
+  assert.equal(
+    c.store.admit(body({ reads: [blob('fixture.json', `100755:${sha256(FIXTURE)}`)] }), sha),
+    'blob',
+  )
+  assert.equal(c.store.admit(body({ reads: [blob('not-in-tree.json', truth)] }), sha), 'blob')
+  assert.equal(c.store.admit(body({ reads: [blob('fixture.json', truth)] }), sha), 'installed')
+})
+
+test('admit: a foreign producer tree, a forged harness and a runtime off its toolchain are rejected', () => {
+  const c = coordinator()
+  const real = JSON.parse(body()) as {
+    producer: object
+    harness: { digest: string }
+    runtime: object
+  }
+  assert.equal(
+    c.store.admit(body({ producer: { ...real.producer, tree: 'f'.repeat(40) } }), sha),
+    'tree',
+  )
+  assert.equal(
+    c.store.admit(body({ harness: { ...real.harness, digest: 'f'.repeat(64) } }), sha),
+    'harness',
+  )
+  // The env claim is re-hashed with the tree: a digest computed for another KOVO_LEAK_DETECT never matches.
+  const claim = { digest: real.harness.digest, env: { KOVO_LEAK_DETECT: 'enforce' } }
+  assert.equal(c.store.admit(body({ harness: claim }), sha), 'harness')
+  assert.equal(
+    c.store.admit(body({ runtime: { ...real.runtime, node: 'v0.0.0' } }), sha),
+    'runtime',
+  )
+  assert.equal(c.store.admit(body(), sha), 'installed')
+})
+
+test('admit: Bedrock against the tree: a kernel-manifest member read or a kernel test unit is never signed', () => {
+  const c = coordinator()
+  const kernelRead = { kind: 'untracked', path: 'src/k.ts', digest: 'x' }
+  assert.equal(c.store.admit(body({ reads: [kernelRead] }), sha), 'bedrock')
+  assert.match(c.lines.at(-1)!, / kernel_read:src\/k\.ts$/)
+  assert.equal(c.store.admit(body({ unit: 'test:tests/x-oracle.test.ts' }), sha), 'bedrock')
+  assert.match(c.lines.at(-1)!, / kernel_test:tests\/x-oracle\.test\.ts$/)
+  assert.ok(!existsSync(join(c.store.root, 'b'.repeat(64))), 'nothing was signed')
+})
+
+test('lookup-time Bedrock: an entry reading a path the checkout manifest names NOW is fresh, never a hit', () => {
+  const root = join(scratch, 'lookup')
+  mkdirSync(join(root, 'scripts'), { recursive: true })
+  writeFileSync(join(root, 'src.ts'), 'export {}\n')
+  const env = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(scratch, 'lookup-cache') }
+  const toolchain = gateToolchain(root)
+  const harness = harnessKey(worktreeReader(root), env)
+  const inputs = sha256('')
+  const key = sha256(
+    JSON.stringify([ENTRY_VERSION, 'l:u', 'u.mjs', toolchain, inputs, harness.digest]),
+  )
+  const index = unitIndexDigest('l:u', 'u.mjs', inputs)
+  const entry = {
+    ...(JSON.parse(body()) as object),
+    unit: 'l:u',
+    key,
+    index,
+    toolchain,
+    harness,
+    reads: [{ kind: 'untracked', path: 'src.ts', digest: `100644:${sha256('export {}\n')}` }],
+  }
+  const dir = join(env.KOVO_CACHE_DIR, 'gate-unit-cache', index)
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, `${'d'.repeat(64)}.json`),
+    JSON.stringify({ body: entry, mac: 'e'.repeat(64) }),
+  )
+  const lookup = (extra: Record<string, string> = {}) => {
+    const s = openGateUnitSession({
+      lane: 'l',
+      root,
+      jobs: 1,
+      env: { ...env, ...extra },
+      log: () => {},
+    })!
+    const u = s.begin({ name: 'u', argv: ['u.mjs'], env: {}, tempRoots: [], inputs: [], runs: [] })
+    return u.finish({ pass: false, wallMs: 1, attempt: 'first' })
+  }
+  // Negative control: before src.ts joins the kernel manifest, the entry's reads re-derive: a would-hit.
+  assert.deepEqual(lookup(), { would: 'hit', entry: key })
+  // A latched coordinator's gate never consults: the same entry is no hit (the untraced finish is then uncacheable).
+  assert.deepEqual(lookup({ KOVO_GATE_UNIT_CONSULT: 'latched' }), {
+    would: 'uncacheable',
+    reason: 'trace_write_failed:no_root_record',
+  })
+  writeFileSync(
+    join(root, 'scripts', 'kernel-manifest.json'),
+    JSON.stringify({ files: ['src.ts'] }),
+  )
+  assert.deepEqual(lookup(), { would: 'fresh', reason: 'bedrock:kernel_read:src.ts' })
+})
+
+test('hygiene: a replica hit refreshes atime only; maintain sweeps dead writers and respects a live lock', () => {
+  const c = coordinator()
+  assert.equal(c.store.admit(body(), sha), 'installed')
+  const index = 'b'.repeat(64)
+  const dir = join(c.store.root, index)
+  const [name] = readdirSync(dir).filter(f => f.endsWith('.json'))
+  const rec = join(dir, name!)
+  const old = new Date('2026-01-01T00:00:00Z')
+  utimesSync(rec, old, old)
+  const real = JSON.parse(body()) as { toolchain: never; harness: { digest: string } }
+  const want = { unit: 'test:tests/a.test.ts', key: 'a'.repeat(64), toolchain: real.toolchain }
+  assert.equal(
+    lookupReplica(dir, { ...want, harness: real.harness.digest }, () => {}).kind,
+    'entries',
+  )
+  assert.ok(statSync(rec).atimeMs > old.getTime())
+  assert.equal(statSync(rec).mtimeMs, old.getTime())
+  assert.deepEqual(
+    lookupReplica(dir, { ...want, harness: 'x' }, () => {}),
+    { kind: 'skew', reason: 'harness' },
+  )
+
+  const dead = join(dir, `${name}.2147480000.ab12cd34.tmp`)
+  const live = join(dir, `${name}.${process.pid}.ab12cd34.tmp`)
+  writeFileSync(dead, '')
+  writeFileSync(live, '')
+  writeFileSync(join(c.store.root, '.maintain.lock'), String(process.pid))
+  c.store.maintain()
+  assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN skipped=lock_held')
+  assert.ok(existsSync(dead))
+  rmSync(join(c.store.root, '.maintain.lock'))
+  c.store.maintain()
+  assert.equal(c.lines.at(-1), 'GATE_UNIT_MAINTAIN orphan_tmp_removed=1')
+  assert.ok(!existsSync(dead) && existsSync(live) && existsSync(rec))
+  assert.ok(!existsSync(join(c.store.root, '.maintain.lock')), 'the lockfile is released')
+})
+
+test('backstop: the sweep forces KOVO_GATE_UNIT_CACHE=off; FULL_SWEEP_OVERDUE latches every consult off', () => {
+  const ambient = { KOVO_GATE_UNIT_CACHE: 'enforce', PATH: '/bin' }
+  assert.equal(gateUnitCacheMode(sweepCacheOffEnv(ambient)), 'off')
+  assert.equal(
+    sweepCacheOffCmd('bash scripts/run-fast-tests.sh'),
+    'export KOVO_GATE_UNIT_CACHE=off; bash scripts/run-fast-tests.sh',
+  )
+
+  const c = coordinator()
+  const lines: string[] = []
+  latchConsultIfOverdue({ kind: 'on_time' }, c.env, l => lines.push(l))
+  assert.deepEqual(readConsultLatch(c.env), { kind: 'open' })
+  const overdue = {
+    kind: 'overdue',
+    sha: 'a'.repeat(40),
+    scheduledAt: 'x',
+    ageMinutes: 120,
+  } as const
+  latchConsultIfOverdue(overdue, c.env, l => lines.push(l))
+  assert.match(
+    lines.at(-1)!,
+    /^GATE_UNIT_CACHE_UNSOUND latch=\S+consult-latch\.json reason=full_sweep_overdue /,
+  )
+  assert.equal(readConsultLatch(c.env).kind, 'latched')
+  // The first reason sticks; the latch lives in custody, outside the repo.
+  latchConsult(c.env, { reason: 'full_sweep_regression', sha: 'b'.repeat(40) }, () => {})
+  const latch = readConsultLatch(c.env)
+  assert.ok(latch.kind === 'latched' && latch.reason === 'full_sweep_overdue')
+  assert.ok(latch.where.startsWith(gateUnitCustodyDir(c.env)))
+
+  assert.equal(c.store.admit(body(), sha), 'installed')
+  const say: string[] = []
+  const unit = openRemoteGateUnit({
+    role: 'merge',
+    runId: 'run-l',
+    repoDir: repo,
+    targetSha: sha,
+    env: c.env,
+    log: l => say.push(l),
+  })!
+  assert.match(unit.summary(), / shipped=0 pulled=0$/)
+  assert.ok(unit.seedLines.includes('export KOVO_GATE_UNIT_CONSULT=latched'))
+  assert.match(say[0]!, /^GATE_UNIT_CACHE_UNSOUND consult=latched reason=full_sweep_overdue /)
+})

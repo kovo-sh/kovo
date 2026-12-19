@@ -225,9 +225,11 @@ const MINTS: Readonly<Record<ProveMintKind, SdkMintSpec>> = {
     optsRequired: false,
     returns: 'KovoMintHandle',
     doc:
-      'Host-tracked `browser_exec` sink nonce: plant the handle in the payload (kovo.http), then arm a ' +
-      "`kovo.browser.visit` / `session` with `{ attestationNonce: handle, role: 'probe' }` plus a same-page " +
-      "clean-twin visit armed with the same handle (`{ attestationNonce: handle, role: 'control' }`).",
+      'Host-tracked `browser_exec` sink nonce: the writer plants a payload executing the handle (`user.fetch`); a ' +
+      'page a DIFFERENT persona opens with `newPage()` after the mint is auto-armed with it (popups included), and ' +
+      'its clean `goto` of the rendering page is the probe; the host renders the pre-write clean twin itself. A ' +
+      '`route`, or the nonce in its URL or typed values, voids the witness. An attested `kovo.browser.visit` ' +
+      "(`{ attestationNonce: handle, role: 'probe' | 'control' }`) also works.",
   },
 }
 

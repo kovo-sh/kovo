@@ -912,7 +912,6 @@ SKIP_WHY=""; FAST_SKIP_WHY=""
 gate_t0="$(date +%s)"
 fail=0
 step() { printf '\n== %s\n' "$1"; }
-run() { step "$1"; shift; if "$@"; then :; else echo "FAILED: $1" >&2; fail=1; fi; }
 
 # Phase report rows: `status<TAB>seconds<TAB>label<TAB>log`. FAIL / ABORTED / KILLED / INFRA are failures. Gate exit:
 # 1 on any real failure (fail=1); else 75 (EX_TEMPFAIL, re-gate) on an INFRA fault or a fail-fast victim; else 0.
@@ -1420,7 +1419,7 @@ phase_status() {
   echo "worker-gate: phase rc classifier failed (rc $1); the non-zero phase counts as FAIL" >&2; echo FAIL
 }
 # phase_verdict <label> <log> <t> <what> <rc-token>...: report the worst token (FAIL > INFRA > ABORTED > PASS); 0 iff PASS.
-# Only FAIL blames (fail=1); INFRA / ABORTED re-gate (exit 75). Guarded by tests/merge-infra-verdict-guard.test.ts.
+# Only FAIL blames (fail=1); INFRA / ABORTED re-gate (exit 75). Guarded by tests/merge-shell-verdict-guard.test.ts.
 phase_verdict() {
   local label="$1" log="$2" tf="$3" what="$4" status=PASS tok s; shift 4
   for tok in "$@"; do
@@ -1544,12 +1543,14 @@ if (( ${#SLICE_ARGS[@]} > 0 && (fail != 0 || GATE_INFRA == 1 || GATE_SECONDARY =
   step "targeted slice"
   echo "skipped (fail-fast: gate already failed)"
 elif (( ${#SLICE_ARGS[@]} > 0 )); then
+  step "targeted slice"
   slice_t="$GATE_LOG_DIR/slice.t"
-  pre_fail=$fail
   _st="$EPOCHREALTIME"
-  run "targeted slice" bash scripts/bench-slice.sh "${SLICE_ARGS[@]}"
+  slice_rc=0
+  bash scripts/bench-slice.sh "${SLICE_ARGS[@]}" || slice_rc=$?
   printf '%s %s\n' "$_st" "$EPOCHREALTIME" >"$slice_t"
-  phase_record "$([[ $fail -eq $pre_fail ]] && echo PASS || echo FAIL)" "targeted slice (bench-slice.sh)" "" "$slice_t"
+  phase_verdict "targeted slice (bench-slice.sh)" "" "$slice_t" \
+    "targeted slice (bench-slice.sh exit ${slice_rc})" "$slice_rc" || true
 else
   step "targeted slice"
   echo "skipped (pass --app <app> [--class <class>] to include it)"
@@ -1571,13 +1572,12 @@ if (( FULL == 1 && (fail != 0 || GATE_INFRA == 1 || GATE_SECONDARY == 1) )); the
   echo "skipped (fail-fast: gate already failed)"
 elif (( FULL == 1 )); then
   step "full release gate"
-  pre_fail=$fail
   _st="$EPOCHREALTIME"
   full_rc=0
   run_full_release_gate || full_rc=$?
-  (( full_rc == 0 )) || { echo "FAILED: full gate (reverify-v5.sh --full exit $full_rc)" >&2; fail=1; }
   printf '%s %s\n' "$_st" "$EPOCHREALTIME" >"$GATE_LOG_DIR/full.t"
-  phase_record "$([[ $fail -eq $pre_fail ]] && echo PASS || echo FAIL)" "full release gate (reverify-v5.sh --full)" "" "$GATE_LOG_DIR/full.t"
+  phase_verdict "full release gate (reverify-v5.sh --full)" "" "$GATE_LOG_DIR/full.t" \
+    "full gate (reverify-v5.sh --full exit ${full_rc})" "$full_rc" || true
 fi
 
 phase_summary

@@ -11,7 +11,10 @@
  * verdict untouched, so the graph never buys recall. Baseline ids (no wire mint) and credential-free probes (no prober
  * principal) carry no node the graph can refute. OB-W2A: the node's scope-anchor claims come from host custody
  * (`resolveObjectBindingLegs`: nested-entity, PRG / HTML, earlier parent mint and binding-ledger containment legs); the
- * graph verifies them, and its refuting code is decided before any anchor is read.
+ * graph verifies them, and its refuting code is decided before any anchor is read. OB-W2A prep 5: the pure selector
+ * (`selectBoundObjectLeg`) resolves the legacy node's own leg: its anchors, and its own owner mint when the legacy chain
+ * promoted an ancestor minted earlier than the anchor (the graph then replays that node at its true mint). A selected
+ * owner mint first-sights as the owner's server mint, so it never adds a refutation: the polarity stays refutation-only.
  *
  * k2 module: every k3 oracle primitive it reads (the canary's anchor binding, `tenancy-created-id.ts`'s own-ID alias,
  * `tenancy-location-id.ts`'s transcript seal) arrives through the required `VictimNodePort`, so no oracle edge enters
@@ -26,7 +29,7 @@ import { hostTenantHandle, objectBindingKey, victimPrivateObjectHandle } from '.
 import type { PrincipalCustodyKey } from './first-sight.ts'
 import type { AddressRequest } from './object-address-planes.ts'
 import { resolveObjectBindingGraph } from './object-binding-graph.ts'
-import { resolveObjectBindingLegs } from './object-binding-legs.ts'
+import { selectBoundObjectLeg } from './object-binding-legs.ts'
 import type {
   BindingExchange,
   EffectClaim,
@@ -221,7 +224,7 @@ function graphRefutation(
   if (ledger.length !== rows.length || probeRow === null || mintRow === null || effect === null)
     return null
   const hostIds = factIdsByHostId([...c.pending, ...(input.transcript ?? [])])
-  const anchors = resolveObjectBindingLegs({
+  const leg = selectBoundObjectLeg({
     view,
     ledger,
     probe: probeRow,
@@ -239,6 +242,12 @@ function graphRefutation(
       return fact === undefined || fact === null ? null : refOf(fact)
     },
   })
+  // The graph replays the legacy-bound node only: a selection of another object (a promoted container the legacy chain
+  // did not bind) or a veto leaves the node at its legacy mint with no claims; the refuting code precedes every claim.
+  const replay =
+    leg.kind === 'selected' && leg.node === mintedId && leg.nodeMint !== null
+      ? { mint: leg.nodeMint, anchors: leg.anchors }
+      : { mint: mintRow, anchors: [] }
   const verdict = resolveObjectBindingGraph({
     view,
     ledger,
@@ -247,12 +256,12 @@ function graphRefutation(
     // The graph never reads a wire-created node's slot role; the id is the legacy-bound victim id.
     origin: {
       kind: 'wire_created',
-      mintRef: mintRow.ref,
+      mintRef: replay.mint.ref,
       slot: { plane: 'body_json', slotPath: '' },
       mintedId,
     },
     canary: input.victimCanary,
-    anchors,
+    anchors: replay.anchors,
     effect,
     // Refutation polarity only: a share flag can never turn a graph rejection into a refutation.
     isShareFlag: () => false,

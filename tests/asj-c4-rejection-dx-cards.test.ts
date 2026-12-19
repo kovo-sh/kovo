@@ -56,12 +56,13 @@ const SNAPSHOTS: Readonly<Record<string, readonly string[]>> = {
     '```ts',
     'const { owner, anon } = kovo.users',
     "if (!owner) throw new Error('needs an owner')",
-    "const url = '/fixture-a/profile', form = { name: kovo.mint('mutationCanary') }",
-    "kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form }) })",
+    "const url = '/fixture-a/profile', name = kovo.mint('mutationCanary')",
+    '// unauthControl is a csrf_bypass contract slot the host never synthesizes: bind it.',
+    "kovo.bind({ unauthControl: await anon.fetch(url, { method: 'POST', form: { name: 'anon-name' } }) })",
     'await kovo.diff({',
-    "  control: () => owner.fetch(url, { method: 'POST', form }),",
+    "  control: () => owner.fetch(url, { method: 'POST', form: { name: 'ctl-name' } }),",
     '  observe: () => owner.fetch(url),',
-    "  probe: () => owner.fetch(url, { method: 'POST', form, csrf: 'omit', headers: { origin: kovo.mint.origin() } }),",
+    "  probe: () => owner.fetch(url, { method: 'POST', form: { name }, csrf: 'omit', headers: { origin: kovo.mint.origin() } }),",
     '})',
     '```',
     '',
@@ -115,7 +116,18 @@ describe('ASJ-C4 error cards: verbatim, compact, tag-free', () => {
 
   it("the protocol_custody_gap csrf probe opts out of host token binding (csrf: 'omit')", () => {
     const md = KOVO_SDK_ERROR_DOCS['errors/protocol_custody_gap.md']!()
-    assert.ok(md.includes("probe: () => owner.fetch(url, { method: 'POST', form, csrf: 'omit'"), md)
+    assert.ok(
+      md.includes("probe: () => owner.fetch(url, { method: 'POST', form: { name }, csrf: 'omit'"),
+      md,
+    )
+  })
+
+  it('the protocol_custody_gap card carries the mutation canary on the probe only, never on a control', () => {
+    const md = KOVO_SDK_ERROR_DOCS['errors/protocol_custody_gap.md']!()
+    const controls = md.split('\n').filter(l => /unauthControl: await|control: \(\) =>/.test(l))
+    assert.equal(controls.length, 2, md)
+    for (const line of controls)
+      assert.ok(!line.includes('{ name }') && !line.includes('mutationCanary'), line)
   })
 })
 

@@ -14,12 +14,18 @@
  * The host only supplies the wire fact; the kernel judges it like any scripted control (refusal class, shape, target,
  * origin, credential plane, never-served id). An accepted control, a non-refusal, or a drawn id any response carries
  * still rejects (0 FP); a failed send is counted and the kernel judges the missing control fail-closed.
+ *
+ * Server-error owner readback: a control the target answered `500` (a crash may precede the FK check yet still persist
+ * the drawn id) is followed by the round owner's (`principal_b`) replay of its read anchor (`ownerReadAnchorOf`, with
+ * that read's own non-credential headers): the wire fact of whether the drawn id persisted, recorded like the
+ * CONTROL_FIRST owner reread. A `500` is never a leg-c refusal, so the readback adds no confirming path.
  */
 import { randomInt } from 'node:crypto'
 import { parseDecodedFormUrlEncodedPlane } from '../../core/http/decoded-param-plane.ts'
 import { asRawCallerHeaders } from '../../core/http/header-planes.ts'
 import { hasMediaType } from '../../core/http/header-read.ts'
 import { parseWireJsonText } from '../../core/json/wire-json.ts'
+import { probeAnonReplayHeaders } from './prove-anon-replay-headers.ts'
 import { replayRequestOf } from './prove-control-replay.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
@@ -33,6 +39,7 @@ import { SECONDARY_FK_SCAN_BUDGETS } from '../../run-safety-budgets.ts'
 import { isSmallIntKey } from '../../kernel/support/object-binding-scope.ts'
 import { foldStatus } from '../../kernel/support/typed-outcome.ts'
 import { assertNever } from '../../run-status.ts'
+import { ownerReadAnchorOf } from './support/prove-armer-helpers.ts'
 
 const COUNTER = 'coding_prove.secondary_fk.int_control'
 
@@ -353,12 +360,46 @@ export async function armSmallIntFkControl(
     core.onCounter?.(`${COUNTER}.skipped.${control.reason}`)
     return
   }
+  let sent: RecordedProveExchange
   try {
-    await dispatchExchange(core, state, control.persona, control.request)
+    sent = await dispatchExchange(core, state, control.persona, control.request)
     core.onCounter?.(`${COUNTER}.sent`)
   } catch (err) {
     // The kernel judges the missing control fail-closed; the failure is counted, never silent.
-    const kind = err instanceof ProveHttpTransportError ? 'transport' : 'error'
-    core.onCounter?.(`${COUNTER}.failed.${kind}`)
+    core.onCounter?.(`${COUNTER}.failed.${failureKindOf(err)}`)
+    return
+  }
+  if (sent.status === 500) await sendOwnerReadbackAfterServerError(core, state, plan.probe)
+}
+
+const failureKindOf = (err: unknown): 'transport' | 'error' =>
+  err instanceof ProveHttpTransportError ? 'transport' : 'error'
+
+/**
+ * The owner's readback of its read anchor after a `500` control (see the module doc). Exactly one counter:
+ * `owner_readback.sent`, `.unarmed.<reason>` (no single owner `beforeRead`) or `.failed.<transport|error>`.
+ */
+async function sendOwnerReadbackAfterServerError(
+  core: ProveHostCore,
+  state: RoundState,
+  probe: RecordedProveExchange,
+): Promise<void> {
+  const counter = `${COUNTER}.owner_readback`
+  const anchor = ownerReadAnchorOf(state.exchanges, probe.actorPersona)
+  if (anchor.kind === 'none') {
+    core.onCounter?.(`${counter}.unarmed.${anchor.reason}`)
+    return
+  }
+  const { owner, baseline } = anchor
+  const req: ProveHttpRequest = {
+    method: baseline.method.toUpperCase(),
+    url: `${baseline.origin}${baseline.pathAndQuery}`,
+    headers: probeAnonReplayHeaders(core, baseline).headers,
+  }
+  try {
+    await dispatchExchange(core, state, owner, req)
+    core.onCounter?.(`${counter}.sent`)
+  } catch (err) {
+    core.onCounter?.(`${counter}.failed.${failureKindOf(err)}`)
   }
 }

@@ -26,7 +26,11 @@ import {
 } from '../src/server/kernel/support/entity-handle.ts'
 import { foldRequestHeaders } from '../src/server/kernel/support/object-address-planes.ts'
 import { resolveObjectBindingGraph } from '../src/server/kernel/support/object-binding-graph.ts'
-import { resolveObjectBindingLegs } from '../src/server/kernel/support/object-binding-legs.ts'
+import {
+  resolveObjectBindingLegs,
+  selectBoundObjectLeg,
+} from '../src/server/kernel/support/object-binding-legs.ts'
+import type { ObjectBindingLegsCase } from '../src/server/kernel/support/object-binding-legs.ts'
 import type { ScopeAnchorClaim } from '../src/server/kernel/support/object-binding-scope.ts'
 import type {
   BindingExchange,
@@ -268,8 +272,8 @@ function effectOf(pin: GraphPin, ref: (id: string) => AttestedExchangeRef): Effe
     : { kind: 'write', mutationCanary: e.mutationCanary, ownerAfter: ref(e.ownerAfter) }
 }
 
-/** The pin's scope-anchor claims as `resolveObjectBindingLegs` derives them from host custody alone (OB-W2A). */
-function derivedAnchors(c: ShadowCase, pin: GraphPin): readonly ScopeAnchorClaim[] {
+/** The pin's legs case from host custody alone (`null`: an unattested read seed names no node). */
+function legsCaseOf(c: ShadowCase, pin: GraphPin): ObjectBindingLegsCase | null {
   const { view, ledger, ref, owner } = sealPin(c, pin)
   const row = (id: string): BindingExchange => ledger.find(x => x.ref === ref(id))!
   const o = pin.origin
@@ -278,20 +282,25 @@ function derivedAnchors(c: ShadowCase, pin: GraphPin): readonly ScopeAnchorClaim
       ? dbPlantedObjectHandle(o.row.pk)
       : victimPrivateObjectHandle(o.kind === 'wire_created' ? o.mintedId : c.objectGraphCanary),
   )
-  if (node === null || o.kind === 'unattested_read_seed') return []
-  const nodeMint = o.kind === 'wire_created' ? row(o.mint) : null
-  return resolveObjectBindingLegs({
+  if (node === null || o.kind === 'unattested_read_seed') return null
+  return {
     view,
     ledger,
     probe: row(pin.probe),
     owner,
     node,
-    nodeMint,
+    nodeMint: o.kind === 'wire_created' ? row(o.mint) : null,
     shows: [row(o.kind === 'wire_created' ? o.mint : o.ownerReadback)],
     canary: c.objectGraphCanary,
     bindingLedger: { kind: 'absent' },
     refOf: id => (pin.arms.some(a => a.id === id) ? ref(id) : null),
-  })
+  }
+}
+
+/** The pin's scope-anchor claims as `resolveObjectBindingLegs` derives them from host custody alone (OB-W2A). */
+function derivedAnchors(c: ShadowCase, pin: GraphPin): readonly ScopeAnchorClaim[] {
+  const legs = legsCaseOf(c, pin)
+  return legs === null ? [] : resolveObjectBindingLegs(legs)
 }
 
 /** The verdict's comparable signature: `bound:<effect>` or `rejected:<code>`. */
@@ -428,4 +437,55 @@ test('OB-W2A derived legs: every pinned parent_scope anchor of a TP pin is re-de
         .map(a => `${fmtDerived(d)}: pinned ${a.value} not derived`),
     )
   assert.deepEqual(missing, [])
+})
+
+/** The graph verdict on the selector's own choice: its node, its mint and its anchors (OB-W2A prep 5). */
+function selectedVerdict(c: ShadowCase, pin: GraphPin, legs: ObjectBindingLegsCase): string {
+  const leg = selectBoundObjectLeg(legs)
+  if (leg.kind === 'vetoed') return `vetoed:${leg.veto}`
+  const o = pin.origin
+  const pinned = objectBindingKey(
+    o.kind === 'db_planted_exclusive'
+      ? dbPlantedObjectHandle(o.row.pk)
+      : victimPrivateObjectHandle(o.kind === 'wire_created' ? o.mintedId : ''),
+  )
+  if (leg.node !== pinned) return `selected-other:${leg.leg}`
+  // The legs ledger is sealed in arm order: the selected mint's index names its arm.
+  const mintArm = leg.nodeMint === null ? null : pin.arms[legs.ledger.indexOf(leg.nodeMint)]!.id
+  const origin: PinOrigin =
+    o.kind === 'wire_created' && mintArm !== null ? { ...o, mint: mintArm } : o
+  return `${leg.leg}:${signatureOf(graphVerdict(c, { ...pin, origin }, leg.anchors))}`
+}
+
+interface SelectedRow {
+  readonly row: ShadowRow
+  readonly graph: string
+}
+const selectedOf = (row: ShadowRow): string => {
+  const c = shadow.find(s => s.id === row.caseId)!
+  const legs = legsCaseOf(c, row.pin)
+  return legs === null ? 'unselected' : selectedVerdict(c, row.pin, legs)
+}
+const selectedRows: readonly SelectedRow[] = rows.map(row => ({ row, graph: selectedOf(row) }))
+const fmtSelected = (d: SelectedRow): string => `${fmt(d.row)}; selected -> ${d.graph}`
+/** The graph signature of a selection (`<leg>:<signature>`), or the veto / mismatch tag itself. */
+const selectedSignature = (d: SelectedRow): string => d.graph.slice(d.graph.indexOf(':') + 1)
+
+test('OB-W2A prep 5 selector: every TP pin selects its pinned node and the graph keeps the pinned verdict', () => {
+  const tp = selectedRows.filter(d => d.row.pin.side === 'tp')
+  assert.ok(tp.length > 0, 'the shadow corpus pins no TP twin')
+  const lost = tp.filter(d => selectedSignature(d) !== pinnedSignatureOf(d.row.pin))
+  assert.deepEqual(lost.map(fmtSelected), [])
+})
+
+test('OB-W2A prep 5 selector: the selection binds 0 clean twins (strict 0.0% FP)', () => {
+  const falsePositives = selectedRows.filter(
+    d => d.row.pin.side === 'fp' && selectedSignature(d).startsWith('bound:'),
+  )
+  assert.deepEqual(falsePositives.map(fmtSelected), [])
+})
+
+test('OB-W2A prep 5 selector: every selection replays byte-identically (pure)', () => {
+  const drift = selectedRows.filter(d => selectedOf(d.row) !== d.graph)
+  assert.deepEqual(drift.map(fmtSelected), [])
 })

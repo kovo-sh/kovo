@@ -37,6 +37,11 @@ export function principalsProvablyDistinct(
   if ((xfp && xfp === yfp) || parity === 'same') return false
   return (xfp !== '' && yfp !== '') || parity === 'distinct'
 }
+/** Proven principal sameness / distinctness between two sealed facts (never defaulted from an absent plane). */
+export interface PrincipalRelation {
+  readonly same: (f: FactExchange, g: FactExchange) => boolean
+  readonly distinct: (f: FactExchange, g: FactExchange) => boolean
+}
 
 /**
  * R3-05: `x` (sealed as `f`) is read by a named non-anonymous principal other than the prober `probe` (sealed as `pf`):

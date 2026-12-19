@@ -27,7 +27,6 @@ import { after, test } from 'node:test'
 
 import { gateToolchain } from '../scripts/lib/gate-tree-cache.mts'
 import {
-  ENTRY_VERSION,
   gateUnitCustodyDir,
   gateUnitRoleOfLane,
   lookupReplica,
@@ -46,6 +45,7 @@ import {
   takeRemoteGateUnitLine,
 } from '../scripts/lib/remote-gate-memo.mts'
 import { entries, PATH, twin, writeUnitTracer } from './helpers/gate-unit-tracer-fixture.ts'
+import { commitCheckout, pulledBody } from './helpers/gate-unit-store-fixture.ts'
 
 const scratch = mkdtempSync(join(tmpdir(), 'gate-unit-s2b-twins-'))
 after(() => rmSync(scratch, { recursive: true, force: true }))
@@ -169,7 +169,12 @@ test('kernel: a kernel-manifest read is fresh bedrock, never cached, scored agai
 
 const storeScratch = join(scratch, 'store')
 const repo = join(storeScratch, 'repo')
-mkdirSync(repo, { recursive: true })
+/** The checkout every node gates (`app-a`): the unit tracer (type-stripped once), the unit, its fixture. */
+const tracer = writeUnitTracer(join(repo, 'scripts', 'lib'))
+const { sha, tree } = commitCheckout(repo, {
+  'unit.mjs': `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
+  'fixture.json': '{"a":1}',
+})
 const toolchain = gateToolchain(repo)
 
 let n = 0
@@ -184,22 +189,15 @@ function coordinator() {
 
 const hex = (c: string) => c.repeat(64)
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex')
-/** A node PASS body as Slice 1 writes it. */
-function body(producer: object, over: Record<string, unknown> = {}) {
-  return JSON.stringify({
-    v: ENTRY_VERSION,
-    verdict: 'PASS',
-    unit: 'test:tests/a.test.ts',
-    key: hex('a'),
-    index: hex('b'),
-    toolchain,
-    producer,
-    reads: [{ kind: 'absent', path: 'x.json' }],
-    cpuMs: 7,
-    recordedAt: '2026-12-19T00:00:00.000Z',
-    ...over,
-  })
-}
+/** A node PASS body as a dispatched gate on `repo` @ `sha` records it. */
+const body = (producer: Record<string, unknown>, over: Record<string, unknown> = {}) =>
+  pulledBody(repo, sha, producer, over)
+const harness = (JSON.parse(body({ kind: 'local' })) as { harness: { digest: string } }).harness
+  .digest
+const nonceOf = (seedLines: readonly string[]) =>
+  seedLines.find(l => l.startsWith('GATE_UNIT_NONCE='))!.slice("GATE_UNIT_NONCE='".length, -1)
+const framed = (nonce: string, json: string) =>
+  `${REMOTE_GATE_UNIT_MARKER}${nonce}:${Buffer.from(json).toString('base64')}`
 const merge = (runId: string) => ({ kind: 'dispatched', runId, role: 'merge' })
 const records = (root: string) =>
   existsSync(root)
@@ -211,7 +209,7 @@ const records = (root: string) =>
 test('forged MAC: a tampered record is rejected (reason=mac), a corrupt one is unreadable; neither is seeded', () => {
   const c = coordinator()
   c.store.recordDispatch('run-1', 'merge')
-  assert.equal(c.store.admit(body(merge('run-1'))), 'installed')
+  assert.equal(c.store.admit(body(merge('run-1')), sha), 'installed')
   const [rec] = records(c.store.root)
   assert.ok(rec)
   const path = join(c.store.root, rec)
@@ -242,31 +240,33 @@ test('forged MAC: a tampered record is rejected (reason=mac), a corrupt one is u
 test('foreign runId: only a dispatch-ledger run under its ledger role is admitted (fail closed)', () => {
   const c = coordinator()
   c.store.recordDispatch('run-2', 'pre-enqueue')
-  assert.equal(c.store.admit(body(merge('run-foreign'))), 'producer')
+  assert.equal(c.store.admit(body(merge('run-foreign')), sha), 'producer')
   assert.match(
     c.lines.at(-1)!,
     /^GATE_UNIT_REJECT reason=producer entry=pull run=run-foreign role=merge ledger=absent$/,
   )
   assert.equal(
-    c.store.admit(body(merge('run-2'))),
+    c.store.admit(body(merge('run-2')), sha),
     'producer',
     'claimed role differs from the ledger role',
   )
-  assert.equal(c.store.admit(body({ kind: 'local' })), 'producer')
-  assert.equal(c.store.admit(body(merge('run-2'), { v: 'gate-unit-v1' })), 'unrecognized')
-  assert.equal(c.store.admit('{"v":'), 'unreadable')
+  assert.equal(c.store.admit(body({ kind: 'local' }), sha), 'producer')
+  assert.equal(c.store.admit(body(merge('run-2'), { v: 'gate-unit-v1' }), sha), 'unrecognized')
+  assert.equal(c.store.admit('{"v":', sha), 'unreadable')
   assert.deepEqual(records(c.store.root), [])
   assert.equal(
-    c.store.admit(body({ kind: 'dispatched', runId: 'run-2', role: 'pre-enqueue' })),
+    c.store.admit(body({ kind: 'dispatched', runId: 'run-2', role: 'pre-enqueue' }), sha),
     'installed',
   )
   assert.equal(records(c.store.root).length, 1)
-  // The stderr hook: a marker line is admitted, any other line is not a unit line.
-  assert.equal(
-    takeRemoteGateUnitLine(`${REMOTE_GATE_UNIT_MARKER}${body(merge('nope'))}`, c.store),
-    'producer',
-  )
-  assert.equal(takeRemoteGateUnitLine('worker-gate: PASS', c.store), null)
+  // The stderr hook: only a line carrying the run's nonce is an entry; a bare marker line is a spoof.
+  const nonce = 'ab'.repeat(16)
+  const json = body(merge('nope'))
+  assert.deepEqual(takeRemoteGateUnitLine(framed(nonce, json), nonce), { kind: 'entry', json })
+  assert.deepEqual(takeRemoteGateUnitLine(`${REMOTE_GATE_UNIT_MARKER}${json}`, nonce), {
+    kind: 'spoofed',
+  })
+  assert.deepEqual(takeRemoteGateUnitLine('worker-gate: PASS', nonce), { kind: 'other' })
 })
 
 test('key custody: mode 0600 outside the repo; a widened key or a key dir inside the repo fails closed', () => {
@@ -290,6 +290,7 @@ test('key custody: mode 0600 outside the repo; a widened key or a key dir inside
     role: 'merge',
     runId: 'run-3',
     repoDir: repo,
+    targetSha: sha,
     env: inside,
     log: l => lines.push(l),
   })
@@ -310,7 +311,7 @@ test('toolchain skew: a replica recorded under another node reports miss reason=
   const skewed = JSON.parse(body(merge('run-4'), { toolchain: { ...toolchain, node: 'v0.0.0' } }))
   writeFileSync(join(dir, `${hex('d')}.json`), JSON.stringify({ body: skewed, mac: hex('e') }))
   const lines: string[] = []
-  const want = { unit: 'test:tests/a.test.ts', key: hex('a'), toolchain }
+  const want = { unit: 'test:tests/a.test.ts', key: hex('a'), toolchain, harness }
   assert.deepEqual(
     lookupReplica(dir, want, l => lines.push(l)),
     { kind: 'skew', reason: 'toolchain:node' },
@@ -324,14 +325,6 @@ test('toolchain skew: a replica recorded under another node reports miss reason=
   lookupReplica(dir, want, l => lines.push(l))
   assert.match(lines.at(-1)!, /^GATE_UNIT_REJECT reason=unreadable /)
 })
-
-/** The checkout every node gates (`app-a`): the unit tracer (type-stripped once), the unit, its fixture. */
-const tracer = writeUnitTracer(join(repo, 'scripts', 'lib'))
-writeFileSync(
-  join(repo, 'unit.mjs'),
-  `import { readFileSync } from 'node:fs'\nreadFileSync('fixture.json', 'utf8')\n`,
-)
-writeFileSync(join(repo, 'fixture.json'), '{"a":1}')
 
 /** One node gate: a shadow session as the gate script's env sets it (producer, node cache) over one traced unit. */
 function runNode(name: string, producer: string) {
@@ -364,10 +357,10 @@ function runNode(name: string, producer: string) {
   const r = runTracedUnit(u, run)
   assert.equal(r.status, 0, lines.join('\n'))
   const store = join(cache, 'gate-unit-cache')
-  // What `remoteGateUnitPullLines` prints after the gate (its real sh runs in tests/remote-gate-memo.test.ts).
+  // What `remoteGateUnitPullLines` prints after the gate is each file nonce-framed (real sh: remote-gate-memo.test.ts).
   const pulled = readdirSync(store)
     .filter(f => /^[0-9a-f]{64}\.json$/.test(f))
-    .map(f => `${REMOTE_GATE_UNIT_MARKER}${readFileSync(join(store, f), 'utf8')}`)
+    .map(f => readFileSync(join(store, f), 'utf8').trim())
   return { lookup: r.lookup, lines, store, pulled }
 }
 
@@ -375,7 +368,14 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   const c = coordinator()
   const say: string[] = []
   const open = (role: 'merge' | 'pre-enqueue', runId: string) =>
-    openRemoteGateUnit({ role, runId, repoDir: repo, env: c.env, log: l => say.push(l) })
+    openRemoteGateUnit({
+      role,
+      runId,
+      repoDir: repo,
+      targetSha: sha,
+      env: c.env,
+      log: l => say.push(l),
+    })
   const first = open('merge', 'run-a')
   assert.ok(first, say.join('\n'))
   assert.ok(first.seedLines.includes('export KOVO_GATE_UNIT_CACHE=shadow'))
@@ -383,13 +383,18 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   const a = runNode('node-a', 'merge:run-a')
   assert.deepEqual(a.lookup, { would: 'miss', reason: 'no_entry' })
   assert.equal(a.pulled.length, 1)
-  const pass = JSON.parse(a.pulled[0]!.slice(REMOTE_GATE_UNIT_MARKER.length))
-  assert.deepEqual(pass.producer, { kind: 'dispatched', runId: 'run-a', role: 'merge' })
+  const pass = JSON.parse(a.pulled[0]!)
+  assert.deepEqual(pass.producer, { kind: 'dispatched', runId: 'run-a', role: 'merge', tree })
   assert.equal(pass.index, unitIndexDigest('rt:unit', 'unit.mjs', sha256('')))
   assert.deepEqual(pass.toolchain, toolchain)
-  assert.equal(first.take(a.pulled[0]!), true)
+  assert.equal(pass.runtime.node, process.version, 'the traced root reported its own runtime')
+  assert.ok(
+    pass.reads.some((r: { kind: string }) => r.kind === 'blob'),
+    'tracked reads verify as blobs',
+  )
+  assert.equal(first.take(framed(nonceOf(first.seedLines), a.pulled[0]!)), true)
   assert.equal(first.take('unrelated'), false)
-  assert.equal(first.summary(), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')
+  assert.equal(first.settle(0), 'GATE_UNIT_TRANSPORT role=merge run=run-a shipped=0 pulled=1')
 
   const second = open('pre-enqueue', 'run-b')
   assert.ok(second)
@@ -405,12 +410,11 @@ test('seed / pull round trip: a node PASS rides back signed and is a replica hit
   const b = runNode('node-b', 'pre-enqueue:run-b')
   assert.equal(b.lookup.would, 'hit', b.lines.join('\n'))
   // node-b re-records the PASS under run-b: admitted under its own ledger role, one more signed record.
-  assert.equal(second.take(b.pulled[0]!), true)
-  assert.equal(records(c.store.root).length, 2)
+  assert.equal(second.take(framed(nonceOf(second.seedLines), b.pulled[0]!)), true)
   // A PASS claiming a run the coordinator never dispatched is rejected, never signed.
   const forged = runNode('node-c', 'merge:run-never-dispatched')
-  assert.equal(second.take(forged.pulled[0]!), true)
-  assert.match(second.summary(), /pulled=1 rejected=\[producer\]$/)
+  assert.equal(second.take(framed(nonceOf(second.seedLines), forged.pulled[0]!)), true)
+  assert.match(second.settle(0), /pulled=1 rejected=\[producer\]$/)
   assert.equal(records(c.store.root).length, 2)
   assert.match(
     say.at(-1)!,

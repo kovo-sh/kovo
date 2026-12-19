@@ -1,8 +1,9 @@
 /**
  * Cross-site browser settlement (`layer: verify`): judges the host-sealed Mode 2 recordings `kovo.crossSite(routes?)`
  * captures in a round (`boundary/browser/cross-site-browser-session.ts`) through the untouched browser-stack kernel
- * oracle `evaluateBrowserCsrf`, and implements the `browser_csrf` route's round settlement (the terminal arm's
- * per-oracle handler, never a new settlement arm).
+ * oracles `evaluateBrowserCsrf` and `evaluateBrowserClickjacking` (`prove-cross-site-clickjacking.ts`), and implements
+ * the `browser_csrf` and `browser_clickjacking` routes' round settlement (the terminal arm's per-oracle handler, never
+ * a new settlement arm).
  *
  * Kernel input: the recording's facts verbatim (victim custody + sealed CDP exchange + host-stamped readbacks, and the
  * credential-free twin as `unauthTwin`). The session cookie is never chosen by the script: each persona cookie whose
@@ -22,7 +23,12 @@ import type {
   CrossSiteWireExchange,
 } from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
+import { spec as BROWSER_CLICKJACKING_ROUTE } from './oracles/browser_clickjacking.route.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
+import {
+  judgeCrossSiteClickjacking,
+  type CrossSiteClickjackingRecord,
+} from './prove-cross-site-clickjacking.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
 import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
@@ -40,6 +46,11 @@ const STAGE = BROWSER_CSRF_ORACLE
 const HINT =
   'Open one kovo.crossSite(routes?) origin and run kovo.diff({ observe, control, probe }) where control opens ' +
   'xs.newPage(anon), probe opens xs.newPage(owner), and observe reads the victim state.'
+const BROWSER_CLICKJACKING_ORACLE = BROWSER_CLICKJACKING_ROUTE.route[0]
+const CLICKJACKING_HINT =
+  'Open one kovo.crossSite(routes?) origin framing the target in an <iframe> and run kovo.diff({ observe, control, ' +
+  'probe }) where control opens xs.newPage(anon) and probe opens xs.newPage(owner), each clicking the framed control ' +
+  'once, and observe reads the victim state.'
 
 export interface CrossSiteStateReadback {
   readonly lossless: boolean
@@ -85,6 +96,20 @@ export type CrossSiteRoundRecord =
       readonly readbackExchangeIds: readonly string[]
     }
 
+/** One `kovo.diff` framed-click recording (complete record or an explicit fail-closed gap). */
+export type CrossSiteClickjackingRoundRecord =
+  | {
+      readonly kind: 'recorded'
+      readonly record: CrossSiteClickjackingRecord
+      readonly readbackExchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'incomplete'
+      readonly reasonCode: string
+      readonly reason: string
+      readonly readbackExchangeIds: readonly string[]
+    }
+
 /** The host's judgement of one recording (the kernel's oracle / code / reason, relayed unchanged). */
 export interface CrossSiteJudgement {
   readonly oracle: 'browser_csrf'
@@ -98,6 +123,7 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
 const exchangeHostSpans = new WeakMap<RecordedProveExchange, CrossSiteHostSpan>()
 const roundRecords = new WeakMap<RoundState, CrossSiteRoundRecord[]>()
 const roundPages = new WeakMap<RoundState, CrossSitePageRecord[]>()
+const roundClickjackingRecords = new WeakMap<RoundState, CrossSiteClickjackingRoundRecord[]>()
 
 /** Stamp a brokered round exchange with its host-clock span (`crossSiteHostNow()`). */
 export function recordExchangeHostSpan(
@@ -126,6 +152,84 @@ export function recordCrossSiteRound(state: RoundState, entry: CrossSiteRoundRec
   if (known !== undefined) return void known.push(entry)
   roundRecords.set(state, [entry])
   state.deferred.push(() => roundRecords.delete(state))
+}
+
+/** Keep one `kovo.diff` cross-site call's framed-click recording for round settlement (dropped on round teardown). */
+export function recordCrossSiteClickjackingRound(
+  state: RoundState,
+  input: Parameters<typeof buildCrossSiteClickjackingRecord>[0],
+): void {
+  const entry = buildCrossSiteClickjackingRecord(input)
+  const known = roundClickjackingRecords.get(state)
+  if (known !== undefined) return void known.push(entry)
+  roundClickjackingRecords.set(state, [entry])
+  state.deferred.push(() => roundClickjackingRecords.delete(state))
+}
+
+/** Assemble a framed-click record from one `kovo.diff` cross-site call (the kernel judges every fact it carries). */
+function buildCrossSiteClickjackingRecord(input: {
+  readonly twinBefore: RecordedProveExchange | null
+  readonly twinPages: readonly CrossSitePageRecord[]
+  readonly twinAfter: RecordedProveExchange | null
+  readonly victimBefore: RecordedProveExchange | null
+  readonly preClickStabilityReadback: RecordedProveExchange | null
+  readonly victimPages: readonly CrossSitePageRecord[]
+  readonly victimAfter: RecordedProveExchange | null
+}): CrossSiteClickjackingRoundRecord {
+  const readbackExchangeIds = [
+    input.twinBefore,
+    input.twinAfter,
+    input.victimBefore,
+    input.preClickStabilityReadback,
+    input.victimAfter,
+  ]
+    .filter((e): e is RecordedProveExchange => e !== null)
+    .map(e => e.exchangeId)
+  const incomplete = (reasonCode: string, reason: string): CrossSiteClickjackingRoundRecord => ({
+    kind: 'incomplete',
+    reasonCode,
+    reason,
+    readbackExchangeIds,
+  })
+  const [victimPage, ...extraVictims] = input.victimPages
+  if (victimPage === undefined || extraVictims.length > 0)
+    return incomplete(
+      'cross_site_page_count',
+      `probe arm opened ${input.victimPages.length} cross-site page(s) (expected 1)`,
+    )
+  if (input.twinPages.length > 1)
+    return incomplete(
+      'cross_site_page_count',
+      `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
+    )
+  const twinPage = input.twinPages[0] ?? null
+  if (twinPage !== null && twinPage.origin !== victimPage.origin)
+    return incomplete(
+      'cross_site_origin_mismatch',
+      'control and probe must open pages from the same kovo.crossSite() origin',
+    )
+  const readback = (ex: RecordedProveExchange | null) => (ex === null ? null : readbackOf(ex))
+  const [vb, va] = [readback(input.victimBefore), readback(input.victimAfter)]
+  const [tb, ta] = [readback(input.twinBefore), readback(input.twinAfter)]
+  if (vb === null || va === null || (twinPage !== null && (tb === null || ta === null)))
+    return incomplete(
+      'clickjacking_missing_readbacks',
+      'cross-site framed-click diff requires observe: () => owner.fetch(...) readbacks around both arms',
+    )
+  return {
+    kind: 'recorded',
+    readbackExchangeIds,
+    record: {
+      targetOrigin: victimPage.targetOrigin,
+      embedderOrigin: victimPage.origin,
+      victim: { session: victimPage.session, beforeReadback: vb, afterReadback: va },
+      preClickStabilityReadback: readback(input.preClickStabilityReadback),
+      twin:
+        twinPage === null || tb === null || ta === null
+          ? null
+          : { session: twinPage.session, beforeReadback: tb, afterReadback: ta },
+    },
+  }
 }
 
 function readbackOf(ex: RecordedProveExchange): CrossSiteStateReadback | null {
@@ -372,13 +476,80 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   }
 }
 
-/** True when the round's oracle is the `browser_csrf` route (the terminal arm hands it to this module). */
+/** True when the round's oracle is a cross-site browser-stack route (the terminal arm hands it to this module). */
 export function settlesCrossSite(input: Pick<ProofScriptInput, 'oracle'>): boolean {
-  return resolveOracleRoute(input.oracle)?.canonical === BROWSER_CSRF_ORACLE
+  const canonical = resolveOracleRoute(input.oracle)?.canonical
+  return canonical === BROWSER_CSRF_ORACLE || canonical === BROWSER_CLICKJACKING_ORACLE
+}
+
+/** Settle a cross-site round through its route's kernel oracle (`browser_clickjacking`, else `browser_csrf`). */
+export function settleCrossSiteRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): RoundExecutionResult {
+  return resolveOracleRoute(input.oracle)?.canonical === BROWSER_CLICKJACKING_ORACLE
+    ? settleClickjackingRound(core, state, input)
+    : settleCsrfRound(core, state, input)
+}
+
+/** `browser_clickjacking`: the round's ONE framed-click recording -> `evaluateBrowserClickjacking` (relayed unchanged). */
+function settleClickjackingRound(
+  core: ProveHostCore,
+  state: RoundState,
+  input: ProofScriptInput,
+): RoundExecutionResult {
+  const stage = BROWSER_CLICKJACKING_ORACLE
+  const count = (name: string) => core.onCounter?.(`coding_prove.browser_clickjacking.${name}`)
+  const recorded = roundClickjackingRecords.get(state) ?? []
+  const entry = recorded.length === 1 ? recorded[0]! : null
+  if (entry === null) {
+    count('rejected.cross_site_recording_count')
+    const why = `${recorded.length} cross-site diff recording(s) in the round`
+    const path = inferPathTemplate(input, state.exchanges)
+    return rejectedSettlement(
+      path,
+      'cross_site_recording_count',
+      `${CLICKJACKING_HINT} (${why})`,
+      stage,
+    )
+  }
+  if (entry.kind === 'incomplete') {
+    count(`rejected.${entry.reasonCode}`)
+    const path = inferPathTemplate(input, state.exchanges)
+    return rejectedSettlement(
+      path,
+      entry.reasonCode,
+      `${entry.reason}. ${CLICKJACKING_HINT}`,
+      stage,
+    )
+  }
+  const judged = judgeCrossSiteClickjacking(entry.record)
+  const framedPath = judged.framedUrl === null ? null : URL.parse(judged.framedUrl)?.pathname
+  const path = framedPath ?? inferPathTemplate(input, state.exchanges)
+  if (!judged.confirmed) {
+    count(`rejected.${judged.reasonCode}`)
+    const code = machineCode('custody_oracle_rejected', judged.reasonCode)
+    return rejectedSettlement(path, code, `${judged.reason}. ${CLICKJACKING_HINT}`, stage)
+  }
+  count('confirmed')
+  const { record } = entry
+  return confirmedSettlement(judged.confirmed, path, judged.reasonCode, {
+    oracle: stage,
+    mode: 'browser_clickjacking_framed',
+    vulnClass: 'clickjacking',
+    evidence: {
+      targetOrigin: record.targetOrigin,
+      embedderOrigin: record.embedderOrigin,
+      framedUrl: judged.framedUrl,
+      reason: judged.reason,
+    },
+    exchangeIds: entry.readbackExchangeIds,
+  })
 }
 
 /** `browser_csrf`: the round's ONE cross-site recording -> `evaluateBrowserCsrf` (relayed unchanged). */
-export function settleCrossSiteRound(
+function settleCsrfRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,

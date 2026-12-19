@@ -18,6 +18,7 @@ import type { AttestedObjectId } from '../../../shared/brands.ts'
 import { decodeHtmlAttrPlane } from './html-attr-planes.ts'
 import { prgLocation } from './object-binding-containment.ts'
 import { resolveScopedAddress } from './object-binding-scope.ts'
+import type { ScopedAddress } from './object-binding-scope.ts'
 import { responseTextOf } from './object-binding-types.ts'
 import type { BindingExchange, BindingView } from './object-binding-types.ts'
 import { foldRequestHeaders } from './object-address-planes.ts'
@@ -25,18 +26,15 @@ import { foldRequestHeaders } from './object-address-planes.ts'
 /** The URL-valued HTML attributes that address an object (a link, a form target, an embedded resource). */
 const URL_ATTRS: ReadonlySet<string> = new Set(['href', 'action', 'formaction', 'src'])
 
-/**
- * The folded path slots before `node`'s own path slot in one URI reference `ref` resolved against `base`'s request
- * (same origin only), or `[]` when the reference does not address `node` as exactly one path slot.
- */
-function uriAncestorSlots(
+/** `node`'s ONE path slot in the URI reference `ref` resolved against `base`'s request (same origin only), or `null`. */
+function uriNodeSlot(
   base: BindingExchange,
   ref: string,
   node: AttestedObjectId,
-): readonly string[] {
+): { readonly at: ScopedAddress; readonly depth: number } | null {
   const from = URL.parse(base.request.target, base.origin)
   const url = from === null ? null : URL.parse(ref.trim(), from)
-  if (from === null || url === null || url.origin !== from.origin) return []
+  if (from === null || url === null || url.origin !== from.origin) return null
   const at = resolveScopedAddress(
     {
       method: 'GET',
@@ -48,11 +46,34 @@ function uriAncestorSlots(
     node,
     [],
   )
-  if (at.kind !== 'scoped' || at.target.plane !== 'path') return []
-  const depth = at.target.depth
-  return at.slots.flatMap(s =>
-    s.carrier.plane === 'path' && s.carrier.index < depth ? [s.folded] : [],
+  return at.kind === 'scoped' && at.target.plane === 'path' ? { at, depth: at.target.depth } : null
+}
+
+/**
+ * The folded path slots before `node`'s own path slot in one URI reference `ref` resolved against `base`'s request
+ * (same origin only), or `[]` when the reference does not address `node` as exactly one path slot.
+ */
+function uriAncestorSlots(
+  base: BindingExchange,
+  ref: string,
+  node: AttestedObjectId,
+): readonly string[] {
+  const hit = uriNodeSlot(base, ref, node)
+  if (hit === null) return []
+  return hit.at.slots.flatMap(s =>
+    s.carrier.plane === 'path' && s.carrier.index < hit.depth ? [s.folded] : [],
   )
+}
+
+/** PRG create leg: the owner's create redirect `Location` names `node` as its ONE, terminal path slot. */
+export function prgCreatesNode(
+  view: BindingView,
+  mint: BindingExchange,
+  node: AttestedObjectId,
+): boolean {
+  const location = prgLocation(view, mint)
+  const hit = location === null ? null : uriNodeSlot(mint, location, node)
+  return hit !== null && hit.at.path.length === hit.depth + 1
 }
 
 /** PRG `Location` leg: the containers the owner's create redirect nests `node` under (`[]`: no sole PRG `Location`). */

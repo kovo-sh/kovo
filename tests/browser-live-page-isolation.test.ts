@@ -29,6 +29,7 @@ import { bindScopedBrowserGrant } from '../src/server/boundary/browser/scoped-br
 import {
   LiveFailureLatch,
   livePageLocators,
+  type LocatorClickDispatch,
   runScriptRoute,
   type LivePageGuards,
 } from '../src/server/boundary/browser/scoped-browser-live-locator.ts'
@@ -291,6 +292,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
         ),
         reason: { kind: 'redirect_refused' },
       })
+    const playwrightClick: LocatorClickDispatch = (loc, options) => loc.click(options)
     const order: string[] = []
     const fakeLocator = {
       click: async () => {
@@ -299,7 +301,7 @@ describe('W0-B WireTap live-page isolation foundations', () => {
       },
     }
     const page = { locator: () => fakeLocator } as never
-    await livePageLocators(page, guardsOver(ledger, true)).locator('#go').click()
+    await livePageLocators(page, guardsOver(ledger, true), playwrightClick).locator('#go').click()
     assert.deepEqual(order, ['click'])
     assert.equal(attempts[0]!.activation, 'user_activated', 'stamped before the verb ran')
     assert.equal(attempts[0]!.documentSeq, 0)
@@ -314,7 +316,9 @@ describe('W0-B WireTap live-page isolation foundations', () => {
     assert.deepEqual([attempts[2]!.documentSeq, attempts[2]!.activation], [1, 'unactivated'])
     // A popup's input never activates the root document.
     const popupFake = { locator: () => ({ click: async () => undefined }) } as never
-    await livePageLocators(popupFake, guardsOver(ledger, false)).locator('#p').click()
+    await livePageLocators(popupFake, guardsOver(ledger, false), playwrightClick)
+      .locator('#p')
+      .click()
     deny(ROOT_FRAME)
     assert.equal(attempts[3]!.activation, 'unactivated')
   })

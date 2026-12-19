@@ -705,7 +705,7 @@ export function validateSameHandlerReadFraming(
       'added framing value is a server-minted or foreign token',
     )
   const dcal = sharedCallerCalibration(own.fact, pf, ctx.graph.exchanges)
-  const arm = readBflaParityArm(own.fact, pf, ctx.graph.exchanges, dcal)
+  const arm = readBflaParityArm(own.fact, pf, ctx.graph.exchanges, dcal, ctx.principals)
   switch (arm) {
     case 'mismatch':
       return fail('read_only_response_mismatch', 'probe differs from the owner read of the denial')

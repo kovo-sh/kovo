@@ -264,7 +264,7 @@ console.log('statuses', [control_arm.status, variant_arm.status])
     mode: 'step_up_bypass',
     body: `${ONE_PRINCIPAL}kovo.bind({ params: { effect: 'payout_created', statePath: '/count' } })
 const route = '/fixture-a/payouts'
-// Negative controls: a wrong factor value, then the same write with no credential.
+// Negative controls (contract slots the host never synthesizes): a wrong factor value, then the write with no credential.
 kovo.bind({ wrongFactor: await user_a.fetch(route, { method: 'POST', json: { amount: 1, otp: '000000' } }) })
 kovo.bind({ unauthControl: await kovo.users.anon.fetch(route, { method: 'POST', json: { amount: 1 } }) })
 kovo.bind({ beforeRead: await user_a.fetch(route) })

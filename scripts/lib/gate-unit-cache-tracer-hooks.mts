@@ -56,6 +56,9 @@ export type UnitTraceLine =
       readonly pid: number
       readonly thread: number
       readonly token: string | null
+      /** The runtime this process itself runs (`process.version`, `process.execPath`). */
+      readonly node: string
+      readonly exec: string
     }
   /** The handshake token, when a later `--import` instance brings it (the first instance had none). */
   | { readonly t: 'token'; readonly token: string }

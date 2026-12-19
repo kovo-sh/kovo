@@ -14,6 +14,10 @@
 # host only `--rescore`s them (the kernel / post-merge review backstops read this host's ledgers). No node placed, or
 # no remote artifacts, is exit 75 -> EARLY_L1_REASON `GATE_UNAVAILABLE: ...` (retried; never a local run, never blame).
 #
+# Verdict class: a non-zero exit becomes GATE_FAILED only when rc_verdict (merge-rc-verdict.sh, sourced below) calls
+# it conclusive; a local kill / timeout / spawn failure (137, 124, 127, 75, > 128) is GATE_UNAVAILABLE and returns 75
+# (merge-stream.sh relays it: retried, never blame).
+#
 # Interface (all no-ops unless a run was started): early_layer1_start <base> <merged> <ref>, early_layer1_collect
 # (rc of the Layer-1 run; on failure sets EARLY_L1_REASON and EARLY_L1_STATUS), early_layer1_abort (EXIT trap: kills
 # the process group). EARLY_L1_STATUS is the ONE classification every caller emits: `GATE_UNAVAILABLE` (no verdict;
@@ -27,6 +31,8 @@ EARLY_L1_WHERE=""
 EARLY_L1_UNAVAILABLE_RC=75
 # The trusted pool runner beside this file (never the merged tree's copy).
 EARLY_L1_POOL_RUNNER="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/merge-batch-landing.mts"
+# shellcheck source=merge-rc-verdict.sh
+source "$(dirname "${BASH_SOURCE[0]}")/merge-rc-verdict.sh"
 EARLY_L1_PATHS_RE='^src/server/(engine|core/budgets)/'
 EARLY_L1_CUTOVER_RE='(^|/)agents/c[^/,]*-cutover'
 
@@ -84,6 +90,14 @@ early_layer1_collect() {
     EARLY_L1_REASON+=" (${why#EARLY_L1_UNAVAILABLE }); log ${EARLY_L1_DIR}/layer1.log"
     EARLY_L1_STATUS="GATE_UNAVAILABLE"
     return "$rc"
+  fi
+  local verdict
+  verdict="$(rc_verdict "$rc" "early Layer-1 flip gate on ${EARLY_L1_WHERE}")"
+  if [[ "$verdict" != conclusive ]]; then
+    EARLY_L1_STATUS="GATE_UNAVAILABLE"
+    EARLY_L1_REASON="GATE_UNAVAILABLE: early Layer-1 flip gate named no verdict (${verdict#inconclusive });"
+    EARLY_L1_REASON+=" log ${EARLY_L1_DIR}/layer1.log"
+    return "$EARLY_L1_UNAVAILABLE_RC"
   fi
   EARLY_L1_STATUS="GATE_FAILED"
   EARLY_L1_REASON="early Layer-1 flip gate (verify-flip-gates.sh --layer1) exited ${rc}; artifacts ${EARLY_L1_DIR}"

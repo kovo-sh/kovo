@@ -7,9 +7,13 @@
  * while the round records the LABELED form (`[redacted:kovo.secret:<persona>:<slot>]`), so no plaintext reaches the
  * round ledger, the script, snapshots or HARs. A placeholder in the URL (it would ride the recorded path / query) or in
  * a structured wire body (multipart / binary), a foreign origin, a missing slot or an ephemeral mint refuses the hop
- * fail closed before any arm or hop is sent.
+ * fail closed before any arm or hop is sent. A target that echoes a substituted value back (a login body reflecting the
+ * submitted email, a header mirroring the API key) never hands it to the script either: `maskHopVaultEcho` masks every
+ * substituted value out of the hop's recorded response, exactly as `user.loginAs` masks its flow responses.
  */
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import type { RuntimeHttpResponse } from '../../core/ports/kovo-scan-runtime.ts'
+import { redactExactValues, type NamedSecret } from '../../redact.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import {
   holdsSecretPlaceholder,
@@ -35,6 +39,8 @@ export type HopVaultSecrets =
       readonly labeledBody: string | undefined
       /** Placeholder occurrences substituted (telemetry; >= 1). */
       readonly slots: number
+      /** Every substituted raw value with its stable label: masked out of the hop's recorded response. */
+      readonly masks: readonly NamedSecret[]
     }
 
 export const NO_HOP_VAULT_SECRETS: HopVaultSecrets = Object.freeze({ kind: 'none' })
@@ -86,6 +92,7 @@ export function substituteHopVaultSecrets(
     )
   }
   let slots = 0
+  const masks: NamedSecret[] = []
   const substitute = (text: string): { readonly wire: string; readonly labeled: string } => {
     const out = substituteVaultPlaceholders(custody, text, hop.origin)
     if (out.kind === 'refused') {
@@ -96,6 +103,7 @@ export function substituteHopVaultSecrets(
       )
     }
     slots += out.slots
+    masks.push(...out.used)
     return out
   }
   const headers = Object.entries(hop.resolvedHeaders).map(([name, value]) => {
@@ -116,6 +124,50 @@ export function substituteHopVaultSecrets(
       labeledHeaders: Object.freeze(labeledHeaders),
       labeledBody: body?.labeled,
       slots,
+      masks: Object.freeze(masks),
     }),
+  }
+}
+
+/** The response carriers of one answered hop a round records (and so a script, snapshot or HAR can read). */
+export type HopResponseCarriers = Pick<
+  RuntimeHttpResponse,
+  'headers' | 'body' | 'trailers' | 'binaryCustody'
+>
+
+/**
+ * Mask every host-substituted vault value (and its encodings) out of an answered hop's response carriers. A hop that
+ * substituted nothing returns its carriers untouched; raw non-UTF-8 custody is masked byte-for-byte in Latin-1 space.
+ */
+export function maskHopVaultEcho(
+  secrets: HopVaultSecrets,
+  res: HopResponseCarriers,
+): HopResponseCarriers {
+  if (secrets.kind === 'none') return res
+  const { masks } = secrets
+  const mask = (text: string): string => redactExactValues(text, masks)
+  const maskFields = (fields: HopResponseCarriers['headers']): Record<string, string> =>
+    Object.fromEntries(Object.entries(fields).map(([name, value]) => [name, mask(value)]))
+  const latin1Masks = masks.map(m => ({
+    placeholder: m.placeholder,
+    value: Buffer.from(m.value, 'utf8').toString('latin1'),
+  }))
+  const latin1Body = (b64: string): string => Buffer.from(b64, 'base64').toString('latin1')
+  const { trailers, binaryCustody } = res
+  return {
+    headers: maskFields(res.headers),
+    body: mask(res.body),
+    ...(trailers === undefined ? {} : { trailers: maskFields(trailers) }),
+    ...(binaryCustody === undefined
+      ? {}
+      : {
+          binaryCustody: {
+            ...binaryCustody,
+            bodyBase64: Buffer.from(
+              redactExactValues(latin1Body(binaryCustody.bodyBase64), latin1Masks),
+              'latin1',
+            ).toString('base64'),
+          },
+        }),
   }
 }

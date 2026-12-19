@@ -1147,7 +1147,7 @@ async function runRemoteGateOverMux({
     const memoShipped = gateCmdTypechecks(gateCmd) ? remoteGateMemoEntries(repoDir, targetSha, env) : []
     stderr?.write?.(`[pool-scheduler] remote gate check memo: shipped=${memoShipped.length}\n`)
     const say = (l) => stderr?.write?.(`[pool-scheduler] ${l}\n`)
-    const gateUnit = gateRole === null ? null : openRemoteGateUnit({ role: gateRole, runId, repoDir, env, log: say })
+    const gateUnit = gateRole === null ? null : openRemoteGateUnit({ role: gateRole, runId, repoDir, targetSha, env, log: say })
     if (listed) {
       const why = String(listed.stderr || listed.error || `exit ${listed.code}`).trim()
       if (listed.code !== 0) return noVerdict('shard_files_scp_failed', why)
@@ -1205,7 +1205,7 @@ async function runRemoteGateOverMux({
     }
     const memoWhy = memoPulled.rejected.length ? ` rejected=[${memoPulled.rejected}]` : ''
     stderr?.write?.(`[pool-scheduler] remote gate check memo: pulled=${memoPulled.installed}${memoWhy}\n`)
-    if (gateUnit) say(gateUnit.summary())
+    if (gateUnit) say(gateUnit.settle(ceilingVerdict ? null : runRes.code)) // signs pulled PASSes of an exit-0 gate only
     if (!ceilingVerdict && tscOut && runRes.code === 0 && !cleanupFailed) {
       cleanRemoteTmp = true
       const seeds = await pullBackTscSeed(seedIo, targetSha, baseRef)

@@ -23,7 +23,9 @@
  * (`claimDiffProbeHop`, shared with the dispatcher's script hops) IS the round's probe (a browser hop carries no script
  * role field: its phase is its role), so the staged slots bind and the round's host-brokered pre-probe arms
  * (`brokerPreProbeArms`, e.g. a tenancy delete's same-object anonymous control) are sent on the credential-free
- * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis.
+ * `control` jar strictly before the hop's send tick: `beforeRead < anon < probe` on the round's one causal axis. Every
+ * unsafe page hop first warms that `control` jar (`acquireSurfaceCsrfPreWindow`, the very warm-up a `kovo.http` hop
+ * runs), so an anonymous arm presents the anonymous principal's own anti-forgery pair, never the prober's.
  */
 import type {
   LiveRoundHop,
@@ -35,6 +37,7 @@ import type {
 import { assertNever } from '../../run-status.ts'
 import { roundSessionBrokerHandle } from '../../broker-session-isolation.ts'
 import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { acquireSurfaceCsrfPreWindow } from './auto-armer/csrf-surface.ts'
 import { ANONYMOUS_PERSONA } from './persona-aliases.ts'
 import { queryPairsOf } from './prove-exchange-views.ts'
 import { extractHandles, tryParseJson } from './prove-handle-subst.ts'
@@ -102,6 +105,16 @@ async function beforeProbePageHop(
   hop: LiveRoundPendingHop,
 ): Promise<void> {
   if (isReplaySafeReadMethod(hop.method)) return
+  const persona = hop.persona ?? ANONYMOUS_PERSONA
+  // The round's isolated `control` jar holds the anonymous principal's own anti-forgery pair before any anonymous arm
+  // (pre-probe here, post-probe at settlement) rides it: an unwarmed jar strips none of the prober's foreign carriers.
+  const surface = {
+    persona,
+    method: hop.method,
+    resolvedUrl: hop.url,
+    resolvedHeaders: hop.headers,
+  }
+  await acquireSurfaceCsrfPreWindow(core, state, surface)
   const query = losslessQueryOf(hop.url)
   // A hop the ledger never commits fails its phase closed; it is never a probe (no arms are brokered for it).
   if (query === null || hop.body.kind === 'bytes') return
@@ -109,7 +122,7 @@ async function beforeProbePageHop(
   if (!claimDiffProbeHop()) return
   core.onCounter?.(LIVE_ROUND_PRE_PROBE_HOOK)
   const pre = {
-    persona: hop.persona ?? ANONYMOUS_PERSONA,
+    persona,
     role: 'probe',
     method: hop.method,
     resolvedHref: hop.url.href,

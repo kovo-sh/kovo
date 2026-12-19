@@ -52,6 +52,8 @@ export type CrossSiteAttachedCookies =
 export interface CrossSiteWireExchange {
   readonly sealed: boolean
   readonly browserContextId: string
+  /** CDP frame the request was issued for (`Network.requestWillBeSent.frameId`; an iframe navigation: the iframe). */
+  readonly frameId: string | null
   readonly initiatorOrigin: string
   readonly method: string
   readonly url: string
@@ -185,6 +187,7 @@ function sealedOf(
   return {
     sealed: complete,
     browserContextId,
+    frameId: r.frameId,
     initiatorOrigin: r.initiatorOrigin,
     method: r.method ?? '',
     url: r.url ?? '',

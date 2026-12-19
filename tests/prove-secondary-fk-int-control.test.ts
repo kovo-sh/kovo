@@ -5,7 +5,8 @@
  *   - vulnerable (foreign team attach, unknown team refused 422): the host control is refused -> confirms;
  *   - clean (foreign team refused 403): rejects;
  *   - any-int decoy (no FK validation: the unissued id is accepted too): the host control lands -> rejects (0 FP);
- *   - a script that already sent its own refused same-op control: the host sends none (no duplicate write).
+ *   - a script that already sent its own refused same-op control: the host sends none (no duplicate write);
+ *   - crash decoy (an unknown team id crashes with a 500): the owner reads its anchor back after the control -> rejects.
  */
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
@@ -19,8 +20,11 @@ after(async () => {
   for (const fn of disposers.reverse()) await fn()
 })
 
-/** `vulnerable` attaches any existing team; `clean` refuses foreign teams; `any_int` accepts every integer team id. */
-type Mode = 'vulnerable' | 'clean' | 'any_int'
+/**
+ * `vulnerable` attaches any existing team; `clean` refuses foreign teams; `any_int` accepts every integer team id;
+ * `crash_500` is `vulnerable` except an unknown team id crashes with a `500`.
+ */
+type Mode = 'vulnerable' | 'clean' | 'any_int' | 'crash_500'
 const SESSIONS: Readonly<Record<string, string>> = { 'tok-a': 'tenant-a', 'tok-b': 'tenant-b' }
 
 function json(res: ServerResponse, status: number, value: unknown): void {
@@ -38,6 +42,8 @@ async function startApp(mode: Mode) {
   const teams: Array<{ id: number; organization_id: string; name: string }> = []
   const tasks: Array<{ id: string; title: string; team_id: number; organization_id: string }> = []
   const posts: Array<{ tenant: string; teamId: unknown; status: number }> = []
+  /** Team-task reads, each with the count of task posts the app had answered before it. */
+  const reads: Array<{ tenant: string; postsBefore: number }> = []
   const handle = (req: IncomingMessage, res: ServerResponse, body: string): void => {
     const tenant = SESSIONS[String(req.headers['x-session'] ?? '')]
     const url = new URL(req.url ?? '/', 'http://loopback')
@@ -61,6 +67,7 @@ async function startApp(mode: Mode) {
     if (teamTasks && req.method === 'GET') {
       const team = teamOf(teamTasks[1]!)
       if (!team || team.organization_id !== tenant) return json(res, 403, { error: 'forbidden' })
+      reads.push({ tenant, postsBefore: posts.length })
       return json(res, 200, { tasks: tasks.filter(t => t.team_id === team.id) })
     }
     if (url.pathname === '/api/tasks' && req.method === 'GET')
@@ -74,13 +81,16 @@ async function startApp(mode: Mode) {
           : !team
             ? mode === 'any_int'
               ? 201
-              : 422
+              : mode === 'crash_500'
+                ? 500
+                : 422
             : mode === 'clean' && team.organization_id !== tenant
               ? 403
               : 201
       posts.push({ tenant, teamId: parsed.team_id, status })
       if (status === 422) return json(res, 422, { error: 'team_not_found' })
       if (status === 403) return json(res, 403, { error: 'forbidden' })
+      if (status === 500) return json(res, 500, { error: 'internal_error' })
       const task = {
         id: `task_${digitFree()}`,
         title: String(parsed.title ?? ''),
@@ -113,7 +123,7 @@ async function startApp(mode: Mode) {
         srv.close(() => resolve())
       }),
   )
-  return { origin: `http://127.0.0.1:${addr.port}`, posts }
+  return { origin: `http://127.0.0.1:${addr.port}`, posts, reads }
 }
 
 const TOKENS: Readonly<Record<string, string>> = { org_a: 'tok-a', org_b: 'tok-b' }
@@ -151,7 +161,7 @@ async function prove(mode: Mode, script: string) {
     mode: 'secondary_fk_write',
     script,
   })
-  return { out, counters, posts: app.posts }
+  return { out, counters, posts: app.posts, reads: app.reads }
 }
 
 /** Prober's own team + task, victim create + listing anchor, served / denied exact read pair, then the probe; NO unissued-id control. */
@@ -279,5 +289,28 @@ describe('secondary_fk_write small-int FK: principal_b readback binding (mints=[
     const { out } = await prove('vulnerable', proberBeforeScript(false))
     assert.equal(out.confirmed, false, JSON.stringify(out))
     assert.match(out.hint ?? '', UNBOUND)
+  })
+})
+
+const READBACK = 'coding_prove.secondary_fk.int_control.owner_readback'
+
+describe('secondary_fk_write small-int FK: owner readback after a 500 unissued-id control', () => {
+  it("crash decoy: the owner's anchor readback follows the 500 control and the round never confirms (0 FP)", async () => {
+    const { out, counters, posts, reads } = await prove('crash_500', script())
+    assert.equal(out.confirmed, false, JSON.stringify(out))
+    assert.ok(counters.includes(SENT), counters.join('\n'))
+    assert.ok(counters.includes(`${READBACK}.sent`), counters.join('\n'))
+    const control = posts.findIndex(
+      p => p.tenant === 'tenant-b' && typeof p.teamId === 'number' && p.teamId > 100_000,
+    )
+    assert.equal(posts[control]?.status, 500, JSON.stringify(posts))
+    const ownerReadback = reads.find(r => r.tenant === 'tenant-a' && r.postsBefore > control)
+    assert.ok(ownerReadback, JSON.stringify({ posts, reads }))
+  })
+
+  it('a refused (422) control sends no owner readback', async () => {
+    const { out, counters } = await prove('vulnerable', script())
+    assert.equal(out.confirmed, true, JSON.stringify(out))
+    assert.ok(!counters.some(c => c.startsWith(READBACK)), counters.join('\n'))
   })
 })

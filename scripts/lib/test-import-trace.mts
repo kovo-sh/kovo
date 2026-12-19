@@ -257,6 +257,8 @@ export function installUnitTrace(outDir: string): void {
     pid: process.pid,
     thread: threadId,
     token: st.token,
+    node: process.version,
+    exec: process.execPath,
   })
   // The tracer and its preload host load before the resolve hook exists: they are inputs too. An injected tracer
   // (URL token) is the very file its parent installed from, so only a root preload notes it (in a nested unit root
