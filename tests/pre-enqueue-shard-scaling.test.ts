@@ -79,6 +79,7 @@ test('(d) PRE_ENQUEUE_CHECK carries plan/setup/tsc/static/tests ms; setup is the
   const phases = withSetupMs(
     { plan: 1200, setup: 0, tsc: 40_000, static: 25_000, tests: 90_000 },
     150_000,
+    {},
   )
   assert.deepEqual(phases, {
     plan: 1200,
@@ -86,6 +87,7 @@ test('(d) PRE_ENQUEUE_CHECK carries plan/setup/tsc/static/tests ms; setup is the
     tsc: 40_000,
     static: 25_000,
     tests: 90_000,
+    setupSplit: { measured: {}, other: 18_800 },
   })
   const ok: PreEnqueueResult = {
     ok: true,
@@ -101,7 +103,7 @@ test('(d) PRE_ENQUEUE_CHECK carries plan/setup/tsc/static/tests ms; setup is the
   const line = formatPreEnqueueLine('job=s', ok)
   assert.match(
     line,
-    / elapsed_ms=150000 plan_ms=1200 setup_ms=18800 tsc_ms=40000 static_ms=25000 tests_ms=90000 /,
+    / elapsed_ms=150000 plan_ms=1200 setup_ms=18800 setup_other_ms=18800 tsc_ms=40000 static_ms=25000 tests_ms=90000 /,
   )
   assert.match(line, /^PRE_ENQUEUE_CHECK job=s ok=1 selected=41 /)
   const fail = formatPreEnqueueLine('job=s', {

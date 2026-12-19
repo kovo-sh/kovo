@@ -8,6 +8,7 @@
  * every reducer, so a new producer format breaks that test instead of silently zeroing the digest:
  *   dispatch-worker.mjs formatDispatchSummary   `[dispatch-worker] DONE status=<s> exit=<n> ... mode=<m> ... dur=<d>`
  *   pre-enqueue-check.mts formatPreEnqueueLine  `PRE_ENQUEUE_CHECK|PRE_ENQUEUE_FAIL <who> ... selected=<n> elapsed_ms=<ms> ... sharded=<n>`
+ *   pre-enqueue-phase-ms.mts                    PRE_ENQUEUE_PHASE_FIELDS (`<phase>_ms=<n>`: phases + setup sub-phases)
  *   gate-batch-dispatch.mts                     PRE_ENQUEUE_SHARD_THRESHOLD (a selection of at least it is eligible to shard)
  *   merge-train-batch-size.mts                  `BATCH_ADAPT outcome=<passed_first_try|split|none> ...`
  *   merge-batch-solo-fanout.mts                 `SOLO_FANOUT batch=...`
@@ -39,6 +40,7 @@ import {
   GENERATED_RESET_SUBJECT,
 } from './merge-train-generated-reset.mts'
 import { DISPATCH_LOG_PREFIX, PRE_ENQUEUE_LINE_TAG } from './pre-enqueue-check.mts'
+import { PRE_ENQUEUE_PHASE_FIELDS } from './pre-enqueue-phase-ms.mts'
 import {
   GATE_TREE_CACHE_DELTA_TAG,
   GATE_TREE_CACHE_HIT_TAG,
@@ -77,6 +79,8 @@ export interface PreEnqueueHealth {
   readonly failures: number
   readonly p50ElapsedMs: number | null
   readonly p90ElapsedMs: number | null
+  /** p50 / p90 of each `<phase>_ms` field over the lines carrying it (`n`); a never-emitted sub-phase is `n: 0`. */
+  readonly phaseMs: Readonly<Record<PreEnqueuePhaseField, PhaseQuantiles>>
   /** Checks whose selection was eligible to shard (>= PRE_ENQUEUE_SHARD_THRESHOLD) with a `sharded=` verdict. */
   readonly shardEligibleChecks: number
   /** Shard-eligible checks that ran on one node (`sharded=0`, or a fanout no peer joined: `sharded=1`), over all of them. */
@@ -85,6 +89,13 @@ export interface PreEnqueueHealth {
   readonly timedTests: number
   readonly opaqueTests: number
   readonly timedTestCpuSec: number
+}
+
+type PreEnqueuePhaseField = (typeof PRE_ENQUEUE_PHASE_FIELDS)[number]
+export interface PhaseQuantiles {
+  readonly n: number
+  readonly p50: number | null
+  readonly p90: number | null
 }
 
 export interface MergeTrainHealth {
@@ -322,12 +333,18 @@ const PRE_RE = atLineStart(
   ' (.*)$',
 )
 
+/** One matcher per producer phase field (` setup_ms=` never matches inside ` setup_other_ms=`). */
+const PHASE_RES = PRE_ENQUEUE_PHASE_FIELDS.map(
+  f => [f, new RegExp(`(?:^| )${esc(f)}_ms=(\\d+)\\b`)] as const,
+)
+
 export function reducePreEnqueue(
   texts: readonly string[],
   timings: Readonly<Record<string, number>> | null,
   testFiles: readonly string[],
 ): PreEnqueueHealth {
   const elapsed: number[] = []
+  const phases = new Map<PreEnqueuePhaseField, number[]>(PRE_ENQUEUE_PHASE_FIELDS.map(f => [f, []]))
   const guards: number[] = []
   let failures = 0
   let eligible = 0
@@ -341,6 +358,10 @@ export function reducePreEnqueue(
     const rest = m[2] ?? ''
     const ms = /\belapsed_ms=(\d+)/.exec(rest)
     if (ms) elapsed.push(Number(ms[1]))
+    for (const [f, re] of PHASE_RES) {
+      const v = re.exec(rest)
+      if (v) phases.get(f)?.push(Number(v[1]))
+    }
     // Only a selection at the producer's shard threshold could shard: a smaller one is one node by design.
     const sharded = /\bsharded=(\d+)/.exec(rest)
     const selected = /\bselected=(\d+)/.exec(rest)
@@ -358,6 +379,12 @@ export function reducePreEnqueue(
     failures,
     p50ElapsedMs: quantile(elapsed, 0.5),
     p90ElapsedMs: quantile(elapsed, 0.9),
+    phaseMs: Object.fromEntries(
+      [...phases].map(([f, v]) => [
+        f,
+        { n: v.length, p50: quantile(v, 0.5), p90: quantile(v, 0.9) },
+      ]),
+    ) as Record<PreEnqueuePhaseField, PhaseQuantiles>,
     shardEligibleChecks: eligible,
     preEnqueueSingleNodeFallbackPct: pct(singleNode, eligible),
     avgMatchedGuards: guards.length
