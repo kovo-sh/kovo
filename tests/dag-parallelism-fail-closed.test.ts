@@ -25,9 +25,16 @@ const dir = mkdtempSync(join(tmpdir(), 'dag-gate-'))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
 type Node = { id: string; lease?: string[]; dependsOn?: string[] }
-function manifest(name: string, nodes: Node[], extra: Record<string, unknown> | null = null): string {
+function manifest(
+  name: string,
+  nodes: Node[],
+  extra: Record<string, unknown> | null = null,
+): string {
   for (const n of nodes)
-    writeFileSync(join(dir, `${n.id}.md`), `# Task ${n.id}\n\nAdd a small helper and one focused test.\n`)
+    writeFileSync(
+      join(dir, `${n.id}.md`),
+      `# Task ${n.id}\n\nAdd a small helper and one focused test.\n`,
+    )
   const jobs = nodes.map(n => ({ ...n, stream: `dag-gate-${n.id}`, promptFile: `${n.id}.md` }))
   const path = join(dir, name)
   writeFileSync(path, JSON.stringify(extra ? { ...extra, jobs } : jobs))
@@ -42,10 +49,7 @@ const BLOCKER = manifest('blocker.json', [
   { id: 'w1', lease: ['scripts/w1.mts'], dependsOn: ['big'] },
   { id: 'w2', lease: ['scripts/w2.mts'], dependsOn: ['big'] },
 ])
-const CLEAN = manifest('clean.json', [
-  ...chain(['p', 'q', 'r']),
-  { id: 's', dependsOn: ['p'] },
-])
+const CLEAN = manifest('clean.json', [...chain(['p', 'q', 'r']), { id: 's', dependsOn: ['p'] }])
 const DEEP_MANIFEST_OVERRIDE = manifest('deep-override.json', chain(['e', 'f', 'g', 'h']), {
   allowDeepDagReason: 'justified serial cutover',
 })
@@ -79,15 +83,24 @@ describe('dag-parallelism gate fails closed pre-spawn', () => {
   })
 
   it('passes a deep DAG with an audited --allow-deep-dag reason and logs the override', async () => {
-    const v = await dispatch(['--validate', '--dag', DEEP, '--allow-deep-dag', 'justified serial cutover'])
+    const v = await dispatch([
+      '--validate',
+      '--dag',
+      DEEP,
+      '--allow-deep-dag',
+      'justified serial cutover',
+    ])
     assert.equal(v.code, 0, v.stderr)
     assert.equal(JSON.parse(v.stdout).ok, true)
     const lines: string[] = []
-    const opts = parseDispatchArgs(['--dag', DEEP, '--allow-deep-dag', 'justified serial cutover'], {
-      env,
-      cwd: REPO,
-      notice: l => lines.push(l),
-    })
+    const opts = parseDispatchArgs(
+      ['--dag', DEEP, '--allow-deep-dag', 'justified serial cutover'],
+      {
+        env,
+        cwd: REPO,
+        notice: l => lines.push(l),
+      },
+    )
     assert.equal(opts.dagCriticalPath.criticalPathDepth, 4)
     assert.ok(
       lines.includes(
@@ -100,14 +113,25 @@ describe('dag-parallelism gate fails closed pre-spawn', () => {
   it('passes a deep DAG whose manifest object carries "allowDeepDagReason"', async () => {
     assert.equal((await dispatch(['--validate', '--dag', DEEP_MANIFEST_OVERRIDE])).code, 0)
     const lines: string[] = []
-    parseDispatchArgs(['--dag', DEEP_MANIFEST_OVERRIDE], { env, cwd: REPO, notice: l => lines.push(l) })
-    assert.ok(lines.some(l => l.includes('DAG_PARALLELISM_OVERRIDE') && l.includes('justified serial cutover')))
+    parseDispatchArgs(['--dag', DEEP_MANIFEST_OVERRIDE], {
+      env,
+      cwd: REPO,
+      notice: l => lines.push(l),
+    })
+    assert.ok(
+      lines.some(
+        l => l.includes('DAG_PARALLELISM_OVERRIDE') && l.includes('justified serial cutover'),
+      ),
+    )
   })
 
   it('fails closed on a missing or short (< 8 chars) override reason', async () => {
     const short = await dispatch(['--validate', '--dag', DEEP, '--allow-deep-dag', 'short'])
     assert.equal(short.code, 2)
-    assert.match(short.stderr, /PREFLIGHT_FAIL code=DAG_PARALLELISM_VIOLATION .*needs a reason of >= 8 chars/)
+    assert.match(
+      short.stderr,
+      /PREFLIGHT_FAIL code=DAG_PARALLELISM_VIOLATION .*needs a reason of >= 8 chars/,
+    )
     const blank = await dispatch(['--validate', '--dag', CLEAN, '--allow-deep-dag', '       '])
     assert.equal(blank.code, 2)
     const missing = await dispatch(['--validate', '--dag', DEEP, '--allow-deep-dag'])

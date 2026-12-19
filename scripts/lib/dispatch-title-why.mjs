@@ -112,5 +112,10 @@ export function readDispatchManifest(file, { cwd, readFile, UsageError }) {
   const deep = parsed.allowDeepDagReason
   if (deep !== undefined && typeof deep !== 'string')
     throw new UsageError('--dag manifest allowDeepDagReason must be a string')
-  return { path, list: parsed.jobs, waveTitle: sanitizeLabel(parsed.title), allowDeepDagReason: deep }
+  return {
+    path,
+    list: parsed.jobs,
+    waveTitle: sanitizeLabel(parsed.title),
+    allowDeepDagReason: deep,
+  }
 }

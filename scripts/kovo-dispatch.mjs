@@ -709,7 +709,8 @@ export function parseDispatchArgs(
     }
     if (opts.drum !== undefined) throw new KovoDispatchUsageError('--dag cannot be combined with --drum (put "drum" on the DAG job)')
     if (opts.allowPlanDoc) throw new KovoDispatchUsageError('--dag cannot be combined with --allow-plan-doc (DAG "allowPlanDoc")')
-    const { path, list, waveTitle, allowDeepDagReason } = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
+    const read = readDispatchManifest(manifest, { readFile, cwd, UsageError: KovoDispatchUsageError })
+    const { path, list, waveTitle, allowDeepDagReason } = read
     opts.waveTitle ||= waveTitle
     opts.dag = parseDagManifest(list, { baseDir: dirname(path), normalizeJob, UsageError: KovoDispatchUsageError })
     assertAgentDocsDispatchLeases(opts.dag, leaseGlobsOverlap, KovoDispatchUsageError, isGeminiAgentDocsAuthor)
