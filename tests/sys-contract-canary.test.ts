@@ -357,12 +357,13 @@ test('kovo.diff auto-settle commands parse back to the promoted (oracle, mode, o
     const want = expected[i]!
     assert.deepEqual([args.prove, args.mode, args.op, args.from], [want.oracle, want.mode, op, 'r7'])
   })
-  // The fail-closed fill (no fitting registry mode) is a placeholder template, never a runnable guess.
+  // No fitting registry mode: fail closed with no proof command at all (never a runnable guess or a placeholder).
   const fill = renderAutoSettlePlan('r7', {
     kind: 'ambiguous',
     settle: { kind: 'ambiguous', diffCalls: 1, matches: [match], candidates: [] },
   })
-  assert.ok(fill.some(l => l.includes("--prove <oracle> --mode <mode> --op 'GET /items/:id' --from r7")))
+  assert.equal(fill.length, 1, fill.join('\n'))
+  assert.ok(!/kovo-run --prove|<oracle>|<mode>/.test(fill.join('\n')), fill.join('\n'))
 })
 
 test('live session heads have deterministic SHA-256 prefixes across run facts', () => {

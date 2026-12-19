@@ -59,6 +59,7 @@ import {
 } from '../../src/server/engine/coding-swarm/kovo-run-render.ts'
 import { streamExportInLightWorker } from '../helpers/run-export-in-worker.ts'
 import { checkPerfBudget } from '../helpers/perf-budget.ts'
+import { NO_AUTO_SETTLE } from '../../src/server/core/ports/explore-auto-settle.ts'
 
 let server: SynthLlmServer
 const priorLabEnv = process.env.KOVO_ALLOW_LOCAL_LAB
@@ -275,6 +276,7 @@ const REFUSED_OUTCOME = {
   notes: [],
   exchanges: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   error: { name: 'E', message: 'refused [origin]', errorClass: 'http_error' as const },
 }
 
@@ -332,6 +334,7 @@ test('shell codec: virtual calls encode to kovo-run explore / --prove and decode
     consoleLines: [],
     notes: [],
     browserExchanges: 0,
+    autoSettle: NO_AUTO_SETTLE,
     exchanges: [
       {
         exchangeId: 'ex_9',

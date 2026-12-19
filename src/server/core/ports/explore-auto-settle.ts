@@ -49,8 +49,3 @@ export type ExploreAutoSettle =
     }
 
 export const NO_AUTO_SETTLE: ExploreAutoSettle = Object.freeze({ kind: 'none' })
-
-/** The round's reading; absent only on an outcome whose round never opened (preflight refusal: no diff ran). */
-export const exploreAutoSettleOf = (
-  out: Pick<ExploreScriptOutcome, 'autoSettle'>,
-): ExploreAutoSettle => out.autoSettle ?? NO_AUTO_SETTLE

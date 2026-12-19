@@ -12,6 +12,7 @@
  *      (`coding_swarm.opening.repo_topology_bytes > 0`) and no Turn-0 wire-index frame count; the host summary reports
  *      the wire-index frames a scout wrote, at settlement.
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import { unwiredPremiseQuery } from './helpers/kernel-port-test-factory.ts'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
@@ -266,6 +267,7 @@ function runtime(llm: SwarmLlmPort, patch: Partial<MinimalSwarmRuntime> = {}) {
         notes: [],
         exchanges: [],
         browserExchanges: 0,
+        autoSettle: NO_AUTO_SETTLE,
       }),
       queryRbacPremise: unwiredPremiseQuery,
       postSourceLead: () => {}, // no durable run board in this harness

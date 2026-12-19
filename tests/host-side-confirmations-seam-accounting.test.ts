@@ -6,6 +6,7 @@
  *   3. `accountHostSideConfirmations` bumps one `host_side_confirmations.<kind>.<verdict>` per settlement;
  *   4. the ledger counts exactly the kernel filings of an explore and a `--prove` outcome (no second derivation).
  */
+import { NO_AUTO_SETTLE } from '../src/server/core/ports/explore-auto-settle.ts'
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { PassiveRunFactsLedger } from '../src/server/core/coverage/host-run-telemetry.ts'
@@ -43,6 +44,7 @@ const EXPLORED: ExploreScriptOutcome = {
   consoleLines: [],
   notes: [],
   browserExchanges: 0,
+  autoSettle: NO_AUTO_SETTLE,
   exchanges: [],
   autoMatrix: [
     matrix('/docs', { kind: 'pending' }),
