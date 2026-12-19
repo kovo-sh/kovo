@@ -117,6 +117,7 @@ function diffRunner(pageScope: () => WireTapBrokerScope) {
     view: () => null,
     isOwnerCanary: () => false,
     record: () => {},
+    crossSite: { kind: 'none' },
   })
   return { diff, phase, scopes }
 }

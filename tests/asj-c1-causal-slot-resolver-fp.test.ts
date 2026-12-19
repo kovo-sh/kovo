@@ -54,6 +54,7 @@ function diffRound() {
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     record: () => {},
+    crossSite: { kind: 'none' },
   })
   return { diff, send, bound }
 }

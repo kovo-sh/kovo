@@ -1,22 +1,32 @@
 /**
- * Cross-site browser settlement (`layer: verify`): the host-sealed Mode 2 recordings `kovo.crossSite()` takes in a round
- * (`boundary/browser/cross-site-csrf.ts`) judged by the untouched browser-stack kernel oracle `evaluateBrowserCsrf`, and
- * the `browser_csrf` route's round settlement (the terminal arm's per-oracle handler, never a new arm).
+ * Cross-site browser settlement (`layer: verify`): judges the host-sealed Mode 2 recordings `kovo.crossSite(routes?)`
+ * captures in a round (`boundary/browser/cross-site-browser-session.ts`) through the untouched browser-stack kernel
+ * oracle `evaluateBrowserCsrf`, and implements the `browser_csrf` route's round settlement (the terminal arm's
+ * per-oracle handler, never a new settlement arm).
  *
  * Kernel input: the recording's facts verbatim (victim custody + sealed CDP exchange + host-stamped readbacks, and the
  * credential-free twin as `unauthTwin`). The session cookie is never chosen by the script: each persona cookie whose
  * `SameSite` custody attested off its own `Set-Cookie` AND whose value Chromium attached to the victim request is judged
  * in custody order, and the first kernel confirmation stands; with none the first attested cookie is judged (the kernel
  * rejects `browser_csrf_ambient_cookie_unattested`), with no attested cookie at all an empty custody
- * (`browser_csrf_custody_unsealed`). Records live per round and are
- * dropped with the round's deferred cleanups.
+ * (`browser_csrf_custody_unsealed`). Records live per round and are dropped with the round's deferred cleanups.
  */
+import { createHash } from 'node:crypto'
 import { evaluateBrowserCsrf } from '../../kernel/oracles/browser-csrf.ts'
-import type { CrossSiteCsrfRecord } from '../../boundary/browser/cross-site-csrf.ts'
+import type {
+  CrossSiteOriginPageSession,
+  CrossSiteSessionCookie,
+} from '../../boundary/browser/cross-site-browser-session.ts'
+import type {
+  CrossSiteHostSpan,
+  CrossSiteWireExchange,
+} from '../../boundary/browser/cross-site-wire-recorder.ts'
 import type { ProofScriptInput } from '../../core/ports/kovo-scan-runtime.ts'
 import { spec as BROWSER_CSRF_ROUTE } from './oracles/browser_csrf.route.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { resolveOracleRoute } from './prove-oracle-routing.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+import { carriesBodyTruncatedMark } from './prove-response-helpers.ts'
 import {
   inferPathTemplate,
   type RoundExecutionResult,
@@ -28,14 +38,52 @@ import { confirmedSettlement, machineCode, rejectedSettlement } from './prove-te
 const BROWSER_CSRF_ORACLE = BROWSER_CSRF_ROUTE.route[0]
 const STAGE = BROWSER_CSRF_ORACLE
 const HINT =
-  'Call kovo.crossSite({ victim, method, url, form?, read }) exactly once: the host forges the request from a real ' +
-  'cross-site page as the victim and as a cookie-less twin, reading `read` as the victim before and after each.'
+  'Open one kovo.crossSite(routes?) origin and run kovo.diff({ observe, control, probe }) where control opens ' +
+  'xs.newPage(anon), probe opens xs.newPage(owner), and observe reads the victim state.'
 
-/** One `kovo.crossSite()` recording plus the round exchanges its readbacks rode. */
-export interface CrossSiteRoundRecord {
-  readonly record: CrossSiteCsrfRecord
-  readonly readbackExchangeIds: readonly string[]
+export interface CrossSiteStateReadback {
+  readonly lossless: boolean
+  readonly stateDigest: string
+  readonly hostSpan: CrossSiteHostSpan
 }
+
+export interface CrossSiteCsrfArm {
+  readonly browserContextId: string
+  readonly authenticated: boolean
+  readonly beforeReadback: CrossSiteStateReadback
+  readonly crossSiteRequest: CrossSiteWireExchange
+  readonly afterReadback: CrossSiteStateReadback
+}
+
+export interface CrossSiteCsrfRecord {
+  readonly targetOrigin: string
+  readonly canaryOrigin: string
+  readonly sessionCookies: readonly CrossSiteSessionCookie[]
+  readonly victim: CrossSiteCsrfArm
+  readonly twin: CrossSiteCsrfArm
+}
+
+/** One cross-site page opened in the round via `xs.newPage(...)`. */
+export interface CrossSitePageRecord {
+  readonly origin: string
+  readonly targetOrigin: string
+  readonly session: CrossSiteOriginPageSession
+}
+
+/** One `kovo.diff` cross-site recording (complete record or an explicit fail-closed gap). */
+export type CrossSiteRoundRecord =
+  | {
+      readonly kind: 'recorded'
+      readonly record: CrossSiteCsrfRecord
+      readonly readbackExchangeIds: readonly string[]
+    }
+  | {
+      readonly kind: 'incomplete'
+      readonly reasonCode: string
+      readonly reason: string
+      readonly path: string | null
+      readonly readbackExchangeIds: readonly string[]
+    }
 
 /** The host's judgement of one recording (the kernel's oracle / code / reason, relayed unchanged). */
 export interface CrossSiteJudgement {
@@ -45,14 +93,242 @@ export interface CrossSiteJudgement {
   readonly reason: string
 }
 
-const roundRecords = new WeakMap<RoundState, CrossSiteRoundRecord[]>()
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex')
 
-/** Keep one recording for the round's settlement; the round's deferred cleanups drop the ledger. */
+const exchangeHostSpans = new WeakMap<RecordedProveExchange, CrossSiteHostSpan>()
+const roundRecords = new WeakMap<RoundState, CrossSiteRoundRecord[]>()
+const roundPages = new WeakMap<RoundState, CrossSitePageRecord[]>()
+
+/** Stamp a brokered round exchange with its host-clock span (`crossSiteHostNow()`). */
+export function recordExchangeHostSpan(
+  exchange: RecordedProveExchange,
+  span: CrossSiteHostSpan,
+): void {
+  exchangeHostSpans.set(exchange, span)
+}
+
+/** Read a brokered round exchange's host-clock span (`null` if unstamped). */
+export function exchangeHostSpanOf(exchange: RecordedProveExchange): CrossSiteHostSpan | null {
+  return exchangeHostSpans.get(exchange) ?? null
+}
+
+/** Record one `xs.newPage(...)` page opened in the round (dropped on round teardown). */
+export function recordCrossSitePage(state: RoundState, page: CrossSitePageRecord): void {
+  const known = roundPages.get(state)
+  if (known !== undefined) return void known.push(page)
+  roundPages.set(state, [page])
+  state.deferred.push(() => roundPages.delete(state))
+}
+
+/** Keep one `kovo.diff` cross-site recording for round settlement (dropped on round teardown). */
 export function recordCrossSiteRound(state: RoundState, entry: CrossSiteRoundRecord): void {
   const known = roundRecords.get(state)
   if (known !== undefined) return void known.push(entry)
   roundRecords.set(state, [entry])
   state.deferred.push(() => roundRecords.delete(state))
+}
+
+function readbackOf(ex: RecordedProveExchange): CrossSiteStateReadback | null {
+  const span = exchangeHostSpanOf(ex)
+  if (span === null) return null
+  return {
+    lossless: !carriesBodyTruncatedMark(ex.responseHeaders),
+    stateDigest: sha256(ex.responseBody),
+    hostSpan: span,
+  }
+}
+
+/**
+ * Select the ONE target-origin request initiated by `canaryOrigin` on `session` (excluding redirect follow-ups and
+ * CORS preflight `OPTIONS`). Zero or multiple distinct candidate requests return `null` (fail closed: never guess).
+ */
+export function selectCrossSiteRequest(
+  session: CrossSiteOriginPageSession,
+  targetOrigin: string,
+  canaryOrigin: string,
+): CrossSiteWireExchange | null {
+  const candidates = session.exchanges().filter(entry => {
+    if (entry.redirectFollowUp) return false
+    const ex = entry.exchange
+    if (ex.initiatorOrigin !== canaryOrigin) return false
+    if (ex.method === 'OPTIONS') return false
+    const parsed = URL.parse(ex.url)
+    return parsed !== null && parsed.origin === targetOrigin
+  })
+  return candidates.length === 1 ? candidates[0]!.exchange : null
+}
+
+/** Assemble a `CrossSiteRoundRecord` from one `kovo.diff` cross-site call's pages and `observe` exchanges. */
+export function buildCrossSiteDiffRecord(input: {
+  readonly twinBefore: RecordedProveExchange | null
+  readonly twinPages: readonly CrossSitePageRecord[]
+  readonly twinAfter: RecordedProveExchange | null
+  readonly victimBefore: RecordedProveExchange | null
+  readonly victimPages: readonly CrossSitePageRecord[]
+  readonly victimAfter: RecordedProveExchange | null
+}): {
+  readonly record: CrossSiteRoundRecord
+  readonly twinExchange: CrossSiteWireExchange | null
+  readonly victimExchange: CrossSiteWireExchange | null
+} {
+  const ids = [input.twinBefore, input.twinAfter, input.victimBefore, input.victimAfter]
+    .filter((e): e is RecordedProveExchange => e !== null)
+    .map(e => e.exchangeId)
+  const incomplete = (
+    reasonCode: string,
+    reason: string,
+    twinExchange: CrossSiteWireExchange | null = null,
+    victimExchange: CrossSiteWireExchange | null = null,
+  ) => ({
+    record: {
+      kind: 'incomplete' as const,
+      reasonCode,
+      reason,
+      path: victimExchange !== null ? (URL.parse(victimExchange.url)?.pathname ?? null) : null,
+      readbackExchangeIds: ids,
+    },
+    twinExchange,
+    victimExchange,
+  })
+  if (input.victimPages.length !== 1)
+    return incomplete(
+      'cross_site_page_count',
+      `probe arm opened ${input.victimPages.length} cross-site page(s) (expected 1)`,
+    )
+  const victimPage = input.victimPages[0]!
+  const victimEx = selectCrossSiteRequest(
+    victimPage.session,
+    victimPage.targetOrigin,
+    victimPage.origin,
+  )
+  if (input.twinPages.length === 0)
+    return incomplete(
+      'browser_csrf_missing_unauth_twin',
+      'no unauthenticated cross-site negative control arm',
+      null,
+      victimEx,
+    )
+  if (input.twinPages.length !== 1)
+    return incomplete(
+      'cross_site_page_count',
+      `control arm opened ${input.twinPages.length} cross-site page(s) (expected 1)`,
+      null,
+      victimEx,
+    )
+  const twinPage = input.twinPages[0]!
+  const twinEx = selectCrossSiteRequest(twinPage.session, twinPage.targetOrigin, twinPage.origin)
+  if (twinPage.origin !== victimPage.origin)
+    return incomplete(
+      'cross_site_origin_mismatch',
+      'control and probe must open pages from the same kovo.crossSite() origin',
+      twinEx,
+      victimEx,
+    )
+  if (victimEx === null || twinEx === null)
+    return incomplete(
+      'cross_site_request_not_observed',
+      victimEx === null
+        ? 'no single cross-site target request observed on the victim page'
+        : 'no single cross-site target request observed on the twin page',
+      twinEx,
+      victimEx,
+    )
+  const [tb, ta, vb, va] = [
+    input.twinBefore ? readbackOf(input.twinBefore) : null,
+    input.twinAfter ? readbackOf(input.twinAfter) : null,
+    input.victimBefore ? readbackOf(input.victimBefore) : null,
+    input.victimAfter ? readbackOf(input.victimAfter) : null,
+  ]
+  if (tb === null || ta === null || vb === null || va === null)
+    return incomplete(
+      'browser_csrf_missing_readbacks',
+      'cross-site diff requires observe: () => owner.fetch(...) readbacks around both arms',
+      twinEx,
+      victimEx,
+    )
+  return {
+    twinExchange: twinEx,
+    victimExchange: victimEx,
+    record: {
+      kind: 'recorded',
+      readbackExchangeIds: ids,
+      record: {
+        targetOrigin: victimPage.targetOrigin,
+        canaryOrigin: victimPage.origin,
+        sessionCookies: victimPage.session.sessionCookies,
+        twin: {
+          browserContextId: twinPage.session.browserContextId,
+          authenticated: twinPage.session.authenticated,
+          beforeReadback: tb,
+          crossSiteRequest: twinEx,
+          afterReadback: ta,
+        },
+        victim: {
+          browserContextId: victimPage.session.browserContextId,
+          authenticated: victimPage.session.authenticated,
+          beforeReadback: vb,
+          crossSiteRequest: victimEx,
+          afterReadback: va,
+        },
+      },
+    },
+  }
+}
+
+/**
+ * Fallback assembly when a round drove `kovo.crossSite()` imperatively without `kovo.diff`: requires 1 unauth twin
+ * page + 1 auth victim page on the same virtual origin, strictly bracketed by 4 victim GET readbacks of the same URL.
+ */
+function inferImperativeRecord(state: RoundState): CrossSiteRoundRecord | null {
+  const pages = roundPages.get(state) ?? []
+  const twins = pages.filter(p => !p.session.authenticated)
+  const victims = pages.filter(p => p.session.authenticated)
+  if (twins.length !== 1 || victims.length !== 1) return null
+  const [twinPage, victimPage] = [twins[0]!, victims[0]!]
+  if (twinPage.origin !== victimPage.origin) return null
+  const twinEx = selectCrossSiteRequest(twinPage.session, twinPage.targetOrigin, twinPage.origin)
+  const victimEx = selectCrossSiteRequest(
+    victimPage.session,
+    victimPage.targetOrigin,
+    victimPage.origin,
+  )
+  if (twinEx === null || victimEx === null || victimPage.session.persona === null) return null
+  const victimPersona = victimPage.session.persona
+  const gets = state.exchanges
+    .filter(e => e.actorPersona === victimPersona && e.method === 'GET')
+    .map(e => ({ ex: e, span: exchangeHostSpanOf(e) }))
+    .filter((x): x is { ex: RecordedProveExchange; span: CrossSiteHostSpan } => x.span !== null)
+  const tb = [...gets].reverse().find(g => g.span.done < twinEx.hostSpan.sent)
+  const ta = gets.find(
+    g =>
+      g.span.sent > twinEx.hostSpan.done &&
+      g.span.done < victimEx.hostSpan.sent &&
+      (tb === undefined || g.ex.pathAndQuery === tb.ex.pathAndQuery),
+  )
+  const vb = [...gets]
+    .reverse()
+    .find(
+      g =>
+        ta !== undefined &&
+        g.span.sent > ta.span.done &&
+        g.span.done < victimEx.hostSpan.sent &&
+        g.ex.pathAndQuery === ta.ex.pathAndQuery,
+    )
+  const va = gets.find(
+    g =>
+      vb !== undefined &&
+      g.span.sent > victimEx.hostSpan.done &&
+      g.ex.pathAndQuery === vb.ex.pathAndQuery,
+  )
+  if (!tb || !ta || !vb || !va) return null
+  return buildCrossSiteDiffRecord({
+    twinBefore: tb.ex,
+    twinPages: [twinPage],
+    twinAfter: ta.ex,
+    victimBefore: vb.ex,
+    victimPages: [victimPage],
+    victimAfter: va.ex,
+  }).record
 }
 
 /** Judge one recording through `evaluateBrowserCsrf` (each attested, attached session cookie in custody order). */
@@ -65,7 +341,6 @@ export function judgeCrossSiteCsrf(record: CrossSiteCsrfRecord): CrossSiteJudgem
   const rode = record.sessionCookies.filter(c =>
     attached.some(a => a.name === c.name && a.valueHmac === c.valueHmac),
   )
-  // None rode: the first attested cookie is judged (the kernel names it unattested), else an empty custody.
   const fallback = record.sessionCookies[0] ?? {
     name: '',
     valueHmac: '',
@@ -102,24 +377,32 @@ export function settlesCrossSite(input: Pick<ProofScriptInput, 'oracle'>): boole
   return resolveOracleRoute(input.oracle)?.canonical === BROWSER_CSRF_ORACLE
 }
 
-/** `browser_csrf`: the round's ONE `kovo.crossSite()` recording -> `evaluateBrowserCsrf` (relayed unchanged). */
+/** `browser_csrf`: the round's ONE cross-site recording -> `evaluateBrowserCsrf` (relayed unchanged). */
 export function settleCrossSiteRound(
   core: ProveHostCore,
   state: RoundState,
   input: ProofScriptInput,
 ): RoundExecutionResult {
   const count = (name: string) => core.onCounter?.(`coding_prove.browser_csrf.${name}`)
-  const records = roundRecords.get(state) ?? []
-  const entry = records[0]
-  const path =
-    entry === undefined
-      ? inferPathTemplate(input, state.exchanges)
-      : new URL(entry.record.victim.crossSiteRequest.url).pathname
-  if (entry === undefined || records.length !== 1) {
+  const recorded = roundRecords.get(state) ?? []
+  const entry =
+    recorded.length === 1
+      ? recorded[0]
+      : recorded.length === 0
+        ? inferImperativeRecord(state)
+        : undefined
+  if (recorded.length > 1 || entry === undefined || entry === null) {
     count('rejected.cross_site_recording_count')
-    const why = `${records.length} kovo.crossSite() recordings in the round`
+    const path = inferPathTemplate(input, state.exchanges)
+    const why = `${recorded.length} cross-site diff recording(s) in the round`
     return rejectedSettlement(path, 'cross_site_recording_count', `${HINT} (${why})`, STAGE)
   }
+  if (entry.kind === 'incomplete') {
+    count(`rejected.${entry.reasonCode}`)
+    const path = entry.path ?? inferPathTemplate(input, state.exchanges)
+    return rejectedSettlement(path, entry.reasonCode, `${entry.reason}. ${HINT}`, STAGE)
+  }
+  const path = new URL(entry.record.victim.crossSiteRequest.url).pathname
   const judged = judgeCrossSiteCsrf(entry.record)
   if (!judged.confirmed) {
     count(`rejected.${judged.reasonCode}`)

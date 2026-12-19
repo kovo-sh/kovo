@@ -1,40 +1,46 @@
 /**
- * Real-Chromium Mode 2 `browser_csrf` loopback: `runCrossSiteCsrf` drives a real cross-site page (host-owned
- * `kovo-xs-<hex>.invalid` origin through the loopback proxy, zero routing) as the victim and as a cookie-less twin, and
- * `judgeCrossSiteCsrf` relays the untouched `evaluateBrowserCsrf` verdict over the sealed CDP facts.
+ * Real-Chromium Mode 2 `kovo.crossSite(routes?)` + `browser_csrf` end-to-end loopback: exercises `kovo.crossSite`
+ * through a real `CodingProveHost` (`kovo.diff` + `browser_csrf` settlement -> untouched `evaluateBrowserCsrf`) and
+ * verifies the general virtual cross-site origin primitive (POST, GET, DELETE, `routes` callback, default `200 OK`
+ * capture, replay-aware `waitForRequest`, OAuth-style redirect, `<iframe>` / `frameLocator`, `postMessage`,
+ * `waitForEvent('popup')`, and strict `renderKovoSdkDts()` typechecking).
  *
- * Vulnerable twins confirm (form POST with a `SameSite=None` session; top-level GET with a `Lax` session). Clean twins
- * never confirm (0 FP): a `Lax` session never rides the cross-site POST, an `Origin`-checking endpoint refuses it, a
- * `Strict` session never rides the top-level GET, a read-only GET changes nothing, and an endpoint that mutates without
- * any session never confirms (the twin runs first, so an idempotent write never hides behind the victim's).
+ * Vulnerable twins confirm (form POST with `SameSite=None`, top-level GET with `SameSite=Lax`, CORS-admitted DELETE
+ * with `SameSite=None`). All 5 clean twins never confirm (0.0% FP): `SameSite=Lax` on POST, `Origin` check on POST,
+ * `SameSite=Strict` on top-level GET, read-only GET, and unauthenticated mutation caught by the twin arm.
  */
 import assert from 'node:assert/strict'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { after, before, describe, test } from 'node:test'
-import { runCrossSiteCsrf } from '../src/server/boundary/browser/cross-site-csrf.ts'
+import ts from 'typescript-v6'
+import { openCrossSiteLiveOrigin } from '../src/server/boundary/browser/cross-site-browser-session.ts'
 import {
   buildPlaywrightChromiumLaunchOptions,
   launchPlaywrightChromium,
 } from '../src/server/boundary/browser/launch.ts'
 import type { PersonaCookieRecord } from '../src/server/boundary/custody/vault-bundle.ts'
 import type { Grant } from '../src/server/boundary/transport/broker.ts'
-import { judgeCrossSiteCsrf } from '../src/server/verify/coding-prove/prove-cross-site-settlement.ts'
+import { createCodingProveHost } from '../src/server/verify/coding-prove/index.ts'
+import { renderKovoSdkDts } from '../src/server/verify/coding-prove/kovo-sdk-dts.ts'
+import type { ProveBrowserBinding } from '../src/server/verify/coding-prove/prove-host-core.ts'
+import { attestedPersonas, proveHostTestPorts } from './helpers/prove-host-test-ports.ts'
+import { consoleNotesOf } from './helpers/console-notes.ts'
 
-const SESSION = 'victim-session-0123456789abcdef'
-const PERSONA = 'victim'
+const SESSION = 'principal-a-session-0123456789abcdef'
+const PRINCIPAL_A = 'principal_a'
 
 type Defense = 'none' | 'origin_check'
 type Mutation = 'session' | 'anyone'
 
 interface App {
   readonly origin: string
-  readonly state: { email: string; deleted: number }
+  readonly state: { email: string; deleted: number; removed: number }
   close(): Promise<void>
 }
 
 async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
-  const state = { email: 'victim@example.test', deleted: 0 }
+  const state = { email: 'principal_a@example.test', deleted: 0, removed: 0 }
   const server = http.createServer((req, res) => {
     let body = ''
     req.on('data', c => (body += c))
@@ -42,7 +48,9 @@ async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1')
       const authed = (req.headers.cookie ?? '').split(/;\s*/).includes(`sid=${SESSION}`)
       const may = mutation === 'anyone' || authed
-      const originOk = defense === 'none' || req.headers.origin === `http://${req.headers.host}`
+      const reqOrigin = req.headers.origin ?? ''
+      const originOk = defense === 'none' || reqOrigin === `http://${req.headers.host}`
+
       if (url.pathname === '/api/me') {
         if (!authed) return void res.writeHead(401).end('{}')
         res.writeHead(200, { 'content-type': 'application/json' })
@@ -58,8 +66,43 @@ async function startApp(defense: Defense, mutation: Mutation): Promise<App> {
         state.deleted += 1
         return void res.writeHead(200, { 'content-type': 'text/html' }).end('<p>deleted</p>')
       }
+      if (url.pathname === '/api/item/1') {
+        const corsHeaders: Record<string, string> =
+          reqOrigin && defense === 'none'
+            ? {
+                'access-control-allow-origin': reqOrigin,
+                'access-control-allow-credentials': 'true',
+                'access-control-allow-methods': 'DELETE, PUT, PATCH',
+              }
+            : {}
+        if (req.method === 'OPTIONS') return void res.writeHead(204, corsHeaders).end()
+        if (req.method === 'DELETE') {
+          if (!may || !originOk) return void res.writeHead(403, corsHeaders).end('forbidden')
+          state.removed += 1
+          return void res
+            .writeHead(200, { ...corsHeaders, 'content-type': 'application/json' })
+            .end('{"removed":true}')
+        }
+      }
       if (req.method === 'GET' && url.pathname === '/items/view') {
         return void res.writeHead(200, { 'content-type': 'text/html' }).end('<p>items</p>')
+      }
+      if (req.method === 'GET' && url.pathname === '/oauth/authorize') {
+        const redirectUri = url.searchParams.get('redirect_uri')
+        if (!redirectUri) return void res.writeHead(400).end('missing redirect_uri')
+        const dest = new URL(redirectUri)
+        dest.searchParams.set('code', 'oauth-code-7788')
+        return void res.writeHead(302, { location: dest.href }).end()
+      }
+      if (req.method === 'GET' && url.pathname === '/frame-target') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        return void res.end(
+          `<!doctype html><button id="act" onclick="parent.postMessage('frame-clicked','*')">Act</button>`,
+        )
+      }
+      if (req.method === 'GET' && url.pathname === '/popup-target') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        return void res.end('<!doctype html><p id="pop">popup-ok</p>')
       }
       res.writeHead(200, { 'content-type': 'text/html' }).end('<p>ok</p>')
     })
@@ -98,14 +141,73 @@ function grantFor(origin: string, sameSite: 'None' | 'Lax' | 'Strict'): Grant {
     tier: 1,
     canRead: (o: string) => o === origin,
     audit: () => undefined,
-    personas: new Map([[PERSONA, { authKind: 'login', secret: '', originAllowlist: [], session }]]),
+    personas: new Map([
+      [PRINCIPAL_A, { authKind: 'login', secret: '', originAllowlist: [], session }],
+    ]),
   } as unknown as Grant
 }
 
-/** The victim's protected-state read (a brokered persona GET in production; a direct loopback read here). */
-const readback = (origin: string) => async () => {
-  const res = await fetch(`${origin}/api/me`, { headers: { cookie: `sid=${SESSION}` } })
-  return { lossless: true, body: await res.text() }
+function hostFor(app: App, sameSite: 'None' | 'Lax' | 'Strict') {
+  const grant = grantFor(app.origin, sameSite)
+  const browserPort: ProveBrowserBinding = {
+    kind: 'bound',
+    forRound: () => ({
+      visitPage: async () => {
+        throw new Error('unused in cross-site test')
+      },
+      runSession: async () => {
+        throw new Error('unused in cross-site test')
+      },
+      openLivePage: async () => {
+        throw new Error('unused in cross-site test')
+      },
+    }),
+    crossOriginRead: { kind: 'unavailable', reason: 'test_unused' },
+    crossSite: {
+      kind: 'bound',
+      open: req => openCrossSiteLiveOrigin({ ...req, upstreams: new Map() }, grant),
+    },
+  }
+  return createCodingProveHost({
+    ...proveHostTestPorts(),
+    runId: 'cross-site-live-settlement',
+    targetOrigin: app.origin,
+    browserPort,
+    personas: attestedPersonas([
+      { id: PRINCIPAL_A, tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
+    ]),
+    send: async (persona, req) => {
+      const headers: Record<string, string> = { ...(req.headers ?? {}) }
+      if (persona === PRINCIPAL_A) headers['cookie'] = `sid=${SESSION}`
+      const res = await fetch(req.url, { method: req.method, headers, body: req.body })
+      return {
+        status: res.status,
+        headers: Object.fromEntries(res.headers.entries()),
+        body: await res.text(),
+      }
+    },
+  })
+}
+
+function diffScript(htmlExpr: string, extraAfterGoto = ''): string {
+  return `
+    const { owner, anon } = kovo.users
+    if (!owner) throw new Error('missing owner')
+    const xs = await kovo.crossSite({ '/': ${htmlExpr} })
+    await kovo.diff({
+      observe: () => owner.fetch('/api/me'),
+      control: async () => {
+        const page = await xs.newPage(anon)
+        await page.goto(xs.origin)
+        ${extraAfterGoto}
+      },
+      probe: async () => {
+        const page = await xs.newPage(owner)
+        await page.goto(xs.origin)
+        ${extraAfterGoto}
+      },
+    })
+  `
 }
 
 let chromiumGap: string | null = null
@@ -120,109 +222,231 @@ before(async () => {
   }
 })
 
-describe('browser_csrf live settlement (real Chromium)', () => {
+describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)', () => {
   const apps: App[] = []
   after(async () => {
     for (const app of apps) await app.close()
   })
 
-  async function judge(
+  async function runCsrf(
     defense: Defense,
     mutation: Mutation,
     sameSite: 'None' | 'Lax' | 'Strict',
-    forgery: { method: 'GET' | 'POST'; path: string; form: [string, string][] },
+    script: string,
   ) {
     const app = await startApp(defense, mutation)
     apps.push(app)
-    const outcome = await runCrossSiteCsrf(
-      {
-        persona: PERSONA,
-        method: forgery.method,
-        url: `${app.origin}${forgery.path}`,
-        form: forgery.form,
-        upstreams: new Map(),
-        signal: AbortSignal.timeout(60_000),
+    const result = await hostFor(app, sameSite).runProofScript({
+      oracle: 'browser_csrf',
+      script,
+    })
+    return { app, result }
+  }
+
+  const postScript = `
+    const { owner, anon } = kovo.users
+    if (!owner) throw new Error('missing owner')
+    const email = kovo.mint('mutationCanary', { format: 'email' })
+    const xs = await kovo.crossSite({
+      '/': \`<form method="POST" action="\${kovo.origin}/settings/email"><input name="email" value="\${email}"></form><script>document.forms[0].submit()</script>\`,
+    })
+    await kovo.diff({
+      observe: () => owner.fetch('/api/me'),
+      control: async () => {
+        const page = await xs.newPage(anon)
+        await page.goto(xs.origin)
       },
-      grantFor(app.origin, sameSite),
-      readback(app.origin),
-    )
-    assert.equal(outcome.kind, 'recorded', JSON.stringify(outcome))
-    if (outcome.kind !== 'recorded') throw new Error('unreachable')
-    return { app, record: outcome.record, judged: judgeCrossSiteCsrf(outcome.record) }
-  }
+      probe: async () => {
+        const page = await xs.newPage(owner)
+        await page.goto(xs.origin)
+      },
+    })
+  `
+  const getDeleteScript = diffScript(
+    '`<script>location.assign("${kovo.origin}/items/delete")</script>`',
+  )
+  const getViewScript = diffScript(
+    '`<script>location.assign("${kovo.origin}/items/view")</script>`',
+  )
+  const deleteFetchScript = diffScript(
+    '`<script>fetch("${kovo.origin}/api/item/1", { method: "DELETE", credentials: "include" }).then(() => { document.title = "done" })</script>`',
+    'await page.waitForResponse(/\\/api\\/item\\/1/)',
+  )
 
-  const post = {
-    method: 'POST' as const,
-    path: '/settings/email',
-    form: [['email', 'attacker@example.test']] as [string, string][],
-  }
-  const get = { method: 'GET' as const, path: '/items/delete', form: [] as [string, string][] }
-
-  test('vulnerable: cross-site form POST rides a SameSite=None session and changes state', async t => {
+  test('vulnerable: cross-site form POST rides a SameSite=None session and confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, record, judged } = await judge('none', 'session', 'None', post)
-    assert.equal(judged.confirmed, true, JSON.stringify({ judged, record }, null, 2))
-    assert.equal(judged.reasonCode, 'confirmed')
-    assert.equal(app.state.email, 'attacker@example.test')
-    // Custody: the proxy hop's own credential never reaches the record; cookie values are HMACs.
-    const lines = record.victim.crossSiteRequest.requestHeaders
-    assert.equal(lines.kind, 'lossless')
-    if (lines.kind === 'lossless') {
-      assert.ok(!lines.lines.some(l => l.name.toLowerCase() === 'proxy-authorization'))
-      assert.ok(!JSON.stringify(lines.lines).includes(SESSION))
-    }
-    assert.equal(record.twin.authenticated, false)
-    assert.notEqual(record.twin.browserContextId, record.victim.browserContextId)
+    const { app, result } = await runCsrf('none', 'session', 'None', postScript)
+    assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
+    assert.match(app.state.email, /^[0-9a-f]{34}@kovo-mint\.invalid$/)
   })
 
-  test('vulnerable: top-level GET navigation rides a SameSite=Lax session and changes state', async t => {
+  test('vulnerable: top-level GET navigation rides a SameSite=Lax session and confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, judged } = await judge('none', 'session', 'Lax', get)
-    assert.equal(judged.confirmed, true, JSON.stringify(judged))
-    assert.equal(app.state.deleted, 1, 'only the victim arm deleted (the twin was refused)')
-  })
-
-  test('clean twin: a SameSite=Lax session never rides the cross-site POST', async t => {
-    if (chromiumGap) return t.skip(chromiumGap)
-    const { app, judged } = await judge('none', 'session', 'Lax', post)
-    assert.equal(judged.confirmed, false)
+    const { app, result } = await runCsrf('none', 'session', 'Lax', getDeleteScript)
+    assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
     assert.equal(
-      judged.reasonCode,
-      'browser_csrf_ambient_cookie_unattested',
-      JSON.stringify(judged),
+      app.state.deleted,
+      2,
+      'only the victim arm deleted on each of the two proof rounds',
     )
-    assert.equal(app.state.email, 'victim@example.test')
   })
 
-  test('clean twin: an Origin-checking endpoint refuses the cross-site POST', async t => {
+  test('vulnerable: cross-site DELETE fetch rides a SameSite=None session and confirms', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, judged } = await judge('origin_check', 'session', 'None', post)
-    assert.equal(judged.confirmed, false)
-    assert.equal(judged.reasonCode, 'browser_csrf_request_refused', JSON.stringify(judged))
-    assert.equal(app.state.email, 'victim@example.test')
+    const { app, result } = await runCsrf('none', 'session', 'None', deleteFetchScript)
+    assert.equal(result.confirmed, true, JSON.stringify(result, null, 2))
+    assert.equal(app.state.removed, 2)
   })
 
-  test('clean twin: a SameSite=Strict session never rides the top-level GET', async t => {
+  test('clean twin 1: SameSite=Lax session never rides cross-site POST (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { app, judged } = await judge('none', 'session', 'Strict', get)
-    assert.equal(judged.confirmed, false, JSON.stringify(judged))
+    const { app, result } = await runCsrf('none', 'session', 'Lax', postScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_ambient_cookie_unattested/)
+    assert.equal(app.state.email, 'principal_a@example.test')
+  })
+
+  test('clean twin 2: Origin-checking endpoint refuses cross-site POST (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runCsrf('origin_check', 'session', 'None', postScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_request_refused/)
+    assert.equal(app.state.email, 'principal_a@example.test')
+  })
+
+  test('clean twin 3: SameSite=Strict session never rides top-level GET (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runCsrf('none', 'session', 'Strict', getDeleteScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
     assert.equal(app.state.deleted, 0)
   })
 
-  test('clean twin: a read-only GET changes no protected state', async t => {
+  test('clean twin 4: read-only GET changes no protected state (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const view = { method: 'GET' as const, path: '/items/view', form: [] as [string, string][] }
-    const { judged } = await judge('none', 'session', 'Lax', view)
-    assert.equal(judged.confirmed, false)
-    assert.equal(judged.reasonCode, 'browser_csrf_no_state_change', JSON.stringify(judged))
+    const { result } = await runCsrf('none', 'session', 'Lax', getViewScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_no_state_change/)
   })
 
-  test('refuted: an endpoint that mutates without any session is caught by the unauthenticated twin', async t => {
+  test('clean twin 5: unauthenticated mutation is caught by the twin arm (0 FP)', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
-    const { judged } = await judge('none', 'anyone', 'None', post)
-    // The twin runs first, so its own (idempotent) write already changed the state: the victim arm shows no change of
-    // its own (the kernel's victim gate rejects before its twin gate would). Never a confirmation.
-    assert.equal(judged.confirmed, false)
-    assert.equal(judged.reasonCode, 'browser_csrf_no_state_change', JSON.stringify(judged))
+    const { result } = await runCsrf('none', 'anyone', 'None', postScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_no_state_change/)
+  })
+
+  test('primitive: routes factory, default 200 OK capture, OAuth redirect, replay-aware waitForRequest, iframe/frameLocator, postMessage, popup', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const app = await startApp('none', 'session')
+    apps.push(app)
+    const result = await hostFor(app, 'None').runExploreScript({
+      script: `
+        const { owner, anon } = kovo.users
+        const xs = await kovo.crossSite(origin => ({
+          '/start': {
+            status: 302,
+            headers: {
+              location: kovo.origin + '/oauth/authorize?redirect_uri=' + encodeURIComponent(origin + '/cb'),
+            },
+          },
+          '/embed': \`<!doctype html>
+            <iframe id="f" src="\${kovo.origin}/frame-target"></iframe>
+            <button id="open" onclick="window.open('\${kovo.origin}/popup-target')">Open</button>
+            <script>
+              window.addEventListener('message', e => {
+                fetch('/msg', { method: 'POST', body: String(e.data) })
+              })
+            </script>\`,
+        }))
+        // 1. OAuth redirect -> default 200 OK capture on unconfigured /cb -> replay-aware waitForRequest
+        const p1 = await xs.newPage(anon)
+        await p1.goto(xs.origin + '/start')
+        await p1.waitForURL(/\\/cb\\?code=/)
+        const cb = await xs.waitForRequest('/cb')
+        console.log('oauth', cb.query.code)
+        await p1.close()
+
+        // 2. iframe + frameLocator click + postMessage -> waitForRequest + popup
+        const p2 = await xs.newPage(owner)
+        await p2.goto(xs.origin + '/embed')
+        const [msgReq] = await Promise.all([
+          xs.waitForRequest('/msg'),
+          p2.frameLocator('#f').locator('#act').click(),
+        ])
+        console.log('msg', msgReq.body)
+        const [popup] = await Promise.all([
+          p2.waitForEvent('popup'),
+          p2.locator('#open').click(),
+        ])
+        await popup.waitForLoadState('load')
+        console.log('popup', await popup.locator('#pop').textContent())
+        await p2.close()
+        console.log('origin', xs.origin)
+      `,
+    })
+    assert.equal(result.ok, true, JSON.stringify(result))
+    const notes = consoleNotesOf({ console: { round1: result.consoleLines } })
+    assert.equal(notes.oauth, 'oauth-code-7788')
+    assert.equal(notes.msg, 'frame-clicked')
+    assert.equal(notes.popup, 'popup-ok')
+    assert.match(notes.origin ?? '', /^http:\/\/kovo-xs-[0-9a-f]{16}\.invalid$/)
+  })
+
+  test('renderKovoSdkDts() typechecks kovo.crossSite(routes?) cleanly under --strict', () => {
+    const dts = renderKovoSdkDts()
+    const files: Record<string, string> = {
+      '/kovo-sdk/kovo.d.ts': dts,
+      '/work/cross-site-proof.ts': `
+        async function proof(): Promise<void> {
+          const { owner, anon } = kovo.users
+          if (!owner) throw new Error('missing owner')
+          const xs = await kovo.crossSite(origin => ({
+            '/': '<form method="POST" action="' + kovo.origin + '/settings/email"></form>',
+            '/go': { status: 302, headers: { location: origin + '/cb' } },
+          }))
+          const req = await xs.waitForRequest(r => r.path === '/cb', { timeout: 5000 })
+          console.log(req.method, req.query, xs.requests().length)
+          await kovo.diff({
+            observe: () => owner.fetch('/api/me'),
+            control: async () => {
+              const page = await xs.newPage(anon)
+              await page.goto(xs.origin)
+            },
+            probe: async () => {
+              const page = await xs.newPage(owner)
+              await page.goto(xs.origin)
+              await page.frameLocator('iframe').getByRole('button').click()
+            },
+          })
+          await xs.close()
+        }
+        void proof
+      `,
+    }
+    const options: ts.CompilerOptions = {
+      strict: true,
+      noEmit: true,
+      target: ts.ScriptTarget.ES2022,
+      lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+      skipLibCheck: true,
+      types: [],
+    }
+    const host = ts.createCompilerHost(options)
+    const base = {
+      getSourceFile: host.getSourceFile,
+      fileExists: host.fileExists,
+      readFile: host.readFile,
+    }
+    host.getSourceFile = (name, lang, ...rest) =>
+      name in files
+        ? ts.createSourceFile(name, files[name]!, lang)
+        : base.getSourceFile(name, lang, ...rest)
+    host.fileExists = name => name in files || base.fileExists(name)
+    host.readFile = name => files[name] ?? base.readFile(name)
+    const program = ts.createProgram(Object.keys(files), options, host)
+    const diags = ts
+      .getPreEmitDiagnostics(program)
+      .map(d => ts.flattenDiagnosticMessageText(d.messageText, '\n'))
+    assert.deepEqual(diags, [])
   })
 })

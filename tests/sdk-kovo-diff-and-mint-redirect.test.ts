@@ -51,6 +51,7 @@ function diffRound() {
     view: recorded => ({ view: recorded.exchangeId }),
     isOwnerCanary: () => false,
     record: () => {},
+    crossSite: { kind: 'none' },
   }
   return { diff: kovoDiffApi(deps), send, log, bound }
 }

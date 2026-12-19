@@ -30,14 +30,18 @@ import { isBrowserConnectPortAllowed, launchChromium } from './scoped-browser-la
 import { classifyBrowserHttpRequest, isGrantedLoopbackOrigin } from './scoped-browser-request-policy.ts'
 import { runIsolatedVisit } from './scoped-browser-isolated-visit.ts'
 import { PooledChromium } from './scoped-browser-chromium-pool.ts'
-import { runCrossSiteRead, runCrossSiteWsProbe } from './cross-site-browser-session.ts'
-import { runCrossSiteCsrf } from './cross-site-csrf.ts'
-import type { CrossSiteCsrfOutcome, CrossSiteCsrfRequest, CrossSiteReadback } from './cross-site-csrf.ts'
+import {
+  openCrossSiteLiveOrigin,
+  runCrossSiteRead,
+  runCrossSiteWsProbe,
+} from './cross-site-browser-session.ts'
 import type {
   BrowserCrossOriginWsWitness,
   CorsCrossOriginReadOutcome,
   CrossOriginReadRequest,
   CrossOriginWsProbeRequest,
+  CrossSiteLiveOriginOutcome,
+  CrossSiteLiveOriginRequest,
 } from './cross-site-browser-session.ts'
 import { openIsolatedLivePage } from './scoped-browser-live-page.ts'
 import type { LivePageRequest, LivePageSession } from './scoped-browser-live-page-types.ts'
@@ -308,17 +312,44 @@ export class ScopedBrowser {
   }
 
   /**
-   * `browser_csrf` recording: one Mode 2 cross-site forgery as the persona (only its own cookies seeded) and as a
-   * credential-free twin, each bracketed by the caller's readback of the persona's protected state.
+   * Mode 2 script-drivable virtual cross-site origin (`kovo.crossSite(routes?)`): tracked under owner teardown so
+   * `ScopedBrowser.close()` aborts and closes every open cross-site origin cleanly.
    */
-  async runCrossSiteCsrf(
-    req: CrossSiteCsrfRequest,
+  async openCrossSiteOrigin(
+    req: CrossSiteLiveOriginRequest,
     grant: Grant,
-    readback: CrossSiteReadback,
-  ): Promise<CrossSiteCsrfOutcome> {
-    return this.track(req.signal, owned =>
-      runCrossSiteCsrf({ ...req, signal: AbortSignal.any([req.signal, owned]) }, grant, readback),
+  ): Promise<CrossSiteLiveOriginOutcome> {
+    if (this.closed) throw new Error('ScopedBrowser was closed; no new cross-site origin can open.')
+    const owner = new AbortController()
+    const outcome = await openCrossSiteLiveOrigin(
+      { ...req, signal: AbortSignal.any([req.signal, owner.signal]) },
+      grant,
     )
+    if (outcome.kind !== 'open') return outcome
+    let closedResolve: (() => void) | null = null
+    const closedPromise = new Promise<void>(r => {
+      closedResolve = r
+    })
+    const rawClose = outcome.close.bind(outcome)
+    const trackedClose = async (): Promise<void> => {
+      try {
+        await rawClose()
+      } finally {
+        this.inFlight.delete(owner)
+        closedResolve?.()
+      }
+    }
+    this.inFlight.set(owner, closedPromise)
+    owner.signal.addEventListener(
+      'abort',
+      () => {
+        trackedClose().catch(err =>
+          process.emitWarning(`cross-site origin close on browser teardown failed: ${String(err)}`),
+        )
+      },
+      { once: true },
+    )
+    return { ...outcome, close: trackedClose }
   }
 
   /**

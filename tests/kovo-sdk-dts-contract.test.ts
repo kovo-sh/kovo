@@ -213,6 +213,20 @@ describe('kovo.d.ts proof-script SDK contract', () => {
         await kovo.get(victim, '/x')
         const first = kovo.users.owner
         if (first) await first.fetch('/x', { method: 'POST', json: {} })
+        const xs: KovoCrossSiteOrigin = await kovo.crossSite(origin => ({
+          '/': '<form method="POST" action="' + kovo.origin + '/x"></form>',
+          '/go': { status: 302, headers: { location: origin + '/cb' } },
+        }))
+        const xsAnonPage: KovoPage = await xs.newPage()
+        const xsOwnerPage: KovoPage = await xs.newPage(first ?? kovo.users.anon)
+        const xsReq: KovoCrossSiteRequest = await xs.waitForRequest('/cb', { timeout: 1000 })
+        const xsReqs: readonly KovoCrossSiteRequest[] = xs.requests()
+        await xsAnonPage.close()
+        await xsOwnerPage.close()
+        await xs.close()
+        console.log('xs', [xs.origin, xsReq.method, xsReqs.length])
+        // @ts-expect-error: the old CSRF-only wrapper options are gone
+        await kovo.crossSite({ victim: kovo.users.anon, method: 'POST', url: '/x', read: '/me' })
       }
       // SDK v2: every user carries { id, role, tenant } metadata and res.json() is any (read fields directly).
       const userMeta = (u: KovoUser): [string, string | null, string | null] => [u.id, u.role, u.tenant]
