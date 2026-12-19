@@ -153,13 +153,6 @@ export const LLM_TURN_TIMEOUT_BOUNDS = {
 export const TIER2_CITED_BLOB_MAX_BYTES = 8 * 1024 * 1024
 
 /**
- * Per-exchange response-body preview in a Tier 2 Judged case file (`policy-corroboration/case-file.ts`): a longer body
- * is clipped with an explicit `[+N bytes clipped]` marker and counted on the pass summary (`casePreviewsClipped`).
- */
-// kovo-cap: physical:TIER2_CASE_BODY_PREVIEW_BYTES
-export const TIER2_CASE_BODY_PREVIEW_BYTES = 2048
-
-/**
  * Run-scoped failback backoff for a stalling provider profile (`engine/live-turn-failback-backoff.ts`). Each stall
  * episode demotes the profile behind its healthy siblings for `floorMs * 2^(n-1)` (capped at `ceilingMs`), so turns
  * stop failing back to it every time its circuit cools down. At `stickyConsecutiveStalls` consecutive episodes (a

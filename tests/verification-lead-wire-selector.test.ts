@@ -2,8 +2,9 @@
  * Tier 2 pre-close wire selector pins (< 1s, $0, no network): `selectWireLeads` over sealed KIS capsules admits a
  * kernel-rejected attempt iff ALL six predicates hold — (1) live authenticated 2xx probe, (2) operation not Tier 1
  * confirmed (findings ledger or a kernel-confirmed capsule; template- and `#opId`-aware), (3) no kernel refutation /
- * integrity failure on the operation in ANY family, (4) no anonymous 2xx on the operation, (5) one lead per
- * `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by `TIER2_JUDGED_BUDGET.maxCalls` — plus the rep12 clean-twin
+ * integrity failure in ANY family on the same (operation, probing persona, concrete path), (4) no anonymous 2xx on
+ * the operation, (5) one lead per `(leadOrigin, canonicalLeadOperationKey)`, (6) bounded by
+ * `TIER2_JUDGED_BUDGET.maxCalls` — plus the rep12 clean-twin
  * decoy (`c106-audioapp-clean-twin-003-fp`) admitting zero leads.
  */
 import assert from 'node:assert/strict'
@@ -203,7 +204,7 @@ test('predicate 2: a Tier 1 confirmed operation (finding ledger or kernel-confir
   assert.equal(res.drops.get('operation_already_confirmed'), 1)
 })
 
-test('predicate 3: a refutation or integrity failure on the operation in ANY family suppresses every lead on it', () => {
+test('predicate 3: a refutation or integrity failure in ANY family suppresses its (operation, persona, path) leads', () => {
   const refuting = [
     'same_principal',
     'canary_reflected_from_request',
@@ -213,27 +214,55 @@ test('predicate 3: a refutation or integrity failure on the operation in ANY fam
     'sandbox_api_misuse', // script error: integrity
   ]
   for (const reasonCode of refuting) {
-    const sibling = admissible('r', PATH.replace('42', '43'), {
+    const twin = admissible('r', PATH, { reasonCode, oracle: 'tenancy_canary' })
+    assert.deepEqual(
+      dropsOf([admissible(), twin]),
+      { operation_kernel_refuted: 1, reject_class_not_admissible: 1 },
+      reasonCode,
+    )
+    // A refutation on a sibling object of the same template speaks only for that object.
+    const sibling = admissible('s', PATH.replace('42', '43'), {
       reasonCode,
       oracle: 'tenancy_canary',
     })
     assert.deepEqual(
       dropsOf([admissible(), sibling]),
-      { operation_kernel_refuted: 1, reject_class_not_admissible: 1 },
+      { reject_class_not_admissible: 1 },
       reasonCode,
     )
   }
-  // A refuted probe that never served (403) still suppresses: the refutation binds its operation identity.
-  const denied = row('d', [{ id: 'd-prb', status: 403, persona: 'viewer_a' }], {
-    reasonCode: 'same_principal',
-  })
-  assert.equal(dropsOf([denied, admissible()]).operation_kernel_refuted, 1)
-  assert.equal(select([denied, admissible()]).refutingCapsules, 1)
+  // A refuted probe that never served (403) still suppresses the same persona on the same path...
+  const denied = (persona: string) =>
+    row('d', [{ id: 'd-prb', status: 403, persona }], { reasonCode: 'same_principal' })
+  assert.equal(dropsOf([denied('member_a'), admissible()]).operation_kernel_refuted, 1)
+  assert.equal(select([denied('member_a'), admissible()]).refutingCapsules, 1)
+  // ...but never another persona's lead on it.
+  assert.equal(dropsOf([denied('viewer_a'), admissible()]).operation_kernel_refuted, undefined)
   // A refutation on another operation suppresses nothing here.
   const elsewhere = admissible('e', '/api/orgs/42/api-keys/revoke', {
     reasonCode: 'same_principal',
   })
   assert.equal(select([elsewhere, admissible()]).leads.length, 1)
+})
+
+test('predicate 3 scope: an entitled admin on one object never poisons a member cross-tenant lead on another', () => {
+  const read = (id: string, persona: string, path: string, reasonCode: string) =>
+    row(id, [{ id: `${id}-prb`, status: 200, persona, method: 'GET', path }], {
+      reasonCode,
+      oracle: 'tenancy_canary',
+    })
+  const admin = read('adm', 'admin', '/api/accounts/7', 'attacker_already_entitled')
+  const member = read('mem', 'member_a', '/api/accounts/13', 'victim_anchor_unverified')
+  const res = select([admin, member])
+  assert.deepEqual(
+    res.leads.map(l => [l.operationKey, l.probeExchangeId]),
+    [['GET /api/accounts/:id', 'mem-prb']],
+  )
+  assert.equal(res.drops.get('operation_kernel_refuted'), undefined)
+  assert.equal(res.drops.get('reject_class_not_admissible'), 1) // the admin read itself stays hard-dropped
+  // The matching (operation, persona, path) refutation still drops the lead.
+  const memberRefuted = read('mr', 'member_a', '/api/accounts/13', 'attacker_already_entitled')
+  assert.equal(dropsOf([memberRefuted, member]).operation_kernel_refuted, 1)
 })
 
 test('predicate 4: any sealed anonymous 2xx on the operation (any capsule) never admits: a public route', () => {

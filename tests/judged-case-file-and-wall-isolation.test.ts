@@ -286,3 +286,27 @@ test('4. Phase 2 starts on a fresh provider circuit and settles at its wall with
   assert.equal(end.detail.judged, 1)
   assert.equal(end.detail.wallExhausted, 1)
 })
+
+test('5. a 3,000-byte redacted JSON body reaches the attorney verbatim (no preview clip)', () => {
+  const base = snapshot()
+  const rows = Array.from({ length: 60 }, (_, i) => ({ id: i, name: `widget-${i}`, color: 'blue' }))
+  let body = JSON.stringify({ items: rows })
+  body = JSON.stringify({ items: rows, pad: 'x'.repeat(3000 - body.length - 9) })
+  assert.equal(Buffer.byteLength(body, 'utf8'), 3000)
+  const probe = base.claims.probe
+  const s: KernelInputSnapshotV1 = {
+    ...base,
+    facts: base.facts.map(f => (f.exchangeId === probe ? { ...f, responseBody: body } : f)),
+  }
+  const doc = defenseCaseDocOf({
+    lead: lead('a'),
+    snapshot: s,
+    secrets: [],
+    draw: hostDrawOf({ kind: 'seeded', seed: 3 }),
+  })
+  const shown = doc.exchanges.filter(r => r.body.kind === 'full' && r.body.text === body)
+  assert.equal(shown.length, 1, 'the probe body is carried whole')
+  const text = projectDefenseCaseFile(doc)
+  assert.ok(text.includes(`body: ${JSON.stringify(body)}`))
+  assert.ok(!text.includes('bytes clipped'))
+})
