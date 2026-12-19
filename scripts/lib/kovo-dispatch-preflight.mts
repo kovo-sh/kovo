@@ -12,6 +12,7 @@
  * (runKovoDispatch already branches on it before `parseDispatchArgs`).
  */
 import { isLocalCliModel } from './dispatch-agy.mts'
+import { LOCAL_POOL_DISABLED_FIX_HINT, localPoolDisabledMessage } from './dispatch-local-lock.mts'
 
 export const PREFLIGHT_ERROR_CODES = [
   'ARGV_INVALID',
@@ -22,6 +23,7 @@ export const PREFLIGHT_ERROR_CODES = [
   'DELIVERABLE_SCHEMA_INVALID',
   'DEVBOX_BRIEF_PATH',
   'SYNC_KERNEL_REVIEW_REQUIRES_REASON',
+  'LOCAL_POOL_DISABLED',
 ] as const
 export type PreflightErrorCode = (typeof PREFLIGHT_ERROR_CODES)[number]
 
@@ -95,6 +97,11 @@ export interface DispatchPreflightPorts {
    * codex job's Opus headroom spill included), so the brief lint covers the backend that actually runs.
    */
   readonly runModels: (job: PreflightJob, opts: PreflightParsedOpts) => readonly string[]
+  /**
+   * scripts/lib/dispatch-local-lock.mts `readLocalPoolLock(env).kind === 'locked'`: the registry parks `local` and no
+   * human emergency env opens it (NO-DEVBOX-WORK a). Read only when the parsed pool is `local`.
+   */
+  readonly localPoolLocked: () => boolean
 }
 
 export interface DispatchPreflightInput {
@@ -138,6 +145,7 @@ const FIX_HINTS = {
     'AGENTS.md R3-05 defaults kernel jobs to the async post-merge review (--kernel-review alone); drop ' +
     '--sync-kernel-review / "syncKernelReview", or justify it with --sync-kernel-review-reason <text> / ' +
     '"syncKernelReviewReason" (>= 8 chars, e.g. the human approval or release-cut gate).',
+  LOCAL_POOL_DISABLED: LOCAL_POOL_DISABLED_FIX_HINT,
   DELIVERABLE_SCHEMA_INVALID:
     'Fix the brief\'s "## Deliverable Check" section: exactly one fenced ```json block with only must_exist / ' +
     'must_not_exist arrays of typed rules (scripts/lib/cutover-manifest-check.mts). Cutover-shaped streams ' +
@@ -157,7 +165,8 @@ const DELIVERABLE_FINDING_IDS: ReadonlySet<string> = new Set([
 export const ALLOW_DEVBOX_BRIEF_PATHS_FLAG = '--allow-devbox-brief-paths'
 
 /** Errors only this preflight decides (the dispatcher's own parse / brief-lint path never re-checks them). */
-export const isPreflightOnlyError = (e: PreflightError): boolean => e.code === 'DEVBOX_BRIEF_PATH'
+export const isPreflightOnlyError = (e: PreflightError): boolean =>
+  e.code === 'DEVBOX_BRIEF_PATH' || e.code === 'LOCAL_POOL_DISABLED'
 
 /**
  * A devbox-only agent-state path cited inside brief text: a home-anchored `.gemini/` directory (`~`, `$HOME`,
@@ -276,6 +285,11 @@ export function validateDispatchInvocation(input: DispatchPreflightInput): Dispa
     }
   }
   if (opts.help) return { ok: true, summary: { kind: 'help' } }
+  // pool `local` (--pool local, KOVO_POOL_OFF=1, CI) against a parked `local`: fail closed before any brief is read.
+  if (opts.pool === 'local' && ports.localPoolLocked()) {
+    const message = localPoolDisabledMessage('pool local (--pool local / KOVO_POOL_OFF=1 / CI)')
+    return { ok: false, errors: [{ code: 'LOCAL_POOL_DISABLED', field: 'argv', message, fixHint: FIX_HINTS.LOCAL_POOL_DISABLED }] }
+  }
   const read = memoReader(ports.readFile)
   const errors: PreflightError[] = []
   const lintable: PreflightJob[] = []
