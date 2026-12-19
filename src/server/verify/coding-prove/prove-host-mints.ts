@@ -22,6 +22,7 @@ import { ALLOWED_BOOLEAN_STYLES, ALLOWED_MINT_KINDS } from './prove-dialects-cat
 import { SDK_MINT_SPECS } from './oracle-spec-registry.ts'
 import { MINT_CONTRACT } from './prove-mint-contract.ts'
 import { mintRoundOobCanary, oobMintCarrierOf } from './prove-oob-custody.ts'
+import { oobReplyOptionOf } from './prove-oob-declared-reply.ts'
 import {
   kovoMintUsage,
   normalizeBooleanOperandsMintOpts,
@@ -484,8 +485,10 @@ export function roundMintApi(
     }
     if (kind === 'oobCanary') {
       // A bound broker substitutes `oobCanary` to its real callback URL / inert token (see `OOB_MINT_USAGE`).
-      const carrier = oobMintCarrierOf(mintOpts)
-      const oob = carrier && !state.explore ? mintRoundOobCanary(core.oobCustody, carrier) : null
+      // `reply` (`kovo.mint.callback({ reply })`): the live readback's declared Stage-1 body, sealed at mint.
+      const { reply, carrierOpts } = oobReplyOptionOf(mintOpts, state.mints)
+      const carrier = oobMintCarrierOf(carrierOpts)
+      const oob = !state.explore ? mintRoundOobCanary(core.oobCustody, carrier, reply) : null
       if (oob) state.oobMints.push(oob)
       const plaintext = oob?.value ?? mintUniqueSecret('kovo_oob', usedPlaintexts, state)
       const handle = mintHandle()
