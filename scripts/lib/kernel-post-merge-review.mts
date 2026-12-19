@@ -4,6 +4,9 @@
  * obligations that kovo-dispatch kernel merges land with (kernel-async-post-review.mts), with the SAME bar as the
  * synchronous lane: an independent fresh-session `claude-opus-5-5` reviewer reads the raw landed diff + oracle spec
  * and must author a rejecting FP bypass corpus case (`scripts/kernel-redblue-loop.mjs`, one round, no author fixes).
+ * R305-GEMINI-SPILLOVER (kernel-review-route.mts): each dispatch takes ONE route: Opus; `gemini-4-neon-high` on a
+ * non-coordinator AgY node while a typed Opus outage is recorded and summed Gemini quota is >= 150% (an hourly Opus
+ * probe); else `wait` (`deferred_reviewer_route`, no row). The `review_started` row carries the route (`reviewer`).
  *
  * Dispatch (`dispatchKernelPostReviews`, called by `post-land-orchestrator.mts` on every main landing): the trusted
  * backlog scan (`check-kernel-review.ts` `scanPostReviews`, the `--fail-on-pending` authority) lists open IDs at the
@@ -110,6 +113,17 @@ import {
   runPooledRedblue,
 } from './kernel-post-review-pool-session.mts'
 import {
+  type KernelReviewerRoute,
+  clearOpusOutage,
+  dispatchReviewRoute,
+  formatKernelReviewRoute,
+  recordOpusOutage,
+} from './kernel-review-route.mts'
+import {
+  KERNEL_REVIEW_MODEL,
+  KERNEL_REVIEW_NEON_MODEL,
+} from './kernel-review-spillover-fallback.mts'
+import {
   type ReviewSpawnFailure,
   type ScopeProbe,
   defaultScopeProbe,
@@ -121,7 +135,6 @@ const SELF = fileURLToPath(import.meta.url)
 const LOCK_FILE = 'kernel-post-merge-review.lock'
 /** Every main tip's merge-gate PASS stamp (merge-batch-landing.mts / merge-stream.sh `fast_forward_base`). */
 const MERGE_GATE_NOTES = 'refs/notes/merge-gate'
-const REVIEWER_MODEL = 'claude-opus-5-5'
 // kovo-cap: physical:R305_POST_MERGE_REVIEWER_WALL_CLOCK (one Opus reviewer session; redblue --dispatch-timeout-ms)
 const DISPATCH_TIMEOUT_MS = 2 * 60 * 60_000
 // kovo-cap: physical:R305_POST_MERGE_STEP_WALL_CLOCK (fuzz / range gate / preflight; redblue --step-timeout-ms)
@@ -154,6 +167,8 @@ export type KernelPostReviewOutcome =
     }
   /** Reviewer auth outage (post-merge-review-health.json): one probe review is in flight, the rest wait for it. */
   | { readonly kind: 'deferred_auth_outage'; readonly id: string }
+  /** R305-GEMINI-SPILLOVER `wait` (kernel-review-route.mts): no row, the next landing re-decides. Never settled. */
+  | { readonly kind: 'deferred_reviewer_route'; readonly id: string; readonly reason: string }
   | { readonly kind: 'busy' }
   /** Reviewer preflight infra fault: no review started, nothing ledgered; the next landing re-runs the preflight. */
   | {
@@ -331,16 +346,28 @@ export async function dispatchKernelPostReviews(
           break
         }
       }
+      // R305-GEMINI-SPILLOVER: Opus, Neon on a non-coordinator AgY node during an Opus outage, or wait (no row).
+      const route = o.dryRun ? ({ kind: 'opus' } as const) : dispatchReviewRoute(env, id, say)
+      if (route.kind === 'wait') {
+        out.push({ kind: 'deferred_reviewer_route', id, reason: route.reason })
+        continue
+      }
       probing = outage
       claimed.add(id)
       out.push({ kind: 'dispatched', id, ...range })
       if (o.dryRun || reviewer?.kind !== 'ready') continue
       const rid = ledgerReviewId(id)
       const fields = { reviewId: rid, ...range, landed: [commit], ts: nowIso() }
-      appendLedger(ledger, [{ kind: 'review_started', ...fields, backstopSec: BACKSTOP_SEC }])
+      const started = { kind: 'review_started' as const, ...fields, backstopSec: BACKSTOP_SEC }
+      appendLedger(ledger, [{ ...started, reviewer: route }])
       const log = reviewLogPath(resolveStateDir(env), rid)
       const args = [SELF, 'run', '--review-id', id, '--pending-sha', commit, '--base', range.base]
       args.push('--head', range.head, '--repo-dir', o.repoDir, '--state-dir', o.stateDir)
+      args.push(
+        '--reviewer',
+        route.kind,
+        ...(route.kind === 'neon' ? ['--reviewer-node', route.node] : []),
+      )
       // A spawn / scope failure is reviewer infra: a replayable `transport_failed` row (the next landing re-dispatches),
       // never a throw out of the orchestrator nor a dangling `review_started`.
       const spawnError = (f: ReviewSpawnFailure) => {
@@ -369,7 +396,7 @@ export async function dispatchKernelPostReviews(
       }
       const child = r.child
       say(
-        `[kernel-post-merge-review] R305_POST_MERGE_DISPATCHED id=${id} range=${range.base.slice(0, 12)}..${range.head.slice(0, 12)} pid=${child.pid} cli=${reviewer.cli}`,
+        `[kernel-post-merge-review] R305_POST_MERGE_DISPATCHED id=${id} range=${range.base.slice(0, 12)}..${range.head.slice(0, 12)} pid=${child.pid} cli=${reviewer.cli} ${formatKernelReviewRoute(route)}`,
       )
     }
     return out
@@ -393,6 +420,8 @@ interface ChildOptions {
   readonly pool: VerifierPool
   /** The previous errored attempt's approval-gate failures (its state machine `priorGateFailures`). */
   readonly priorGateFailures: readonly string[]
+  /** The dispatcher's R305-GEMINI-SPILLOVER reviewer route (kernel-review-route.mts). */
+  readonly route: KernelReviewerRoute
 }
 type ErrorClass = Exclude<ReviewErrorClass, 'review_orphaned'>
 type ReviewResult =
@@ -425,7 +454,9 @@ function runRedblue(o: ChildOptions, wt: string, logDir: string) {
     '--review-id',
     o.id,
   ]
-  argv.push('--reviewer-model', REVIEWER_MODEL, '--max-rounds', '1', '--max-fuzz-fixes', '0')
+  const model = o.route.kind === 'neon' ? KERNEL_REVIEW_NEON_MODEL : KERNEL_REVIEW_MODEL
+  argv.push('--reviewer-model', model, '--max-rounds', '1', '--max-fuzz-fixes', '0')
+  if (o.route.kind === 'neon') argv.push('--reviewer-node', o.route.node)
   // The reviewer audits M^1..M at M; the approval preflight gates the closer as it lands (M..HEAD recut onto main).
   argv.push('--fuzz-attested', o.head, '--recut-from', o.head)
   argv.push('--dispatch-timeout-ms', String(DISPATCH_TIMEOUT_MS))
@@ -507,7 +538,7 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
       gateFailures: [],
     }
   const logDir = join(resolveStateDir(o.env), 'merge-logs', `r305-post-merge-${o.id}-${stamp}`)
-  const { status, exit: rbExit, transportFault } = await runRedblue(o, wt, logDir)
+  const { status, exit: rbExit, transportFault, opusOutage } = await runRedblue(o, wt, logDir)
   // The loop is done with `wt`: drop it and every settled review's worktree (the closer branch stays).
   pruneSettledReviewWorktrees({ repoDir: o.repoDir, own: wt, env: o.env, say: o.say })
   if (rbExit === 0 && status === 'approved') {
@@ -524,6 +555,12 @@ async function reviewOnce(o: ChildOptions): Promise<ReviewResult> {
   }
   if (transportFault !== null) {
     const reason = `pool reviewer session: ${transportFault} (log ${logDir})`
+    return { kind: 'error', reason, errorClass: 'transport_failed', gateFailures: [] }
+  }
+  // A typed Opus outage: recorded for the route (the next dispatch spills to Neon or waits), replayable, never settled.
+  if (opusOutage !== null) {
+    recordOpusOutage(resolveStateDir(o.env), opusOutage, Date.now())
+    const reason = `opus reviewer outage: ${opusOutage} (log ${logDir})`
     return { kind: 'error', reason, errorClass: 'transport_failed', gateFailures: [] }
   }
   const settlement =
@@ -614,6 +651,11 @@ async function runKernelPostMergeReview(
     // A verdict proves the reviewer is authenticated: an outage it ends drains the backlog it held back.
     const healthy = { kind: 'model', reviewId: rid, now: nowIso() } as const
     if (recordReviewerHealthy(stateDir, healthy, o.say) === 'recovered') await drainAfterRecovery(o)
+    if (o.route.kind === 'opus' && clearOpusOutage(stateDir))
+      say(
+        'R305_POST_MERGE_OPUS_RECOVERED',
+        '(Opus reviewer verdict: the R305-GEMINI-SPILLOVER outage is over)',
+      )
     const late = `(settled by a concurrent run: ${result.kind} verdict not filed)`
     const c = commitTerminal<KernelSettled>(ledger, attempt, (state, records) => {
       const prior = settledVerdict(state, range)
@@ -693,10 +735,16 @@ async function main(argv: readonly string[]): Promise<number> {
   const { values: v } = parseArgs({
     args: [...rest],
     options: Object.fromEntries(
-      ['review-id', 'pending-sha', 'base', 'head', 'repo-dir', 'state-dir'].map(k => [
-        k,
-        { type: 'string' as const },
-      ]),
+      [
+        'review-id',
+        'pending-sha',
+        'base',
+        'head',
+        'repo-dir',
+        'state-dir',
+        'reviewer',
+        'reviewer-node',
+      ].map(k => [k, { type: 'string' as const }]),
     ),
     strict: true,
   })
@@ -707,6 +755,11 @@ async function main(argv: readonly string[]): Promise<number> {
   }
   const repoDir = resolve(need('repo-dir'))
   const say: Say = l => void process.stderr.write(`${l}\n`)
+  // A manual run without --reviewer is the Opus route; neon needs its AgY node.
+  const route: KernelReviewerRoute =
+    v.reviewer === 'neon' ? { kind: 'neon', node: need('reviewer-node') } : { kind: 'opus' }
+  if (v.reviewer !== undefined && v.reviewer !== 'opus' && v.reviewer !== 'neon')
+    throw new Error(`--reviewer must be opus or neon, got ${JSON.stringify(v.reviewer)}`)
   return runKernelPostMergeReview({
     id: need('review-id'),
     pendingSha: need('pending-sha'),
@@ -717,6 +770,7 @@ async function main(argv: readonly string[]): Promise<number> {
     env: process.env,
     say,
     pool: schedulerPool(repoDir, process.env.KOVO_R305_POOL_SCHEDULER_BIN),
+    route,
   })
 }
 

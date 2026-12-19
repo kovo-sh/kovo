@@ -214,16 +214,24 @@ type Pick =
  * Pick until a remote node is placed: each `wait` re-picks (the scheduler's normal admission path) after a doubling
  * pause, logging `POOL_PICK_WAITING` once per minute waited, until `deadlineMs`; only then `defer`.
  */
-async function pickRemote(pool: VerifierPool, deadlineMs: number): Promise<Pick> {
+async function pickRemote(
+  pool: VerifierPool,
+  deadlineMs: number,
+  pin: string | null,
+): Promise<Pick> {
   const pickArgs = ['pick', '--job', VERIFY_JOB_KIND, '--exclude-node', 'local']
+  if (pin !== null) pickArgs.push('--node-name', pin)
   const start = pool.now()
   let backoffMs = PICK_WAIT_FIRST_BACKOFF_MS
   let logged = 0
   for (;;) {
     const pick = await pool.scheduler([...pickArgs, '--lease-pid', String(process.pid), '--json'])
     const d = lastJsonObject(pick.stdout)
-    if (d?.action === 'place' && typeof d.node === 'string' && d.node !== 'local')
+    if (d?.action === 'place' && typeof d.node === 'string' && d.node !== 'local') {
+      if (pin !== null && d.node !== pin)
+        return { kind: 'error', detail: `pick placed ${d.node}, not the pinned node ${pin}` }
       return { kind: 'placed', d, node: d.node }
+    }
     if (d?.action !== 'wait')
       return { kind: 'error', detail: `pick returned no remote placement (${exitText(pick)})` }
     const reason = typeof d.reason === 'string' ? d.reason : 'unknown'
@@ -246,14 +254,16 @@ async function pickRemote(pool: VerifierPool, deadlineMs: number): Promise<Pick>
  * THE gate-style remote placement: `pick --job worker-gate --exclude-node local` (never this host), the pick's lease
  * held (async heartbeat) across `remote-exec --base-ref <sha>`, then released. A `wait` pick re-picks until the job's
  * `deadlineMs` (`pickRemote`) and is `defer` only then; an unreachable node is `defer`; a pick naming no remote node, a missing frame, or an unclean remote-exec exit is a transport `error`.
+ * `pin` (a Neon reviewer's AgY node) restricts the pick to that one node (`--node-name`); null = any remote node.
  */
 export async function poolRemoteRun(
   repoDir: string,
   pool: VerifierPool,
   job: PoolRemoteJob,
+  pin: string | null = null,
 ): Promise<PoolRemoteRun> {
   const { scheduler } = pool
-  const picked = await pickRemote(pool, job.deadlineMs)
+  const picked = await pickRemote(pool, job.deadlineMs, pin)
   if (picked.kind !== 'placed') return picked
   const { d, node } = picked
   const host = typeof d.host === 'string' ? d.host : node

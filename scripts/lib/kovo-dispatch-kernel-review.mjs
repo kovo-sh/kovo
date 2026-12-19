@@ -74,7 +74,12 @@ import {
 } from './kovo-dispatch-repair-brief.mts'
 import { OPUS_CYBER_MODEL } from './dispatch-cyber-env.mts'
 import { reviewerCyberHop } from './kernel-review-cyber-hop.mts'
-import { spilloverLadderDeps, spilloverNodeFallback } from './kernel-review-spillover-fallback.mts'
+import {
+  KERNEL_REVIEW_MODEL,
+  KERNEL_REVIEW_NEON_MODEL,
+  spilloverLadderDeps,
+  spilloverNodeFallback,
+} from './kernel-review-spillover-fallback.mts'
 import {
   deltaEscalation,
   deltaReviewEligibility,
@@ -100,9 +105,7 @@ export {
 } from './kovo-dispatch-repair-brief.mts'
 // The kernel-lane rule (one definition, shared with the pre-enqueue kernel guard).
 export { KERNEL_DIR_PREFIX, KERNEL_MANIFEST_REL, isTrainSpecialPath, kernelLaneFilesTouched }
-export const KERNEL_REVIEW_MODEL = 'claude-opus-5-5'
-/** Concrete versioned reviewer ID of an AgY `--model neon` review (`gemini-4-neon` at effort `high`). */
-export const KERNEL_REVIEW_NEON_MODEL = 'gemini-4-neon-high'
+export { KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL }
 /** Every reviewer ID an R3-05 reviewer commit may attest (`Author-model:`); one per commit / session. */
 export const KERNEL_REVIEWER_MODELS = Object.freeze([KERNEL_REVIEW_MODEL, KERNEL_REVIEW_NEON_MODEL])
 export const REVIEW_MODEL_CHOICES = Object.freeze(['auto', 'opus', 'neon'])
