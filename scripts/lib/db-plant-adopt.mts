@@ -8,10 +8,16 @@
  * The plaintext is only ever a lookup value: the host emits a `plantedRows` entry for it only after the live lab DB
  * proved the row, its column and its owner. Reports carry row handles and typed refusals, never the marker; refusals
  * are counted per reason and per (reason, located table) (`refusalsByTableReason`) so a scorecard names the tables.
+ *
+ * `--adopt-bundle-markers` (`bundleAdoptMarkers`) also requests every bundle `canaryMarkers` entry in the host marker
+ * grammar that no `plantedRows` handle covers yet, through the SAME `runLabSeedAdoption` rules: only DB-proven rows are
+ * written; a refused bundle marker stays an `unattested_read_seed` (never swept, never a victim anchor).
  */
 import { readFileSync } from 'node:fs'
 import { z } from 'zod'
 import type { PersonaPlantedRow } from '../../src/domain/persona.ts'
+import { HOST_MARKER_RE } from '../../src/domain/seed-recipe.ts'
+import type { PersonaBundleEntry } from '../../src/server/runtime/lab/persona-bundle.ts'
 import type {
   LabSeedAdoptionOutcome,
   LabSeedAdoptionRequest,
@@ -55,6 +61,63 @@ export function readAdoptMarkers(path: string): readonly AdoptMarker[] {
     plaintext: m.plaintext,
     ownerReadback: m.ownerReadback ?? null,
   }))
+}
+
+/** Which adoption requests one `--auto` run sends: the operator file's, then the bundle-derived ones (`--adopt-bundle-markers`). */
+export interface AdoptRequestSource {
+  /** `--adopt-markers` requests (empty: no file). */
+  readonly explicit: readonly AdoptMarker[]
+  /** `--adopt-bundle-markers`: derive requests from the bundle's own unadopted `canaryMarkers`. */
+  readonly bundle: 'derive' | 'off'
+}
+
+/** The adoption requests of one run, explicit first (their settlement keeps the `--adopt-markers` exit contract). */
+export interface AdoptRequests {
+  readonly requests: readonly AdoptMarker[]
+  /** The leading `requests` that came from `--adopt-markers` (`0`: bundle-derived only). */
+  readonly explicitCount: number
+}
+
+const isHostMarker = (s: string): boolean =>
+  // @syntactic-regex: host-minted canary marker grammar (shared HOST_MARKER_RE)
+  HOST_MARKER_RE.test(s)
+
+/**
+ * Every persona's `canaryMarkers` entry in the host marker grammar that none of its `plantedRows` covers yet, as an
+ * owner-readback-less adoption request; a marker an explicit `--adopt-markers` request already names is left to it
+ * (explicit requests and their `ownerReadback` take precedence), and each (persona, marker) is requested once.
+ */
+export function bundleAdoptMarkers(
+  entries: readonly Pick<PersonaBundleEntry, 'handle' | 'canaryMarkers' | 'plantedRows'>[],
+  explicit: readonly AdoptMarker[],
+): readonly AdoptMarker[] {
+  const named = new Set(explicit.map(m => m.plaintext))
+  return entries.flatMap(e => {
+    const covered = new Set(e.plantedRows.map(r => r.plaintext))
+    return [...new Set(e.canaryMarkers)]
+      .filter(m => isHostMarker(m) && !covered.has(m) && !named.has(m))
+      .map(plaintext => ({ persona: e.handle, plaintext, ownerReadback: null }))
+  })
+}
+
+/** `--adopt-markers <file>` (`undefined`: none) and `--adopt-bundle-markers` as one request source. */
+export function adoptRequestSourceOf(
+  file: string | undefined,
+  bundle: boolean,
+): AdoptRequestSource {
+  return {
+    explicit: file === undefined ? [] : readAdoptMarkers(file),
+    bundle: bundle ? 'derive' : 'off',
+  }
+}
+
+/** The run's adoption requests (`requests` empty: no adoption requested). */
+export function adoptRequestsOf(
+  source: AdoptRequestSource,
+  entries: readonly PersonaBundleEntry[],
+): AdoptRequests {
+  const derived = source.bundle === 'derive' ? bundleAdoptMarkers(entries, source.explicit) : []
+  return { requests: [...source.explicit, ...derived], explicitCount: source.explicit.length }
 }
 
 /** Planted and adopted row handles per persona (adopted rows append after the persona's planted ones). */
@@ -118,4 +181,44 @@ export function adoptionSettlementOf(outcome: LabSeedAdoptionOutcome): AdoptionS
   const notAdopted = outcome.rows.length - adopted
   if (notAdopted === 0 && outcome.unreachable.length === 0) return { kind: 'complete' }
   return adopted === 0 ? { kind: 'failed' } : { kind: 'partial', adopted, notAdopted }
+}
+
+/** How an adoption ends the run: no adoption verdict changes the exit, or a non-zero exit plus its stderr line. */
+export type AdoptionExit =
+  | { readonly kind: 'continue' }
+  | { readonly kind: 'exit'; readonly code: number; readonly diagnostic: string }
+
+/**
+ * The exit of one run's adoption. With `--adopt-markers` requests, their own rows settle the unchanged contract
+ * (`complete` continues, `partial` exits 3, `failed` exits 1; bundle-derived rows never change it). Bundle-derived only:
+ * every DB-proven row is already written and the report counts each refusal, so only an engine failure (the container
+ * / DB engine CLI itself, `engine_unavailable`) exits 1; a refused bundle marker stays an `unattested_read_seed`.
+ */
+export function adoptionExitOf(
+  outcome: LabSeedAdoptionOutcome,
+  explicitCount: number,
+): AdoptionExit {
+  if (explicitCount === 0)
+    return outcome.kind === 'skipped' && outcome.reason === 'engine_unavailable'
+      ? {
+          kind: 'exit',
+          code: 1,
+          diagnostic: 'kovo-db-plant: --adopt-bundle-markers: engine_unavailable\n',
+        }
+      : { kind: 'continue' }
+  const settled = adoptionSettlementOf(
+    outcome.kind === 'adopted'
+      ? { ...outcome, rows: outcome.rows.slice(0, explicitCount) }
+      : outcome,
+  )
+  if (settled.kind === 'complete') return { kind: 'continue' }
+  const partial =
+    settled.kind === 'partial'
+      ? ` (partial: ${settled.adopted} adopted, ${settled.notAdopted} not)`
+      : ''
+  return {
+    kind: 'exit',
+    code: settled.kind === 'partial' ? ADOPTION_PARTIAL_EXIT_CODE : 1,
+    diagnostic: `kovo-db-plant: --adopt-markers: not every marker was attested by the lab DB${partial}\n`,
+  }
 }
