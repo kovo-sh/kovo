@@ -65,6 +65,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSyn
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript-v6'
+import { gateUnitCacheMode, shadowThisLane } from './lib/gate-unit-cache.mts'
 import { INFRA_FAULT_EXIT, closeExit, exitStatus, gateVerdict } from './lib/merge-infra-verdict.mts'
 import type * as StaticProgramCache from './lib/static-program-cache.mts'
 import type { StaticCheckContext } from './lib/static-program-cache.mts'
@@ -751,9 +752,26 @@ function invokedAsCli(argv1: string | undefined): boolean {
   }
 }
 
+/**
+ * GATE-CACHE-S1 shadow: a check-running lane re-runs as one traced gate unit. Its `--specs` list keys it by content
+ * (so that one file, like the `--log-dir` it writes, is the unit's own and not a traced read).
+ */
+function gateUnitShadow(argv: readonly string[]): number | null {
+  if (gateUnitCacheMode(process.env) === 'off') return null
+  const opts = parseCli(argv)
+  if (opts.printLanes !== undefined || opts.resolveCiBase !== undefined) return null
+  const inputs = opts.specsPath === undefined ? [] : [readFileSync(opts.specsPath, 'utf8')]
+  const tempRoots = [opts.logDir, opts.specsPath].filter((p): p is string => p !== undefined)
+  return shadowThisLane('static', inputs, tempRoots)
+}
+
 if (invokedAsCli(process.argv[1])) {
-  const { code, abandoned } = await main(process.argv.slice(2))
-  process.exitCode = code
-  // The abandoned in-process check still holds the event loop: flush the report, then exit hard.
-  if (abandoned) process.stdout.write('', () => process.exit(code))
+  const shadowed = gateUnitShadow(process.argv.slice(2))
+  if (shadowed !== null) process.exitCode = shadowed
+  else {
+    const { code, abandoned } = await main(process.argv.slice(2))
+    process.exitCode = code
+    // The abandoned in-process check still holds the event loop: flush the report, then exit hard.
+    if (abandoned) process.stdout.write('', () => process.exit(code))
+  }
 }

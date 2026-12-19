@@ -1,7 +1,8 @@
 /**
  * Runtime handle-leak detector preload for `node --test` children (handle-teardown Pillar A).
  *
- * Wired by `buildHermeticNodeTestArgs` (`scripts/runtime-profile.ts`) as `--import <this file>`.
+ * Wired by `buildHermeticNodeTestArgs` (`scripts/runtime-profile.ts`) as `--import <this file>`; it also hosts the gate
+ * unit tracer (`scripts/lib/test-import-trace.mts`), which is why `off` still loads it under `KOVO_GATE_UNIT_CACHE`.
  * Mode comes from `KOVO_LEAK_DETECT=enforce|report|off` (default `report`):
  *   - `report`: print still-referenced leaked handles to stderr after the root suite; never fail.
  *   - `enforce`: fail the run with a `LeakError` naming `kind @ <file>:<line>` + creation stack for
@@ -35,6 +36,10 @@ interface TrackedHandle {
   isLive: () => boolean
   teardown: () => void
 }
+
+// One hook site (GATE-CACHE-S1): inside a traced gate unit the unit tracer installs first, so the spawn / listen /
+// connect patches below wrap the tracer's instead of shadowing them, under every leak mode (not loaded otherwise).
+if (process.env.KOVO_GATE_UNIT_TRACE_DIR) await import('./test-import-trace.mts')
 
 const SELF_PATH = fileURLToPath(import.meta.url)
 const REPO_ROOT = resolve(dirname(SELF_PATH), '..', '..')

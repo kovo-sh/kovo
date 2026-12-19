@@ -417,6 +417,9 @@ const profileMod = await import(pathToFileURL(resolve(repoRoot, 'scripts/runtime
 // the runner's own bookkeeping (flake ledger) keeps the real state dir.
 const { suiteStateEnv } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/pool-registry.mts')).href)
 const { removeTestSandboxDir } = await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/fast-test-sandbox-cleanup.mts')).href)
+// GATE-CACHE-S1 shadow unit cache (KOVO_GATE_UNIT_CACHE=shadow): every file still runs; isolated files are traced units.
+const gateUnits = (await import(pathToFileURL(resolve(repoRoot, 'scripts/lib/gate-unit-cache.mts')).href))
+  .openGateUnitSession({ lane: 'test', root: repoRoot, jobs: Math.max(1, Number(process.env.FAST_TEST_JOBS) || 8) })
 const suiteStateRoot = process.env.KOVO_SUITE_STATE_ROOT || mkdtempSync(join(tmpdir(), 'kss-'))
 mkdirSync(suiteStateRoot, { recursive: true, mode: 0o700 })
 if (!process.env.KOVO_SUITE_STATE_ROOT) process.on('exit', () => removeTestSandboxDir(suiteStateRoot))
@@ -1524,8 +1527,9 @@ function runOneRaw(file) {
     '--test-force-exit',
     `--test-reporter-destination=${tapPath}`,
   ])
+  const unit = gateUnits?.begin({ name: file, argv: args, env, tempRoots: [sandboxDir, stateDir], inputs: [] }) ?? null
   const cmd = wallClock(args, uiFile ? UI_FILE_TIMEOUT_MS : FILE_TIMEOUT_MS)
-  return runTestChild(cmd, env, 8 * 1024 * 1024, null, testWeight(file)).then(({ err, stdout, stderr, ms, host }) => {
+  return runTestChild(cmd, { ...env, ...unit?.env }, 8 * 1024 * 1024, null, testWeight(file)).then(({ err, stdout, stderr, ms, host }) => {
     const tapText = existsSync(tapPath) ? readFileSync(tapPath, 'utf8') : ''
     const cpuMs = cpu?.readCpuMs() ?? null
     removeTestSandboxDir(sandboxDir)
@@ -1537,14 +1541,16 @@ function runOneRaw(file) {
       .map(l => l.trim())
       .find(l => /^(Error:|TypeError:|ReferenceError:|SyntaxError:|AssertionError|ERR_)/.test(l))
     const timedOut = wallClockTimedOut(err, cmd)
-    return { parsed, tapText, err, ms, cpuMs, timedOut, stderrSnippet: (errLine || '').slice(0, 140), host }
+    return { parsed, tapText, err, ms, cpuMs, timedOut, stderrSnippet: (errLine || '').slice(0, 140), host, unit }
   })
 }
 
 // An isolated file's result carries its child's host block: a flake row of it (overlap or contended retry) needs one.
 async function runOne(file) {
   const raw = await runOneRaw(file)
-  return { ...evaluateFileExecution(file, raw), host: raw.host }
+  const r = evaluateFileExecution(file, raw)
+  raw.unit?.finish({ pass: r.ok && r.missingQuarantined.length === 0, wallMs: raw.ms })
+  return { ...r, host: raw.host }
 }
 
 // ONE unit pool (scripts/lib/fast-test-file-stream.mts) over the selection or, with --files-stream, the head plus every
@@ -1587,6 +1593,7 @@ async function runWarmUnit(unit, slot) {
       parsed, tapText: v.warm.tap, err: null, ms: v.warm.wallMs, cpuMs: v.warm.cpuMs, timedOut: false, stderrSnippet: '',
     })
     if (r.ok && r.missingQuarantined.length === 0) {
+      gateUnits?.untraced(file, 'warm_pool_shared_process', v.warm.wallMs)
       r.mode = 'warm'
       r.overlapped = slot.overlapped
       return { results: [r], requeue: [] }
@@ -1696,6 +1703,7 @@ try {
 }
 const results = poolOutcome.results
 if (warmPool) console.error(`fast-test warm pool: ${JSON.stringify(warmPool.telemetry)}`)
+if (gateUnits) console.error(gateUnits.summary())
 
 // Contention-flake isolated retry: the pool has drained, so each candidate re-runs with zero
 // concurrent neighbours. Pass -> FLAKY_PASS (+ flake-ledger row); fail again -> hard FAIL.
