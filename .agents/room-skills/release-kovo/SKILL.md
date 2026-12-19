@@ -83,7 +83,7 @@ Constants:
        <option key="c" title="Wait for tip <TIP_SHA> CI, then rc.1">Cut v0.0.5-rc.1 once tip CI is green.</option>
      </pino-action>
      ```
-   - Option `a` (`-rc.1`, `publish_latest=false`) runs Stage 4 smoke against `https://will.dyad.sh/`; on `SMOKE: PASS`, Stage 5 offers:
+   - Option `a` (`-rc.1`, `publish_latest=false`) runs the Stage 4 smoke (default `--target` in `scripts/release-smoke-vm.sh`); on `SMOKE: PASS`, Stage 5 offers:
      ```xml
      <pino-action tag="RELEASE-PROMOTE" question="Smoke passed. Cut final v0.0.5 on the same verified SHA?">
        <option key="yes" title="Promote: final v0.0.5, publish_latest=true">Same SHA and digests as the -rc build.</option>
@@ -137,11 +137,10 @@ gh api repos/kovo-sh/kovo/actions/runs/<RUN_ID>/pending_deployments \
 ```bash
 bash scripts/release-smoke-vm.sh --check-prereqs
 bash scripts/release-smoke-vm.sh --version <ver> --dry-run
-bash scripts/release-smoke-vm.sh --version <ver> --target https://will.dyad.sh/ \
-  --budget-usd 0.50 --duration-min 5
+bash scripts/release-smoke-vm.sh --version <ver>
 ```
 
-Boots a disposable `overlay.qcow2` on a cached, read-only (`chmod 444`) Docker-ready base (`ubuntu-24.04-docker-ready-<bakeHash>.qcow2`, ~12s boot; zero API keys, zero SSH keys; `--rebuild-base` re-bakes; `--no-docker-cache` = slow no-base path), relaxes `kernel.apparmor_restrict_unprivileged_userns`, launches released `docker-compose.yml` + `docker/chromium-seccomp.json` with `docker-proxy` (`EXEC: "0"`), scans with `deepseek/deepseek-v4.1-flash-1017`, and verifies `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
+Boots a disposable keyless KVM VM on the cached read-only Docker-ready base (`--rebuild-base` re-bakes; `--no-docker-cache` = slow no-base path), runs the released compose stack behind `docker-proxy` (`EXEC: "0"`), does one bounded scan and checks `GET /runs/<runId>` ([`reference.md` §1](reference.md#1-stage-4-clean-room-vm-architecture--base-bake-details)).
 
 Require `SMOKE: PASS` with all hard invariants true: `composeTopologyOk == true`, `dockerProxyExecBlocked == true`, `workerImageHandshakeOk == true`, `browserSandboxOk == true`, `zeroInternalProviderStrings == true`, `durableTranscriptTurns > 0` (when `turnsUsed > 0`), `phase0Completed == true` (or `endpointsCount >= 1`), and `runUiHttp == 200`.
 
@@ -149,10 +148,7 @@ Require `SMOKE: PASS` with all hard invariants true: `composeTopologyOk == true`
 
 1. Confirm `teardown: vm=destroyed workdir=removed` (kill QEMU / remove workdir if still present).
 2. Report the **Release Smoke Scorecard** ([`reference.md` §2](reference.md#2-stage-5-release-smoke-scorecard-template)).
-3. **Prerelease promotion (default `-rc.1` flow):** after `SMOKE: PASS`, ask:
-   ```text
-   RELEASE-PROMOTE: yes (cut final v0.0.5 on same verified SHA with publish_latest=true) | no
-   ```
+3. **Prerelease promotion (default `-rc.1` flow):** after `SMOKE: PASS`, post the Stage 1 step 5 `RELEASE-PROMOTE` card.
    On explicit `yes`, verify tag absence and promote by digest (~15 seconds, re-tagging the exact, already-smoke-tested multi-arch manifest digests on the same `TARGET_SHA`):
    ```bash
    gh workflow run release.yml --repo kovo-sh/kovo \

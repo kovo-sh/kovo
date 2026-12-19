@@ -11,7 +11,7 @@ On-demand reference for [`bug-hunt-factory/SKILL.md`](SKILL.md).
 Key fields returned on `RUN_FULL`:
 
 - `headSha`, `range` (`<lastAuditedSha>..HEAD`, `null` on initial run), `nonTestCommits`, `nonTestChangedLoc`, `thresholds`.
-- `lenses`: every lens in `LENSES` (`scripts/bug-hunt-gate.mjs:39`), all pinned to regular `opus`.
+- `lenses`: every lens in `LENSES` (`scripts/bug-hunt-gate.mjs`), all pinned to regular `opus`.
 - `deltaShards`, `hotspotLenses`, `siblingSweeps`: lens scopes per [SKILL.md Step 2](SKILL.md#step-2--wide-fan-out-cadence-dispatch-run_full).
 - `activeLeaseFiles` (+ `activeLeaseFilesTruncated`, `worktrees`): dirty files in non-main worktrees — never overlap.
 - `knownOpenFingerprints` (`open` | `in_flight`) and `knownFixedFingerprints` (`fixed` | `wont_fix`): paste into every lens prompt as "already tracked, do not re-report".

@@ -49,7 +49,7 @@ Dispatch **Lens A (`deltaShards`) with `--pool remote`**, giving each shard job 
 | Sibling sweep        | `--pool auto`                | Covers `siblingSweeps` — every P0/P1 fixed since the last audit gets a whole-repo sweep for the same defect shape on its first hit |
 | D (soaks)            | `$0` CLI                     | 50-seed Synth-LLM soak (`chaos-fuzzer` + `adversarial-liar`, 25 seeds each)                                                        |
 
-- **`golden-arch` lens** (in `LENSES`): audits the 8 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
+- **`golden-arch` lens** (in `LENSES`): audits the 9 [AGENTS.md](../../../AGENTS.md#golden-architecture) tenets; rows use class `golden-arch-t<N>-*` with an AST, `rg`, or failing-test repro; proven rows → coord-backlog `systemic`; recurring classes → Step 3d.
 
 ```bash
 node scripts/synth-llm.ts soak --seeds 25 --policy chaos-fuzzer --out "$SCRATCH/soak-chaos.json"
