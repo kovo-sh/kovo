@@ -35,15 +35,9 @@
  * P0-AUTO-OWN (scripts/lib/post-merge-p0-dispatch.mts): each new open P0 gets one claimed fix-forward worker
  * (`fix-p0-<id>`, kovo-dispatch); every landing first closes findings named by `Fixes-post-merge: <id>` trailers.
  */
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-  appendFileSync,
-  closeSync,
-  mkdirSync,
-  openSync,
-  realpathSync,
-} from 'node:fs'
+import { appendFileSync, closeSync, mkdirSync, openSync, realpathSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { AUTH_MISSING_EXIT_CODE, isClaudeLoginPrompt } from './dispatch-claude-auth.mts'
@@ -154,6 +148,18 @@ export function classifyReviewError(
   }
   const first = reason.split('\n').find(l => l.trim()) ?? reason
   return { reason: `auth-missing: ${first.trim()}`, errorClass: 'auth_missing', gateFailures: [] }
+}
+
+function git(cwd: string, args: string[], { allowFail = false } = {}) {
+  const r = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: ensureKovoTmpEnv(),
+    maxBuffer: 64 << 20,
+  })
+  if (r.status !== 0 && !allowFail)
+    throw new Error(`git ${args.join(' ')} failed (${r.status}): ${(r.stderr || '').trim()}`)
+  return { ok: r.status === 0, out: (r.stdout || '').trim() }
 }
 
 /**

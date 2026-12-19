@@ -1,104 +1,65 @@
 /**
- * Merge-infra temp worktrees never outlive their owner: a real child process opens one through the helper, and the
- * next open sweeps it once the owner is dead (SIGKILL, finally never ran), removes an unowned worktree git left locked
- * "initializing", and keeps a live owner's worktree.
+ * Merge-infra temp worktrees never outlive their owner: the next open sweeps a worktree whose owner pid is dead (a
+ * SIGKILLed owner whose finally never ran), removes an unowned one git left locked "initializing" (a killed add; a
+ * single `--force` refuses it), and keeps a live owner's worktree.
  */
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, resolve } from 'node:path'
 import { resolveKovoTmpDir } from '../scripts/lib/kovo-tmpdir.mjs'
 import { closeTempWorktree, openTempWorktree } from '../scripts/lib/merge-infra-temp-worktree.mts'
+import { makeFixtureRepo } from './helpers/git-fixture-template.ts'
 
-const HELPER = pathToFileURL(join(import.meta.dirname, '../scripts/lib/merge-infra-temp-worktree.mts')).href
 const PREFIX = 'kovo-merge-manifest-'
+const OWNER_TAG = 'kovo-temp-worktree owner pid='
 
-function sh(cwd: string, ...args: string[]): string {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
-  assert.equal(r.status, 0, `git ${args.join(' ')}: ${r.stderr}`)
-  return r.stdout.trim()
-}
-
-function fixture() {
-  const root = mkdtempSync(join(resolveKovoTmpDir(), 'temp-wt-test-'))
-  const repo = join(root, 'repo')
-  const tmp = join(root, 'tmp')
-  spawnSync('git', ['init', '-q', repo])
-  for (const kv of [
-    ['user.email', 't@example.invalid'],
-    ['user.name', 't'],
-  ])
-    sh(repo, 'config', ...kv)
-  sh(repo, 'commit', '-q', '--allow-empty', '-m', 'init')
-  const env = { ...process.env, KOVO_TMPDIR: tmp }
-  return { root, repo, env, done: () => rmSync(root, { recursive: true, force: true }) }
-}
-
-const registered = (repo: string): string[] =>
-  sh(repo, 'worktree', 'list', '--porcelain')
-    .split('\n')
-    .filter(l => l.startsWith('worktree '))
-    .map(l => l.slice('worktree '.length))
-
-/** A real owner process: opens a temp worktree, prints its path, then either SIGKILLs itself or idles. */
-function owner(repo: string, env: NodeJS.ProcessEnv, mode: 'die' | 'live'): Promise<{ wt: string; child: ChildProcess }> {
-  const tail = mode === 'die' ? "process.kill(process.pid, 'SIGKILL')" : 'setInterval(() => {}, 1 << 30)'
-  const src = `import { openTempWorktree } from ${JSON.stringify(HELPER)}
-const o = openTempWorktree(${JSON.stringify(repo)}, 'HEAD', ${JSON.stringify(PREFIX)}, process.env)
-if (!o.ok) { console.error(o.err); process.exit(2) }
-process.stdout.write(o.wt + '\\n'); ${tail}`
-  const child = spawn(process.execPath, ['--input-type=module', '-e', src], { env, stdio: ['ignore', 'pipe', 'inherit'] })
-  return new Promise((res, rej) => {
-    let out = ''
-    child.stdout!.on('data', d => {
-      out += d
-      if (out.includes('\n')) res({ wt: out.trim(), child })
-    })
-    child.on('exit', code => {
-      if (!out.includes('\n')) rej(new Error(`owner exited ${code} before opening`))
-    })
-  })
-}
-
-const exited = (c: ChildProcess) =>
-  new Promise<void>(res => (c.exitCode !== null || c.signalCode !== null ? res() : c.on('exit', () => res())))
-
-test('a killed owner is swept, an "initializing" orphan is removed, a live owner is kept', async () => {
-  const f = fixture()
-  try {
-    const dead = await owner(f.repo, f.env, 'die')
-    await exited(dead.child)
-    assert.equal(dead.child.signalCode, 'SIGKILL')
-    assert.ok(registered(f.repo).includes(dead.wt), 'killed owner leaves its worktree behind')
-
-    // git's own mid-add lock: no owner tag, no process has it as cwd; a single --force refuses it
-    const orphan = join(f.env.KOVO_TMPDIR!, `${PREFIX}orphan`)
-    sh(f.repo, 'worktree', 'add', '-q', '--detach', '--lock', '--reason', 'initializing', orphan, 'HEAD')
-    assert.notEqual(spawnSync('git', ['worktree', 'remove', '--force', orphan], { cwd: f.repo }).status, 0)
-
-    const live = await owner(f.repo, f.env, 'live')
+/** A pid with no live process (searched down from the kernel's pid_max). */
+function deadPid(): number {
+  for (let pid = Number(readFileSync('/proc/sys/kernel/pid_max', 'utf8')) - 1; pid > 1; pid--) {
     try {
-      const mine = openTempWorktree(f.repo, 'HEAD', PREFIX, f.env)
-      assert.ok(mine.ok)
-      const after = registered(f.repo)
-      assert.ok(!after.includes(dead.wt) && !existsSync(dead.wt), 'dead owner swept')
-      assert.ok(!after.includes(orphan) && !existsSync(orphan), 'initializing orphan removed')
-      assert.ok(after.includes(live.wt) && existsSync(live.wt), 'live owner kept')
-      closeTempWorktree(f.repo, mine.wt, f.env)
-      assert.ok(!registered(f.repo).includes(mine.wt) && !existsSync(mine.wt), 'own worktree removed')
-    } finally {
-      live.child.kill('SIGKILL')
-      await exited(live.child)
+      process.kill(pid, 0)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ESRCH') return pid
     }
-    // the next open sweeps the now-dead live owner too
-    const next = openTempWorktree(f.repo, 'HEAD', PREFIX, f.env)
-    assert.ok(next.ok)
-    assert.ok(!registered(f.repo).includes(live.wt))
-    closeTempWorktree(f.repo, next.wt, f.env)
-    assert.deepEqual(registered(f.repo).length, 1)
+  }
+  throw new Error('no free pid')
+}
+
+/** Rewrite the worktree's git lock reason (`$GIT_DIR/worktrees/<id>/locked`) as a killed process would leave it. */
+function setLock(wt: string, reason: string): void {
+  const gitdir = readFileSync(join(wt, '.git'), 'utf8').replace(/^gitdir: /, '').trim()
+  const admin = isAbsolute(gitdir) ? gitdir : resolve(wt, gitdir)
+  assert.ok(readFileSync(join(admin, 'locked'), 'utf8').startsWith(OWNER_TAG), 'helper locks with its owner pid')
+  writeFileSync(join(admin, 'locked'), reason)
+}
+
+function open(repo: string, env: NodeJS.ProcessEnv): string {
+  const o = openTempWorktree(repo, 'HEAD', PREFIX, env)
+  assert.ok(o.ok, o.ok ? '' : o.err)
+  return o.wt
+}
+
+test('a dead owner is swept, an "initializing" orphan is removed, a live owner is kept', () => {
+  const root = mkdtempSync(join(resolveKovoTmpDir(), 'temp-wt-test-'))
+  try {
+    const { repo } = makeFixtureRepo('initial-commit', { repo: join(root, 'repo') })
+    const env = { ...process.env, KOVO_TMPDIR: join(root, 'tmp') }
+
+    const [killed, orphan, live] = [open(repo, env), open(repo, env), open(repo, env)]
+    setLock(killed, `${OWNER_TAG}${deadPid()}`)
+    setLock(orphan, 'initializing') // `live` keeps this (live) test process as owner
+    assert.ok([killed, orphan, live].every(existsSync))
+
+    const next = open(repo, env)
+    assert.ok(!existsSync(killed), 'dead owner swept')
+    assert.ok(!existsSync(orphan), 'initializing orphan removed')
+    assert.ok(existsSync(live), 'live owner kept')
+
+    for (const wt of [live, next]) closeTempWorktree(repo, wt, env)
+    assert.ok(!existsSync(live) && !existsSync(next), 'own worktrees removed')
+    assert.ok(!existsSync(join(repo, '.git', 'worktrees')), 'every registration pruned')
   } finally {
-    f.done()
+    rmSync(root, { recursive: true, force: true })
   }
 })

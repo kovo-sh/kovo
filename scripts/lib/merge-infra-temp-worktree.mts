@@ -17,14 +17,25 @@ import { basename, dirname, join, sep } from 'node:path'
 import { ensureKovoTmpEnv, resolveKovoTmpDir } from './kovo-tmpdir.mjs'
 
 type Env = Record<string, string | undefined>
-type Opened = { readonly ok: true; readonly wt: string } | { readonly ok: false; readonly err: string }
+type Opened =
+  | { readonly ok: true; readonly wt: string }
+  | { readonly ok: false; readonly err: string }
 type Registered = { readonly path: string; readonly lock: string | null }
 
 const OWNER_TAG = 'kovo-temp-worktree owner pid='
 
 function git(cwd: string, args: readonly string[], env: Env) {
-  const r = spawnSync('git', args, { cwd, encoding: 'utf8', env: ensureKovoTmpEnv(env), maxBuffer: 64 << 20 })
-  return { ok: r.status === 0, out: r.stdout || '', err: (r.stderr || r.error?.message || '').trim() }
+  const r = spawnSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: ensureKovoTmpEnv(env),
+    maxBuffer: 64 << 20,
+  })
+  return {
+    ok: r.status === 0,
+    out: r.stdout || '',
+    err: (r.stderr || r.error?.message || '').trim(),
+  }
 }
 
 function registered(repo: string, env: Env): readonly Registered[] {
@@ -88,7 +99,8 @@ export function closeTempWorktree(repo: string, wt: string, env: Env): void {
   const rm = git(repo, ['worktree', 'remove', '-f', '-f', wt], env)
   rmSync(wt, { recursive: true, force: true })
   const prune = git(repo, ['worktree', 'prune'], env)
-  const left = registered(repo, env).some(w => w.path === wt || real(w.path) === wt) || existsSync(wt)
+  const left =
+    registered(repo, env).some(w => w.path === wt || real(w.path) === wt) || existsSync(wt)
   if (left || !prune.ok)
     process.stderr.write(
       `merge-infra-temp-worktree: failed to remove ${wt}: remove: ${rm.err || 'ok'}; prune: ${prune.err || 'ok'}\n`,
@@ -112,7 +124,11 @@ export function openTempWorktree(repo: string, rev: string, prefix: string, env:
   const wt = mkdtempSync(join(tmp, prefix))
   rmSync(wt, { recursive: true, force: true })
   const lock = `${OWNER_TAG}${process.pid}`
-  const add = git(repo, ['worktree', 'add', '--quiet', '--detach', '--lock', '--reason', lock, wt, rev], env)
+  const add = git(
+    repo,
+    ['worktree', 'add', '--quiet', '--detach', '--lock', '--reason', lock, wt, rev],
+    env,
+  )
   if (add.ok) return { ok: true, wt }
   closeTempWorktree(repo, wt, env)
   return { ok: false, err: `worktree add failed: ${add.err}` }
