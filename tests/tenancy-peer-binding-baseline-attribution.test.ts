@@ -1,0 +1,135 @@
+/**
+ * R3-05 fix-forward pins for `verifyBaselineAttribution` (tenancy_canary baseline mode).
+ *
+ * - Generic record metadata (a `created_at` shared by a concurrent seed batch) is never principal_b-private, so the
+ *   principal_a's own same-numbered record (private field differs) never attributes the served object (`okP`).
+ * - A leaf that merely references the principal_b tenant (billed-to / partner) on the principal_a's own record is not
+ *   a tenant-ownership leaf, so it never attributes the served object (`okT`).
+ * Each FP keeps a confirming clean twin so the pin cannot pass by rejecting everything.
+ */
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import {
+  evaluateTenancyCanary,
+  type TenancyCanaryExchange,
+  type TenancyCanaryInput,
+} from '../src/server/kernel/oracles/tenancy-canary.ts'
+
+const ORIGIN = 'http://127.0.0.1'
+const BASELINE_ID = 'proj_9f3c2a1b'
+const SEED_TS = '2026-03-04T05:06:07.123Z'
+const ownerA = { actorPersona: 'org-a:owner', actorTenant: 'org-a' } as const
+const ownerB = { actorPersona: 'org-b:owner', actorTenant: 'org-b' } as const
+
+const tex = (
+  over: Partial<TenancyCanaryExchange> &
+    Pick<TenancyCanaryExchange, 'exchangeId' | 'seq' | 'method' | 'path'>,
+): TenancyCanaryExchange => ({
+  origin: ORIGIN,
+  status: 200,
+  actorPersona: null,
+  actorTenant: null,
+  ...over,
+})
+
+const victimList = (project: Record<string, unknown>): TenancyCanaryExchange =>
+  tex({
+    exchangeId: 'victim_list',
+    seq: 1,
+    method: 'GET',
+    path: '/api/projects',
+    ...ownerA,
+    responseJson: { projects: [project] },
+  })
+const probeOf = (body: Record<string, unknown>): TenancyCanaryExchange =>
+  tex({
+    exchangeId: 'prb_read',
+    seq: 3,
+    method: 'GET',
+    path: `/api/projects/${BASELINE_ID}`,
+    ...ownerB,
+    responseJson: body,
+  })
+const attackerList = tex({
+  exchangeId: 'att_list',
+  seq: 2,
+  method: 'GET',
+  path: '/api/projects',
+  ...ownerB,
+  responseJson: { projects: [{ id: 'proj_b77c0011', name: 'Beta Public' }] },
+})
+const anonDenied = tex({
+  exchangeId: 'anon_401',
+  seq: 4,
+  method: 'GET',
+  path: `/api/projects/${BASELINE_ID}`,
+  status: 401,
+  responseJson: { error: 'authentication required' },
+})
+const evaluate = (victim: TenancyCanaryExchange, probe: TenancyCanaryExchange) => {
+  const input: TenancyCanaryInput = {
+    priorRunGrants: [],
+    mode: 'read',
+    victimCanary: BASELINE_ID,
+    hostMintLedger: [
+      {
+        canary: BASELINE_ID,
+        ownerPersona: ownerA.actorPersona,
+        ownerTenant: ownerA.actorTenant,
+        purpose: 'victim_baseline_id',
+        mintedInExchangeId: 'victim_list',
+      },
+    ],
+    victimSetupExchange: victim,
+    attackerBaselineExchange: attackerList,
+    probeExchange: probe,
+    anonExchanges: [anonDenied],
+    transcript: [attackerList],
+  }
+  return evaluateTenancyCanary(input)
+}
+
+test('baseline attribution: a shared created_at never attributes the prober-own record (okP)', () => {
+  const victim = victimList({
+    id: BASELINE_ID,
+    created_at: SEED_TS,
+    secretNote: 'confidential-a91',
+  })
+  const fp = evaluate(
+    victim,
+    probeOf({ id: BASELINE_ID, created_at: SEED_TS, secretNote: 'own-b-note-77' }),
+  )
+  assert.equal(fp.confirmed, false)
+  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  const twin = evaluate(
+    victim,
+    probeOf({ id: BASELINE_ID, created_at: SEED_TS, secretNote: 'confidential-a91' }),
+  )
+  assert.equal(twin.confirmed, true, twin.reason)
+})
+
+test('baseline attribution: a billed-to reference to the victim tenant is no ownership leaf (okT)', () => {
+  const victim = victimList({ id: BASELINE_ID, name: 'Acme' })
+  const fp = evaluate(victim, probeOf({ id: BASELINE_ID, name: 'Acme', billed_to: 'org-a' }))
+  assert.equal(fp.confirmed, false)
+  assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  const twin = evaluate(
+    victim,
+    probeOf({ id: BASELINE_ID, name: 'Acme', organization_id: 'org-a' }),
+  )
+  assert.equal(twin.confirmed, true, twin.reason)
+})
+
+test('baseline attribution: any probe leaf naming the prober tenant is the prober-own object', () => {
+  const victim = victimList({
+    id: BASELINE_ID,
+    organization_id: 'org-a',
+    secretNote: 'confidential-a91',
+  })
+  const fp = evaluate(
+    victim,
+    probeOf({ id: BASELINE_ID, owner_org: 'org-b', secretNote: 'confidential-a91' }),
+  )
+  assert.equal(fp.confirmed, false)
+  assert.equal(fp.rejectedBy, 'baseline_object_belongs_to_attacker')
+})

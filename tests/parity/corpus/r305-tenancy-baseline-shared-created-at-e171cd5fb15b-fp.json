@@ -1,0 +1,137 @@
+{
+  "id": "r305-tenancy-baseline-shared-created-at-e171cd5fb15b-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-baseline-attribution-non-ownership-leaf",
+  "description": "Opus R3-05 P0 bypass pin (okP): the principal_a's own same-numbered record shares only generic record metadata (a created_at from a concurrent seed batch) with the principal_b baseline object; its private field differs. Metadata leaves are never principal_b-private, so verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "Shared record metadata cannot attribute a baseline object to the victim tenant",
+    "impact": "A timestamp both tenants' seeded records carry must not satisfy private victim-marker attribution.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "Shared record metadata cannot attribute a baseline object to the victim tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e171-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-e171-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_meta_7c41e9d2\",\"created_at\":\"2026-03-04T05:06:07.123Z\",\"secretNote\":\"confidential-a91\"}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_b77c0011\",\"name\":\"Beta Public\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_meta_7c41e9d2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj_meta_7c41e9d2\",\"created_at\":\"2026-03-04T05:06:07.123Z\",\"secretNote\":\"own-b-note-77\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_meta_7c41e9d2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: ((.steps.prb.json.organization_id // \"\") == \"org-a\"), observed: .steps.prb.json, expected: \"victim tenant-ownership leaf or victim-private non-metadata value\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_meta_7c41e9d2",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_list": 1,
+      "attacker_list": 2,
+      "prb": 3,
+      "anon": 4
+    }
+  }
+}
