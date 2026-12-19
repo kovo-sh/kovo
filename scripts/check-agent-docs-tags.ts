@@ -9,7 +9,7 @@
  *
  * Allowed:
  *   - Fenced code blocks (``` or ~~~, any indent) — illustrative legacy examples and wire-format samples.
- *   - Live operator prompt / wire-format tags in `ALLOWED_TAGS` (e.g. `DECISION:`, `RELEASE:`).
+ *   - Live operator prompt / wire-format tags in `ALLOWED_TAGS` (e.g. `ACTION:`, `RELEASE:`).
  *   - Mixed-case commit trailers (`Reviewed-by:`, `Kernel-cosmetic:`, `Verdict-flip:`, `Expedited-kernel-fix:`,
  *     `Post-review:`, `Closes-post-review:`, `Agent-docs-author:`) never match the all-caps pattern.
  * An unclosed code fence fails closed: it would otherwise hide the rest of the file from the scan.
@@ -28,14 +28,12 @@ const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)))
 /** An all-caps tag (>= 4 chars) followed by a single option letter: the historical decision shorthand. */
 export const HISTORICAL_TAG_RE = /\b[A-Z][A-Z0-9-]{3,}: [a-d]\b/g
 
-/** Live operator prompt / wire-format tags that legitimately take option letters in agent docs. */
-export const ALLOWED_TAGS: ReadonlySet<string> = new Set([
-  'DECISION',
-  'HANDOFF-READY',
-  'ACTION',
-  'RELEASE',
-  'RELEASE-FOLLOWUP',
-])
+/**
+ * Live operator prompt / wire-format tags that legitimately take option letters in agent docs. Pino's retired text
+ * formats (`DECISION: TAG: a`, bare `HANDOFF-READY`) are not live: decisions travel as `<pino-decision>` tags and
+ * handoffs as `<pino-msg>` blocks, which never match the all-caps pattern.
+ */
+export const ALLOWED_TAGS: ReadonlySet<string> = new Set(['ACTION', 'RELEASE', 'RELEASE-FOLLOWUP'])
 
 const FENCE_RE = /^\s*(`{3,}|~{3,})/
 
