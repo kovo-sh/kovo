@@ -168,7 +168,12 @@ function recordAbstentions(
 ): Omit<PassSummary, 'abstentions'> {
   const { abstentions, ...counts } = summary
   for (const a of abstentions)
-    judgedEvent(session, TIER2_JUDGED_EVENT.leadAbstained, 'Tier 2 Judged lead abstained.', abstainDetailOf(a))
+    judgedEvent(
+      session,
+      TIER2_JUDGED_EVENT.leadAbstained,
+      'Tier 2 Judged lead abstained.',
+      abstainDetailOf(a),
+    )
   return counts
 }
 

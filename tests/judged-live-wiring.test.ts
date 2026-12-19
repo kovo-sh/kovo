@@ -189,7 +189,11 @@ test('an abstained lead emits policy.tier2_judged.lead_abstained with its full d
   const port: AttorneyPort = {
     argue: async () => ({
       kind: 'submitted',
-      args: { steelmanDefense: 'Rotation may be open to members.', label: 'INSUFFICIENT_EVIDENCE', citations },
+      args: {
+        steelmanDefense: 'Rotation may be open to members.',
+        label: 'INSUFFICIENT_EVIDENCE',
+        citations,
+      },
     }),
   }
   await startTier2JudgedPass(session, () => ({

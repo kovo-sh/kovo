@@ -221,8 +221,15 @@ test('predicate 3: a refutation or integrity failure in ANY family suppresses it
       reasonCode,
     )
     // A refutation on a sibling object of the same template speaks only for that object.
-    const sibling = admissible('s', PATH.replace('42', '43'), { reasonCode, oracle: 'tenancy_canary' })
-    assert.deepEqual(dropsOf([admissible(), sibling]), { reject_class_not_admissible: 1 }, reasonCode)
+    const sibling = admissible('s', PATH.replace('42', '43'), {
+      reasonCode,
+      oracle: 'tenancy_canary',
+    })
+    assert.deepEqual(
+      dropsOf([admissible(), sibling]),
+      { reject_class_not_admissible: 1 },
+      reasonCode,
+    )
   }
   // A refuted probe that never served (403) still suppresses the same persona on the same path...
   const denied = (persona: string) =>
