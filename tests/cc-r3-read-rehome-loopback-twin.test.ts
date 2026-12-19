@@ -90,7 +90,7 @@ async function startApp(t: Pick<TestContext, 'after'>, twin: Twin) {
         const card = { id: randomUUID(), tenant: tenant!, title: String(body['title'] ?? '') }
         cards.set(card.id, card)
         const list = lists.get(String(body['listId'] ?? ''))
-        if (list?.tenant === tenant) list.cards.add(card.id)
+        if (list !== undefined && list.tenant === tenant) list.cards.add(card.id)
         return json(201, card)
       }
       // `GET /api/cards?list=<id>`: the list's members (list tenant only).

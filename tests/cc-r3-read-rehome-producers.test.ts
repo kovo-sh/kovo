@@ -212,6 +212,20 @@ describe('Item 1: pre-seeded wire_attested_private canary-less read (@kernel)', 
     assert.equal((await canarylessRead(steps)).verdict, 'not_applicable')
   })
 
+  test("a probe on another tenant's own read line is no projection (the legacy same-line path owns it)", async () => {
+    const steps = [
+      ...preSeeded(),
+      {
+        id: 'same',
+        who: 'viewer',
+        path: '/api/staff/u-1',
+        status: 200,
+        response: { id: 'u-1', pay: LEAF[0] },
+      },
+    ]
+    assert.equal((await canarylessRead(steps, 'same')).verdict, 'not_applicable')
+  })
+
   test('a refused exposure (clean app) never confirms (0 FP)', async () => {
     const steps = preSeeded().map(s =>
       s.id.startsWith('exp-') ? { ...s, status: 403, response: { error: 'no' } } : s,

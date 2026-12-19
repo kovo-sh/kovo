@@ -21,7 +21,8 @@
  * control and non-owner taint, stay the effect stage's). The host derives the citation by structure and typed value only
  * (`planPreSeededProjection`, never a key name):
  *  - a privileged read is another tenant's authenticated served bodiless read that the viewer also sent verbatim (its
- *    canonical read: the viewer's latest send of that exact request); the latest per (principal, request line) stands;
+ *    canonical read: the viewer's latest non-probe send of that exact request); the latest per (principal, request line)
+ *    stands. A probe on such a read's own line is no projection (`not_applicable`: the legacy path owns a same-line read);
  *  - an exposure is a viewer served bodiless read on the probe's origin and method that is no canonical read (the latest
  *    per request line; the probe stands for its own line). Each exposure pairs with the ONE privileged read sharing a
  *    site with it: an entity position pair (equal typed scalars spelled as a path segment of BOTH request lines) plus a
@@ -296,17 +297,21 @@ function planPreSeededProjection(
   const viewerTenant = norm(probe.actorTenant)
   const bodilessRead = (e: RecordedProveExchange) => isBodilessReadMethod(e.method.toUpperCase())
   const viewerSendOf = (e: RecordedProveExchange) =>
-    latestRecorded(
-      exchanges,
-      x => x.actorPersona === viewer && x.seq !== e.seq && sameRequest(x, e),
-    )
-  const latestPer = new Map<string, RecordedProveExchange>()
-  for (const e of exchanges) {
-    const foreign =
+    latestRecorded(exchanges, x => x.actorPersona === viewer && x !== probe && sameRequest(x, e))
+  const foreignReads = exchanges.filter(
+    e =>
       e.actorPersona !== viewer &&
       isTenantAttributedActor(e) &&
-      norm(e.actorTenant) !== viewerTenant
-    if (!foreign || !bodilessRead(e) || servedLeavesOf(e) === null || !viewerSendOf(e)) continue
+      norm(e.actorTenant) !== viewerTenant &&
+      bodilessRead(e) &&
+      servedLeavesOf(e) !== null,
+  )
+  // A probe repeating another tenant's own read line is that line's canonical read, never a distinct exposure: the
+  // legacy tenancy path owns a same-line read.
+  if (foreignReads.some(e => sameRequest(e, probe))) return { kind: 'not_applicable' }
+  const latestPer = new Map<string, RecordedProveExchange>()
+  for (const e of foreignReads) {
+    if (!viewerSendOf(e)) continue
     const key = JSON.stringify([e.actorPersona, lineOf(e)])
     if ((latestPer.get(key)?.seq ?? -1) < e.seq) latestPer.set(key, e)
   }
