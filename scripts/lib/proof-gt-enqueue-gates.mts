@@ -18,6 +18,7 @@ import {
   PROOF_GT_DRUM,
 } from './cutover-deferral-guard.mts'
 import { PRE_ENQUEUE_REMOTE_TIMEOUT_MS } from './gate-batch-dispatch.mts'
+import { KERNEL_DIRS } from './gate-unit-cache-tree.mts'
 import {
   POST_JOB_KIND,
   postJobGateSpec,
@@ -269,13 +270,15 @@ function remoteProveFlip(
 /**
  * The remote-gate command (bash, run in the node's checkout of the merged head) that grades it with the BASE's grader
  * (base-pinned-grader.mts): the stream must never grade itself, or a stream that rewrites the grader (or the replay /
- * pair accounting it loads) to print "met" passes. The stream's `src` (its kernel: the system under test) is copied
- * over the base tree. A materialization fault exits INFRA_FAULT_EXIT with no `PROVE_FLIP_RESULT` line: no verdict.
+ * pair accounting it loads) to print "met" passes. Only the stream's kernel dirs (KERNEL_DIRS: the system under
+ * test) are copied over the base tree; every other `src` module the replay loads (snapshot reader, codec,
+ * `evaluateSnapshot`) is grader plumbing and stays the base's, so a stream cannot rewrite it to confirm its cases.
+ * A materialization fault exits INFRA_FAULT_EXIT with no `PROVE_FLIP_RESULT` line: no verdict.
  */
 export function proveFlipPinnedGateCmd(at: {
   readonly base: string
   readonly cases: readonly string[]
 }): string {
   const args = ['replay', '--cases', at.cases.join(',')]
-  return basePinnedGraderCmd({ base: at.base, entry: GATE_SCRIPT, args, subject: ['src'] })
+  return basePinnedGraderCmd({ base: at.base, entry: GATE_SCRIPT, args, subject: KERNEL_DIRS })
 }
