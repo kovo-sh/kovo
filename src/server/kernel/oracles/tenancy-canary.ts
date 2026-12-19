@@ -71,7 +71,8 @@ import {
 } from './tenancy-peer-unauth.ts'
 import { walkJsonLeaves } from '../wire-leaves.ts'
 import type { EvidenceView } from '../evidence-view/types.ts'
-import { exchangeMentions, sealFactTranscript, sealedRequestBody } from './tenancy-location-id.ts'
+import * as locationId from './tenancy-location-id.ts'
+import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import {
   canaryOwnershipVeto,
   deleteParentFk,
@@ -135,6 +136,7 @@ import {
   originQuiesceReject,
 } from '../support/tenancy-window-soundness.ts'
 import { isAnonExchange, isNamedTenant, normStr } from '../support/tenant-identity.ts'
+const VICTIM_NODE_PORT = { anchorBinding, withOwnIdAlias, seal: locationId } // OB-W1C (k2 port)
 
 /** C111-W1: helpers moved to `kernel/support/`; re-exported until the c111 cutover deletes this oracle. */
 export type {
@@ -388,7 +390,7 @@ export function isCanonicalUnfilteredCollectionRead(opts: {
  * a repeated fact id makes the seal refuse (`null`), which never credits.
  */
 const sealFacts = (fs: readonly FactExchange[]): EvidenceView | null =>
-  sealFactTranscript(fs.map(f => ({ ...f, status: f.status ?? 0 })))
+  locationId.sealFactTranscript(fs.map(f => ({ ...f, status: f.status ?? 0 })))
 /** C78-W1A `Before` obligation: sealed host order places `a` strictly before `b` (no view, unsealed, concurrent: never). */
 const placedBefore = (v: EvidenceView | null, a: FactExchange, b: FactExchange): boolean =>
   sealedBefore(v, a.exchangeId, b.exchangeId)
@@ -397,8 +399,8 @@ const sequenced = (x: TenancyCanaryExchange): boolean => oracleFactId(x) !== x.e
 /** Both request bodies read whole through one sealed view, as the fact graph decodes them (`null` = unobservable). */
 function sealedBodies(a: FactExchange, b: FactExchange): readonly [unknown, unknown] | null {
   const v = sealFacts([a, b]),
-    ba = v && sealedRequestBody(v, a),
-    bb = v && sealedRequestBody(v, b)
+    ba = v && locationId.sealedRequestBody(v, a),
+    bb = v && locationId.sealedRequestBody(v, b)
   return ba && bb ? [ba.json ?? (ba.text || null), bb.json ?? (bb.text || null)] : null
 }
 
@@ -719,7 +721,7 @@ function roundParentMinted(
   )
     return false
   const pv = sealFacts([pf]),
-    body = pv && sealedRequestBody(pv, pf),
+    body = pv && locationId.sealedRequestBody(pv, pf),
     sels = selectorValues(pf)
   if (raw.length !== tpl.length || !body || !sels || (body.json === undefined && body.text !== ''))
     return false
@@ -765,7 +767,7 @@ function roundParentMinted(
         !placedBefore(vAll, af, x) &&
         !x.isReadOperation &&
         mutationMayHaveCommitted(x) &&
-        (exchangeMentions(
+        (locationId.exchangeMentions(
           x,
           id,
           highEntropy ? 'all' : 'url_targets',
@@ -1463,9 +1465,9 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const uc = unauth ? assessUnauthClaim(anchor, anchorFact, probe, probeFact, input) : null
   if (uc?.kind === 'reject') return fail(uc.code, 'unauth', ev)
   const made = unauth || subId ? null : createdObjectBinding(graph, mintedFactKey, input, peer) // W10
-  const fallbackId = subId ?? made?.id ?? uc?.id // CC-W1D: no seed-planted row pk custody
-  const anchorBound = anchorBinding(graph, anchor, input, isBaseline, fallbackId, pending, peer) // R3-05
-  const bind = withOwnIdAlias(graph, input, anchor, isBaseline || unauth || peer, anchorBound) // GEN10-W2
+  const node = { anchor, mintedFactKey, fallbackId: subId ?? made?.id ?? uc?.id ?? null, pending } // CC-W1D
+  const bind = victimNodeBinding(graph, input, node, { isBaseline, unauth, peer }, VICTIM_NODE_PORT)
+  if (bind.kind === 'refuted') return fail(bind.code, bind.detail, ev) // OB-W1C: graph refutation
   const victimId = bind.id
   const team =
     (mode === 'read' &&
