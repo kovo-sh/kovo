@@ -182,7 +182,10 @@ describe('host-missing settlement evidence is inconclusive, never refuted (n9 / 
   }
 
   it('n10: handle-squat pre_registration with no attacker mutation mint settles missing_mutation_canary', async t => {
-    const script = preRegistration().replace("put(a, kovo.mint('mutationCanary'))", "put(a, 'plain')")
+    const script = preRegistration().replace(
+      "put(a, kovo.mint('mutationCanary'))",
+      "put(a, 'plain')",
+    )
     assert.notEqual(script, preRegistration(), 'pre_registration example writes a minted body')
     const out = await prove(t, 'vulnerable', 'tenancy_handle_squat', 'pre_registration', script)
     assertHostMissing(out, 'missing_mutation_canary')

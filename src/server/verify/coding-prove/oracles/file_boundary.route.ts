@@ -18,7 +18,7 @@ export const spec: RouteRow = {
   defaultMode: 'out_of_root_read',
   note:
     "kovo.mint('fsSentinel', { webRoot }) plants the secret file; the read-mode " +
-    "`variant` body must carry it, write modes " +
+    '`variant` body must carry it, write modes ' +
     "need kovo.mint('fsSnapshot') before / after `benignControl` and after `variant`; " +
     "archive_entry_traversal: a's `upload` stores a name carrying kovo.mint('archiveEntryCanary'), b's ZIP " +
     "`variant` has a ../ entry carrying it, b's same-route `benignControl` ZIP none.",

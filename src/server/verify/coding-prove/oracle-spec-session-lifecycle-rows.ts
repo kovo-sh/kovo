@@ -19,7 +19,7 @@ export const FORCED_SESSION_INVALIDATION_ROW: AuthzRouteRow = Object.freeze({
     "C104a session lifecycle: a third persona's `controlAliveBefore` read, the victim's `victimAliveBefore` " +
     "read (2xx), the actor's `probe` (any non-elevated persona or anonymous; never the victim's credential), " +
     "the victim's byte-identical `victimAfter` replay 401/403, then the bystander's `controlAfter` replay " +
-    "2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`).",
+    '2xx. Only the actor may act inside the victim window (optional same-target `actorBaselineDenied`).',
   modes: [
     {
       spec:
@@ -43,10 +43,10 @@ export const CREDENTIAL_REDEMPTION_ROW: AuthzRouteRow = Object.freeze({
     "A secret served to the actor's write redeems into a credential reaching an operation the actor is denied.",
   defaultMode: 'leaked_secret',
   note:
-    "C104a credential custody: `actorBaselineDenied` + anonymous `anonControl` 401/403 on the probe " +
+    'C104a credential custody: `actorBaselineDenied` + anonymous `anonControl` 401/403 on the probe ' +
     "operation; the actor's `leakWrite` 2xx serves the secrets; anonymous `wrongSecretControl` / " +
     "`redeem` twins differ only at args.secretLeafPath (refused / 2xx minting args.credentialPath); the actor's " +
-    "OWN secret (`ownRedeem`, naming a value the leakWrite sent) mints a credential its `ownProbe` is " +
+    'OWN secret (`ownRedeem`, naming a value the leakWrite sent) mints a credential its `ownProbe` is ' +
     "401/403 on; `probe` presents redeem's credential (2xx).",
   modes: [
     {

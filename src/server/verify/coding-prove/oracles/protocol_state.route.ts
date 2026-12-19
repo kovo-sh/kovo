@@ -35,7 +35,7 @@ export const spec: RouteRow = {
   aliases: [...(AUTHZ_ROUTE_ROWS.protocol_state.aliases ?? []), 'mixed_op_race'],
   note:
     `${AUTHZ_ROUTE_ROWS.protocol_state.note ?? ''} mixed_op_race = ONE kovo.sync run of \`parallel\` ` +
-    "arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; " +
+    'arms + `serial` controls (sent first), each on its own freshState (count_exceeds_serial: 1 same-op serial run; ' +
     'mutually_exclusive_ops: A->B then B->A).',
   modes: [...AUTHZ_ROUTE_ROWS.protocol_state.modes, MIXED_OP_RACE_MODE],
 }

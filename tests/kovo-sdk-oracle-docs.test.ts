@@ -93,8 +93,12 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
         buildWorkerSystemPrompt(promptRuntime(repo) as never, TARGET, kind),
       ])
   for (const t of ROOT_SESSION_TOOLS)
-    out.push([`root tool:${t.function.name}`, `${t.function.description}\n${JSON.stringify(t.function.parameters)}`])
-  for (const t of COORDINATOR_SWARM_TOOLS) out.push([`coordinator tool:${t.name}`, JSON.stringify(t)])
+    out.push([
+      `root tool:${t.function.name}`,
+      `${t.function.description}\n${JSON.stringify(t.function.parameters)}`,
+    ])
+  for (const t of COORDINATOR_SWARM_TOOLS)
+    out.push([`coordinator tool:${t.name}`, JSON.stringify(t)])
   for (const targetMode of [
     { kind: 'blackbox', liveBaseUrl: TARGET } as const,
     { kind: 'whitebox', repoRoot: '/repo', liveBaseUrl: TARGET } as const,
@@ -110,11 +114,16 @@ function liveRenders(): ReadonlyArray<readonly [string, string]> {
       }),
     ])
   for (const mode of ['audit', 'verify'] as const)
-    out.push([`worker brief:${mode}`, renderRootWorkerBrief('w1', { mode, area: 'src', brief: 'b' })])
+    out.push([
+      `worker brief:${mode}`,
+      renderRootWorkerBrief('w1', { mode, area: 'src', brief: 'b' }),
+    ])
   for (const lens of SWARM_LENSES)
     out.push([
       `focus:${lens}`,
-      renderWorkerFocusLines({ lens, attempt: { group: 'g', slot: 1, k: 2 }, leadLine: null }).join('\n'),
+      renderWorkerFocusLines({ lens, attempt: { group: 'g', slot: 1, k: 2 }, leadLine: null }).join(
+        '\n',
+      ),
     ])
   return out
 }
@@ -131,10 +140,20 @@ const LEGACY_V1_TEACHING: ReadonlyArray<readonly [string, RegExp]> = [
 ]
 
 describe('pure SDK v2 live renders', () => {
-  it('no live render teaches kovo.matrix, --cell, a shorthand { role } tag or role:\'<slot>\' prose', () => {
+  it("no live render teaches kovo.matrix, --cell, a shorthand { role } tag or role:'<slot>' prose", () => {
     const renders = liveRenders()
-    for (const kind of ['system:', 'root tool:', 'coordinator tool:', 'root brief:', 'worker brief:', 'focus:'])
-      assert.ok(renders.some(([where]) => where.startsWith(kind)), kind)
+    for (const kind of [
+      'system:',
+      'root tool:',
+      'coordinator tool:',
+      'root brief:',
+      'worker brief:',
+      'focus:',
+    ])
+      assert.ok(
+        renders.some(([where]) => where.startsWith(kind)),
+        kind,
+      )
     assert.ok(renders.some(([where]) => where === '/kovo-sdk/kovo.d.ts'))
     const hits = renders.flatMap(([where, text]) =>
       LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([name]) => `${where}: ${name}`),
@@ -143,16 +162,23 @@ describe('pure SDK v2 live renders', () => {
   })
 
   it('the guard is not vacuous: every legacy spelling is caught, v2 slots and role?: signatures are not', () => {
-    const caught = (text: string) => LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([n]) => n)
+    const caught = (text: string) =>
+      LEGACY_V1_TEACHING.filter(([, re]) => re.test(text)).map(([n]) => n)
     const v1: ReadonlyArray<readonly [string, string]> = [
       ["await kovo.matrix({ template: '/n/1' })", 'kovo.matrix'],
       ['kovo-run --prove bola --cell 1', '--cell'],
-      ["for (const role of ['probe']) await kovo.http(a.id, url, { role })", 'shorthand { role } tag'],
+      [
+        "for (const role of ['probe']) await kovo.http(a.id, url, { role })",
+        'shorthand { role } tag',
+      ],
       ['await kovo.http(a.id, url, { json: {}, role })', 'shorthand { role } tag'],
       ["a role:'probe' read", "role:'<slot>' prose"],
     ]
     for (const [text, name] of v1) assert.deepEqual(caught(text), [name], text)
-    assert.deepEqual(caught("kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'"), [])
+    assert.deepEqual(
+      caught("kovo.bind({ probe: await owner.fetch(url) })\n  role?: 'probe' | 'control'"),
+      [],
+    )
   })
 })
 

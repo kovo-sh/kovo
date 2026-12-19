@@ -302,7 +302,7 @@ kovo.bind({ b1: await list('none') })`,
     aliases: IDENTITY_BINDING_ORACLE_NAMES,
     summary: 'A denied transition succeeds with a flawed parameter; the readback shows it.',
     note:
-      "One attacker persona: denied `baseline` < paired denied `control` (transition without the flawed " +
+      'One attacker persona: denied `baseline` < paired denied `control` (transition without the flawed ' +
       "parameter) < `probe` transition carrying it < `afterRead` readback (baseline's shape, now a clean 2xx). " +
       "identity_binding / password_recovery (mode identity_binding): after victim b's kovo.mint('victimCanary') write, " +
       "attacker a's `baseline` self-read lacks the canary, a's `probe` binding step names its target on the " +
@@ -338,7 +338,7 @@ await kovo.http(a.id, '/fixture-a/me', { role: 'afterRead' })`,
     route: ['missing_authentication', 'missing_authentication', 'auth_bypass'],
     summary: 'A credential-free request creates state in an otherwise authenticated namespace.',
     note:
-      "CWE-306: an authenticated `control` 2xx and a credential-free anonymous `probe` 2xx on the same " +
+      'CWE-306: an authenticated `control` 2xx and a credential-free anonymous `probe` 2xx on the same ' +
       'mutating route minting a fresh id, plus an anonymous 401/403 on a sibling route in the same namespace.',
     modes: [
       {
@@ -438,8 +438,8 @@ await kovo.http(a.id, '/fixture-a/payouts', { role: 'afterRead' })`,
     route: ['auth_bypass', 'terminal', 'auth_bypass'],
     summary: 'A client-supplied identity header / cookie turns an anonymous denial into a 2xx.',
     note:
-      "Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving " +
-      "the probed path) plus a `probe` on the same method + route differing only in a client-supplied " +
+      'Single-request bypass: a `control` the target denies anonymously (401/403, or a 3xx redirect leaving ' +
+      'the probed path) plus a `probe` on the same method + route differing only in a client-supplied ' +
       'identity header/cookie that the target answers 2xx.',
     modes: [
       {
