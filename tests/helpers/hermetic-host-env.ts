@@ -6,7 +6,11 @@
  *     bundle caches. A runner nested in a test otherwise queues behind the very slots its parent gate runner holds;
  *   - `KOVO_TMPDIR` / `TMPDIR` -> `<root>/tmp`: the recycled `gate-slot-<n>` scratch worktrees
  *     (`with-scratch-worktree.mts`), shared with live merge gates on the same host;
- *   - `KOVO_STATE_DIR` -> `<root>/state` (merge-train queue, ledgers, drum state).
+ *   - `KOVO_STATE_DIR` -> `<root>/state` (merge-train queue, ledgers, drum state);
+ *   - `KOVO_WORKER_MEM_CAP=0`: a spawned `dispatch-worker` never wraps its worker in a real `systemd-run --user
+ *     --scope` under the host-shared `kovo-workers.slice`. Dropping `NODE_TEST_CONTEXT` (below) also drops
+ *     worker-memcap's own node-test guard, so without this a test's worker would share the slice's MemoryMax /
+ *     CPUQuota (and the user systemd manager) with every live gate worker on the host.
  * The mise data dir stays the operator's (`MISE_DATA_DIR`): read-only toolchain installs the nested runner's Node pin
  * re-exec resolves (`node-runtime-pin.mts`), not mutable state.
  * Ambient `KOVO_*` (e.g. a gate's `KOVO_GATE_SHARD_CHILD`, a coordinator relay host) and `GIT_*` (e.g. a hook's
@@ -48,6 +52,7 @@ export function hermeticHostEnv(
     TMPDIR: tmp,
     KOVO_STATE_DIR: dirs.state,
     KOVO_PSI_BURST_GATE: '0',
+    KOVO_WORKER_MEM_CAP: '0',
     ...extra,
   }
 }
