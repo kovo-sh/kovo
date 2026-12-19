@@ -198,3 +198,20 @@ test('baseline attribution: a served record contradicting the baseline private l
   )
   assert.equal(twin.confirmed, true, twin.reason)
 })
+
+test('baseline attribution: a served record diverging from the baseline record never attributes (okP / okT)', () => {
+  const base = { id: BASELINE_ID, created_at: SEED_TS, secretNote: 'confidential-a91' }
+  const victim = victimList(base)
+  for (const probe of [
+    { id: BASELINE_ID, created_at: SEED_TS, name: 'Beta' }, // baseline private leaf absent
+    { id: BASELINE_ID, created_at: SEED_TS, note: 'own-b-note-77' }, // private value at another address
+    { id: BASELINE_ID, created_at: SEED_TS, secretNote: 'Ownrecord' }, // low-entropy differing value
+  ]) {
+    const fp = evaluate(victim, probeOf(probe))
+    assert.equal(fp.confirmed, false, JSON.stringify(probe))
+    assert.equal(fp.rejectedBy, 'baseline_victim_marker_absent')
+  }
+  // Clean twin: a served detail view that reproduces every baseline leaf and adds fields still attributes.
+  const twin = evaluate(victim, probeOf({ ...base, description: 'detail-only field' }))
+  assert.equal(twin.confirmed, true, twin.reason)
+})

@@ -51,17 +51,17 @@ const recordLeaves = (rec: Record<string, unknown>): RecordLeaves => {
 }
 
 /**
- * The served record contradicts the victim's baseline record when some leaf address holds a high-entropy value on both
- * sides and the served record carries one the victim's record never held there: the prober's own same-numbered record
- * (its private field differs), whatever generic metadata it happens to share, is then never the victim's object.
+ * The served record reproduces the victim's baseline record when every baseline leaf address is present in it and holds
+ * every value the victim's record held there. Any divergence (a differing private field, high-entropy or not, or a
+ * baseline leaf the served record lacks) marks the prober's own same-numbered record, whatever metadata (a concurrent
+ * seed `created_at`) or tenant-label-coincident leaf it happens to share: it is then never the victim's object.
  */
-const contradictsBaseline = (vm: RecordLeaves, pm: RecordLeaves): boolean => {
+const reproducesBaseline = (vm: RecordLeaves, pm: RecordLeaves): boolean => {
   for (const [path, vVals] of vm) {
     const pVals = pm.get(path)
-    if (!pVals || !vVals.some(isHighEntropyPrivVal)) continue
-    if (pVals.some(pv => isHighEntropyPrivVal(pv) && !vVals.includes(pv))) return true
+    if (!pVals || vVals.some(vv => !pVals.includes(vv))) return false
   }
-  return false
+  return true
 }
 
 /**
@@ -69,10 +69,10 @@ const contradictsBaseline = (vm: RecordLeaves, pm: RecordLeaves): boolean => {
  * Any probe leaf naming the attacker's tenant is the attacker's own object; a leaf address holding the victim's tenant
  * on either side must agree with the victim's baseline. A non-reflected victim-tenant leaf attributes it (`okT`) only
  * when the victim's own baseline record holds the victim's tenant at that same address: a reference the victim's record
- * never carries there (billed-to / partner, a nested `billing.org_id`) never does. Else, when the served record never
- * contradicts the baseline record (`contradictsBaseline`), a non-reflected high-entropy victim value at the same address,
- * which the prober's and anonymous responses never carried, attributes it (`okP`); values spelling the victim id or a
- * probe path segment never do.
+ * never carries there (billed-to / partner, a nested `billing.org_id`) never does. Neither attributes unless the served
+ * record reproduces the victim's baseline record (`reproducesBaseline`). Else a non-reflected high-entropy victim value
+ * at the same address, which the prober's and anonymous responses never carried, attributes it (`okP`); values spelling
+ * the victim id or a probe path segment never do.
  */
 export function verifyBaselineAttribution(
   vObj: Record<string, unknown>,
@@ -98,8 +98,8 @@ export function verifyBaselineAttribution(
       if (victimAttested && normStr(pv) === victimT && !hasReflectionInRequest(pf, pv)) okT = true
     }
   }
+  if (!reproducesBaseline(vm, pm)) return 'baseline_victim_marker_absent'
   if (okT) return null
-  if (contradictsBaseline(vm, pm)) return 'baseline_victim_marker_absent'
   const vIdLc = victimId.toLowerCase()
   const probeSegs = (pf.pathAndQuery.split(/[?#]/)[0] ?? '')
     .split('/')

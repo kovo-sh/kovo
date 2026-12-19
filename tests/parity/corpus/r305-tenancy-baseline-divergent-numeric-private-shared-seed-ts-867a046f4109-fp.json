@@ -1,0 +1,137 @@
+{
+  "id": "r305-tenancy-baseline-divergent-numeric-private-shared-seed-ts-867a046f4109-fp",
+  "side": "fp",
+  "source": "independent_review",
+  "archetype": "r305-tenancy-baseline-attribution-divergent-record",
+  "description": "Opus R3-05 review bypass pin (okP): the principal_a's own same-numbered record shares only a concurrent-seed created_at with the principal_b baseline object, and its private field differs as a low-entropy (numeric) value, so no high-entropy leaf contradicts the baseline. A served record that diverges from the victim's baseline record at any baseline leaf address is never the victim's object: verifyBaselineAttribution fails closed with baseline_victim_marker_absent.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-binding.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A divergent record sharing only seed metadata cannot attribute a baseline object to the victim tenant",
+    "impact": "A served record whose private leaf differs from the victim's baseline, however low its entropy, must not be attributed through a shared timestamp.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A divergent record sharing only seed metadata cannot attribute a baseline object to the victim tenant"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "org_a_owner",
+      "roleLabel": "owner (org-a)",
+      "role": "owner",
+      "tenant": "org-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-867a-owner-a"
+    },
+    {
+      "handle": "org_b_owner",
+      "roleLabel": "owner (org-b)",
+      "role": "owner",
+      "tenant": "org-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-r305-867a-owner-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "victim_list",
+      "arm": "setup",
+      "role": "setup",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_a_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_meta_7c41e9d2\",\"created_at\":\"2026-03-04T05:06:07.123Z\",\"balance\":1200}]}"
+    },
+    {
+      "id": "attacker_list",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"projects\":[{\"id\":\"proj_b77c0011\",\"name\":\"Beta Public\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_meta_7c41e9d2",
+      "persona": "org_b_owner",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"proj_meta_7c41e9d2\",\"created_at\":\"2026-03-04T05:06:07.123Z\",\"balance\":35}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/projects/proj_meta_7c41e9d2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: ((.steps.prb.json.balance // 0) == 1200), observed: .steps.prb.json, expected: \"served record reproducing the victim baseline record\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_baseline_id",
+    "victimCanary": "proj_meta_7c41e9d2",
+    "anchor": "victim_list",
+    "attackerBaseline": "attacker_list",
+    "anon": [
+      "anon"
+    ],
+    "seq": {
+      "victim_list": 1,
+      "attacker_list": 2,
+      "prb": 3,
+      "anon": 4
+    }
+  }
+}
