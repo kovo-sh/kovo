@@ -124,7 +124,7 @@ describe('runBinarySplit (fake gate)', () => {
 })
 
 describe('landingTurns', () => {
-  test('turns run one at a time in FIFO order; a nested turn runs inside its parent (no deadlock)', async () => {
+  test('turns run one at a time in FIFO order; a nested turn runs inside its parent turn (no deadlock)', async () => {
     const turn = landingTurns()
     const log: string[] = []
     const job = (name: string, nested?: string) => async () => {

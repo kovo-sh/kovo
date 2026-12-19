@@ -342,20 +342,25 @@ export async function runBinarySplit<M, R>(
 /**
  * FIFO landing turns for concurrent split halves: a landing checks the base, awaits its post-gate checks, then CASes
  * the fast-forward, so two green halves landing at once would let the second lose the CAS and burn a retry. Each turn
- * runs after the previous one settles; its own result / rejection goes to its caller only. Re-entrant: a landing that
- * splits again inside its turn (content refusal / landing fault -> bisect) runs its nested landings in that same turn
- * (waiting on the queue would deadlock on itself).
+ * runs after the previous one settles; its own result / rejection goes to its caller only. A landing that splits
+ * again inside its turn (content refusal / landing fault -> bisect) queues its nested landings on that turn's own
+ * FIFO queue: they run inside the enclosing turn (waiting on the outer queue would deadlock on itself) but still one
+ * at a time, each after the previous nested landing settled, so two green sub-halves never land on one base at once.
  */
 export function landingTurns(): <T>(turn: () => Promise<T>) => Promise<T> {
-  const inTurn = new AsyncLocalStorage<true>()
-  let tail: Promise<unknown> = Promise.resolve()
-  return turn => {
-    if (inTurn.getStore()) return turn()
-    const run = tail.then(() => inTurn.run(true, turn))
-    tail = run.then(
-      () => undefined,
-      () => undefined, // the rejection is the caller's (`run`); the queue only orders turns
-    )
-    return run
+  type Enqueue = <T>(turn: () => Promise<T>) => Promise<T>
+  const enclosing = new AsyncLocalStorage<Enqueue>()
+  const queue = (): Enqueue => {
+    let tail: Promise<unknown> = Promise.resolve()
+    return <T,>(turn: () => Promise<T>): Promise<T> => {
+      const run = tail.then(() => enclosing.run(queue(), turn))
+      tail = run.then(
+        () => undefined,
+        () => undefined, // the rejection is the caller's (`run`); the queue only orders turns
+      )
+      return run
+    }
   }
+  const root = queue()
+  return turn => (enclosing.getStore() ?? root)(turn)
 }
