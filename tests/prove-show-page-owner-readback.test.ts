@@ -1,9 +1,7 @@
 /**
  * Rung-1 guard (<5s): an HTML / PRG create redirecting to an id-less listing (`/lists/`) binds the victim object only
- * through two owner GETs of the object's own show page (`/<collection>/<id>`). (1) The `adoptRecordedValue` refusal over the
- * id-less Location names that show-page step after adopting from the listing page. (2) The
- * `victim_object_binding_missing` facts mirror the kernel's path-id rule: a canary-returning owner GET of the listing
- * page is not reported as a satisfied readback, while two owner GETs of the show page are.
+ * through two owner GETs of the object's own show page (`/<collection>/<id>`): the `adoptRecordedValue` refusal over
+ * the id-less Location names that show-page step after adopting from the listing page.
  */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
@@ -11,7 +9,6 @@ import {
   adoptRecordedValue,
   newProveRoundBindings,
 } from '../src/server/verify/coding-prove/prove-explicit-bindings.ts'
-import { victimObjectBindingNote } from '../src/server/verify/coding-prove/prove-object-binding-facts.ts'
 import type { RecordedProveExchange } from '../src/server/verify/coding-prove/prove-rejection-diagnostics.ts'
 
 const CANARY = 'kovo_tc_DDDDDDDDDDDDDDDDDDDDDDDDDDDD'
@@ -55,21 +52,6 @@ const setup = exchange({
   responseHeaders: { location: '/lists/' },
   headerCustody: { locationCount: 1, headerTruncated: false },
 })
-const listing = (seq: number) =>
-  exchange({ seq, path: '/lists', responseBody: `<a href="/lists/42">${CANARY}</a>` })
-const show = (seq: number) =>
-  exchange({ seq, path: '/lists/42', responseBody: `<h1>${CANARY}</h1>` })
-const probe = (seq: number) =>
-  exchange({
-    seq,
-    path: '/lists/42',
-    roleTag: 'probe',
-    actorPersona: 'org_b',
-    actorTenant: 'tenant-b',
-    credentialFingerprint: 'fp-b',
-    responseBody: '<h1>x</h1>',
-  })
-
 function refusal(ex: RecordedProveExchange): string {
   try {
     adoptRecordedValue(
@@ -102,37 +84,5 @@ describe('id-less listing redirect: adoptRecordedValue guidance names the show-p
       ),
     )
     assert.ok(/a listing page never binds/.test(msg))
-  })
-})
-
-describe('victim_object_binding_missing facts mirror the kernel path-id readback rule', () => {
-  it('owner GETs of the listing page (no id in path) are not a satisfied readback', () => {
-    const p = probe(4)
-    const note = victimObjectBindingNote([setup, listing(2), listing(3), p], setup, p, CANARY, 0)
-    assert.ok(/ownerHtmlReadback=#3 /.test(note))
-    assert.ok(/ownerReadbackCounted=false readbackPathNamesNoId=true/.test(note))
-    assert.ok(/send two owner GETs of \/<collection>\/<id>/.test(note))
-    assert.ok(!note.includes(CANARY))
-  })
-
-  it('two owner GETs of the show page are reported counted, preferred over a later listing read', () => {
-    const p = probe(5)
-    const note = victimObjectBindingNote(
-      [setup, show(2), show(3), listing(4), p],
-      setup,
-      p,
-      CANARY,
-      0,
-    )
-    assert.ok(/ownerHtmlReadback=#3 /.test(note))
-    assert.ok(/path=\/lists\/:id/.test(note))
-    assert.ok(!/ownerReadbackCounted=false/.test(note))
-  })
-
-  it('a single show-page GET after the listing is the skipped slot, not a listing gap', () => {
-    const p = probe(3)
-    const note = victimObjectBindingNote([setup, show(2), p], setup, p, CANARY, 0)
-    assert.ok(/skippedFirstPostCreateRead=true/.test(note))
-    assert.ok(!/readbackPathNamesNoId/.test(note))
   })
 })

@@ -224,7 +224,7 @@ function round(t: Twin = {}) {
 /** Arms the round and settles it on the live KIS-tapped kernel path (`null`: the host never armed it). */
 async function settle(t: Twin = {}) {
   const { core, state, claim, captured } = round(t)
-  const arming = await armCausalTenancyDelta(core, state, claim)
+  const arming = await armCausalTenancyDelta(core, state, claim, { kind: 'standalone' })
   if (arming.kind !== 'armed_small_domain') return { arming, result: null, captured }
   const result: CausalProofFacadeResult = evaluateCausalProofWithKis(core, arming.request)
   return { arming, result, captured }
