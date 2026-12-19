@@ -1,0 +1,213 @@
+/**
+ * DAG / queue deadlock fail-fast (ENCODE-LANDING-SPEED b), on real git repos:
+ *   1. an `afterBranches` target that is missing locally AND on `origin`, not landed, with zero live presence fails
+ *      fast (DEADLOCK_MISSING_AFTER_BRANCH) after the grace window; any presence (a live merge-train ticket, a ref on
+ *      `origin`) or an unexpired grace keeps the normal wait;
+ *   2. a failed `dependsOn` upstream whose stream or numbered retry (`<stream>-r<N>`) merged on main since the DAG
+ *      started satisfies its dependents (DAG_PREREQ_SATISFIED_BY_RETRY): the skipped dependents run.
+ */
+import { after, describe, it } from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { waitForQueuePreconditions } from '../scripts/lib/kovo-dispatch-lease-queue.mts'
+import { retryStreamLandedOnMainline } from '../scripts/lib/kovo-dispatch-dag-landed.mts'
+import { nodeReadiness } from '../scripts/lib/kovo-dispatch-dag-order.mts'
+
+type RunDag = (nodes: readonly object[], options: Record<string, unknown>) => Promise<Map<string, unknown>>
+const { DAG_SKIPPED, runDag } = (await import(
+  new URL('../scripts/lib/kovo-dispatch-dag.mjs', import.meta.url).href
+)) as { DAG_SKIPPED: string; runDag: RunDag }
+
+const roots: string[] = []
+after(() => {
+  for (const d of roots) rmSync(d, { recursive: true, force: true })
+})
+const GIT_ENV = {
+  ...process.env,
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@t',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@t',
+  GIT_CONFIG_NOSYSTEM: '1',
+}
+const git = (cwd: string, ...args: string[]) =>
+  execFileSync('git', args, { cwd, env: GIT_ENV, encoding: 'utf8' }).trim()
+
+/** A bare `origin` with one `main` commit and a clone of it; `stateDir` is the sandboxed KOVO_STATE_DIR. */
+function fixture() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'kovo-dag-deadlock-')))
+  roots.push(root)
+  const origin = join(root, 'origin.git')
+  const seed = join(root, 'seed')
+  git(root, 'init', '-q', '--bare', '-b', 'main', origin)
+  git(root, 'init', '-q', '-b', 'main', seed)
+  writeFileSync(join(seed, 'a.txt'), 'a\n')
+  git(seed, 'add', '.')
+  git(seed, 'commit', '-q', '-m', 'init')
+  git(seed, 'remote', 'add', 'origin', origin)
+  git(seed, 'push', '-q', 'origin', 'main')
+  const repo = join(root, 'repo')
+  git(root, 'clone', '-q', origin, repo)
+  const stateDir = join(root, 'state')
+  mkdirSync(stateDir)
+  return { root, seed, repo, stateDir }
+}
+
+function waitIn(f: ReturnType<typeof fixture>, over: { missingGraceMs: number; maxWaitSec: number }) {
+  const lines: string[] = []
+  const run = waitForQueuePreconditions({
+    afterBranches: ['agents/renamed-away'],
+    waitLeases: false,
+    requestedFiles: [],
+    exclusive: false,
+    stateDir: join(f.stateDir, 'dag-runs'),
+    repoDir: f.repo,
+    pollMs: 1,
+    log: l => lines.push(l),
+    registeredAt: new Date().toISOString(),
+    env: { KOVO_STATE_DIR: f.stateDir },
+    nodeId: 'downstream',
+    claim: { kind: 'none' },
+    landingRecords: async () => [],
+    ...over,
+  })
+  return { run, lines }
+}
+
+describe('afterBranches missing-branch deadlock fail-fast', () => {
+  it('fails fast with DEADLOCK_MISSING_AFTER_BRANCH once the grace passed with zero presence', async () => {
+    const f = fixture()
+    const { run, lines } = waitIn(f, { missingGraceMs: 0, maxWaitSec: 3600 })
+    const r = await run
+    assert.equal(r.ok, false)
+    assert.equal(!r.ok && r.reason, 'deadlock-missing-after-branch')
+    const line = lines.find(l => l.includes('DEADLOCK_MISSING_AFTER_BRANCH'))
+    assert.ok(line, lines.join('\n'))
+    assert.match(line, / id=downstream branch=agents\/renamed-away /)
+  })
+
+  it('keeps the normal wait while the grace window is open', async () => {
+    const f = fixture()
+    const { run, lines } = waitIn(f, { missingGraceMs: 3_600_000, maxWaitSec: 0 })
+    const r = await run
+    assert.equal(!r.ok && r.reason, 'timeout')
+    assert.ok(!lines.some(l => l.includes('DEADLOCK_MISSING_AFTER_BRANCH')))
+  })
+
+  it('keeps waiting while a live merge-train ticket names the branch', async () => {
+    const f = fixture()
+    const entries = [{ branch: 'agents/renamed-away', state: 'queued' }]
+    const queue = { schema: 'kovo.merge-train-queue/v1', entries }
+    writeFileSync(join(f.stateDir, 'merge-train-queue.json'), JSON.stringify(queue))
+    const { run, lines } = waitIn(f, { missingGraceMs: 0, maxWaitSec: 0 })
+    const r = await run
+    assert.equal(!r.ok && r.reason, 'timeout')
+    assert.ok(lines.some(l => l.includes('missing:merge-train:queued')), lines.join('\n'))
+  })
+
+  it('keeps waiting when origin advertises the branch (not yet fetched)', async () => {
+    const f = fixture()
+    git(f.seed, 'checkout', '-q', '-b', 'agents/renamed-away')
+    writeFileSync(join(f.seed, 'b.txt'), 'b\n')
+    git(f.seed, 'add', '.')
+    git(f.seed, 'commit', '-q', '-m', 'wip')
+    git(f.seed, 'push', '-q', 'origin', 'agents/renamed-away')
+    const { run, lines } = waitIn(f, { missingGraceMs: 0, maxWaitSec: 0 })
+    const r = await run
+    assert.equal(!r.ok && r.reason, 'timeout')
+    assert.ok(!lines.some(l => l.includes('DEADLOCK_MISSING_AFTER_BRANCH')))
+  })
+})
+
+/** A merge commit `Merge <branch> (merge batch)` on the clone's main. */
+function mergeOnMain(repo: string, branch: string) {
+  git(repo, 'checkout', '-q', '-b', branch, 'main')
+  writeFileSync(join(repo, `${branch.replaceAll('/', '_')}.txt`), 'x\n')
+  git(repo, 'add', '.')
+  git(repo, 'commit', '-q', '-m', 'work')
+  git(repo, 'checkout', '-q', 'main')
+  git(repo, 'merge', '-q', '--no-ff', '-m', `Merge ${branch} (merge batch)`, branch)
+}
+
+describe('retry landing satisfies a failed dependsOn upstream', () => {
+  it('retryStreamLandedOnMainline matches the stream or a numbered retry, never a sibling name', () => {
+    const f = fixture()
+    const since = new Date(Date.now() - 60_000).toISOString()
+    mergeOnMain(f.repo, 'agents/foo-bar')
+    mergeOnMain(f.repo, 'agents/foo-rx')
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: f.repo, stream: 'foo', since }), null)
+    mergeOnMain(f.repo, 'agents/foo-r2')
+    assert.equal(
+      retryStreamLandedOnMainline({ repoRoot: f.repo, stream: 'foo', since }),
+      'agents/foo-r2',
+    )
+    const future = new Date(Date.now() + 3_600_000).toISOString()
+    assert.equal(retryStreamLandedOnMainline({ repoRoot: f.repo, stream: 'foo', since: future }), null)
+  })
+
+  it('nodeReadiness treats a retry-satisfied failed upstream as met', () => {
+    const node = { dependsOn: ['foo'] }
+    const failed = new Map([['foo', { status: 'failed' }]])
+    assert.deepEqual(nodeReadiness(node, failed), { kind: 'skip', upstream: 'foo' })
+    const retried = new Map([['foo', { status: 'failed', satisfiedByRetry: 'agents/foo-r2' }]])
+    assert.deepEqual(nodeReadiness(node, retried), { kind: 'ready' })
+  })
+
+  it('runDag unskips transitive dependents once the retry lands while the DAG is alive', async () => {
+    let landed = false
+    let releaseSlow = () => {}
+    const slowDone = new Promise<void>(r => (releaseSlow = r))
+    const ran: string[] = []
+    const lines: string[] = []
+    const nodes = [
+      { id: 'foo', dependsOn: [], job: { stream: 'foo' } },
+      { id: 'bar', dependsOn: ['foo'], job: { stream: 'bar' } },
+      { id: 'baz', dependsOn: ['bar'], job: { stream: 'baz' } },
+      { id: 'slow', dependsOn: [], job: { stream: 'slow' } },
+    ]
+    const runNode = async (n: { id: string }) => {
+      ran.push(n.id)
+      if (n.id === 'foo') return { exit: 1, detail: 'failed' }
+      if (n.id === 'slow') {
+        await slowDone
+        return { exit: 0 }
+      }
+      return { exit: 0 }
+    }
+    const done = runDag(nodes, {
+      runNode,
+      say: (l: string) => {
+        lines.push(l)
+        if (l.includes('DAG_SKIP id=baz')) {
+          landed = true // the manual retry lands after the skip cascade
+          setTimeout(() => setTimeout(releaseSlow, 50), 0)
+        }
+      },
+      retryLanded: (n: { id: string }) => (landed && n.id === 'foo' ? 'agents/foo-r2' : null),
+      retryPollMs: 5,
+    })
+    const results = (await done) as Map<string, { status: string; satisfiedByRetry?: string }>
+    assert.ok(lines.some(l => l.includes('DAG_PREREQ_SATISFIED_BY_RETRY id=foo branch=agents/foo-r2')))
+    assert.equal(results.get('foo')?.status, 'failed')
+    assert.equal(results.get('foo')?.satisfiedByRetry, 'agents/foo-r2')
+    assert.equal(results.get('bar')?.status, 'ok')
+    assert.equal(results.get('baz')?.status, 'ok')
+    assert.deepEqual(ran.sort(), ['bar', 'baz', 'foo', 'slow'])
+  })
+
+  it('runDag keeps dependents skipped when no retry lands', async () => {
+    const nodes = [
+      { id: 'foo', dependsOn: [], job: { stream: 'foo' } },
+      { id: 'bar', dependsOn: ['foo'], job: { stream: 'bar' } },
+    ]
+    const results = (await runDag(nodes, {
+      runNode: async (n: { id: string }) => ({ exit: n.id === 'foo' ? 1 : 0 }),
+      retryLanded: () => null,
+      retryPollMs: 5,
+    })) as Map<string, { status: string }>
+    assert.equal(results.get('bar')?.status, DAG_SKIPPED)
+  })
+})

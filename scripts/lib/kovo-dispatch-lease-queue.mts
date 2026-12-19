@@ -21,6 +21,10 @@
  *   3. the wait then takes / checks an atomic go-claim (kovo-dispatch-queue-claim.mts): dispatch-wide waits publish
  *      a stream claim held until exit; an `exclusive` DAG node publishes a per-node claim released the instant the node
  *      terminates (`nodeExclusiveWaiter`); a non-exclusive leased node only checks for a colliding exclusive claim.
+ * A MISSING after-branch (no local / `origin` ref for any candidate name, not landed) with zero live presence (no
+ * in-flight `--dag` node, no stream claim, no parked re-dispatch, no live merge-train ticket) and still absent from
+ * `git ls-remote origin` after MISSING_AFTER_BRANCH_GRACE_MS (sibling startup races) fails fast
+ * (`DEADLOCK_MISSING_AFTER_BRANCH`: a renamed or never-dispatched producer) instead of parking for the whole budget.
  * One `QUEUE_WAIT` line when it starts blocking, one `QUEUE_READY waited_s=<n>` on release; `maxWaitSec` elapsing fails
  * closed (`QUEUE_WAIT_TIMEOUT`, exit QUEUE_WAIT_TIMEOUT_EXIT_CODE).
  *
@@ -61,6 +65,11 @@ const { leaseGlobsOverlap } = (await import(
 export const QUEUE_POLL_MS = 15_000
 /** Operator wall-clock budget before the queue fails closed (2h default, `--queue-max-wait-sec`). */
 export const QUEUE_WAIT_BUDGET_SEC = 7200
+/**
+ * Sibling-startup grace before a MISSING after-branch with zero live presence fails fast (DEADLOCK_MISSING_AFTER_BRANCH):
+ * long enough for a sibling dispatcher to take its stream claim / cut its branch, never hours of parking.
+ */
+const MISSING_AFTER_BRANCH_GRACE_MS = 60_000
 /** EX_TEMPFAIL: the preconditions never cleared within the wait ceiling. */
 export const QUEUE_WAIT_TIMEOUT_EXIT_CODE = 75
 const BRANCH_RE = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/
@@ -136,6 +145,44 @@ export function isBranchLandedOnMain(
 }
 
 const landingWhy = (l: BranchQueueLanding) => (l.kind === 'pending' ? l.reason : l.kind)
+
+/**
+ * Live presence of an after-branch whose ref is absent (local + `origin` tracking ref) beyond the in-flight / claim
+ * probes the poll already ran: a parked re-dispatch of the stream, or a merge-train ticket for any candidate name that
+ * is neither failed nor landed. An unreadable train queue proves nothing: it counts as present (keep waiting).
+ */
+async function missingBranchPresence(
+  branchName: string,
+  stream: string,
+  o: { stateDir: string; env: Env; selfPid: number; isPidAlive: IsPidAlive; onUndecodable: (f: string, w: string) => void },
+): Promise<string | null> {
+  const queued = parkedRedispatchPid(o.stateDir, stream, o)
+  if (queued !== null) return `queued-redispatch:pid=${queued}`
+  const { queuePath, readQueue } = (await import(
+    new URL('./merge-train-queue.mjs', import.meta.url).href
+  )) as {
+    queuePath(env: Env): string
+    readQueue(file: string): { entries: readonly { branch?: string; state?: string }[] }
+  }
+  const names = new Set(branchCandidates(branchName))
+  try {
+    const { entries } = readQueue(queuePath({ ...o.env }))
+    const live = entries.find(
+      e => names.has(e.branch ?? '') && e.state !== 'failed' && e.state !== 'landed',
+    )
+    return live ? `merge-train:${live.state ?? 'queued'}` : null
+  } catch (err) {
+    return `merge-train-unreadable:${JSON.stringify(errText(err))}`
+  }
+}
+
+/** Whether `origin` advertises any candidate ref of `branchName`: `null` when undecidable (keep waiting). */
+function remoteHasBranch(branchName: string, git: GitRun): boolean | null {
+  const refs = branchCandidates(branchName).map(b => `refs/heads/${b}`)
+  const r = git(['ls-remote', '--heads', 'origin', ...refs])
+  if (r.status !== 0) return null
+  return r.stdout.trim() !== ''
+}
 
 async function defaultLandingRecords(): Promise<readonly LandingRecord[]> {
   return readTrainLandingRecords(await trainQueueFile(process.env))
@@ -333,6 +380,8 @@ export interface QueueWaitOptions {
   log: (line: string) => void
   /** ISO-8601 instant the dispatcher registered this wait: an after-branch tip committed earlier is a past landing. */
   registeredAt: string
+  /** Grace a missing, presence-free after-branch gets before DEADLOCK_MISSING_AFTER_BRANCH (MISSING_AFTER_BRANCH_GRACE_MS). */
+  missingGraceMs: number
   /** Resolves the dispatch-claim state dir (`KOVO_STATE_DIR`), as the dispatcher that claims the stream sees it. */
   env: Env
   /** The waiting DAG node (per-node waits): never in-flight work for itself; logged as ` id=<node>`. */
@@ -349,7 +398,12 @@ export interface QueueWaitOptions {
 
 export type QueueWaitResult =
   | { ok: true; waitedSec: number; release: () => void }
-  | { ok: false; reason: 'timeout' | 'aborted'; waitedSec: number; pending: string }
+  | {
+      ok: false
+      reason: 'timeout' | 'aborted' | 'deadlock-missing-after-branch'
+      waitedSec: number
+      pending: string
+    }
 
 function abortableSleep(ms: number, signal: AbortSignal | undefined): Promise<void> {
   return new Promise(resolveSleep => {
@@ -381,6 +435,8 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
   // stale_tip reap state: branch -> first instant of its current quiet stretch (no in-flight / claim-held sighting)
   const quietSince = new Map<string, number>()
   const reaped = new Set<string>()
+  // missing-branch deadlock state: branch -> first instant it was seen absent with zero live presence
+  const missingSince = new Map<string, number>()
   const selfPid = o.pid ?? process.pid
   const self: QueueWaiter = { pid: selfPid, nodeId: o.nodeId ?? null }
   const onUndecodable = (file: string, why: string) =>
@@ -399,6 +455,7 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
         `${PRE} QUEUE_SCAN_SKIP${label} run_id=${u.runId} reason=${JSON.stringify(u.why)}`,
       )
     const pending: string[] = []
+    const deadlocked: string[] = []
     let landingRecords: readonly LandingRecord[] = []
     if (o.afterBranches.length) {
       const fetch = git(['fetch', 'origin', 'main', '--quiet'])
@@ -452,7 +509,33 @@ export async function waitForQueuePreconditions(o: QueueWaitOptions): Promise<Qu
           const { basis } = verdict
           o.log(staleTipReapLine({ label, branch: b, tip: landing.tip, holder, basis, quietSec }))
         }
+      } else if (landing.kind === 'missing') {
+        // No local / origin-tracking ref: fail fast once the grace passed with zero live presence (renamed or never
+        // dispatched producer); any presence, or an undecidable `origin` probe, keeps the normal wait.
+        const deps = { stateDir: o.stateDir, env: o.env, selfPid, isPidAlive, onUndecodable }
+        const presence = await missingBranchPresence(b, stream, deps)
+        if (presence !== null) {
+          missingSince.delete(b)
+          pending.push(`branch:${b}(missing:${presence})`)
+          continue
+        }
+        const since = missingSince.get(b) ?? now()
+        missingSince.set(b, since)
+        pending.push(`branch:${b}(missing)`)
+        if (now() - since >= o.missingGraceMs && remoteHasBranch(b, git) === false) deadlocked.push(b)
       } else if (landing.kind !== 'landed') pending.push(`branch:${b}(${landingWhy(landing)})`)
+    }
+    if (deadlocked.length) {
+      const graceSec = Math.round(o.missingGraceMs / 1000)
+      for (const b of deadlocked)
+        o.log(
+          `${PRE} DEADLOCK_MISSING_AFTER_BRANCH${label} branch=${b} ` +
+            `candidates=${branchCandidates(b).join(',')} grace_s=${graceSec} waited_s=${waited()} ` +
+            '(not landed on main; no local/origin ref, no live dag node, no stream claim, ' +
+            'no parked re-dispatch, no merge-train ticket: renamed or never dispatched?)',
+        )
+      const why = deadlocked.map(b => `branch:${b}(deadlock-missing)`).join(' ')
+      return { ok: false, reason: 'deadlock-missing-after-branch', waitedSec: waited(), pending: why }
     }
     if (o.waitLeases) {
       const req = { files: o.requestedFiles, exclusive: o.exclusive, selfPid }
@@ -536,6 +619,7 @@ const waitWith = (opts: QueueOpts, ctx: QueueCtx) => ({
   repoDir: ctx.repoDir,
   pollMs: opts.queuePollMs ?? QUEUE_POLL_MS,
   maxWaitSec: opts.queueMaxWaitSec ?? QUEUE_WAIT_BUDGET_SEC,
+  missingGraceMs: MISSING_AFTER_BRANCH_GRACE_MS,
   log: ctx.say,
   env: process.env,
 })
