@@ -36,10 +36,6 @@ import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
 import type { RoundState } from './prove-round-state.ts'
 import { carriesBodyTruncatedMark } from './prove-web-response.ts'
 
-// kovo-cap: physical:CROSS_SITE_ARTIFACT_EXTRACT_LIMIT — max candidate strings extracted per callback event.
-const MAX_ARTIFACTS_PER_EVENT = 64
-// kovo-cap: physical:CROSS_SITE_ARTIFACT_JSON_DEPTH — max recursion depth walking JSON payloads for artifact strings.
-const MAX_JSON_WALK_DEPTH = 6
 /** Floor aligned with `browser-sso.ts`'s `strongCanary` (16 chars) so short tokens never fan out candidate loops. */
 const MIN_ARTIFACT_CHARS = 16
 
@@ -65,21 +61,24 @@ export interface SsoJudgedOutcome {
   readonly exchangeIds: readonly string[]
 }
 
+/**
+ * Every candidate is kept: the extracted text is already bounded by the registered byte ceilings of its source
+ * (`CROSS_SITE_POST_MESSAGE_MAX_BYTES`, the sealed wire entity ceilings), so no count cap can silently drop the real
+ * authorization artifact behind earlier strings.
+ */
 function addCandidate(out: Set<string>, raw: string): void {
-  if (out.size >= MAX_ARTIFACTS_PER_EVENT) return
   const trimmed = raw.trim()
   if (trimmed.length >= MIN_ARTIFACT_CHARS) out.add(trimmed)
 }
 
-function collectJsonStrings(value: unknown, out: Set<string>, depth = 0): void {
-  if (depth > MAX_JSON_WALK_DEPTH || out.size >= MAX_ARTIFACTS_PER_EVENT) return
-  if (typeof value === 'string') return void addCandidate(out, value)
-  if (Array.isArray(value)) {
-    for (const item of value) collectJsonStrings(item, out, depth + 1)
-    return
-  }
-  if (typeof value === 'object' && value !== null) {
-    for (const v of Object.values(value)) collectJsonStrings(v, out, depth + 1)
+/** Explicit-stack walk (heap proportional to the bounded input, never native stack): no depth ceiling drops a leaf. */
+function collectJsonStrings(root: unknown, out: Set<string>): void {
+  const stack: unknown[] = [root]
+  while (stack.length > 0) {
+    const value = stack.pop()
+    if (typeof value === 'string') addCandidate(out, value)
+    else if (Array.isArray(value)) stack.push(...value)
+    else if (typeof value === 'object' && value !== null) stack.push(...Object.values(value))
   }
 }
 
@@ -126,6 +125,23 @@ function headerValuesCI(headers: CrossSiteRecordedHeaders, name: string): readon
   return headers.lines.filter(l => l.name.trim().toLowerCase() === want).map(l => l.value.trim())
 }
 
+/**
+ * Whether the recorded request header / entity record is the wire request. The round records the script's request
+ * view; the broker may add headers (jar `Cookie`, `Origin` / `Referer`, an anti-forgery header) and bind a CSRF token
+ * into the body, reporting only their names via `wireRequest`. The record is the wire header plane only when the broker
+ * attested the hop and added no header and bound no token, and the wire entity only when no token was (or may have
+ * been) bound. Otherwise the plane is sealed `truncated`, so the closed-world 3A credential gate fails closed.
+ */
+function recordedRequestPlaneOf(ex: Pick<RecordedProveExchange, 'wireRequest'>): {
+  readonly headers: boolean
+  readonly entity: boolean
+} {
+  const wire = ex.wireRequest
+  if (wire === undefined) return { headers: false, entity: false }
+  const tokenFree = wire.csrf === 'not_bound' || wire.csrf === 'bind_no_token'
+  return { headers: tokenFree && wire.hostAddedHeaders.length === 0, entity: tokenFree }
+}
+
 function proveExchangeToSso(
   ex: RecordedProveExchange,
   spanOf: (ex: RecordedProveExchange) => CrossSiteHostSpan | null,
@@ -133,6 +149,7 @@ function proveExchangeToSso(
   const span = spanOf(ex)
   if (span === null) return null
   const reqLines = Object.entries(ex.requestHeaders).map(([name, value]) => ({ name, value }))
+  const plane = recordedRequestPlaneOf(ex)
   const respLines = Object.entries(ex.responseHeaders).map(([name, value]) => ({ name, value }))
   const reqMedia =
     Object.entries(ex.requestHeaders).find(([k]) => k.toLowerCase() === 'content-type')?.[1] ?? ''
@@ -142,8 +159,10 @@ function proveExchangeToSso(
   return {
     method: ex.method,
     url: new URL(ex.pathAndQuery, ex.origin).href,
-    requestHeaders: { kind: 'lossless', lines: reqLines },
-    requestEntity: { kind: 'lossless', mediaType: reqMedia, text: ex.requestBody ?? '' },
+    requestHeaders: plane.headers ? { kind: 'lossless', lines: reqLines } : { kind: 'truncated' },
+    requestEntity: plane.entity
+      ? { kind: 'lossless', mediaType: reqMedia, text: ex.requestBody ?? '' }
+      : { kind: 'truncated' },
     status: ex.status,
     responseHeaders: { kind: 'lossless', lines: respLines },
     responseEntity: respLossless
