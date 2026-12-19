@@ -1,0 +1,153 @@
+/**
+ * GATE-CACHE S2b-3 guards (`scripts/lib/fast-test-warm-units.mts`, `scripts/lib/gate-unit-cache.mts`):
+ *   - a warm-pool test file is a real traced shadow unit of its runner process: real `cpu_ms`, the process's inherited
+ *     cumulative read set (a later file's entry holds the earlier file's reads), keyed by the ordered prior files (the
+ *     same order re-hits, another order misses), and the process recycled after a unit that tainted it;
+ *   - a runner-owned temp root reached through its `/dev/shm` realpath is the unit's own, while any other `/dev/shm`
+ *     path still taints `outside_tree`.
+ * The warm fixtures live under this checkout's ignored `.kovo/` (the traced root is the real tree the driver loads).
+ */
+import assert from 'node:assert/strict'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, relative, resolve } from 'node:path'
+import { after, test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { createWarmRunnerPool } from '../scripts/lib/fast-test-worker-pool.mts'
+import { openGateUnitSession, type UnitEntry } from '../scripts/lib/gate-unit-cache.mts'
+import { twin } from './helpers/gate-unit-tracer-fixture.ts'
+
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const scratch = mkdtempSync(join(tmpdir(), 'kovo-s2b3-'))
+mkdirSync(join(REPO, '.kovo'), { recursive: true })
+const fixtures = mkdtempSync(join(REPO, '.kovo', 's2b3-warm-'))
+const shm = existsSync('/dev/shm') ? mkdtempSync('/dev/shm/kovo-s2b3-') : null
+after(() => {
+  for (const d of [scratch, fixtures, shm]) if (d !== null) rmSync(d, { recursive: true, force: true })
+})
+
+// Each file burns ~40ms of its own CPU, so a real `cpu_ms` is never 0.
+const burn = 'const t0 = process.cpuUsage(); while (process.cpuUsage(t0).user < 40_000) {}\n'
+const FILES: Record<string, string> = {
+  'a.test.mjs': `import { test } from 'node:test'\nimport { readFileSync } from 'node:fs'\n${burn}test('a', () => readFileSync(new URL('./a.txt', import.meta.url)))\n`,
+  'b.test.mjs': `import { test } from 'node:test'\n${burn}test('b', () => {})\n`,
+  // An untraced shell child: the unit (and its process from then on) is tainted.
+  'c.test.mjs': `import { test } from 'node:test'\nimport { execSync } from 'node:child_process'\ntest('c', () => { execSync('true') })\n`,
+  'a.txt': 'a',
+}
+for (const [name, text] of Object.entries(FILES)) writeFileSync(join(fixtures, name), text)
+
+async function warmRun(cache: string, order: readonly string[]) {
+  const lines: string[] = []
+  const session = openGateUnitSession({
+    lane: 'test',
+    root: REPO,
+    jobs: 1,
+    env: { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: cache, KOVO_TMPDIR: scratch },
+    log: l => lines.push(l),
+  })
+  assert.ok(session)
+  const pool = createWarmRunnerPool({
+    heapRecycleBytes: Number.MAX_SAFE_INTEGER,
+    bootTimeoutMs: 60_000,
+    sandboxRoot: scratch,
+    repoGuardImports: [],
+  })
+  const workers: number[] = []
+  try {
+    for (const f of order) {
+      const file = join(fixtures, f)
+      const { workerId, warm } = await pool.run({
+        file,
+        extraEnv: {},
+        timeoutMs: 60_000,
+        affinity: { kind: 'plain' },
+        gate: {
+          kind: 'shadow',
+          session,
+          root: REPO,
+          name: relative(REPO, file),
+          tempRoots: [],
+          pass: w => w.kind === 'completed' && w.ok,
+        },
+      })
+      assert.equal(warm.kind === 'completed' && warm.ok, true, JSON.stringify(warm))
+      workers.push(workerId)
+    }
+    return { lines, workers, recycles: pool.telemetry['fast_tests.worker_recycles'] }
+  } finally {
+    await pool.close()
+  }
+}
+
+const unitLines = (lines: readonly string[]) => lines.filter(l => l.startsWith('GATE_UNIT_SHADOW unit='))
+const storeEntries = (cache: string): UnitEntry[] => {
+  const dir = join(cache, 'gate-unit-cache')
+  return readdirSync(dir)
+    .filter(f => /^[0-9a-f]{64}\.json$/.test(f))
+    .map(f => JSON.parse(readFileSync(join(dir, f), 'utf8')) as UnitEntry)
+}
+
+test('warm-pool file units: real cpu_ms, inherited reads, ordered-prior key, recycle after a tainted unit', async () => {
+  const cache = join(scratch, 'cache')
+  const first = await warmRun(cache, ['a.test.mjs', 'b.test.mjs'])
+  const units = unitLines(first.lines)
+  assert.equal(units.length, 2, first.lines.join('\n'))
+  for (const [i, f] of ['a.test.mjs', 'b.test.mjs'].entries()) {
+    assert.match(units[i]!, new RegExp(`unit=test:${relative(REPO, join(fixtures, f))} would=miss reason=no_entry `))
+    assert.ok(Number(/cpu_ms=(\d+)/.exec(units[i]!)![1]) > 0, units[i])
+  }
+  assert.deepEqual(first.workers, [first.workers[0], first.workers[0]], 'one warm process ran both files')
+  // b ran after a on the same process: its entry holds a's reads (the inherited cumulative read set).
+  const aTxt = relative(REPO, join(fixtures, 'a.txt'))
+  const entries = storeEntries(cache)
+  assert.equal(entries.length, 2)
+  const bEntry = entries.find(e => e.unit.endsWith('b.test.mjs'))!
+  assert.ok(bEntry.reads.some(r => r.kind !== 'env' && r.kind !== 'spawn' && r.path === aTxt), 'b inherits a.txt')
+
+  // The same order on a fresh process re-hits both (each falsified clean); b first is another key.
+  const again = await warmRun(cache, ['a.test.mjs', 'b.test.mjs'])
+  assert.deepEqual(
+    unitLines(again.lines).map(l => / would=(\w+)/.exec(l)![1]),
+    ['hit', 'hit'],
+    again.lines.join('\n'),
+  )
+  assert.ok(!again.lines.some(l => l.startsWith('GATE_UNIT_SHADOW_TRACE_DIVERGENCE')), again.lines.join('\n'))
+  const swapped = await warmRun(cache, ['b.test.mjs'])
+  assert.match(unitLines(swapped.lines)[0]!, / would=miss reason=no_entry /)
+
+  // c taints its process: it is retired, so b after it runs clean on a fresh one.
+  const tainted = await warmRun(join(scratch, 'cache-taint'), ['a.test.mjs', 'c.test.mjs', 'b.test.mjs'])
+  const t = unitLines(tainted.lines)
+  assert.match(t[1]!, / would=uncacheable reason=untraced_child:sh /)
+  assert.match(t[2]!, / would=miss reason=no_entry /)
+  assert.equal(tainted.recycles, 1)
+  assert.notEqual(tainted.workers[2], tainted.workers[1])
+})
+
+test('runner-owned /dev/shm temp root is the unit own under its realpath; a foreign /dev/shm path still taints', t => {
+  if (shm === null) return t.skip('no /dev/shm')
+  const runDir = join(shm, 'run')
+  const foreign = join(shm, 'foreign')
+  mkdirSync(runDir)
+  mkdirSync(foreign)
+  writeFileSync(join(foreign, 'y.txt'), 'y')
+  // The runner's short temp link (`/tmp/kt-*` shape) to its `/dev/shm` run dir: only the link is a given temp root.
+  const link = join(scratch, 'kt-link')
+  symlinkSync(runDir, link)
+  const unit = [
+    "import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'",
+    "import { join } from 'node:path'",
+    'const real = realpathSync(process.env.RUN_TMP)',
+    "writeFileSync(join(real, 'x.txt'), 'x')",
+    "readFileSync(join(real, 'x.txt'))",
+    'if (process.env.FOREIGN) readFileSync(process.env.FOREIGN)',
+  ].join('\n')
+  const tw = twin(scratch, 'shm-app', unit)
+  assert.deepEqual(tw.run({ RUN_TMP: link }, [link]), { would: 'miss', reason: 'no_entry' })
+  const foreignFile = join(foreign, 'y.txt')
+  assert.deepEqual(tw.run({ RUN_TMP: link, FOREIGN: foreignFile }, [link]), {
+    would: 'uncacheable',
+    reason: `outside_tree:${foreignFile}`,
+  })
+})
