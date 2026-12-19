@@ -179,7 +179,10 @@ function writeEntry(dir: string, key: object, passedAt: number, now: number): st
 type Toolchain = Readonly<Record<(typeof TOOLCHAIN_FIELDS)[number], string>>
 
 /** Record the toolchain of a PASS beside it (diagnostics only); the error message, or null when written. */
-function writeToolchainSidecar(file: string, entry: Toolchain & { passedAt: number }): string | null {
+function writeToolchainSidecar(
+  file: string,
+  entry: Toolchain & { passedAt: number },
+): string | null {
   try {
     const sub = join(file, '..')
     mkdirSync(sub, { recursive: true })

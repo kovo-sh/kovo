@@ -220,6 +220,9 @@ test('an interrupted background prebuild (fail-fast / signal exit) drops its par
   mkdirSync(shared, { recursive: true })
   symlinkSync(shared, join(repo, 'build'))
   gate(`${abandon}\nPREBUILD_STATE=running; prebuild_abandon`)
-  assert.ok(lstatSync(join(repo, 'build')).isSymbolicLink(), 'a remote shared-build link is never removed')
+  assert.ok(
+    lstatSync(join(repo, 'build')).isSymbolicLink(),
+    'a remote shared-build link is never removed',
+  )
   rmSync(join(repo, 'build'))
 })

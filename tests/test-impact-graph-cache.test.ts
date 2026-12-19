@@ -213,7 +213,11 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     assert.match(guards(1, 1).stderr, /slot=guards outcome=uncacheable/)
     guards(1, 1)
     assert.equal(scans, 2, 'a scan whose derivation failed (a fail-closed guard) is recomputed')
-    assert.match(guards(2, 0).stderr, /slot=guards outcome=miss/, 'a cold content-hash cache persists')
+    assert.match(
+      guards(2, 0).stderr,
+      /slot=guards outcome=miss/,
+      'a cold content-hash cache persists',
+    )
     const read = guards(2, 0)
     assert.equal(scans, 3, 'the cold-cache scan is read back')
     assert.match(read.stderr, /slot=guards outcome=hit/)
@@ -247,9 +251,17 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     assert.deepEqual([...hit.value], ['scripts/lib/sel.ts'])
     assert.equal(scans, 1)
     const changed = withMachinery('export const a = 20\n', 'export const sel = 2\n')
-    assert.match(machinery(changed).stderr, /slot=machinery outcome=miss/, 'changed machinery re-keys')
+    assert.match(
+      machinery(changed).stderr,
+      /slot=machinery outcome=miss/,
+      'changed machinery re-keys',
+    )
     write(changed, 'scripts/lib/sel.ts', 'export const sel = 3\n')
-    assert.match(machinery(changed).stderr, /slot=machinery outcome=bypass/, 'a dirty selector bypasses')
+    assert.match(
+      machinery(changed).stderr,
+      /slot=machinery outcome=bypass/,
+      'a dirty selector bypasses',
+    )
     assert.match(machinery(gitFixture(t)).stderr, /outcome=bypass reason=".*no scripts\/ subtree/)
     assert.equal(scans, 4)
   })

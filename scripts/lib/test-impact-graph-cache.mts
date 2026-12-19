@@ -259,8 +259,7 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
     const ids: string[] = []
     for (const [tree, scope] of trees) {
       const id = identity(tree)
-      const scoped =
-        id.kind === 'bypass' ? id : scopedId(id.id, id.subtree, scope)
+      const scoped = id.kind === 'bypass' ? id : scopedId(id.id, id.subtree, scope)
       if (scoped.kind === 'bypass') {
         say(`slot=${slot} outcome=bypass reason=${JSON.stringify(`${tree}: ${scoped.reason}`)}`)
         return compute()
@@ -311,9 +310,27 @@ export function treeGraphCache(env: Env, selectorRoot: string): TreeGraphCache {
 
   return {
     graph: (root, args, build) =>
-      cached('graph', [[root, 'whole'], [selectorRoot, 'whole']], args, GRAPH_CODEC, build),
+      cached(
+        'graph',
+        [
+          [root, 'whole'],
+          [selectorRoot, 'whole'],
+        ],
+        args,
+        GRAPH_CODEC,
+        build,
+      ),
     guards: (root, scan) =>
-      cached('guards', [[root, 'whole'], [selectorRoot, 'whole']], null, GUARD_CODEC, scan),
+      cached(
+        'guards',
+        [
+          [root, 'whole'],
+          [selectorRoot, 'whole'],
+        ],
+        null,
+        GUARD_CODEC,
+        scan,
+      ),
     machinery: scan =>
       cached('machinery', [[selectorRoot, 'machinery']], null, MACHINERY_CODEC, scan),
   }
@@ -323,7 +340,9 @@ function scopedId(
   whole: string,
   subtree: (path: string) => string | null,
   scope: TreeScope,
-): { readonly kind: 'id'; readonly id: string } | { readonly kind: 'bypass'; readonly reason: string } {
+):
+  | { readonly kind: 'id'; readonly id: string }
+  | { readonly kind: 'bypass'; readonly reason: string } {
   switch (scope) {
     case 'whole':
       return { kind: 'id', id: whole }
@@ -334,7 +353,9 @@ function scopedId(
         : { kind: 'id', id }
     }
     default:
-      throw new Error(`test-impact-graph-cache: unknown scope ${JSON.stringify(scope satisfies never)}`)
+      throw new Error(
+        `test-impact-graph-cache: unknown scope ${JSON.stringify(scope satisfies never)}`,
+      )
   }
 }
 
