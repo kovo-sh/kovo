@@ -13,7 +13,7 @@
  *  - Yield (`yieldToCritical`): a non-critical YIELD_JOB_KINDS pick gives up every node a live `critical` waiter of
  *    another process is posted on (the run-batch admission board, `<ledger dir>/pool-admission-waiters/`, shared with
  *    run-batch-admission.mjs), so freed capacity goes to the P0 first; all candidates contested -> a `priority_yield`
- *    wait. A `critical` pick that waits posts itself there (`postCriticalWaiter`) and takes itself down once placed.
+ *    wait. A `critical` pick that waits posts itself there (pool-scheduler `postCriticalWait`) and takes itself down once placed.
  *    A waiter whose pid is gone is pruned by readers, so a crashed P0 never holds the pool.
  */
 import {
@@ -82,6 +82,17 @@ export function placementLane(raw: unknown, env: NodeJS.ProcessEnv = {}): Ticket
   throw new TypeError(
     `priority must be ${TICKET_PRIORITIES.join('|')} or p0..p3 (got ${JSON.stringify(given)})`,
   )
+}
+
+/**
+ * `env` carrying a job's fleet lane to its job-done pool picks (pre-enqueue check, shard fanout, heavy offloads), which
+ * read `KOVO_JOB_PRIORITY`; an absent lane returns `env` itself (the picks default to `normal`).
+ */
+export function withPlacementLane<E extends Readonly<Record<string, string | undefined>>>(
+  env: E,
+  lane: TicketPriority | null | undefined,
+): E {
+  return lane ? { ...env, [JOB_PRIORITY_ENV]: lane } : env
 }
 
 /** Whether a pick of `jobKind` at `lane` takes the P0 preemption path. */
