@@ -68,10 +68,14 @@ export interface DenialReplay extends ReplayHop {
 }
 
 /** A recorded request the replay planner reads (ledger hops and round exchanges alike). */
-export type ReplayableRequest = Pick<
-  RecordedRequestExchange,
-  'origin' | 'method' | 'pathAndQuery' | 'requestHeaders' | 'requestBody' | 'requestJson'
->
+export interface ReplayableRequest {
+  readonly origin: string
+  readonly method: string
+  readonly pathAndQuery: string
+  readonly requestHeaders?: RecordedRequestExchange['requestHeaders'] | undefined
+  readonly requestBody?: RecordedRequestExchange['requestBody'] | undefined
+  readonly requestJson?: unknown
+}
 
 export type ReplayableRead =
   | { readonly kind: 'replayable'; readonly body: string | null }
@@ -125,7 +129,7 @@ function denialOf(
 
 /** Header pairs minus credential (`isCredential`) and volatile transport names, sorted by name. */
 export function framingHeadersOf(
-  headers: RecordedRequestExchange['requestHeaders'],
+  headers: ReplayableRequest['requestHeaders'],
   isCredential: (lowerName: string) => boolean,
 ): readonly (readonly [string, string])[] {
   return Object.entries(headers ?? {})
