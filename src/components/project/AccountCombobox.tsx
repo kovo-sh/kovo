@@ -14,22 +14,24 @@ export const MAX_VISIBLE_ACCOUNT_CHIPS = 5
  * Selected-account chip row: show every chip when one more would not need a
  * "+1" pill, otherwise cap at `max` and report the rest as overflow.
  */
-export function summarizeAccountChips<T>(selected: readonly T[], max = MAX_VISIBLE_ACCOUNT_CHIPS): { visible: T[]; overflow: number } {
+export function summarizeAccountChips<T>(
+  selected: readonly T[],
+  max = MAX_VISIBLE_ACCOUNT_CHIPS,
+): { visible: T[]; overflow: number } {
   if (selected.length <= max + 1) return { visible: [...selected], overflow: 0 }
   return { visible: selected.slice(0, max), overflow: selected.length - max }
 }
 
 /** Case-insensitive match on handle, account label, tenant, and auth summary. */
-export function filterAccounts<T extends Pick<PublicPersona, 'handle' | 'roleLabel'> & { tenantRef?: string | null }>(
-  personas: readonly T[],
-  query: string,
-  describe: (persona: T) => string = () => '',
-): T[] {
+export function filterAccounts<
+  T extends Pick<PublicPersona, 'handle' | 'roleLabel'> & { tenantRef?: string | null },
+>(personas: readonly T[], query: string, describe: (persona: T) => string = () => ''): T[] {
   const needle = query.trim().toLowerCase()
   if (!needle) return [...personas]
   return personas.filter(persona =>
-    [persona.handle, persona.roleLabel, persona.tenantRef ?? '', describe(persona)]
-      .some(field => field.toLowerCase().includes(needle)),
+    [persona.handle, persona.roleLabel, persona.tenantRef ?? '', describe(persona)].some(field =>
+      field.toLowerCase().includes(needle),
+    ),
   )
 }
 
@@ -56,7 +58,14 @@ function verifyToneFor(test: PersonaTestState | undefined): string {
 function SelectedCheck() {
   return (
     <svg viewBox="0 0 12 12" className="size-[9px]" aria-hidden="true">
-      <path d="m2.5 6.2 2.2 2.2 4.8-5" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d="m2.5 6.2 2.2 2.2 4.8-5"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        fill="none"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   )
 }
@@ -180,7 +189,9 @@ export function AccountCombobox({
       event.preventDefault()
       if (matches.length === 0) return
       const delta = event.key === 'ArrowDown' ? 1 : -1
-      setActiveIndex(index => (Math.min(index, matches.length - 1) + delta + matches.length) % matches.length)
+      setActiveIndex(
+        index => (Math.min(index, matches.length - 1) + delta + matches.length) % matches.length,
+      )
       return
     }
     if (event.key === 'Enter') {
@@ -195,7 +206,10 @@ export function AccountCombobox({
         <span className="inline-flex min-w-0 items-baseline gap-2 text-[12px] font-semibold text-fg">
           Test accounts
           {personas.length > 0 && (
-            <span className="font-normal tabular-nums text-fg-subtle" data-slot="account-selection-count">
+            <span
+              className="font-normal tabular-nums text-fg-subtle"
+              data-slot="account-selection-count"
+            >
               {formatAccountSelection(selectedPersonas.length, personas.length)}
             </span>
           )}
@@ -213,7 +227,9 @@ export function AccountCombobox({
             <>
               <QuietAction onClick={() => setSelectedIds([])}>Clear</QuietAction>
               {selectedPersonas.length > 1 && (
-                <QuietAction onClick={() => selectedPersonas.forEach(persona => onTestPersona(persona))}>
+                <QuietAction
+                  onClick={() => selectedPersonas.forEach(persona => onTestPersona(persona))}
+                >
                   Verify all
                 </QuietAction>
               )}
@@ -227,7 +243,8 @@ export function AccountCombobox({
 
       {personas.length === 0 ? (
         <span className="text-[12px] text-fg-subtle">
-          No test accounts configured yet — add User A &amp; User B to test signed-in views and cross-user isolation.
+          No test accounts configured yet — add User A &amp; User B to test signed-in views and
+          cross-user isolation.
         </span>
       ) : (
         <>
@@ -271,7 +288,9 @@ export function AccountCombobox({
                       aria-expanded="true"
                       aria-controls={listboxId}
                       aria-autocomplete="list"
-                      aria-activedescendant={activeOption ? `${listboxId}-${activeOption.id}` : undefined}
+                      aria-activedescendant={
+                        activeOption ? `${listboxId}-${activeOption.id}` : undefined
+                      }
                       aria-label="Search test accounts"
                       placeholder="Search by handle, label, or tenant…"
                       className="h-[26px] w-full min-w-0 flex-1 rounded-none border-0 bg-transparent p-0 text-[12.5px] shadow-none outline-none focus:shadow-none [&::-webkit-search-cancel-button]:appearance-none"
@@ -291,50 +310,71 @@ export function AccountCombobox({
                     className="max-h-[232px] overflow-y-auto p-1"
                   >
                     {matches.length === 0 ? (
-                      <div className="px-2 py-3 text-[12px] text-fg-subtle">No test accounts match “{query.trim()}”.</div>
-                    ) : matches.map(persona => {
-                      const checked = selectedSet.has(persona.id)
-                      const active = activeOption?.id === persona.id
-                      const test = personaTests[persona.id]
-                      return (
-                        <div
-                          key={persona.id}
-                          id={`${listboxId}-${persona.id}`}
-                          role="option"
-                          aria-selected={checked}
-                          data-active={active ? 'true' : undefined}
-                          className="flex min-h-[36px] cursor-pointer select-none items-center gap-2 rounded-[6px] px-2 py-1 data-[active=true]:bg-hover hover:bg-hover"
-                          onMouseDown={event => event.preventDefault()}
-                          onMouseEnter={() => setActiveIndex(matches.indexOf(persona))}
-                          onClick={() => toggle(persona.id)}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'inline-grid size-[14px] flex-none place-items-center rounded-[4px] border',
-                              checked ? 'border-accent bg-accent text-accent-fg' : 'border-line-strong text-transparent',
-                            )}
+                      <div className="px-2 py-3 text-[12px] text-fg-subtle">
+                        No test accounts match “{query.trim()}”.
+                      </div>
+                    ) : (
+                      matches.map(persona => {
+                        const checked = selectedSet.has(persona.id)
+                        const active = activeOption?.id === persona.id
+                        const test = personaTests[persona.id]
+                        return (
+                          <div
+                            key={persona.id}
+                            id={`${listboxId}-${persona.id}`}
+                            role="option"
+                            aria-selected={checked}
+                            data-active={active ? 'true' : undefined}
+                            className="flex min-h-[36px] cursor-pointer select-none items-center gap-2 rounded-[6px] px-2 py-1 data-[active=true]:bg-hover hover:bg-hover"
+                            onMouseDown={event => event.preventDefault()}
+                            onMouseEnter={() => setActiveIndex(matches.indexOf(persona))}
+                            onClick={() => toggle(persona.id)}
                           >
-                            <SelectedCheck />
-                          </span>
-                          <span className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate font-mono text-[12px] font-medium text-fg">{persona.handle}</span>
-                            <span className="truncate text-[11px] text-fg-subtle">
-                              {[persona.roleLabel, persona.tenantRef, formatPersonaAuthBadge(persona)].filter(Boolean).join(' · ')}
+                            <span
+                              aria-hidden="true"
+                              className={cn(
+                                'inline-grid size-[14px] flex-none place-items-center rounded-[4px] border',
+                                checked
+                                  ? 'border-accent bg-accent text-accent-fg'
+                                  : 'border-line-strong text-transparent',
+                              )}
+                            >
+                              <SelectedCheck />
                             </span>
-                          </span>
-                          {test && (
-                            <span className={cn('flex-none text-[11px] font-medium', verifyToneFor(test))}>{verifyLabelFor(test)}</span>
-                          )}
-                        </div>
-                      )
-                    })}
+                            <span className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate font-mono text-[12px] font-medium text-fg">
+                                {persona.handle}
+                              </span>
+                              <span className="truncate text-[11px] text-fg-subtle">
+                                {[
+                                  persona.roleLabel,
+                                  persona.tenantRef,
+                                  formatPersonaAuthBadge(persona),
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </span>
+                            </span>
+                            {test && (
+                              <span
+                                className={cn(
+                                  'flex-none text-[11px] font-medium',
+                                  verifyToneFor(test),
+                                )}
+                              >
+                                {verifyLabelFor(test)}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })
+                    )}
                   </div>
                   <div className="flex flex-none items-center justify-between gap-2 border-t border-line px-2.5 py-1.5 text-[11.5px] text-fg-subtle">
-                    <span className="tabular-nums">{formatAccountSelection(selectedPersonas.length, personas.length)}</span>
-                    <Popover.Close
-                      className="h-6 cursor-pointer rounded-[5px] border-0 bg-transparent px-[7px] text-[11.5px] font-medium text-accent shadow-none hover:bg-hover"
-                    >
+                    <span className="tabular-nums">
+                      {formatAccountSelection(selectedPersonas.length, personas.length)}
+                    </span>
+                    <Popover.Close className="h-6 cursor-pointer rounded-[5px] border-0 bg-transparent px-[7px] text-[11.5px] font-medium text-accent shadow-none hover:bg-hover">
                       Done
                     </Popover.Close>
                   </div>
@@ -344,7 +384,12 @@ export function AccountCombobox({
           </Popover.Root>
 
           {chips.visible.length > 0 && (
-            <div className="flex min-w-0 flex-wrap gap-1.5" role="group" aria-label="Selected test accounts" data-slot="account-chips">
+            <div
+              className="flex min-w-0 flex-wrap gap-1.5"
+              role="group"
+              aria-label="Selected test accounts"
+              data-slot="account-chips"
+            >
               {chips.visible.map(persona => (
                 <PersonaPill
                   key={persona.id}
