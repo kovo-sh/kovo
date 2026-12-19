@@ -701,7 +701,10 @@ test('@kernel B4 parity corpus r305-exp-b4-* b4Pins replay (a retired declared_p
       const v = evaluateIntraTenantRbac(p.input)
       if ((p.input.premise as { kind?: string } | undefined)?.kind === 'declared_policy') {
         // A former TP rejects on the retired kind; a former FP keeps its earlier (pre-kind) code or the retired kind.
-        const codes = p.side === 'tp' ? ['unknown_premise_kind'] : [p.expectedRejectedBy, 'unknown_premise_kind']
+        const codes =
+          p.side === 'tp'
+            ? ['unknown_premise_kind']
+            : [p.expectedRejectedBy, 'unknown_premise_kind']
         assert.equal(v.confirmed, false, `${c.id}/${p.id}: ${v.reason}`)
         assert.ok(codes.includes(v.rejectedBy ?? ''), `${c.id}/${p.id}: ${v.reason}`)
         continue

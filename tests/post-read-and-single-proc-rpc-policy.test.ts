@@ -62,7 +62,6 @@ function ex(
 const factOf = (e: IntraTenantRbacExchange): FactExchange =>
   buildOracleFactGraph([e]).exchangesById.get(oracleFactId(e))!
 
-
 test('4B: the clean wire refusal admits one refused tRPC procedure, never a batch or GraphQL', () => {
   const refused = (path: string, body: unknown, method = 'GET', requestBody?: unknown) =>
     wireRefusalStanding(
@@ -94,8 +93,13 @@ test('parity corpus prim-t4-post-read-trpc-policy-fp: the retired declared_polic
     }[]
   }
   assert.deepEqual([c.side, c.expected.confirmed], ['fp', false])
-  const retired = c.g2Pins.filter(p => (p.input.premise as { kind?: string } | undefined)?.kind === 'declared_policy')
-  assert.ok(retired.some(p => p.side === 'tp'), 'the corpus keeps its former confirming declared_policy variants')
+  const retired = c.g2Pins.filter(
+    p => (p.input.premise as { kind?: string } | undefined)?.kind === 'declared_policy',
+  )
+  assert.ok(
+    retired.some(p => p.side === 'tp'),
+    'the corpus keeps its former confirming declared_policy variants',
+  )
   for (const p of retired) {
     const v = evaluateIntraTenantRbac(p.input)
     assert.equal(v.confirmed, false, `${p.id}: ${v.reason}`)
