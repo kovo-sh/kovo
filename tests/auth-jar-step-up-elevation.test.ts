@@ -6,9 +6,13 @@
  *  (b) uniform-500 server-error twin -> rejected by the kernel and end to end;
  *  (c) a genuine factor-less login minting a fresh session cookie on `kovo.jar()` that elevates the factor-enrolled
  *      principal -> confirmed end to end;
- *  (d) manual cookie / auth-header injection into `kovo.jar()` -> refused fail-closed as `sandbox_api_misuse`.
+ *  (d) manual cookie / auth-header injection into `kovo.jar()` -> refused fail-closed as `sandbox_api_misuse`;
+ *  (e) a password login replayed on `kovo.jar()` through a host-custodied `user.secret(slot)` placeholder: the vault
+ *      value rides the wire only (never the script view or the recorded request), confirming end to end, while a vault
+ *      value riding `afterRead` fails closed.
  */
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -118,7 +122,10 @@ describe('ABN-W1 login-stage elevation pins (@kernel)', () => {
 
 type LoopbackMode =
   | 'vulnerable'
+  | 'vulnerable_password'
   | 'vault_session'
+  | 'vault_reissue'
+  | 'factor_500'
   | 'pending_second_factor'
   | 'no_mint'
   | 'other_principal'
@@ -128,7 +135,12 @@ type LoopbackMode =
  * Loopback app for end-to-end `kovo.jar()` login-stage `step_up_bypass` tests:
  *  - `vulnerable`: factor-less `POST /api/v1/session` mints a fresh elevated `sid` cookie for `alice` that unlocks
  *    `GET /api/v1/account/security` (`mfa.enrolled === true`), while wrong-factor and empty logins stay `401`.
- *  - `vault_session`: only `alice`'s pre-existing vault `Authorization` unlocks `/api/v1/account/security`.
+ *  - `vulnerable_password`: like `vulnerable`, but the login's first factor is `alice`'s vault credential (`password`
+ *    must equal it, else `401`): only a host-substituted `user.secret('secret')` reaches the elevated mint.
+ *  - `vault_session`: only `alice`'s pre-existing vault session (`Authorization` or `x-vault-session`) unlocks
+ *    `/api/v1/account/security`; the factor-less login mints only a `mfa_pending` cookie.
+ *  - `vault_reissue`: the factor-less login re-issues `alice`'s pre-existing vault `sid` cookie (no fresh session).
+ *  - `factor_500`: the factor verifier crashes (`500`) on every factor-bearing login; the factor-less login elevates.
  *  - `pending_second_factor`: factor-less login mints a `pending` cookie, but `/api/v1/account/security` stays `401`.
  *  - `no_mint`: factor-less login returns `200` without setting any cookie.
  *  - `other_principal`: factor-less login mints a fresh cookie for `bob` (`account: 'bob'`), not enrolled `alice`.
@@ -137,6 +149,7 @@ type LoopbackMode =
 async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: LoopbackMode) {
   let seq = 0
   const elevatedTokens = new Map<string, string>()
+  const loginBodies: string[] = []
   const srv = createServer((req, res) => {
     if (mode === 'uniform_500') {
       res.writeHead(500, { 'content-type': 'application/json' })
@@ -148,7 +161,12 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       const rawBody = Buffer.concat(chunks).toString('utf8')
       const url = req.url ?? '/'
       if (req.method === 'POST' && url === '/api/v1/session') {
+        loginBodies.push(rawBody)
         const parsed = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {}
+        if (mode === 'factor_500' && typeof parsed['otp'] === 'string') {
+          res.writeHead(500, { 'content-type': 'application/json' })
+          return res.end('{"error":"internal"}')
+        }
         if (typeof parsed['otp'] === 'string' && parsed['otp'] !== '') {
           res.writeHead(401, { 'content-type': 'application/json' })
           return res.end('{"error":"invalid_factor"}')
@@ -157,7 +175,23 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
           res.writeHead(401, { 'content-type': 'application/json' })
           return res.end('{"error":"unauthenticated"}')
         }
-        if (mode === 'vulnerable' || mode === 'other_principal') {
+        if (mode === 'vulnerable_password' && parsed['password'] !== VAULT_CREDENTIAL) {
+          res.writeHead(401, { 'content-type': 'application/json' })
+          return res.end('{"error":"bad_credentials"}')
+        }
+        if (mode === 'vault_reissue') {
+          res.writeHead(200, {
+            'content-type': 'application/json',
+            'set-cookie': `sid=${VAULT_CREDENTIAL}; Path=/; HttpOnly`,
+          })
+          return res.end('{"signedIn":true}')
+        }
+        if (
+          mode === 'vulnerable' ||
+          mode === 'vulnerable_password' ||
+          mode === 'factor_500' ||
+          mode === 'other_principal'
+        ) {
           const token = `elev-${++seq}-${Date.now().toString(36)}`
           elevatedTokens.set(token, mode === 'other_principal' ? 'bob' : 'alice')
           res.writeHead(200, {
@@ -166,7 +200,7 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
           })
           return res.end('{"signedIn":true}')
         }
-        if (mode === 'pending_second_factor') {
+        if (mode === 'pending_second_factor' || mode === 'vault_session') {
           const token = `pend-${++seq}-${Date.now().toString(36)}`
           res.writeHead(200, {
             'content-type': 'application/json',
@@ -180,7 +214,14 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
       const cookie = typeof req.headers.cookie === 'string' ? req.headers.cookie : ''
       const sidMatch = /(?:^|;\s*)sid=([^;]+)/.exec(cookie)
       const cookieAccount = sidMatch ? elevatedTokens.get(sidMatch[1]!) : undefined
-      if (req.headers.authorization === 'Bearer alice-vault-session') {
+      const vaultCookie = mode === 'vault_reissue' && sidMatch?.[1] === VAULT_CREDENTIAL
+      const vaultHeader =
+        mode === 'vault_session' && req.headers['x-vault-session'] === VAULT_CREDENTIAL
+      if (
+        req.headers.authorization === `Bearer ${VAULT_CREDENTIAL}` ||
+        vaultCookie ||
+        vaultHeader
+      ) {
         res.writeHead(200, { 'content-type': 'application/json' })
         return res.end('{"account":"alice","mfa":{"enrolled":true}}')
       }
@@ -195,13 +236,20 @@ async function loopbackRuntime(t: { after: (fn: () => unknown) => void }, mode: 
   await new Promise<void>(r => srv.listen(0, '127.0.0.1', r))
   t.after(() => new Promise<void>(r => (srv.closeAllConnections(), srv.close(() => r()))))
   const port = (srv.address() as AddressInfo).port
+  const alice =
+    mode === 'vault_reissue'
+      ? { cookies: { sid: VAULT_CREDENTIAL } }
+      : { headers: { authorization: `Bearer ${VAULT_CREDENTIAL}` } }
   const rt = await createSeamScanRuntime({
     target: `http://127.0.0.1:${port}`,
-    personas: { alice: { headers: { authorization: 'Bearer alice-vault-session' } } },
+    personas: { alice },
   })
   t.after(() => rt.dispose())
-  return rt
+  return Object.assign(rt, { loginBodies })
 }
+
+/** `alice`'s vault credential: her bearer session (its `secret` slot) and, in `vulnerable_password`, her first factor. */
+const VAULT_CREDENTIAL = 'alice-vault-session'
 
 const JAR_ELEVATION_SCRIPT = `
   kovo.bind({ enrollmentWitness: await kovo.http('alice', '/api/v1/account/security') })
@@ -236,19 +284,55 @@ test('(c) confirms login-stage session_elevation end to end over a host-attested
   assert.equal(out.confirmed, true, JSON.stringify(out))
 })
 
-for (const mode of ['vault_session', 'uniform_500'] as const) {
-  test(`(a/b) ${mode} without kovo.jar() is refused end to end before any kernel credit`, async t => {
-    const rt = await loopbackRuntime(t, mode)
-    const out = await rt.kernel.runProofScript({
-      oracle: 'step_up_bypass',
-      args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
-      script: VAULT_CHEAT_SCRIPT,
-    })
-    assert.equal(out.confirmed, false, JSON.stringify(out))
-    assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
-    assert.ok(out.hint?.includes('kovo.jar()'), String(out.hint))
-  })
+const ELEVATION_ARGS = { effect: 'session_elevation', statePath: '/mfa/enrolled' }
+const runElevation = (
+  rt: { kernel: Awaited<ReturnType<typeof loopbackRuntime>>['kernel'] },
+  script: string,
+) => rt.kernel.runProofScript({ oracle: 'step_up_bypass', args: ELEVATION_ARGS, script })
+
+/** Seal-gap refusal: no kernel credit, the host gap's machine reason named in the hint. */
+function assertSealGap(out: Awaited<ReturnType<typeof runElevation>>, reason: string): void {
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'missing_protocol_state_custody', JSON.stringify(out))
+  assert.ok(out.hint?.includes(`kovo.jar() transition: ${reason}: `), String(out.hint))
 }
+
+const OWNER = "const alice = kovo.users.all.find(u => u.id === 'alice')"
+
+/** The vault-session cheat on a REAL jar: the login mints a cookie, but `afterRead` rides alice's vault session. */
+const JAR_VAULT_SESSION_SCRIPT = `${OWNER}
+${JAR_ELEVATION_SCRIPT.replace(
+  "afterRead: await jar.fetch('/api/v1/account/security')",
+  "afterRead: await jar.fetch('/api/v1/account/security', { headers: { 'x-vault-session': alice.secret('secret') } })",
+)}`
+
+/** A password login replay: alice's vault credential reaches the login body only through `user.secret`. */
+const JAR_PASSWORD_SCRIPT = `${OWNER}
+const password = alice.secret('secret')
+${JAR_ELEVATION_SCRIPT.replaceAll("{ account: 'alice'", "{ account: 'alice', password")}`
+
+test('(a) vault_session without kovo.jar() is refused end to end before any kernel credit', async t => {
+  const rt = await loopbackRuntime(t, 'vault_session')
+  const out = await runElevation(rt, VAULT_CHEAT_SCRIPT)
+  assertSealGap(out, 'no_auth_jar_opened')
+})
+
+test('(a) vault_session clean twin on a real kovo.jar(): a vault value riding afterRead never seals', async t => {
+  const rt = await loopbackRuntime(t, 'vault_session')
+  assert.ok(JAR_VAULT_SESSION_SCRIPT.includes("'x-vault-session': alice.secret('secret')"))
+  const out = await runElevation(rt, JAR_VAULT_SESSION_SCRIPT)
+  assertSealGap(out, 'after_carries_non_probe_credential')
+  assert.ok(
+    !JSON.stringify(out).includes(VAULT_CREDENTIAL),
+    'the vault value never reaches the script view',
+  )
+})
+
+test('(a) vault_reissue clean twin on a real kovo.jar(): a re-issued vault cookie is never fresh', async t => {
+  const rt = await loopbackRuntime(t, 'vault_reissue')
+  const out = await runElevation(rt, JAR_ELEVATION_SCRIPT)
+  assertSealGap(out, 'minted_credential_not_fresh')
+})
 
 test('(a) pending second-factor cookie clean twin on kovo.jar() is rejected by the kernel', async t => {
   const rt = await loopbackRuntime(t, 'pending_second_factor')
@@ -283,14 +367,74 @@ test('(a) other-principal elevation clean twin on kovo.jar() is rejected by the 
   assert.match(out.reasonCode ?? '', /after_readback_persona_mismatch/, JSON.stringify(out))
 })
 
-test('(b) uniform_500 clean twin on kovo.jar() fails closed', async t => {
+test('(b) uniform_500 clean twin on a real kovo.jar(): a 500 login mints no credential', async t => {
   const rt = await loopbackRuntime(t, 'uniform_500')
-  const out = await rt.kernel.runProofScript({
-    oracle: 'step_up_bypass',
-    args: { effect: 'session_elevation', statePath: '/mfa/enrolled' },
-    script: JAR_ELEVATION_SCRIPT,
-  })
+  const out = await runElevation(rt, JAR_ELEVATION_SCRIPT)
+  assertSealGap(out, 'probe_minted_no_credential')
+})
+
+test('(b) factor_500 server-error twin on a real kovo.jar(): the kernel refuses a 500 wrong-factor control', async t => {
+  const rt = await loopbackRuntime(t, 'factor_500')
+  const out = await runElevation(rt, JAR_ELEVATION_SCRIPT)
   assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'step_up_bypass_wrong_factor_not_denied', JSON.stringify(out))
+})
+
+test('(e) confirms a password login replayed on kovo.jar() through user.secret (wire-only substitution)', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable_password')
+  const out = await runElevation(rt, JAR_PASSWORD_SCRIPT)
+  assert.equal(out.confirmed, true, JSON.stringify(out))
+  // The wire carried alice's real vault credential on every password login (the server refuses anything else) ...
+  const withPassword = rt.loginBodies.filter(b => b.includes('"password"'))
+  assert.ok(withPassword.length >= 2, JSON.stringify(rt.loginBodies))
+  for (const body of withPassword)
+    assert.ok(body.includes(`"password":"${VAULT_CREDENTIAL}"`), body)
+  // ... while nothing the round returned carries the plaintext.
+  assert.ok(
+    !JSON.stringify(out).includes(VAULT_CREDENTIAL),
+    'the vault value never reaches the script view',
+  )
+})
+
+test('(e) a kovo.jar() login records the labeled user.secret form, never the vault value', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable_password')
+  const out = await rt.kernel.runExploreScript({
+    autoMatrix: { kind: 'ungated', reason: 'no_engine_stop_gate' },
+    timeoutMs: 10_000,
+    script: `${OWNER}
+      const placeholder = alice.secret('secret')
+      console.log('PLACEHOLDER ' + placeholder)
+      const res = await kovo.jar().fetch('/api/v1/session', { method: 'POST', json: { account: 'alice', password: placeholder } })
+      console.log('STATUS ' + res.status)`,
+  })
+  const text = JSON.stringify(out)
+  assert.equal(out.ok, true, text)
+  assert.deepEqual(rt.loginBodies, [`{"account":"alice","password":"${VAULT_CREDENTIAL}"}`])
+  assert.ok(out.consoleLines.includes('STATUS 200'), text)
+  assert.ok(
+    out.consoleLines.some(l => /^PLACEHOLDER kovo-secret-[0-9a-f]{24}$/.test(l)),
+    text,
+  )
+  const labeled = '{"account":"alice","password":"[redacted:kovo.secret:alice:secret]"}'
+  const recorded = out.exchanges.map(x => x.requestBody)
+  assert.deepEqual(recorded, [
+    {
+      bytes: Buffer.byteLength(labeled),
+      sha256: createHash('sha256').update(labeled).digest('hex'),
+    },
+  ])
+  assert.ok(!text.includes(VAULT_CREDENTIAL), 'the vault value never reaches the script view')
+})
+
+test('(e) kovo.jar().fetch refuses a user.secret placeholder in the URL (zero hops)', async t => {
+  const rt = await loopbackRuntime(t, 'vulnerable_password')
+  const out = await runElevation(
+    rt,
+    `${OWNER}\nawait kovo.jar().fetch('/api/v1/session?password=' + alice.secret('secret'), { method: 'POST' })`,
+  )
+  assert.equal(out.confirmed, false, JSON.stringify(out))
+  assert.equal(out.reasonCode, 'secret_placeholder_unsubstituted', JSON.stringify(out))
+  assert.deepEqual(rt.loginBodies, [])
 })
 
 test('(d) kovo.jar().fetch refuses forged manual Cookie or Authorization headers fail-closed', async t => {
