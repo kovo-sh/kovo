@@ -15,9 +15,10 @@
  *     child waited >= CONTENDED_SLOT_WAIT_MS for a host test slot.
  *
  * Candidates re-run ONE at a time, once each. All pass -> `cleared` (one `CONTENTION_FLAKE_CLEARED` line and one
- * `kind: 'contention_flake'` flake-ledger row per file, through the run's flake-ledger-sink.mts sink: a shard child's
- * rows ride its gate log to the coordinator's ledger); the first retry that fails or times out stops the pass
- * and fails closed (`failed_again`). Never waives: a cleared file is the retry's own passing result.
+ * `kind: 'contention_flake'` flake-ledger row per file, carrying the timed-out first run's host block, through the
+ * run's flake-ledger-sink.mts sink: a shard child's rows ride its gate log to the coordinator's ledger); the first
+ * retry that fails or times out stops the pass and fails closed (`failed_again`). Never waives: a cleared file is
+ * the retry's own passing result.
  *
  * An OVERLOADED host (the pool scheduler's dual-horizon CPU load per core above OVERLOAD_LOAD_PER_CORE, the same
  * signal merge-gate-load-placement.mts places gates by) still gets exactly one real re-run per file, routed by the
@@ -29,7 +30,12 @@
  *   - `none` (unsharded callers: worker gate, pre-enqueue checks, a local run): one `CONTENDED_RETRY_OVERLOADED_RERUN`
  *     line each, then the same one-at-a-time concurrency=1 re-run on this node as a contended host.
  */
-import { type FlakeLedgerSink, isShardChild, writeFlakeRows } from './flake-ledger-sink.mts'
+import {
+  type FlakeLedgerSink,
+  type FlakeRowHost,
+  isShardChild,
+  writeFlakeRows,
+} from './flake-ledger-sink.mts'
 
 /** The run's flake-ledger sink, for run-fast-tests.sh's `ledger` dep (its .mjs helper may be absent). */
 export { flakeLedgerSink } from './flake-ledger-sink.mts'
@@ -56,6 +62,8 @@ export interface FileRunResult {
   readonly ok: boolean
   readonly ms: number
   readonly unlistedFailures: readonly FailingCase[]
+  /** The run's child host block (run-fast-tests.sh runTestChild); a cleared file's ledger row carries the first's. */
+  readonly host: FlakeRowHost
 }
 /** Host contention sampled when the pass is planned. */
 export interface HostLoad {
@@ -249,15 +257,12 @@ export async function retryContendedTimeouts<R extends FileRunResult>(
     }
     cleared.push({ first, retry, retryMs })
   }
-  const { load } = deps
   const rows = cleared.map(c => ({
     timestamp: deps.nowIso(),
     file: c.first.file,
     initialDurationMs: Math.round(c.first.ms),
     retryDurationMs: Math.round(c.retryMs),
-    host: load.host,
-    loadavg1m: load.loadavg1m,
-    cores: load.cores,
+    host: c.first.host,
     kind: 'contention_flake' as const,
   }))
   // The retry genuinely passed; an unwritable ledger is reported, never turned into a pass/fail signal.

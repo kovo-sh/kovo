@@ -36,7 +36,9 @@ const [node, spec, files, flakyNode, sha] = process.argv.slice(2)
 const list = files.split(',')
 if (node === flakyNode && list.includes(${JSON.stringify(FLAKY)})) {
   const w = await import(${JSON.stringify(WRITER)})
-  const rows = w.flakeLedgerEntries([{ file: ${JSON.stringify(FLAKY)}, reason: 'timed out under load' }], { sha })
+  const host = { name: 'shard-' + node, cores: 8, load1: 9.5, slotWaitMs: 7000, slotsHeld: 6, slotsTotal: 6 }
+  const first = { host }
+  const rows = w.flakeLedgerEntries([{ file: ${JSON.stringify(FLAKY)}, reason: 'timed out under load', first }], { sha })
   const out = w.appendFlakeLedger(rows, { sink: w.flakeLedgerSink(process.env) })
   console.error(w.formatFlakeRetrySummary({ concurrency: 2, skipped: null, flaky: [], failedAgain: [] }, out).join('\\n'))
 }
@@ -162,11 +164,15 @@ test('a remote shard flake lands in the consumer ledger and collectFlakyStatus s
   const rows = readFileSync(consumerLedger, 'utf8')
     .trim()
     .split('\n')
-    .map(l => JSON.parse(l) as { file: string; sha: string; reason: string })
+    .map(
+      l => JSON.parse(l) as { file: string; sha: string; reason: string; host: { name: string } },
+    )
   assert.deepEqual(
     rows.map(r => [r.file, r.sha]),
     shas.map(sha => [FLAKY, sha]),
   )
+  for (const r of rows)
+    assert.match(r.host.name, /^shard-/, 'the shard host block is kept, never the coordinator')
   assert.match(rows[0].reason, /^contention_fail_isolated_pass: timed out under load$/)
   assert.ok(
     h.lines.some(l => /SHARD_FLAKE_ROWS appended=1 ledger=/.test(l)),

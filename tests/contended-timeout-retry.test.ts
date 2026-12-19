@@ -15,7 +15,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { describe, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
@@ -25,7 +25,7 @@ import {
   type HostLoad,
   retryContendedTimeouts,
 } from '../scripts/lib/contended-timeout-retry.mts'
-import { flakeLedgerPath } from '../scripts/lib/flake-ledger-sink.mts'
+import { type FlakeRowHost, flakeLedgerPath } from '../scripts/lib/flake-ledger-sink.mts'
 import { batchOutcome, recordBatchOutcome } from '../scripts/lib/merge-train-batch-size.mts'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -35,19 +35,30 @@ interface R {
   readonly ok: boolean
   readonly ms: number
   readonly unlistedFailures: readonly { readonly failureType: string }[]
+  readonly host: FlakeRowHost
+}
+const HOST: FlakeRowHost = {
+  name: 'h1',
+  cores: 32,
+  load1: 30,
+  slotWaitMs: 0,
+  slotsHeld: 4,
+  slotsTotal: 25,
 }
 const timedOut = (file: string): R => ({
   file,
   ok: false,
   ms: 55_000,
   unlistedFailures: [{ failureType: 'timeout' }],
+  host: HOST,
 })
-const passed = (file: string): R => ({ file, ok: true, ms: 900, unlistedFailures: [] })
+const passed = (file: string): R => ({ file, ok: true, ms: 900, unlistedFailures: [], host: HOST })
 const asserted = (file: string): R => ({
   file,
   ok: false,
   ms: 400,
   unlistedFailures: [{ failureType: 'testCodeFailure' }],
+  host: HOST,
 })
 
 const LOADED: HostLoad = { host: 'h1', loadavg1m: 30, cores: 32, slotWaitMs: 0, loadShare: 0.75 }
@@ -110,9 +121,7 @@ describe('contended-timeout retry', () => {
         file: 'tests/a.test.ts',
         initialDurationMs: 55_000,
         retryDurationMs: 1200,
-        host: 'h1',
-        loadavg1m: 30,
-        cores: 32,
+        host: HOST,
         kind: 'contention_flake',
       },
     ])
@@ -131,6 +140,7 @@ describe('contended-timeout retry', () => {
         { failureType: 'testTimeoutFailure' },
         { failureType: 'cancelledByParent' },
       ],
+      host: HOST,
     }
     const h = deps(t, async f => passed(f), { load: { ...IDLE, slotWaitMs: 5000 } })
     assert.equal((await retryContendedTimeouts([caseTimeout], h.d)).kind, 'cleared')
@@ -174,6 +184,7 @@ describe('contended-timeout retry', () => {
       ok: false,
       ms: 55_000,
       unlistedFailures: [{ failureType: 'timeout' }, { failureType: 'testCodeFailure' }],
+      host: HOST,
     }
     const h = deps(t, async f => passed(f))
     assert.equal((await retryContendedTimeouts([killed], h.d)).kind, 'cleared')
@@ -383,6 +394,17 @@ describe('run-fast-tests.sh: contended-timeout retry end to end', () => {
     assert.equal(r.ledger.length, 1)
     assert.equal(r.ledger[0]!.kind, 'contention_flake')
     assert.equal(r.ledger[0]!.file, 'tests/subject.test.ts')
+    const host = r.ledger[0]!.host as FlakeRowHost
+    assert.deepEqual(Object.keys(host).sort(), [
+      'cores',
+      'load1',
+      'name',
+      'slotWaitMs',
+      'slotsHeld',
+      'slotsTotal',
+    ])
+    assert.equal(host.name, hostname())
+    assert.ok(host.slotsTotal >= 1 && host.slotsHeld >= 1, JSON.stringify(host))
   })
 
   // Idle-host and assertion-failure skips are pinned by the unit cases above (no extra 4s runner spawns).
