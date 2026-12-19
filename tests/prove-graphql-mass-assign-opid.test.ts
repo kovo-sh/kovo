@@ -116,7 +116,7 @@ const gqlRead = (role: string) =>
   `await kovo.http('member', kovo.args.base + '/graphql', { ...` +
   `{ json: { query: 'query ReadAccount { account { name plan } }', operationName: 'ReadAccount' }, role: '${role}' }, method: 'POST' })`
 const capability = (role: string) =>
-  `await kovo.http('member', kovo.args.base + '/reports/export', { role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/reports/export') })`
 
 /** Five-arm twin; `bracket` renders the capability arms (denied before the probe, granted after the readback). */
 function script(bracket: { denied: string; granted: string } | null): string {

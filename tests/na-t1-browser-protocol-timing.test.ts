@@ -322,7 +322,7 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
         const c = kovo.mint('mutationCanary')
         kovo.bind({ freshState: await kovo.http('member', kovo.args.base + '/coupons', { method: 'POST', json: { code: c } }) })
         kovo.bind({ beforeRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
-        const send = () => kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: c }, role: '${role}' })
+        const send = async () => kovo.bind({ ${role}: [await kovo.http('member', kovo.args.base + '/redeem', { method: 'POST', json: { code: c } })] })
         ${role === 'parallel' ? 'await Promise.all([send(), send(), send(), send()])' : 'for (let i = 0; i < 4; i++) await send()'}
         kovo.bind({ afterRead: await kovo.http('member', kovo.args.base + '/coupon?code=' + c) })
       }
@@ -345,9 +345,8 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   // C59 (M4A): the settlement's standalone capability_unlock premise is retired, so the vuln arm fails closed.
   it('authority_twin_mass_assign: capability bracket alone rejects (premise missing); allow-list clean twin rejects', async () => {
     const patch = (json: string, role: string) =>
-      `await kovo.http('member', { method: 'PATCH', url: kovo.args.base + '/account', json: ${json}, role: '${role}' })`
-    const get = (path: string, role: string) =>
-      `await kovo.http('member', kovo.args.base + '${path}', { role: '${role}' })`
+      `kovo.bind({ ${role}: await kovo.http('member', { method: 'PATCH', url: kovo.args.base + '/account', json: ${json} }) })`
+    const get = (path: string, role: string) => `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '${path}') })`
     const s = [
       `await kovo.http('member', kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
       get('/account', 'beforeRead'),

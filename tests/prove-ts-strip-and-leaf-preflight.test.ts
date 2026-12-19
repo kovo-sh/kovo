@@ -127,7 +127,7 @@ describe('registry-derived role and param catalogs', () => {
     assert.ok(registryRoles.size >= 30, `${registryRoles.size} registry roles`)
     for (const role of registryRoles) {
       assert.ok(Object.hasOwn(SDK_SURFACE_SPEC.exchangeRoles, role), role)
-      const script = `await kovo.http('alice', '/x', { role: '${role}' })`
+      const script = `kovo.bind({ ${role}: await kovo.http('alice', '/x') })`
       assert.deepEqual(findings(script), [], script)
     }
   })

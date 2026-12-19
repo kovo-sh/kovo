@@ -165,7 +165,7 @@ const prove = (script: string, v: Variant) => {
 
 /** A twin block in the example's own vocabulary (persona preamble binds `a`). */
 const twin = (handle: string, role: 'parallel' | 'serial', n: number, fresh = true): string => {
-  const call = `kovo.http(a.id, '/fixture-a/redeem', { method: 'POST', json: { code: ${handle} }, role: '${role}' })`
+  const call = `kovo.http(a.id, '/fixture-a/redeem', { method: 'POST', json: { code: ${handle} } })`
   return [
     fresh ? `const ${handle} = kovo.mint('mutationCanary')` : '',
     fresh
@@ -173,8 +173,8 @@ const twin = (handle: string, role: 'parallel' | 'serial', n: number, fresh = tr
       : '',
     `kovo.bind({ beforeRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
     role === 'parallel'
-      ? `await Promise.all(Array.from({ length: ${n} }, () => ${call}))`
-      : `for (let i = 0; i < ${n}; i++) await ${call}`,
+      ? `kovo.bind({ parallel: await Promise.all(Array.from({ length: ${n} }, () => ${call})) })`
+      : `for (let i = 0; i < ${n}; i++) kovo.bind({ serial: [await ${call}] })`,
     `kovo.bind({ afterRead: await kovo.http(a.id, '/fixture-a/coupons/' + ${handle}) })`,
   ].join('\n')
 }

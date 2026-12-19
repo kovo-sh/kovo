@@ -105,7 +105,7 @@ async function harness(
 const CREATE =
   "(await kovo.http('owner', { method: 'POST', url: '/cards', json: { title: canary } }).then(x => (kovo.bind({ victimSetup: x }), x))).json()"
 const GET = (persona: string, role: string) =>
-  `(await kovo.http('${persona}', { method: 'GET', url: '/cards/' + id, role: '${role}' })).json()`
+  `(await kovo.http('${persona}', { method: 'GET', url: '/cards/' + id }).then(x => (kovo.bind({ ${role}: x }), x))).json()`
 
 /** Requests one tenant sent with `method` to a card item path. */
 const itemCalls = (seen: readonly SeenRequest[], tenant: string, method: string): number =>

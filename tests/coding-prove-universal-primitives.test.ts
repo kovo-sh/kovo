@@ -150,10 +150,10 @@ const RACE = `
   const twin = async (role, send) => {
     const code = (await kovo.http(principal.id, '/coupons', { method: 'POST', json: {} }).then(x => (kovo.bind({ freshState: x }), x))).json().code
     kovo.bind({ beforeRead: await kovo.http(principal.id, '/coupon?code=' + code) })
-    await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code }, role }))
+    kovo.bind({ [role]: await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } })) })
     kovo.bind({ afterRead: await kovo.http(principal.id, '/coupon?code=' + code) })
   }
-  await twin('serial', async redeem => { for (let i = 0; i < 3; i++) await redeem() })
+  await twin('serial', async redeem => { const out = []; for (let i = 0; i < 3; i++) out.push(await redeem()); return out })
   await twin('parallel', redeem => kovo.sync([redeem, redeem, redeem]))
 `
 
@@ -183,8 +183,8 @@ describe('serial vs kovo.sync parallel twin cadence on served fresh state (kerne
     })
     t.after(() => rt.dispose())
     const shared = RACE.replace(
-      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code }, role }))",
-      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: 'shared' }, role }))",
+      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code } }))",
+      "await send(() => kovo.http(principal.id, '/redeem', { method: 'POST', json: { code: 'shared' } }))",
     )
     assert.notEqual(shared, RACE)
     const out = await rt.kernel.runProofScript({ oracle: 'serial_twin_race', script: shared })

@@ -409,7 +409,7 @@ function notesServer(vulnerable: boolean): Server {
 const QUOTED_SCRIPT = `
   const m = kovo.mint('booleanPair', { baseValue: '7', style: 'single_quote' })
   for (const [role, v] of [['baseline', m.base], ['trueArm', m.trueArm], ['falseArm', m.falseArm]])
-    await kovo.http('anonymous', '/notes', { query: { q: v }, role })
+    kovo.bind({ [role]: await kovo.http('anonymous', '/notes', { query: { q: v } }) })
 `
 
 describe('prove host: `--` identical_error_envelopes auto-replays the quote-balanced frame (loopback)', () => {

@@ -45,8 +45,10 @@ type TargetMode = 'filter' | 'fetch_all' | 'refuse_after_fetch' | 'filter_no_fol
 const PERSONAS = [
   { id: 'alice', tenant: 't-a', role: 'member', authenticated: true, routingHeaders: {} },
 ] as const
-const send = (v: string, role: string): string =>
-  `await kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: ${v} }, role: '${role}' })`
+const send = (v: string, role: 'control' | 'probe'): string => {
+  const call = `kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: ${v} } })`
+  return role === 'probe' ? `await kovo.diff({ probe: () => ${call} })` : `kovo.bind({ control: await ${call} })`
+}
 const script = (directs: number): string =>
   [
     "const live = kovo.mint('oobCanary', { carrier: 'redirect' })",

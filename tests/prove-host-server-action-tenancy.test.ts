@@ -118,7 +118,7 @@ const action = (name: string, args: string, role: string, persona: string): stri
   `body: JSON.stringify(${args}), role: '${role}' })`
 
 const restGet = (url: string, role: string, persona: string): string =>
-  `await kovo.http('${persona}', { method: 'GET', url: ${url}, role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('${persona}', { method: 'GET', url: ${url} }) })`
 
 test('Server Action read: Flight-decoded owner object, cross-tenant Next-Action read confirms; clean twin rejects', async () => {
   const h = await harness()

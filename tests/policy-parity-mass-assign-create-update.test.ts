@@ -124,9 +124,9 @@ const prove = (script: string, variant: Variant): Promise<ProofScriptOutcome> =>
   })
 
 const read = (role: string) =>
-  `await kovo.http('member', kovo.args.base + '/members/me', { role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/members/me') })`
 const update = (body: string, role: string) =>
-  `await kovo.http('member', kovo.args.base + '/members/me', { method: 'PATCH', json: ${body}, role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '/members/me', { method: 'PATCH', json: ${body} }) })`
 /** The create request refusing the restricted attribute; the bracket replays these exact bytes. */
 const create = (role: string) =>
   `await kovo.http('member', kovo.args.base + '/members', { ...` +

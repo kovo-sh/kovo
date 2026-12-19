@@ -245,7 +245,7 @@ after(async () => {
 
 /** `kovo.http` call text: `persona`, a role tag, and the request init (method, url, body carriers). */
 const call = (persona: string, role: string, init: string): string =>
-  `await kovo.http('${persona}', { ${init}, role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('${persona}', { ${init} }) })`
 
 const json = (method: string, url: string, body: string): string =>
   `method: '${method}', url: ${url}, json: ${body}`

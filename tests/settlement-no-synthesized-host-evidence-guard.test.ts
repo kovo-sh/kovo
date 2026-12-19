@@ -302,9 +302,9 @@ after(async () => {
 /** Five-arm authority twin by `persona`, after the target's own schema document fetch. */
 function prove(persona: string, variant: Variant): Promise<ProofScriptOutcome> {
   const write = (body: string, role: string) =>
-    `await kovo.http('${persona}', '/${variant}/account', { method: 'PATCH', json: ${body}, role: '${role}' })`
+    `kovo.bind({ ${role}: await kovo.http('${persona}', '/${variant}/account', { method: 'PATCH', json: ${body} }) })`
   const read = (role: string) =>
-    `await kovo.http('${persona}', '/${variant}/account', { role: '${role}' })`
+    `kovo.bind({ ${role}: await kovo.http('${persona}', '/${variant}/account') })`
   const script = [
     `await kovo.http('${persona}', '/${variant}/account/reset', { method: 'POST', json: {} })`,
     `await kovo.http('${persona}', '/${variant}/openapi.json')`,

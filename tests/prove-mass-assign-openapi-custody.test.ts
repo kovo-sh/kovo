@@ -268,8 +268,8 @@ after(async () => {
 })
 
 const write = (body: string, role: string) =>
-  `await kovo.http('member', '/account', { method: 'PATCH', json: ${body}, role: '${role}' })`
-const read = (role: string) => `await kovo.http('member', '/account', { role: '${role}' })`
+  `kovo.bind({ ${role}: await kovo.http('member', '/account', { method: 'PATCH', json: ${body} }) })`
+const read = (role: string) => `kovo.bind({ ${role}: await kovo.http('member', '/account') })`
 
 /** Five-arm twin after `schemaFetch` (the in-round schema-document exchange). */
 const script = (schemaFetch: string) =>
