@@ -44,7 +44,8 @@ interface App {
   close(): Promise<void>
 }
 
-const FRAME_STYLE = '<!doctype html><style>html,body{margin:0}button{width:180px;height:60px}</style>'
+const FRAME_STYLE =
+  '<!doctype html><style>html,body{margin:0}button{width:180px;height:60px}</style>'
 /** A framed state-changing control (`Archive` posts `action`) beside a harmless `Cancel` control. */
 const framedActionPage = (action: string): string =>
   `${FRAME_STYLE}<form method="POST" action="${action}"><button>Archive</button>` +
