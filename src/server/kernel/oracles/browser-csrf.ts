@@ -327,6 +327,9 @@ function twinIssue(input: BrowserCsrfInput, twin: CsrfUnauthTwin): string | null
     bindEvidence([operationRequirement(victimReq, twinReq)]).bound
   if (!identical || !sameEntity(tx.requestEntity, vx.requestEntity))
     return 'twin request is not the identical method, URL, decoded operation and request entity'
+  const twinShape = shapeOf(tx.method)
+  const delivery = twinShape === null ? null : deliveryIssue(twinShape, tx)
+  if (twinShape === null || delivery !== null) return `twin request: ${delivery?.[1] ?? 'unsupported method'}`
   const cookies = attachedList(tx.attachedCookies)
   if (cookies === null || cookies.some(c => c.name === input.custody.sessionCookie.name))
     return 'twin request attached a session cookie (or its cookie list is truncated)'
