@@ -306,6 +306,7 @@ describe('boundary WireTap -> Operation Ledger', () => {
           close: async () => undefined,
         }
       },
+      isConnected: () => true,
       close: async () => undefined,
     }
     const { broker, calls } = fakeBroker()
