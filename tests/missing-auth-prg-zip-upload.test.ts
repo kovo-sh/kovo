@@ -215,7 +215,13 @@ function factLogWithUploads(exchanges: readonly Ex[], uploads: ReadonlyMap<strin
   }
   return log
 }
-const rejected = (v: ReturnType<typeof verdict>, code: string): void => {
+/** The verdict fields both the receipt replay and the prove-host settlement return. */
+interface Judged {
+  readonly confirmed: boolean
+  readonly reason: string
+  readonly evidence?: { readonly rejectedBy?: unknown }
+}
+const rejected = (v: Judged, code: string): void => {
   assert.equal(v.confirmed, false, v.reason)
   assert.equal(v.evidence?.rejectedBy, code, v.reason)
 }
