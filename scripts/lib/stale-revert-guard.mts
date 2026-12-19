@@ -247,7 +247,9 @@ export function findStaleReverts(input: {
   for (const [path, [baseBlob, blob]] of branch.value) {
     const current = targetSide.value.get(path)?.[1] ?? baseBlob
     if (blob === current) continue
-    const landing = landings.value.find(l => l.changes.get(path)?.[0] === blob)
+    // A root commit (no parent) has no landing to revert: its diff is against the empty tree, so deleting a path it
+    // created is an ordinary deletion, not a restore of superseded content (orphan-root history rewrite).
+    const landing = landings.value.find(l => l.parent !== '' && l.changes.get(path)?.[0] === blob)
     if (!landing) continue
     if (SHRINK_ONLY_BASELINES.has(path)) {
       const shrink = baselineShrinks(git, blob, current)
