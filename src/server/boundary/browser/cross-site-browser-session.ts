@@ -24,6 +24,7 @@ import {
   crossSiteVirtualScheme,
   mintCrossSiteVirtualHost,
   openCrossSiteOrigin,
+  type CrossSiteOriginOptions,
 } from './cross-site-proxy.ts'
 import {
   buildCrossSitePlaywrightChromiumLaunchOptions,
@@ -68,7 +69,7 @@ export function crossSiteSeedCookies(
   const seeds: BrowserSeedCookie[] = []
   const dropped: { name: string; reason: CrossSiteCookieDropReason }[] = []
   for (const cookie of filterCookiesForOrigin(cookies, `https://${target.host}`)) {
-    if ('partitioned' in cookie && (cookie as { partitioned?: unknown }).partitioned !== false) {
+    if (cookie.partitioned === true) {
       dropped.push({ name: cookie.name, reason: 'partitioned' })
       continue
     }
@@ -123,6 +124,8 @@ export interface CrossSiteSessionRequest {
   readonly virtualHost: string
   /** Already strictly seeded cookies ({@link crossSiteSeedCookies}). */
   readonly seeds: readonly BrowserSeedCookie[]
+  /** Canary scheme + extra loopback upstreams (`openCrossSiteOrigin`). */
+  readonly origin: CrossSiteOriginOptions
   readonly signal: AbortSignal
 }
 
@@ -163,7 +166,7 @@ export async function openCrossSiteBrowserSession(
   launcher?: CrossSiteLauncher,
 ): Promise<CrossSiteSessionOutcome> {
   req.signal.throwIfAborted()
-  const origin = await openCrossSiteOrigin(req.target, req.virtualHost)
+  const origin = await openCrossSiteOrigin(req.target, req.virtualHost, req.origin)
   let browser: PlaywrightBrowser
   try {
     const pin = origin.tls.scheme === 'https:' ? origin.tls.pin : null
@@ -340,7 +343,13 @@ export async function runCrossSiteRead(
       reason: nothingSeedable('cross_site_no_seedable_cookies', dropped),
     }
   const session = await openCrossSiteBrowserSession(
-    { target, virtualHost: canary.hostname, seeds, signal: req.signal },
+    {
+      target,
+      virtualHost: canary.hostname,
+      seeds,
+      origin: { scheme: crossSiteVirtualScheme(target), extraUpstreams: new Map() },
+      signal: req.signal,
+    },
     launcher,
   )
   if (session.kind === 'unavailable') return session
@@ -488,7 +497,13 @@ export async function runCrossSiteWsProbe(
       reason: nothingSeedable('cswsh_probe_persona_no_browser_cookies', dropped),
     }
   const session = await openCrossSiteBrowserSession(
-    { target: target.httpOrigin, virtualHost: mintCrossSiteVirtualHost(), seeds, signal },
+    {
+      target: target.httpOrigin,
+      virtualHost: mintCrossSiteVirtualHost(),
+      seeds,
+      origin: { scheme: crossSiteVirtualScheme(target.httpOrigin), extraUpstreams: new Map() },
+      signal,
+    },
     launcher,
   )
   if (session.kind === 'unavailable') return session

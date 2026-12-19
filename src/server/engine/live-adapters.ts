@@ -30,7 +30,11 @@ import {
   seedHostMintLedgerFromGrant,
 } from '../verify/coding-prove/support/host-tenancy-helpers.ts'
 import { deriveVaultAuthCustodyFacts } from '../boundary/auth/vault-auth-custody-facts.ts'
-import { bindLiveSeamBrowser, bindLiveSeamCrossOriginRead } from './live-seam-browser.ts'
+import {
+  bindLiveSeamBrowser,
+  bindLiveSeamCrossOriginRead,
+  bindLiveSeamCrossSiteCsrf,
+} from './live-seam-browser.ts'
 import { deriveClosedWorldPageExclusivity } from './live-page-exclusivity.ts'
 import { LIVE_DENIAL_LEDGER_BROWSER_UNATTESTED_DROPPED } from './live-role-denial-alive.ts'
 import { createBrowserVisitRecorder } from './live-browser-visit-recorder.ts'
@@ -289,6 +293,8 @@ export function buildV9LiveSeam(
     browser: bindLiveSeamBrowser(host.browser, grant, [...approvedOrigins], browserVisits.record),
     // The CORS browser witness: Mode 2 cross-site reads on the same run browser + approved-origin grant.
     v9CrossOriginRead: bindLiveSeamCrossOriginRead(host.browser, grant, [...approvedOrigins]),
+    // `browser_csrf` (`kovo.crossSite`): Mode 2 forgeries on the same browser + grant; this host runs no lab aliases.
+    v9CrossSiteCsrf: bindLiveSeamCrossSiteCsrf(host.browser, grant, [...approvedOrigins], new Map()),
     v9RepoDir, routes, allowedOrigins: [...approvedOrigins],
     wireCatalog, frontierStore: host.frontierStore,
     swarmRuntime: {

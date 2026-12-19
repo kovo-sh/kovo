@@ -32,6 +32,7 @@ import { spec as blind_exec_sentinel_route } from './blind_exec_sentinel.route.t
 import { spec as auth_bypass_route } from './auth_bypass.route.ts'
 import { spec as xff_ratelimit_bypass_route } from './xff_ratelimit_bypass.route.ts'
 import { spec as app_stated_limits_route } from './app_stated_limits.route.ts'
+import { spec as browser_csrf_route } from './browser_csrf.route.ts'
 import { spec as xss_stored_route } from './xss_stored.route.ts'
 
 const SPECS = {}
@@ -68,6 +69,7 @@ const ROUTE_SPECS = {
   auth_bypass: auth_bypass_route,
   xff_ratelimit_bypass: xff_ratelimit_bypass_route,
   app_stated_limits: app_stated_limits_route,
+  browser_csrf: browser_csrf_route,
   xss_stored: xss_stored_route,
 }
 

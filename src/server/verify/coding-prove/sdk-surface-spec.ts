@@ -26,6 +26,7 @@ import { KOVO_WS_USAGE } from './prove-ws-external.ts'
 import { exchangeRoleCatalog } from './sdk-exchange-roles.ts'
 import { KOVO_MATRIX_DECLARATIONS } from './prove-matrix-surface-doc.ts'
 import { TYPED_MINT_SPECS, type SdkTypedMintSpec } from './sdk-typed-mints-spec.ts'
+import { CROSS_SITE_MEMBER } from './sdk-cross-site-spec.ts'
 import type { TypedMintMethod } from './prove-mint-namespace.ts'
 
 /** One `kovo.mint(kind)`: TypeScript of its `opts` / return value (rendered verbatim) and its doc line. */
@@ -408,6 +409,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'segment the create path lacks, then sends TWO owner GETs that must both echo the canary (a one-shot flash fails',
     'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
   ),
+  crossSite: CROSS_SITE_MEMBER,
   diff: member(
     '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
       '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
