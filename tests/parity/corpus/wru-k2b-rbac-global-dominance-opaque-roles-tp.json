@@ -34,10 +34,6 @@
     "floorInjectionRecipe": false,
     "proofReceipt": true
   },
-  "proofReceipt": {
-    "vulnClass": "bfla",
-    "claimedDelta": "The curator, wire-proved below the steward tenant-wide, reads the steward-only history."
-  },
   "expected": {
     "confirmed": true
   },
