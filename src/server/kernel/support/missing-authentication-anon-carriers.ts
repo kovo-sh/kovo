@@ -32,7 +32,9 @@
  *      EXACTLY the post-probe session pairs, served a typed `unauthenticated` outcome, while a wire-authenticated
  *      replay of that same request is served a non-denied 2xx, authenticated by its `Cookie` alone (R3-05 review: a
  *      replay that also carries a bearer / API-key header, on the request or the wire, proves a route that may never
- *      read the session cookie, so its 401 for the session proves nothing); its cookie names must include every name
+ *      read the session cookie, so its 401 for the session proves nothing; ABN R5: a double-submit synchronizer header
+ *      copying the value of one cookie the probe sent and did not re-set, beside another cookie, is no second
+ *      credential); its cookie names must include every name
  *      the witness carries (ABN R4: an anonymous jar of only a CSRF cookie never holds the persona's session name, so
  *      name equality is unsatisfiable; R3-05 review: a name the probe freshly mints that no authenticated replay
  *      carries leaves the witness's refusal vacuous, as the guard may never read that name); and every exchange
@@ -313,19 +315,65 @@ const cookieNamesWithin = (w: Entry, a: Entry): boolean => {
   const names = new Set((requestCookiePairs(a.step) ?? []).map(([n]) => n))
   return (requestCookiePairs(w.step) ?? []).every(([n]) => names.has(n))
 }
+/** RFC 9110 credentials fields (§11.6.2, §11.7.2): never a double-submit synchronizer, whatever value they carry. */
+const isRfcCredentialsField = (name: string): boolean =>
+  name === 'authorization' || name === 'proxy-authorization'
 /**
- * Rule 8: `a` sends a well-formed, non-empty `Cookie` and can authenticate only through it (no other credential header
- * on the request or the wire).
+ * Rule 8 (ABN R5): a non-`Cookie`, non-transport header of `a` is a double-submit synchronizer iff it is sent once
+ * with a non-empty value, is no RFC 9110 credentials field, and its value is that of exactly ONE cookie `N` of `a`'s
+ * distinct-name jar, where `N` is a name the anonymous probe already sent and its response did not re-set
+ * (`anonNames`), and `a` also sends another cookie: its value is a copy of an anonymous-jar cookie, never a second
+ * credential. Header custody (a vault / caller header) is judged by the caller from the wire provenance.
  */
-const cookieOnlyCarrier = (a: Entry, rules: AnonCarrierRules): boolean => {
+const doubleSubmitSync = (
+  a: Entry,
+  anonNames: ReadonlySet<string>,
+): ((h: [string, string]) => boolean) => {
+  const pairs = requestCookiePairs(a.step) ?? []
+  if (new Set(pairs.map(([n]) => n)).size !== pairs.length) return () => false
+  return ([h, raw]) => {
+    const name = h.trim().toLowerCase(),
+      v = String(raw).trim(),
+      mirrored = pairs.filter(([, cv]) => cv === v)
+    return (
+      !!v &&
+      !isRfcCredentialsField(name) &&
+      headerValues(a.step.requestHeaders, name).length === 1 &&
+      mirrored.length === 1 &&
+      anonNames.has(mirrored[0]![0]) &&
+      pairs.some(([n]) => n !== mirrored[0]![0])
+    )
+  }
+}
+/**
+ * Rule 8: `a` sends a well-formed, non-empty `Cookie` and can authenticate only through it: every other credential
+ * header on the request or the wire is absent, bar a double-submit synchronizer (`doubleSubmitSync`) the host bound
+ * itself (named on the wire beside a `csrf_bind` source) that is no vault or caller header.
+ */
+const cookieOnlyCarrier = (
+  a: Entry,
+  rules: AnonCarrierRules,
+  anonNames: ReadonlySet<string>,
+): boolean => {
   const wire = a.wireCredentialProvenance
+  if (!wire || (requestCookiePairs(a.step)?.length ?? 0) === 0) return false
+  const isSync = doubleSubmitSync(a, anonNames)
+  const lower = (n: string): string => n.trim().toLowerCase()
+  const bound = new Set(wire.sources.includes('csrf_bind') ? wire.headerNames.map(lower) : [])
+  const syncNames = new Set(
+    Object.entries(a.step.requestHeaders ?? {}).flatMap(h =>
+      !isCookie(h) && !rules.transportHeader(h) && bound.has(lower(h[0])) && isSync(h)
+        ? [lower(h[0])]
+        : [],
+    ),
+  )
+  const cookieName = (n: string): boolean => lower(n) === 'cookie'
   return (
-    !!wire &&
-    (requestCookiePairs(a.step)?.length ?? 0) > 0 &&
-    [...wire.headerNames, ...wire.vaultHeaderNames, ...wire.callerAuthHeaderNames].every(
-      n => n.trim().toLowerCase() === 'cookie',
-    ) &&
-    Object.entries(a.step.requestHeaders ?? {}).every(h => isCookie(h) || rules.transportHeader(h))
+    [...wire.vaultHeaderNames, ...wire.callerAuthHeaderNames].every(cookieName) &&
+    wire.headerNames.every(n => cookieName(n) || syncNames.has(lower(n))) &&
+    Object.entries(a.step.requestHeaders ?? {}).every(
+      h => isCookie(h) || rules.transportHeader(h) || syncNames.has(lower(h[0])),
+    )
   )
 }
 /** What `sameRequest` reads: the rules' bound target selection and each entry's sealed request body. */
@@ -411,6 +459,9 @@ export function anonymousCarriers(
         if (!v) return false
         session.set(n, v)
       }
+      // Rule 8 (ABN R5): only a name the probe sent and did not re-set may back a double-submit synchronizer.
+      const reset = new Set(set.map(([n]) => n))
+      const anonNames = new Set(sent.flatMap(([n]) => (reset.has(n) ? [] : [n])))
       const values = [...sent.map(([, v]) => v), ...session.values()]
       const wAt = entries.findIndex(
         (_, j) => j > at && values.some(v => planesCarry([c.planes[j]!], v)),
@@ -451,7 +502,7 @@ export function anonymousCarriers(
             a !== w &&
             sameRequest(a, w, same) &&
             cookieNamesWithin(w, a) &&
-            cookieOnlyCarrier(a, rules) &&
+            cookieOnlyCarrier(a, rules, anonNames) &&
             authenticated2xx(a),
         )
       )
