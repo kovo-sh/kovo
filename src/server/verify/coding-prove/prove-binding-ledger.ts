@@ -1,0 +1,568 @@
+/**
+ * OB-W0-C: the host object-binding ledger (`layer: verify`). It records host-sealed object-binding observations in
+ * deterministic host order; this is the evidence stream the W1-C graph cutover (`resolveObjectBindingGraph`) reads.
+ *
+ * Every observation is a typed claim the ledger re-checks against host custody before it is recorded. No script role
+ * tag or script assertion is ever trusted:
+ *   - `owner_create`: a credentialed, non-replay-safe 2xx / 3xx send by an authenticated host persona (principal =
+ *     host persona + tenant custody, never a role tag);
+ *   - `owner_readback`: the same principal's replay-safe 2xx read, strictly after a recorded create in host order;
+ *   - `bracket_span`: two owner reads `L0 < create < L1` of one origin + raw target on one recorded credential;
+ *   - `id_lineage`: a fresh value first shown by a recorded create's response and later carried by a request plane
+ *     (no exchange not strictly after the create carries it on any plane);
+ *   - `containment_edge`: a child create whose request target carries its container's lineage-recorded id;
+ *   - `planted_row_custody`: a planted marker whose every holder vaults the identical sealed `DbPlant` row (legacy
+ *     `{ table, pk }` handles never close custody), read back by a holder and never sent by a non-holder.
+ * Host order is the round's monotonic send / completion stamps (`prove-host-order.ts`): `a` precedes `b` only when
+ * `a.doneOrder < b.sentOrder`. An unstamped, duplicated or unknown exchange never enters an observation (fail closed).
+ *
+ * The ledger is an immutable value (no per-run state to dispose); it never decides a binding: the kernel re-checks
+ * every leg on the sealed view.
+ */
+import { isReplaySafeReadMethod } from '../../core/http/method-semantics.ts'
+import { sameSealedCustody, sealedPlantedRowOf, type SealedPlantedRow } from '../../../domain.ts'
+import { assertNever } from '../../../shared/run-status.ts'
+import { carriesCanaryBytes } from '../../kernel/support/canary-bytes.ts'
+import { foldIdentityText } from '../../kernel/support/entity-handle.ts'
+import type { PrincipalCustodyKey } from '../../kernel/support/first-sight.ts'
+import type { CodingProvePersonaInfo } from './prove-host-core.ts'
+import type { HostOrderFields } from './prove-host-order.ts'
+import type { RecordedProveExchange } from './prove-rejection-diagnostics.ts'
+
+/** A host order span of one exchange (`sentOrder < doneOrder`, both host stamps). */
+export interface HostOrderSpan {
+  readonly exchangeId: string
+  readonly sentOrder: number
+  readonly doneOrder: number
+}
+
+/** A request plane that carried a lineage value. */
+export type LineagePlane = 'target' | 'body' | 'header'
+
+/** One sealed host observation. Every exchange id names a host-recorded, host-stamped exchange. */
+export type BindingObservation =
+  | { readonly kind: 'owner_create'; readonly owner: PrincipalCustodyKey; readonly create: string }
+  | {
+      readonly kind: 'owner_readback'
+      readonly owner: PrincipalCustodyKey
+      readonly create: string
+      readonly readback: string
+    }
+  | {
+      readonly kind: 'bracket_span'
+      readonly owner: PrincipalCustodyKey
+      readonly listBefore: string
+      readonly create: string
+      readonly listAfter: string
+    }
+  | {
+      readonly kind: 'id_lineage'
+      readonly owner: PrincipalCustodyKey
+      readonly value: string
+      readonly mintedIn: string
+      readonly carriedBy: string
+      readonly planes: readonly LineagePlane[]
+    }
+  | {
+      readonly kind: 'containment_edge'
+      readonly owner: PrincipalCustodyKey
+      readonly container: string
+      readonly containerId: string
+      readonly child: string
+    }
+  | {
+      readonly kind: 'planted_row_custody'
+      readonly holders: readonly PrincipalCustodyKey[]
+      readonly row: SealedPlantedRow
+      readonly readback: string
+    }
+
+/** What a host caller claims; the ledger re-derives the principal and every wire fact itself. */
+export type BindingObservationClaim =
+  | { readonly kind: 'owner_create'; readonly create: string }
+  | { readonly kind: 'owner_readback'; readonly create: string; readonly readback: string }
+  | {
+      readonly kind: 'bracket_span'
+      readonly listBefore: string
+      readonly create: string
+      readonly listAfter: string
+    }
+  | {
+      readonly kind: 'id_lineage'
+      readonly value: string
+      readonly mintedIn: string
+      readonly carriedBy: string
+    }
+  | {
+      readonly kind: 'containment_edge'
+      readonly container: string
+      readonly containerId: string
+      readonly child: string
+    }
+  | { readonly kind: 'planted_row_custody'; readonly plaintext: string; readonly readback: string }
+
+export type BindingLedgerRefusalCode =
+  | 'exchange_unknown'
+  | 'exchange_id_ambiguous'
+  | 'unstamped_host_order'
+  | 'principal_not_host_attested'
+  | 'method_mismatch'
+  | 'status_mismatch'
+  | 'principal_mismatch'
+  | 'not_host_ordered'
+  | 'create_unrecorded'
+  | 'bracket_plane_mismatch'
+  | 'lineage_value_unseen'
+  | 'lineage_value_not_fresh'
+  | 'lineage_unrecorded'
+  | 'planted_row_unknown'
+  | 'planted_row_unsealed'
+  | 'planted_custody_disagreement'
+  | 'planted_marker_sent_by_non_holder'
+  | 'duplicate_observation'
+
+export interface BindingLedgerRefusal {
+  readonly claim: BindingObservationClaim
+  readonly code: BindingLedgerRefusalCode
+  readonly detail: string
+}
+
+/** One recorded observation; `anchor` is its latest-completing cited exchange (its host order position). */
+export interface BindingLedgerEntry {
+  readonly observation: BindingObservation
+  readonly anchor: HostOrderSpan
+}
+
+type ExchangeSlot =
+  | {
+      readonly kind: 'stamped'
+      readonly exchange: RecordedProveExchange
+      readonly span: HostOrderSpan
+    }
+  | { readonly kind: 'unstamped' }
+  | { readonly kind: 'ambiguous' }
+
+export interface BindingLedger {
+  readonly slots: ReadonlyMap<string, ExchangeSlot>
+  readonly exchanges: readonly RecordedProveExchange[]
+  readonly personas: readonly CodingProvePersonaInfo[]
+  readonly entries: readonly BindingLedgerEntry[]
+  readonly refusals: readonly BindingLedgerRefusal[]
+}
+
+/** The host custody a ledger is opened over: the round's recorded exchanges, their host stamps, and the personas. */
+export interface BindingLedgerSource {
+  readonly exchanges: readonly RecordedProveExchange[]
+  readonly hostOrder: (exchangeId: string) => HostOrderFields
+  readonly personas: readonly CodingProvePersonaInfo[]
+}
+
+export type BindingLedgerStep =
+  | {
+      readonly kind: 'recorded'
+      readonly ledger: BindingLedger
+      readonly entry: BindingLedgerEntry
+    }
+  | {
+      readonly kind: 'refused'
+      readonly ledger: BindingLedger
+      readonly refusal: BindingLedgerRefusal
+    }
+
+/** The sealed stream: entries in deterministic host order, every refusal in record order; deep-frozen. */
+export interface SealedBindingLedger {
+  readonly entries: readonly BindingLedgerEntry[]
+  readonly refusals: readonly BindingLedgerRefusal[]
+}
+
+function slotOf(e: RecordedProveExchange, o: HostOrderFields): ExchangeSlot {
+  const { sentOrder, doneOrder } = o
+  if (sentOrder === null || doneOrder === null || !(sentOrder < doneOrder))
+    return { kind: 'unstamped' }
+  return { kind: 'stamped', exchange: e, span: { exchangeId: e.exchangeId, sentOrder, doneOrder } }
+}
+
+/** Open an empty ledger over host custody. A repeated exchange id is ambiguous custody and never resolves. */
+export function openBindingLedger(source: BindingLedgerSource): BindingLedger {
+  const slots = new Map<string, ExchangeSlot>()
+  for (const e of source.exchanges)
+    slots.set(
+      e.exchangeId,
+      slots.has(e.exchangeId) ? { kind: 'ambiguous' } : slotOf(e, source.hostOrder(e.exchangeId)),
+    )
+  return {
+    slots,
+    exchanges: source.exchanges,
+    personas: source.personas,
+    entries: [],
+    refusals: [],
+  }
+}
+
+type Stamped = Extract<ExchangeSlot, { readonly kind: 'stamped' }>
+type Check<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly code: BindingLedgerRefusalCode; readonly detail: string }
+
+const ok = <T>(value: T): Check<T> => ({ ok: true, value })
+const no = <T>(code: BindingLedgerRefusalCode, detail: string): Check<T> => ({
+  ok: false,
+  code,
+  detail,
+})
+
+const precedes = (a: Stamped, b: Stamped): boolean => a.span.doneOrder < b.span.sentOrder
+
+function stampedOf(l: BindingLedger, id: string): Check<Stamped> {
+  const slot = l.slots.get(id)
+  if (slot === undefined) return no('exchange_unknown', `exchange ${id} is not host-recorded`)
+  if (slot.kind === 'ambiguous')
+    return no('exchange_id_ambiguous', `exchange id ${id} is recorded twice`)
+  if (slot.kind === 'unstamped')
+    return no('unstamped_host_order', `exchange ${id} has no host order span`)
+  return ok(slot)
+}
+
+/** Host custody key: the authenticated host persona + tenant that sent `e` with a recorded credential. */
+function principalOf(l: BindingLedger, e: RecordedProveExchange): PrincipalCustodyKey | null {
+  if (e.credentialFingerprint === null) return null
+  const persona = l.personas.find(p => p.id === e.actorPersona)
+  if (persona === undefined || !persona.authenticated) return null
+  if (foldIdentityText(persona.tenant) !== foldIdentityText(e.actorTenant)) return null
+  return personaKey(persona)
+}
+
+const personaKey = (p: CodingProvePersonaInfo): PrincipalCustodyKey =>
+  `${p.id}\u0000${foldIdentityText(p.tenant) ?? ''}`
+
+function ownedSend(
+  l: BindingLedger,
+  id: string,
+  read: boolean,
+): Check<{ s: Stamped; owner: PrincipalCustodyKey }> {
+  const s = stampedOf(l, id)
+  if (!s.ok) return s
+  const e = s.value.exchange
+  const owner = principalOf(l, e)
+  if (owner === null)
+    return no('principal_not_host_attested', `exchange ${id} has no host-attested principal`)
+  if (isReplaySafeReadMethod(e.method) !== read)
+    return no(
+      'method_mismatch',
+      `exchange ${id} ${e.method} is ${read ? 'not ' : ''}a replay-safe read`,
+    )
+  const fits = read ? e.status >= 200 && e.status < 300 : e.status >= 200 && e.status < 400
+  if (!fits) return no('status_mismatch', `exchange ${id} answered ${e.status}`)
+  return ok({ s: s.value, owner })
+}
+
+const sameObservation = (a: BindingObservation, b: BindingObservation): boolean =>
+  JSON.stringify(a) === JSON.stringify(b)
+
+function recordedCreate(l: BindingLedger, create: string, owner: PrincipalCustodyKey): Check<null> {
+  const known = l.entries.some(
+    x =>
+      x.observation.kind === 'owner_create' &&
+      x.observation.create === create &&
+      x.observation.owner === owner,
+  )
+  return known
+    ? ok(null)
+    : no('create_unrecorded', `exchange ${create} is no recorded owner_create of this owner`)
+}
+
+/** The request planes of `e` that carry `value` in any recognised encoding. */
+function requestPlanes(e: RecordedProveExchange, value: string): LineagePlane[] {
+  const planes: LineagePlane[] = []
+  if (carriesCanaryBytes(e.pathAndQuery, value)) planes.push('target')
+  if (carriesCanaryBytes(e.rawRequestBody ?? e.requestBody ?? '', value)) planes.push('body')
+  if (Object.values(e.rawRequestHeaders).some(v => carriesCanaryBytes(v, value)))
+    planes.push('header')
+  return planes
+}
+
+const responseCarries = (e: RecordedProveExchange, value: string): boolean =>
+  carriesCanaryBytes(e.responseBody, value) ||
+  Object.values(e.responseHeaders).some(v => carriesCanaryBytes(v, value))
+
+const carriesAnywhere = (e: RecordedProveExchange, value: string): boolean =>
+  requestPlanes(e, value).length > 0 || responseCarries(e, value)
+
+type Derived = Check<{
+  readonly observation: BindingObservation
+  readonly cites: readonly Stamped[]
+}>
+
+function deriveCreate(l: BindingLedger, c: { readonly create: string }): Derived {
+  const m = ownedSend(l, c.create, false)
+  if (!m.ok) return m
+  return ok({
+    observation: { kind: 'owner_create', owner: m.value.owner, create: c.create },
+    cites: [m.value.s],
+  })
+}
+
+function deriveReadback(
+  l: BindingLedger,
+  c: { readonly create: string; readonly readback: string },
+): Derived {
+  const m = ownedSend(l, c.create, false)
+  if (!m.ok) return m
+  const r = ownedSend(l, c.readback, true)
+  if (!r.ok) return r
+  const { owner } = m.value
+  if (r.value.owner !== owner)
+    return no('principal_mismatch', `readback ${c.readback} is another principal's`)
+  const known = recordedCreate(l, c.create, owner)
+  if (!known.ok) return known
+  if (!precedes(m.value.s, r.value.s))
+    return no(
+      'not_host_ordered',
+      `readback ${c.readback} was not sent after create ${c.create} completed`,
+    )
+  const observation = {
+    kind: 'owner_readback' as const,
+    owner,
+    create: c.create,
+    readback: c.readback,
+  }
+  return ok({ observation, cites: [m.value.s, r.value.s] })
+}
+
+function deriveBracket(
+  l: BindingLedger,
+  c: Extract<BindingObservationClaim, { readonly kind: 'bracket_span' }>,
+): Derived {
+  const m = ownedSend(l, c.create, false)
+  if (!m.ok) return m
+  const before = ownedSend(l, c.listBefore, true)
+  if (!before.ok) return before
+  const after = ownedSend(l, c.listAfter, true)
+  if (!after.ok) return after
+  const { owner } = m.value
+  if (before.value.owner !== owner || after.value.owner !== owner)
+    return no('principal_mismatch', 'a bracket list read is another principal’s')
+  const known = recordedCreate(l, c.create, owner)
+  if (!known.ok) return known
+  const l0 = before.value.s.exchange
+  const l1 = after.value.s.exchange
+  if (
+    l0.origin !== l1.origin ||
+    l0.pathAndQuery !== l1.pathAndQuery ||
+    l0.credentialFingerprint !== l1.credentialFingerprint
+  )
+    return no(
+      'bracket_plane_mismatch',
+      'L0 and L1 differ in origin, raw target or recorded credential',
+    )
+  if (!precedes(before.value.s, m.value.s) || !precedes(m.value.s, after.value.s))
+    return no('not_host_ordered', 'the bracket is not L0 < create < L1 in host order')
+  const observation = { ...c, owner }
+  return ok({ observation, cites: [before.value.s, m.value.s, after.value.s] })
+}
+
+function deriveLineage(
+  l: BindingLedger,
+  c: Extract<BindingObservationClaim, { readonly kind: 'id_lineage' }>,
+): Derived {
+  const m = ownedSend(l, c.mintedIn, false)
+  if (!m.ok) return m
+  const { owner } = m.value
+  const known = recordedCreate(l, c.mintedIn, owner)
+  if (!known.ok) return known
+  const to = stampedOf(l, c.carriedBy)
+  if (!to.ok) return to
+  const mint = m.value.s
+  if (
+    c.value.trim() === '' ||
+    !responseCarries(mint.exchange, c.value) ||
+    requestPlanes(mint.exchange, c.value).length > 0
+  )
+    return no(
+      'lineage_value_unseen',
+      `create ${c.mintedIn} response does not mint the value unsent`,
+    )
+  const planes = requestPlanes(to.value.exchange, c.value)
+  if (planes.length === 0)
+    return no('lineage_value_unseen', `exchange ${c.carriedBy} request does not carry the value`)
+  if (!precedes(mint, to.value))
+    return no(
+      'not_host_ordered',
+      `exchange ${c.carriedBy} was not sent after create ${c.mintedIn} completed`,
+    )
+  // Veto polarity: any other host-recorded exchange carrying the value on any plane that is not strictly after the
+  // mint (unstamped, ambiguous, concurrent or earlier) means the value was not first shown by this create.
+  const stale = l.exchanges.find(e => {
+    if (e.exchangeId === c.mintedIn || !carriesAnywhere(e, c.value)) return false
+    const slot = l.slots.get(e.exchangeId)
+    return slot?.kind !== 'stamped' || !precedes(mint, slot)
+  })
+  if (stale !== undefined)
+    return no(
+      'lineage_value_not_fresh',
+      `exchange ${stale.exchangeId} carries the value outside the create's future`,
+    )
+  const observation = {
+    kind: 'id_lineage' as const,
+    owner,
+    value: c.value,
+    mintedIn: c.mintedIn,
+    carriedBy: c.carriedBy,
+    planes,
+  }
+  return ok({ observation, cites: [mint, to.value] })
+}
+
+function deriveContainment(
+  l: BindingLedger,
+  c: Extract<BindingObservationClaim, { readonly kind: 'containment_edge' }>,
+): Derived {
+  const container = ownedSend(l, c.container, false)
+  if (!container.ok) return container
+  const child = ownedSend(l, c.child, false)
+  if (!child.ok) return child
+  const { owner } = container.value
+  if (child.value.owner !== owner)
+    return no('principal_mismatch', `child create ${c.child} is another principal's`)
+  const known = recordedCreate(l, c.child, owner)
+  if (!known.ok) return known
+  const lineage = l.entries.some(
+    ({ observation: o }) =>
+      o.kind === 'id_lineage' &&
+      o.mintedIn === c.container &&
+      o.carriedBy === c.child &&
+      o.value === c.containerId &&
+      o.planes.includes('target'),
+  )
+  if (!lineage)
+    return no(
+      'lineage_unrecorded',
+      `no recorded id_lineage of ${c.container}'s id into ${c.child}'s request target`,
+    )
+  const observation = { ...c, owner }
+  return ok({ observation, cites: [container.value.s, child.value.s] })
+}
+
+function derivePlanted(
+  l: BindingLedger,
+  c: Extract<BindingObservationClaim, { readonly kind: 'planted_row_custody' }>,
+): Derived {
+  const held = l.personas.flatMap(p =>
+    p.authenticated
+      ? (p.seedRows ?? []).filter(r => r.plaintext === c.plaintext).map(row => ({ p, row }))
+      : [],
+  )
+  const first = held[0]
+  if (first === undefined)
+    return no('planted_row_unknown', 'no authenticated persona vaults a row for the marker')
+  const sealed = held.map(h => sealedPlantedRowOf(h.row))
+  const row = sealed[0]
+  if (row === null || row === undefined || sealed.some(s => s === null))
+    return no(
+      'planted_row_unsealed',
+      'a holder vaults only a legacy { table, pk } handle (no column custody)',
+    )
+  if (sealed.some(s => s !== null && !sameSealedCustody(s, row)))
+    return no('planted_custody_disagreement', 'holders vault different rows for one marker')
+  const holders = [...new Set(held.map(h => personaKey(h.p)))].sort()
+  const r = ownedSend(l, c.readback, true)
+  if (!r.ok) return r
+  if (!holders.includes(r.value.owner))
+    return no('principal_mismatch', `readback ${c.readback} is a non-holder's`)
+  const rb = r.value.s.exchange
+  if (
+    !responseCarries(rb, c.plaintext) ||
+    !responseCarries(rb, row.pk) ||
+    requestPlanes(rb, c.plaintext).length > 0
+  )
+    return no(
+      'lineage_value_unseen',
+      `readback ${c.readback} does not return the marker and pk unsent`,
+    )
+  const foreign = l.exchanges.find(e => {
+    if (requestPlanes(e, c.plaintext).length === 0) return false
+    const slot = l.slots.get(e.exchangeId)
+    const who = slot?.kind === 'stamped' ? principalOf(l, e) : null
+    return who === null || !holders.includes(who)
+  })
+  if (foreign !== undefined)
+    return no(
+      'planted_marker_sent_by_non_holder',
+      `exchange ${foreign.exchangeId} sent the marker outside custody`,
+    )
+  const observation = { kind: 'planted_row_custody' as const, holders, row, readback: c.readback }
+  return ok({ observation, cites: [r.value.s] })
+}
+
+function derive(l: BindingLedger, c: BindingObservationClaim): Derived {
+  switch (c.kind) {
+    case 'owner_create':
+      return deriveCreate(l, c)
+    case 'owner_readback':
+      return deriveReadback(l, c)
+    case 'bracket_span':
+      return deriveBracket(l, c)
+    case 'id_lineage':
+      return deriveLineage(l, c)
+    case 'containment_edge':
+      return deriveContainment(l, c)
+    case 'planted_row_custody':
+      return derivePlanted(l, c)
+    default:
+      return assertNever(c, 'BindingObservationClaim')
+  }
+}
+
+/** Record one claim: re-checked against host custody, recorded on success, logged as a typed refusal otherwise. */
+export function recordBindingObservation(
+  l: BindingLedger,
+  claim: BindingObservationClaim,
+): BindingLedgerStep {
+  const d = derive(l, claim)
+  const refuse = (code: BindingLedgerRefusalCode, detail: string): BindingLedgerStep => {
+    const refusal = { claim, code, detail }
+    return { kind: 'refused', ledger: { ...l, refusals: [...l.refusals, refusal] }, refusal }
+  }
+  if (!d.ok) return refuse(d.code, d.detail)
+  const { observation, cites } = d.value
+  if (l.entries.some(x => sameObservation(x.observation, observation)))
+    return refuse('duplicate_observation', `${observation.kind} is already recorded`)
+  const anchor = cites.reduce((a, b) => (b.span.doneOrder > a.span.doneOrder ? b : a)).span
+  const entry = { observation, anchor }
+  return { kind: 'recorded', ledger: { ...l, entries: [...l.entries, entry] }, entry }
+}
+
+/** Rank of an observation at one anchor: causes (creates, lineage) before what they justify. */
+const KIND_RANK: Readonly<Record<BindingObservation['kind'], number>> = {
+  owner_create: 0,
+  id_lineage: 1,
+  owner_readback: 2,
+  bracket_span: 3,
+  containment_edge: 4,
+  planted_row_custody: 5,
+}
+
+const compareEntries = (a: BindingLedgerEntry, b: BindingLedgerEntry): number => {
+  const order =
+    a.anchor.doneOrder - b.anchor.doneOrder ||
+    a.anchor.sentOrder - b.anchor.sentOrder ||
+    KIND_RANK[a.observation.kind] - KIND_RANK[b.observation.kind]
+  if (order !== 0) return order
+  const ka = JSON.stringify(a.observation)
+  const kb = JSON.stringify(b.observation)
+  return ka < kb ? -1 : ka > kb ? 1 : 0
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const v of Object.values(value)) deepFreeze(v)
+  }
+  return value
+}
+
+/** Seal the ledger: entries in deterministic host order (independent of record order), deep-frozen copies. */
+export function sealBindingLedger(l: BindingLedger): SealedBindingLedger {
+  const entries = structuredClone([...l.entries]).sort(compareEntries)
+  return deepFreeze({ entries, refusals: structuredClone([...l.refusals]) })
+}
