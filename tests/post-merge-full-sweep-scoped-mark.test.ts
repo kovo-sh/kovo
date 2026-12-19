@@ -143,9 +143,9 @@ describe('merge-gate landings owe the post-merge full sweep unless the gate ran 
     })
     assert.notEqual(s.note(s.full).status, 0, 'a full-suite tip carries no sweep mark')
 
-    assert.equal(scheduleFullSweepAfterLanding(s.repo, 'main', s.full, 'owe'), 0)
+    scheduleFullSweepAfterLanding(s.repo, 'main', s.full)
     assert.equal(s.ledger(), '', 'a full-suite landing owes nothing')
-    assert.equal(scheduleFullSweepAfterLanding(s.repo, 'main', s.scoped, 'owe'), 0)
+    scheduleFullSweepAfterLanding(s.repo, 'main', s.scoped)
     const rows = s
       .ledger()
       .trim()
