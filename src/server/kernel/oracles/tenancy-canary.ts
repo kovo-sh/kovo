@@ -14,23 +14,18 @@ import {
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
 import { bindEvidence, operationRequirement } from '../support/evidence-binding.ts'
 import {
-  TENANT_MARKER_RE,
   dataPayloadContainsCanary,
   dataPayloadMayContainCanary,
   emptyEvidence,
   evaluateSecondaryFkWrite,
-  findObjectById,
-  hasAnyRecordId,
   hasEmptyQuery,
   hasEmptyReqBody,
-  hasOwnId,
   hasPublicVeto,
   hasRangeHdr,
   isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
   ownerAnchorCarriesCanary,
   rawResponseContainsCanary,
-  sameParentCollection,
   sealedBefore,
   seqOrder,
   stripErrorSubtrees,
@@ -39,6 +34,7 @@ import {
   type TenancyOrderObligation,
   type TenancyOrderUnsat,
 } from './tenancy-secondary-fk.ts'
+import { findObjectById, hasAnyRecordId, hasOwnId } from '../support/tenancy-record-id-keys.ts'
 import {
   buildOracleFactGraph,
   isShareOrGrantFact,
@@ -74,6 +70,7 @@ import type { EvidenceView } from '../evidence-view/types.ts'
 import * as locationId from './tenancy-location-id.ts'
 import { victimNodeBinding } from '../support/tenancy-graph-binding.ts'
 import {
+  attackerCarrierVeto,
   canaryOwnershipVeto,
   deleteParentFk,
   hasQueryConflict,
@@ -131,6 +128,7 @@ import {
   sameConcreteTarget,
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
+import { sameParentCollection } from '../support/same-parent-collection.ts'
 import {
   isStaleGenerationEvidence,
   originQuiesceReject,
@@ -283,13 +281,7 @@ function argsAlignedForCollection(
   for (const [p, ve] of vl) {
     const ae = al.get(p)
     if (!ae) return false
-    if (
-      ae.v === ve.v ||
-      (TENANT_MARKER_RE.test(snakeKey(argLeafKey(ve.k))) &&
-        normStr(ve.v) === victimT &&
-        normStr(ae.v) === attackerT)
-    )
-      continue
+    if (ae.v === ve.v || (normStr(ve.v) === victimT && normStr(ae.v) === attackerT)) continue
     return false
   }
   return true
@@ -1429,7 +1421,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   ])
   if (!graph.integrity.ok)
     return fail('transcript_integrity_failed', 'transcript integrity failed', ev)
-  const own = canaryOwnershipVeto({
+  const custody = {
     graph,
     anchor,
     mode,
@@ -1439,7 +1431,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
     attackerPersona,
     peer,
     input,
-  })
+  }
+  const own = canaryOwnershipVeto(custody)
   if (own) return fail(own, 'victim canary not victim-exclusive', ev)
   const probeKey = oracleFactId(probe),
     anchorKey = oracleFactId(anchor)
@@ -1510,6 +1503,8 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   const vq = { ...aq, victimPersona: victimMint.ownerPersona, canary: input.victimCanary }
   if (anyAnchorPublicOrShared(vq, bind.vetoIds, wire, team, peer, anchor.isShareOrGrantMutation))
     return fail('victim_anchor_public_or_shared', 'anchor public/shared', ev)
+  const carrier = attackerCarrierVeto(custody)
+  if (carrier) return fail(carrier, 'victim canary carried by an attacker-tenant record', ev)
   let victimObj: Record<string, unknown> | null = null,
     probeObj: Record<string, unknown> | null = null
   const evRefl = { ...ev, antiReflectionPassed: true }

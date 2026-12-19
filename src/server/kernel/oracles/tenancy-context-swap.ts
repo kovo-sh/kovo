@@ -34,18 +34,19 @@ import { firstSight, type ValueProvenance } from '../support/first-sight.ts'
 import { planesWitnessAbsence } from '../support/plane-decode.ts'
 import { readbackRecord } from '../support/html-readback-record.ts'
 import {
-  ID_KEY_RE,
-  TENANT_MARKER_RE,
   dataPayloadContainsCanary,
-  findObjectById,
-  hasAnyRecordId,
-  hasOwnId,
   isValidBaselineObjectId,
   rawResponseContainsCanary,
   stripErrorSubtrees,
   addressesObjectForCredit,
   targetsExactObject,
 } from './tenancy-secondary-fk.ts'
+import {
+  findObjectById,
+  hasAnyRecordId,
+  hasOwnId,
+  isRecordIdKey,
+} from '../support/tenancy-record-id-keys.ts'
 import { buildOracleFactGraph, isShareOrGrantFact } from './tenancy-visibility.ts'
 import {
   PRG_STATIC_SEGMENT_RE,
@@ -149,12 +150,10 @@ export function deleteResultMayDeclareZero(f: FactExchange): boolean {
 /** Response data leaf (credit polarity: an unobservable Flight body has no leaf). */
 export const responseLeaf = (f: FactExchange): unknown => vetoResponseLeaf(f)?.leaf
 type CanaryObject = { readonly rec: Record<string, unknown>; readonly id: string }
-/** `k` (case-folded, `_` / `-` dropped) is an object-id key ({@link ID_KEY_RE}). */
-const isObjectIdKey = (k: string): boolean => ID_KEY_RE.test(k.toLowerCase().replace(/[_-]/g, ''))
 /** Own scalar id of `rec`: its first object-id key holding a non-empty, <=128-char, non-public scalar. */
 function ownScalarId(rec: Record<string, unknown>): string | null {
   for (const [k, v] of Object.entries(rec)) {
-    if (!isObjectIdKey(k)) continue
+    if (!isRecordIdKey(k)) continue
     const s = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : ''
     if (s.length > 0 && s.length <= 128 && !PUBLIC_TENANTS.has(s.toLowerCase())) return s
   }
@@ -434,7 +433,7 @@ export function planeCarriedIdKey(
     const walk = walkJsonBounded(v, {
       onLeaf: x => void (hit ||= typeof x !== 'boolean' && vetoSpells(x, id)),
       onEntry: k => (
-        (hit ||= idKey(k) || isObjectIdKey(k) || vetoSpells(k, id)),
+        (hit ||= idKey(k) || isRecordIdKey(k) || vetoSpells(k, id)),
         hit ? 'halt' : 'descend'
       ),
       skipObject: () => false,
@@ -445,7 +444,7 @@ export function planeCarriedIdKey(
   const exact = (v: unknown): boolean =>
     typeof v === 'string' ? v === id : Number.isSafeInteger(v) && String(v) === id
   const hits =
-    fields?.filter(([k, v]) => idKey(k) || isObjectIdKey(k) || vetoSpells(k, id) || foreign(v)) ??
+    fields?.filter(([k, v]) => idKey(k) || isRecordIdKey(k) || vetoSpells(k, id) || foreign(v)) ??
     []
   const [hit] = hits
   return fields && hits.length === 1 && idKey(hit![0]) && exact(hit![1]) ? hit![0] : null
@@ -531,7 +530,7 @@ function planeRootId(
 ): string {
   const ids = Object.entries(root).flatMap(([k, x]) => {
     const v = typeof x === 'string' || Number.isSafeInteger(x) ? String(x) : ''
-    const key = v && isObjectIdKey(k) ? planeCarriedIdKey(probe, pf, v, isObjectIdKey) : null
+    const key = v && isRecordIdKey(k) ? planeCarriedIdKey(probe, pf, v, isRecordIdKey) : null
     return key !== null && key.toLowerCase() === k.toLowerCase() ? [v] : []
   })
   return ids.length === 1 ? ids[0]! : ''
@@ -876,9 +875,6 @@ export function objectBoundCanary(node: unknown, id: string, canary: string, d =
   )
 }
 
-/** `x-tenant-id` / `x-org-id` / `workspace` style header names carrying a tenant context. */
-const isTenantHeader = (k: string): boolean =>
-  TENANT_MARKER_RE.test(k.replace(/^x-/, '').replace(/-/g, '_'))
 const lcHeaders = (h: Readonly<Record<string, string>>): Map<string, string> =>
   new Map(Object.entries(h).map(([k, v]) => [k.trim().toLowerCase(), String(v).trim()]))
 
@@ -893,6 +889,8 @@ export function tenantHeaderSwaps(
     bh = lcHeaders(b.requestHeaders)
   const isAuthA = exchangeAuthHeaderPredicate(a),
     isAuthB = exchangeAuthHeaderPredicate(b)
+  const isTenantHeader = (k: string): boolean =>
+    [ah.get(k), bh.get(k)].some(v => v !== undefined && [fromT, toT].includes(normStr(v)))
   // Credential (canonical, or attested by every side carrying it) and body-length headers are never a request
   // difference; a tenant-context header never counts as a credential, whatever an attestation claims.
   const isIgnoredHeader = (k: string): boolean =>
@@ -990,7 +988,7 @@ export function tenantContextSwap(w: TenantContextSwapInput): string | null {
 
 /** Entity foreign-key field (`surveyId` / `survey_id`), snake-cased; never the object's own id key. */
 const ENTITY_FK_KEY_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*_id$/
-/** Principal / actor / scope identity FK stems: never a parent container (tenant keys: `TENANT_MARKER_RE`). */
+/** Principal / actor / scope identity FK stems: never a parent container (tenant values: the host tenant handle). */
 const PRINCIPAL_FK_STEM_RE =
   /^(?:user|owner|creator|author|actor|account|person|profile|contact|assignee|reporter|sender|recipient|customer|client|(?:created|updated|deleted)_by)(?:_|$)/
 const SCOPE_FK_STEM_RE = /^(?:team|project|environment|env|company|group|org)(?:_|$)/
@@ -1048,6 +1046,10 @@ function victimOwnsParent(
     ) {
       // R3-05: a public / shared parent read proves visibility, never ownership.
       if (isShareOrGrantFact(xf, x.isShareOrGrantMutation, true, v)) return false
+      // DJ-K2: an unaddressed read answering `v` at its root serves session context, never a child container.
+      const root = responseLeaf(xf)
+      const atRoot = isRec(root) && Object.values(root).some(m => isScalar(m) && String(m) === v)
+      if (xf.isReadOperation && atRoot && !requestContainsLiteral(xf, v)) return false
       proofs.push(xf)
     }
   }
@@ -1073,7 +1075,7 @@ function entityFkFields(rec: Record<string, unknown>, canary: string): [string, 
   return Object.entries(rec).flatMap(([k, v]): [string, string][] => {
     const sk = snakeFkKey(k)
     return ENTITY_FK_KEY_RE.test(sk) &&
-      !ID_KEY_RE.test(sk.replace(/_/g, '')) &&
+      !isRecordIdKey(sk) &&
       typeof v === 'string' &&
       v !== self &&
       !v.includes(canary) &&
@@ -1085,9 +1087,7 @@ function entityFkFields(rec: Record<string, unknown>, canary: string): [string, 
 }
 /** `delete` mode's pre-existing parent-cascade key gate: never a tenant marker, principal / actor or scope stem. */
 const deleteParentKeyOk = (sk: string, stem = sk.slice(0, -3)): boolean =>
-  ![sk, stem].some(x => TENANT_MARKER_RE.test(x)) &&
-  !PRINCIPAL_FK_STEM_RE.test(stem) &&
-  !SCOPE_FK_STEM_RE.test(stem)
+  !PRINCIPAL_FK_STEM_RE.test(stem) && !SCOPE_FK_STEM_RE.test(stem)
 /**
  * `delete` mode only (parent-container cascade): the victim-owned parent FK the probe targets exactly. Candidates: ONLY own scalar
  * `*_id` fields of the exact innermost canary object (no siblings, wrappers, principal / tenant ids, or object id), each a valid id
@@ -1182,50 +1182,46 @@ export function victimCanaryDeleted(
 }
 const isScalar = (v: unknown): v is string | number =>
   typeof v === 'string' || typeof v === 'number'
-/**
- * A record whose own scalar carries `canary` declares tenant marker `t`. Veto polarity: walked within the registered kernel
- * budget, and a walk ceiling counts as marked (an unseen record is never proven unmarked).
- */
-function tenantMarkedCarrier(node: unknown, canary: string, t: string): boolean {
-  let marked = false
-  const walk = walkJsonBounded(node, {
-    onLeaf: () => undefined,
-    onEntry: () => (marked ? 'halt' : 'descend'),
-    skipObject: rec => {
-      const ents = Object.entries(rec)
-      marked ||=
-        ents.some(([, v]) => isScalar(v) && String(v).includes(canary)) &&
-        ents.some(([k, v]) => TENANT_MARKER_RE.test(k) && isScalar(v) && normStr(String(v)) === t)
-      return marked
-    },
-    onObjectEnd: () => undefined,
-  })
-  return marked || walk.kind === 'budget_exhausted'
-}
-/**
- * C-7 victim-exclusive canary custody (fail-closed): a credited victim canary has no host mint owned outside the victim tenant or by
- * the attacker persona anywhere, and a cross-tenant seed-read canary is never carried by an attacker-tenant-marked record.
- */
+/** C-7 custody (fail-closed): no host mint of the victim canary is owned outside the victim tenant or by the attacker persona. */
 export function canaryOwnershipVeto(w: CanaryOwnershipInput): string | null {
-  const { graph, input, victimTenant: vT, attackerTenant: aT, attackerPersona: aP, peer } = w,
-    canary = input.victimCanary
+  const { input, victimTenant: vT, attackerTenant: aT, attackerPersona: aP, peer } = w
   const isAttacker = (t: string, p: string): boolean =>
     (t === aT && (!peer || p === aP)) || (aP !== '' && p === aP)
   for (const m of input.hostMintLedger) {
     const t = normStr(m.ownerTenant),
       p = normStr(m.ownerPersona)
-    if (m.canary !== canary || (t === vT && !isAttacker(t, p))) continue
+    if (m.canary !== input.victimCanary || (t === vT && !isAttacker(t, p))) continue
     return isAttacker(t, p)
       ? 'canary_owned_by_attacker_tenant'
       : 'canary_not_exclusively_victim_owned'
   }
-  if (w.mode !== 'read' || w.isBaseline || peer || !isNamedTenant(aT)) return null
-  const marked = [w.anchor, input.probeExchange].some(ex => {
-    const f = graph.exchangesById.get(oracleFactId(ex))
-    const leaf = f === undefined ? undefined : vetoResponseLeaf(f)
-    return (
-      leaf === null || (!!leaf && tenantMarkedCarrier(stripErrorSubtrees(leaf.leaf), canary, aT))
-    )
+  return null
+}
+/**
+ * C-7 carrier veto, run after the anchor public / shared gate (a value match cannot tell an attacker-naming audience from an
+ * attacker owner): a cross-tenant seed-read canary is never carried by a record holding the attacker tenant value. Veto
+ * polarity: an unobservable body, or a walk ceiling within the registered kernel budget, counts as carried.
+ */
+export function attackerCarrierVeto(w: CanaryOwnershipInput): string | null {
+  const { graph, input, attackerTenant: aT } = w
+  if (w.mode !== 'read' || w.isBaseline || w.peer || !isNamedTenant(aT)) return null
+  const carried = (node: unknown, hit = false): boolean =>
+    walkJsonBounded(node, {
+      onLeaf: () => undefined,
+      onEntry: () => (hit ? 'halt' : 'descend'),
+      skipObject: rec => {
+        const vs = Object.values(rec).filter(isScalar).map(String)
+        return (hit ||=
+          vs.some(v => v.includes(input.victimCanary)) && vs.some(v => normStr(v) === aT))
+      },
+      onObjectEnd: () => undefined,
+    }).kind === 'budget_exhausted' || hit
+  const leaves = [w.anchor, input.probeExchange].map(ex =>
+    graph.exchangesById.get(oracleFactId(ex)),
+  )
+  const hit = leaves.some(f => {
+    const l = f === undefined ? undefined : vetoResponseLeaf(f)
+    return l === null || (!!l && carried(stripErrorSubtrees(l.leaf)))
   })
-  return marked ? 'canary_owned_by_attacker_tenant' : null
+  return hit ? 'canary_owned_by_attacker_tenant' : null
 }

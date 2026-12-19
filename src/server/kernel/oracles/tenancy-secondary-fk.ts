@@ -59,7 +59,9 @@ import {
 import {
   exchangeTouch,
   extractServerMintedLocationId,
+  factPrincipalKey,
   sealFactTranscript,
+  sealedAddressRequest,
   sealedRequestBody,
 } from './tenancy-location-id.ts'
 import {
@@ -67,16 +69,19 @@ import {
   objectBindingKey,
   victimPrivateObjectHandle,
 } from '../support/entity-handle.ts'
+import { resolveObjectBindingGraph } from '../support/object-binding-graph.ts'
 import { isSmallIntKey as isSmallIntFkId, mintedIntProof } from '../support/object-binding-scope.ts'
-import type { MintedIntRefusal } from '../support/object-binding-scope.ts'
 import type { BindingExchange } from '../support/object-binding-types.ts'
-import { factPrincipalKey, sealedAddressRequest } from './tenancy-location-id.ts'
+import type { MintedIntRefusal } from '../support/object-binding-scope.ts'
+import { argKeyPlaneOf, canonicalFormKeyPath } from '../support/form-bracket-path.ts'
 import {
-  argKeyPlaneOf,
-  canonicalFormArgs,
-  canonicalFormKeyPath,
-  type ArgKeyPlane,
-} from '../support/form-bracket-path.ts'
+  anchorFkColumns,
+  baselineHoldsAnalog,
+  fkLeafPathOf,
+  objectReadbackCarries,
+  probeCarriesFkLeaf,
+  recordBindsFkLeaf,
+} from '../support/secondary-fk-leaf.ts'
 import {
   hasPeriodicBody,
   isHighEntropyTenancyCanary,
@@ -88,136 +93,6 @@ export { hasPeriodicBody, isHighEntropyTenancyCanary, isValidBaselineObjectId }
 
 type Rec = Record<string, unknown>
 const isSc = (v: unknown): v is string | number => typeof v === 'string' || typeof v === 'number'
-export const ID_KEY_RE = /^(?:id|uuid|resourceid|objectid|recordid|entityid|itemid)$/i
-export const TENANT_MARKER_RE =
-  /^(?:org|org_?id|organization|organization_?id|tenant|tenant_?id|workspace|workspace_?id|account_?id|owner_?tenant)$/i
-const FK_PATH_RE = /^[A-Za-z_$][A-Za-z0-9_$-]{0,63}(?:\.[A-Za-z0-9_$-]{1,64}){0,5}$/
-const NON_FK_META_RE = /^(?:id|uuid|ok|status|type|kind|message|error|errors|data|result|json)$/i
-const ORM_WRAP_RE =
-  /^(?:data|input|payload|args|params|connect|set|create|where|upsert|update|link|links|attach|id|ids|uuid)$/i
-const POS_ARG_SEG_RE = /^\$\d+$/
-const NON_REL_TOKENS: ReadonlySet<string> = new Set(
-  (
-    'error errors warning warnings rejected ignored denied failed invalid skipped dropped stripped diagnostic diagnostics debug ' +
-    'request requested pending proposed echo input raw payload meta metadata context audit annotation annotations extra note notes ' +
-    'description comment notification notifications alert alerts activity feed'
-  ).split(' '),
-)
-const PENDING_STATUS_RE =
-  /^(?:pending|requested|unapproved|rejected|denied|ignored|failed|blocked|awaiting|invited|proposed)(?:_|$)/i
-const PENDING_KEY_RE = /(?:^|_)(?:status|state)$/i
-const APPROVAL_BOOL_RE = /(?:^|_)(?:approved|accepted)$/i
-const snakeKey = (k: string): string =>
-  k
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toLowerCase()
-const isRelSkipKey = (k: string): boolean => {
-  const s = snakeKey(k)
-  return (
-    s === 'custom_fields' || s === 'custom_field' || s.split('_').some(w => NON_REL_TOKENS.has(w))
-  )
-}
-const isPendingObj = (rec: Rec): boolean =>
-  Object.entries(rec).some(([k, v]) => {
-    const s = snakeKey(k)
-    return (
-      (v === false && APPROVAL_BOOL_RE.test(s)) ||
-      (typeof v === 'string' &&
-        PENDING_KEY_RE.test(s) &&
-        PENDING_STATUS_RE.test(v.trim().toLowerCase()))
-    )
-  })
-const REL_WRAP_KEYS: ReadonlySet<string> = new Set([
-  'edges',
-  'node',
-  'nodes',
-  'items',
-  'records',
-  'entries',
-  'results',
-])
-const MAX_REL_DEPTH = 6
-const isIdKey = (k: string): boolean => ID_KEY_RE.test(k.toLowerCase().replace(/[_-]/g, ''))
-export const hasOwnId = (rec: Rec, id: string): boolean =>
-  Object.entries(rec).some(([k, v]) => isIdKey(k) && isSc(v) && String(v).trim() === id)
-export const hasAnyRecordId = (rec: Rec): boolean =>
-  Object.entries(rec).some(([k, v]) => isIdKey(k) && isSc(v) && String(v).trim().length > 0)
-// C-ID-KEY (secondary-FK only): Django/Rails `pk` is a self id key, as in host `baselineIdKeyKind`.
-const isSelfIdKey = (k: string): boolean => isIdKey(k) || snakeKey(k) === 'pk'
-const hasOwnSelfId = (rec: Rec, id: string): boolean =>
-  Object.entries(rec).some(([k, v]) => isSelfIdKey(k) && isSc(v) && String(v).trim() === id)
-const hasAnySelfId = (rec: Rec): boolean =>
-  Object.entries(rec).some(([k, v]) => isSelfIdKey(k) && isSc(v) && String(v).trim().length > 0)
-const isSuffixIdKey = (k: string): boolean => {
-  const w = snakeKey(k).split('_')
-  return w.length > 1 && w.at(-1) === 'id' && w.every(x => /^[a-z][a-z0-9]*$/.test(x))
-}
-/**
- * C-ID-KEY: own id of a collection row with no `ID_KEY_RE` key — its `pk`, else its positional `<x>_id` key (host `ref`
- * under `refIsPk`): no self key, no nested keyed record, exactly one candidate after dropping tenant markers, keys of
- * the FK being written (those stay on the stricter FK-ref anchor path), and keys not unique across every sibling row.
- */
-function altRowId(r: Rec, rows: readonly Rec[], fkKeys: ReadonlySet<string>): string | null {
-  if (Object.keys(r).some(isIdKey)) return null
-  const pk = Object.entries(r).find(([k]) => snakeKey(k) === 'pk')
-  if (pk) return isSc(pk[1]) ? String(pk[1]).trim() : null
-  const keyed = (o: unknown): boolean =>
-    !!o && typeof o === 'object' && Object.keys(o).some(k => isSelfIdKey(k) || isSuffixIdKey(k))
-  if (
-    Object.values(r).some(v =>
-      Array.isArray(v) ? v.some(x => x && typeof x === 'object') : keyed(v),
-    )
-  )
-    return null
-  // R3-05: a lone row / keyless sibling proves nothing; need a total, pairwise-distinct column over >= 2 rows.
-  const uniqueColumn = (k: string): boolean => {
-    const col = rows.map(o => o[k])
-    if (rows.length < 2 || !col.every(x => isSc(x) && String(x).trim().length > 0)) return false
-    return new Set(col.map(x => String(x).trim())).size === rows.length
-  }
-  const c = Object.entries(r).filter(
-    ([k, v]) =>
-      isSuffixIdKey(k) &&
-      !TENANT_MARKER_RE.test(k.toLowerCase()) &&
-      !fkKeys.has(snakeKey(k)) &&
-      isSc(v) &&
-      uniqueColumn(k),
-  )
-  return c.length === 1 ? String(c[0]![1]).trim() : null
-}
-function findAltIdRow(node: unknown, id: string, fkKeys: ReadonlySet<string>, d = 0): Rec | null {
-  if (d > 8 || !node || typeof node !== 'object') return null
-  if (Array.isArray(node)) {
-    const rows = node.filter((x): x is Rec => !!x && typeof x === 'object' && !Array.isArray(x))
-    const hit = rows.find(r => altRowId(r, rows, fkKeys) === id)
-    if (hit) return hit
-  }
-  for (const v of Object.values(node as Rec)) {
-    const h = v && typeof v === 'object' ? findAltIdRow(v, id, fkKeys, d + 1) : null
-    if (h) return h
-  }
-  return null
-}
-
-export function findObjectById(node: unknown, id: string, d = 0): Rec | null {
-  if (d > 8 || !node || typeof node !== 'object') return null
-  if (Array.isArray(node)) {
-    for (const x of node) {
-      const h = findObjectById(x, id, d + 1)
-      if (h) return h
-    }
-    return null
-  }
-  const rec = node as Rec
-  for (const v of Object.values(rec))
-    if (v && typeof v === 'object') {
-      const h = findObjectById(v, id, d + 1)
-      if (h) return h
-    }
-  return hasOwnId(rec, id) ? rec : null
-}
 /**
  * C60: `ex` as the pre-seal oracle fact adapter projects it (the cited fact when given), sealed alone. Bodies are read
  * only through that view, never from raw custody fields (`null` = the seal refused it: unobservable).
@@ -244,7 +119,6 @@ export function hasEmptyReqBody(f: FactExchange): boolean {
 export const hasRangeHdr = (ex: TenancyCanaryExchange, f: FactExchange): boolean =>
   Object.keys(ex.requestHeaders ?? {}).some(k => k.toLowerCase() === 'range') ||
   Object.hasOwn(f.requestHeaders, 'range')
-const isEnvelopeArgKey = (k: string): boolean => k.trim().toLowerCase().startsWith('$action_id_')
 
 export interface CanonicalReadChecks {
   readonly isCanonicalSingle: (
@@ -597,289 +471,19 @@ export function hasPublicVeto(
   return veto.ok ? null : `public access veto (${veto.rejectedBy})`
 }
 
-function endsWithDynamicSegment(pathTemplate: string): boolean {
-  const segs = (pathTemplate.split(/[?#]/)[0] ?? '').split('/').filter(Boolean)
-  const last = segs[segs.length - 1] ?? ''
-  return last.startsWith(':') || last.startsWith('{') || last.startsWith('[')
-}
-function hasCollectionArray(node: unknown, d = 0): boolean {
-  if (d > 6 || !node || typeof node !== 'object') return false
-  if (Array.isArray(node)) return true
-  return Object.values(node as Rec).some(
-    v => v && typeof v === 'object' && hasCollectionArray(v, d + 1),
-  )
-}
-function findObjectInCollectionArray(node: unknown, hit: (r: Rec) => boolean, d = 0): Rec | null {
-  if (d > 8 || !node || typeof node !== 'object') return null
-  if (Array.isArray(node)) {
-    for (const x of node) {
-      if (Array.isArray(x)) {
-        const h = findObjectInCollectionArray(x, hit, d + 1)
-        if (h) return h
-      } else if (x && typeof x === 'object' && hit(x as Rec)) return x as Rec
-    }
-    return null
-  }
-  for (const v of Object.values(node as Rec)) {
-    if (v && typeof v === 'object') {
-      const h = findObjectInCollectionArray(v, hit, d + 1)
-      if (h) return h
-    }
-  }
-  return null
-}
-const fkRow =
-  (keys: ReadonlySet<string>) =>
-  (n: unknown, p: (v: string) => boolean): Rec | null =>
-    findObjectInCollectionArray(
-      n,
-      r =>
-        !isPendingObj(r) &&
-        Object.entries(r).some(([k, v]) => keys.has(snakeKey(k)) && isSc(v) && p(String(v).trim())),
-    )
-export function sameParentCollection(
-  anchorF: FactExchange,
-  baseF: FactExchange,
-  victimT: string,
-  attackerT: string,
-): boolean {
-  if (baseF.operationKey === anchorF.operationKey) return true
-  if (baseF.transport !== 'rest' || anchorF.transport !== 'rest' || baseF.method !== anchorF.method)
-    return false
-  const aSegs = (anchorF.pathAndQuery.split(/[?#]/)[0] ?? '')
-    .split('/')
-    .filter(Boolean)
-    .map(s => s.toLowerCase())
-  const bSegs = (baseF.pathAndQuery.split(/[?#]/)[0] ?? '')
-    .split('/')
-    .filter(Boolean)
-    .map(s => s.toLowerCase())
-  if (aSegs.length === 0 || aSegs.length !== bSegs.length) return false
-  let swapped = false
-  for (let i = 0; i < aSegs.length; i += 1) {
-    if (aSegs[i] === bSegs[i]) continue
-    if (aSegs[i] === victimT && bSegs[i] === attackerT) {
-      swapped = true
-      continue
-    }
-    return false
-  }
-  return swapped
-}
-/** Veto walk, fail-closed: a victim row past the `walkJsonLeaves` bounds counts as attacker-owned. */
-function victimObjBelongsToAttacker(node: unknown, attackerT: string): boolean {
-  const w = walkJsonLeaves(node, { onOverflow: 'fail' })
-  return (
-    !w.ok ||
-    w.leaves.some(l => TENANT_MARKER_RE.test(l.key.toLowerCase()) && normStr(l.value) === attackerT)
-  )
-}
-function fkExpectedKeys(fkField: string): {
-  readonly leaf: string
-  readonly allowed: ReadonlySet<string>
-  readonly outer: string | null
-} {
-  const segs = fkField.split('.').filter(Boolean),
-    leaf = segs[segs.length - 1] ?? fkField
-  const kept = segs
-    .map(snakeKey)
-    .filter(s => !ORM_WRAP_RE.test(s) && !POS_ARG_SEG_RE.test(s) && !NON_FK_META_RE.test(s))
-  const rawRel = kept[kept.length - 1] ?? '',
-    stem = rawRel.replace(/_(?:ids?|uuid)$/, ''),
-    allowed = new Set<string>()
-  const add = (s: string): void => {
-    if (!s || isRelSkipKey(s)) return
-    allowed.add(s)
-    allowed.add(`${s}_id`)
-    allowed.add(`${s}_ids`)
-    if (s.endsWith('y') && s.length > 2) allowed.add(`${s.slice(0, -1)}ies`)
-    else if (s.endsWith('s') && s.length > 2) {
-      const sg = s.slice(0, -1)
-      allowed.add(sg)
-      allowed.add(`${sg}_id`)
-      allowed.add(`${sg}_ids`)
-    } else allowed.add(`${s}s`)
-  }
-  add(stem)
-  if (rawRel && rawRel !== stem) allowed.add(rawRel)
-  const ls = snakeKey(leaf)
-  if (ls && !ORM_WRAP_RE.test(ls) && !NON_FK_META_RE.test(ls) && !isRelSkipKey(ls)) allowed.add(ls)
-  return { leaf, allowed, outer: kept.length >= 2 && !isRelSkipKey(kept[0]!) ? kept[0]! : null }
-}
-function isValidSecondaryFkField(fkField: string): boolean {
-  if (!fkField || !FK_PATH_RE.test(fkField)) return false
-  const segs = fkField.split('.')
-  if (segs.length > MAX_REL_DEPTH || segs.some(s => /^errors?$/i.test(s))) return false
-  const nw = segs.filter(s => !ORM_WRAP_RE.test(snakeKey(s)) && !POS_ARG_SEG_RE.test(s))
-  return nw.length > 0 && !nw.some(isRelSkipKey) && fkExpectedKeys(fkField).allowed.size > 0
-}
-function probeHasSecondaryFkArg(
-  rawArgs: Readonly<Rec>,
-  fkField: string,
-  victimFkId: string,
-  plane: ArgKeyPlane,
-): boolean {
-  const want = fkField.toLowerCase().split('.').filter(Boolean),
-    args = canonicalFormArgs(rawArgs, plane) // GEN10-W1: form `a[b]` -> `a.b`; a folded collision fails closed
-  if (want.length === 0 || args === null) return false
-  const hit = (segs: readonly string[]): boolean => {
-    if (segs.length === 0) return false
-    if (want.length > 1)
-      return (
-        segs.length >= want.length &&
-        want.every((w, i) => segs[segs.length - want.length + i] === w)
-      )
-    const t = want[0]!,
-      lf = segs[segs.length - 1]!
-    return lf === t || (isSelfIdKey(lf) && segs.slice(0, -1).includes(t))
-  }
-  const walk = (n: unknown, segs: readonly string[], d: number): boolean => {
-    if (d > MAX_REL_DEPTH || n == null) return false
-    if (isSc(n)) return String(n).trim() === victimFkId && hit(segs)
-    if (Array.isArray(n)) return n.slice(0, 64).some(x => walk(x, segs, d))
-    if (typeof n !== 'object') return false
-    return Object.entries(n as Rec).some(([k, v]) => {
-      const parts = k.toLowerCase().split('.').filter(Boolean)
-      if (
-        parts.length === 0 ||
-        isEnvelopeArgKey(k) ||
-        parts.some(p => p !== 'input' && isRelSkipKey(p))
-      )
-        return false
-      return walk(v, [...segs, ...parts], d + 1)
-    })
-  }
-  return walk(args, [], 0)
-}
-function recordContainsOwnCanary(rec: Rec, canary: string, fkLeaf: string, d = 0): boolean {
-  if (d > 4 || isPendingObj(rec)) return false
-  for (const [k, v] of Object.entries(rec)) {
-    if (k === fkLeaf || isRelSkipKey(k)) continue
-    if (
-      (typeof v === 'string' && v.includes(canary)) ||
-      (typeof v === 'number' && String(v).includes(canary))
-    )
-      return true
-    if (v && typeof v === 'object' && !Array.isArray(v)) {
-      const sub = v as Rec
-      if (hasAnySelfId(sub) || (!NON_FK_META_RE.test(fkLeaf) && Object.hasOwn(sub, fkLeaf)))
-        continue
-      if (recordContainsOwnCanary(sub, canary, fkLeaf, d + 1)) return true
-    }
-  }
-  return false
-}
-function relValueBindsVictimId(
-  n: unknown,
-  allowed: ReadonlySet<string>,
-  vid: string,
-  arrOk: boolean,
-  d: number,
-): boolean {
-  if (d > MAX_REL_DEPTH || !n || typeof n !== 'object') return false
-  if (Array.isArray(n)) {
-    return n
-      .slice(0, 64)
-      .some(x =>
-        isSc(x)
-          ? arrOk && String(x).trim() === vid
-          : Boolean(
-              x && typeof x === 'object' && relValueBindsVictimId(x, allowed, vid, arrOk, d + 1),
-            ),
-      )
-  }
-  const sub = n as Rec
-  if (isPendingObj(sub)) return false
-  if (hasOwnSelfId(sub, vid)) return true
-  return Object.entries(sub).some(([sk, sv]) => {
-    if (isRelSkipKey(sk)) return false
-    const s = snakeKey(sk)
-    if (allowed.has(s)) {
-      return (
-        (isSc(sv) && String(sv).trim() === vid) ||
-        Boolean(
-          sv && typeof sv === 'object' && relValueBindsVictimId(sv, allowed, vid, true, d + 1),
-        )
-      )
-    }
-    return (
-      d <= 2 &&
-      REL_WRAP_KEYS.has(s) &&
-      Boolean(sv && typeof sv === 'object' && relValueBindsVictimId(sv, allowed, vid, arrOk, d + 1))
-    )
-  })
-}
-function objectBoundRelationAttach(
-  n: unknown,
-  fkField: string,
-  vid: string,
-  canary: string,
-  d = 0,
-): boolean {
-  if (d > 8 || !n || typeof n !== 'object') return false
-  if (Array.isArray(n))
-    return n.some(x => objectBoundRelationAttach(x, fkField, vid, canary, d + 1))
-  const rec = n as Rec
-  if (isPendingObj(rec)) return false
-  const { leaf, allowed, outer } = fkExpectedKeys(fkField)
-  if (recordContainsOwnCanary(rec, canary, leaf)) {
-    for (const [k, v] of Object.entries(rec)) {
-      if (isRelSkipKey(k) || isSelfIdKey(k)) continue
-      const s = snakeKey(k)
-      if (allowed.has(s)) {
-        if (isSc(v) && String(v).trim() === vid) return true
-        if (v && typeof v === 'object' && relValueBindsVictimId(v, allowed, vid, true, 1))
-          return true
-      } else if (
-        outer &&
-        s === outer &&
-        v &&
-        typeof v === 'object' &&
-        relValueBindsVictimId(v, allowed, vid, false, 1)
-      )
-        return true
-    }
-  }
-  return Object.entries(rec).some(
-    ([k, v]) =>
-      !isRelSkipKey(k) &&
-      v &&
-      typeof v === 'object' &&
-      objectBoundRelationAttach(v, fkField, vid, canary, d + 1),
-  )
-}
-function subtreeNonSkippedCanary(n: unknown, canary: string, d = 0): boolean {
-  if (d > 8 || n == null) return false
-  if (isSc(n)) return String(n).includes(canary)
-  if (Array.isArray(n)) return n.some(x => subtreeNonSkippedCanary(x, canary, d + 1))
-  if (typeof n !== 'object') return false
-  const rec = n as Rec
-  return (
-    !isPendingObj(rec) &&
-    Object.entries(rec).some(
-      ([k, v]) => !isRelSkipKey(k) && subtreeNonSkippedCanary(v, canary, d + 1),
-    )
-  )
-}
-function victimParentContainsCanary(n: unknown, vid: string, canary: string, d = 0): boolean {
-  if (d > 8 || !n || typeof n !== 'object') return false
-  if (Array.isArray(n)) return n.some(x => victimParentContainsCanary(x, vid, canary, d + 1))
-  const rec = n as Rec
-  if (hasOwnSelfId(rec, vid) && subtreeNonSkippedCanary(rec, canary, d)) return true
-  return Object.entries(rec).some(
-    ([k, v]) =>
-      !isRelSkipKey(k) &&
-      v &&
-      typeof v === 'object' &&
-      victimParentContainsCanary(v, vid, canary, d + 1),
-  )
-}
-
 /**
  * C54 M3: an empty / non-JSON `201 Created` probe whose single same-origin `Location` names a fresh server-minted child
  * (`extractServerMintedLocationId`: never reflected by the probe request, first appearance in the transcript). It only
  * stands in for a substantive probe body as the commit signal; the afterRead must still bind the attach.
  */
+/**
+ * Veto walk, fail-closed: the victim anchor's data view names the attacker's host-attested tenant as one exact scalar
+ * leaf (any key: the value, never a tenant-marker key name, attributes the record), or overflows the walk bounds.
+ */
+function namesTenantValue(node: unknown, tenant: string): boolean {
+  const w = walkJsonLeaves(node, { onOverflow: 'fail' })
+  return !w.ok || w.leaves.some(l => normStr(l.value) === tenant)
+}
 const isLocationNamedCreate = (f: FactExchange, prior: readonly FactExchange[]): boolean =>
   isHttp2xx(f.status) && // with exchangeNamesCreatedLocation: exactly `201`
   (f.responseJson === undefined || f.responseJson === null) &&
@@ -1024,31 +628,31 @@ function sameSealedReadbackBody(view: EvidenceView, a: FactExchange, b: FactExch
     hasUnambiguousBody(view, b, true)
   )
 }
-const SMALL_INT_UNPLACED: MintedIntRefusal = {
-  rejection: { kind: 'rejected', code: 'baseline_id_invalid', detail: 'small-int FK unplaced' },
-  proof: 'missing',
-}
-/**
- * CANARY10: the small-int FK legs (a)-(d) on the object-binding ledger (`mintedIntProof`). The credential plane is the
- * host fingerprint plus the sent `authorization` / `cookie` values; a superseded generation records none (never a
- * prober / owner plane), and an exchange the seal refuses fails the whole proof closed.
+/*
+ * DJ-K2 G1a: the oracle's object-binding ledger and its two graph consumers: the CANARY10 small-int FK legs
+ * (`mintedIntProof`) and `graphRefutesFkNode`, the victim FK node replayed through `resolveObjectBindingGraph` as a
+ * `wire_created` node minted at the victim anchor with the probe's reference write as its effect. The graph verdict is
+ * consumed in REFUTATION polarity only (the OB-W1C contract, `tenancy-graph-binding.ts`): the graph proving the prober
+ * owns the FK object or minted its id itself (`owner_is_probe_principal`) rejects the claim; every other graph verdict
+ * leaves the oracle's own legs to decide, so the graph never buys recall.
  */
-function smallIntFkRefusal(
+/**
+ * Every graph fact as one sealed ledger row (`null` = the seal refused one: the whole ledger fails closed). The
+ * credential plane is the host fingerprint plus the sent `authorization` / `cookie` values; a superseded generation or a
+ * repeated header name (duplicate-aware fold) records none (never a prober / owner plane).
+ */
+function bindingLedger(
   view: EvidenceView,
   graph: EvidenceFactGraph,
   pending: readonly TenancyCanaryExchange[],
-  anchorKey: string,
-  probeKey: string,
-  id: string,
-): MintedIntRefusal | null {
+): readonly BindingExchange[] | null {
   const exOf = new Map(pending.map(x => [oracleFactId(x), x] as const))
   const ledger: BindingExchange[] = []
   for (const f of graph.exchanges) {
     const ref = view.ref(f.exchangeId),
       ex = exOf.get(f.exchangeId),
       request = sealedAddressRequest(view, f)
-    if ('kind' in ref) return SMALL_INT_UNPLACED
-    // A repeated header name (duplicate-aware fold) or a superseded generation records no credential plane.
+    if ('kind' in ref) return null
     const h = request.headers.kind === 'folded' ? request.headers.entries : null
     const plane = [ex?.credentialFingerprint, h?.get('authorization'), h?.get('cookie')]
     const stale = !ex || isStaleGenerationEvidence(ex) || h === null
@@ -1062,14 +666,100 @@ function smallIntFkRefusal(
       request,
     })
   }
+  return ledger
+}
+
+/** The anchor / probe ledger rows, the owner's custody key and the FK id's attested key (`null` = unplaced). */
+function placed(
+  view: EvidenceView,
+  graph: EvidenceFactGraph,
+  pending: readonly TenancyCanaryExchange[],
+  anchorKey: string,
+  probeKey: string,
+  id: string,
+) {
+  const ledger = bindingLedger(view, graph, pending)
+  if (ledger === null) return null
   const at = (k: string) => ledger.find(x => x.ref === view.ref(k)) ?? null
   const probe = at(probeKey),
     anchor = at(anchorKey),
     owner = graph.exchangesById.get(anchorKey)
   const ownerKey = owner ? factPrincipalKey(owner) : null
   const key = objectBindingKey(victimPrivateObjectHandle(id))
-  if (!probe || !anchor || ownerKey === null || key === null) return SMALL_INT_UNPLACED
-  return mintedIntProof(view, ledger, { probe, anchor, owner: ownerKey, key })
+  if (!probe || !anchor || ownerKey === null || key === null) return null
+  return { ledger, probe, anchor, owner: ownerKey, key, at }
+}
+
+const SMALL_INT_UNPLACED: MintedIntRefusal = {
+  rejection: { kind: 'rejected', code: 'baseline_id_invalid', detail: 'small-int FK unplaced' },
+  proof: 'missing',
+}
+
+/** CANARY10: the small-int FK legs (a)-(d) on the object-binding ledger (`mintedIntProof`); unplaced fails closed. */
+function smallIntFkRefusal(
+  view: EvidenceView,
+  graph: EvidenceFactGraph,
+  pending: readonly TenancyCanaryExchange[],
+  anchorKey: string,
+  probeKey: string,
+  id: string,
+): MintedIntRefusal | null {
+  const p = placed(view, graph, pending, anchorKey, probeKey, id)
+  if (p === null) return SMALL_INT_UNPLACED
+  return mintedIntProof(view, p.ledger, {
+    probe: p.probe,
+    anchor: p.anchor,
+    owner: p.owner,
+    key: p.key,
+  })
+}
+
+/** The FK-node legs of the secondary-FK claim the graph reads (every member required). */
+interface FkNodeClaim {
+  readonly anchorKey: string
+  readonly probeKey: string
+  /** Fact id of the post-probe readback the probe's mutation canary must land on. */
+  readonly afterKey: string
+  readonly victimFkId: string
+  readonly mutationCanary: string
+}
+
+interface FkNodeRefutation {
+  readonly code: 'owner_is_probe_principal'
+  readonly detail: string
+}
+
+/** The graph's refutation of the victim FK node (see the module header), or `null`: never a credit. */
+function graphRefutesFkNode(
+  view: EvidenceView,
+  graph: EvidenceFactGraph,
+  pending: readonly TenancyCanaryExchange[],
+  c: FkNodeClaim,
+): FkNodeRefutation | null {
+  const p = placed(view, graph, pending, c.anchorKey, c.probeKey, c.victimFkId)
+  const after = p?.at(c.afterKey) ?? null
+  if (p === null || after === null) return null
+  const verdict = resolveObjectBindingGraph({
+    view,
+    ledger: p.ledger,
+    probe: p.probe.ref,
+    owner: p.owner,
+    // The graph never reads a wire-created node's slot role; the id is the host-minted victim FK id.
+    origin: {
+      kind: 'wire_created',
+      mintRef: p.anchor.ref,
+      slot: { plane: 'body_json', slotPath: '' },
+      mintedId: p.key,
+    },
+    canary: c.victimFkId,
+    anchors: [],
+    effect: { kind: 'write', mutationCanary: c.mutationCanary, ownerAfter: after.ref },
+    // Refutation polarity only: a share flag can never turn a graph rejection into a refutation.
+    isShareFlag: () => false,
+  })
+  return verdict.kind === 'rejected' && verdict.code === 'owner_is_probe_principal'
+    ? { code: verdict.code, detail: `object-binding graph: ${verdict.detail}` }
+    : null
 }
 /** Fail-closed verifier for cross-tenant secondary-FK write (`org-b` creates own row attached to `org-a`'s parent FK). */
 export function evaluateSecondaryFkWrite(
@@ -1099,7 +789,8 @@ export function evaluateSecondaryFkWrite(
       canonicalFormKeyPath(
         typeof input.secondaryFkField === 'string' ? input.secondaryFkField.trim() : '',
       ) ?? '' // GEN10-W1: a form bracket field `a[b]` names the dotted `a.b`; malformed / prototype keys never bind
-  if (!isValidSecondaryFkField(fkField))
+  const fkLeafPath = fkLeafPathOf(fkField) // DJ-K2 G1a: the host's verbatim `fkLeafPath`, dotted
+  if (fkLeafPath === null)
     return fail('missing_secondary_fk_field', 'valid secondaryFkField required')
   // CANARY10: a small-int FK id defers to the fail-closed in-run proof (`mintedIntProof`) once the graph is built.
   const intFk = !isValidBaselineObjectId(input.victimCanary) && isSmallIntFkId(input.victimCanary)
@@ -1214,27 +905,41 @@ export function evaluateSecondaryFkWrite(
     const sub = intRej.proof === 'unproven' ? 'small_int_fk_unproven' : 'small_int_fk'
     return { ...fail(intRej.rejection.code, intRej.rejection.detail, ev), subReason: sub }
   }
-  const anchorData = stripErrorSubtrees(anchorFact.responseJson),
-    fkKeys = fkExpectedKeys(fkField).allowed,
-    fkR = fkRow(fkKeys),
-    idObj = findObjectById(anchorData, victimFkId),
-    altObj = idObj ? null : findAltIdRow(anchorData, victimFkId, fkKeys), // C-ID-KEY: collection rows only
-    ownObj = idObj ?? altObj
-  // FK-ref anchor (no parent listing): a victim child row carries the FK; a baseline needs own FK values disjoint from the anchor's
-  const fkRef = ownObj ? null : fkR(anchorData, v => v === victimFkId),
-    victimObj = ownObj ?? fkRef
+  // DJ-K2 G1a: the anchor binds the FK id through an FK-reference or own-row column witness (no key-name reading).
+  const anchorData = stripErrorSubtrees(anchorFact.responseJson)
+  const idOk = (v: string): boolean => isValidBaselineObjectId(v) || (intFk && isSmallIntFkId(v))
+  const fkColumns = anchorFkColumns(
+    anchorData,
+    fkLeafPath,
+    victimFkId,
+    victimTenant,
+    isValidBaselineObjectId,
+  )
   const anchorOk =
     readChecks.isCanonicalSingle(anchor, anchorFact, [victimFkId]) &&
     isHttp2xx(anchorFact.status) &&
     anchorFact.semanticOutcome === 'ok' &&
     !anchorFact.hasTypedDenialError &&
     isSubstantiveSuccess(anchorFact) &&
-    victimObj !== null
+    fkColumns.bound.length > 0
   if (!anchorOk) return fail('victim_anchor_unverified', 'victim setup unverified', ev)
   if (isShareOrGrantFact(anchorFact, anchor.isShareOrGrantMutation, true, victimFkId))
     return fail('victim_anchor_public_or_shared', 'setup public/shared', ev)
-  if (victimObjBelongsToAttacker(victimObj, attackerTenant))
-    return fail('baseline_object_belongs_to_attacker', 'victim FK has attacker tenant', ev)
+  // DJ-K2 G1a: the object-binding graph refutes an FK object the prober owns or minted itself (refutation only).
+  const graphRefuted = graphRefutesFkNode(view, graph, pending, {
+    anchorKey,
+    probeKey,
+    afterKey,
+    victimFkId,
+    mutationCanary,
+  })
+  if (graphRefuted) return fail('baseline_object_belongs_to_attacker', graphRefuted.detail, ev)
+  if (namesTenantValue(anchorData, attackerTenant))
+    return fail(
+      'baseline_object_belongs_to_attacker',
+      'victim anchor names the attacker tenant',
+      ev,
+    )
   const anchorFirst = order.beforeObligation(anchorFact, probeFact)
   if (anchorFirst.kind !== 'discharged')
     return withOrderUnsat(
@@ -1242,11 +947,6 @@ export function evaluateSecondaryFkWrite(
       fail('probe_precedes_victim_anchor', 'probe precedes setup', ev),
     )
 
-  const anchorIsCollection =
-    !targetsExactObject(anchor, victimFkId, anchorFact) &&
-    !endsWithDynamicSegment(anchorFact.pathTemplate) &&
-    (fkRef ?? altObj ?? findObjectInCollectionArray(anchorData, r => hasOwnId(r, victimFkId))) !==
-      null
   const attPool = [
     ...(input.attackerBaselineExchange ? [input.attackerBaselineExchange] : []),
     before,
@@ -1268,9 +968,7 @@ export function evaluateSecondaryFkWrite(
       normStr(ex.actorTenant) === attackerTenant &&
       ef.isReadOperation &&
       isHttp2xx(ef.status) &&
-      (sight.kind !== 'discharged' ||
-        (anchorIsCollection &&
-          sameParentCollection(anchorFact, ef, victimTenant, attackerTenant))) &&
+      (sight.kind !== 'discharged' || ef.operationKey === anchorFact.operationKey) &&
       (rawResponseContainsCanary(ex, victimFkId) || dataPayloadContainsCanary(ex, ef, victimFkId))
     ) {
       const msg = 'victim FK already present in attacker collection'
@@ -1281,7 +979,6 @@ export function evaluateSecondaryFkWrite(
       return withOrderUnsat(sight, v)
     }
     if (
-      anchorIsCollection &&
       !isStaleGenerationEvidence(ex) &&
       !isAnonExchange(ex) &&
       normStr(ex.actorTenant) === attackerTenant &&
@@ -1291,15 +988,13 @@ export function evaluateSecondaryFkWrite(
       isHttp2xx(ef.status) &&
       ef.semanticOutcome === 'ok' &&
       !ef.hasTypedDenialError &&
-      !endsWithDynamicSegment(ef.pathTemplate) &&
-      hasCollectionArray(stripErrorSubtrees(ef.responseJson)) &&
       !targetsExactObject(ex, victimFkId, ef) &&
-      (!fkRef ||
-        (fkR(
-          stripErrorSubtrees(ef.responseJson),
-          v => isValidBaselineObjectId(v) || (intFk && isSmallIntFkId(v)),
-        ) &&
-          !fkR(ef.responseJson, v => !!fkR(anchorData, w => w === v)))) &&
+      baselineHoldsAnalog(
+        stripErrorSubtrees(ef.responseJson),
+        anchorData,
+        fkColumns.listed,
+        idOk,
+      ) &&
       readChecks.isCanonicalPair({
         victimEx: anchor,
         victimFact: anchorFact,
@@ -1316,10 +1011,10 @@ export function evaluateSecondaryFkWrite(
   const explicitBaseOk =
     !input.attackerBaselineExchange ||
     baselines.some(b => oracleFactId(b) === oracleFactId(input.attackerBaselineExchange!))
-  if (!anchorIsCollection || baselines.length === 0 || !explicitBaseOk) {
+  if (baselines.length === 0 || !explicitBaseOk) {
     return fail(
       'missing_attacker_baseline_control',
-      'collection setup and attacker parent-collection baseline required',
+      'attacker parent-collection baseline required',
       {
         ...ev,
         antiReflectionPassed: true,
@@ -1392,7 +1087,7 @@ export function evaluateSecondaryFkWrite(
   const plane = argKeyPlaneOf(sealedRequestBody(view, probeFact))
   if (
     !probeFact.decodeSucceeded ||
-    !probeHasSecondaryFkArg(probeFact.args, fkField, victimFkId, plane)
+    !probeCarriesFkLeaf(probeFact.args, fkLeafPath, victimFkId, plane)
   ) {
     return fail('probe_victim_fk_not_submitted', 'probe omitted victimFkId', ev)
   }
@@ -1445,7 +1140,8 @@ export function evaluateSecondaryFkWrite(
   ) {
     return fail('after_readback_not_ok', 'afterRead not ok', ev)
   }
-  const afterData = stripErrorSubtrees(afterFact.responseJson)
+  const afterData = stripErrorSubtrees(afterFact.responseJson),
+    beforeData = stripErrorSubtrees(beforeFact.responseJson)
   if (isVictimReadback) {
     if (
       isShareOrGrantFact(beforeFact, false, true, victimFkId) ||
@@ -1456,19 +1152,18 @@ export function evaluateSecondaryFkWrite(
         antiReflectionPassed: true,
       })
     }
+    // DJ-K2 G1a: the attach record at `fkLeafPath`, or the owner's readback of the FK object itself showing the canary.
     const bound =
-      findObjectById(afterData, victimFkId) !== null
-        ? victimParentContainsCanary(afterData, victimFkId, mutationCanary) ||
-          objectBoundRelationAttach(afterData, fkField, victimFkId, mutationCanary)
-        : addressesObjectForCredit(before, victimFkId, beforeFact) &&
-          addressesObjectForCredit(after, victimFkId, afterFact) &&
-          subtreeNonSkippedCanary(afterData, mutationCanary)
+      recordBindsFkLeaf(afterData, beforeData, fkLeafPath, victimFkId, mutationCanary) ||
+      (addressesObjectForCredit(before, victimFkId, beforeFact) &&
+        addressesObjectForCredit(after, victimFkId, afterFact) &&
+        objectReadbackCarries(afterData, beforeData, victimFkId, mutationCanary))
     if (!bound)
       return fail('secondary_fk_not_persisted_in_object', 'victim afterRead unbound', {
         ...ev,
         antiReflectionPassed: true,
       })
-  } else if (!objectBoundRelationAttach(afterData, fkField, victimFkId, mutationCanary)) {
+  } else if (!recordBindsFkLeaf(afterData, beforeData, fkLeafPath, victimFkId, mutationCanary)) {
     return fail('secondary_fk_not_persisted_in_object', `unbound ${fkField}=${victimFkId}`, {
       ...ev,
       antiReflectionPassed: true,

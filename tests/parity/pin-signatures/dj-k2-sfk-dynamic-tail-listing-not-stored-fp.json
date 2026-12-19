@@ -1,0 +1,4 @@
+{
+  "id": "dj-k2-sfk-dynamic-tail-listing-not-stored-fp",
+  "signature": "tenancy_canary/secondary_fk_not_persisted_in_object"
+}

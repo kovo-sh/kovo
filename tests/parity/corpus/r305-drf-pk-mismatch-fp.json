@@ -7,7 +7,8 @@
     "files": [
       "src/server/kernel/oracles/tenancy-canary.ts",
       "src/server/kernel/oracles/tenancy-context-swap.ts",
-      "src/server/kernel/oracles/tenancy-created-id.ts"
+      "src/server/kernel/oracles/tenancy-created-id.ts",
+      "src/server/kernel/support/tenancy-record-id-keys.ts"
     ],
     "classes": [
       "bola",

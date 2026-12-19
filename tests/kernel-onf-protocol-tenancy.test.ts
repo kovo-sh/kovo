@@ -474,22 +474,31 @@ test('3. Nested secondary-FK (relation_attach, depth <= 6): GraphQL/Action/join-
   assert.equal(tpNested.confirmed, true, tpNested.reason)
   assert.equal(tpNested.transport, 'graphql')
 
-  // TP 3b: Join-array input & nested relation array readback confirms.
+  // TP 3b: Join-array input & nested relation array readback confirms (DJ-K2: the readback relation key is the
+  // probe's own `team` path segment; a plural-only `teams` readback needs English morphology and stays unbound).
   const pJoin = tex({
     exchangeId: 'p_join', seq: 4, method: 'POST', path: '/api/tasks', ...ownerB, status: 201,
     requestBody: { input: { title: MUT_CANARY, links: [{ team: { connect: { id: VICTIM_ID } } }] } },
-    responseJson: { id: 'task_b1', title: MUT_CANARY, teams: [{ id: VICTIM_ID }] },
+    responseJson: { id: 'task_b1', title: MUT_CANARY, team: [{ id: VICTIM_ID }] },
   })
   const bRest = tex({ exchangeId: 'b_r', seq: 3, method: 'GET', path: '/api/tasks', ...ownerB, responseJson: { tasks: [] } })
   const aJoin = tex({
     exchangeId: 'a_r', seq: 5, method: 'GET', path: '/api/tasks', ...ownerB,
-    responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY, teams: [{ id: VICTIM_ID }] }] },
+    responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY, team: [{ id: VICTIM_ID }] }] },
   })
   const anonRest = tex({ exchangeId: 'an_r', seq: 6, method: 'POST', path: '/api/tasks', status: 401, requestBody: { title: 'x' }, responseJson: { error: 'auth' } })
   const tpJoin = evaluateTenancyCanary(base({
     secondaryFkField: 'team.connect.id', beforeReadExchange: bRest, probeExchange: pJoin, afterReadExchange: aJoin, anonExchanges: [anonRest],
   }))
   assert.equal(tpJoin.confirmed, true, tpJoin.reason)
+  const pluralOnly = tex({
+    ...aJoin,
+    responseJson: { tasks: [{ id: 'task_b1', title: MUT_CANARY, teams: [{ id: VICTIM_ID }] }] },
+  })
+  assert.equal(evaluateTenancyCanary(base({
+    secondaryFkField: 'team.connect.id', beforeReadExchange: bRest, probeExchange: pJoin, afterReadExchange: pluralOnly,
+    anonExchanges: [anonRest],
+  })).rejectedBy, 'secondary_fk_not_persisted_in_object')
 
   // TP 3c: Next.js Server Action nested `connect` write probe confirms.
   const naHdrs = { 'next-action': ACTION_WRITE, 'content-type': 'text/plain;charset=UTF-8' }

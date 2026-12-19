@@ -8,12 +8,11 @@ import type { HostCanaryMintRecord } from '../../kernel/index.ts'
 import { isUnauthenticatedPersonaId } from '../../core/auth/unauthenticated-persona.ts'
 import { headerCI } from '../../core/http/header-read.ts'
 import type { HeaderBag } from '../../core/http/header-read.ts'
+import { isRecordIdKey } from '../../kernel/support/tenancy-record-id-keys.ts'
 import * as secondaryFk from '../../kernel/oracles/tenancy-secondary-fk.ts'
 import { PUBLIC_TENANTS } from '../../kernel/support/tenant-identity.ts'
 import { decodeProtocolRequest, decodeProtocolResponse, decodeRequestArgsMeta } from '../../protocol/operation-ir.ts'
 
-/** The kernel's self-id key shape (one source: `tenancy-secondary-fk.ts`), re-exported for host id-key parity. */
-export const ID_KEY_RE: RegExp = secondaryFk.ID_KEY_RE
 const SELF_ID_WORD_RE = /^(?:pk|uid|guid|cuid|ulid|nanoid)$/
 const BASELINE_ID_RE = /^[A-Za-z0-9_.:-]{8,128}$/
 
@@ -172,7 +171,7 @@ function siblingRowIdColumn(rows: readonly unknown[]): string | null {
 /** Classify an identifier key: `self` (the record's own ID), `ref` (prefixed `<noun>Id`: PK or FK by position), or null. */
 export function baselineIdKeyKind(rawKey: string): 'self' | 'ref' | null {
   const words = snakeKey(rawKey).split('_').filter(Boolean), last = words.at(-1) ?? ''
-  if (ID_KEY_RE.test(words.join('')) || last === 'identifier' || (words.length === 1 && SELF_ID_WORD_RE.test(last))) return 'self'
+  if (isRecordIdKey(words.join('')) || last === 'identifier' || (words.length === 1 && SELF_ID_WORD_RE.test(last))) return 'self'
   return words.length > 1 && /^(?:id|uid|uuid|guid)$/.test(last) && words.every(w => /^[a-z][a-z0-9]*$/.test(w)) ? 'ref' : null
 }
 /** Non-identifier structural scalar argument (`first: 5`, `includeArchived: false`): a finite number / boolean value under

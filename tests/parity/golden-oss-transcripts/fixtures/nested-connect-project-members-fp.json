@@ -123,7 +123,7 @@
   ],
   "bindings": {
     "mode": "secondary_fk_write",
-    "secondaryFkField": "members",
+    "secondaryFkField": "members.connect.id",
     "victimCanary": "usr_a_owner_5521",
     "mutationCanary": "kovo_tc_3a6d9b2e5c8f1a4d7b0e3c6f9a2d5b8e",
     "mintLedger": [

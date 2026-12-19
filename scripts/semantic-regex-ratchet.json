@@ -449,7 +449,7 @@
     "kernel/oracles/intra-tenant-rbac-helpers.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/oracles/intra-tenant-rbac.ts": {"NO-SEMANTIC-REGEX": 2},
     "kernel/oracles/tenancy-canary.ts": {"NO-SEMANTIC-REGEX": 1},
-    "kernel/oracles/tenancy-secondary-fk.ts": {"NO-SEMANTIC-REGEX": 1},
+    "kernel/oracles/tenancy-peer-binding.ts": {"NO-SEMANTIC-REGEX": 1},
     "kernel/oracles/tenancy-visibility.ts": {"NO-SEMANTIC-REGEX": 2, "NO-SEMANTIC-WORDLIST-MATCHER": 1},
     "kernel/support/conversion-guards.ts": {"NO-SEMANTIC-REGEX": 3},
     "kernel/support/stale-privilege-guard.ts": {"NO-SEMANTIC-REGEX": 1},
