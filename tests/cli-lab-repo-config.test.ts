@@ -30,7 +30,10 @@ function fixture(t: test.TestContext, files: Record<string, string> = {}) {
   t.after(() => rmSync(user, { recursive: true, force: true }))
   const repo = join(user, 'shop')
   mkdirSync(join(repo, '.kovo'), { recursive: true })
-  const all = { '.kovo/lab.compose.yml': 'services:\n  web:\n    build: ..\n    env_file: .env\n', ...files }
+  const all = {
+    '.kovo/lab.compose.yml': 'services:\n  web:\n    build: ..\n    env_file: .env\n',
+    ...files,
+  }
   for (const [rel, body] of Object.entries(all)) {
     mkdirSync(join(repo, ...rel.split('/').slice(0, -1)), { recursive: true })
     writeFileSync(join(repo, ...rel.split('/')), body)
@@ -63,15 +66,18 @@ function fakeEngine(m: unknown, compose: (rest: string[]) => Res | undefined = (
       if (custom) return custom
       if (rest[0] === 'config') return ok(JSON.stringify(m))
       if (rest[0] === 'build' || rest[0] === 'up') return ok()
-      if (rest[0] === 'ps') return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
+      if (rest[0] === 'ps')
+        return ok(JSON.stringify({ Service: 'web', State: 'running', Health: '' }))
       return assert.fail(`unexpected compose ${rest.join(' ')}`)
     },
     docker: async (args: string[], options?: { input?: Buffer }) => {
       if (options?.input) tars.push(options.input)
       const cmd = args.join(' ')
       if (cmd.startsWith('ps -q --filter')) return ok(`${KOVO_ID}\n`)
-      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`) return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
-      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`) return ok('{"kovo_default":{}}\n')
+      if (cmd === `inspect --format {{json .Config.Env}} ${KOVO_ID}`)
+        return ok('["KOVO_ALLOW_LOCAL_LAB=1"]\n')
+      if (cmd === `inspect --format {{json .NetworkSettings.Networks}} ${KOVO_ID}`)
+        return ok('{"kovo_default":{}}\n')
       if (args[0] === 'exec' && args[2] === 'node') return ok('200\n')
       if (args[0] === 'exec' && args[2] === 'id') return ok('10001\n')
       if (args[0] === 'network' || args[0] === 'cp' || args[0] === 'exec') return ok()
@@ -81,9 +87,18 @@ function fakeEngine(m: unknown, compose: (rest: string[]) => Res | undefined = (
   return { engine, calls, tars }
 }
 
-function boot(f: ReturnType<typeof fixture>, engine: unknown, git: (args: string[]) => Promise<Res> = noGit) {
+function boot(
+  f: ReturnType<typeof fixture>,
+  engine: unknown,
+  git: (args: string[]) => Promise<Res> = noGit,
+) {
   return lab.labBoot(
-    { cwd: f.repo, now: () => 0, sleep: async () => {}, runner: async (_cmd: string, args: string[]) => git(args) },
+    {
+      cwd: f.repo,
+      now: () => 0,
+      sleep: async () => {},
+      runner: async (_cmd: string, args: string[]) => git(args),
+    },
     {
       repo: f.repo,
       labRoot: f.repo,
@@ -91,7 +106,8 @@ function boot(f: ReturnType<typeof fixture>, engine: unknown, git: (args: string
       service: null,
       port: null,
       engine,
-      rpc: async (name: string) => (name === 'createProject' ? { id: PROJECT_ID } : assert.fail(name)),
+      rpc: async (name: string) =>
+        name === 'createProject' ? { id: PROJECT_ID } : assert.fail(name),
       home: f.home,
       enableLocalLab: async () => assert.fail('consent already given'),
       onProgress: () => {},
@@ -103,7 +119,7 @@ function boot(f: ReturnType<typeof fixture>, engine: unknown, git: (args: string
 /** Entry names of a ustar stream (short names only, enough for these fixtures). */
 const tarNames = (buf: Buffer) => {
   const names: string[] = []
-  for (let at = 0; at + 512 <= buf.length; ) {
+  for (let at = 0; at + 512 <= buf.length;) {
     const header = buf.subarray(at, at + 512)
     if (header.every(b => b === 0)) break
     names.push(header.subarray(0, 100).toString('latin1').replace(/\0.*$/s, ''))
@@ -128,19 +144,30 @@ test('lab boot writes .kovo/.gitignore with .env, appends to one without it, and
 })
 
 test('.kovo/.env reaches compose as the last --env-file but never the code snapshot', async t => {
-  const f = fixture(t, { '.env': 'PORT=3000\n', '.kovo/.env': `STRIPE_SECRET_KEY=${SECRET}\n`, 'src/app.js': '1\n' })
+  const f = fixture(t, {
+    '.env': 'PORT=3000\n',
+    '.kovo/.env': `STRIPE_SECRET_KEY=${SECRET}\n`,
+    'src/app.js': '1\n',
+  })
   const { engine, calls, tars } = fakeEngine(model(f.repo, f.project))
   const result = await boot(f, engine)
   assert.equal(result.kind, 'ready')
   const head = calls[0].slice(0, calls[0].indexOf('config'))
-  assert.deepEqual(head.slice(4), ['--env-file', join(f.repo, '.env'), '--env-file', join(f.repo, '.kovo', '.env')])
+  assert.deepEqual(head.slice(4), [
+    '--env-file',
+    join(f.repo, '.env'),
+    '--env-file',
+    join(f.repo, '.kovo', '.env'),
+  ])
   const names = tarNames(tars[0])
   assert.ok(names.includes('shop/.kovo/lab.compose.yml') && names.includes('shop/.kovo/.gitignore'))
   assert.ok(!names.some(n => n.endsWith('.kovo/.env')), 'the snapshot drops .kovo/.env')
   assert.ok(!tars[0].includes(SECRET), 'no secret byte in the tar')
 
   mkdirSync(join(f.repo, '.git'))
-  const listed = await copy.listRepoFiles(f.repo, async () => ok('.kovo/.env\0.kovo/lab.compose.yml\0src/app.js\0'))
+  const listed = await copy.listRepoFiles(f.repo, async () =>
+    ok('.kovo/.env\0.kovo/lab.compose.yml\0src/app.js\0'),
+  )
   assert.deepEqual(listed, { kind: 'files', files: ['.kovo/lab.compose.yml', 'src/app.js'] })
 })
 
@@ -154,7 +181,10 @@ test('lab boot refuses a committable .kovo file holding a .kovo/.env value, nami
   assert.equal(result.kind, 'failed')
   assert.equal(result.stage, 'validate')
   assert.equal(result.fixBy, 'compose_file')
-  assert.match(result.hint, /\.kovo\/seed\.sql contains the value of STRIPE_SECRET_KEY from \.kovo\/\.env/)
+  assert.match(
+    result.hint,
+    /\.kovo\/seed\.sql contains the value of STRIPE_SECRET_KEY from \.kovo\/\.env/,
+  )
   assert.ok(!JSON.stringify(result).includes(SECRET))
   assert.equal(calls.length, 0, 'nothing reaches the engine')
 })
@@ -168,11 +198,29 @@ test('lab boot only checks what git would commit, and refuses a tracked .kovo/.e
     return ok(stdout)
   }
   // scratch.txt is gitignored: not committable, so not a leak.
-  const clean = await boot(f, fakeEngine(model(f.repo, f.project)).engine, listing('.kovo/lab.compose.yml\0.kovo/.gitignore\0'))
+  const clean = await boot(
+    f,
+    fakeEngine(model(f.repo, f.project)).engine,
+    listing('.kovo/lab.compose.yml\0.kovo/.gitignore\0'),
+  )
   assert.equal(clean.kind, 'ready')
-  assert.deepEqual(gitArgs[0], ['-C', f.repo, 'ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.kovo'])
+  assert.deepEqual(gitArgs[0], [
+    '-C',
+    f.repo,
+    'ls-files',
+    '-z',
+    '--cached',
+    '--others',
+    '--exclude-standard',
+    '--',
+    '.kovo',
+  ])
 
-  const tracked = await boot(f, fakeEngine(model(f.repo, f.project)).engine, listing('.kovo/.env\0.kovo/lab.compose.yml\0'))
+  const tracked = await boot(
+    f,
+    fakeEngine(model(f.repo, f.project)).engine,
+    listing('.kovo/.env\0.kovo/lab.compose.yml\0'),
+  )
   assert.equal(tracked.kind, 'failed')
   assert.match(tracked.hint, /git tracks \.kovo\/\.env.*git rm --cached \.kovo\/\.env/)
 })
@@ -181,18 +229,29 @@ test('failure log tails and hints carry no .kovo/.env value', async t => {
   const f = fixture(t, { '.kovo/.env': `STRIPE_SECRET_KEY=${SECRET}\n` })
   const m = model(f.repo, f.project)
   const { engine } = fakeEngine(m, rest =>
-    rest[0] === 'build' ? { code: 1, stdout: '', stderr: `step 3: curl -u ${SECRET}: failed\n` } : undefined,
+    rest[0] === 'build'
+      ? { code: 1, stdout: '', stderr: `step 3: curl -u ${SECRET}: failed\n` }
+      : undefined,
   )
   const result = await boot(f, engine)
   assert.equal(result.stage, 'build')
   assert.ok(!JSON.stringify(result).includes(SECRET))
-  assert.ok(result.services[0].logTail.some((l: string) => l.includes('[STRIPE_SECRET_KEY from .kovo/.env]')))
+  assert.ok(
+    result.services[0].logTail.some((l: string) =>
+      l.includes('[STRIPE_SECRET_KEY from .kovo/.env]'),
+    ),
+  )
 })
 
 const SEED_OK = {
   tokens: { lab_token: { login: 'alice', scopes: ['repo'] } },
   github: { port: 4001, baseUrl: 'http://emulate:4001', strict_scopes: true },
-  stripe: { port: 4009, baseUrl: 'http://emulate:4009', strict_scopes: true, api_keys: ['sk_test_emulated'] },
+  stripe: {
+    port: 4009,
+    baseUrl: 'http://emulate:4009',
+    strict_scopes: true,
+    api_keys: ['sk_test_emulated'],
+  },
 }
 
 function emulateService(repo: string, command: string[], mount = true) {
@@ -201,30 +260,65 @@ function emulateService(repo: string, command: string[], mount = true) {
     command,
     networks: { default: null },
     volumes: mount
-      ? [{ type: 'bind', source: join(repo, '.kovo', 'emulate.config.json'), target: '/cfg/seed.json', read_only: true }]
+      ? [
+          {
+            type: 'bind',
+            source: join(repo, '.kovo', 'emulate.config.json'),
+            target: '/cfg/seed.json',
+            read_only: true,
+          },
+        ]
       : [],
   }
 }
-const GOOD_COMMAND = ['start', '--host', '0.0.0.0', '--seed', '/cfg/seed.json', '--service', 'github,stripe']
+const GOOD_COMMAND = [
+  'start',
+  '--host',
+  '0.0.0.0',
+  '--seed',
+  '/cfg/seed.json',
+  '--service',
+  'github,stripe',
+]
 
 test('Emulate: a strict seed passes; a service without strict_scopes, stripe without api_keys, or a missing one is refused', t => {
   const f = fixture(t, { '.kovo/emulate.config.json': JSON.stringify(SEED_OK) })
-  const check = (svc: unknown) => emulate.emulateSeedViolations({ services: { mock: svc } }, { root: f.repo, hostRoot: f.repo, text: '' })
+  const check = (svc: unknown) =>
+    emulate.emulateSeedViolations(
+      { services: { mock: svc } },
+      { root: f.repo, hostRoot: f.repo, text: '' },
+    )
   assert.deepEqual(check(emulateService(f.repo, GOOD_COMMAND)), [])
 
-  const loose = { ...SEED_OK, github: { ...SEED_OK.github, strict_scopes: false }, stripe: { ...SEED_OK.stripe, api_keys: [] } }
+  const loose = {
+    ...SEED_OK,
+    github: { ...SEED_OK.github, strict_scopes: false },
+    stripe: { ...SEED_OK.stripe, api_keys: [] },
+  }
   writeFileSync(join(f.repo, '.kovo', 'emulate.config.json'), JSON.stringify(loose))
   assert.deepEqual(
-    check(emulateService(f.repo, [...GOOD_COMMAND.slice(0, -1), 'github,stripe,slack'])).map((v: any) => v.path),
-    ['.kovo/emulate.config.json github.strict_scopes', '.kovo/emulate.config.json slack', '.kovo/emulate.config.json stripe.api_keys'],
+    check(emulateService(f.repo, [...GOOD_COMMAND.slice(0, -1), 'github,stripe,slack'])).map(
+      (v: any) => v.path,
+    ),
+    [
+      '.kovo/emulate.config.json github.strict_scopes',
+      '.kovo/emulate.config.json slack',
+      '.kovo/emulate.config.json stripe.api_keys',
+    ],
   )
 })
 
 test('Emulate: the command must listen on 0.0.0.0, name its services and read the read-only JSON seed', t => {
   const f = fixture(t, { '.kovo/emulate.config.json': JSON.stringify(SEED_OK) })
   const check = (svc: unknown) =>
-    emulate.emulateSeedViolations({ services: { emulate: svc } }, { root: f.repo, hostRoot: f.repo, text: '' })
-  const problems = check({ ...emulateService(f.repo, ['start', '--seed', '/cfg/seed.json']), build: undefined })
+    emulate.emulateSeedViolations(
+      { services: { emulate: svc } },
+      { root: f.repo, hostRoot: f.repo, text: '' },
+    )
+  const problems = check({
+    ...emulateService(f.repo, ['start', '--seed', '/cfg/seed.json']),
+    build: undefined,
+  })
   assert.deepEqual(
     problems.map((v: any) => v.problem),
     [
@@ -233,15 +327,23 @@ test('Emulate: the command must listen on 0.0.0.0, name its services and read th
     ],
   )
   const yamlSeed = check(emulateService(f.repo, GOOD_COMMAND, false))
-  assert.equal(yamlSeed[0].problem, 'does not seed Emulate from .kovo/emulate.config.json mounted read-only')
+  assert.equal(
+    yamlSeed[0].problem,
+    'does not seed Emulate from .kovo/emulate.config.json mounted read-only',
+  )
   rmSync(join(f.repo, '.kovo', 'emulate.config.json'))
-  assert.equal(check(emulateService(f.repo, GOOD_COMMAND))[0].problem, '.kovo/emulate.config.json does not exist')
+  assert.equal(
+    check(emulateService(f.repo, GOOD_COMMAND))[0].problem,
+    '.kovo/emulate.config.json does not exist',
+  )
 })
 
 test('lab boot refuses a permissive Emulate seed before building anything', async t => {
   const loose = { github: { ...SEED_OK.github, strict_scopes: false } }
   const f = fixture(t, { '.kovo/emulate.config.json': JSON.stringify(loose) })
-  const m = model(f.repo, f.project, { emulate: emulateService(f.repo, [...GOOD_COMMAND.slice(0, -1), 'github']) })
+  const m = model(f.repo, f.project, {
+    emulate: emulateService(f.repo, [...GOOD_COMMAND.slice(0, -1), 'github']),
+  })
   const { engine, calls } = fakeEngine(m)
   const result = await boot(f, engine)
   assert.equal(result.kind, 'failed')
@@ -255,15 +357,23 @@ test('.kovo/lab.json external services reach the ready result; a non-test mode o
   const services = [{ name: 'Maps', host: 'Maps.Example.com', mode: 'test' }]
   const f = fixture(t, { '.kovo/lab.json': JSON.stringify({ externalServices: services }) })
   const ready = await boot(f, fakeEngine(model(f.repo, f.project)).engine)
-  assert.deepEqual(ready.externalServices, [{ name: 'Maps', host: 'maps.example.com', mode: 'test' }])
+  assert.deepEqual(ready.externalServices, [
+    { name: 'Maps', host: 'maps.example.com', mode: 'test' },
+  ])
 
-  for (const bad of [{ ...services[0], mode: 'live' }, { ...services[0], host: 'https://maps.example.com/v1' }]) {
+  for (const bad of [
+    { ...services[0], mode: 'live' },
+    { ...services[0], host: 'https://maps.example.com/v1' },
+  ]) {
     writeFileSync(join(f.repo, '.kovo', 'lab.json'), JSON.stringify({ externalServices: [bad] }))
     const refused = await boot(f, fakeEngine(model(f.repo, f.project)).engine)
     assert.equal(refused.kind, 'failed')
     assert.match(refused.hint, /^\.kovo\/lab\.json externalServices\[0\]/)
   }
-  assert.deepEqual(config.readLabManifest(fixture(t).repo), { kind: 'manifest', externalServices: [] })
+  assert.deepEqual(config.readLabManifest(fixture(t).repo), {
+    kind: 'manifest',
+    externalServices: [],
+  })
 })
 
 test('install guide: secrets only in .kovo/.env, the external-services ladder, Emulate strict scopes, ask before committing', () => {
@@ -275,7 +385,7 @@ test('install guide: secrets only in .kovo/.env, the external-services ladder, E
     'writes `.kovo/.gitignore` with a `.env` line if it has none',
     'contains a value from `.kovo/.env`',
     '`git rm --cached .kovo/.env`',
-    '**Sign-in and email: Kovo\'s own fakes.**',
+    "**Sign-in and email: Kovo's own fakes.**",
     'issuer\n   `http://mock-idp:8080`',
     'SMTP `mock-smtp:2525`',
     'one fake per service',
