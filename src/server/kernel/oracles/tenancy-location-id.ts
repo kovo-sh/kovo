@@ -22,6 +22,7 @@
  */
 import type { EvidenceView } from '../evidence-view/types.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
+import type { RecordedRequest } from '../support/evidence-binding.ts'
 import type { SightingExchange } from '../support/first-sight.ts'
 import {
   exchangeIsPostRedirectGet,
@@ -120,13 +121,17 @@ export function idSeenBefore(
     }
   })
 }
+/** The client-authored request planes of `r` beyond its path: the query string, the raw body and its parsed JSON. */
+function clientSentPlanes(r: RecordedRequest, b: SealedBodies): (string | null)[] {
+  const q = r.pathAndQuery.indexOf('?')
+  return [q < 0 ? '' : r.pathAndQuery.slice(q), ...requestPlanes(r, b).slice(1, 3)]
+}
 /** `sibling_create` custody of {@link idSeenBefore} for one earlier exchange `p`. */
 function collectionMemberSeen(p: FactExchange, id: string, collection: string): boolean {
   const member: Contains = (hay, needle) =>
       pathSegmentContains(hay, `${collection.toLowerCase()}/${needle}`),
     b = sealedBodies(p),
-    q = p.pathAndQuery.indexOf('?'),
-    clientSent = [q < 0 ? '' : p.pathAndQuery.slice(q), ...requestPlanes(p, b).slice(1, 3)]
+    clientSent = clientSentPlanes(p, b)
   return (
     exchangeMentions(p, id, 'all', member) ||
     mentions([...resolvedTargets(p, b), ...baseRelativeTargets(b, collection)], id, member) ||
