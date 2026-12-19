@@ -352,8 +352,14 @@ describe('(a) real host OOB custody for kovo.mint("oobCanary")', () => {
 
   it('T6: compiled two-step create -> trigger with live + inert carriers confirms on a vulnerable target', async () => {
     const script = twoStepScript()
-    assert.match(script, /oobControlCreated = [^\n]*kovo\.bind\(\{ control: [^\n]*\n[^\n]*kovo\.bind\(\{ afterRead: /)
-    assert.match(script, /oobProbeCreated = \(await kovo\.diff\(\{ probe: [^\n]*\n[^\n]*kovo\.bind\(\{ afterRead: /)
+    assert.match(
+      script,
+      /oobControlCreated = [^\n]*kovo\.bind\(\{ control: [^\n]*\n[^\n]*kovo\.bind\(\{ afterRead: /,
+    )
+    assert.match(
+      script,
+      /oobProbeCreated = \(await kovo\.diff\(\{ probe: [^\n]*\n[^\n]*kovo\.bind\(\{ afterRead: /,
+    )
     const { outcome, factLog } = await proveOob(
       'oob-two-step-vuln',
       'vulnerable',

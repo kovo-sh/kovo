@@ -36,7 +36,8 @@ const specOf = (family: string): V8FamilyOracleSpec => {
   return spec
 }
 
-const get = (role: string): string => `kovo.bind({ ${role}: await kovo.http('alice', '/fixture-a/x') })`
+const get = (role: string): string =>
+  `kovo.bind({ ${role}: await kovo.http('alice', '/fixture-a/x') })`
 
 describe('v8 family registry contracts', () => {
   it('declare control + probe role fields among the required roles of every sub-rule', () => {

@@ -346,7 +346,8 @@ describe('protocol_state settlement (role-tagged host arms -> evaluateProtocolSt
   it('authority_twin_mass_assign: capability bracket alone rejects (premise missing); allow-list clean twin rejects', async () => {
     const patch = (json: string, role: string) =>
       `kovo.bind({ ${role}: await kovo.http('member', { method: 'PATCH', url: kovo.args.base + '/account', json: ${json} }) })`
-    const get = (path: string, role: string) => `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '${path}') })`
+    const get = (path: string, role: string) =>
+      `kovo.bind({ ${role}: await kovo.http('member', kovo.args.base + '${path}') })`
     const s = [
       `await kovo.http('member', kovo.args.base + '/account/reset', { method: 'POST', json: {} })`,
       get('/account', 'beforeRead'),

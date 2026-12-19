@@ -423,7 +423,8 @@ describe('protocol_state settlement v2 (vuln confirms, clean twin rejects)', () 
   })
 
   // RACE-FRESH-STATE-FP / RACE-ENDPOINT-ATTRIBUTION: every mixed_op_race run registers on its own served invite.
-  const SERIAL_PAIR = 'kovo.bind({ serial: [await kovo.http(spec())] })\n      kovo.bind({ serial: [await kovo.http(spec())] })'
+  const SERIAL_PAIR =
+    'kovo.bind({ serial: [await kovo.http(spec())] })\n      kovo.bind({ serial: [await kovo.http(spec())] })'
   const inviteRun = (role: 'parallel' | 'serial', reuseSpent: boolean) => `
     {
       const fresh = await kovo.http('member', kovo.args.base + '/invites', { method: 'POST', json: {} })

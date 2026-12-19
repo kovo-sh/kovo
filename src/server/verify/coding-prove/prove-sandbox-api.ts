@@ -316,7 +316,8 @@ function normalizeHttpArgs(scriptArgs: unknown[], byteBodies: boolean): Normaliz
     throw misuse('persona must be a non-empty string')
   }
   const raw = urlFromPathAlias(shaped)
-  if (Object.hasOwn(raw, 'role')) throw misuse('no role option: slots are kovo.diff arms or kovo.bind({ <slot>: res })')
+  if (Object.hasOwn(raw, 'role'))
+    throw misuse('no role option: slots are kovo.diff arms or kovo.bind({ <slot>: res })')
   const unknownKeys = Object.keys(raw).filter(k => !KOVO_HTTP_OPTION_KEYS.has(k))
   if (unknownKeys.length > 0) throw misuse(`unknown option key(s): ${unknownKeys.join(', ')}`)
   const rawUrl = raw['url']

@@ -227,7 +227,10 @@ describe('pure SDK v2 live renders', () => {
       ['await kovo.http(a.id, url, { json: {}, role })', shorthand],
       ["a role:'probe' read", ["role:'<slot>' prose"]],
       ["await kovo.http(a.id, url, { role: 'probe' })", longhand],
-      ["await kovo.http(a.id, { url, method: 'POST', json: { n: 1 }, role:  \"control\" })", longhand],
+      [
+        'await kovo.http(a.id, { url, method: \'POST\', json: { n: 1 }, role:  "control" })',
+        longhand,
+      ],
       ["await kovo.http({ persona: a.id, url,\n  role: 'afterRead' })", longhand],
       ["const out = await kovo.ws(a.id, { url: '/ws', messages: [m], role: 'probe' })", longhand],
       ["await jar.fetch('/login', { method: 'POST', role: 'probe' })", longhand],

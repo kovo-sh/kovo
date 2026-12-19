@@ -249,7 +249,10 @@ test('lead reads handlers, probes control vs. variant, proves once, and folds th
     control: 'kovo.bind({ control: ',
   }
   for (const [role, spelling] of Object.entries(slot)) assert.ok(script.includes(spelling), role)
-  assert.ok(script.indexOf(slot.victimSetup) < script.indexOf(slot.probe), 'victim seeds before the probe')
+  assert.ok(
+    script.indexOf(slot.victimSetup) < script.indexOf(slot.probe),
+    'victim seeds before the probe',
+  )
   assert.ok(script.includes("kovo.mint('victimCanary')"))
   // B10a: probe + control address the adopted note id, never the notes collection (anon-only control is unscoped).
   assert.ok(script.includes("const note = notes + '/' + r.json().id"), script)

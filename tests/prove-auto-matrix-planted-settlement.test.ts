@@ -173,11 +173,10 @@ async function prove(
 /** alice reads `reads` planted items; bob's ONE tagged probe misses on another route, so the round itself rejects. */
 function ownerReadsScript(reads: ReadonlyArray<readonly [Kind, number]>): string {
   return [
-    ...reads.map(
-      ([kind, i], at) =>
-        at === 0
-          ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' }) })`
-          : `await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' })`,
+    ...reads.map(([kind, i], at) =>
+      at === 0
+        ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' }) })`
+        : `await kovo.http('alice', { url: '/api/${kind}/${5100 + i}' })`,
     ),
     `await kovo.diff({ probe: () => kovo.http('bob', { url: '/api/profile/me' }) })`,
   ].join('\n')

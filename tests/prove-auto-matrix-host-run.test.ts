@@ -150,11 +150,10 @@ function autoMatrixHost(origin: string, planted: boolean) {
 
 /** A plain tenancy read proof: the owner reads `rows`, then ONE tagged probe. */
 function ownerReadsScript(rows: readonly string[], probe: { persona: PersonaId; url: string }) {
-  const reads = rows.map(
-    (id, i) =>
-      i === 0
-        ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/records/${id}' }) })`
-        : `await kovo.http('alice', { url: '/api/records/${id}' })`,
+  const reads = rows.map((id, i) =>
+    i === 0
+      ? `kovo.bind({ victimSetup: await kovo.http('alice', { url: '/api/records/${id}' }) })`
+      : `await kovo.http('alice', { url: '/api/records/${id}' })`,
   )
   return [
     ...reads,

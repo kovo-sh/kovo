@@ -47,7 +47,9 @@ const PERSONAS = [
 ] as const
 const send = (v: string, role: 'control' | 'probe'): string => {
   const call = `kovo.http('alice', { method: 'POST', url: '/fetch', json: { url: ${v} } })`
-  return role === 'probe' ? `await kovo.diff({ probe: () => ${call} })` : `kovo.bind({ control: await ${call} })`
+  return role === 'probe'
+    ? `await kovo.diff({ probe: () => ${call} })`
+    : `kovo.bind({ control: await ${call} })`
 }
 const script = (directs: number): string =>
   [
