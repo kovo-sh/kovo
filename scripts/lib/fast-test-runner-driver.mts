@@ -36,8 +36,8 @@
  * `process.env-leak` and one that sets `process.exitCode` is flagged `process.exitCode` (both restored before the
  * next file). The parent routes such files to an isolated run whose result is authoritative.
  *
- * Protocol (IPC, advanced serialization): child -> `{ type: 'ready' }` once at boot (the parent's per-file timeout
- * starts after it); parent -> `{ type: 'run', taskId, file, env }`; child -> `{ type: 'result', taskId, result }`.
+ * Protocol (IPC, advanced serialization): child -> `{ type: 'ready', bootTainted }` once at boot (the parent's
+ * per-file timeout starts after it; `bootTainted`: a shadow-traced boot already holds a unit-cache taint); parent -> `{ type: 'run', taskId, file, env }`; child -> `{ type: 'result', taskId, result }`.
  * The child exits when the IPC channel disconnects (parent gone or slot retired).
  */
 import { unlinkSync, writeFileSync } from 'node:fs'
@@ -487,7 +487,7 @@ function startDriverLoop(): void {
     )
   })
   installIsolationTrap(trap)
-  send({ type: 'ready' })
+  send({ type: 'ready', bootTainted: segments?.tainted() ?? false })
 }
 
 startDriverLoop()

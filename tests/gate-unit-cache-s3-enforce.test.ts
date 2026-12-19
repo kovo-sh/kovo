@@ -66,7 +66,7 @@ function storeWith(where: 'replica' | 'own') {
   writeFileSync(join(root, 'src.ts'), 'export {}\n')
   const env = { KOVO_CACHE_DIR: join(dir, 'cache'), KOVO_DATA_DIR: join(dir, 'data') }
   const toolchain = gateToolchain(root)
-  const harness = harnessKey(worktreeReader(root), env)
+  const harness = harnessKey(worktreeReader(root), 'test', env)
   const inputs = sha256('')
   const key = sha256(
     JSON.stringify([ENTRY_VERSION, UNIT, 'u.mjs', toolchain, inputs, harness.digest]),

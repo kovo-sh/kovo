@@ -32,7 +32,7 @@
  * handshake makes the unit `uncacheable` and no entry is written.
  *
  * Keys (S2b-2): every entry carries its producer's checkout tree, the harness key (`gate-unit-cache-tree.mts`: the
- * untraced runner files + `KOVO_LEAK_DETECT`) and the node runtime the traced root reported in its own handshake; a
+ * lane's untraced runner files + `KOVO_LEAK_DETECT`) and the node runtime the traced root reported in its own handshake; a
  * coordinator latch (`gate-unit-cache-latch.mts`) turns every consult into `miss reason=consult_latched:<why>`.
  */
 import { spawnSync } from 'node:child_process'
@@ -371,7 +371,7 @@ export function openGateUnitSession(o: {
   try {
     mkdirSync(store, { recursive: true })
     kernel = kernelMembers(existsSync(manifestPath) ? readFileSync(manifestPath, 'utf8') : null)
-    harness = harnessKey(worktreeReader(root), env)
+    harness = harnessKey(worktreeReader(root), o.lane, env)
   } catch (err) {
     // Shadow telemetry never fails a gate: an unwritable store, a torn kernel manifest or an unkeyable harness runs
     // the lane without the session (nothing is consulted or recorded).

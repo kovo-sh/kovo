@@ -12,8 +12,9 @@
  *   - Key: the unit's argv (driver flags + driver + file) and out-of-band inputs: the ordered list of files this
  *     process ran before it and its affinity, so a would-hit needs the same history.
  *   - Recycle: a unit that leaves its process tainted or holding a kernel read (`carriesResidue`) would hand that on
- *     to every later unit, so the process is retired after it. A fresh process's first unit never recycles it: its
- *     residue may be the boot's own, which a fresh process would only repeat.
+ *     to every later unit, so the process is retired after it, its first unit included: the driver's `ready` reports
+ *     whether its traced boot already holds a taint (`UnitSegmentApi.tainted`), and only a boot-tainted process is
+ *     kept (its residue is the boot's own, which a fresh process would only repeat).
  * Under `shadow` every would-hit still runs and is checked by the session's trace-diff falsifier. Under `enforce`
  * (Slice 3) a hit on a coordinator-seeded entry is skipped (`skip`): the file never reaches the process, and the
  * process's history does not grow, so its next file keys exactly as if the skipped one was never scheduled there.
@@ -48,7 +49,10 @@ export type WarmGateUnit =
       pass(warm: WarmFileResult): boolean
     }
 
-/** One warm process's unit history: the files it ran (in order) and whether the last one left it residue-free. */
+/**
+ * One warm process's unit history: the files it ran (in order) and whether it is residue-free before its next file
+ * (set from the boot's taint on `ready`, then by each finished unit).
+ */
 export interface WarmUnitHistory {
   readonly prior: string[]
   clean: boolean

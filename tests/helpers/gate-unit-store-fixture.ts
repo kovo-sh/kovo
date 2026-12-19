@@ -41,15 +41,16 @@ export function pulledBody(
 ): string {
   const t = gitTreeReader(repo, sha)
   const toolchain = gateToolchain(repo)
+  const unit = typeof over.unit === 'string' ? over.unit : 'test:tests/a.test.ts'
   return JSON.stringify({
     v: ENTRY_VERSION,
     verdict: 'PASS',
-    unit: 'test:tests/a.test.ts',
+    unit,
     key: 'a'.repeat(64),
     index: 'b'.repeat(64),
     toolchain,
     producer: { tree: t.tree, ...producer },
-    harness: harnessKey(t.read, {}),
+    harness: harnessKey(t.read, unit.slice(0, unit.indexOf(':')), {}),
     runtime: { node: toolchain.node, binary: 'e'.repeat(64) },
     reads: [{ kind: 'absent', path: 'x.json' }],
     cpuMs: 7,

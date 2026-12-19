@@ -131,7 +131,7 @@ test('lookup-time Bedrock: an entry reading a path the checkout manifest names N
   writeFileSync(join(root, 'src.ts'), 'export {}\n')
   const env = { KOVO_GATE_UNIT_CACHE: 'shadow', KOVO_CACHE_DIR: join(scratch, 'lookup-cache') }
   const toolchain = gateToolchain(root)
-  const harness = harnessKey(worktreeReader(root), env)
+  const harness = harnessKey(worktreeReader(root), 'l', env)
   const inputs = sha256('')
   const key = sha256(
     JSON.stringify([ENTRY_VERSION, 'l:u', 'u.mjs', toolchain, inputs, harness.digest]),
