@@ -1,12 +1,12 @@
 /**
  * PRE_R305_STATIC_FAIL_FAST (RECALL-GT-TURBO stream A): the fast (~2s wall) structural / custody / contract-change /
- * prose checks run on the job's worktree BEFORE the R3-05 overlap spawns the reviewer or the merged-tree pre-enqueue
+ * verdict-flip / prose checks run on the job's worktree BEFORE the R3-05 overlap spawns the reviewer or the merged-tree pre-enqueue
  * child. Before this gate those checks could only fail after the review: the pre-review kernel guard aborts only once
  * the full merged-tree check agrees with it, and that check does not run every one of them (`check-contract-change`
  * leaves the static phase, and the custody / prose suites run only when the impact graph selects them). The
  * branch then spent a 20+ minute Opus review before the merge gate failed it in about 3 seconds.
  *
- * Checks (each runs only when the tree ships it): the gate registry's PRE_R305_STATIC_CHECK_IDS specs, with args
+ * Checks (each runs only when the tree ships it): the gate registry's PRE_R305_STATIC_CHECKS specs, with args
  * exactly as `scripts/worker-gate.sh --print-static-checks` prints them for `KOVO_GATE_BASE_REF=<base>` (one source,
  * no drift), plus one `node --test` per PRE_R305_STATIC_SUITES file. They run concurrently.
  *
@@ -33,10 +33,15 @@ type Say = (line: string) => void
 type Git = (cwd: string, args: string[]) => { code: number; stdout: string }
 type PreEnqueueFailed = Extract<PreEnqueueResult, { ok: false }>
 
-/** Registry spec ids (script basenames) the gate runs: layer DAG ratchet + contract-change trailer lint. */
-export const PRE_R305_STATIC_CHECK_IDS: ReadonlySet<string> = new Set([
-  'check-layer-boundaries',
-  'check-contract-change',
+/**
+ * Registry spec ids (script basenames) the gate runs, with the failure reason each one reports: layer DAG ratchet,
+ * contract-change trailer lint and the verdict-flip trailer guard (DEVEX-FRICTION-FIX b: the kernel lane's most
+ * frequent deterministic rejection, otherwise surfaced only after the concurrent review + merged-tree check).
+ */
+const PRE_R305_STATIC_CHECKS: ReadonlyMap<string, PreR305Reason> = new Map([
+  ['check-layer-boundaries', 'static'],
+  ['check-contract-change', 'contract-change'],
+  ['check-verdict-flip', 'verdict-flip'],
 ])
 /** Fast suites the gate runs (each < 3s alone): custody body-read guard + coaching prose ratchet. */
 export const PRE_R305_STATIC_SUITES: readonly string[] = [
@@ -49,7 +54,7 @@ const PRE_R305_STEP_TIMEOUT_MS = 60_000
 const TAIL_LINES = 40
 const GUARD_BASE = 'main'
 
-export type PreR305Reason = 'contract-change' | 'static' | 'fast-test'
+export type PreR305Reason = 'contract-change' | 'verdict-flip' | 'static' | 'fast-test'
 export type PreR305StaticVerdict =
   | { readonly kind: 'not-applicable'; readonly why: string }
   | { readonly kind: 'pass'; readonly steps: number }
@@ -114,16 +119,11 @@ export async function runPreR305StaticGate(
   if (registry.kind === 'inconclusive') return { kind: 'fault', detail: registry.detail }
   const steps: Step[] = [
     ...registry.value
-      .filter(s => PRE_R305_STATIC_CHECK_IDS.has(specId(s)) && existsSync(join(wt, s.script)))
-      .map(s => ({
-        label: s.label,
-        argv: [s.script, ...s.args],
-        reason:
-          specId(s) === 'check-contract-change'
-            ? ('contract-change' as const)
-            : ('static' as const),
-        suite: null,
-      })),
+      .flatMap(s => {
+        const reason = PRE_R305_STATIC_CHECKS.get(specId(s))
+        if (!reason || !existsSync(join(wt, s.script))) return []
+        return [{ label: s.label, argv: [s.script, ...s.args], reason, suite: null }]
+      }),
     ...PRE_R305_STATIC_SUITES.filter(t => existsSync(join(wt, t))).map(t => ({
       label: t,
       argv: ['--test', '--test-reporter=tap', t],
@@ -143,7 +143,7 @@ export async function runPreR305StaticGate(
     if (v.value !== 0) failed.push(e)
   }
   if (failed.length === 0) return { kind: 'pass', steps: steps.length }
-  const order: readonly PreR305Reason[] = ['contract-change', 'static', 'fast-test']
+  const order: readonly PreR305Reason[] = ['contract-change', 'verdict-flip', 'static', 'fast-test']
   const first = order.flatMap(r => failed.filter(f => f.step.reason === r))[0]!
   const headline = (f: StepExit) =>
     tail(f.output).find(l => /\bfail|✖|not ok|error/i.test(l)) ?? tail(f.output).pop() ?? 'failed'

@@ -281,23 +281,28 @@ export function recordPreEnqueueVerdict(
   if (verdict !== null) ledgerVerdict(queueDir, row, verdict, now)
 }
 
-/** `recordFlakeRecoveredPass`'s outcome: the pass was ledgered, or the head keeps its row (`why`). */
+/** `recordFlakeRecheckOutcome`'s outcome: the final verdict was ledgered, or the head keeps its row (`why`). */
 export type FlakePassLedger =
   | { readonly kind: 'ledgered' }
   | { readonly kind: 'not-ledgered'; readonly why: string }
 
 /**
- * A first-try FAIL whose $0 isolated flake retry RECOVERED (kovo-dispatch-auto-merge.mts) is a pass: its final
- * outcome replaces the first-try FAIL row, so the train admits the head job-done enqueues (`mergePending`). Only a
- * row the FULL check ledgered on completion qualifies: a `fast-test` FAIL against the current train main whose
- * failing files are exactly the `recovered` files. Anything else (no row: the full check crashed or never ran; a
- * row naming other failures; an unreadable row) leaves the ledger untouched: the head never gains a pass it was
+ * The final outcome of a first-try `fast-test` FAIL's $0 flake recheck (kovo-dispatch-auto-merge.mts) replaces the
+ * first-try FAIL row:
+ *  - `passed`: the isolated retry RECOVERED, so the train admits the head job-done enqueues (`mergePending`);
+ *  - `inconclusive` (DEVEX-FRICTION-FIX b): every failing file was a pure wall-cap timeout under measured host load
+ *    (`load-flake`): no code verdict, so the head is deferred to the merge gate (an `unverified` ticket gates solo
+ *    and the merge gate runs every check) instead of spending an AUTO_REPAIR session.
+ * Only a row the FULL check ledgered on completion qualifies: a `fast-test` FAIL against the current train main whose
+ * failing files are exactly the recheck's `files`. Anything else (no row: the full check crashed or never ran; a
+ * row naming other failures; an unreadable row) leaves the ledger untouched: the head never gains a verdict it was
  * not checked to.
  */
-export function recordFlakeRecoveredPass(
+export function recordFlakeRecheckOutcome(
   queueDir: string,
   head: { readonly branch: string; readonly sha: string },
-  recovered: { readonly files: readonly string[] },
+  recheck: { readonly files: readonly string[] },
+  final: Extract<PreEnqueueVerdict, { kind: 'passed' | 'inconclusive' }>,
   now: () => Date = () => new Date(),
 ): FlakePassLedger {
   const cur = readRow(queueDir, head.branch, head.sha)
@@ -316,12 +321,17 @@ export function recordFlakeRecoveredPass(
   const { verdict, main } = cur.row
   if (verdict.kind !== 'failed') return notLedgered(`full-check-verdict=${verdict.kind}`)
   if (verdict.reason !== 'fast-test') return notLedgered(`full-check-reason=${verdict.reason}`)
-  if (!sameMain(main, trainMainAnchor(queueDir))) return notLedgered('full-check-on-another-main')
-  const want = [...recovered.files].sort()
+  const anchor = trainMainAnchor(queueDir)
+  if (!sameMain(main, anchor)) return notLedgered('full-check-on-another-main')
+  const want = [...recheck.files].sort()
   const got = [...verdict.failedFiles].sort()
   if (want.length !== got.length || want.some((f, i) => f !== got[i]))
     return notLedgered(`full-check-failed-files=${got.join(',') || '-'}`)
-  ledgerVerdict(queueDir, head, { kind: 'passed' }, now)
+  if (!SHA_RE.test(head.sha))
+    throw new Error(`pre-enqueue verdict: ${head.branch} needs a 40-hex sha, got ${head.sha}`)
+  // Written directly: ledgerVerdict never lets an inconclusive check overwrite a same-main FAIL blind; this one
+  // replaces exactly the FAIL it re-examined.
+  writeRow(queueDir, { at: now().toISOString(), ...head, main: anchor, verdict: final })
   return { kind: 'ledgered' }
 }
 

@@ -112,6 +112,7 @@ import {
 import { CPU_SAMPLE_WINDOW_MS, readFastNodePressure, readProcStatCpuTotals } from './lib/pool-psi-probe.mts'
 import { formatGateDemandStatus } from './lib/pool-gate-demand.mts'
 import { formatGateCoreReserve } from './lib/pool-gate-core-reserve.mts'
+import { gateReserveInflight } from './lib/pool-gate-reserve-demand.mts'
 import { formatPlacementTelemetry, placementTelemetry } from './lib/pool-admission-order.mts'
 import { drainUnhealthyGateNodes } from './lib/gate-worker-health.mts'
 import { REMOTE_BENCH_PROC_AWK, countBenchmarkProcesses, parseBenchmarkField, selectWithPlacementSpread } from './lib/pool-placement-spread.mts'
@@ -1696,8 +1697,17 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
   const yielded = open.length === 0 && behind
     ? { action: 'wait', reason: PRIORITY_YIELD_REASON, behind, bestHeadroom: null, bestNode: null, rejected: [] }
     : null
-  const select = ({ lastPlacedAt, leases, gateDemand }) => (seen = leases, yielded ?? selectNode(withContainerReservations(
-    open, leases, now), job, leaseInflight(leases, now), { lastPlacedAt, requiredCap, gateDemand, ...floor }))
+  // DEVEX-FRICTION-FIX b: live gate cores stay reserved only while a merge gate waits (lib/pool-gate-reserve-demand.mts).
+  const workloadClass = prof.workloadClass ?? 'worker'
+  let reserveIdleLine = null
+  const select = ({ lastPlacedAt, leases, gateDemand }) => {
+    seen = leases
+    if (yielded) return yielded
+    const view = gateReserveInflight(leaseInflight(leases, now), { job, workloadClass, gateDemand, env })
+    reserveIdleLine = view.line
+    return selectNode(withContainerReservations(open, leases, now), job, view.inflight,
+      { lastPlacedAt, requiredCap, gateDemand, ...floor })
+  }
   // Gate demand needs a remote this gate could drain to (pool-headroom `gateDemandRemotes`, shared with the sharded
   // gate); else the pause renews and never lifts.
   const trackGateDemand = job === 'merge-gate' && gateDemandRemotes(partitionByCapability(nodes, requiredCap).capable).length > 0
@@ -1714,7 +1724,6 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
       ...(store ? { store } : {}), now })
     const scoreLines = [...formatPlaceScores(res.decision, job), ...formatGateRank(res.decision, job)]
     // c89 E3 counters (pool-admission-order): every gate-class pick reports static-check/merge-gate overlap.
-    const workloadClass = prof.workloadClass ?? 'worker'
     if (workloadClass !== 'worker') {
       const counters = placementTelemetry(res.decision, workloadClass, seen)
       scoreLines.push(formatPlacementTelemetry(job, workloadClass, counters))
@@ -1722,6 +1731,7 @@ export function pickWithLeases(state, opts = {}, leaseOpts = {}) {
     // GATE-SLO-TAIL b: lower-class picks report the live merge-gate core reservation they met (pool-gate-core-reserve).
     const gateCores = formatGateCoreReserve(job, workloadClass, res.decision)
     if (gateCores) scoreLines.push(gateCores)
+    if (reserveIdleLine) scoreLines.push(reserveIdleLine)
     if (yielded) scoreLines.push(`POOL_PRIORITY_YIELD job=${job} priority=${priority} behind=${yielded.behind}`)
     if (priority === 'critical' && !dryRun) postCriticalWait(board, { job, ownerPid, decision: res.decision, nodes, now })
     for (const line of scoreLines) process.stderr.write(`[pool-scheduler] ${line}\n`)
