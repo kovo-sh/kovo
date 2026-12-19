@@ -490,15 +490,28 @@ function checkGit(): Check {
 function checkNodeRuntimePin(): Check {
   const runtime = processRuntime()
   const v = hostPinVerdict(checkNodePin(runtime), process.env)
-  const meta = { node: runtime.version, execPath: runtime.execPath, miseDataDir: runtime.miseDataDir }
+  const meta = {
+    node: runtime.version,
+    execPath: runtime.execPath,
+    miseDataDir: runtime.miseDataDir,
+  }
   switch (v.kind) {
     case 'pinned':
       return pass(meta)
     case 'warn':
-      return { status: 'drift', reason: 'pin_unenforced', detail: `${v.line} (GITHUB_ACTIONS)`, ...meta }
+      return {
+        status: 'drift',
+        reason: 'pin_unenforced',
+        detail: `${v.line} (GITHUB_ACTIONS)`,
+        ...meta,
+      }
     case 'fail':
       return v.reason === 'mismatch'
-        ? fail('NODE_RUNTIME_MISMATCH', `${v.line}; remediation: run under the pinned mise node`, meta)
+        ? fail(
+            'NODE_RUNTIME_MISMATCH',
+            `${v.line}; remediation: run under the pinned mise node`,
+            meta,
+          )
         : fail('NODE_RUNTIME_PIN_MISSING', `${v.line}; remediation: mise install node`, meta)
     default:
       return v satisfies never

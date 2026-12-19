@@ -81,7 +81,10 @@ test("pull: the node gate's new PASS rides back and hits on the coordinator; shi
   for (const line of pulled) assert.equal(takeRemoteGateMemoLine(line, coordinator), 'installed')
   assert.equal(openGateMemo(repo, sha, coordinator)!.hit(STATIC), true)
   const sidecars = readdirSync(join(coordinator.KOVO_GATE_MEMO_DIR, 'toolchains'))
-  assert.ok(sidecars.every(n => /^[0-9a-f]{64}\.json$/.test(n)), sidecars.join(','))
+  assert.ok(
+    sidecars.every(n => /^[0-9a-f]{64}\.json$/.test(n)),
+    sidecars.join(','),
+  )
 })
 
 /** Run `fn`, returning the lines it wrote to stderr. */
@@ -113,8 +116,8 @@ test('cross-host toolchain sidecar: a peer PASS under another node/ts names memo
   runRemote(remoteGateMemoSeedLines([peer]))
   const named = stderrOf(() => assert.equal(openGateMemo(repo, sha, node)!.hit(OTHER), false))
   assert.ok(
-    named.some(l =>
-      / reason=toolchain_mismatch memo_key_mismatch=node\|ts$/.test(l) && l.includes(OTHER.id),
+    named.some(
+      l => / reason=toolchain_mismatch memo_key_mismatch=node\|ts$/.test(l) && l.includes(OTHER.id),
     ),
     named.join('\n'),
   )

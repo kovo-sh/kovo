@@ -253,7 +253,10 @@ describe('preflight-node-capabilities.ts', () => {
     assert.equal(on.report.checks.nodePin.status, 'pass', JSON.stringify(on.report.checks.nodePin))
     assert.equal(on.report.checks.nodePin.node, pinned)
     // A real preflight process whose `process.version` is off the pin (the devbox-on-another-node drift).
-    const offPin = ['--import', 'data:text/javascript,Object.defineProperty(process,"version",{value:"v1.2.3"})']
+    const offPin = [
+      '--import',
+      'data:text/javascript,Object.defineProperty(process,"version",{value:"v1.2.3"})',
+    ]
     const noInstall = tempDir(t, 'kovo-preflight-mise-empty-')
     const withInstall = tempDir(t, 'kovo-preflight-mise-')
     const bin = join(withInstall, 'installs', 'node', pinned.slice(1), 'bin')
@@ -268,7 +271,10 @@ describe('preflight-node-capabilities.ts', () => {
     const missing = run(noInstall, undefined)
     assert.equal(missing.status, 1)
     assert.deepEqual(missing.report.codes, ['NODE_RUNTIME_PIN_MISSING'])
-    assert.match(missing.report.checks.nodePin.detail ?? '', /running=v1\.2\.3 pinned=v\d+\.\d+\.\d+ /)
+    assert.match(
+      missing.report.checks.nodePin.detail ?? '',
+      /running=v1\.2\.3 pinned=v\d+\.\d+\.\d+ /,
+    )
     const mismatch = run(withInstall, undefined)
     assert.equal(mismatch.status, 1)
     assert.deepEqual(mismatch.report.codes, ['NODE_RUNTIME_MISMATCH'])
@@ -611,6 +617,10 @@ function bootstrapFixture(
   if (realPreflight) {
     copyFileSync(PREFLIGHT, join(repo, 'scripts', 'preflight-node-capabilities.ts'))
     symlinkSync(join(REPO_ROOT, 'src'), join(repo, 'src'))
+    // The node-pin leg: its module resolves through the symlink to this repo's `mise.toml` pin.
+    mkdirSync(join(repo, 'scripts', 'lib'))
+    const pinLib = join('scripts', 'lib', 'node-runtime-pin.mts')
+    symlinkSync(join(REPO_ROOT, pinLib), join(repo, pinLib))
   } else
     writeFileSync(
       join(repo, 'scripts', 'preflight-node-capabilities.ts'),

@@ -120,11 +120,20 @@ function treeIdentity(dir: string, env: Env = process.env): TreeIdentity {
     '--ignore-submodules=none',
   )
   if (!status.ok) return bypass('git status failed')
-  if (status.out !== '') return bypass(dirtyReason('dirty working tree', porcelainPaths(status.out)))
-  const untracked = git('ls-files', '-z', '--others', '--exclude-standard', '--', ...UNTRACKED_GRAPH_ROOTS)
+  if (status.out !== '')
+    return bypass(dirtyReason('dirty working tree', porcelainPaths(status.out)))
+  const untracked = git(
+    'ls-files',
+    '-z',
+    '--others',
+    '--exclude-standard',
+    '--',
+    ...UNTRACKED_GRAPH_ROOTS,
+  )
   if (!untracked.ok) return bypass('git ls-files --others failed')
   const strays = untracked.out.split('\0').filter(Boolean)
-  if (strays.length > 0) return bypass(dirtyReason('untracked files under graph code roots', strays))
+  if (strays.length > 0)
+    return bypass(dirtyReason('untracked files under graph code roots', strays))
   const index = git('ls-files', '-v', '-z')
   if (!index.ok) return bypass('git ls-files failed')
   const flagged = index.out.split('\0').find(e => e !== '' && !e.startsWith('H '))

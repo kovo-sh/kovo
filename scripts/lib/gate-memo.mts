@@ -159,7 +159,12 @@ export function openGateMemo(
         writeEntry(dir, keyOf(c), at, at) ??
         writeToolchainSidecar(
           dir,
-          { kind: 'toolchain', key: toolchainKeyOf(c), toolchain: { node, ts, deps }, passedAt: at },
+          {
+            kind: 'toolchain',
+            key: toolchainKeyOf(c),
+            toolchain: { node, ts, deps },
+            passedAt: at,
+          },
           at,
         )
       if (wrote !== null) memoLog(`PRE_ENQUEUE_MEMO_WRITE_FAILED ${tag(c)} error=${wrote}`)
@@ -303,13 +308,14 @@ function parseLine(line: string): MemoLine | null {
   }
   if (!o || typeof o !== 'object' || Array.isArray(o)) return null
   const r = o as Record<string, unknown>
-  if (typeof r.passedAt !== 'number' || !wellFormedKey(r.key)) return null
-  if (r.kind === undefined) return { kind: 'entry', key: r.key, passedAt: r.passedAt }
+  const { key, passedAt } = r
+  if (typeof passedAt !== 'number' || !wellFormedKey(key)) return null
+  if (r.kind === undefined) return { kind: 'entry', key, passedAt }
   if (r.kind !== 'toolchain') return null
   // A sidecar key is the toolchain-free key: a toolchain field inside it could never match a lookup.
-  if (TOOLCHAIN_FIELDS.some(f => f in r.key || typeof r[f] !== 'string')) return null
+  if (TOOLCHAIN_FIELDS.some(f => f in key || typeof r[f] !== 'string')) return null
   const toolchain = { node: String(r.node), ts: String(r.ts), deps: String(r.deps) }
-  return { kind: 'toolchain', key: r.key, toolchain, passedAt: r.passedAt }
+  return { kind: 'toolchain', key, toolchain, passedAt }
 }
 
 /** The relative memo-dir path a transport line installs at: its own content address, never a name from input. */

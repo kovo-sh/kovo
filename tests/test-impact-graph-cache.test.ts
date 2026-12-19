@@ -212,7 +212,10 @@ describe('test-impact graph cache: tree-SHA keyed disk tier', () => {
     write(root, 'src/a.ts', 'export const a = 9\n')
     git(root, 'mv', 'src/b.ts', 'src/c.ts')
     const dirty = captureStderr(() => c.graph()).stderr
-    assert.match(dirty, /outcome=bypass reason=".*dirty working tree \(2\): (?=.*src\/c\.ts)(?=.*src\/a\.ts)/)
+    assert.match(
+      dirty,
+      /outcome=bypass reason=".*dirty working tree \(2\): (?=.*src\/c\.ts)(?=.*src\/a\.ts)/,
+    )
     assert.doesNotMatch(dirty, /src\/b\.ts/, 'a rename names its destination only')
   })
 
