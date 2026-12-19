@@ -58,6 +58,11 @@ export interface MergeTrainTicket {
   readonly updatedAt?: string | null
 }
 export declare function queuePath(env?: Record<string, string | undefined>): string
+/** Exclusive `flock` on `lockPath` (released on `release()` / process death); null while another holder has it. */
+export declare function acquireQueueLock(
+  lockPath: string,
+  waitSeconds?: number,
+): { readonly lease: { lockPath: string; pid: number; nonce: string }; release(): void } | null
 export declare function readQueue(file?: string): {
   readonly schema: string
   readonly entries: readonly MergeTrainTicket[]

@@ -348,6 +348,19 @@ export const KIS_SNAPSHOT_JSON_CEILING = 4 * 1024 * 1024 // kovo-cap: physical: 
 export const KIS_ARCHIVE_MEMBER_INFLATE_MAX_BYTES = 32 * 1024 * 1024 // kovo-cap: physical: KIS archive member inflate ceiling
 
 /**
+ * Physical zip-bomb ceiling on the ZIP members the host inflates to attest the canaries a binary upload carries
+ * (`binaryUploadCanariesCarried`; 4 MiB summed over one request's members, 4x the 1 MiB in-memory request body bound).
+ * Past it the upload is attested `opaque` (it carries no canary and may have planted any: fail closed), never truncated.
+ */
+export const BINARY_UPLOAD_INFLATE_MAX_BYTES = 4 * 1024 * 1024 // kovo-cap: physical: upload attestation inflate ceiling
+
+/**
+ * Physical ceiling on the distinct canary-window digests one binary upload attestation stamps onto its host fact (16
+ * hex chars each, so <= 64 KiB per exchange). Past it the upload is attested `opaque` (fail closed), never truncated.
+ */
+export const BINARY_UPLOAD_WINDOW_DIGESTS_MAX = 4096 // kovo-cap: physical: upload attestation window digest ceiling
+
+/**
  * C95 M2 soundness bar (not a runtime cap): a `TypedStateDelta` confirms only when its host-randomized alternation
  * rounds carry at least this many bits, the entropy of one 128-bit string `mutationCanary`. Each round credits
  * `floor(log2(|domain| - 1))` bits; boolean / enum toggles are refused (M6B). The pure kernel mirrors it in

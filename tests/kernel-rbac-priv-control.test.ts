@@ -185,8 +185,8 @@ describe('K3 privileged control: R3-05 bypass pins reject, their one-change clea
   const prg = prgVariants()
   const got = verdicts([...RBAC, ...twins, ...prg.map(v => v.c)])
 
-  it('discovers the five K3 pins and the rebased member-promotion pin', () => {
-    assert.equal(RBAC.length, 5, RBAC.map(c => c.id).join(', '))
+  it('discovers the six K3 pins and the rebased member-promotion pin', () => {
+    assert.equal(RBAC.length, 6, RBAC.map(c => c.id).join(', '))
     assert.ok(PINS.some(c => c.refusedThenDonePins !== undefined))
   })
   for (const c of RBAC) {

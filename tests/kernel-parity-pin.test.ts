@@ -65,6 +65,8 @@ interface Exchange {
   hostSeq?: number
   /** Broker custody the prove host seals on this exchange; its persona credential header is then scrubbed (C104a). */
   wireAuthCustody?: RawFactExchangeInput['wireAuthCustody']
+  /** Host attestation of the binary / ZIP upload bytes this exchange sent (the transport's `attestBinaryUpload`). */
+  binaryUploadCanariesCarried?: ReceiptTranscriptEntry['binaryUploadCanariesCarried']
 }
 interface Comp {
   /** Worker-authored causal edges (the host never infers a DAG for the receipt). */
@@ -3317,6 +3319,7 @@ function proofReceiptVerdict(c: Case, oobOverride?: readonly CorpusOobEvent[]): 
     return {
       exchangeId: ex.id, seq: ex.hostSeq ?? idx + 1, origin: ex.originOverride ?? ORIGIN, timestampMs: baseTs + idx * 100,
       ...(ex.wireCredentialProvenance ? { wireCredentialProvenance: ex.wireCredentialProvenance } : {}),
+      ...(ex.binaryUploadCanariesCarried ? { binaryUploadCanariesCarried: ex.binaryUploadCanariesCarried } : {}),
       step: {
         id: ex.id, arm: ex.arm, method: ex.method, route: ex.pathAndQuery.split('?')[0] ?? '/', pathAndQuery: ex.pathAndQuery,
         status: ex.status, actor: { handle: p?.handle ?? null, role: p?.role ?? null, tenant: p?.tenant ?? null,

@@ -1,0 +1,4 @@
+{
+  "id": "r305-c114-rbac-user-vs-member-same-rank-synonym-fp",
+  "signature": "intra_tenant_rbac_bfla/actor_role_not_below_required"
+}

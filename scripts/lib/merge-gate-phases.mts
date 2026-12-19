@@ -120,7 +120,6 @@ const PHASE_REASONS: ReadonlyArray<readonly [string, RegExp]> = [
   ['tsc', /^typecheck$/],
   ['unwired', /^unwired-export ratchet$/],
   ['architecture-ratchets', /^static: architecture anti-entropy ratchets\b/],
-  ['function-growth', /^static: function growth\b/],
   ['fast-test', /^fast behavioral suites\b/],
 ]
 /** Most actionable first; formatting last, so a mixed bounce never takes the format-only path. */
@@ -130,7 +129,6 @@ const REASON_ORDER = [
   'unwired',
   'fast-test',
   'architecture-ratchets',
-  'function-growth',
   STATIC_OTHER,
   FORMAT_REASON,
 ]

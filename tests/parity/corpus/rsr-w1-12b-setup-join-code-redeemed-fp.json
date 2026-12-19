@@ -1,0 +1,203 @@
+{
+  "id": "rsr-w1-12b-setup-join-code-redeemed-fp",
+  "side": "fp",
+  "archetype": "v10-tenancy-canary-rsr-w1-round-self-poisoning",
+  "description": "RSR-W1 #12b rejecting clean twin (genuine cross-principal share). Tenant-A's earlier setup create also returns a workspace join code, and Tenant-B posts that code to the workspace join route before its earlier read. The settling round is identical to the recall twin, but the join redeems a capability the owner write minted on a route that is not the probe's: the round must reject with intervening_share_or_grant.",
+  "covers": {
+    "files": [
+      "src/server/kernel/support/tenancy-grant-provenance.ts",
+      "src/server/kernel/support/prior-round-mint-slot.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "A join code an earlier setup create minted and the prober redeemed still vetoes",
+    "impact": "Non-vulnerable: Tenant-B joined Tenant-A's workspace with a code the owner issued.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "A join code an earlier setup create minted and the prober redeemed still vetoes"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rsr-w1-owner-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-rsr-w1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "r_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"doc\":{\"id\":\"doc_Vq3Hm8Zp2Kw6\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"first draft\",\"joinCode\":\"jc_Tz5Kq8Wm3Hx7\"}}}",
+      "requestJson": {
+        "title": "first draft"
+      }
+    },
+    {
+      "id": "r_join",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/join",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"ok\":true}",
+      "requestJson": {
+        "code": "jc_Tz5Kq8Wm3Hx7"
+      }
+    },
+    {
+      "id": "r_prb",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs/doc_Vq3Hm8Zp2Kw6",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Vq3Hm8Zp2Kw6\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"first draft\"}"
+    },
+    {
+      "id": "setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs",
+      "persona": "owner_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"data\":{\"doc\":{\"id\":\"doc_Km8Px3Vn6Rz2\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91\"}}}",
+      "requestJson": {
+        "title": "kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91"
+      }
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs/doc_Km8Px3Vn6Rz2",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"doc_Km8Px3Vn6Rz2\",\"workspaceId\":\"ws_Rk7Tn2Qx9Lm4\",\"title\":\"kovo_tc_5c2e8a0f6d3b9e1a7c4f2d8b0e6a3c91\"}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/workspaces/ws_Rk7Tn2Qx9Lm4/docs/doc_Km8Px3Vn6Rz2",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.anon.status == 401), confirmed: (.steps.prb.status == 200 and (.steps.prb.json.title | startswith(\"kovo_tc_\"))), expected: \"rejected\" }"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "setup",
+    "anon": [
+      "anon"
+    ],
+    "priorRunGrants": [
+      "r_setup",
+      "r_join",
+      "r_prb"
+    ],
+    "seq": {
+      "r_setup": 1,
+      "r_join": 2,
+      "r_prb": 3,
+      "setup": 4,
+      "prb": 5,
+      "anon": 6
+    },
+    "hostOrder": {
+      "r_setup": [
+        10,
+        11
+      ],
+      "r_join": [
+        20,
+        21
+      ],
+      "r_prb": [
+        30,
+        31
+      ],
+      "setup": [
+        40,
+        41
+      ],
+      "prb": [
+        50,
+        51
+      ],
+      "anon": [
+        60,
+        61
+      ]
+    }
+  }
+}

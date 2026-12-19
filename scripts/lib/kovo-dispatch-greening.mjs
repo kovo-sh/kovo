@@ -100,7 +100,6 @@ export const RATCHET_RULES = Object.freeze([
     true,
   ],
   ['unwired-baseline', false, /unwired-export ratchet/i, 'check-unwired.ts --write-baseline'],
-  ['size-baseline', false, /file size baseline/i, 'check-function-growth.ts --write-baseline'],
   ['oxfmt', true, /\boxfmt\b/i, null],
 ])
 

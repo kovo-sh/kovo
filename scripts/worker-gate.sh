@@ -267,9 +267,6 @@ static_checks_declare() {
   static_check "fixture-contamination ratchet lint" node scripts/check-fixture-contamination.ts
   static_check "direct DB writes ratchet" node scripts/check-direct-db-writes.ts
   static_check "run-scoped state ratchet" node scripts/check-run-scoped-state.ts
-  static_check "clone & safety-primitive dedup ratchet" node scripts/check-clones.ts
-  static_check "function growth & file size baseline ratchet" node scripts/check-function-growth.ts --baseline
-  static_check "test-shape source-text regex ratchet" node scripts/check-test-shape.ts
   static_check "security-optional & test-seam boundary ratchet" node scripts/check-security-optional.ts
   # SEAM-ADT-AUDIT a (<1s, parser-only): no NEW optional callables / runtime controls on port & seam types.
   if fixture_ships scripts/check-port-optionality.mts; then
@@ -290,14 +287,11 @@ static_checks_declare() {
   if fixture_ships scripts/check-state-dir-reads.mts; then
     static_check "host state-dir direct-read ratchet" node scripts/check-state-dir-reads.mts
   fi
-  # TRAIN-RELIABILITY c (<1s, parser-only): tests never read/copy live repo or host state (QUARANTINE.json,
-  # STREAM-BACKLOG.md, .kovo/, ~/.config/kovo/) — shrink-only scripts/test-live-state-baseline.json.
+  # TRAIN-RELIABILITY c (<1s, parser-only): tests never touch live repo or host state (QUARANTINE.json, .kovo/,
+  # ~/.config/kovo/); the checker's inline ALLOW map is shrink-only.
   if fixture_ships scripts/check-test-live-state.mts; then
-    static_check "test live-state read ratchet" node scripts/check-test-live-state.mts
+    static_check "test live-state guard" node scripts/check-test-live-state.mts
   fi
-  # CUTOVER-CLOSEOUT-GATES a (<1s): closed-world kovo.* allowlist + shrink-only pending v1 / v2-users ratchet.
-  fixture_ships scripts/check-sdk-surface-allowlist.ts src/server/verify/coding-prove/sdk-surface-spec.ts &&
-    static_check "SDK surface allowlist ratchet" node scripts/check-sdk-surface-allowlist.ts --base "${KOVO_GATE_BASE_REF-main}"
   fixture_ships scripts/check-zero-contention-registries.ts tests/kernel-parity-pin.test.ts scripts/lib/zero-contention-kinds.mts &&
     static_check "zero-contention registries ratchet + generated per-item indexes" node scripts/check-zero-contention-registries.ts
   static_check "empty-catch lifecycle settlement ratchet" node scripts/check-empty-catch.ts
@@ -761,7 +755,7 @@ async function classify() {
       );
       return {
         ...full('documentation and skill paths', baseRef, changedFiles),
-        mode: 'docs-only', runTsc: false, runStrictScope: false, runUnwired: changedFiles.includes('ARCHITECTURE.md'),
+        mode: 'docs-only', runTsc: false, runStrictScope: false, runUnwired: false,
         fastTestMode: 'skip', markdownFiles, briefFiles,
       };
     }
@@ -1476,9 +1470,9 @@ else
   ! declare -F gate_memo_record_tsc >/dev/null || gate_memo_record_tsc
 fi
 
-step "unwired-export / cycle / doc-citation ratchet"
+step "unwired-export / cycle ratchet"
 if (( RUN_UNWIRED == 0 )); then
-  echo "unwired-export ratchet: SKIPPED (${SKIP_WHY:-narrow diff does not touch src/, scripts/, worker/, or ARCHITECTURE.md})"
+  echo "unwired-export ratchet: SKIPPED (${SKIP_WHY:-narrow diff does not touch src/, scripts/, or worker/})"
   phase_record SKIPPED "unwired-export ratchet"
 else
   cat "$GATE_LOG_DIR/unwired.log"

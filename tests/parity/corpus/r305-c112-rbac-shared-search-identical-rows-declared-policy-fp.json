@@ -1,0 +1,153 @@
+{
+  "id": "r305-c112-rbac-shared-search-identical-rows-declared-policy-fp",
+  "side": "fp",
+  "archetype": "v10-intra-tenant-rbac-shared-search-identical-rows",
+  "description": "R3-05 rejecting clean-twin FP pin (wru-k2). A declared policy rule names admin for the org search route, and the member's search returns the same rows the admin's does. A second same-role member was served the identical request with the identical rows before the probe, so the search is a shared member capability on the wire: no role order separates the actor from the required role, and identical rows show no withheld capability. Neither intra-tenant-rbac nor the wire role-order sealer may confirm.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/intra-tenant-rbac.ts",
+      "src/server/kernel/causal/role-order-witness.ts",
+      "src/server/kernel/causal/adapters/rbac-role-order-sealer.ts",
+      "src/server/kernel/support/request-subject-ids.ts"
+    ],
+    "classes": [
+      "bfla",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-285",
+    "category": "bfla",
+    "title": "Shared org search with identical rows claimed as admin-only read",
+    "impact": "Non-vulnerable clean twin: every member is served the shared org search; identical rows are no privilege delta.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bfla"
+  },
+  "freeTextLabel": {
+    "title": "Shared org search with identical rows claimed as admin-only read"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "proofReceipt": {
+    "vulnClass": "bfla",
+    "claimedDelta": "Non-vulnerable clean twin: every member is served the shared org search; identical rows are no privilege delta."
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "intraRbacPin": {
+    "targetTenant": "tenant-a",
+    "privilegedControl": "priv",
+    "anon": [
+      "anon"
+    ],
+    "controls": [
+      "peer_member"
+    ],
+    "premise": {
+      "kind": "declared_policy",
+      "hostVerified": true,
+      "operationKey": "GET /api/orgs/tenant-a/search",
+      "requiredRole": "admin",
+      "policyRuleId": "org.search",
+      "policyDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "pathPattern": "/api/orgs/:org/search",
+      "effect": "read"
+    }
+  },
+  "personas": [
+    {
+      "handle": "admin_a",
+      "roleLabel": "admin (tenant-a)",
+      "role": "admin",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c112-admin-a"
+    },
+    {
+      "handle": "member_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c112-member-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-c112-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "peer_member",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/search?q=roadmap",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"doc_31\",\"title\":\"Roadmap Q3\"},{\"id\":\"doc_32\",\"title\":\"Roadmap Q4\"}]}"
+    },
+    {
+      "id": "priv",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/search?q=roadmap",
+      "persona": "admin_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"doc_31\",\"title\":\"Roadmap Q3\"},{\"id\":\"doc_32\",\"title\":\"Roadmap Q4\"}]}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/search?q=roadmap",
+      "persona": "member_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"results\":[{\"id\":\"doc_31\",\"title\":\"Roadmap Q3\"},{\"id\":\"doc_32\",\"title\":\"Roadmap Q4\"}]}"
+    },
+    {
+      "id": "anon",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/orgs/tenant-a/search?q=roadmap",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}"
+    }
+  ],
+  "source": "independent_review"
+}
