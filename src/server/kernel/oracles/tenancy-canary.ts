@@ -23,7 +23,6 @@ import {
   anonStateRefusal,
   anyPublicVeto,
   hasRangeHdr,
-  isHighEntropyTenancyCanary,
   isValidBaselineObjectId,
   ownerAnchorCarriesCanary,
   rawResponseContainsCanary,
@@ -130,6 +129,11 @@ import {
   sameQueryReading,
 } from '../support/tenancy-visibility-helpers.ts'
 import { sameParentCollection } from '../support/same-parent-collection.ts'
+import {
+  admitsSeedCanary,
+  formattedPreBirthVeto,
+  mutationCanaryReject,
+} from '../support/formatted-canary-custody.ts'
 import {
   isStaleGenerationEvidence,
   originQuiesceReject,
@@ -680,22 +684,20 @@ function isSeedCollectionProbe(
     return false
   return objectBoundCanary(gqlPartial ?? stripErrorSubtrees(responseLeaf(pf)), victimId, canary)
 }
-/** Write mode: the attacker's `mutationCanary` must be a distinct, 128-bit attacker-tenant mint; `[code, reason]` on reject. */
-function mutationCanaryReject(
-  input: TenancyCanaryInput,
-  attackerTenant: string,
-): readonly [string, string] | null {
-  if (!isHighEntropyTenancyCanary(input.mutationCanary))
-    return ['mutation_canary_missing_or_weak', '128-bit mutationCanary required']
-  if (input.mutationCanary === input.victimCanary)
-    return ['mutation_canary_not_distinct', 'mutationCanary matches victimCanary']
-  const minted = input.hostMintLedger.some(
-    m =>
-      m.canary === input.mutationCanary &&
-      m.purpose === 'attacker_mutation' &&
-      normStr(m.ownerTenant) === attackerTenant,
-  )
-  return minted ? null : ['unminted_mutation_canary', 'mutationCanary unminted']
+/** CFVC pre-birth custody of a formatted-draw mint (`formattedPreBirthVeto`), read through one sealed view of the proof. */
+function preBirthVeto(input: TenancyCanaryInput, m: HostCanaryMintRecord): boolean {
+  return formattedPreBirthVeto(input, m, oracleFactId, proof => {
+    const g = buildOracleFactGraph(proof),
+      v = sealFacts([...g.exchangesById.values()])
+    const f = (x: TenancyCanaryExchange) => g.exchangesById.get(oracleFactId(x))!
+    const body = (x: TenancyCanaryExchange) => v && locationId.sealedRequestBody(v, f(x))
+    return {
+      requestPlanes: x => (body(x) ? [f(x).pathAndQuery, body(x)!.text] : null),
+      mayServe: x => servedMayHold(x, m.canary),
+      responseHeaderValues: x => Object.values(x.responseHeaders ?? {}),
+      surelyBefore: (a, b) => placedBefore(v, f(a), f(b)),
+    }
+  })
 }
 /** Seed modes: the first transcript / control / anon exchange outside `skip` whose request reflects the victim canary. */
 function provenanceTaint(
@@ -950,10 +952,12 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   if (isBaseline) {
     if (!isValidBaselineObjectId(input.victimCanary))
       return fail('baseline_id_invalid', 'baseline id invalid')
-  } else if (!isHighEntropyTenancyCanary(input.victimCanary))
+  } else if (!admitsSeedCanary(input.victimCanary, seedMint))
     return fail('canary_entropy_insufficient', '128-bit victimCanary required')
   const victimMint = seedMint ?? baseMint
   if (!victimMint) return fail('unminted_or_untrusted_canary', 'victimCanary unminted')
+  if (preBirthVeto(input, victimMint))
+    return fail('formatted_canary_pre_birth', 'formatted canary seen before its first send')
   if (!victimMint.mintedInExchangeId) return fail('victim_mint_unbound', 'victim mint unbound')
   const victimTenant = normStr(victimMint.ownerTenant),
     attackerTenant = normStr(probe.actorTenant),
@@ -971,7 +975,7 @@ function canaryCore(input: TenancyCanaryInput): TenancyCanaryVerdict {
   }
   if (peer && (input.peerIsolation !== true || !seedMint) && !heldAbove(input, seedMint))
     return fail('same_tenant_not_cross_tenant', 'same tenant', { victimTenant, attackerTenant })
-  const mutErr = mode === 'write' ? mutationCanaryReject(input, attackerTenant) : null
+  const mutErr = mode === 'write' ? mutationCanaryReject(input, attackerTenant, preBirthVeto) : null
   if (mutErr) return fail(...mutErr, { victimTenant, attackerTenant, victimCanaryVerified: true })
   const mutationCanaryVerified = mode === 'write'
   const ev: Partial<TenancyCanaryEvidence> = {

@@ -4459,10 +4459,12 @@
     {
       "file": "src/server/kernel/support/formatted-canary-custody.ts",
       "reasons": [
-        "kernel_directory"
+        "call_graph_reachable"
       ],
       "matchedExports": [],
-      "reachableFrom": []
+      "reachableFrom": [
+        "src/server/kernel/oracles/tenancy-canary.ts::evaluateTenancyCanary"
+      ]
     },
     {
       "file": "src/server/kernel/support/frame-ancestors-policy.ts",
