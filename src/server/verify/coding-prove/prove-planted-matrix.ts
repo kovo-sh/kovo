@@ -111,7 +111,10 @@ function admittedMarkers(
 function leakStatusOf(
   personas: readonly CodingProvePersonaInfo[],
   pair: { readonly owner: string; readonly persona: string },
-): Extract<PlantedMatrixCellStatus, 'leaked' | 'leaked_same_tenant_peer' | 'served_same_tenant_non_peer'> {
+): Extract<
+  PlantedMatrixCellStatus,
+  'leaked' | 'leaked_same_tenant_peer' | 'served_same_tenant_non_peer'
+> {
   const tierOf = (id: string) => {
     const p = personas.find(x => x.id === id)
     return { tenant: norm(p?.tenant), role: p?.role ?? null }
@@ -136,7 +139,10 @@ function leakStatusOf(
  * `marker_sent_by_non_owner`.
  */
 function cellStatusOf(
-  admitted: { readonly markers: readonly PlantedSeedMarker[]; readonly ownerMarkers: readonly PlantedSeedMarker[] },
+  admitted: {
+    readonly markers: readonly PlantedSeedMarker[]
+    readonly ownerMarkers: readonly PlantedSeedMarker[]
+  },
   hops: { readonly probe: RecordedProveExchange; readonly control: RecordedProveExchange | null },
   ctx: {
     readonly personas: readonly CodingProvePersonaInfo[]
@@ -152,7 +158,12 @@ function cellStatusOf(
     : []
   const unforged = returned.filter(m => !markerSentByNonOwner(m, ctx.runSends))
   const marker = unforged[0] ?? returned[0] ?? admitted.markers[0]!
-  const binding = bindDbPlantedCanaryToOwnerReadback(marker, probe, ctx.exchanges, 'distinct_principal')
+  const binding = bindDbPlantedCanaryToOwnerReadback(
+    marker,
+    probe,
+    ctx.exchanges,
+    'distinct_principal',
+  )
   const gap = binding.kind === 'unbound' ? binding.gap : null
   if (gap === 'probe_owns_marker') return 'probe_owns_marker'
   if (!isHttp2xx(probe.status)) return 'denied'
@@ -196,7 +207,13 @@ export async function runPlantedReadRow(
   const ownerMarkers = ownerPlantedMarkers(personas, row.owner)
   if (ownerMarkers.length === 0) return { kind: 'unadmitted' }
   const send = (persona: string, role: 'victimSetup' | 'probe') =>
-    dispatchExchange(core, state, persona, { method: PLANTED_READ_METHOD, url: row.url, role }, false)
+    dispatchExchange(
+      core,
+      state,
+      persona,
+      { method: PLANTED_READ_METHOD, url: row.url, role },
+      false,
+    )
   const owner = await send(row.owner, 'victimSetup')
   const markers = admittedMarkers(owner, ownerMarkers)
   if (markers.length === 0) return { kind: 'unadmitted' }

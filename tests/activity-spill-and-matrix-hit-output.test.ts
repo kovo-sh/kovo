@@ -212,7 +212,10 @@ describe('explore output of a returned leak-cell list', () => {
       exchanges: [ex('gx-9', 'b', '/api/docs/1', 200, 5)],
       returnValue: { cells: [leakCell('b', 'id=1', 'gx-9')] },
     }
-    assert.doesNotMatch(renderExploreOutput('r4', out, plane, false, { kind: 'none' }), /\[matrix-hit\]/)
+    assert.doesNotMatch(
+      renderExploreOutput('r4', out, plane, false, { kind: 'none' }),
+      /\[matrix-hit\]/,
+    )
     const doc = JSON.parse(renderExploreOutput('r4', out, plane, true, { kind: 'none' })) as object
     assert.equal('matrixHits' in doc, false)
   })

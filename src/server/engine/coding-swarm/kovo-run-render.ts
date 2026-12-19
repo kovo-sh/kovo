@@ -99,14 +99,8 @@ export interface KovoRunArgs {
 }
 
 /** Flags whose values map directly to string fields on `KovoRunArgs`. */
-type KovoRunValueFlag = Exclude<
-  KovoRunFlag,
-  'args' | 'dry-run' | 'json' | 'parent-receipt'
->
-type KovoRunStringKey = Exclude<
-  keyof KovoRunArgs,
-  'args' | 'dryRun' | 'json' | 'parentReceiptIds'
->
+type KovoRunValueFlag = Exclude<KovoRunFlag, 'args' | 'dry-run' | 'json' | 'parent-receipt'>
+type KovoRunStringKey = Exclude<keyof KovoRunArgs, 'args' | 'dryRun' | 'json' | 'parentReceiptIds'>
 const ARG_KEY: Readonly<Record<KovoRunValueFlag, KovoRunStringKey>> = {
   prove: 'prove',
   mode: 'mode',

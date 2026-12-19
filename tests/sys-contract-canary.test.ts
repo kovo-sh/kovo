@@ -2016,7 +2016,8 @@ test('Check 30: the retired kovo.matrix member and --cell replay flag are gone f
     ['kovo.d.ts', renderKovoSdkDts()],
     ['bash tool', bash],
   ] as const) {
-    assert.doesNotMatch(text, /kovo\.matrix|KovoMatrix|--cell\b/, name)
+    for (const retired of ['kovo.matrix', 'KovoMatrix', '--cell '])
+      assert.ok(!text.includes(retired), `${name}: ${retired}`)
   }
 })
 

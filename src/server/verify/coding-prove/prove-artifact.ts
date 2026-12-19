@@ -203,7 +203,10 @@ function parseRoleBindings(v: unknown): ProveArtifactRoleBindings {
  */
 function assertNoLegacyMatrixCell(v: unknown): void {
   if (v === undefined || v === null) return
-  fail('prove_artifact_field_invalid', 'matrixCell: a one-cell replay narrowing is retired; re-prove the finding')
+  fail(
+    'prove_artifact_field_invalid',
+    'matrixCell: a one-cell replay narrowing is retired; re-prove the finding',
+  )
 }
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/

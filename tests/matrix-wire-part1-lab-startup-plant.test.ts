@@ -280,7 +280,10 @@ describe('lab-startup DB plant -> enriched persona bundle -> Turn 0 + host plant
       ownerPlantedMarkers(prove, 'alice').map(m => m.plaintext),
       [...new Set(alice)],
     )
-    assert.deepEqual(ownerPlantedMarkers(prove, 'bob').map(m => m.plaintext), [...new Set(bob)])
+    assert.deepEqual(
+      ownerPlantedMarkers(prove, 'bob').map(m => m.plaintext),
+      [...new Set(bob)],
+    )
   })
 
   test('outside lab provenance fails open without touching the engine', async () => {

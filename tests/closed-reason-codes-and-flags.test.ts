@@ -107,9 +107,7 @@ describe('single-source KOVO_RUN_FLAG_SPEC', () => {
   const flags = Object.keys(KOVO_RUN_FLAG_SPEC) as (keyof typeof KOVO_RUN_FLAG_SPEC)[]
   // A switch (`arg: null`) takes no value; `--args` takes one JSON object.
   const sampleOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string[] =>
-    KOVO_RUN_FLAG_SPEC[f].arg === null
-      ? []
-      : [f === 'args' ? '{}' : 'v']
+    KOVO_RUN_FLAG_SPEC[f].arg === null ? [] : [f === 'args' ? '{}' : 'v']
   const tokenOf = (f: keyof typeof KOVO_RUN_FLAG_SPEC): string => {
     const { arg } = KOVO_RUN_FLAG_SPEC[f]
     return arg === null ? `--${f}` : `--${f} ${arg}`

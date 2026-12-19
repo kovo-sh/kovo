@@ -18,7 +18,9 @@ const artifact = buildPersistedProveArtifact({
     script: "await kovo.http('bob', { url: '/api/items/1', role: 'probe' })",
   },
   targetOrigin: 'https://app.test',
-  personas: [{ id: 'bob', tenant: 'tenant-b', role: 'member', authenticated: true, routingHeaders: {} }],
+  personas: [
+    { id: 'bob', tenant: 'tenant-b', role: 'member', authenticated: true, routingHeaders: {} },
+  ],
   createdAt: 1,
 })
 
@@ -34,8 +36,13 @@ test('a stored artifact with matrixCell null still validates and drops the key',
 
 test('a stored one-cell narrowing fails closed (never replayed as the full script)', () => {
   assert.throws(
-    () => validatePersistedProveArtifact({ ...artifact, matrixCell: { persona: 'bob', rowId: 'id=1' } }),
+    () =>
+      validatePersistedProveArtifact({
+        ...artifact,
+        matrixCell: { persona: 'bob', rowId: 'id=1' },
+      }),
     (err: unknown) =>
-      err instanceof ProveArtifactValidationError && err.reasonCode === 'prove_artifact_field_invalid',
+      err instanceof ProveArtifactValidationError &&
+      err.reasonCode === 'prove_artifact_field_invalid',
   )
 })

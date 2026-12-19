@@ -311,9 +311,7 @@ describe('round DevTools HAR 1.2 artifact', () => {
       renderExploreOutput('r3', out, plane, false, { kind: 'none' }),
       /har \/kovo-scratch\/rounds\/r3\/network\.har \(2 entries\)/,
     )
-    const doc = JSON.parse(
-      renderExploreOutput('r3', out, plane, true, { kind: 'none' }),
-    ) as {
+    const doc = JSON.parse(renderExploreOutput('r3', out, plane, true, { kind: 'none' })) as {
       artifacts: { har: ExploreScriptOutcome['roundHar'] }
     }
     assert.deepEqual(doc.artifacts.har, out.roundHar)

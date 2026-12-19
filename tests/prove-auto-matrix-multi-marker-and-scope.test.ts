@@ -171,7 +171,10 @@ describe('multi-marker owner readbacks are admitted and bind the exact marker th
     const { host, counter } = runHost(await startApp(t, 'vulnerable'))
     const proof = await sweptProof(host, `/api/projects/${PROJECT}`)
     // The round's own probe read another endpoint, so it adopts nothing; the sweep's group is kernel-confirmed.
-    assert.match(String(proof.hint ?? ''), /\/api\/projects\/:id leaked rows=1 probes=bob,carol kernel=confirmed/u)
+    assert.match(
+      String(proof.hint ?? ''),
+      /\/api\/projects\/:id leaked rows=1 probes=bob,carol kernel=confirmed/u,
+    )
     assert.ok(counter('coding_prove.auto_matrix.triggered') >= 1)
     assert.ok(counter('coding_prove.auto_matrix.confirmed') >= 1)
     assert.ok(counter('coding_prove.tenancy.grant_seed_bound') >= 1)
