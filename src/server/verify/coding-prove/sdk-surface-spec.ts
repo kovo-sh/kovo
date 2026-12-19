@@ -402,10 +402,12 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'closed: `seed_flash_vanished`). Ambiguity fails closed with a typed `seed_*` reason, never a guess.',
   ),
   diff: member(
-    '<S = undefined>(opts: KovoDiffOptions<S>) => Promise<KovoDiffResult<S>>',
-    'Arms: `setup()` > `control(s)` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
+    '{ <S = undefined>(opts: KovoDiffOptions<S> & { control: KovoDiffArm<S> }): Promise<KovoDiffResult<S>>; ' +
+      '<S = undefined>(opts: KovoDiffOptions<S>): Promise<KovoDiffHostControlResult<S>> }',
+    'Arms: `setup()` > `control(s)?` > `observe(s)` > `probe(s)` > `observe(s)`; returns `{ setup, control, probe }`.',
     'Cleanup: call the global `afterEach(fn)` inside `setup` right after the write it undoes (runs even if an arm throws).',
-    'Each arm binds its one write, else one request (`control`/`beforeRead`/`probe`/`afterRead`; more fail closed);',
+    'Each arm binds one write, else one request (`control`/`beforeRead`/`probe`/`afterRead`; more fail closed)',
+    'as it ends; `probe` requests first, after host controls.',
     "owner `observe` reads bracket a write probe. Setup with `kovo.mint.canary({ kind: 'owner' })` binds `victimSetup`.",
     'Explore auto-settles one diff: a 2xx probe proves, 401/403/404 bails.',
   ),
@@ -685,12 +687,17 @@ interface KovoSeedResult<C> {
 interface KovoDiffOptions<S> {
   setup?: () => S | Promise<S>
   observe?: (setup: Awaited<S>) => unknown
-  control: (setup: Awaited<S>) => unknown
-  probe: (setup: Awaited<S>) => unknown
+  control?: KovoDiffArm<S>
+  probe: KovoDiffArm<S>
 }
+type KovoDiffArm<S> = (setup: Awaited<S>) => unknown
 /** \`setup\`: what \`setup\` returned (\`undefined\` without one); each arm's attributed response. */
 interface KovoDiffResult<S> {
   readonly setup: Awaited<S>; readonly control: KovoResponse; readonly probe: KovoResponse
+}
+/** Without a \`control\` arm: the host-synthesized negative controls alone, so \`control\` is \`null\`. */
+interface KovoDiffHostControlResult<S> {
+  readonly setup: Awaited<S>; readonly control: null; readonly probe: KovoResponse
 }
 
 /** \`kovo.settle\`: why the poll stopped, its clamped budget, and every read (callback value) in issue order. */

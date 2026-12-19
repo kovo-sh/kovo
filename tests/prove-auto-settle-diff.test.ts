@@ -266,7 +266,8 @@ describe('kovo.diff setup: the owner canary planting write maps onto victimSetup
       setup: async () => (await r.send('alice', 'GET'), await r.send('alice', 'POST', ['H1'])),
       ...arms(r.send),
     })
-    assert.deepEqual(r.bound, [{ victimSetup: 'ex2', control: 'ex3', probe: 'ex4' }])
+    // Incremental phase binding: the owner's slots are bound when the control ends, before the probe runs.
+    assert.deepEqual(r.bound, [{ victimSetup: 'ex2', control: 'ex3' }, { probe: 'ex4' }])
     assert.deepEqual(r.records, [
       { victimSetup: 'ex2', control: 'ex3', beforeRead: null, probe: 'ex4', afterRead: null },
     ])
