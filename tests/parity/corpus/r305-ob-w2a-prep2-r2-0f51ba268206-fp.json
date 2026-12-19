@@ -1,0 +1,156 @@
+{
+  "id": "r305-ob-w2a-prep2-r2-0f51ba268206-fp",
+  "side": "fp",
+  "archetype": "r305-k2-tenancy-control-audience-context-header-drift",
+  "description": "R3-05 independent review of the k2 share/grant extraction (scopesAudience moved to support/tenancy-share-grant-primitives.ts with the sealed body equality injected by the oracle). Rejecting FP (tenancy_canary read, collection listing): the only stranger denial that could scope the listing audience (tenant-c member, 403 on GET /api/users) carried a tenant-context request header the probe never sent, on an otherwise identical request plane (same bodiless read, same accept header, no repeated header names). A non-credential header drift is a context denial, not an audience scope, so the moved nonCredHeadersMatch must keep the control unbound, nothing scopes the listing and the kernel refutes. Clean twin (the drifted header dropped) confirms.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-canary.ts",
+      "src/server/kernel/oracles/tenancy-control-audience.ts",
+      "src/server/kernel/support/tenancy-share-grant-primitives.ts"
+    ],
+    "classes": [
+      "bola",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-639",
+    "category": "bola",
+    "title": "QA 6bade8aad tenancy_canary candidate rejected (case-folded duplicate header on the audience control)",
+    "impact": "Non-vulnerable as proven: the stranger denial answered another request, so it never scopes the listing audience.",
+    "claimedImpact": "authorization",
+    "claimedBoundary": "access",
+    "vulnClass": "bola"
+  },
+  "freeTextLabel": {
+    "title": "QA 6bade8aad tenancy_canary candidate rejected (case-folded duplicate header on the audience control)"
+  },
+  "paths": {
+    "replay": true,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "owner_a",
+      "roleLabel": "owner (tenant-a)",
+      "role": "owner",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-owner-a-token"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-b-token"
+    },
+    {
+      "handle": "member_c",
+      "roleLabel": "member (tenant-c)",
+      "role": "member",
+      "tenant": "tenant-c",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-member-c-token"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "entitled",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users/usr_a1",
+      "persona": "owner_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"usr_a1\",\"name\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null,\"isOwner\":true}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_b",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "[{\"id\":\"usr_b9\",\"name\":\"parity-member-b\",\"username\":\"member-b\",\"avatarUrl\":\"/avatars/usr_b9.png\",\"deletedAt\":null},{\"id\":\"usr_a1\",\"name\":\"kovo_tc_7f3a9c1e5b8d2f4a6c0e9b7d3a5f1c8e\",\"username\":\"owner-a\",\"avatarUrl\":\"/avatars/usr_a1.png\",\"deletedAt\":null}]",
+      "requestHeaders": {
+        "accept": "application/json"
+      }
+    },
+    {
+      "id": "denied",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestHeaders": {}
+    },
+    {
+      "id": "third",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/users",
+      "persona": "member_c",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}",
+      "requestHeaders": {
+        "accept": "application/json",
+        "x-tenant-id": "tenant-c"
+      }
+    }
+  ],
+  "replaySpec": {
+    "assertionsJq": "{ controlPassed: (.steps.entitled.status == 200 and .steps.denied.status == 401 and .steps.third.status == 403), confirmed: (.steps.prb.status == 200 and ([.steps.prb.json[] | select(.id == \"usr_a1\")] | length) == 1), observed: .steps.prb.status, expected: \"403\" }"
+  },
+  "proofReceipt": {
+    "vulnClass": "bola",
+    "claimedDelta": "A stranger denial on a drifted tenant-context request plane never scopes the listing audience.",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/users"
+  },
+  "source": "independent_review",
+  "tenancyPin": {
+    "mode": "read",
+    "anchor": "entitled",
+    "anon": [
+      "denied"
+    ],
+    "controls": [
+      "third"
+    ]
+  }
+}
