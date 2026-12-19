@@ -68,14 +68,20 @@ export interface OrderedNode {
   readonly leaseWait?: readonly string[]
 }
 
-/** A terminal upstream result; `landedOnMainline` marks a failed node whose branch already landed (code present). */
+/**
+ * A terminal upstream result; `landedOnMainline` marks a failed node whose branch already landed (code present);
+ * `satisfiedByRetry` names the branch (`agents/<stream>` or a retry `agents/<stream>-r<N>`) that landed the failed
+ * node's work on the mainline after it failed (`retryStreamLandedOnMainline`, kovo-dispatch-dag-landed.mts).
+ */
 export interface TerminalResult {
   readonly status: string
   readonly landedOnMainline?: true
+  readonly satisfiedByRetry?: string
 }
 
-/** A `dependsOn` upstream is satisfied by an `ok` result or a failed node whose branch landed on the mainline. */
-const prerequisiteMet = (r: TerminalResult) => r.status === 'ok' || r.landedOnMainline === true
+/** A `dependsOn` upstream is satisfied by `ok`, a failed node whose branch landed, or a landed retry of its stream. */
+const prerequisiteMet = (r: TerminalResult) =>
+  r.status === 'ok' || r.landedOnMainline === true || r.satisfiedByRetry !== undefined
 
 /** `results` holds only terminal upstreams (`ok` | `failed` | skipped). Pure. */
 export function nodeReadiness(

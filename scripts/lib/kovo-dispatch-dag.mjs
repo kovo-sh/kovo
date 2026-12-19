@@ -101,7 +101,7 @@ import {
   orderingEdges,
 } from './kovo-dispatch-dag-lease.mjs'
 import { SOFT_DEPENDS_ON_KEY, nodeReadiness, parseOrderEdges } from './kovo-dispatch-dag-order.mts'
-import { branchLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
+import { branchLandedOnMainline, retryStreamLandedOnMainline } from './kovo-dispatch-dag-landed.mts'
 import { defaultTargetRequeueDeps, requeueTargetHeadsSafely } from './kovo-dispatch-dag-requeue.mts'
 import { onDagNodeFailed } from './dag-runner.mts'
 import { HANDOFF_OVERRIDE_DETAIL } from './gate-override.mts'
@@ -182,6 +182,8 @@ const RED_MAIN_RECHECK_UNSETTLED = 'red-main-recheck-unsettled'
 export const DEFAULT_RED_LOCK_WAIT_SEC = 900
 export const MAX_RED_LOCK_WAIT_SEC = 24 * 3600
 export const RED_LOCK_POLL_MS = 15_000
+/** Period of the live-DAG re-check for a landed retry of a failed `dependsOn` upstream (one local `git log` each). */
+const DAG_RETRY_POLL_MS = 30_000
 const CMD_KILL_GRACE_MS = 3000
 export const DEFAULT_AUTO_REPAIR = 2
 export const MAX_AUTO_REPAIR = 10
@@ -422,11 +424,15 @@ export function formatDagPlan(nodes, { autoMerge = false, waveTitle = '' } = {})
  */
 export function runDag(nodes, options) {
   const { runNode, say = () => {}, isAborted = () => false, live = null, env } = options
+  const { retryLanded = () => null, retryPollMs = DAG_RETRY_POLL_MS } = options
   const results = new Map()
   const started = new Set()
+  const skipLogged = new Set()
   let running = 0
+  let retryTimer = null
   return new Promise(resolveAll => {
     const pump = () => {
+      if (!isAborted()) reviveRetriedUpstreams(nodes, results, retryLanded, say)
       if (isAborted()) {
         for (const n of nodes) {
           if (started.has(n.id) || results.has(n.id)) continue
@@ -441,8 +447,15 @@ export function runDag(nodes, options) {
           const order = nodeReadiness(n, results)
           if (order.kind !== 'skip') continue
           const bad = order.upstream
-          results.set(n.id, { status: DAG_SKIPPED, exit: null, detail: `upstream ${bad}` })
-          say(`[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${bad}`)
+          results.set(n.id, {
+            status: DAG_SKIPPED,
+            exit: null,
+            detail: `upstream ${bad}`,
+            upstream: bad,
+          })
+          if (!skipLogged.has(`${n.id}\0${bad}`))
+            say(`[kovo-dispatch] DAG_SKIP id=${n.id} reason=upstream-failed upstream=${bad}`)
+          skipLogged.add(`${n.id}\0${bad}`)
           changed = true
         }
       }
@@ -480,7 +493,12 @@ export function runDag(nodes, options) {
           })
       }
       live?.sync() // --append inbox (kovo-dispatch-dag-inbox.mts): meta.json mirrors node states
+      // While the DAG is alive, re-check skipped dependents periodically: a retry of their failed upstream may land.
+      if (running > 0 && retryTimer === null && retryableUpstreams(results).size)
+        retryTimer = setInterval(pump, retryPollMs)
       if (running > 0) return
+      if (retryTimer !== null) clearInterval(retryTimer)
+      retryTimer = null
       if (live?.settle()) return pump() // final inbox drain closes the last-millisecond append race
       for (const n of nodes) {
         if (!results.has(n.id))
@@ -495,6 +513,37 @@ export function runDag(nodes, options) {
     live?.start({ nodes, started, results, pump, isAborted })
     pump()
   })
+}
+
+/** Failed upstreams that skipped >= 1 dependent and are not yet satisfied: the retry-landing re-check's targets. */
+function retryableUpstreams(results) {
+  const ids = new Set()
+  for (const r of results.values()) {
+    if (r.status !== DAG_SKIPPED || r.upstream === undefined) continue
+    const up = results.get(r.upstream)
+    if (up?.status === 'failed' && up.satisfiedByRetry === undefined) ids.add(r.upstream)
+  }
+  return ids
+}
+
+/**
+ * Auto-unskip: a failed upstream whose stream (or a numbered retry `<stream>-r<N>`) landed on the mainline since the
+ * DAG started satisfies its `dependsOn` edges (DAG_PREREQ_SATISFIED_BY_RETRY). Every upstream-skipped result is then
+ * dropped so the pump re-derives readiness (transitive dependents unblock; still-blocked ones re-skip, logged once).
+ */
+function reviveRetriedUpstreams(nodes, results, retryLanded, say) {
+  let revived = false
+  for (const id of retryableUpstreams(results)) {
+    const node = nodes.find(n => n.id === id)
+    const branch = node ? retryLanded(node) : null
+    if (!branch) continue
+    results.set(id, { ...results.get(id), satisfiedByRetry: branch })
+    say(`[kovo-dispatch] DAG_PREREQ_SATISFIED_BY_RETRY id=${id} branch=${branch}`)
+    revived = true
+  }
+  if (!revived) return
+  for (const [id, r] of [...results])
+    if (r.status === DAG_SKIPPED && r.upstream !== undefined) results.delete(id)
 }
 
 export function formatDagSummary(nodes, results, exitCode) {
@@ -1438,9 +1487,15 @@ export async function runDagDispatch(opts, host) {
       : null
     return { branch, baseSha, verdict, land }
   }
+  const dagStartedAt = new Date().toISOString()
+  const retryLanded = node =>
+    node.job?.stream
+      ? retryStreamLandedOnMainline({ repoRoot, stream: node.job.stream, since: dagStartedAt })
+      : null
   let results
   try {
-    results = await runDag(opts.dag, { runNode, say, isAborted: () => abort.aborted, live, env })
+    const dagOpts = { runNode, say, isAborted: () => abort.aborted, live, env, retryLanded }
+    results = await runDag(opts.dag, dagOpts)
   } finally {
     live?.close()
     signalTarget.off?.('SIGTERM', onSigterm)
