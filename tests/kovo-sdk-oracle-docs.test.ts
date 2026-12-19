@@ -132,15 +132,18 @@ describe('kovo.d.ts size', () => {
     assert.equal(dts.includes(renderOracleRecipe(sample.canonicalName, sample.modes[0]!)), false)
   })
 
-  it('declares ONE generic kovo.mint signature and flat oracle / role unions (no per-kind overloads or catalogs)', () => {
+  it('declares generic kovo.mint signatures and flat oracle / role unions (no per-kind overloads or catalogs)', () => {
     const dts = renderKovoSdkDts()
     assert.equal(dts.match(/^\s*\(kind: "/gm), null, 'per-kind kovo.mint overloads are back')
-    assert.equal(dts.match(/<K extends KovoMintKind>\(/g)?.length, 1)
+    // One generic signature per opts arity: a required-opts kind called without opts stays a TS2769 overload miss.
+    assert.equal(dts.match(/^ {2}<K extends [^>]*KovoMintOptsRequired>*\(kind: K, opts/gm)?.length, 2)
     for (const retired of ['KovoOracleCatalog', 'KovoExchangeRoleCatalog'])
       assert.equal(dts.includes(retired), false, retired)
     assert.match(dts, /^type KovoCanonicalOracle = "/m)
     assert.match(dts, /^type KovoExchangeRole = "/m)
-    const bindKeys = /^interface KovoBindSlots extends KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(dts)?.[1]
+    const bindKeys = /^interface KovoBindSlots extends KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(
+      dts,
+    )?.[1]
     assert.ok(bindKeys !== undefined, 'KovoBindSlots extends the one KovoBindParamKeys list')
     const paramKeys = /^interface KovoBindParamKeys \{\n([\s\S]*?)^\}/m.exec(dts)?.[1] ?? ''
     const keysOf = (body: string) => [...body.matchAll(/^ {2}(\w+)\?:/gm)].map(m => m[1]!)
