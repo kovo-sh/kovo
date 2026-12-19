@@ -25,10 +25,14 @@ const printLanes = (cwd: string, tsv: string, ...args: string[]) =>
   spawnSync(process.execPath, [RUNNER, '--specs', tsv, ...args], { cwd, encoding: 'utf8' })
 
 test('real registry: --print-lanes n puts every declared check in exactly one lane 1..n', () => {
-  const r = spawnSync('bash', ['scripts/worker-gate.sh', '--print-static-checks', '--with-unwired'], {
-    cwd: REPO,
-    encoding: 'utf8',
-  })
+  const r = spawnSync(
+    'bash',
+    ['scripts/worker-gate.sh', '--print-static-checks', '--with-unwired'],
+    {
+      cwd: REPO,
+      encoding: 'utf8',
+    },
+  )
   assert.equal(r.status, 0, r.stderr)
   const tsv = join(scratch, 'registry.tsv')
   writeFileSync(tsv, r.stdout)
@@ -38,7 +42,11 @@ test('real registry: --print-lanes n puts every declared check in exactly one la
     assert.equal(plan.status, 0, plan.stderr)
     const lanes = plan.stdout.trim().split('\n').map(Number)
     assert.equal(lanes.length, rows, `n=${n}: one lane per registry row`)
-    assert.deepEqual([...new Set(lanes)].sort(), Array.from({ length: n }, (_, k) => k + 1), `n=${n}: lanes 1..n`)
+    assert.deepEqual(
+      [...new Set(lanes)].sort(),
+      Array.from({ length: n }, (_, k) => k + 1),
+      `n=${n}: lanes 1..n`,
+    )
   }
   const bad = printLanes(REPO, tsv, '--print-lanes', '2', '--shard', '1/2')
   assert.equal(bad.status, 2)
@@ -47,7 +55,14 @@ test('real registry: --print-lanes n puts every declared check in exactly one la
 
 test('gate-static.sh runs real --shard lanes; each watcher follows the lane that runs its check', () => {
   const root = join(scratch, 'gate')
-  const ids = ['check-a', 'check-lossless-binding-firewall', 'check-b', 'check-test-signal', 'check-c', 'check-d']
+  const ids = [
+    'check-a',
+    'check-lossless-binding-firewall',
+    'check-b',
+    'check-test-signal',
+    'check-c',
+    'check-d',
+  ]
   mkdirSync(join(root, 'scripts'), { recursive: true })
   symlinkSync(RUNNER, join(root, 'scripts/run-static-checks.ts'))
   for (const id of ids) {
@@ -89,21 +104,39 @@ test('gate-static.sh runs real --shard lanes; each watcher follows the lane that
 
   const lanePid = readFileSync(join(logs, 'pids'), 'utf8').trim().split('\n')
   const watch = readFileSync(join(logs, 'watch'), 'utf8').trim().split('\n')
-  assert.deepEqual(watch.filter(l => l.startsWith('fork|')), ['fork|6|fmt'], 'the non-node entry keeps its fork')
+  assert.deepEqual(
+    watch.filter(l => l.startsWith('fork|')),
+    ['fork|6|fmt'],
+    'the non-node entry keeps its fork',
+  )
   const watched = watch.filter(l => !l.startsWith('fork|')).map(l => l.split('|'))
-  assert.deepEqual(watched.map(([key]) => key).sort(), ids.map((_, i) => `static-${i}`).sort(), 'one watcher each')
+  assert.deepEqual(
+    watched.map(([key]) => key).sort(),
+    ids.map((_, i) => `static-${i}`).sort(),
+    'one watcher each',
+  )
   for (const [key, label, pid] of watched) {
     const i = Number(key!.slice('static-'.length))
     assert.equal(label, labels[i])
     assert.equal(pid, lanePid[lanes[i]! - 1], `${label} is watched on the lane that runs it`)
-    assert.equal(readFileSync(join(logs, `static-${i}.rc`), 'utf8').trim(), ids[i] === 'check-b' ? '1' : '0')
+    assert.equal(
+      readFileSync(join(logs, `static-${i}.rc`), 'utf8').trim(),
+      ids[i] === 'check-b' ? '1' : '0',
+    )
   }
-  const ran = readFileSync(join(root, 'ran.txt'), 'utf8').trim().split('\n').map(l => l.split(' '))
+  const ran = readFileSync(join(root, 'ran.txt'), 'utf8')
+    .trim()
+    .split('\n')
+    .map(l => l.split(' '))
   assert.deepEqual(ran.map(([id]) => id).sort(), [...ids].sort(), 'every check ran exactly once')
   const pidOf = new Map(ran.map(([id, pid]) => [id!, pid!]))
   for (const [i, a] of ids.entries())
     for (const [j, b] of ids.entries())
-      assert.equal(pidOf.get(a) === pidOf.get(b), lanes[i] === lanes[j], `${a} / ${b} share a runner iff one lane`)
+      assert.equal(
+        pidOf.get(a) === pidOf.get(b),
+        lanes[i] === lanes[j],
+        `${a} / ${b} share a runner iff one lane`,
+      )
   assert.equal(new Set(pidOf.values()).size, 3, 'three parallel lane processes')
   assert.equal(readFileSync(join(logs, 'static-firstfail'), 'utf8'), 'label check-b')
 })

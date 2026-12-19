@@ -65,10 +65,14 @@ const git = (...args: string[]) => {
 git('init', '-q')
 git('add', '.')
 git('commit', '-qm', 'fixture')
-const plan = spawnSync(process.execPath, ['scripts/run-static-checks.ts', '--specs', 'specs.tsv', '--print-lanes', `${LANES}`], {
-  cwd: root,
-  encoding: 'utf8',
-})
+const plan = spawnSync(
+  process.execPath,
+  ['scripts/run-static-checks.ts', '--specs', 'specs.tsv', '--print-lanes', `${LANES}`],
+  {
+    cwd: root,
+    encoding: 'utf8',
+  },
+)
 assert.equal(plan.status, 0, plan.stderr)
 const lanes = plan.stdout.trim().split('\n').map(Number)
 
@@ -103,11 +107,7 @@ function assertLanes(rows: Array<[string, string]>) {
         lanes[i] === lanes[j],
         `${a} / ${b} share a runner iff one lane`,
       )
-  assert.equal(
-    new Set(pidOf.values()).size,
-    LANES,
-    'the lanes run in parallel processes',
-  )
+  assert.equal(new Set(pidOf.values()).size, LANES, 'the lanes run in parallel processes')
 }
 
 test('pre-enqueue static lanes: a clean tree passes every check across the --shard k/4 lanes', () => {
