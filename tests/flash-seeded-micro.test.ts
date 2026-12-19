@@ -35,10 +35,14 @@ const tempDir = (prefix: string): string => {
 
 /** A warm twin: 200 to everyone except the `sid=dead` session, which is answered 401. */
 async function twin(t: TestContext): Promise<string> {
-  const listener = await listenDisposable(t, (req, res) => {
-    res.statusCode = (req.headers.cookie ?? '').includes('sid=dead') ? 401 : 200
-    res.end('ok')
-  }, { host: '127.0.0.1' })
+  const listener = await listenDisposable(
+    t,
+    (req, res) => {
+      res.statusCode = (req.headers.cookie ?? '').includes('sid=dead') ? 401 : 200
+      res.end('ok')
+    },
+    { host: '127.0.0.1' },
+  )
   return listener.origin
 }
 
