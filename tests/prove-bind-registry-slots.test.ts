@@ -13,6 +13,7 @@ import { ORACLE_SPEC_REGISTRY } from '../src/server/verify/coding-prove/oracle-s
 import { CONFIGURE_PARAM_KINDS } from '../src/server/verify/coding-prove/prove-bind-param-kinds.ts'
 import {
   ARRAY_SLOTS,
+  CROSS_SITE_CDP_TAG,
   HOST_CONTROL_TAGS,
   modeRoles,
   SINGLE_SLOTS,
@@ -119,5 +120,17 @@ describe('kovo.bind restriction citation params', () => {
       () => applyProveBindCall(newProveRoundBindings(), [], { restriction: '' }),
       /restriction: expected a non-empty string/,
     )
+  })
+})
+
+describe('kovo.bind never takes a Mode 2 CDP-enrolled exchange', () => {
+  it('refuses a crossSiteCdp exchange for a single slot and for the controls array (fail closed, untouched)', () => {
+    const cdp = recorded('x2', 2, CROSS_SITE_CDP_TAG)
+    const exchanges = [recorded('x1', 1), cdp]
+    const bindings = newProveRoundBindings()
+    misuse(() => applyProveBindCall(bindings, exchanges, { probe: 'x2' }), /kovo\.crossSite page request/)
+    misuse(() => applyProveBindCall(bindings, exchanges, { controls: ['x2'] }), /no broker-attested principal/)
+    assert.equal(exchanges[1], cdp)
+    assert.equal(bindings.explicit, false)
   })
 })

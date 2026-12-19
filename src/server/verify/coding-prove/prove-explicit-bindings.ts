@@ -32,6 +32,7 @@ import { parseProveJsonPath } from './oracle-spec-registry.ts'
 import {
   ARRAY_SLOTS,
   CONTROL_SLOT,
+  CROSS_SITE_CDP_TAG,
   HOST_CONTROL_TAGS,
   isExclusiveTag,
   isOwnKey,
@@ -196,6 +197,12 @@ export function applyProveBindCall(
     )
     const ex = exchanges[i]!
     const held = ex.roleTag
+    if (held === CROSS_SITE_CDP_TAG)
+      throw new ProveSandboxApiMisuseError(
+        `${where}: ${ex.exchangeId} is a kovo.crossSite page request Chromium sent (no broker-attested principal): ` +
+          'it never binds a slot; bind a user.fetch / page exchange the host brokered',
+        KOVO_BIND_USAGE,
+      )
     const hostControl = slot === CONTROL_SLOT && held !== undefined && HOST_CONTROL_TAGS.has(held)
     if (held !== undefined && held !== slot && !hostControl && isExclusiveTag(held)) {
       throw new ProveSandboxApiMisuseError(

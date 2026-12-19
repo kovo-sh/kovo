@@ -9,6 +9,8 @@
  * - Response: status + every raw header line (`Network.responseReceivedExtraInfo`) + the entity Chromium delivered
  *   (`Network.getResponseBody` after `loadingFinished`); a redirect hop's entity (never handed to any reader), an
  *   unreadable or over-ceiling body is `truncated`, never a guessed empty text.
+ * - Resource type: Chromium's own `Network.requestWillBeSent.type` (lower-cased), so a reader can tell a passive static
+ *   sub-resource from an operation-bearing request without guessing from the URL.
  * - Initiator: the origin of the document COMMITTED in the issuing frame when the request was sent (`Page.frameNavigated`
  *   / `Page.getFrameTree`): CDP reports no initiator origin for a navigation, the frame's committed document is it.
  * - Host span: host clock (`performance`, sub-ms) at `requestWillBeSent` receipt and at `loadingFinished` receipt.
@@ -57,6 +59,8 @@ export interface CrossSiteWireExchange {
   /** CDP frame the request was issued for (`Network.requestWillBeSent.frameId`; an iframe navigation: the iframe). */
   readonly frameId: string | null
   readonly initiatorOrigin: string
+  /** Chromium's resource type (`Network.requestWillBeSent.type`, lower-cased: `document`, `fetch`, `image`, ...; `''`). */
+  readonly resourceType: string
   readonly method: string
   readonly url: string
   readonly requestHeaders: CrossSiteRecordedHeaders
@@ -99,6 +103,7 @@ interface MutableRecord {
   method: string | null
   frameId: string | null
   initiatorOrigin: string
+  resourceType: string
   postData: string | null
   hasPostData: boolean
   requestContentType: string
@@ -119,6 +124,7 @@ const fresh = (redirectFollowUp = false): MutableRecord => ({
   method: null,
   frameId: null,
   initiatorOrigin: '',
+  resourceType: '',
   postData: null,
   hasPostData: false,
   requestContentType: '',
@@ -198,6 +204,7 @@ function sealedOf(
     browserContextId,
     frameId: r.frameId,
     initiatorOrigin: r.initiatorOrigin,
+    resourceType: r.resourceType,
     method: r.method ?? '',
     url: r.url ?? '',
     requestHeaders:
@@ -296,6 +303,7 @@ export async function attachCrossSiteWireRecorder(
     r.method = str(request.method)
     r.frameId = str(p.frameId)
     r.initiatorOrigin = (r.frameId !== null ? committed.get(r.frameId) : undefined) ?? ''
+    r.resourceType = (str(p.type) ?? '').toLowerCase()
     r.postData = str(request.postData)
     r.hasPostData = request.hasPostData === true
     r.requestContentType = typeof contentType?.[1] === 'string' ? contentType[1] : ''

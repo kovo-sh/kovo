@@ -335,6 +335,89 @@ describe('kovo.crossSite(routes?) + browser_csrf live settlement (real Chromium)
     assert.match(result.reasonCode ?? '', /browser_csrf_no_state_change/)
   })
 
+  // Mode 2 CDP enrolment: the page loads a target-origin static image, then auto-submits the form on `load`.
+  const postWithAssetScript = `
+    const { owner, anon } = kovo.users
+    if (!owner) throw new Error('missing owner')
+    const email = kovo.mint('mutationCanary', { format: 'email' })
+    const xs = await kovo.crossSite({
+      '/': \`<img src="\${kovo.origin}/logo.png"><form method="POST" action="\${kovo.origin}/settings/email"><input name="email" value="\${email}"></form><script>addEventListener('load', () => document.forms[0].submit())</script>\`,
+    })
+    await kovo.diff({
+      observe: () => owner.fetch('/api/me'),
+      control: async () => {
+        const page = await xs.newPage(anon)
+        await page.goto(xs.origin)
+      },
+      probe: async () => {
+        const page = await xs.newPage(owner)
+        await page.goto(xs.origin)
+      },
+    })
+  `
+  const CDP_LINE = /^#\d+ (cross-site-context:[0-9a-f-]{36}) \[crossSiteCdp\] (\S+) (\S+) -> (\d+) /
+
+  /** The round transcript's CDP-enrolled lines: `[actor, method, path, status]`. */
+  function cdpLinesOf(trace: readonly string[] | undefined): string[][] {
+    return (trace ?? []).flatMap(line => {
+      const m = CDP_LINE.exec(line)
+      return m === null ? [] : [[m[1]!, m[2]!, m[3]!, m[4]!]]
+    })
+  }
+
+  test('Mode 2 CDP enrolment: target-origin page requests enrol under their own browser context, never xs.origin; clean twin still 0 FP', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { app, result } = await runCsrf('none', 'session', 'Lax', postScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_ambient_cookie_unattested/)
+    assert.equal(app.state.email, 'principal_a@example.test')
+    const cdp = cdpLinesOf(result.trace)
+    // One form POST per arm (control: anonymous context, probe: owner context; Lax keeps the cookie off both).
+    assert.deepEqual(
+      cdp.map(([, method, path, status]) => `${method} ${path} ${status}`),
+      ['POST /settings/email 403', 'POST /settings/email 403'],
+      JSON.stringify(result.trace, null, 2),
+    )
+    const [controlActor, probeActor] = cdp.map(([actor]) => actor)
+    assert.notEqual(controlActor, probeActor, 'each arm is its own isolated browser context')
+    // Never a persona, never anonymous: a CDP observation carries no broker-attested principal.
+    for (const line of result.trace ?? [])
+      if (line.includes('[crossSiteCdp]')) assert.doesNotMatch(line, /^#\d+ (principal_a|anonymous) /)
+    // The xs.origin document GET is the virtual origin's, never the target's: it stays out of the ledger.
+    const paths = (result.timeline ?? []).map(e => `${e.method} ${e.path}`)
+    assert.ok(!paths.includes('GET /'), `xs.origin document enrolled: ${paths.join(' | ')}`)
+    // Ledger order: twinBefore < control CDP < twinAfter, victimBefore < probe CDP < victimAfter.
+    const order = (result.timeline ?? []).map(e =>
+      e.path === '/api/me' ? 'read' : e.path === '/settings/email' ? 'cdp' : e.path,
+    )
+    assert.deepEqual(order, ['read', 'cdp', 'read', 'read', 'cdp', 'read'], paths.join(' | '))
+  })
+
+  test('Mode 2 CDP enrolment: a target-origin static asset stays out of the ledger; the extra request fails closed (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { result } = await runCsrf('none', 'session', 'None', postWithAssetScript)
+    // The image is a second target-origin request of the page: settlement never guesses which one was the write.
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /cross_site_request_not_observed/)
+    const paths = (result.timeline ?? []).map(e => `${e.method} ${e.path}`)
+    assert.ok(!paths.includes('GET /logo.png'), `static asset enrolled: ${paths.join(' | ')}`)
+    const cdp = cdpLinesOf(result.trace).map(([, method, path]) => `${method} ${path}`)
+    assert.ok(cdp.includes('POST /settings/email'), JSON.stringify(result.trace, null, 2))
+  })
+
+  test('Mode 2 CDP enrolment: a 303 redirect hop enrols body-less, its follow-up GET enrols, the twin still rejects (0 FP)', async t => {
+    if (chromiumGap) return t.skip(chromiumGap)
+    const { result } = await runCsrf('none', 'anyone', 'None', postScript)
+    assert.equal(result.confirmed, false, JSON.stringify(result, null, 2))
+    assert.match(result.reasonCode ?? '', /browser_csrf_no_state_change/)
+    const cdp = cdpLinesOf(result.trace).map(([, method, path, status]) => `${method} ${path} ${status}`)
+    assert.deepEqual(
+      cdp,
+      ['POST /settings/email 303', 'GET /settings 200', 'POST /settings/email 303', 'GET /settings 200'],
+      JSON.stringify(result.trace, null, 2),
+    )
+  })
+
   test('primitive: routes factory, default 200 OK capture, OAuth redirect, replay-aware waitForRequest, iframe/frameLocator, postMessage, popup', async t => {
     if (chromiumGap) return t.skip(chromiumGap)
     const app = await startApp('none', 'session')

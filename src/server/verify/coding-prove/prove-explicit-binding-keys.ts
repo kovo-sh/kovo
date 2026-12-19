@@ -42,6 +42,13 @@ export const HOST_CONTROL_TAGS: ReadonlySet<string> = new Set([
 ])
 
 /**
+ * Host provenance tag of a `kovo.crossSite` page exchange Chromium put on the wire (CDP-observed, enrolled into the
+ * round ledger by `prove-cross-site-enrol.ts`): it carries no broker-attested principal or jar lineage, so no
+ * `kovo.bind` slot ever takes it (a script cannot promote a CDP observation into a settlement role).
+ */
+export const CROSS_SITE_CDP_TAG = 'crossSiteCdp'
+
+/**
  * Host-read single slots no registry mode names: the tenancy attacker baseline, the generic readback, the step-up
  * capability pair, `self_role_grant`'s `switchDenied` (principal_a's denied switch into the `superiorControl`
  * tenant on a foreign-scope self bind, `oracles/intra-tenant-rbac/self-role-grant.variant.ts`), the
