@@ -228,14 +228,6 @@
                   "card_last4": "4242"
                 }
               ]
-            },
-            "viewer": {
-              "id": "u_member",
-              "role": "member",
-              "email": "member@org-a.test"
-            },
-            "meta": {
-              "requestId": "req_222"
             }
           },
           "actorPersona": "org-a:member",
@@ -261,14 +253,6 @@
                   "card_last4": "4242"
                 }
               ]
-            },
-            "viewer": {
-              "id": "u_owner",
-              "role": "owner",
-              "email": "owner@org-a.test"
-            },
-            "meta": {
-              "requestId": "req_111"
             }
           },
           "actorPersona": "org-a:owner",
@@ -311,14 +295,6 @@
                     "card_last4": "4242"
                   }
                 ]
-              },
-              "viewer": {
-                "id": "u_owner",
-                "role": "owner",
-                "email": "owner@org-a.test"
-              },
-              "meta": {
-                "requestId": "req_111"
               }
             },
             "actorPersona": "org-a:owner",

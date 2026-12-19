@@ -8,14 +8,18 @@ import {
   parseDecodedFormUrlEncodedPlane,
   parseDecodedQueryPlane,
 } from '../../core/http/decoded-param-plane.ts'
+import { stableJson } from '../fact-graph/oracle-fact-adapter.ts'
+import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { FactExchange } from '../fact-graph/types.ts'
 import { hasAmbiguousQuerySyntax } from './capability-lattice.ts'
 import { addIdIfMatch } from './rbac-role-rank.ts'
-import { exactResourceKey, queryValues } from './resource-identity.ts'
+import { bindEvidence, operationRequirement } from './evidence-binding.ts'
+import { credKey } from './request-credentials.ts'
+import { foldStatus, outcomeIsClientRejection } from './typed-outcome.ts'
+import { exactResourceKey, mayShareAddress, queryValues } from './resource-identity.ts'
 import { sealFactCustodyView } from './scoped-capability-lattice.ts'
 import { normStr } from './tenant-identity.ts'
 import { isSlotSegment } from './declared-policy-binding.ts'
-import { isVolatileStateKey } from './volatile-state-keys.ts'
 import { isLossyWireJson } from './wire-collision.ts'
 import { decodeMultipartEnvelope, MAX_JSON_PARSE_CHARS } from '../../protocol/operation-ir.ts'
 
@@ -185,136 +189,180 @@ export function isNullDataPayload(json: unknown): boolean {
   return vals.length > 0 && vals.every(v => allLeavesNull(v, 1))
 }
 
-const CALLER_SELF_KEY_RE = /^(?:viewer|me|current_?user|session)$/i
-const CALLER_SELF_LEAVES: ReadonlySet<string> = new Set(
-  (
-    'id uid uuid user_id account_id actor_id handle username name display_name email role roles tenant tenant_id ' +
-    'org org_id organization organization_id workspace workspace_id sid expires_at issued_at created_at updated_at ' +
-    'locale timezone avatar avatar_url permissions scopes is_admin plan'
-  ).split(' '),
-)
-const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?$/
-const UUID_VAL_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const ETAG_VAL_RE = /^(?:W\/)?"[^"\r\n]{1,128}"$/
-const OPAQUE_VOLATILE_VAL_RE = /^[A-Za-z0-9._:/"-]{1,128}$/
-const REDACTED_WORDS: ReadonlySet<string> = new Set(
-  (
-    'redacted masked hidden censored omitted stripped scrubbed filtered restricted forbidden unauthorized denied ' +
-    'none null nil n/a na unknown unavailable private confidential secret'
-  ).split(' '),
-)
-const REDACTED_SHAPE_RE = /^(?:\*+|x+|<[^>]*>|\[[^\]]*\])$/i
-const EXPLICIT_VOLATILE_TOKEN_KEY_RE =
-  /^(?:request_?id|trace_?id|correlation_?id|span_?id|nonce|csrf(?:_?token)?|xsrf(?:_?token)?|etag|jti|sid|version|rev|revision|timestamp|ts)$/i
-const NUMERIC_VOLATILE_KEY_RE =
-  /(?:_?at|time|timestamp|ts|epoch|ms|latency|duration|elapsed|ttl|expires_?in|version|rev|revision|seq|nonce|count)$/i
-const snakeKey = (k: string): string =>
-  k
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toLowerCase()
-const isRedactedScalar = (v: unknown): boolean => {
-  if (typeof v !== 'string') return false
-  const t = v.trim()
-  return REDACTED_WORDS.has(t.toLowerCase()) || REDACTED_SHAPE_RE.test(t) || /\*{2,}/.test(t)
-}
-export function isSafeCallerSelfPair(key: string, pv: unknown, qv: unknown): boolean {
-  if (
-    !CALLER_SELF_KEY_RE.test(key) ||
-    !pv ||
-    !qv ||
-    typeof pv !== 'object' ||
-    typeof qv !== 'object' ||
-    Array.isArray(pv) ||
-    Array.isArray(qv)
-  )
-    return false
-  const po = pv as Record<string, unknown>,
-    qo = qv as Record<string, unknown>
-  const pk = Object.keys(po).sort(),
-    qk = Object.keys(qo).sort()
-  if (pk.length === 0 || pk.length !== qk.length || pk.some((k, i) => k !== qk[i])) return false
-  return pk.every(k => {
-    if (!CALLER_SELF_LEAVES.has(snakeKey(k))) return false
-    const a = po[k],
-      b = qo[k]
-    if (
-      a == null ||
-      b == null ||
-      typeof a !== typeof b ||
-      isRedactedScalar(a) ||
-      isRedactedScalar(b)
-    )
-      return false
-    if (typeof a === 'string' || typeof a === 'number' || typeof a === 'boolean') return true
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      [...a, ...b].every(x => typeof x === 'string' && !isRedactedScalar(x))
-    )
-  })
-}
-export function isGenuineVolatilePair(key: string, pv: unknown, qv: unknown): boolean {
-  if (pv === null || pv === undefined || qv === null || qv === undefined || typeof pv !== typeof qv)
-    return false
-  if (typeof pv === 'string' && typeof qv === 'string') {
-    const a = pv.trim(),
-      b = qv.trim()
-    if (!a || !b || isRedactedScalar(a) || isRedactedScalar(b)) return false
-    if (ISO_DATETIME_RE.test(a) && ISO_DATETIME_RE.test(b)) return true
-    if (UUID_VAL_RE.test(a) && UUID_VAL_RE.test(b)) return true
-    if (ETAG_VAL_RE.test(a) && ETAG_VAL_RE.test(b)) return true
-    return (
-      EXPLICIT_VOLATILE_TOKEN_KEY_RE.test(snakeKey(key)) &&
-      OPAQUE_VOLATILE_VAL_RE.test(a) &&
-      OPAQUE_VOLATILE_VAL_RE.test(b)
-    )
+/** A JSON leaf path: object keys and array indices from the root. */
+export type JsonPath = readonly (string | number)[]
+/** Empirical caller-rendering calibration `D_cal`: paths whose subtrees may differ between two callers' renderings. */
+export type CallerCalibration = readonly JsonPath[]
+/** Uncalibrated (`D_cal = {}`): every rendering difference counts. */
+export const NO_CALIBRATION: CallerCalibration = Object.freeze([])
+const isRecord = (n: unknown): n is Record<string, unknown> =>
+  typeof n === 'object' && n !== null && !Array.isArray(n)
+/** `p` lies in the subtree of some `D_cal` path. */
+export const withinCalibration = (p: JsonPath, dcal: CallerCalibration): boolean =>
+  dcal.some(d => d.length <= p.length && d.every((s, i) => s === p[i]))
+/**
+ * R3-05 K5: paths where `a` and `b` differ. A changed scalar or type records its path; a changed key set or array
+ * length records the enclosing node (its whole subtree differs). `null` once the walk passes depth 8 (fail closed).
+ */
+export function jsonDiffPaths(
+  a: unknown,
+  b: unknown,
+  at: JsonPath = [],
+  out: JsonPath[] = [],
+): JsonPath[] | null {
+  if (a === b) return out
+  if (at.length > 8) return null
+  const aa = Array.isArray(a),
+    ba = Array.isArray(b)
+  if (aa && ba && a.length === b.length) {
+    for (let i = 0; i < a.length; i += 1)
+      if (!jsonDiffPaths(a[i], b[i], [...at, i], out)) return null
+    return out
   }
-  if (
-    typeof pv === 'number' &&
-    typeof qv === 'number' &&
-    Number.isFinite(pv) &&
-    Number.isFinite(qv)
-  ) {
-    return NUMERIC_VOLATILE_KEY_RE.test(snakeKey(key))
-  }
-  return false
+  if (!isRecord(a) || !isRecord(b)) return (out.push(at), out)
+  const ak = Object.keys(a).sort(),
+    bk = Object.keys(b).sort()
+  if (ak.length !== bk.length || ak.some((k, i) => k !== bk[i])) return (out.push(at), out)
+  for (const k of ak) if (!jsonDiffPaths(a[k], b[k], [...at, k], out)) return null
+  return out
 }
 /**
- * R3-05 (C68-W2-K2 h3): fail-closed JSON state delta check between two owner reads. Returns `true` ONLY when a
- * concrete non-volatile, non-caller-self value or structure differs within the bounded walk (depth <= 8). Identical
- * payloads whose only non-meta keys strip as caller-self/volatile, or payloads past the depth ceiling, return `false`
- * (never negate a fail-closed equality matcher).
+ * R3-05 K5: `D_cal` from calibration pairs (each the two callers' renderings of one object both are entitled to): the
+ * diff paths every pair shares (intersection; never a union that one noisy pair could widen). No pair, or a pair past
+ * the walk ceiling, calibrates nothing (`D_cal = {}`).
  */
-export function jsonStatesDiffer(before: unknown, after: unknown, depth = 0): boolean {
-  if (before === after) return false
-  if (depth > 8) return false
-  if (
-    before === null ||
-    after === null ||
-    typeof before !== typeof after ||
-    typeof before !== 'object'
+export function calibrateCallerRendering(
+  pairs: readonly (readonly [unknown, unknown])[],
+): CallerCalibration {
+  let dcal: JsonPath[] | null = null
+  const key = (p: JsonPath): string => JSON.stringify(p)
+  for (const [x, y] of pairs) {
+    const d = jsonDiffPaths(x, y)
+    if (!d) return NO_CALIBRATION
+    const keep = new Set(d.map(key))
+    dcal = dcal === null ? d : dcal.filter(p => keep.has(key(p)))
+  }
+  return dcal ?? NO_CALIBRATION
+}
+/**
+ * R3-05 K5 empirical `D_cal` for `a` vs `b` (distinct keyed credentials): calibration pairs are `a`'s and `b`'s 2xx
+ * JSON reads of ONE other object `s` both callers were served (bound handler: decoded operation, origin, path template
+ * and transport of `b`; the pair shares address, decoded args and the non-credential request plane), never addressed
+ * by a possibly-committed write anywhere in `graph` (a non-read that is not a client rejection), so `s`'s state is
+ * fixed and its two renderings differ only by caller. No pair: exact equality.
+ */
+export function sharedCallerCalibration(
+  a: FactExchange,
+  b: FactExchange,
+  graph: readonly FactExchange[],
+): CallerCalibration {
+  const ak = credKey(a),
+    bk = credKey(b)
+  if (ak === '' || bk === '' || ak === bk) return NO_CALIBRATION
+  const served = (f: FactExchange, k: string, actor: string | null): boolean =>
+    f.isReadOperation &&
+    !f.isAnonymous &&
+    credKey(f) === k &&
+    f.canonicalActor === actor &&
+    isHttp2xx(f.status) &&
+    !f.isMasked &&
+    !f.hasTypedDenialError &&
+    !isRedirected(f) &&
+    f.responseJson !== undefined &&
+    bindEvidence([
+      operationRequirement(f, b),
+      { dimension: 'origin', claim: b.origin, citation: f.origin },
+    ]).bound &&
+    f.pathTemplate === b.pathTemplate &&
+    f.transport === b.transport &&
+    f.pathAndQuery !== a.pathAndQuery &&
+    f.pathAndQuery !== b.pathAndQuery
+  const written = (f: FactExchange): boolean =>
+    graph.some(
+      g =>
+        !g.isReadOperation &&
+        !outcomeIsClientRejection(foldStatus(g.status)) &&
+        mayShareAddress(g.pathAndQuery, f.pathAndQuery),
+    )
+  const pairs: (readonly [unknown, unknown])[] = []
+  for (const x of graph) {
+    if (!served(x, ak, a.canonicalActor) || written(x)) continue
+    for (const y of graph)
+      if (
+        served(y, bk, b.canonicalActor) &&
+        bindEvidence([
+          operationRequirement(y, x),
+          { dimension: 'requestPlane', claim: x, citation: y },
+        ]).bound &&
+        y.pathAndQuery === x.pathAndQuery &&
+        stableJson(y.args) === stableJson(x.args)
+      )
+        pairs.push([x.responseJson, y.responseJson])
+  }
+  return calibrateCallerRendering(pairs)
+}
+const isRedirected = (f: FactExchange): boolean =>
+  ['location', 'x-nextjs-redirect', 'x-action-redirect'].some(
+    h => (f.responseHeaders[h] ?? '').trim() !== '',
   )
-    return true
-  if (Array.isArray(before) || Array.isArray(after)) {
-    if (!Array.isArray(before) || !Array.isArray(after) || before.length !== after.length)
-      return true
-    return before.some((v, i) => jsonStatesDiffer(v, after[i], depth + 1))
+/** `json` with every `D_cal` subtree removed (what the probe shows outside caller rendering). */
+export function pruneCalibrated(
+  json: unknown,
+  dcal: CallerCalibration,
+  at: JsonPath = [],
+): unknown {
+  if (dcal.length === 0 || at.length > 8) return json
+  if (Array.isArray(json)) return json.map((v, i) => pruneCalibrated(v, dcal, [...at, i]))
+  if (!isRecord(json)) return json
+  const kept = new Map<string, unknown>()
+  for (const [k, v] of Object.entries(json))
+    if (!withinCalibration([...at, k], dcal)) kept.set(k, pruneCalibrated(v, dcal, [...at, k]))
+  return Object.fromEntries(kept)
+}
+/** Paths of scalar leaves of `json` whose case-folded, trimmed text is `folded` (bounded walk, depth 8). */
+export function foldedLeafPaths(
+  json: unknown,
+  folded: string,
+  at: JsonPath = [],
+  out: JsonPath[] = [],
+): JsonPath[] {
+  if (at.length > 8 || json === null || json === undefined) return out
+  if (typeof json === 'string' || typeof json === 'number') {
+    if (String(json).trim().toLowerCase() === folded) out.push(at)
+  } else if (Array.isArray(json))
+    json.forEach((v, i) => foldedLeafPaths(v, folded, [...at, i], out))
+  else if (isRecord(json))
+    for (const [k, v] of Object.entries(json)) foldedLeafPaths(v, folded, [...at, k], out)
+  return out
+}
+/**
+ * R3-05 K5 (replaces the C68-W2-K2 caller-self / volatile key classifiers): a durable JSON state delta between two
+ * owner reads bracketing a body-less write. `true` ONLY when some string / number leaf of `after` differs from
+ * `before` at the same path and carries a value the write itself sent (`written`, case-folded). Server-rendered drift
+ * (timestamps, nonces, counters, caller-self views) never matches a written value, so it never proves the write;
+ * identical payloads, booleans and walks past depth 8 return `false` (fail closed).
+ */
+export function jsonStatesDiffer(
+  before: unknown,
+  after: unknown,
+  written: ReadonlySet<string>,
+  depth = 0,
+): boolean {
+  if (depth > 8 || before === after) return false
+  if (typeof after === 'string' || typeof after === 'number') {
+    const a = String(after).trim().toLowerCase()
+    return (
+      written.has(a) &&
+      !(typeof before === typeof after && String(before).trim().toLowerCase() === a)
+    )
   }
-  const ao = before as Record<string, unknown>,
-    bo = after as Record<string, unknown>
-  const ak = Object.keys(ao).sort(),
-    bk = Object.keys(bo).sort()
-  if (ak.length !== bk.length || ak.some((k, i) => k !== bk[i])) return true
-  for (const k of ak) {
-    const av = ao[k],
-      bv = bo[k]
-    if (isSafeCallerSelfPair(k, av, bv)) continue
-    if (isVolatileStateKey(k) && isGenuineVolatilePair(k, av, bv)) continue
-    if (jsonStatesDiffer(av, bv, depth + 1)) return true
-  }
-  return false
+  if (Array.isArray(after))
+    return after.some((v, i) =>
+      jsonStatesDiffer(Array.isArray(before) ? before[i] : undefined, v, written, depth + 1),
+    )
+  if (!isRecord(after)) return false
+  const b = isRecord(before) ? before : {}
+  return Object.entries(after).some(([k, v]) => jsonStatesDiffer(b[k], v, written, depth + 1))
 }
 export const custodyResponseHdrs = (f: FactExchange): string =>
   [

@@ -18,7 +18,6 @@ import { repeatsJsonKey } from '../support/json-leaves.ts'
 import { credKey, credParity, exchangeAuthHeaderPredicate } from '../support/request-credentials.ts'
 import { responseLeaves } from '../support/response-leaves.ts'
 import { type FactCustodyView, sealFactCustodyView } from '../support/scoped-capability-lattice.ts'
-import { isVolatileStateKey } from '../support/volatile-state-keys.ts'
 import {
   assessExactByteReadback,
   assessMarkupReadback,
@@ -28,11 +27,15 @@ export { markerReplacedPriorScalar } from './intra-tenant-rbac-readback.ts'
 import type { IntraTenantRbacExchange } from './intra-tenant-rbac.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {
+  type CallerCalibration,
   collectSubjectIds,
   custodyResponseHdrs,
-  isGenuineVolatilePair,
   isNullDataPayload,
-  isSafeCallerSelfPair,
+  jsonDiffPaths,
+  NO_CALIBRATION,
+  pruneCalibrated,
+  sharedCallerCalibration,
+  withinCalibration,
 } from '../support/rbac-premise-helpers.ts'
 import {
   asPlainObject,
@@ -295,66 +298,26 @@ export function isGraphqlNullDelete(
     isNullDataPayload(aFact.responseJson)
   )
 }
-const STRIPPED_WRAPPER = Symbol('stripped_wrapper')
-function diffReadBflaPair(
-  priv: unknown,
-  probe: unknown,
-  depth = 0,
-): { readonly ok: boolean; readonly kept: unknown } {
-  if (depth > 8) return { ok: false, kept: null }
-  if (priv === probe) return { ok: true, kept: priv }
-  if (priv === null || probe === null || typeof priv !== typeof probe || typeof priv !== 'object')
-    return { ok: false, kept: null }
-  if (Array.isArray(priv) || Array.isArray(probe)) {
-    if (!Array.isArray(priv) || !Array.isArray(probe) || priv.length !== probe.length)
-      return { ok: false, kept: null }
-    const out: unknown[] = []
-    for (let i = 0; i < priv.length; i += 1) {
-      const r = diffReadBflaPair(priv[i], probe[i], depth + 1)
-      if (!r.ok) return { ok: false, kept: null }
-      if (r.kept !== STRIPPED_WRAPPER) out.push(r.kept)
-    }
-    return { ok: true, kept: out }
-  }
-  const pObj = priv as Record<string, unknown>,
-    qObj = probe as Record<string, unknown>
-  const pKeys = Object.keys(pObj).sort(),
-    qKeys = Object.keys(qObj).sort()
-  // R3-05 P0 f6fa09336826: exact key-set parity. A privileged-only value is never excused as an omitted write
-  // affordance: audit records sharing a peer's schema and echoes of the probe's own request are indistinguishable data.
-  if (pKeys.length !== qKeys.length || pKeys.some((k, i) => k !== qKeys[i]))
-    return { ok: false, kept: null }
-  if (qKeys.length === 0) return { ok: true, kept: {} }
-  const out: Record<string, unknown> = {}
-  let kept = 0
-  for (const k of qKeys) {
-    const pv = pObj[k],
-      qv = qObj[k]
-    if (isSafeCallerSelfPair(k, pv, qv)) continue
-    if (isVolatileStateKey(k) && isGenuineVolatilePair(k, pv, qv)) continue
-    const r = diffReadBflaPair(pv, qv, depth + 1)
-    if (!r.ok) return { ok: false, kept: null }
-    if (r.kept === STRIPPED_WRAPPER) continue
-    out[k] = r.kept
-    kept += 1
-  }
-  return kept === 0 ? { ok: true, kept: STRIPPED_WRAPPER } : { ok: true, kept: out }
-}
 /**
- * N3 + V11-M1: read-BFLA privileged-vs-probe state match after volatile / caller-self stripping (empty fails closed).
- * C62: markup goes through the SSR readback parity (`assessMarkupReadback`), never raw text equality; only host CSRF
- * digests strip. C68-W2-K2: the custody-bearing leaf must be in `custody` (`ownerMintedCustody`: owner create-mints and
- * owner host markers, never a differential leaf); every production caller supplies it, and the unattested default
- * proves no markup custody (fail closed).
+ * N3 + R3-05 K5: read-BFLA privileged-vs-probe state match. JSON: every differing path lies in the empirical caller
+ * calibration `dcal` (`D_cal`; empty: exact equality) and the probe keeps substantive JSON outside `D_cal`; no key-name
+ * stripping. C62: markup goes through the SSR readback parity (`assessMarkupReadback`), never raw text equality; only
+ * host CSRF digests strip. C68-W2-K2: the custody-bearing leaf must be in `custody` (`ownerMintedCustody`); the
+ * unattested default proves no markup custody (fail closed).
  */
 export function readBflaStatesMatch(
   privFact: FactExchange,
   probeFact: FactExchange,
   custody: ReadonlySet<string> = NO_MARKUP_READBACK_ATTESTATION.custody,
+  dcal: CallerCalibration = NO_CALIBRATION,
 ): boolean {
   if (privFact.responseJson !== undefined && probeFact.responseJson !== undefined) {
-    const res = diffReadBflaPair(privFact.responseJson, probeFact.responseJson)
-    return res.ok && res.kept !== STRIPPED_WRAPPER && hasSubstantiveJson(res.kept)
+    const diff = jsonDiffPaths(privFact.responseJson, probeFact.responseJson)
+    return (
+      diff !== null &&
+      diff.every(p => withinCalibration(p, dcal)) &&
+      hasSubstantiveJson(pruneCalibrated(probeFact.responseJson, dcal))
+    )
   }
   if (privFact.responseJson !== undefined || probeFact.responseJson !== undefined) return false
   const att = { ...NO_MARKUP_READBACK_ATTESTATION, custody }
@@ -532,7 +495,8 @@ export function readBflaReadbackParity(
   probeFact: FactExchange,
   graph: readonly FactExchange[],
 ): boolean {
-  return readBflaParityArm(privFact, probeFact, graph) !== 'mismatch'
+  const dcal = sharedCallerCalibration(privFact, probeFact, graph)
+  return readBflaParityArm(privFact, probeFact, graph, dcal) !== 'mismatch'
 }
 /**
  * C88-W0-K1: which read-BFLA parity arm bound the pair (`binary`: exact sealed bytes; `structured`: JSON / markup
@@ -543,11 +507,17 @@ export function readBflaParityArm(
   privFact: FactExchange,
   probeFact: FactExchange,
   graph: readonly FactExchange[],
+  dcal: CallerCalibration,
 ): 'binary' | 'structured' | 'mismatch' {
   const anon = graph.filter(f => f.isAnonymous || f.canonicalActor === null || f.tenant === null)
   const bin = assessExactByteReadback(privFact, probeFact, anon)
   if (bin.kind === 'not_applicable')
-    return readBflaStatesMatch(privFact, probeFact, ownerMintedCustody(graph, privFact, probeFact))
+    return readBflaStatesMatch(
+      privFact,
+      probeFact,
+      ownerMintedCustody(graph, privFact, probeFact),
+      dcal,
+    )
       ? 'structured'
       : 'mismatch'
   return bin.kind === 'match' &&
