@@ -698,7 +698,10 @@ function createRealmMembrane(
 /** A script read of a member the `kovo.http` response view does not have. */
 function responseViewMiss(v: object): UsersSlotMiss {
   const shape = responseViewShapeOf(v)
-  return key => [`kovo.http response has no member "${key}" (test presence with '${key}' in r)`, shape]
+  return key => [
+    `kovo.http response has no member "${key}" (test presence with '${key}' in r)`,
+    shape,
+  ]
 }
 
 function poisonedGlobalError(name: string): ProveSandboxApiMisuseError {
@@ -743,10 +746,7 @@ export function buildProveSandboxGlobals(
   const eventSourceOf = installProveEventSourceRealm(sandbox, tk.globals['URL'])
   const web = installProveFetchWebRealm(sandbox)
   const membrane = createRealmMembrane(tk, drain, shims, eventSourceOf, web)
-  Object.assign(
-    bridge,
-    realmShimBridge(membrane, { poison: poisonedGlobalError }),
-  )
+  Object.assign(bridge, realmShimBridge(membrane, { poison: poisonedGlobalError }))
   sandbox['kovo'] = membrane.toRealm(kovo)
   sandbox['console'] = membrane.toRealm(consoleApi)
   sandbox['afterEach'] = membrane.toRealm(scriptGlobals.afterEach)

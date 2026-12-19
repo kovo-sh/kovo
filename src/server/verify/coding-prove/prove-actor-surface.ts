@@ -311,7 +311,10 @@ export function kovoUsersApi(deps: KovoUsersDeps): KovoUsers {
     disposable: () => deps.disposable(),
     disposableUser,
   })
-  return registerUsersSlotMap(map, users.map(u => u.id))
+  return registerUsersSlotMap(
+    map,
+    users.map(u => u.id),
+  )
 }
 
 const USER_USAGE =
@@ -324,10 +327,12 @@ export function kovoUserApi(users: KovoUsers): (id: unknown) => SandboxUser {
     const user = typeof id === 'string' ? byId.get(id) : undefined
     if (user !== undefined) return user
     // `kovo.user('anon')`: a slot name, not a persona id; name the slot's persona id.
-    const slotUser: unknown = typeof id === 'string' && Object.hasOwn(users, id) ? Reflect.get(users, id) : undefined
-    const slot = slotUser !== undefined && byId.has((slotUser as { readonly id?: unknown }).id as string)
-      ? ` (kovo.users.${String(id)} is persona ${JSON.stringify((slotUser as SandboxUser).id)})`
-      : ''
+    const slotUser: unknown =
+      typeof id === 'string' && Object.hasOwn(users, id) ? Reflect.get(users, id) : undefined
+    const slot =
+      slotUser !== undefined && byId.has((slotUser as { readonly id?: unknown }).id as string)
+        ? ` (kovo.users.${String(id)} is persona ${JSON.stringify((slotUser as SandboxUser).id)})`
+        : ''
     throw new ProveSandboxApiMisuseError(
       `kovo.user: unknown persona id ${typeof id === 'string' ? JSON.stringify(id) : typeof id}; known ids: ` +
         [...byId.keys()].join(', ') +

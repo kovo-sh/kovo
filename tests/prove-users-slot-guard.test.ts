@@ -33,7 +33,9 @@ const run = async (script: string): Promise<unknown> => {
 
 /** `[name, isTypeError, message]` of what `expr` throws inside the realm. */
 const thrown = (expr: string): Promise<unknown> =>
-  run(`try { ${expr}; return 'no throw' } catch (e) { return [e.name, e instanceof TypeError, e.message] }`)
+  run(
+    `try { ${expr}; return 'no throw' } catch (e) { return [e.name, e instanceof TypeError, e.message] }`,
+  )
 
 describe('kovo.users fixed slot map guard', () => {
   it('destructuring, Object.keys and inherited members stay standard with unfilled slots', async () => {
@@ -60,7 +62,9 @@ describe('kovo.users fixed slot map guard', () => {
 
   it('an array method read throws a TypeError pointing at kovo.users.all', async () => {
     for (const method of ['find', 'map', 'filter', 'forEach']) {
-      const [name, isTypeError, message] = (await thrown(`kovo.users.${method}(u => u)`)) as string[]
+      const [name, isTypeError, message] = (await thrown(
+        `kovo.users.${method}(u => u)`,
+      )) as string[]
       assert.equal(name, 'ProveSandboxApiMisuseError')
       assert.equal(isTypeError, true)
       assert.match(message as string, /fixed slot map .*not an array/)

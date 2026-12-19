@@ -349,7 +349,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     '`const { owner, outsider, peer, admin, anon, all } = kovo.users`: `kovo.personas` views + `fetch(url, init?)`',
     '(brokered `kovo.http` as that persona, no `role`: see `kovo.diff`) + `secret(slot)`. Slots come from tenant +',
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
-    "A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` / `kovo.users.<personaId>` throw):",
+    'A fixed slot map, NOT an array and NOT keyed by persona id (`kovo.users.find` / `kovo.users.<personaId>` throw):',
     "by id `kovo.user('<personaId>')`; iterate / search `kovo.users.all.find(...)` / `kovo.users.all.map(...)`.",
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
