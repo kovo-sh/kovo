@@ -658,7 +658,11 @@ export async function runJobDone(argv, deps = {}) {
     isEmptyImplementBranch(job, ctx.repoRoot, deps.git ?? defaultGit)
   if (branchMissing) {
     const ncDeps = { repoRoot: ctx.repoRoot, git: deps.git ?? defaultGit, env }
-    const outcome = await classifyNoCommits({ ...job, promptFile: job.promptFile ?? null }, markers.resultText, ncDeps)
+    const outcome = await classifyNoCommits(
+      { ...job, promptFile: job.promptFile ?? null },
+      markers.resultText,
+      ncDeps,
+    )
     say(formatNoCommitsLine(job.stream, outcome))
     Object.assign(result, noCommitsResult(outcome))
   }

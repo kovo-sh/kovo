@@ -58,14 +58,9 @@ export interface NoCommitsDeps {
   readonly env: Record<string, string | undefined>
 }
 
-const MAX_DETAIL_CHARS = 300
-
 /** The job-done `{ exit, detail }` for an outcome: exit 0 only for host-verified `already_on_main`. */
 export function noCommitsResult(o: NoCommitsOutcome): { exit: 0 | 1; detail: string } {
-  const fail = (slug: string, why: string) => ({
-    exit: 1 as const,
-    detail: `${slug}: ${why}`.slice(0, MAX_DETAIL_CHARS),
-  })
+  const fail = (slug: string, why: string) => ({ exit: 1 as const, detail: `${slug}: ${why}` })
   switch (o.kind) {
     case 'already_on_main':
       return { exit: 0, detail: ALREADY_ON_MAIN_DETAIL }
@@ -98,7 +93,10 @@ export function formatNoCommitsLine(stream: string, o: NoCommitsOutcome): string
 function markerValues(text: string, prefix: string): string[] {
   const out: string[] = []
   for (const raw of text.split(/\r?\n/)) {
-    const line = raw.trim().replace(/^[-*]\s+/, '').replace(/^`+/, '')
+    const line = raw
+      .trim()
+      .replace(/^[-*]\s+/, '')
+      .replace(/^`+/, '')
     if (!line.startsWith(prefix)) continue
     const value = line.slice(prefix.length).replace(/`+$/, '').trim()
     if (value && !out.includes(value)) out.push(value)
@@ -145,11 +143,22 @@ type MergeResolved =
 function mergeResolvedTip(job: NoCommitsJob, { repoRoot, git }: NoCommitsDeps): MergeResolved {
   const no = (why: string): MergeResolved => ({ kind: 'not_resolved', why })
   if (!job.baseSha) return no('base-unknown')
-  const tipR = git(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${job.branch}^{commit}`])
+  const tipR = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${job.branch}^{commit}`,
+  ])
   const tip = tipR.code === 0 ? tipR.stdout.trim() : ''
   if (!tip) return no('branch-missing')
   const count = (args: string[]) => {
-    const r = git(repoRoot, ['rev-list', '--count', '--first-parent', ...args, `${job.baseSha}..${tip}`])
+    const r = git(repoRoot, [
+      'rev-list',
+      '--count',
+      '--first-parent',
+      ...args,
+      `${job.baseSha}..${tip}`,
+    ])
     return r.code === 0 && /^\d+$/.test(r.stdout.trim()) ? Number(r.stdout.trim()) : null
   }
   const own = count(['--no-merges'])
@@ -173,9 +182,16 @@ async function verifyCitedAncestor(
   if (cited.length !== 1) return bad(`ambiguous ${ALREADY_ON_MAIN_PREFIX} (${cited.join(',')})`)
   if (!job.baseSha) return bad('already-on-main claim: dispatch base unknown')
   const claim = cited[0]!
-  if (!/^[0-9a-f]{7,64}$/i.test(claim)) return bad(`already-on-main claim: not a commit sha (${claim})`)
+  if (!/^[0-9a-f]{7,64}$/i.test(claim))
+    return bad(`already-on-main claim: not a commit sha (${claim})`)
   const { repoRoot, git } = deps
-  const r = git(repoRoot, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${claim}^{commit}`])
+  const r = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    '--end-of-options',
+    `${claim}^{commit}`,
+  ])
   const sha = r.code === 0 ? r.stdout.trim() : ''
   if (!sha) return bad(`already-on-main claim: unknown commit ${claim}`)
   if (git(repoRoot, ['merge-base', '--is-ancestor', sha, job.baseSha]).code !== 0)
@@ -188,7 +204,11 @@ async function verifyCitedAncestor(
 type Check = { readonly ok: true } | { readonly ok: false; readonly why: string }
 
 /** The brief's declared `## Deliverable Check` holds on `sha` (absent = holds; unreadable / invalid = fails). */
-async function deliverableHolds(job: NoCommitsJob, sha: string, deps: NoCommitsDeps): Promise<Check> {
+async function deliverableHolds(
+  job: NoCommitsJob,
+  sha: string,
+  deps: NoCommitsDeps,
+): Promise<Check> {
   if (!job.promptFile) return { ok: false, why: 'brief unknown (deliverable check unverifiable)' }
   let brief: string
   try {
@@ -215,7 +235,10 @@ async function deliverableHolds(job: NoCommitsJob, sha: string, deps: NoCommitsD
     if (add.code !== 0) return { ok: false, why: `deliverable checkout of ${sha} failed` }
     const failures = await evaluateDeliverableCheck(parsed.manifest, wt)
     if (failures.length === 0) return { ok: true }
-    return { ok: false, why: `deliverable check failed: ${failures.map(formatDeliverableFailure).join('; ')}` }
+    return {
+      ok: false,
+      why: `deliverable check failed: ${failures.map(formatDeliverableFailure).join('; ')}`,
+    }
   } finally {
     git(repoRoot, ['worktree', 'remove', '--force', wt])
     rmSync(scratch, { recursive: true, force: true })
