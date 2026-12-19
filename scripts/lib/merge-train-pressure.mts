@@ -493,7 +493,7 @@ export type Released =
   | { readonly kind: 'released'; readonly stream: string }
   | { readonly kind: 'not_parked'; readonly stream: string }
 
-/** Release a parked run (operator, or its own dispatcher on cancel / timeout): it no longer takes a landing release. */
+/** Operator release of a parked run: its own dispatcher's next admission poll admits it, once. */
 export function release(stream: string, env: Env): Released {
   const p = paths(env)
   return withFileLockSync(
@@ -511,6 +511,30 @@ export function release(stream: string, env: Env): Released {
         },
       ])
       return { kind: 'released', stream }
+    },
+    LEDGER_LOCK,
+  )
+}
+
+export type Abandoned =
+  | { readonly kind: 'abandoned'; readonly stream: string }
+  | { readonly kind: 'not_owner'; readonly stream: string }
+
+/**
+ * A parked dispatcher (`ownerPid`) gave up (cancel / timeout): drop its park, or the unconsumed release that freed it,
+ * WITHOUT granting a release, so the stream's next dispatch is judged afresh under back-pressure.
+ */
+export function abandon(stream: string, ownerPid: number, env: Env): Abandoned {
+  const p = paths(env)
+  return withFileLockSync(
+    p.ledger,
+    () => {
+      const cur = replayLedger(p.ledger).streams.get(stream)
+      const owner = cur?.kind === 'parked' ? cur.row.ownerPid : cur?.ownerPid
+      if (owner !== ownerPid) return { kind: 'not_owner', stream }
+      const at = new Date().toISOString()
+      appendRows(p.ledger, [{ v: 1, at, kind: 'drop', stream, reason: 'abandoned', ownerPid }])
+      return { kind: 'abandoned', stream }
     },
     LEDGER_LOCK,
   )

@@ -432,8 +432,8 @@ function fixedProbe(node, lines) {
 }
 
 /**
- * The orphan reaper module, loaded at the call site: dispatcher-side housekeeping, so it stays outside the gate
- * machinery's static import closure (test-impact `gateMachineryFiles`) and its edits are graph-scoped.
+ * The orphan reaper module, loaded at the call site: dispatcher-side housekeeping that only the reaping subcommands
+ * run (its edits are graph-scoped like any helper; only the runner file itself is `gateRunnerFiles`).
  */
 const loadOrphanReaper = () => import('./lib/pool-orphan-reaper.mts')
 

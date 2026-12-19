@@ -14,14 +14,14 @@
  * Non-literal dynamic imports outside `DYNAMIC_IMPORT_RESOLUTIONS` are folded by `test-impact-url-barrel.mts`
  * (`new URL(lit, import.meta.url)`, `pathToFileURL`, consts, loader helpers); a genuine runtime value stays opaque.
  *
- * The graph follows static and dynamic imports, exact repo paths, and directory references. Unresolved
- * relative imports are checked with a lexer; graph errors and protected paths widen to the full inventory.
+ * The graph follows static and dynamic imports, exact repo paths, and directory references. An unresolved import
+ * in code (lexer-checked) makes that one file opaque; graph errors and protected paths widen to the full inventory.
  * The closure lanes (merge-gate graph lane, pre-enqueue) route registered JSON, add kernel/parity suites, run
  * the exact closure (no ratio fallback), trace data files through their path / directory referrers, and resolve
  * deleted files as ghost nodes. The default (CLI) lane keeps those FULL plus a 40% closure-ratio fallback.
  * Storage / boundary layers and `scripts/**` tooling are graph-scoped like any other code (a script a shell/npm
- * entrypoint runs also selects the suites spawning that entry); only the gate's own selection machinery
- * (`gateMachineryFiles`), kernel files, manifests, and configs stay FULL. A scoped merge-gate landing owes the
+ * entrypoint runs also selects the suites spawning that entry); only the gate's runner (`gateRunnerFiles`,
+ * `test-impact-routes.mts`), kernel files, manifests, and configs stay FULL. A scoped merge-gate landing owes the
  * post-merge full sweep (`post-merge-full-sweep.mts`), the backstop for any edge this graph cannot see.
  * For ordinary changes, advisory pre-enqueue narrows traversal to concrete edges and targeted guards.
  *
@@ -35,8 +35,13 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { createRequire } from 'node:module'
-import { fileURLToPath, pathToFileURL } from 'node:url'
-import { PARITY_DATA_PATTERN_ROUTES } from './test-impact-parity-routes.ts'
+import { pathToFileURL } from 'node:url'
+import {
+  dataFileRoute,
+  gateRunnerFiles,
+  gateSelectorFiles,
+  KERNEL_MANIFEST,
+} from './test-impact-routes.mts'
 import { type ChangeBase, narrowClosureTests } from './test-impact-barrel-symbols.mts'
 import {
   directObserverTests,
@@ -47,9 +52,16 @@ import {
 } from './test-impact-opaque.mts'
 
 export { kernelObservedFiles } from './test-impact-opaque.mts'
+export {
+  dataFileRoute,
+  gateRunnerFiles,
+  gateSelectorFiles,
+  KERNEL_MANIFEST,
+  SCRIPTS_JSON_TEST_ROUTING,
+  type ScriptsJsonRoute,
+} from './test-impact-routes.mts'
 
 import {
-  buildImportGraph,
   buildReverseEdges,
   isCodeFile,
   listCodeFiles,
@@ -85,6 +97,9 @@ const repoGuardTests = (root: string): ReturnType<RepoGuardLister> =>
       repoGuardTests: RepoGuardLister
     }
   ).repoGuardTests(root)
+export function gateMachineryFiles(): Set<string> {
+  return new Set([...gateRunnerFiles(), ...gateSelectorFiles()])
+}
 /** One tree's import-graph + repo-guard + gate-machinery memo (test-impact-session.ts); the tree must not change while held. */
 export const importGraphSession = (): ImportGraphSession =>
   createImportGraphSession(repoGuardTests, gateMachineryFiles)
@@ -106,6 +121,9 @@ export interface ImpactOptions {
   /** The ref `changedFiles` were diffed against: a changed module whose evaluation is pure at BOTH the base and the
    *  head narrows its evaluators (default `unknown`: every changed module's evaluation observes, fail closed). */
   readonly changeBase?: ChangeBase
+  /** The selector's own code (`gateSelectorFiles`): `full` (default, fail closed) or `traced` like any code, for a
+   *  caller that also unions the base tree's selector over the diff (`gate-lane-plan.mts`). The runner is always FULL. */
+  readonly selectorCode?: 'full' | 'traced'
 }
 
 export type KernelScope =
@@ -153,7 +171,6 @@ const ALWAYS_ON_SPINE: ReadonlySet<string> = new Set([
   'tests/sim/recall-default-on-replay.test.ts',
 ])
 const RUN_FAST_TESTS = 'scripts/run-fast-tests.sh'
-export const KERNEL_MANIFEST = 'scripts/kernel-manifest.json'
 /** Confirmation-kernel source trees: every code file below them roots the kernel-dependency closure. */
 export const KERNEL_DIRS: readonly string[] = ['src/server/kernel', 'src/server/proof-kernel']
 /** Mandatory kernel/parity suite of a `pre-enqueue-closure` kernel diff (always-on of that lane). */
@@ -168,179 +185,9 @@ const KERNEL_CORE_ANCHORS = [
   'tests/sys-contract-canary.test.ts',
   'tests/verification-lead-lattice-and-admission.test.ts',
 ]
-/**
- * Shared pre-enqueue, preflight, and merge-gate routing for flat `scripts/*.json` files.
- * `kernel-metadata` traces kernel/parity suites, manifest readers, and file readers.
- * `scoped` traces data readers and guard tests. `full` runs the whole fast inventory for structural config.
- * A scoped route with a pre-enqueue checker also pins its guards when either the checker or its data file changes.
- * Unclassified files fail closed to FULL and fail `tests/scripts-json-selector-coverage.test.ts`.
- */
-type GuardSuites = readonly [string, ...string[]]
-export type ScriptsJsonRoute =
-  | { readonly mode: 'kernel-metadata'; readonly tests: GuardSuites }
-  | {
-      readonly mode: 'scoped'
-      readonly tests: GuardSuites
-      readonly preEnqueueChecker: string | null
-    }
-  | { readonly mode: 'full'; readonly reason: string }
-const scoped = (...tests: GuardSuites): ScriptsJsonRoute => ({
-  mode: 'scoped',
-  tests,
-  preEnqueueChecker: null,
-})
-const kernelMeta = (...tests: [string, ...string[]]): ScriptsJsonRoute => ({
-  mode: 'kernel-metadata',
-  tests,
-})
-/** Move-ledger readers (`scripts/lib/path-aliases.ts` merges `path-moves.json` + every `path-moves.d/*.json` drop-in). */
-const MOVE_LEDGER_ROUTE = scoped(
-  'tests/arch-suite-bench-scoring-and-move-ledgers.test.ts',
-  'tests/arch-w4d-closeout.test.ts',
-  'tests/conserved-mass-live-shim-split.test.ts',
-  'tests/conserved-mass-baseline-pooling.test.ts',
-)
-export const SCRIPTS_JSON_TEST_ROUTING: Readonly<Record<string, ScriptsJsonRoute>> = {
-  'scripts/adt-primitive-debt-baseline.json': scoped('tests/check-adt-primitive-debt.test.ts'),
-  'scripts/arbitrary-caps-baseline.json': scoped('tests/check-no-arbitrary-caps.test.ts'),
-  'scripts/architecture-ratchets-baseline.json': scoped(
-    'tests/ratchet-base-and-egress-gateway-imports.test.ts',
-  ),
-  'scripts/audit-code-regex-baseline.json': scoped('tests/check-audit-code-regex.test.ts'),
-  'scripts/bl-heuristic-baseline.json': scoped(
-    'tests/bl-factory-ranker-and-ratchet.test.ts',
-    'tests/bl-ledger-baseline-identity.test.ts',
-    'tests/bl-definition-vs-reference-inventory.test.ts',
-  ),
-  'scripts/brand-casts-baseline.json': scoped('tests/brand-casts-gate.test.ts'),
-  'scripts/brand-registry.json': {
-    mode: 'full',
-    reason: 'brand owner registry: which file may mint each brand',
-  },
-  'scripts/clone-baseline.json': scoped('tests/suite-governance-ratchets.test.ts'),
-  'scripts/coaching-prose-baseline.json': scoped('tests/coaching-prose-ratchet.test.ts'),
-  'scripts/evidence-binding-baseline.json': kernelMeta(
-    'tests/kernel-evidence-binding-coverage.test.ts',
-  ),
-  'scripts/evidence-view-pending.json': kernelMeta('tests/kernel-evidence-view-firewall.test.ts'),
-  // Advisory shard weights (no suite's behavior depends on them): never a full-suite trigger.
-  'scripts/fast-test-timings.json': scoped(
-    'tests/fast-test-timings-coverage.test.ts',
-    'tests/fast-test-timings-refresh.test.ts',
-    'tests/preflight-test-select.test.ts',
-  ),
-  'scripts/fixture-contamination-baseline.json': scoped(
-    'tests/arch-suite-bench-scoring-and-move-ledgers.test.ts',
-  ),
-  'scripts/handle-leak-baseline.json': scoped('tests/leak-detector-preload.test.ts'),
-  'scripts/handle-teardown-baseline.json': scoped('tests/check-handle-teardown.test.ts'),
-  'scripts/host-control-plane.json': scoped('tests/sync-host-control-plane.test.ts'),
-  'scripts/host-order-window-baseline.json': kernelMeta(
-    'tests/kernel-host-order-window-guard.test.ts',
-  ),
-  'scripts/kernel-cycle-baseline.json': scoped('tests/file-scc-and-layer-gate.test.ts'),
-  'scripts/kernel-identity-primitives-baseline.json': scoped(
-    'tests/check-kernel-identity-primitives.test.ts',
-  ),
-  [KERNEL_MANIFEST]: kernelMeta(
-    'tests/kernel-parity-pin.test.ts',
-    'tests/kernel-split-manifest-scc-planner.test.ts',
-    'tests/layering-and-static-analysis-architecture.test.ts',
-  ),
-  'scripts/kernel-seq-window-baseline.json': kernelMeta('tests/kernel-seq-window-guard.test.ts'),
-  'scripts/layer-baseline.json': scoped('tests/architecture-anti-entropy-guards.test.ts'),
-  'scripts/layer-map.json': {
-    mode: 'full',
-    reason: 'architecture layer DAG assigning every module its layer',
-  },
-  'scripts/legacy-oracle-freeze.json': scoped(
-    'tests/check-zero-contention-registries.test.ts',
-    'tests/zero-contention-registries-gate.test.ts',
-  ),
-  'scripts/lossless-binding-firewall-pending.json': scoped(
-    'tests/lossless-binding-json-parse-rule.test.ts',
-  ),
-  'scripts/lossless-binding-identity-keys-pending.json': scoped(
-    'tests/check-lossless-binding-firewall-identity-keys.test.ts',
-  ),
-  'scripts/lossless-binding-pending.json': scoped('tests/check-lossless-binding-firewall.test.ts'),
-  'scripts/mjs-legacy-baseline.json': scoped('tests/scripts-mts-guard-and-contracts.test.ts'),
-  'scripts/obligation-ir-pending.json': scoped('tests/check-kernel-obligation-ir.test.ts'),
-  'scripts/path-moves.json': MOVE_LEDGER_ROUTE,
-  'scripts/pipeline-flags-baseline.json': scoped('tests/check-seam-reachability.test.ts'),
-  'scripts/plain-object-wire-keys-baseline.json': scoped('tests/plain-object-wire-keys.test.ts'),
-  'scripts/port-optionality-baseline.json': scoped('tests/check-port-optionality.test.ts'),
-  'scripts/prose-coaching-baseline.json': {
-    mode: 'scoped',
-    tests: ['tests/check-prose-coaching-ratchet.test.ts'],
-    preEnqueueChecker: 'scripts/check-prose-coaching-ratchet.mts',
-  },
-  'scripts/scripts-scope-baseline.json': scoped('tests/scripts-mts-guard-and-contracts.test.ts'),
-  'scripts/security-optional-baseline.json': scoped('tests/security-entry-guards.test.ts'),
-  'scripts/semantic-regex-ratchet.json': scoped('tests/check-no-semantic-regex.test.ts'),
-  'scripts/size-baseline.json': scoped('tests/suite-governance-ratchets.test.ts'),
-  'scripts/state-dir-reads-baseline.json': scoped('tests/check-state-dir-reads.test.ts'),
-  'scripts/status-literals-baseline.json': scoped('tests/kernel-guards.test.ts'),
-  'scripts/strict-scope-baseline.json': scoped('tests/check-strict-scope.test.ts'),
-  'scripts/test-live-state-baseline.json': scoped('tests/check-test-live-state.test.ts'),
-  'scripts/tp-invariance-baseline.json': scoped('tests/kernel-tp-invariance-fuzzer.test.ts'),
-  'scripts/unwired-baseline.json': scoped('tests/ratchet-base-ref-baseline-gates.test.ts'),
-}
-/** Nested data-file families: parity corpus/pin JSONs and `scripts/path-moves.d/*.json` move-ledger drop-ins. */
-const DATA_PATTERN_ROUTES: ReadonlyArray<readonly [RegExp, ScriptsJsonRoute]> = [
-  [
-    /^tests\/parity\/(?:corpus|pin-signatures)\/[^/]+\.json$/,
-    kernelMeta(
-      'tests/kernel-parity-pin.test.ts',
-      'tests/kernel-parity-pin-per-file-directory.test.ts',
-      'tests/check-contract-change-history.test.ts',
-    ),
-  ],
-  [/^scripts\/path-moves\.d\/[^/]+\.json$/, MOVE_LEDGER_ROUTE],
-  ...PARITY_DATA_PATTERN_ROUTES,
-]
-/**
- * The one routing lookup for checked-in DATA files (flat `scripts/*.json` + DATA_PATTERN_ROUTES) shared by the
- * pre-enqueue/merge-gate graph selector, the worker preflight selector, and `worker-gate.sh`'s hard-protected set.
- * `undefined`: not routed data (a flat `scripts/*.json` without a row fails closed to FULL in the graph selector).
- */
-export function dataFileRoute(file: string): ScriptsJsonRoute | undefined {
-  for (const [re, route] of DATA_PATTERN_ROUTES) if (re.test(file)) return route
-  return Object.hasOwn(SCRIPTS_JSON_TEST_ROUTING, file)
-    ? SCRIPTS_JSON_TEST_ROUTING[file]
-    : undefined
-}
 /** Tier rows (`"tier|tests/x.test.ts|reason"`) in run-fast-tests.sh EXCLUDE_SPECS / UI_TIER_PINNED. */
 const TIER_ROW_RE = /^\s*"[a-z][a-z0-9-]*\|(tests\/[^|"]+\.test\.ts)\|/gm
 
-/**
- * The gate's own selection machinery (always FULL): these shell roots plus the forward import closure (under
- * `scripts/`) of the runner and selector modules. A bug here can under-select every gate, so a diff to it never
- * trusts its own selection. Every other `scripts/**` file is graph-scoped (worker-gate.sh's hard set reads this too).
- */
-const GATE_MACHINERY_ROOTS = [
-  'scripts/worker-gate.sh',
-  'scripts/run-fast-tests.sh',
-  'docs/reverify-v5.sh',
-  'scripts/run-fast-tests.mjs',
-  'scripts/lib/test-impact.ts',
-  'scripts/lib/test-impact-graph.ts', // test-impact.ts's extracted graph half: its call-site loads are the selector's
-  'scripts/lib/gate-graph-select.mts',
-  'scripts/lib/preflight-test-select.ts',
-  'scripts/gen-kernel-manifest.ts',
-  'scripts/test-tiers.ts',
-]
-/**
- * Modules a shell root runs or loads (a token the import graph cannot see; a guard test pins each to its shell root):
- * machinery by their static closure only. Their call-site loads (`await import()` inside dispatch/reap subcommands,
- * merge-batch reruns) are not: those run only on the subcommand that takes them.
- */
-const GATE_MACHINERY_SHELL_LOADED = [
-  'scripts/pool-scheduler.mjs', // run-fast-tests.sh --pool; the gate/shard placement path
-  'scripts/lib/forbid-local-heavy.mts', // run-fast-tests.sh / worker-gate.sh entry guard
-  'scripts/lib/fast-test-hang-classifier.mts', // run-fast-tests.sh exec
-  'scripts/runtime-profile.ts', // run-fast-tests.sh hermetic env
-]
 /** Changed paths that always force FULL (checked before the allowlist so the reason is specific). */
 const FULL_TRIGGERS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^src\/server\/execution\.ts$/, 'execution hub (src/server/execution.ts)'],
@@ -393,35 +240,6 @@ export function listFastTests(
     }
   }
   return { universe: [...universe].sort(), excluded }
-}
-
-/** The checkout this selector runs from (the gate's own tree; a fixture's symlinked selector resolves to its source). */
-const SELECTOR_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)))
-
-/**
- * GATE_MACHINERY_ROOTS plus the forward import closure (under `scripts/`) of the code roots, scanned in the checkout
- * the running selector belongs to: the machinery is the code this gate itself executes. A root is an entry program, so
- * its call-site loads run in the gate and are followed; below the roots only static imports are (a module's lazy
- * `import()` runs only on the subcommand that takes it). Throws on a broken closure.
- */
-export function gateMachineryFiles(): Set<string> {
-  const code = [...GATE_MACHINERY_ROOTS, ...GATE_MACHINERY_SHELL_LOADED].filter(
-    f => isCodeFile(f) && existsSync(resolve(SELECTOR_ROOT, f)),
-  )
-  const graph = buildImportGraph(SELECTOR_ROOT, code, true)
-  const entries = new Set(GATE_MACHINERY_ROOTS)
-  const seen = new Set([...GATE_MACHINERY_ROOTS, ...GATE_MACHINERY_SHELL_LOADED])
-  const stack = [...code]
-  while (stack.length > 0) {
-    const f = stack.pop()!
-    const lazy = entries.has(f) ? undefined : graph.lazyImports.get(f)
-    for (const [t, kind] of graph.forward.get(f) ?? []) {
-      if (kind !== 'import' || lazy?.has(t) || seen.has(t) || !t.startsWith('scripts/')) continue
-      seen.add(t)
-      stack.push(t)
-    }
-  }
-  return seen
 }
 
 /**
@@ -515,7 +333,8 @@ export function computeImpactedTests(
       return full(`kernel-core lane needs a non-empty ${KERNEL_MANIFEST}`)
     let shell: ShellEntry[] | undefined
     const graphs = opts.graphs ?? importGraphSession()
-    const machinery = graphs.machinery
+    const runnerFiles = opts.selectorCode === 'traced' ? gateRunnerFiles() : undefined
+    const machinery = runnerFiles ? () => runnerFiles : graphs.machinery
     const loadGuards = () => graphs.guards(root)
     const preEnqueue = opts.preEnqueue
     const kernelClosure = !!preEnqueue || !!kernelCore || opts.kernelScope === 'pre-enqueue-closure'
@@ -529,28 +348,33 @@ export function computeImpactedTests(
         return full(`unclassified scripts/*.json (register it in SCRIPTS_JSON_TEST_ROUTING): ${f}`)
       if (route?.mode === 'full')
         return full(`touches full-suite config JSON (${route.reason}): ${f}`)
-      if (route) {
+      if (route) guardTests.push(...route.tests)
+      if (route && route.mode !== 'referrers') {
         ;(route.mode === 'scoped' ? scopedJson : metadataChanged).push(f)
-        guardTests.push(...route.tests)
         continue
       }
+      // A non-runner shell script in a closure lane is data: observed by its path / directory referrers and the shell
+      // entries running it (transitively); none observing it is FULL. Pre-enqueue also needs a repo-guard path edge.
       const scopedShell =
-        !!preEnqueue &&
+        kernelClosure &&
         f.startsWith('scripts/') &&
         f.endsWith('.sh') &&
         !machinery().has(f) &&
-        [...loadGuards().edges.values()].some(edges =>
-          edges.some(([target, kind]) => kind === 'path' && target === f),
-        )
-      const cls = scopedShell
-        ? 'data'
-        : classifyChanged(
-            root,
-            f,
-            kernelClosure ? new Set<string>() : kernel,
-            machinery,
-            kernelClosure,
-          )
+        (!preEnqueue ||
+          [...loadGuards().edges.values()].some(edges =>
+            edges.some(([target, kind]) => kind === 'path' && target === f),
+          ))
+      // A `referrers` registry is traced as data: the full reverse reach of its path / directory referrers.
+      const cls =
+        scopedShell || route?.mode === 'referrers'
+          ? 'data'
+          : classifyChanged(
+              root,
+              f,
+              kernelClosure ? new Set<string>() : kernel,
+              machinery,
+              kernelClosure,
+            )
       if (typeof cls === 'object') return full(cls.full)
       if (cls === 'data') dataFiles.push(f)
       const viaShell = shellRunnable(root, f, kernelClosure)
@@ -581,7 +405,15 @@ export function computeImpactedTests(
     const kernelDeps = changed.filter(
       f => !kernelChangedSet.has(f) && (inKernelDir(f) || kernelView.observes(f)),
     )
-    const kernelTouched = kernelChanged.length + metadataChanged.length + kernelDeps.length > 0
+    // kernel-core: a changed suite the caller classifies as core (kernel-named / kernel-tagged) runs the core too.
+    const coreTestsChanged = kernelCore
+      ? changed.filter(
+          f => FAST_TEST_RE.test(f) && existsSync(resolve(root, f)) && kernelCore.isCoreTest(f),
+        )
+      : []
+    const kernelTouched =
+      kernelChanged.length + metadataChanged.length + kernelDeps.length + coreTestsChanged.length >
+      0
     if (narrowLane && kernelTouched) {
       narrowLane = undefined // a kernel dependency is never narrowed: rebuild with every scope edge
       graph = graphs.graph(root, graphRoots, false, ghosts, guardScan.edges)
@@ -705,6 +537,7 @@ export function computeImpactedTests(
         `(${kernelChanged.length} kernel file(s))` +
         (kernelDeps.length > 0 ? ` + ${kernelDeps.length} kernel-dependency file(s)` : '') +
         (metadataChanged.length > 0 ? ` + ${metadataChanged.length} kernel-metadata file(s)` : '') +
+        (coreTestsChanged.length > 0 ? ` + ${coreTestsChanged.length} kernel test(s)` : '') +
         (jsonLane && ` + ${jsonLane}`)
       : jsonLane && `pre-enqueue ${jsonLane}`
     return {

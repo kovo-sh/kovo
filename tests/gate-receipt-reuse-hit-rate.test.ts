@@ -34,6 +34,8 @@ const SELECTION_FILES = [
   'scripts/lib/gate-graph-select.mts',
   'scripts/run-fast-tests.sh',
   'scripts/test-tiers.ts',
+  'scripts/lib/gate-lane-plan.mts',
+  'scripts/lib/test-impact-routes.mts',
 ]
 const REQUIRED = ['tests/a.test.ts', 'tests/b.test.ts', CANARY]
 const RAN = ['tests/a.test.ts', 'tests/b.test.ts', 'tests/c.test.ts', CANARY]
@@ -88,6 +90,8 @@ function setup(t: TestContext) {
       scopedTestFiles: REQUIRED,
     }),
     'scripts/test-tiers.ts': 'export const tiers = 1\n',
+    'scripts/lib/gate-lane-plan.mts': 'export const lane = 1\n',
+    'scripts/lib/test-impact-routes.mts': 'export const routes = 1\n',
     'scripts/kernel-manifest.json': '{"version":1,"files":["src/kernel.ts"]}\n',
     'src/lib.ts': 'export const lib = 1\n',
     'src/other.ts': 'export const other = 1\n',
@@ -212,15 +216,21 @@ test('(c) an impacted file on main is never credited; a selection-machinery edit
   assert.equal(r.hit, true, r.line)
   if (r.hit) assert.ok(r.files.includes('tests/a.test.ts'), `impacted suite credited: ${r.line}`)
   assert.match(r.line, / saved_tests=1 branch=b1 /)
-  const tiers = s.commitOn('main', s.base, { 'scripts/test-tiers.ts': 'export const tiers = 2\n' })
-  const moved = await s.resolveOn(tiers, s.merge(tiers, b1.head))
-  assert.equal(moved.hit, false, moved.line)
-  assert.ok(
-    moved.line.endsWith(
-      ' saved_tests=0 delta=no_ticket_attestation:fingerprint_changed reason=no_attestation',
-    ),
-    moved.line,
-  )
+  for (const file of [
+    'scripts/test-tiers.ts',
+    'scripts/lib/gate-lane-plan.mts',
+    'scripts/lib/test-impact-routes.mts',
+  ]) {
+    const changedBase = s.commitOn('main', s.base, { [file]: 'export const changed = 2\n' })
+    const moved = await s.resolveOn(changedBase, s.merge(changedBase, b1.head))
+    assert.equal(moved.hit, false, `${file}: ${moved.line}`)
+    assert.ok(
+      moved.line.endsWith(
+        ' saved_tests=0 delta=no_ticket_attestation:fingerprint_changed reason=no_attestation',
+      ),
+      `${file}: ${moved.line}`,
+    )
+  }
 })
 
 test('the gate fingerprint is tree-bound: unrelated files keep it, any in-tree selection file moves it', t => {

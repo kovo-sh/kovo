@@ -66,6 +66,7 @@ function fixtureRepo(t: TestContext) {
   copyFileSync(join(ROOT, 'scripts/worker-gate.sh'), join(repo, 'scripts/worker-gate.sh'))
   for (const name of [
     'lib/gate-graph-select.mts',
+    'lib/gate-lane-plan.mts',
     'lib/test-impact.ts',
     'gen-kernel-manifest.ts',
     'test-tiers.ts',
