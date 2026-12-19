@@ -210,7 +210,7 @@ test('status reports a failed sign-in; setup leads with it, then a new URL that 
   assert.equal(retry.envelope?.status, 'needs_human')
   assert.equal(
     retry.data.message,
-    `${reason} Sign in again at ${freshUrl} (a browser window may already be open).`,
+    `${reason} Sign in again at ${freshUrl} (a browser tab may already be open).`,
   )
   assert.equal(retry.data.signInUrl, freshUrl)
   assert.deepEqual(retry.data.signIn, {
