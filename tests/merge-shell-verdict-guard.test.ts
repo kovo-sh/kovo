@@ -66,7 +66,9 @@ test('worker-gate: every phase blame site is routed through the rc classifier (o
   )
   assert.deepEqual(stale(sites, GATE_REVIEWED), [], 'stale GATE_REVIEWED entries: prune them')
   assert.ok(gateShellFiles(ROOT).includes('scripts/worker-gate.sh'))
-  const routed = gateRoutedFunctions(gateShellFiles(ROOT).map(f => readFileSync(join(ROOT, f), 'utf8')))
+  const routed = gateRoutedFunctions(
+    gateShellFiles(ROOT).map(f => readFileSync(join(ROOT, f), 'utf8')),
+  )
   for (const fn of ['phase_verdict', 'static_checks_report', 'strict_scope_report'])
     assert.ok(routed.includes(fn), `${fn} must reach the rc classifier`)
 })
