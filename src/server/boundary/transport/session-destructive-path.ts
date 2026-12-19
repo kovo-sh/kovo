@@ -23,6 +23,7 @@ import {
   isLogoutPath,
   type SessionDestructiveClassification,
 } from './session-destructive-vocabulary.ts'
+import { roundLoginProvenanceOf } from './isolated-login-provenance.ts'
 
 /**
  * Single authoritative self-credential lifecycle shield (session end + credential / account teardown) over the shared
@@ -126,7 +127,8 @@ export function sessionGuardOutcome(input: SessionGuardInput): SessionGuardOutco
       break
     }
     case 'shared_immutable':
-      break
+    case 'isolated_generation':
+      break // a persona session (an isolated generation shares the persona's account): judged below
     default:
       return assertNever(input.account, 'AccountCustody')
   }
@@ -134,7 +136,8 @@ export function sessionGuardOutcome(input: SessionGuardInput): SessionGuardOutco
     case 'account_wide_teardown':
       return BLOCKED
     case 'single_session_end':
-      if (!shouldBlockSingleSessionEnd(input.request, judgedSessionCustody(input))) return ADMITTED
+      if (!shouldBlockSingleSessionEnd(input.request, judgedSessionCustody(input), input.account))
+        return ADMITTED
       return isolatedGenerationOutcome(input.request, input.revocation)
     default:
       return assertNever(classification, 'SessionDestructiveClassification')
@@ -224,11 +227,13 @@ export function shouldBlockSessionDestructiveLogout(
 
 /**
  * A structurally single-session end is admitted only from a run-isolated session that ends ITSELF: never on the
- * shared persona session, and on a minted isolated session only when every carrier is proven to be its own.
+ * shared persona session, and on a minted isolated session only when every carrier is proven to be its own (on an
+ * `isolated_generation` account, also by its round-isolated login provenance).
  */
 function shouldBlockSingleSessionEnd(
   request: SessionEndRequest,
   session: SessionEndCustody,
+  account: AccountCustody,
 ): boolean {
   switch (session.kind) {
     case 'shared':
@@ -236,7 +241,7 @@ function shouldBlockSingleSessionEnd(
     case 'isolated_declared':
       return false // path shape only; every wire hop re-judges the carriers with the minted custody
     case 'isolated_minted':
-      return !sessionEndCarriersAreOwn(request, session)
+      return !sessionEndCarriersAreOwn(request, session, roundLoginProvenanceOf(account))
     default:
       return assertNever(session, 'SessionEndCustody')
   }

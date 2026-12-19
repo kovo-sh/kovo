@@ -76,6 +76,7 @@ describe('frozen per-login generations', () => {
       personaHandle: 'alice',
       mintedAt: 1,
       headers: { Authorization: 'Bearer g0-token-aaaa' },
+      loginObserved: [],
     })
     assert.equal(g0.label, 'G0')
     assert.ok(
@@ -83,7 +84,10 @@ describe('frozen per-login generations', () => {
     )
     assert.match(g0.ownSecrets[0]!.placeholder, /^\[redacted:isolated:alice:G0:authorization\]$/)
     assert.throws(
-      () => mintSessionGeneration({ ordinal: -1, personaHandle: 'a', mintedAt: 1, headers: {} }),
+      () =>
+        mintSessionGeneration({
+          ...{ ordinal: -1, personaHandle: 'a', mintedAt: 1, headers: {}, loginObserved: [] },
+        }),
       RangeError,
     )
   })

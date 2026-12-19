@@ -36,13 +36,7 @@ import {
 } from './broker-response-custody.ts'
 import { attestWireCustody, projectRequestBody } from './broker-wire-custody.ts'
 import { DERIVED_JWT_HANDLE_ADMITTED_EVENT, projectWireAuthCustody } from './wire-auth-atoms.ts'
-import {
-  asScrubbedOutboundHeaders,
-  type ScrubbedOutboundHeaders,
-  singleHeaderValue,
-  toLosslessHeaderList,
-} from '../../core/http/header-planes.ts'
-import type { HeaderBag } from '../../core/http/header-read.ts'
+import { scrubOutboundRequestPlane } from './broker-outbound-request-plane.ts'
 import { projectBrokerSseCapture } from './broker-sse-projection.ts'
 import { redactWithCrossPersonaWitness } from './broker-cross-persona-witness.ts'
 import { computeCredentialFingerprint } from './origin-budget-breaker.ts'
@@ -62,7 +56,6 @@ import {
   type BrokerExchangeResult,
   type BrokerHttpRequest,
   collectExchangeSecretMatches,
-  computeWireCredentialFingerprint,
   defaultMaxBodyBytes,
   hardMaxBodyBytes,
   normalizeHeaders,
@@ -95,7 +88,8 @@ import {
   unboundRequestAccountCustody,
   UNHELD_ISOLATED_REVOCATION,
 } from './session-end-carriers.ts'
-import { type AccountCustody, SHARED_IMMUTABLE_ACCOUNT } from './broker-session-generations.ts'
+import type { AccountCustody } from './broker-session-generations.ts'
+import { personaHopAccountCustody } from './isolated-login-provenance.ts'
 import { getPrincipalCustodyStore } from '../custody/principal.ts'
 import type { Grant, JarKeyScope, RequestBroker } from './broker.ts'
 import type { CsrfWireCarriers } from './broker-csrf-wire-binding.ts'
@@ -104,30 +98,6 @@ export { SOFT200_RPC_REAUTH_CHECKED_EVENT } from './persona-session-sentinel.ts'
 export { projectRequestBody }
 
 type PreparedHttp = ReturnType<RequestBroker['prepareHttpRequest']>
-
-/**
- * The scrubbed outbound request plane of one exchange. The principal fingerprint is hashed from the PRE-redaction wire
- * headers (redaction would collapse every rotated token to one `[redacted]`); only its SHA-256 digest leaves. A header
- * name the caller bag carries twice (case variants) is folded by every map reader, so no fingerprint is attested.
- * The broker attests no routing (`never`): the engine adds the actor's vault routing attestation at fact time.
- */
-export function scrubOutboundRequestPlane(input: {
-  readonly outboundHeaders: HeaderBag
-  readonly effectiveSecrets: readonly NamedSecret[]
-  readonly injectedCsrfHeaderName: string | undefined
-  readonly personaHandle: string | null
-  readonly provenance: WireCredentialProvenance
-}): ScrubbedOutboundHeaders<never> {
-  const lines = toLosslessHeaderList(input.outboundHeaders ?? {})
-  const folded = lines.some(([name]) => singleHeaderValue(lines, name).kind === 'duplicate')
-  const { outboundHeaders: wire, injectedCsrfHeaderName: csrf } = input
-  const credentialFingerprint = folded
-    ? null
-    : computeWireCredentialFingerprint(wire, input.personaHandle, input.provenance)
-  const headers = redactHeaders(normalizeHeaders(wire), input.effectiveSecrets)
-  if (csrf && csrf in headers) headers[csrf] = '[redacted]'
-  return asScrubbedOutboundHeaders({ headers, routingHeaders: {}, credentialFingerprint })
-}
 
 /**
  * Mutable state of one brokered H1/H2 exchange, written stage by stage (`session-binding` binds
@@ -405,8 +375,9 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
 
   /**
    * Per-hop ON-WIRE account custody (`broker-session-generations.ts`): a hop carrying persona credentials rides a
-   * `shared_immutable` scan persona account; an unbound hop is `round_owned_rotatable` unless a carrier holds custody,
-   * carrying whether its target names a shared persona's attested own principal id (refused by the shield).
+   * `shared_immutable` scan persona account, or `isolated_generation` when it rides exactly its own cached isolated
+   * login generation (`isolated-login-provenance.ts`); an unbound hop is `round_owned_rotatable` unless a carrier holds
+   * custody, carrying whether its target names a shared persona's attested own principal id (refused by the shield).
    */
   protected hopAccountCustody(
     s: ExchangeHopState,
@@ -415,9 +386,25 @@ export abstract class BrokerExchangeStagesBase extends BrokerWsBase {
     request: SessionEndRequest,
     carriesPersona: boolean,
   ): AccountCustody {
-    if (carriesPersona) return SHARED_IMMUTABLE_ACCOUNT
+    const runKey = this.resolveScopeRunKey(req, grant)
+    const { isolatedKey, personaHeaders: sessionHeaders } = s.effectivePersona
+    const personaHandle = s.personaHandle ?? ''
+    if (carriesPersona)
+      return personaHopAccountCustody({
+        generation:
+          isolatedKey && personaHandle
+            ? this.isolatedSessions.generationOf(
+                runKey,
+                isolatedKey,
+                personaHandle,
+                s.initialOrigin,
+              )
+            : null,
+        ...{ personaHandle, sessionHeaders, hostCustody: this.hopHostCustody(s, req, grant) },
+        sharedPrincipalIds: this.authCustody.selfPrincipals.attestedPrincipalIds(runKey),
+      })
     const shared = this.authCustody.selfPrincipals.sharedPrincipalAddressedBy(
-      this.resolveScopeRunKey(req, grant),
+      runKey,
       s.url.pathname,
     )
     return unboundRequestAccountCustody(request, this.hopHostCustody(s, req, grant), shared)

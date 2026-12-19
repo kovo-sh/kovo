@@ -23,7 +23,7 @@ import { after, before, describe, it } from 'node:test'
 import { createSecretNeedleBuilder } from '../src/server/boundary/custody/vault-secret-needles.ts'
 import type { ResolvedPersona } from '../src/server/boundary/custody/vault-types.ts'
 import { RequestBroker, type Grant } from '../src/server/boundary/transport/broker.ts'
-import { scrubOutboundRequestPlane } from '../src/server/boundary/transport/broker-exchange-stages.ts'
+import { scrubOutboundRequestPlane } from '../src/server/boundary/transport/broker-outbound-request-plane.ts'
 import { buildWireCredentialProvenance } from '../src/server/boundary/transport/broker-types.ts'
 import {
   OriginBudgetBreaker,
