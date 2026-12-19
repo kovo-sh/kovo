@@ -521,7 +521,8 @@ async function needsHuman(ctx, reasons, lines) {
     kind: 'needs_human',
     reason: `The sandbox needs a one-time system change: ${reasons.join('; ')}.`,
     action: kvm.kind === 'kvm_group' ? `Quickest: ${kvm.title.replace(/^./, c => c.toLowerCase())} (\`${kvm.command}\`). Or: ${fix}` : fix,
-    resumeCommand: RESUME_COMMAND,
+    // The command matches the route the action leads with.
+    resumeCommand: kvm.kind === 'kvm_group' ? kvm.command : RESUME_COMMAND,
   }
 }
 

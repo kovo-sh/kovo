@@ -13,6 +13,7 @@
  * every delivered submit (`xhr` / `fetch`, non-read) response on the lease clock.
  */
 import { randomBytes } from 'node:crypto'
+import { assertNever } from '../../../shared/run-status.ts'
 import { grantAllowsLocalLab } from '../../core/config/index.ts'
 import { redact, type NamedSecret } from '../../redact.ts'
 import { personaSecrets } from '../custody/vault.ts'
@@ -44,6 +45,7 @@ import {
 import type {
   LivePageRequest,
   LivePageSession,
+  LiveRoundTap,
   ScopedLivePage,
 } from './scoped-browser-live-page-types.ts'
 import { validateSafeSelector, wireTapDeps } from './scoped-browser-request-policy.ts'
@@ -59,6 +61,7 @@ import {
   installWireTap,
   type BrowserHopQuiesce,
   type BrowserQuiesceOf,
+  type WireTapBrokerScope,
   type WireTapContext,
   type WireTapSite,
 } from './wire-tap.ts'
@@ -152,6 +155,36 @@ async function disableHttpCache(
 }
 
 /**
+ * The broker jar key `(runId, assignmentId, session)` every hop of a live page rides. A `round` jar keys it under the
+ * round's assignment (the one its `kovo.http` hops and `user.loginAs` mints ride), on any admission: a per-hop lease
+ * presents no worker, so the scope must. A `lease` jar (its own session handle) carries none.
+ */
+export function liveJarScopeOf(
+  runId: string | null,
+  round: LiveRoundTap | null,
+  session: string,
+): WireTapBrokerScope {
+  return { runId: runId ?? undefined, session, ...roundJarAssignmentOf(round) }
+}
+
+/**
+ * The broker assignment a round-jar page keys the round's jar under; a `lease` jar carries none. A round tap with no
+ * known assignment fails closed: a page on a guessed key would ride a split jar while its exchanges commit into the
+ * round ledger as if shared.
+ */
+function roundJarAssignmentOf(round: LiveRoundTap | null): { readonly assignmentId?: string } {
+  if (round === null) return {}
+  switch (round.assignment.kind) {
+    case 'bound':
+      return { assignmentId: round.assignment.assignmentId }
+    case 'unavailable':
+      throw new BrokerDenied(`live_page_round_jar_unbound: ${round.assignment.reason}`)
+    default:
+      return assertNever(round.assignment, 'LiveRoundJarAssignment')
+  }
+}
+
+/**
  * Open one live persona page lease. Before the first `goto` no navigation is admitted (the WireTap has no site and
  * aborts every request); each `goto` target must be an in-grant http(s) URL passing the visit's destructive screen.
  */
@@ -163,6 +196,12 @@ export async function openIsolatedLivePage(
 ): Promise<LivePageSession> {
   const tier = assertBrowserTierEnabled(grant)
   signal.throwIfAborted()
+  // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
+  // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
+  const round = req.jar.jar === 'round' ? req.jar.tap : null
+  const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
+  // Every page hop, the jar mirror and the rotation re-mirror ride this one key (fails closed on an unbound round jar).
+  const jarScope = liveJarScopeOf(req.runId, round, jarSession)
   const { hasDestructiveInput } = host.helpers
   const allowLocalLab = grantAllowsLocalLab(grant)
   const storage = host.options.storage ?? grant.storage ?? host.broker.getStorage()
@@ -213,17 +252,13 @@ export async function openIsolatedLivePage(
     },
     url => navRequests.requestedOf(url),
   )
-  // A `lease` jar: a per-lease broker session handle (`[a-z0-9_-]{1,32}`), cloned from the persona baseline on first
-  // use and never shared with a sibling arm. A `round` jar: the round's own session handle (the round releases it).
-  const round = req.jar.jar === 'round' ? req.jar.tap : null
-  const jarSession = round !== null ? round.scopeRef : `lp_${randomBytes(12).toString('hex')}`
   // A round-bound hop's send tick, keyed by the hop's own admission object (one fresh object per hop).
   const sentTicks = new WeakMap<BrowserHopQuiesce, number>()
-  // The broker assignment each origin's hops were keyed under (a round lease's worker), for round-jar re-mirroring.
-  const hopAssignments = new Map<string, string | undefined>()
+  // The origins this page's hops reached (a round-jar rotation re-mirrors only those).
+  const hopOrigins = new Set<string>()
   const quiesceOf: BrowserQuiesceOf = async origin => {
     const admitted: BrowserHopQuiesce = { ...(await req.quiesceOf(origin)) }
-    hopAssignments.set(origin, admitted.kind === 'round_lease' ? admitted.hold.workerId : undefined)
+    hopOrigins.add(origin)
     if (round !== null) sentTicks.set(admitted, round.tick())
     return admitted
   }
@@ -233,10 +268,7 @@ export async function openIsolatedLivePage(
     () => navLedger.noteRootDocumentResponse(),
     () => navLedger.submitResponses(),
   )
-  const jarRunId = host.broker.resolveJarKey(
-    { runId: req.runId ?? undefined, session: jarSession },
-    grant,
-  ).runId
+  const jarRunId = host.broker.resolveJarKey(jarScope, grant).runId
   const proxy = await host.createVisitLoopbackProxy({
     grant,
     tier,
@@ -297,7 +329,7 @@ export async function openIsolatedLivePage(
       pageOrigin: nav.origin,
       persona: req.persona ?? undefined,
       validatedFetch: null,
-      brokerScope: { runId: req.runId ?? undefined, session: jarSession },
+      brokerScope: jarScope,
       quiesceOf,
       requestGuard: req.requestGuard,
       secrets,
@@ -516,13 +548,12 @@ export async function openIsolatedLivePage(
       const ctx = context
       // A round `kovo.http` hop rotated the shared round jar: the page observes the same non-HttpOnly cookies.
       unsubscribeRound = round.onJarRotated(origin => {
-        if (!hopAssignments.has(origin)) return
-        const assignmentId = hopAssignments.get(origin)
+        if (!hopOrigins.has(origin)) return
         const cookies = host.broker.sessionCookiesForBrowser(
           {
             ...(req.persona !== null ? { persona: req.persona } : {}),
             ...(req.runId !== null ? { runId: req.runId } : {}),
-            ...(assignmentId !== undefined ? { assignmentId } : {}),
+            ...roundJarAssignmentOf(round),
             session: jarSession,
           },
           origin,

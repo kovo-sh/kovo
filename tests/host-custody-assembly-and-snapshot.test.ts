@@ -120,6 +120,7 @@ describe('bound broker custody: drain, abort and broker-clock watch close', () =
     const drain = openOobDrainWindow(round.signal)
     const started = Date.now()
     assert.deepEqual(await port.drainOobEvents([silent.token], drain.bound), [])
+    // kovo-cap: timer-contract:OOB_DRAIN_CANCELLED_ROUND (never waits out the window under test)
     assert.ok(Date.now() - started < DRAIN_MS / 2)
     assert.deepEqual(await port.drainOobEvents([silent.token], drain.reread), [])
   })

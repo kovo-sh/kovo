@@ -173,7 +173,8 @@ export function writeP0DagManifest(
  * `LEASE_WIDEN: <repo-relative path>` line per file. The attempt supervisor re-dispatches once with the union lease.
  */
 export const LEASE_WIDEN_PREFIX = 'LEASE_WIDEN:'
-const LEASE_WIDEN_LINE_RE = /^\s*(?:[-*]\s+)?`?LEASE_WIDEN:\s*(.*)$/
+/** Optional bullet, then backtick / markdown-emphasis wrappers (`**LEASE_WIDEN: a.ts**`, `**LEASE_WIDEN:** a.ts`). */
+const LEASE_WIDEN_LINE_RE = /^\s*(?:[-*]\s+)?[`*_]*LEASE_WIDEN:[`*_]*\s*(.*)$/
 
 export type P0WidenRequest = { kind: 'none' } | { kind: 'requested'; paths: string[] }
 export interface P0WidenRejection {
@@ -190,14 +191,14 @@ export type P0WidenPlan =
     }
   | { kind: 'refused'; reason: string; rejected: P0WidenRejection[] }
 
-/** `LEASE_WIDEN:` request carried by a worker's final result text (whitespace / comma separated, backticks ok). */
+/** `LEASE_WIDEN:` request in a worker's final result text (whitespace / comma separated; backticks, bold ok). */
 export function parseLeaseWidenRequest(resultText: string): P0WidenRequest {
   const paths: string[] = []
   for (const line of resultText.split(/\r?\n/)) {
     const m = LEASE_WIDEN_LINE_RE.exec(line)
     if (!m) continue
     for (const raw of m[1]!.split(/[\s,]+/)) {
-      const token = raw.replace(/^`+|`+$/g, '')
+      const token = raw.replace(/^[`*]+|[`*]+$/g, '')
       if (token && !paths.includes(token)) paths.push(token)
     }
   }
