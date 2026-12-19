@@ -59,7 +59,18 @@ export function proofGtReplayFailure(
   changedFiles: readonly string[],
   deps: { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number },
 ): PreEnqueueFailure | null {
-  if (kernelLaneOf(wt, changedFiles).length === 0) return null
+  return kernelLaneOf(wt, changedFiles).length === 0 ? null : proofGtTreeReplayFailure(wt, deps)
+}
+
+/**
+ * The replay of tree `wt` regardless of any diff: the kernel-lane gate of `proofGtReplayFailure`, and main ALONE in
+ * the main-alone probe (kovo-dispatch-main-alone-probe.mts), which must run every `whole-tree` reason it decides
+ * (kovo-dispatch-red-main.mts LOCK_SCOPE): main alone can fail the replay (a main regression, a refreshed bundle).
+ */
+export function proofGtTreeReplayFailure(
+  wt: string,
+  deps: { env: Env; spawn?: SpawnText; log?: (line: string) => void; now?: () => number },
+): PreEnqueueFailure | null {
   const now = deps.now ?? Date.now
   const log = deps.log ?? ((line: string) => void process.stderr.write(`${line}\n`))
   const started = now()

@@ -13,6 +13,8 @@ import { REPAIR_BASE_REF } from './kovo-dispatch-repair-brief.mts'
 import type { PreEnqueueStats } from './pre-enqueue-check.mts'
 import { HOST_DEPS_REASON } from './pre-enqueue-host-deps.mts'
 import { checkMergedTree } from './pre-enqueue-tree-check.mts'
+import { conclusive } from './merge-infra-verdict.mts'
+import { proofGtTreeReplayFailure } from './pre-enqueue-proof-gt-replay.mts'
 import { formatWorktreeAddFailure, withScratchWorktree } from './with-scratch-worktree.mts'
 
 type Git = (
@@ -41,10 +43,10 @@ function mainHeadSha(repoRoot: string, git: Git): string {
 
 /**
  * Main ALONE on the whole-tree pre-enqueue checks: `checkMergedTree` on a scratch worktree of main (the same
- * typecheck + static ratchets, no branch, no suites). `green` / `red` are verdicts on the tree; an unknown base state
- * (main unresolved, no scratch worktree, an inconclusive or throwing run) is a `fault` (unknown = red for the caller,
- * kovo-dispatch-red-main.mts, but never cached per sha); a `host-deps` failure (pre-enqueue-host-deps.mts) is a host
- * fault, neither red nor green. Synchronous (spawnSync): only the off-loop child entry below runs it in production.
+ * typecheck + static ratchets, no branch, no suites) plus the ungated Proof-GT replay. `green` / `red` are verdicts on
+ * the tree; an unknown base state (main unresolved, no scratch worktree, an inconclusive or throwing run) is a
+ * `fault` (unknown = red for the caller, kovo-dispatch-red-main.mts, but never cached per sha); a `host-deps` failure
+ * (pre-enqueue-host-deps.mts) is a host fault, neither red nor green. Synchronous (spawnSync): only the off-loop child entry below runs it in production.
  */
 export function probeMainPreEnqueueRed({
   repoRoot,
@@ -69,9 +71,13 @@ export function probeMainPreEnqueueRed({
   let run: ReturnType<typeof withScratchWorktree<ReturnType<typeof checkMergedTree>>>
   try {
     const scratch = { repoRoot, sha: main, env, git, prefix: 'kovo-main-red-probe-' }
-    run = withScratchWorktree(scratch, (wt, runEnv) =>
-      checkMergedTree(wt, { main, changedFiles: [] }, stats, { ...deps, env: runEnv }),
-    )
+    run = withScratchWorktree(scratch, (wt, runEnv) => {
+      const tree = checkMergedTree(wt, { main, changedFiles: [] }, stats, { ...deps, env: runEnv })
+      if (tree.kind !== 'conclusive' || !tree.value.ok) return tree
+      // No diff gates the replay here: main alone can fail it, and `whole-tree` means this probe decides.
+      const replay = proofGtTreeReplayFailure(wt, { env: runEnv })
+      return replay ? conclusive({ ok: false, ...replay, ...stats(0, 0, 'proof-gt-replay') }) : tree
+    })
   } catch (err) {
     return {
       kind: 'fault',
