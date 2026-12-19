@@ -30,7 +30,7 @@ const EXHAUSTED: ReadonlySet<string> = new Set(['exhausted', 'budget_exhausted']
  * stream; a listed call no longer present is stale and must be removed.
  */
 const SHRINK_ONLY_DEBT: Readonly<Record<string, readonly string[]>> = {
-  'src/server/kernel/oracles/intra-tenant-rbac.ts': [
+  'src/server/kernel/oracles/intra-tenant-rbac-write-marker.ts': [
     'hasFieldWithMarker(bFact.responseJson, cf, marker)',
   ],
 }
