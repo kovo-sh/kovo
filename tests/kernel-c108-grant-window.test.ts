@@ -104,6 +104,7 @@ const hop = (id: string, s: HopSpec): GrantWindowHop => {
             held: new Set(s.sent ?? []),
             readings: new Set(s.readings ?? []),
           } satisfies GrantHopSent),
+    addressed: null,
     issued: s.issued === null ? null : new Set(s.issued ?? []),
     setCookie: s.setCookie ?? 'none',
   })
@@ -741,6 +742,7 @@ function grantWindowInputFromCase(c: CorpusCase): GrantWindowInput {
       effect: e.method === 'GET' || e.method === 'HEAD' ? 'safe_read' : 'write',
       outcome: outcomeOf(e.status),
       sent: { kind: 'read', held: sent, readings: new Set() },
+      addressed: null,
       issued,
       setCookie: e.responseHeaders?.['set-cookie'] ? 'issued' : 'none',
     }
