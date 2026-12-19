@@ -3,10 +3,11 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC uuid mutation refusal pin: the cross-tenant PATCH writes a v4-UUID-shaped mutation canary. A v4 UUID carries 122 random bits (fixed version + variant nibbles), below the 128-bit bar every attacker_mutation must clear, so the host refuses uuid mutation mints and the kernel never credits one as a proven write.",
+  "description": "CFVC uuid mutation refusal pin: the cross-tenant PATCH writes a v4-UUID-shaped mutation canary. A v4 UUID carries 122 random bits (fixed version + variant nibbles; formattedDrawRandomBits), below the 128-bit bar every attacker_mutation must clear, so the host refuses uuid mutation mints and the kernel never credits one as a proven write (mutation_canary_missing_or_weak).",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],
     "classes": [

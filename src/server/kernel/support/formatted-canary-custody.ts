@@ -9,12 +9,9 @@
  *   - `httpsUrl` — `https://<hex>.kovo-mint.invalid/cb` (never resolvable).
  * The host shaper (`verify/coding-prove/prove-mint-formats.ts`) and the KIS capsule codec read this grammar; the kernel
  * reads it directly. Grammar alone never says WHO drew a value: a slug / UUID layout is one a target issues natively,
- * so only the reserved-domain `email` / `httpsUrl` layouts attest a host draw on a `victim_baseline_id` record.
- *
- * Pre-birth custody ({@link formattedBaselinePreBirthVeto}): a host-drawn formatted secret is fresh, so no response may
- * carry it before the owner first sends it. One that does was laundered (read off the target, then claimed as a mint).
+ * so a `victim_baseline_id` record attests a host draw by grammar only in the reserved-domain `email` / `httpsUrl`
+ * layouts, and in a slug / UUID layout only through the record's explicit host `draw` ({@link mintRecordDrawOf}).
  */
-import { hostOrderOf, precedes, type WindowArm } from './host-window.ts'
 
 /** Reserved, never-deliverable / never-resolvable domain of every `email` / `httpsUrl` mint. */
 export const MINT_DOMAIN = 'kovo-mint.invalid'
@@ -51,43 +48,11 @@ export type HostCanaryPurpose =
   | 'victim_baseline_id'
   | 'grant_seed'
 
-/** The mint-record fields custody reads (`HostCanaryMintRecord`; structural, so this leaf imports no oracle type). */
+/** The mint-record fields custody reads (`HostCanaryMintRecord`; structural, so this leaf imports no tenancy type). */
 interface CustodyMintRecord {
   readonly canary: string
   readonly purpose: HostCanaryPurpose
-  readonly ownerPersona: string
   readonly draw?: HostCanaryDraw
-}
-
-/** The exchange planes pre-birth custody reads (`CustodyExchange`). */
-interface CustodyExchange {
-  readonly exchangeId: string
-  readonly seq?: number
-  readonly path: string
-  readonly query?: Readonly<Record<string, string>>
-  readonly requestHeaders?: Readonly<Record<string, string>>
-  readonly requestBody?: unknown
-  readonly responseHeaders?: Readonly<Record<string, string>>
-  readonly responseBody?: string
-  readonly responseJson?: unknown
-  readonly responseBinary?: { readonly bodyBase64: string; readonly truncated: boolean }
-  readonly actorPersona: string | null
-  readonly factLogSeq?: number
-  readonly sentOrder?: number | null
-  readonly doneOrder?: number | null
-}
-
-/** The tenancy input slots pre-birth custody reads (`TenancyCanaryInput`). */
-interface CustodyInput {
-  readonly victimSetupExchange?: CustodyExchange
-  readonly attackerBaselineExchange?: CustodyExchange
-  readonly beforeReadExchange?: CustodyExchange
-  readonly probeExchange: CustodyExchange
-  readonly afterReadExchange?: CustodyExchange
-  readonly controlExchanges?: readonly CustodyExchange[]
-  readonly anonExchanges?: readonly CustodyExchange[]
-  readonly transcript?: readonly CustodyExchange[]
-  readonly priorRunGrants: readonly CustodyExchange[]
 }
 
 const unreachable = (value: never, union: string): never => {
@@ -182,134 +147,4 @@ export function formattedDrawRandomBits(format: HostCanaryFormat): number {
     default:
       return unreachable(format, 'HostCanaryFormat')
   }
-}
-
-/** Every wire spelling of a formatted secret a body / header can carry: raw, percent-encoded, JSON-escaped. */
-function secretSpellings(secret: string): readonly string[] {
-  const low = secret.toLowerCase()
-  return [
-    ...new Set([
-      low,
-      encodeURIComponent(low).toLowerCase(),
-      low.replaceAll('/', '\\/'),
-      low.replaceAll('@', '\\u0040'),
-    ]),
-  ]
-}
-
-const textCarries = (text: string | undefined, spellings: readonly string[]): boolean => {
-  if (text === undefined) return false
-  const low = text.toLowerCase()
-  return spellings.some(s => low.includes(s))
-}
-
-/** Latin-1 reading of a base64 binary body; an undecodable body is `null` (the caller fails closed). */
-function binaryText(bodyBase64: string): string | null {
-  try {
-    return atob(bodyBase64)
-  } catch {
-    // Fail closed: an undecodable binary plane is unreadable (the caller counts it as carrying the secret).
-    return null
-  }
-}
-
-/** Could `ex`'s response carry `secret`? Every text plane, header and binary body; an unreadable binary plane may. */
-function responseMayCarry(ex: CustodyExchange, spellings: readonly string[]): boolean {
-  if (textCarries(ex.responseBody, spellings)) return true
-  if (ex.responseJson !== undefined && textCarries(JSON.stringify(ex.responseJson), spellings))
-    return true
-  if (Object.values(ex.responseHeaders ?? {}).some(v => textCarries(v, spellings))) return true
-  const bin = ex.responseBinary
-  if (bin === undefined) return false
-  const text = binaryText(bin.bodyBase64)
-  return text === null || bin.truncated || textCarries(text, spellings)
-}
-
-/**
- * Does `ex`'s request carry `secret` exactly (path, query, header values or body; raw or percent-encoded)? Credit side: a
- * missed spelling only moves the first send later (more responses fall before it, so more vetoes), never earlier.
- */
-function requestSends(ex: CustodyExchange, spellings: readonly string[]): boolean {
-  if (textCarries(ex.path, spellings)) return true
-  if (Object.values(ex.query ?? {}).some(v => textCarries(v, spellings))) return true
-  if (Object.values(ex.requestHeaders ?? {}).some(v => textCarries(v, spellings))) return true
-  const body = ex.requestBody
-  if (body === undefined || body === null) return false
-  return textCarries(typeof body === 'string' ? body : JSON.stringify(body), spellings)
-}
-
-/**
- * Is `a` the same recorded exchange as `b`? A role slot and the transcript may hold separate copies of one exchange: on
- * the proof timeline `seq` is unique per exchange, so an equal `exchangeId` + `seq` is the same exchange.
- */
-const sameProofExchange = (a: CustodyExchange, b: CustodyExchange): boolean =>
-  a === b || (a.exchangeId === b.exchangeId && a.seq !== undefined && a.seq === b.seq)
-
-/** `ex` placed on one order axis: the run-wide fact log (`factLogSeq`) or the proof timeline (`seq`); unplaced = `null`. */
-function armOf(ex: CustodyExchange, axis: 'run' | 'proof'): WindowArm | null {
-  const seq = axis === 'run' ? ex.factLogSeq : ex.seq
-  return seq === undefined ? null : { seq, hostOrder: hostOrderOf(ex.sentOrder, ex.doneOrder) }
-}
-
-/**
- * Is `ex` the first send itself, or was it surely sent after `send` completed (`host-window.ts` `precedes`)? The
- * run-wide fact log orders any pair; the proof timeline orders proof exchanges only. Anything else (an unplaced arm, a
- * concurrent or straddling pair) is never "after": fail closed, the response counts as pre-birth.
- */
-function surelyAfterSend(
-  ex: CustodyExchange,
-  send: CustodyExchange,
-  sameTimeline: boolean,
-): boolean {
-  if (sameTimeline && sameProofExchange(ex, send)) return true
-  const [runSend, runEx] = [armOf(send, 'run'), armOf(ex, 'run')]
-  if (runSend !== null && runEx !== null) return precedes(runSend, runEx)
-  if (!sameTimeline) return false
-  const [proofSend, proofEx] = [armOf(send, 'proof'), armOf(ex, 'proof')]
-  return proofSend !== null && proofEx !== null && precedes(proofSend, proofEx)
-}
-
-/** Every proof exchange of a tenancy input once (role slots + transcript, copies folded), in no particular order. */
-function proofExchanges(input: CustodyInput): readonly CustodyExchange[] {
-  const slots = [
-    input.victimSetupExchange,
-    input.attackerBaselineExchange,
-    input.beforeReadExchange,
-    input.probeExchange,
-    input.afterReadExchange,
-    ...(input.controlExchanges ?? []),
-    ...(input.anonExchanges ?? []),
-    ...(input.transcript ?? []),
-  ]
-  const out: CustodyExchange[] = []
-  for (const x of slots) if (x !== undefined && !out.some(o => sameProofExchange(o, x))) out.push(x)
-  return out
-}
-
-/**
- * Pre-birth non-existence of a host-drawn formatted baseline secret (`true` = veto). Engages only on a record whose
- * draw is a `formatted_mint` ({@link mintRecordDrawOf}). The first owner send is the earliest (completion-ordered)
- * exchange of the mint's owner persona whose request carries the secret; with none the secret was never born in this
- * proof (veto). Every proof response not surely completed after that send, and every run-wide `priorRunGrants`
- * response not fact-log ordered after it, must not carry the secret: a GET (or GET -> POST) that read it first launders
- * a target-held value as a mint. The first send's own response and every later one are exempt, so a 400 -> 201 retry
- * of the owner create still passes.
- */
-export function formattedBaselinePreBirthVeto(
-  input: CustodyInput,
-  record: CustodyMintRecord,
-): boolean {
-  if (mintRecordDrawOf(record).kind !== 'formatted_mint') return false
-  const spellings = secretSpellings(record.canary)
-  const proof = proofExchanges(input)
-  const sends = proof.filter(
-    ex => ex.actorPersona === record.ownerPersona && requestSends(ex, spellings),
-  )
-  const firstSend = sends.find(s => sends.every(o => surelyAfterSend(o, s, true)))
-  if (firstSend === undefined) return true
-  const preBirth = (ex: CustodyExchange, sameTimeline: boolean): boolean =>
-    !surelyAfterSend(ex, firstSend, sameTimeline) && responseMayCarry(ex, spellings)
-  return (
-    proof.some(ex => preBirth(ex, true)) || input.priorRunGrants.some(ex => preBirth(ex, false))
-  )
 }

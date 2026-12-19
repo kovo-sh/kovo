@@ -3,10 +3,11 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC %40 spelling pin: an owner export served the email mint in its form-urlencoded %40 spelling before the owner's POST first sent it. The percent-encoded spelling is the same secret, so the pre-birth custody check counts it and the read must not confirm.",
+  "description": "CFVC forward-guard pin (%40 spelling): an owner export served the email mint in its form-urlencoded %40 spelling before the owner's POST first sent it. The encoded spelling is the same secret; the reserved-domain email is no valid baseline object id, so the read rejects baseline_id_invalid today and must keep rejecting once formatted owner canaries are admitted.",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],
     "classes": [

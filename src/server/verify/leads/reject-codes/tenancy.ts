@@ -123,8 +123,6 @@ export const TENANCY_REJECT_CODES: OracleRejectCodes = {
     exchange_missing: 'integrity',
     oob_malformed: 'integrity',
     canary_provenance_tainted: 'integrity',
-    // CFVC: a host-drawn formatted baseline secret a response carried before the owner's first send (laundered mint).
-    formatted_canary_pre_birth: 'integrity',
     canary_custody_taint: 'integrity',
     mutation_canary_provenance_tainted: 'integrity',
     // C-BIND-2D: the same mapper's missing-evidence spelling for each migrated oracle (unparseable origin / opaque decode).

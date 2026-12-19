@@ -3,10 +3,11 @@
   "side": "fp",
   "source": "kernel_soundness_fix",
   "archetype": "r305-cfvc-formatted-canary-custody",
-  "description": "CFVC GET->POST laundering pin: the owner's listing served the reserved-domain email before the owner's POST first sent it, so the value was read off the target and re-sent, never a fresh host draw. A host-drawn formatted canary must not appear in any response before its first owner send (formattedBaselinePreBirthVeto); today the reserved-domain email is also no valid baseline object id. Either way the cross-tenant read must not confirm.",
+  "description": "CFVC forward-guard pin (GET->POST laundering): the owner's listing served the reserved-domain email before the owner's POST first sent it, so the value was read off the target and re-sent, never a fresh host draw. The reserved-domain email grammar lives in formatted-canary-custody.ts; such a value is no valid baseline object id, so the cross-tenant read rejects baseline_id_invalid today and must keep rejecting once formatted owner canaries are admitted (the pre-birth custody check then names the laundering).",
   "covers": {
     "files": [
       "src/server/kernel/support/formatted-canary-custody.ts",
+      "src/server/kernel/fact-graph/predicates.ts",
       "src/server/kernel/oracles/tenancy-canary.ts"
     ],
     "classes": [

@@ -28,6 +28,7 @@ import {
 import { ProveSandboxApiMisuseError } from '../src/server/verify/coding-prove/prove-sandbox-api.ts'
 import {
   captureTenancyCanarySnapshot,
+  hydrateTenancyCanaryInput,
   sanitizeKernelInputSnapshot,
 } from '../src/server/verify/replay/kernel-input-snapshot.ts'
 import {
@@ -221,6 +222,27 @@ describe('KIS capture -> sanitize -> read keeps purpose + draw and every canary 
       String(body).includes(encodeURIComponent(URL_MINT)),
       `the encoded canary is kept: ${String(body)}`,
     )
+  })
+
+  it('a draw-attested slug baseline keeps its host draw through capture -> parse -> hydrate (replay parity)', () => {
+    const slugInput: TenancyCanaryInput = {
+      ...input,
+      victimCanary: HEX34,
+      hostMintLedger: [
+        { ...input.hostMintLedger[0]!, canary: HEX34, draw: { kind: 'formatted_mint', format: 'slug' } },
+      ],
+    }
+    const captured = captureTenancyCanarySnapshot(slugInput, evaluateTenancyCanary(slugInput))
+    assert.deepEqual(captured.canaries[0]?.draw, { kind: 'formatted_mint', format: 'slug' })
+    const parsed = parseKernelInputSnapshot(JSON.stringify(sanitizeKernelInputSnapshot(captured)))
+    assert.ok(parsed, 'the sanitized capsule parses')
+    assert.deepEqual(hydrateTenancyCanaryInput(parsed).hostMintLedger[0]?.draw, {
+      kind: 'formatted_mint',
+      format: 'slug',
+    })
+    const bare = { ...slugInput, hostMintLedger: [{ ...input.hostMintLedger[0]!, canary: HEX34 }] }
+    const bareCaptured = captureTenancyCanarySnapshot(bare, evaluateTenancyCanary(bare))
+    assert.equal(bareCaptured.canaries[0]?.draw, undefined, 'an unattested slug baseline seals no draw')
   })
 
   it('a tampered draw (seed claimed on the URL mint) refuses the whole capsule', () => {
