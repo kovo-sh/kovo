@@ -147,6 +147,11 @@ import {
   attributePostStartExit, createStderrTail, formatRemoteLaunchFault, REMOTE_JOB_STARTED_MARKER, remoteJobBootstrap,
   remoteJobCmdLaunch, remoteLaunchVerdict,
 } from './lib/remote-job-launch.mts'
+import {
+  BOOT_ID_SH, PREFLIGHT_OWNER_RECORD_SH, buildNodeIdentityProbeScript, parseBootId, remoteExitRecordLine, remoteOwnerRecordLine,
+} from './lib/node-boot-identity.mts'
+import { remoteTmpGcLaunchSh } from './lib/remote-tmp-gc.mts'
+import { recordStrandedBundle, recoverStrandedBundles } from './lib/remote-stranded-bundles.mts'
 import { INFRA_FAULT_EXIT, RESULT_STRANDED_EXIT, foldInfraVerdict, gateVerdict, inconclusive } from './lib/merge-infra-verdict.mts'
 import { remoteJobEndExit } from './lib/merge-infra-verdict.mts'
 import { REMOTE_GATE_SCRIPT_PID_LINE, armRemoteGateCeiling, remoteGateRunLines } from './lib/remote-gate-ceiling.mts'
@@ -666,9 +671,12 @@ export function buildRemotePreflightScript({ remoteRepoDir = DEFAULT_REMOTE_REPO
       ? `hb=0; git -C "$R" cat-file -e ${shellQuote(`${validBase}^{commit}`)} 2>/dev/null && hb=1`
       : 'hb=0',
     'rh=$(git -C "$R" rev-parse --verify HEAD 2>/dev/null || echo none)',
+    `bid=${BOOT_ID_SH}`, // node-boot-identity: the post-start re-probe compares it (a reboot under the job is node_lost)
     `kt=${remoteTmpExpr(layout)}; mkdir -p "$kt"`,
     'td=$(mktemp -d "$kt/kovo-remote-XXXXXX") && chmod 700 "$td"',
-    `echo "${REMOTE_PREFLIGHT_MARKER}OK $hs $hb $rh $td"`,
+    PREFLIGHT_OWNER_RECORD_SH,
+    remoteTmpGcLaunchSh(), // detached GC of provably dead kovo-remote-* dirs (remote-tmp-gc.mts)
+    `echo "${REMOTE_PREFLIGHT_MARKER}OK $hs $hb $rh $td $bid"`,
   ].join('; ')
 }
 
@@ -690,7 +698,7 @@ export function parseRemotePreflight(stdout) {
   const remoteHead = GIT_SHA_RE.test(parts[3]) ? parts[3] : null
   const remoteTmp = parts[4]
   if (!REMOTE_TMP_RE.test(remoteTmp) || remoteTmp.split('/').includes('..')) return null
-  return { ok: true, noRepo: false, hasSha, hasBase, remoteHead, remoteTmp }
+  return { ok: true, noRepo: false, hasSha, hasBase, remoteHead, remoteTmp, bootId: parseBootId(parts[5]) }
 }
 
 /** Build the POSIX sh script that unpacks a bundle (if transferred) and runs worker-gate in an isolated worktree. */
@@ -727,6 +735,7 @@ export function buildRemoteGateScript({
     ...remotePrelude({ nodeName, jobKind: 'merge-gate', layout: { ...layout, repo: remoteRepoDir } }),
     `REMOTE_REPO=${repoExpr}`,
     `REMOTE_TMP=${shellQuote(remoteTmp)}`,
+    remoteOwnerRecordLine(),
     REMOTE_GATE_SCRIPT_PID_LINE,
     'WT="$REMOTE_TMP/wt"',
     'SLOT_DIR=',
@@ -736,6 +745,7 @@ export function buildRemoteGateScript({
     REMOTE_WORKTREE_LOCK,
     'cleanup() {',
     '  rc=$?',
+    remoteExitRecordLine(),
     remoteGateSetupFaultTrapLine(runId),
     REMOTE_WORKTREE_CLEANUP,
     ...REMOTE_GATE_SLOT_RELEASE_LINES,
@@ -819,6 +829,7 @@ export function buildRemoteJobScript({
     `REMOTE_REPO=${repoExpr}`,
     ...(guardianRepoDir ? [`${POOL_GUARDIAN_ROOT_VAR}=${remotePathExpr(guardianRepoDir)}; export ${POOL_GUARDIAN_ROOT_VAR}`] : []),
     `REMOTE_TMP=${shellQuote(remoteTmp)}`,
+    remoteOwnerRecordLine(), // node-boot-identity: this shell owns REMOTE_TMP (remote-tmp-gc, post-start re-probe)
     'WT="$REMOTE_TMP/wt"',
     `BASE_SHA=${shellQuote(validBase)}`,
     `TARGET_BRANCH=${shellQuote(validBranch)}`,
@@ -830,6 +841,7 @@ export function buildRemoteJobScript({
     staleJobRefPruneDefinition(),
     'cleanup() {',
     '  rc=$?',
+    remoteExitRecordLine(),
     REMOTE_WORKTREE_CLEANUP,
     '  if [ "$KEEP_OUT" != "1" ]; then',
     `  git -C "$REMOTE_REPO" branch -D ${shellQuote(jobBranch)} >/dev/null 2>&1 || true`,
@@ -1359,6 +1371,8 @@ export async function runRemoteJob({
   const rescue = sshRemoteRescue(REMOTE_RESCUE_KIT, { host, sshTimeoutMs, sshBin, execCmd, env, say, graceMs: deps.rescueGraceMs })
   const unlisten = rescue.listen(deps.signalTarget)
   try {
+    // The node answers again: collect any result an earlier run stranded on it (remote-stranded-bundles.mts).
+    await recoverStrandedBundles({ host, repoDir, localTmp, sshTimeoutMs, sshBin, scpBin, execCmd, env, say })
     const seedIo = { host, remoteTmp: preflight.remoteTmp, localTmp, connectSec, scpBin, execCmd, env }
     // Bundle + tsc seeds ride in parallel over the shared mux; a missing seed is a cold typecheck, never a failed job.
     const [shipped, seeds] = await Promise.all([prepareAndShipBundle({
@@ -1467,7 +1481,8 @@ export async function runRemoteJob({
     }
     // Post-start ssh 255 + the node fails a re-probe (preempted / unreachable): node_lost infra, never a job failure.
     const unresolved = started && !rescue.signal && !outSha && !keptDir // an announced result keeps its own recovery path
-    const owner = await attributePostStartExit(runRes, unresolved, host, () => sshProbe(host, 'true', { sshTimeoutMs }))
+    const identityProbe = () => sshProbe(host, buildNodeIdentityProbeScript(preflight.remoteTmp), { sshTimeoutMs })
+    const owner = await attributePostStartExit(runRes, unresolved, host, identityProbe, preflight.bootId)
     if (owner.kind === 'node_lost') {
       say(`[pool-scheduler] REMOTE_NODE_LOST host=${host} exit=${owner.exitCode} detail="${owner.detail}"`)
       return { ...base, ok: false, exitCode: owner.exitCode, fallbackLocal: true, reason: 'node_lost', error: owner.detail }
@@ -1503,6 +1518,8 @@ export async function runRemoteJob({
     }
     if (pull.res.code !== 0) {
       say(`[pool-scheduler] REMOTE_BUNDLE_KEPT ${remoteBundle} (recover: scp it here, then git fetch <bundle> ${outRef})`)
+      // Collected automatically on this host's next successful preflight (remote-stranded-bundles.mts).
+      recordStrandedBundle(env, { runId, host, remoteTmp: preflight.remoteTmp, branch: destBranch, repoDir, sha: outSha })
       const error = pull.res.stderr || pull.res.error
       return { ...base, ok: false, exitCode: keptResultExit(fail), reason: 'pull_bundle_failed', error, remoteBundle }
     }
