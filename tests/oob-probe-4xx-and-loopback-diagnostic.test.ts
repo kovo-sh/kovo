@@ -164,7 +164,9 @@ describe('0-callback oob_no_hit host diagnostics', () => {
     )
     assert.match(
       hint,
-      new RegExp(`are host-loopback, but the probe's target origin http://${REMOTE_HOST}:\\d+ is not`),
+      new RegExp(
+        `are host-loopback, but the probe's target origin http://${REMOTE_HOST}:\\d+ is not`,
+      ),
     )
     assert.match(hint, /KOVO_CANARY_PUBLIC_URL/)
     assert.doesNotMatch(hint, /probeRejectedHttpStatus/)

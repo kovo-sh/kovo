@@ -275,7 +275,11 @@ describe('(a) OOB drain window + carrier callback re-read', () => {
           1,
           'only the SENT live token is drained (an unsent mint never calls back)',
         )
-        assert.deepEqual(drained[i + 1], drained[i], 'the post-watch re-read covers the same round tokens')
+        assert.deepEqual(
+          drained[i + 1],
+          drained[i],
+          'the post-watch re-read covers the same round tokens',
+        )
         assert.equal(
           drained[i + 2]!.length,
           2,

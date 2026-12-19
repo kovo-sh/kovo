@@ -19,6 +19,7 @@ import {
   openOobDrainWindow,
 } from './prove-oob-custody.ts'
 import { attestOobRoundWithHostArms, type OobHostArmPort } from './prove-oob-escalation.ts'
+import { oobRoundDrainReject } from './oob-round-drain.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
 import { oracleModeContractsOf } from './prove-oracle-routing.ts'
 import { kernelVulnClassOf, nonAuthzKernelTap, type ProveHostCore } from './prove-host-core.ts'
@@ -95,6 +96,11 @@ export async function settleTerminalFallback(
   const oob = await (vulnClass !== null && isOobReceiptClass(vulnClass)
     ? attestOobRoundWithHostArms(oobHostArmPort(core, state, input))
     : NO_OOB_ATTESTATION)
+  if (oob.kind === 'drain_rejected') {
+    const [code, hint] = oobRoundDrainReject(oob.witness)
+    const reasonCode = machineCode('oob_custody_rejected', code)
+    return rejectedSettlement(pathTemplate, reasonCode, `${hint} ${OOB_MINT_USAGE}`, 'oob_custody')
+  }
   if (oob.kind === 'rejected') {
     const reasonCode = machineCode('oob_custody_rejected', oob.reasonCode)
     return rejectedSettlement(pathTemplate, reasonCode, oob.hint, 'oob_custody')

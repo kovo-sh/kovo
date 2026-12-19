@@ -85,9 +85,12 @@ export async function drainOobRound<W>(args: {
   return { kind: 'drained', watch, callbacks: [...callbacks].sort(byReceiptOrder) }
 }
 
+/** A round-close drain that did not complete: its host facts are the rejection's structured witness. */
+export type OobRoundDrainIncomplete = Exclude<OobRoundDrain<unknown>, { readonly kind: 'drained' }>
+
 /** The typed `[reasonCode, hint]` of a round whose drain did not complete, rendered from the drain's host facts. */
 export function oobRoundDrainReject(
-  d: Exclude<OobRoundDrain<unknown>, { readonly kind: 'drained' }>,
+  d: OobRoundDrainIncomplete,
 ): readonly ['oob_callback_base_unroutable' | 'oob_probe_custody_missing', string] {
   switch (d.kind) {
     case 'unroutable':

@@ -480,8 +480,13 @@ describe('attestRoundOobCustody: one round drain', () => {
     using _narrowed = PROVE_OOB_DRAIN_WINDOW.narrowForTests(2_000)
     const t0 = Date.now()
     const out = await attestArmsRound(port, round, openOobDrainWindow(AbortSignal.timeout(5_000)))
-    assert.equal(out.kind === 'rejected' && out.reasonCode, 'oob_callback_base_unroutable')
-    assert.match(out.kind === 'rejected' ? out.hint : '', /KOVO_CANARY_PUBLIC_URL/)
+    assert.ok(out.kind === 'drain_rejected', out.kind)
+    assert.deepEqual(out.witness, {
+      kind: 'unroutable',
+      loopbackBases: ['http://127.0.0.1:7001'],
+      probeOrigin: 'http://app-a.lab.test:3000',
+    })
+    assert.equal(oobRoundDrainReject(out.witness)[0], 'oob_callback_base_unroutable')
     assert.deepEqual(
       drains.map(d => d.deadlineMs),
       [0],

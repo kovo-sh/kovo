@@ -66,7 +66,11 @@ import {
   type ProveOobMint,
 } from './prove-host-ports.ts'
 import { ProveSandboxApiMisuseError } from './prove-sandbox-api.ts'
-import { drainOobRound, oobRoundDrainReject } from './oob-round-drain.ts'
+import {
+  drainOobRound,
+  oobRoundDrainReject,
+  type OobRoundDrainIncomplete,
+} from './oob-round-drain.ts'
 import type { CausalKisCore } from './prove-causal-authz-settlement.ts'
 import type { OobCustodyInput } from '../../kernel/oracles/oob-custody.ts'
 import { countRoundOobCausal } from './prove-causal-oob-producer.ts'
@@ -425,6 +429,8 @@ export type ProveOobRoundAttestation =
       readonly carrierExchangeId: string
     }
   | { readonly kind: 'rejected'; readonly reasonCode: string; readonly hint: string }
+  /** The round-close drain did not complete (`oob_callback_base_unroutable`): the kernel never ran. */
+  | { readonly kind: 'drain_rejected'; readonly witness: OobRoundDrainIncomplete }
 
 export const NO_OOB_ATTESTATION: ProveOobRoundAttestation = Object.freeze({ kind: 'none' })
 
@@ -649,9 +655,8 @@ export async function attestRoundOobCustody(args: {
     closeWatch: () => port.collector(() => facts),
   })
   if (drained.kind !== 'drained') {
-    const [reasonCode, hint] = oobRoundDrainReject(drained)
-    args.onCounter?.(`coding_prove.oob.custody_rejected.${reasonCode}`)
-    return { kind: 'rejected', reasonCode, hint: `${hint} ${OOB_MINT_USAGE}` }
+    args.onCounter?.(`coding_prove.oob.custody_rejected.${oobRoundDrainReject(drained)[0]}`)
+    return { kind: 'drain_rejected', witness: drained }
   }
   const { callbacks } = drained
   args.onCounter?.(`coding_prove.oob.drain_${callbacks.length > 0 ? 'hit' : 'silent'}`)
