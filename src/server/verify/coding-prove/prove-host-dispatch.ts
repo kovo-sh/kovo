@@ -588,7 +588,10 @@ const hostArmDispatch =
  * carriers (`withoutForeignAntiForgery`) are stripped once that jar holds the anonymous principal's own pair, so the
  * broker binds that pair and a token refusal is never credited as an anonymous denial.
  */
-function hostAnonControlArmDispatch(core: ProveHostCore, state: RoundState): ArmDispatch<CausalArm> {
+function hostAnonControlArmDispatch(
+  core: ProveHostCore,
+  state: RoundState,
+): ArmDispatch<CausalArm> {
   const send = hostArmDispatch(core, state, 'control')
   return async arm => {
     const { request } = arm

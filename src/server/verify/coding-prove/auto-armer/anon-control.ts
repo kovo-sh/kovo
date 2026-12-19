@@ -178,7 +178,9 @@ export async function withoutForeignAntiForgery(
   if (kept.length < Object.keys(plane.headers).length)
     count('coding_prove.auto_armer.csrf_surface_foreign_carrier_stripped')
   const body =
-    plane.body === undefined ? undefined : withoutForeignBodyCarriers(plane.headers, plane.body, foreign)
+    plane.body === undefined
+      ? undefined
+      : withoutForeignBodyCarriers(plane.headers, plane.body, foreign)
   if (body !== plane.body) count('coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped')
   return { headers: asRawCallerHeaders(Object.fromEntries(kept)), body }
 }
@@ -220,7 +222,7 @@ function foreignCarrierOf(state: RoundState): (value: string) => boolean {
 /** The digest of every custody placeholder embedded in `text`, in order. */
 function attestedDigestsIn(text: string): string[] {
   const out: string[] = []
-  for (let at = text.indexOf(CSRF_PLACEHOLDER_OPEN); at >= 0; ) {
+  for (let at = text.indexOf(CSRF_PLACEHOLDER_OPEN); at >= 0;) {
     const close = text.indexOf(']', at)
     if (close < 0) break
     const digest = attestedCsrfDigestOf(text.slice(at, close + 1))

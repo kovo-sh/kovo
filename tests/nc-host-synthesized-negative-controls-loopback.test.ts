@@ -274,17 +274,27 @@ describe(
       assertControlFirst(order, out.round)
       assert.equal(out.confirmed, false, brief(out))
       const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
-      assert.equal(control?.status, 200, "the anonymous visitor's own token deletes: no authorization boundary")
+      assert.equal(
+        control?.status,
+        200,
+        "the anonymous visitor's own token deletes: no authorization boundary",
+      )
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0)
     })
 
     it('public-by-design decoy: a script-echoed prober token field is stripped from the control (0 FP)', async t => {
-      const { out, hits, order, counters } = await proveFormDelete(t, 'public_by_design', ECHOED_TOKEN_DELETE)
+      const { out, hits, order, counters } = await proveFormDelete(
+        t,
+        'public_by_design',
+        ECHOED_TOKEN_DELETE,
+      )
       assertControlFirst(order, out.round)
       assert.equal(out.confirmed, false, brief(out))
       const control = hits.find(h => h.who === null && h.path.endsWith('/delete'))
       assert.equal(control?.status, 200, brief(out))
-      assert.ok((counters['coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped'] ?? 0) > 0)
+      assert.ok(
+        (counters['coding_prove.auto_armer.csrf_surface_foreign_body_field_stripped'] ?? 0) > 0,
+      )
     })
 
     it('vulnerable twin with a script-echoed token still confirms (the stripped control keeps body parity)', async t => {
@@ -294,9 +304,13 @@ describe(
     })
 
     it('a script read before the first write still warms the control jar (vulnerable twin confirms)', async t => {
-      const { out, counters } = await proveFormDelete(t, 'vulnerable', `
+      const { out, counters } = await proveFormDelete(
+        t,
+        'vulnerable',
+        `
   await kovo.http('alice', '/')
-${FORM_DELETE}`)
+${FORM_DELETE}`,
+      )
       assert.equal(out.confirmed, true, brief(out))
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_acquired'] ?? 0) > 0)
       assert.ok((counters['coding_prove.auto_armer.csrf_surface_lease_ridden'] ?? 0) > 0)
@@ -559,7 +573,12 @@ describe(
 
     it('REST DELETE: the host anonymous control precedes the destructive probe in every round', async t => {
       for (const twin of ['vulnerable', 'denied'] as const) {
-        const { out, hits, counters } = await proveRbac(t, twin, REST_DELETE, 'DELETE /api/docs/:id')
+        const { out, hits, counters } = await proveRbac(
+          t,
+          twin,
+          REST_DELETE,
+          'DELETE /api/docs/:id',
+        )
         const order = sequence(hits, h => h.method === 'DELETE')
         const expected = Array.from({ length: out.round }, () => ['admin', 'anon', 'member']).flat()
         assert.deepEqual(order, expected, `${twin}: ${order.join(',')} ${brief(out)}`)

@@ -455,7 +455,8 @@ describe('protocol-faithful ensureAnonControl', () => {
           headers: { 'Next-Action': 'act_1', authorization: 'Bearer script-set' }, json: { id: 'r-9', note: c } })
       `,
     })
-    const anon = sent.find(s => s.persona === 'anonymous')
+    // The RBAC round warms its control jar first (a credential-free `GET`); the control replays the probe's `POST`.
+    const anon = sent.find(s => s.persona === 'anonymous' && s.req.method === 'POST')
     assert.ok(anon, 'host issued the automatic anonymous control')
     assert.deepEqual(JSON.parse(anon.req.body ?? ''), { id: 'r-9', note: '' })
     assert.equal(anon.req.headers?.['Next-Action'], 'act_1')

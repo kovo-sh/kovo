@@ -117,7 +117,8 @@ const RBAC_DELETE_ANON_CONTROL: HostAutoBrokeredArm = {
   code: 'delete_anon_control',
   placement: 'pre_probe',
   role: 'anon',
-  premise: 'an HTTP DELETE probe (on the isolated control jar, its foreign anti-forgery carriers stripped)',
+  premise:
+    'an HTTP DELETE probe (on the isolated control jar, its foreign anti-forgery carriers stripped)',
 }
 
 /** The host auto-brokered arms of a declared proof call (`[]`: a non-tenancy or non-hop call brokers none). */
