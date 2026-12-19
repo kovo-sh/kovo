@@ -158,6 +158,12 @@ export interface RepoPolicyIndexInput {
 interface RepoSyntaxPhase<T> {
   readonly value: T
   readonly parse: Record<string, unknown> & { readonly calls: number }
+  /**
+   * Files of the phase a bound or fault left unparsed (`budget_exceeded` / `parse_fault`). A call timeout or a
+   * worker-side parse cancel lands here WITHOUT bumping the client's fault counter, so this is the phase's one
+   * wall-clock-residue witness (fail closed: deterministic size bounds count too).
+   */
+  readonly boundedUnparsed: number
 }
 
 /**
@@ -169,7 +175,13 @@ function withRepoSyntaxPhase<T>(
   deadlineMs: number,
   fn: (host: PolyglotSyntaxIndex) => T,
 ): RepoSyntaxPhase<T> {
-  const host = createPolyglotSyntaxIndex(createPolyglotLowerFn({ deadlineAtMs: deadlineMs }))
+  const lower = createPolyglotLowerFn({ deadlineAtMs: deadlineMs })
+  let boundedUnparsed = 0
+  const host = createPolyglotSyntaxIndex((source, key) => {
+    const file = lower(source, key)
+    if (file.kind === 'unparsed' && file.reason !== 'unsupported_language') boundedUnparsed++
+    return file
+  })
   const before = polyglotParseClientStats()
   let value: T
   try {
@@ -182,7 +194,11 @@ function withRepoSyntaxPhase<T>(
         console.warn(`[session-static-surface] polyglot_parse_close_failed ${String(err)}`),
     )
   }
-  return { value, parse: polyglotPhaseStats(before, polyglotParseClientStats()) }
+  return {
+    value,
+    parse: polyglotPhaseStats(before, polyglotParseClientStats()),
+    boundedUnparsed,
+  }
 }
 
 /** The policy walk, its policy model and the Track d index built over the SAME walk + polyglot IR. */
@@ -306,8 +322,9 @@ function analyzeRepoStatics(
 type RepoStaticAnalysis = ReturnType<typeof analyzeRepoStatics>
 
 /**
- * A complete, deterministic analysis: every stage ok, no grammar fault / breaker trip (a call timeout is wall-clock
- * shaped) and no index file the deadline skipped. Anything else is re-analysed by the next run (never reused).
+ * A complete, deterministic analysis: every stage ok, no grammar fault / breaker trip, no file a grammar bound or
+ * fault left unparsed (a call timeout / worker parse cancel is wall-clock shaped yet never a counted fault) and no
+ * index file the deadline skipped. Anything else is re-analysed by the next run (never reused).
  */
 function reusableAnalysis(a: RepoStaticAnalysis): boolean {
   const { pass, data } = a.shared.value
@@ -316,6 +333,7 @@ function reusableAnalysis(a: RepoStaticAnalysis): boolean {
     stages.every(s => s.status === 'ok') &&
     a.shared.parse.faults === 0 &&
     a.shared.parse.breakerTrips === 0 &&
+    a.shared.boundedUnparsed === 0 &&
     (pass.sinkIndexStage.value?.counts.filesSkipped ?? 0) === 0
   )
 }
