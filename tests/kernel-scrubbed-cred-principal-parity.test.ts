@@ -21,7 +21,7 @@ import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
-import { sealPrincipalRelation } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
+import { principalRelationOf } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 import { buildOracleFactGraph } from '../src/server/kernel/oracles/tenancy-visibility.ts'
 import { decodeProtocolRequest } from '../src/server/protocol/operation-ir.ts'
 import { hostVerifiedPremiseForTest } from './helpers/host-verified-premise.ts'
@@ -77,7 +77,7 @@ test('principal relation: sealed custody atoms decide; a scrubbed / masked / mix
     ],
   })
   const f = (id: string): FactExchange => g.exchangesById.get(id)!
-  const rel = sealPrincipalRelation(g, [])
+  const rel = principalRelationOf(g, [])
   assert.equal(rel.same(f('a1'), f('a2')), true, 'shared custody atoms are one principal')
   assert.equal(rel.distinct(f('a1'), f('a2')), false)
   assert.equal(
@@ -116,7 +116,7 @@ test('principal relation: a host-recorded broker fingerprint survives the scrub;
     s4 = tx('s4', 4, null),
     all = [s1, s2, s3, s4]
   const g = buildOracleFactGraph(all)
-  const rel = sealPrincipalRelation(g, all)
+  const rel = principalRelationOf(g, all)
   const f = (e: IntraTenantRbacExchange): FactExchange => g.exchangesById.get(oracleFactId(e))!
   assert.equal(rel.same(f(s1), f(s2)), true, 'equal fingerprints bind one session')
   assert.equal(rel.distinct(f(s1), f(s2)), false)
@@ -125,7 +125,7 @@ test('principal relation: a host-recorded broker fingerprint survives the scrub;
   assert.equal(rel.same(f(s1), f(s4)), false, 'a missing fingerprint never binds')
   assert.equal(rel.distinct(f(s1), f(s4)), false, 'a missing fingerprint never isolates')
   // Two transcript copies of one fact disagreeing on its fingerprint record none (fail closed).
-  const conflicted = sealPrincipalRelation(g, [...all, { ...s1, credentialFingerprint: 'fp-2' }])
+  const conflicted = principalRelationOf(g, [...all, { ...s1, credentialFingerprint: 'fp-2' }])
   assert.equal(conflicted.same(f(s1), f(s2)), false)
   assert.equal(conflicted.distinct(f(s1), f(s3)), false)
 })

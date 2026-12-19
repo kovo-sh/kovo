@@ -112,7 +112,7 @@ import {
   namesProber,
   twinReadbackBound,
   type PrincipalRelation,
-  sealPrincipalRelation,
+  principalRelationOf,
 } from './intra-tenant-rbac-twin.ts'
 import {
   isReadbackFieldReset,
@@ -1375,7 +1375,7 @@ function rbacCore(input: IntraTenantRbacInput): IntraTenantRbacVerdict {
     return fail('missing_host_transcript', 'host-complete transcript required')
   const graph = buildOracleFactGraph(all)
   if (!graph.integrity.ok) return fail('transcript_integrity_failed', 'transcript integrity failed')
-  const principals = sealPrincipalRelation(graph, all)
+  const principals = principalRelationOf(graph, all)
   const probeKey = oracleFactId(probe),
     probeFact = graph.exchangesById.get(probeKey)!,
     view = sealFactTranscript(graph.exchanges),

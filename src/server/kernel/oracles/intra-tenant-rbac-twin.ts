@@ -212,7 +212,7 @@ export interface PrincipalRelation {
  * The principal relation over `graph`'s facts: each fact's recorded broker fingerprint comes from the transcript
  * exchanges that sealed it (two disagreeing copies record none: fail closed), joined with principal credential parity.
  */
-export function sealPrincipalRelation(
+export function principalRelationOf(
   graph: Pick<EvidenceFactGraph, 'exchangesById'>,
   exchanges: readonly Ex[],
 ): PrincipalRelation {

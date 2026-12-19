@@ -27,7 +27,7 @@ import {
 } from '../src/server/kernel/oracles/intra-tenant-rbac.ts'
 import {
   deleteReadbackBound,
-  sealPrincipalRelation,
+  principalRelationOf,
   twinReadbackBound,
 } from '../src/server/kernel/oracles/intra-tenant-rbac-twin.ts'
 
@@ -358,7 +358,7 @@ test('@kernel c60 rbac-twin: a before-read body the seal cannot show never credi
   assert.equal(wire.p.transport, 'trpc')
   const twin = { targetId: T, privId: W }
   // No transcript fingerprints: the readback session binds by principal credential parity alone.
-  const rel = sealPrincipalRelation({ exchangesById: new Map() }, [])
+  const rel = principalRelationOf({ exchangesById: new Map() }, [])
   assert.equal(twinReadbackBound(wire.b, wire.a, wire.p, twin, rel), true)
   assert.equal(twinReadbackBound(lossy.b, lossy.a, lossy.p, twin, rel), false)
   assert.equal(deleteReadbackBound(wire.b, wire.a, wire.p, T, false, rel), true)
