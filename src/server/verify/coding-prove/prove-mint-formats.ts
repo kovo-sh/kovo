@@ -2,9 +2,9 @@
  * Strict-field shapes for host-minted canary secrets (`kovo.mint('victimCanary' | 'mutationCanary', { format })`,
  * `layer: verify`).
  *
- * Every shape is cut from one host-drawn lowercase-hex secret (`randomBytes(16)`; a formatted `mutationCanary` draws
- * `randomBytes(17)`, see `canarySecretBytesOf`), so the script never chooses the value and strict slug / email / UUID /
- * URL validators accept it verbatim:
+ * Every shape is cut from one host-drawn lowercase-hex secret (`canarySecretBytesOf`: `randomBytes(17)` behind every
+ * `mutationCanary` and every slug / email / URL secret, `randomBytes(16)` behind a `uuid` layout and the default victim
+ * seed), so the script never chooses the value and strict slug / email / UUID / URL validators accept it verbatim:
  *   - `slug`  — the hex secret itself;
  *   - `email` — the hex secret as the local part of a reserved `.invalid` (RFC 6761, never deliverable) domain;
  *   - `uuid`  — the secret laid out as an RFC 9562 v4 UUID (the version + variant nibbles fix 6 bits: 122 random);
@@ -50,6 +50,13 @@ export function canaryMintFormatOf(
   kinds: Iterable<string>,
 ): ProveCanaryFormat | undefined {
   if (format === undefined || format === 'default') return undefined
+  // A UUID layout fixes 6 of its 128 bits (122 random): below the 128-bit bar every `attacker_mutation` must clear.
+  if (kind === 'mutationCanary' && format === 'uuid')
+    throw new ProveSandboxApiMisuseError(
+      'kovo.mint: mutationCanary refuses { format: "uuid" } (a v4 UUID carries 122 random bits, below the ' +
+        '128-bit mutation canary bar)',
+      'send a slug / email / httpsUrl mutationCanary, or the default seed: kovo.mint("mutationCanary", { format: "slug" })',
+    )
   if (Object.hasOwn(FORMATTED_CANARY_KINDS, kind) && isCanaryFormat(format)) return format
   const formats = ['default', ...Object.keys(CANARY_FORMATS)]
     .map(f => JSON.stringify(f))
@@ -61,22 +68,28 @@ export function canaryMintFormatOf(
   )
 }
 
-/** Random bytes behind every canary secret except a formatted `mutationCanary` (128 bits). */
+/** Random bytes behind a `uuid` layout (its 32 hex digits) and the default `kovo_tc_` victim seed. */
 const CANARY_SECRET_BYTES = 16
 /**
- * Random bytes behind a formatted `mutationCanary`: 34 lowercase-hex chars, `floor(log2(16^34 - 1)) = 135` bits, past
- * the 128-bit typed-state-delta bar (`delta-witness.ts`) that a 32-hex draw (`floor(log2(16^32 - 1)) = 127`) misses.
+ * Random bytes behind every `mutationCanary` and every slug / email / URL secret: 34 lowercase-hex chars,
+ * `floor(log2(16^34 - 1)) = 135` bits, past the 128-bit bar (`delta-witness.ts`) that a 32-hex draw
+ * (`floor(log2(16^32 - 1)) = 127`) misses.
  */
 const DELTA_MINT_SECRET_BYTES = 17
 /** The alphabet every `slug` mint code point is drawn from, uniformly (`randomBytes(n).toString('hex')`). */
 const HEX_ALPHABET = '0123456789abcdef'
 
-/** Random bytes the host draws for one canary secret of `kind` laid out in `format` (`undefined` = `kovo_tc_` seed). */
+/**
+ * Random bytes the host draws for one canary secret of `kind` laid out in `format` (`undefined` = `kovo_tc_` seed):
+ * 128-bit-clearing for every `mutationCanary` and every slug / email / URL secret; a `uuid` layout takes exactly its
+ * 32 hex digits (refused for `mutationCanary` by {@link canaryMintFormatOf}).
+ */
 export function canarySecretBytesOf(
   kind: FormattedCanaryKind,
   format: ProveCanaryFormat | undefined,
 ): number {
-  return kind === 'mutationCanary' && format !== undefined
+  if (format === 'uuid') return CANARY_SECRET_BYTES
+  return kind === 'mutationCanary' || format !== undefined
     ? DELTA_MINT_SECRET_BYTES
     : CANARY_SECRET_BYTES
 }
@@ -126,3 +139,35 @@ export function shapeCanaryFormat(format: ProveCanaryFormat, hex: string): strin
     }
   }
 }
+
+/** The canonical strict-field format of a host draw (`url` is an SDK alias of `httpsUrl`, the same wire shape). */
+export type HostCanaryFormat = Exclude<ProveCanaryFormat, 'url'>
+
+// @syntactic-regex: wire-grammar
+const SLUG_MINT_RE = /^[0-9a-f]{32}(?:[0-9a-f]{2})?$/
+// @syntactic-regex: wire-grammar
+const UUID_MINT_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+// @syntactic-regex: wire-grammar
+const SEED_MINT_RE = /^kovo_(?:tc|exp)_[0-9a-f]{32}(?:[0-9a-f]{2})?$/
+
+/**
+ * The strict-field format whose {@link shapeCanaryFormat} layout `value` is, else `null` (the inverse grammar: a 32- or
+ * 34-char lowercase-hex body, the reserved `kovo-mint.invalid` domain for email / URL, the RFC 9562 v4 layout for
+ * `uuid`). Grammar only: a slug / UUID layout says nothing about WHO drew the value (a target can issue one too).
+ */
+export function formattedCanaryFormatOf(value: string): HostCanaryFormat | null {
+  if (SLUG_MINT_RE.test(value)) return 'slug'
+  if (UUID_MINT_RE.test(value)) return 'uuid'
+  const email = value.endsWith(`@${MINT_DOMAIN}`) ? value.slice(0, -`@${MINT_DOMAIN}`.length) : null
+  if (email !== null && SLUG_MINT_RE.test(email)) return 'email'
+  const urlHead = 'https://'
+  const urlTail = `.${MINT_DOMAIN}/cb`
+  if (value.startsWith(urlHead) && value.endsWith(urlTail)) {
+    const host = value.slice(urlHead.length, -urlTail.length)
+    if (SLUG_MINT_RE.test(host)) return 'httpsUrl'
+  }
+  return null
+}
+
+/** Is `value` a host-drawn `kovo_tc_` / `kovo_exp_` seed (`mintUniqueSecret` / sealed tenancy seed grammar)? */
+export const isPrefixedSeedCanary = (value: string): boolean => SEED_MINT_RE.test(value)

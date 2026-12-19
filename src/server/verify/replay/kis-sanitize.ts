@@ -29,6 +29,7 @@ import {
 } from './kis-wire-fidelity.ts'
 import { kisBytesSecretFree, sanitizeKisBinaryCustody } from './kis-binary-custody.ts'
 import type { SealedHostBindingLedger } from '../coding-prove/prove-binding-ledger.ts'
+import { mintWireSpellings } from '../coding-prove/prove-handle-subst.ts'
 import type {
   KernelInputSnapshotV1,
   KisFact,
@@ -425,6 +426,8 @@ export function sanitizeKernelInputSnapshotWith(
   kernelMaskedCredential: KisMaskedCredentialPredicate,
   s: KernelInputSnapshotV1,
 ): KernelInputSnapshotV1 {
+  // Every wire spelling of a canary is shielded: a form-urlencoded formatted mint (`<hex>%40kovo-mint.invalid`) is the
+  // same canary to the kernel (its reflection / leaf readers decode `%XX`), so `redact()` must keep it byte-exact too.
   const canaries = [
     ...new Set(
       [
@@ -432,7 +435,9 @@ export function sanitizeKernelInputSnapshotWith(
         s.claims.victimCanary,
         s.claims.mutationCanary,
         s.claims.readbackMarker,
-      ].filter((x): x is string => typeof x === 'string' && x.length > 0),
+      ]
+        .filter((x): x is string => typeof x === 'string' && x.length > 0)
+        .flatMap(mintWireSpellings),
     ),
   ]
   const str = (v: string) => redactKeepingCanaries(v, canaries)

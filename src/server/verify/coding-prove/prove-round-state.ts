@@ -33,6 +33,7 @@ import type { ProveCanaryMint } from './prove-tenant-choreography.ts'
 import type { RecordedProveExchange as RecordedRoundExchange } from './prove-rejection-diagnostics.ts'
 import type { ProveOobMint } from './prove-host-ports.ts'
 import { machineCode } from './prove-terminal-evidence.ts'
+import { wireSwapMint } from './prove-handle-subst.ts'
 import type { ProveConsoleBuffer } from './prove-console.ts'
 import type { ProveRoundClock } from './prove-realm-microtasks.ts'
 import { ProveHttpTransportError } from './prove-transport-error.ts'
@@ -369,7 +370,7 @@ export function blankMintedSecrets(
     .filter(m => m.kind !== 'chainValue')
     .map(m => m.plaintext)
     .filter(p => p.length >= 4 && p !== keep)
-  return secrets.reduce((out, secret) => out.split(secret).join(''), body)
+  return secrets.reduce((out, secret) => wireSwapMint(out, secret, ''), body)
 }
 
 /**
@@ -396,9 +397,7 @@ export function scrubMintedSecretsFromBody(body: unknown, state: RoundState): st
   if (typeof body !== 'string') return ''
   let out = body
   for (const entry of state.mints.values()) {
-    if (entry.plaintext.length >= 4 && out.includes(entry.plaintext)) {
-      out = out.split(entry.plaintext).join(entry.handle)
-    }
+    if (entry.plaintext.length >= 4) out = wireSwapMint(out, entry.plaintext, entry.handle)
   }
   for (const mc of state.mathChallenges) {
     if (mc.expected.length >= 4 && out.includes(mc.expected)) {

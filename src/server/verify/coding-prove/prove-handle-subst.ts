@@ -27,15 +27,91 @@ export function tryParseJson(text: string | undefined): unknown {
 
 type MintLookup = ReadonlyMap<string, { readonly plaintext: string }>
 
+/** One wire occurrence of a mint plaintext: `[start, end)` and whether it is the percent-encoded spelling. */
+interface MintWireSpan {
+  readonly start: number
+  readonly end: number
+  readonly encoded: boolean
+}
+
+/** Does `text` hold `encoded` (an `encodeURIComponent` spelling) at `at`, `%XX` hex digits matched case-insensitively? */
+function encodedSpellingAt(text: string, at: number, encoded: string): boolean {
+  for (let k = 0; k < encoded.length; k += 1) {
+    const want = encoded[k]!
+    const got = text[at + k]
+    if (got === undefined) return false
+    const inEscape = encoded[k - 1] === '%' || encoded[k - 2] === '%'
+    if (inEscape ? got.toLowerCase() !== want.toLowerCase() : got !== want) return false
+  }
+  return true
+}
+
+/**
+ * Every non-overlapping wire spelling of `plaintext` in `text`, left to right: the raw bytes, and the RFC 3986
+ * percent-encoded spelling a URL / form-urlencoded carrier puts on the wire (`%40` for an email's `@`, `%3A%2F%2F` for a
+ * URL's `://`; `%2f` and `%2F` are one octet, as the kernel's reflection decoder reads them).
+ */
+function mintWireSpans(text: string, plaintext: string): MintWireSpan[] {
+  if (plaintext.length === 0) return []
+  const encoded = encodeURIComponent(plaintext)
+  const encodedLow = encoded.toLowerCase()
+  const textLow = encoded === plaintext ? '' : text.toLowerCase()
+  const spans: MintWireSpan[] = []
+  for (let from = 0; from < text.length; ) {
+    const raw = text.indexOf(plaintext, from)
+    let enc = encoded === plaintext ? -1 : textLow.indexOf(encodedLow, from)
+    while (enc !== -1 && !encodedSpellingAt(text, enc, encoded))
+      enc = textLow.indexOf(encodedLow, enc + 1)
+    if (raw === -1 && enc === -1) break
+    const isRaw = raw !== -1 && (enc === -1 || raw <= enc)
+    const start = isRaw ? raw : enc
+    const end = start + (isRaw ? plaintext.length : encoded.length)
+    spans.push({ start, end, encoded: !isRaw })
+    from = end
+  }
+  return spans
+}
+
+/**
+ * The exact wire spellings of `plaintext` a carrier can hold: raw, `encodeURIComponent` (upper-case `%XX`) and its
+ * lower-case-hex twin, deduplicated (a URL-safe plaintext has one spelling). For exact-match consumers (shields).
+ */
+export function mintWireSpellings(plaintext: string): string[] {
+  const encoded = encodeURIComponent(plaintext)
+  // @syntactic-regex: wire-grammar
+  const lowerHex = encoded.replace(/%[0-9A-F]{2}/g, escape => escape.toLowerCase())
+  return [...new Set([plaintext, encoded, lowerHex])]
+}
+
+/** Does `text` carry `plaintext` in any wire spelling (raw or percent-encoded; {@link mintWireSpans})? */
+export const wireCarriesMint = (text: string, plaintext: string): boolean =>
+  mintWireSpans(text, plaintext).length > 0
+
+/**
+ * The ONE mint swap: every wire spelling of `plaintext` in `text` becomes `replacement` in the same spelling (a raw
+ * occurrence takes it raw, a percent-encoded one takes `encodeURIComponent(replacement)`); every other byte stays
+ * exactly as written. Used for handle scrubs, secret blanking and fresh re-anchor swaps alike.
+ */
+export function wireSwapMint(text: string, plaintext: string, replacement: string): string {
+  const spans = mintWireSpans(text, plaintext)
+  if (spans.length === 0) return text
+  const encodedReplacement = encodeURIComponent(replacement)
+  let out = ''
+  let at = 0
+  for (const s of spans) {
+    out += text.slice(at, s.start) + (s.encoded ? encodedReplacement : replacement)
+    at = s.end
+  }
+  return out + text.slice(at)
+}
+
 /**
  * Formatted mints (`kovo.mint('victimCanary', { format })`) are self-substituting: handle === plaintext. A
  * form-urlencoded carrier percent-encodes an email's `@`, so the encoded spelling counts as the same send.
  */
 const slugHandlesIn = (text: string, mints: MintLookup): string[] =>
   [...mints].flatMap(([handle, m]) =>
-    handle === m.plaintext && (text.includes(handle) || text.includes(encodeURIComponent(handle)))
-      ? [handle]
-      : [],
+    handle === m.plaintext && wireCarriesMint(text, handle) ? [handle] : [],
   )
 
 export interface MintHandleSpan {

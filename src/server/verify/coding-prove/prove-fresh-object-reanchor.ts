@@ -32,7 +32,9 @@ import { queryPairsOfPathAndQuery } from './prove-exchange-views.ts'
 import type { ProveHostCore } from './prove-host-core.ts'
 import { isPathSafeSegment } from './prove-causal-arm-broker.ts'
 import { dispatchExchange } from './prove-host-dispatch.ts'
+import { wireSwapMint } from './prove-handle-subst.ts'
 import { roundMintApi } from './prove-host-mints.ts'
+import type { ProveCanaryFormat } from './prove-mint-formats.ts'
 import { evidenceFactLog } from './prove-host-ports.ts'
 import { createdLocationDocument } from './prove-redirect-create.ts'
 import { citedIdsOf } from './prove-rejection-facts.ts'
@@ -174,11 +176,13 @@ async function reanchorOutcome(
 
   return withSubRound<FreshReanchorOutcome>(state, [], async sub => {
     const mint = roundMintApi(core, sub, policy.usedPlaintexts, claim.mode)
-    const handle = mint('victimCanary')
+    // The fresh victim canary keeps the bound mint's own format: a strict field that took it takes the fresh one.
+    const handle = mint('victimCanary', formatOptOf(victimMint))
     if (typeof handle !== 'string') throw new Error('victimCanary mint returned no round handle')
     // A write's fresh mutation canary, in the bound mint's own format (identity swap for read / delete).
     const swapMutation = freshMutationSwap(shape, mint)
-    const swap = (t: string): string => t.split(victimMint.plaintext).join(handle)
+    // Raw and percent-encoded spellings alike (an email's `%40` in a form-urlencoded create): `wireSwapMint`.
+    const swap = (t: string): string => wireSwapMint(t, victimMint.plaintext, handle)
     const body = replayBodyOf(create, swap)
     core.onCounter?.('coding_prove.tenancy.fresh_reanchor.attempted')
     const replay = await dispatchExchange(core, sub, create.actorPersona, {
@@ -257,15 +261,18 @@ function freshMutationSwap(
     case 'delete':
       return t => t
     case 'write': {
-      const { format, plaintext } = shape.mutationMint
-      const fresh = mint('mutationCanary', format === undefined ? undefined : { format })
+      const fresh = mint('mutationCanary', formatOptOf(shape.mutationMint))
       if (typeof fresh !== 'string') throw new Error('mutationCanary mint returned no round handle')
-      return t => t.split(plaintext).join(fresh)
+      return t => wireSwapMint(t, shape.mutationMint.plaintext, fresh)
     }
     default:
       return assertNever(shape, 'ReanchorShape')
   }
 }
+
+/** The `kovo.mint` options re-drawing `mint` in its own strict-field format (`undefined`: the `kovo_tc_` seed). */
+const formatOptOf = (mint: ProveCanaryMint): { format: ProveCanaryFormat } | undefined =>
+  mint.format === undefined ? undefined : { format: mint.format }
 
 /**
  * The custody source of the victim object id: the round's ONE `adoptRecordedValue` on the create (its pointer, re-read on the
