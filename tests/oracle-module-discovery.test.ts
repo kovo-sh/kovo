@@ -367,6 +367,8 @@ describe('zero-contention wiring', () => {
       'src/server/verify/coding-prove/prove-host-settlement.ts',
       'scripts/legacy-oracle-freeze.json',
       'scripts/gen-oracle-module-index.mts',
+      'scripts/static-invariants/no-script-bloat.mts',
+      'scripts/lib/static-check-spawn-meter.mts',
     ])
     assert.equal(run(ZC_CHECK, ['--root', root]).status, 0)
     writeModule(root, 'fixture_beta', {

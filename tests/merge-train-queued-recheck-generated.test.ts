@@ -6,7 +6,7 @@
  * registry (merge-train-regen-registry.mts) through `isGeneratedJsonOnlyConflict` / `normalizeGeneratedTip`.
  *
  * Real processes: the real queued-recheck and generated-reset CLIs against a temp git repo. Synthetic fill: the temp
- * repo's `scripts/check-clones.ts` / `scripts/check-oxfmt-changed.mjs` are pass-through stubs (the re-check's static
+ * repo's `scripts/check-oxfmt-changed.mjs` is a pass-through stub (the re-check's static
  * batch runs the merged tree's own copies), and the manifest generator is a `KOVO_MANIFEST_REGEN_CMD` stub that
  * lists `src/server/kernel/*.ts`.
  */
@@ -83,7 +83,6 @@ function fixture(t: { after: (fn: () => void) => void }) {
     {
       [KERNEL_MANIFEST_PATH]: manifest(['a.ts']),
       [`${KERNEL}/a.ts`]: 'export const a = 1\n',
-      'scripts/check-clones.ts': 'process.exit(0)\n',
       'scripts/check-oxfmt-changed.mjs':
         'process.stdin.resume().on("end", () => process.exit(0))\n',
     },
