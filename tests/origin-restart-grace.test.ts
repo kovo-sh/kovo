@@ -252,7 +252,10 @@ describe('origin restart grace', { concurrency: true }, () => {
           held.close()
         })
         const origin = `http://127.0.0.1:${(held.address() as AddressInfo).port}/`
-        const out = await awaitOriginRecovery(origin, 400)
+        // The window stays under the 2.5s per-attempt timeout (so the second attempt is window-truncated) but leaves it
+        // ~1.2s after the 250ms poll pause to reach the server: a 400ms window left ~120ms, which a cold first fetch plus
+        // event-loop lag under gate load ate (the second request never arrived).
+        const out = await awaitOriginRecovery(origin, 1_500)
         assert.equal(requests, 2, 'the second attempt was window-truncated')
         assert.deepEqual(out.kind === 'unrecovered' && out.lastError, 'HTTP 502')
       })
