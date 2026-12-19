@@ -16,7 +16,9 @@ import {
   nodeCompileCacheShellLines,
 } from '../scripts/lib/node-compile-cache.mts'
 import { remoteGateCacheLines } from '../scripts/lib/pool-remote-run.mts'
-import { REMOTE_COMPILE_CACHE } from '../scripts/pool-scheduler.mjs'
+const { REMOTE_COMPILE_CACHE } = (await import('../scripts/pool-scheduler.mjs' as string)) as {
+  REMOTE_COMPILE_CACHE: string
+}
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SHARED = '.cache/kovo/node-compile-cache'

@@ -686,7 +686,10 @@ export async function runJobDone(argv, deps = {}) {
     const git = gitReportingWorktreeFailures(deps.git ?? defaultGit, job.stream, say)
     // worker-exec already formatted exactly this tip (PRE_GATE_OXFMT_SHA): no scratch worktree + oxfmt re-run here.
     const preGate = () => {
-      const bound = preGateOxfmtBinding(job, parsePreGateOxfmtSha(logText), { git, repoRoot: ctx.repoRoot })
+      const bound = preGateOxfmtBinding(job, parsePreGateOxfmtSha(logText), {
+        git,
+        repoRoot: ctx.repoRoot,
+      })
       if (bound.kind === 'skip') return say(bound.line)
       return (deps.preGateOxfmt ?? runPreGateOxfmtAll)(job, { ...gateDeps, git })
     }

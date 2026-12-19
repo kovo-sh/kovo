@@ -37,7 +37,7 @@ test('real process: pickPoolHost places + leases in-process, releasePoolLease dr
     const excluded = await pickPoolHost({ excludeNode: 'kovo-test-node-a' })
     console.log(JSON.stringify({ pick, held, after, excluded, pid: process.pid }))
   `
-  const env = {
+  const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: dir,
     KOVO_STATE_DIR: state,
@@ -81,7 +81,11 @@ test('receiptSuites: sharded gates receipt any planned lane, single-node gates o
   const scoped = { lane: 'scoped' as const, files: ['tests/a.test.ts'] }
   assert.deepEqual(receiptSuites('sharded', full), full)
   assert.deepEqual(receiptSuites('sharded', scoped), scoped)
-  assert.deepEqual(receiptSuites('single_node', full), full, 'a solo / unsharded full gate PASS receipts')
+  assert.deepEqual(
+    receiptSuites('single_node', full),
+    full,
+    'a solo / unsharded full gate PASS receipts',
+  )
   assert.equal(receiptSuites('single_node', scoped), null)
   assert.equal(receiptSuites('single_node', null), null)
   assert.equal(receiptSuites('sharded', null), null)

@@ -9,12 +9,16 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { defaultGit } from '../scripts/lib/kovo-dispatch-results.mjs'
 import {
   parsePreGateOxfmtSha,
   preGateOxfmtBinding,
   preGateOxfmtShaLine,
 } from '../scripts/lib/pre-gate-oxfmt-sha.mts'
+
+type Git = (cwd: string, args: string[]) => { code: number | null; stdout: string }
+const { defaultGit } = (await import('../scripts/lib/kovo-dispatch-results.mjs' as string)) as {
+  defaultGit: Git
+}
 
 const GIT_ENV = {
   ...process.env,
@@ -79,7 +83,10 @@ test('job-done skips on the exact bound tip and re-runs on any mismatch', t => {
   })
   assert.deepEqual(parsePreGateOxfmtSha('no markers here'), null)
   assert.deepEqual(
-    preGateOxfmtBinding({ ...job, branch: 'agents/gone' }, head, { git: defaultGit, repoRoot: dir }),
+    preGateOxfmtBinding({ ...job, branch: 'agents/gone' }, head, {
+      git: defaultGit,
+      repoRoot: dir,
+    }),
     { kind: 'run' },
   )
 

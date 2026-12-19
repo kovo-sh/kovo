@@ -21,7 +21,10 @@ interface PreGateOxfmtOutcome {
   readonly fixed: boolean
   readonly reason: string | null
 }
-type Git = (cwd: string, args: string[]) => { readonly code: number | null; readonly stdout: string }
+type Git = (
+  cwd: string,
+  args: string[],
+) => { readonly code: number | null; readonly stdout: string }
 
 /** Outcomes after which the worktree head is exactly what job-done's pre-gate would leave unchanged. */
 const FORMATTED_REASONS: ReadonlySet<string | null> = new Set(['clean', 'legacy-lines-only'])
@@ -60,7 +63,12 @@ export function preGateOxfmtBinding(
   { git, repoRoot }: { readonly git: Git; readonly repoRoot: string | null | undefined },
 ): PreGateOxfmtBinding {
   if (!boundSha || !repoRoot) return { kind: 'run' }
-  const tip = git(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${job.branch}^{commit}`])
+  const tip = git(repoRoot, [
+    'rev-parse',
+    '--verify',
+    '--quiet',
+    `refs/heads/${job.branch}^{commit}`,
+  ])
   if (tip.code !== 0 || tip.stdout.trim() !== boundSha) return { kind: 'run' }
   const line = `[kovo-dispatch] PRE_GATE_OXFMT job=${job.stream} fixed=0 reason=worker-exec-formatted sha=${boundSha.slice(0, 12)}`
   return { kind: 'skip', line }

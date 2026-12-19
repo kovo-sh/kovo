@@ -40,7 +40,11 @@ test('gateCmdTypechecks: --shard-role tests shards ship no tsc seeds', () => {
   assert.equal(gateCmdTypechecks(`${gate} --shard 1/3`), true, 'the shared layout lead typechecks')
   assert.equal(gateCmdTypechecks(`${gate} --shard 2/3`), false)
   assert.equal(gateCmdTypechecks(gate), true, 'unsharded')
-  assert.equal(gateCmdTypechecks(`${gate} --shard-role testsuite --shard 1/3`), true, 'role must be exactly tests')
+  assert.equal(
+    gateCmdTypechecks(`${gate} --shard-role testsuite --shard 1/3`),
+    true,
+    'role must be exactly tests',
+  )
 })
 
 test('sharedSshMux: a private 0700 socket dir under $HOME, tightened, never a symlink', t => {

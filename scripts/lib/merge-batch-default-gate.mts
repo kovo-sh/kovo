@@ -296,7 +296,9 @@ export function releasePoolLease(leaseId: string): void {
   try {
     leasesLib.releasePlacementLease(leaseId)
   } catch (err) {
-    say(`merge-batch: warning: pool lease ${leaseId} release failed (${String((err as Error)?.message ?? err)})`)
+    say(
+      `merge-batch: warning: pool lease ${leaseId} release failed (${String((err as Error)?.message ?? err)})`,
+    )
   }
 }
 
@@ -583,7 +585,12 @@ export function makeDefaultGate(
       let r: GateResult
       let sharded = false // the verdict came from the sharded gate (its selection = the tip plan's)
       try {
-        r = await placedGate(req, request, { placed, started, sharded: () => (sharded = true) }, list)
+        r = await placedGate(
+          req,
+          request,
+          { placed, started, sharded: () => (sharded = true) },
+          list,
+        )
       } finally {
         list?.dispose()
       }

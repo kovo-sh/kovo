@@ -32,7 +32,8 @@ function ensurePrivateDir(dir: string): { ok: true } | { ok: false; reason: stri
     const st = lstatSync(dir)
     if (!st.isDirectory()) return { ok: false, reason: 'not_a_directory' }
     const uid = process.getuid?.()
-    if (uid !== undefined && st.uid !== uid) return { ok: false, reason: `foreign_owner_uid_${st.uid}` }
+    if (uid !== undefined && st.uid !== uid)
+      return { ok: false, reason: `foreign_owner_uid_${st.uid}` }
     if ((st.mode & 0o777) !== 0o700) chmodSync(dir, 0o700)
     return { ok: true }
   } catch (err) {
