@@ -335,7 +335,7 @@ const MEMBERS: Readonly<Record<string, SdkMemberSpec>> = {
     'declared rank alone; `anon` is always present, any other slot the topology cannot fill is `undefined`',
     '(`kovo.users.admin ?? owner`). Pass users into helpers as parameters (`(user: KovoUser) => ...`) or loop',
     '`for (const user of [owner, outsider])`; a hoisted `function` reading an outer slot loses its narrowing.',
-    '`kovo.users.disposable()`: this round\'s fresh host-minted account (`{ email, password }` placeholders, a new one',
+    "`kovo.users.disposable()`: this round's fresh host-minted account (`{ email, password }` placeholders, a new one",
     'every round) for sign-up / destructive checks; sign it up with `anon.loginAs({ label, steps })`.',
   ),
   fetchPageBundles: member(

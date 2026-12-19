@@ -188,11 +188,14 @@ export function openRoundAuthHandshake(
   /** Every credential value a handshake hop may carry: substituted vault secrets, captured + minted values. */
   const handshakeSecrets = (): Set<string> => {
     const out = new Set<string>()
+    // Vault slots, and every disposable lease the round registry holds (live, excluded or an earlier round's retired).
     for (const entry of session.placeholders.values()) {
-      const value = entry.kind === 'vault' ? port.vaultSecret(entry.persona, entry.slot) : null
+      const value =
+        entry.kind === 'vault'
+          ? port.vaultSecret(entry.persona, entry.slot)
+          : entry.lease.values[entry.mint]
       if (value !== null) out.add(value)
     }
-    for (const v of disposable.values()) out.add(v)
     for (const headers of session.flowHeaders.values()) for (const v of headers.values()) out.add(v)
     // Captured at capture time (bare leaf, bearer value, id_token, cookie): a failed flow's captures stay masked too.
     for (const v of session.capturedSecrets) out.add(v)

@@ -154,7 +154,11 @@ describe('RSR-W0 kovo.users.disposable(): round-owned disposable leases', () => 
     const r1 = openRound()
     const a1 = r1.api.disposable()
     assert.equal(r1.api.disposable(), a1, 'one live lease per round')
-    assert.match(a1.email, /^kovo-secret-[0-9a-f]{24}$/, 'the script holds a placeholder, never a value')
+    assert.match(
+      a1.email,
+      /^kovo-secret-[0-9a-f]{24}$/,
+      'the script holds a placeholder, never a value',
+    )
     const fresh = await r1.api.loginAs(signUp('signup-r1', a1), r1.state.signal)
     assert.equal(fresh.id, 'auth-handshake:signup-r1')
     const [signup1, login1] = sent
@@ -162,10 +166,16 @@ describe('RSR-W0 kovo.users.disposable(): round-owned disposable leases', () => 
     assert.match(email1, EMAIL_SHAPE)
     assert.equal(login1?.headers?.['x-login-email'], email1, 'header carriers substitute too')
     assert.ok(!JSON.stringify(sent).includes(a1.email), 'no placeholder reaches the wire')
-    assert.ok(sent.every(r => !r.url.includes(email1)), 'never in a URL')
+    assert.ok(
+      sent.every(r => !r.url.includes(email1)),
+      'never in a URL',
+    )
     const ledger = JSON.stringify(r1.state.exchanges)
     assert.ok(!ledger.includes(email1), 'the handshake ledger never holds the raw ephemeral value')
-    assert.ok(watched(core.runId, email1), 'watched as a Plane-1 run secret while the round is open')
+    assert.ok(
+      watched(core.runId, email1),
+      'watched as a Plane-1 run secret while the round is open',
+    )
     r1.teardown()
     assert.ok(!watched(core.runId, email1), 'round end releases the watch')
 
@@ -182,7 +192,11 @@ describe('RSR-W0 kovo.users.disposable(): round-owned disposable leases', () => 
     await assert.rejects(r2.api.loginAs(signUp('stale', a1), r2.state.signal), {
       code: 'secret_retired',
     })
-    assert.equal(sent.length, hops, 'a retired lease never reaches the wire, not even as placeholder text')
+    assert.equal(
+      sent.length,
+      hops,
+      'a retired lease never reaches the wire, not even as placeholder text',
+    )
     r2.teardown()
   })
 
@@ -190,7 +204,10 @@ describe('RSR-W0 kovo.users.disposable(): round-owned disposable leases', () => 
     const { sent, openRound } = harness()
     const r = openRound()
     const acct = r.api.disposable()
-    const flow = { label: 'leak', steps: [{ request: { method: 'GET', url: `/u?e=${acct.email}` } }] }
+    const flow = {
+      label: 'leak',
+      steps: [{ request: { method: 'GET', url: `/u?e=${acct.email}` } }],
+    }
     await assert.rejects(r.api.loginAs({ kind: 'external_flow', flow }, r.state.signal), {
       code: 'secret_in_url',
     })
@@ -248,7 +265,9 @@ describe('RSR-W0 round-end tombstones keep tenant / fingerprint / creationSeq', 
       },
     )
     assert.ok(slot.incarnation.creationSeq < fact.seq)
-    const grant = priorRunGrantsOf(core, []).priorRunGrants.find(g => g.exchangeId === fact.exchangeId)
+    const grant = priorRunGrantsOf(core, []).priorRunGrants.find(
+      g => g.exchangeId === fact.exchangeId,
+    )
     assert.equal(grant?.actorPersona, g0.id)
     assert.equal(grant?.actorTenant, 't-a')
     assert.equal(grant?.actorRole, 'member')

@@ -11,7 +11,11 @@
  * placeholder refuses the whole carrier (`secret_retired`), never sending a dead account's credential.
  */
 import type { NamedSecret } from '../../redact.ts'
-import { liveLeaseValue, type DisposableLease, type EphemeralMint } from './prove-disposable-pool.ts'
+import {
+  liveLeaseValue,
+  type DisposableLease,
+  type EphemeralMint,
+} from './prove-disposable-pool.ts'
 
 /** One registered placeholder: a vault persona slot (`user.secret`) or a disposable lease's ephemeral mint. */
 export type SecretPlaceholderEntry =

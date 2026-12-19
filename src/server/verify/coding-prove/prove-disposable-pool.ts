@@ -81,8 +81,6 @@ export interface RoundDisposablePool {
   readonly account: () => DisposableAccount
   /** One external-flow hop as sent (placeholders substituted) and its status: a `429` excludes the leases it carried. */
   readonly observeHop: (sent: RuntimeHttpRequest, status: number) => void
-  /** Every value any lease of this round minted, retired ones included (ledger masking needles). */
-  readonly values: () => readonly string[]
 }
 
 const placeholderOf = (): string => `kovo-secret-${randomBytes(12).toString('hex')}`
@@ -105,11 +103,14 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
   const leases: DisposableLease[] = []
   const entries = new Map<string, SecretPlaceholderEntry>()
   for (const [placeholder, entry] of deps.run.retired) deps.placeholders.set(placeholder, entry)
-  let current: { readonly lease: DisposableLease; readonly account: DisposableAccount } | null = null
+  let current: { readonly lease: DisposableLease; readonly account: DisposableAccount } | null =
+    null
   const retire = (lease: DisposableLease, reason: DisposableRetirement): void => {
     if (lease.state.kind === 'retired') return
     lease.state = { kind: 'retired', reason }
-    deps.onCounter(reason === 'rate_limited' ? DISPOSABLE_RATE_LIMITED_COUNTER : DISPOSABLE_RETIRED_COUNTER)
+    deps.onCounter(
+      reason === 'rate_limited' ? DISPOSABLE_RATE_LIMITED_COUNTER : DISPOSABLE_RETIRED_COUNTER,
+    )
   }
   deps.atRoundEnd(() => {
     for (const lease of leases) retire(lease, 'round_ended')
@@ -124,7 +125,8 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
     const password = placeholderOf()
     entries.set(email, { kind: 'ephemeral', lease: minted, mint: 'ephemeralEmail' })
     entries.set(password, { kind: 'ephemeral', lease: minted, mint: 'ephemeralPassword' })
-    for (const placeholder of [email, password]) deps.placeholders.set(placeholder, entries.get(placeholder)!)
+    for (const placeholder of [email, password])
+      deps.placeholders.set(placeholder, entries.get(placeholder)!)
     deps.watch(minted.values.ephemeralEmail)
     deps.watch(minted.values.ephemeralPassword)
     leases.push(minted)
@@ -138,12 +140,14 @@ export function openRoundDisposablePool(deps: RoundDisposableDeps): RoundDisposa
     },
     observeHop: (sent: RuntimeHttpRequest, status: number) => {
       if (status !== 429) return
-      const carried = [...Object.values(sent.headers ?? {}), ...(sent.body === undefined ? [] : [sent.body])]
+      const carried = [
+        ...Object.values(sent.headers ?? {}),
+        ...(sent.body === undefined ? [] : [sent.body]),
+      ]
       for (const l of leases) {
         const values = Object.values(l.values)
         if (carried.some(text => values.some(v => text.includes(v)))) retire(l, 'rate_limited')
       }
     },
-    values: () => leases.flatMap(l => Object.values(l.values)),
   })
 }
