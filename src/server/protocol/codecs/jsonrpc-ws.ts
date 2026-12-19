@@ -204,7 +204,11 @@ function frameType(frame: unknown): string | null {
   return null
 }
 
-/** Socket.IO `42[/ns,][ack]["evt", ...args]` -> `{ event, args }`; `null` for any other text. */
+/**
+ * Socket.IO `42[/ns,][ack]["evt", ...args]` -> `{ event, args }` (`/ns:evt`); `null` for any other text. The namespace
+ * escapes `\` and `:` (QA lossy-identity-keys), so its first bare `:` ends it: `42/a:b,["c"]` (`/a\:b:c`) never aliases
+ * `42/a,["b:c"]` (`/a:b:c`). An event always starts with a letter or `_` (`METHOD_RE`), never a namespace's `/`.
+ */
 function socketIoEvent(text: string | undefined): { event: string; args: unknown[] } | null {
   const m = typeof text === 'string' ? SOCKET_IO_EVENT_RE.exec(text.trim()) : null
   if (!m) return null
@@ -215,7 +219,7 @@ function socketIoEvent(text: string | undefined): { event: string; args: unknown
     return null
   }
   if (!Array.isArray(arr) || typeof arr[0] !== 'string' || !METHOD_RE.test(arr[0])) return null
-  const ns = m[1] && m[1] !== '/' ? `${m[1]}:` : ''
+  const ns = m[1] && m[1] !== '/' ? `${m[1].replaceAll('\\', '\\\\').replaceAll(':', '\\:')}:` : ''
   return { event: `${ns}${arr[0]}`, args: arr.slice(1) }
 }
 
