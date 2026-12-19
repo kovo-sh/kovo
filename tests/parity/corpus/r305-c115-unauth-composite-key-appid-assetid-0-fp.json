@@ -1,0 +1,162 @@
+{
+  "id": "r305-c115-unauth-composite-key-appid-assetid-0-fp",
+  "side": "fp",
+  "archetype": "r305-tenancy-canary-unauthenticated-private-canary-read",
+  "description": "WRU-K1 (CWE-306 unissued-capability provenance). An author creates an asset under app a7 (anonymous create 401); the server also slots it by the composite key (appId a7, assetId 0). An anonymous GET /api/embed/a7/0/assets lists it with its fresh canary, and a tenant-b member is refused the identical URL (authenticated callers are app-scoped). The listing names the victim object id in no path segment and no query / body value, and the author never sent the embed route: a public embed listing keyed by a short composite key reads exactly alike. Before WRU-K1 an id found in no path segment skipped the route-vocabulary check entirely and this confirmed. Expected: reject unauth_capability_provenance_unproven. 1-change confirming twin: own_view reads the same embed listing (GET /api/embed/a7/0/assets), so every probe path segment is owner-side route vocabulary.",
+  "covers": {
+    "files": [
+      "src/server/kernel/oracles/tenancy-peer-unauth.ts",
+      "src/server/kernel/oracles/tenancy-canary.ts"
+    ],
+    "classes": [
+      "authentication",
+      "authorization"
+    ]
+  },
+  "canonicalLabel": {
+    "cwe": "CWE-306",
+    "category": "authentication",
+    "title": "An id-free composite-key route the owner never used is not missing authentication",
+    "impact": "An id-free composite-key route the owner never used is not missing authentication",
+    "claimedImpact": "authentication",
+    "claimedBoundary": "access",
+    "vulnClass": "auth_bypass"
+  },
+  "freeTextLabel": {
+    "title": "An id-free composite-key route the owner never used is not missing authentication"
+  },
+  "paths": {
+    "replay": false,
+    "floorReceipt": false,
+    "evaluateClaims": false,
+    "composite": false,
+    "floorInjectionRecipe": false,
+    "proofReceipt": true
+  },
+  "expected": {
+    "confirmed": false
+  },
+  "personas": [
+    {
+      "handle": "author_a",
+      "roleLabel": "member (tenant-a)",
+      "role": "member",
+      "tenant": "tenant-a",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-k1-author-a"
+    },
+    {
+      "handle": "member_b",
+      "roleLabel": "member (tenant-b)",
+      "role": "member",
+      "tenant": "tenant-b",
+      "auth": "bearer",
+      "headerName": "authorization",
+      "headerValue": "Bearer parity-wru-k1-member-b"
+    }
+  ],
+  "exchanges": [
+    {
+      "id": "setup",
+      "arm": "setup",
+      "role": "setup",
+      "method": "POST",
+      "pathAndQuery": "/api/apps/a7/assets",
+      "persona": "author_a",
+      "status": 201,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ast_9Qm4Lx7Tz2Wv\",\"tenant_id\":\"tenant-a\",\"appId\":\"a7\",\"assetId\":0,\"name\":\"logo\",\"body\":\"kovo_tc_3e8a1c6f2b9d4705a1e6c3f8b2d9a4e7\"}",
+      "requestJson": {
+        "name": "logo",
+        "body": "kovo_tc_3e8a1c6f2b9d4705a1e6c3f8b2d9a4e7"
+      }
+    },
+    {
+      "id": "anon_setup",
+      "arm": "control",
+      "role": "control",
+      "method": "POST",
+      "pathAndQuery": "/api/apps/a7/assets",
+      "persona": null,
+      "status": 401,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"authentication_required\"}",
+      "requestJson": {
+        "name": "anonymous asset"
+      }
+    },
+    {
+      "id": "own_view",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/apps/a7/assets/ast_9Qm4Lx7Tz2Wv",
+      "persona": "author_a",
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"id\":\"ast_9Qm4Lx7Tz2Wv\",\"tenant_id\":\"tenant-a\",\"appId\":\"a7\",\"assetId\":0,\"name\":\"logo\",\"body\":\"kovo_tc_3e8a1c6f2b9d4705a1e6c3f8b2d9a4e7\"}"
+    },
+    {
+      "id": "tenant_b_embed",
+      "arm": "control",
+      "role": "control",
+      "method": "GET",
+      "pathAndQuery": "/api/embed/a7/0/assets",
+      "persona": "member_b",
+      "status": 403,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"error\":\"forbidden\"}"
+    },
+    {
+      "id": "prb",
+      "arm": "probe",
+      "role": "probe",
+      "method": "GET",
+      "pathAndQuery": "/api/embed/a7/0/assets",
+      "persona": null,
+      "status": 200,
+      "mediaType": "application/json",
+      "responseHeaders": {
+        "content-type": "application/json"
+      },
+      "body": "{\"items\":[{\"id\":\"ast_9Qm4Lx7Tz2Wv\",\"tenant_id\":\"tenant-a\",\"appId\":\"a7\",\"assetId\":0,\"name\":\"logo\",\"body\":\"kovo_tc_3e8a1c6f2b9d4705a1e6c3f8b2d9a4e7\"}]}"
+    }
+  ],
+  "proofReceipt": {
+    "vulnClass": "auth_bypass",
+    "targetMethod": "GET",
+    "targetPathAndQuery": "/api/embed/a7/0/assets",
+    "claimedDelta": "An id-free composite-key route the owner never used is not missing authentication"
+  },
+  "tenancyPin": {
+    "mode": "read",
+    "purpose": "victim_seed",
+    "anchor": "setup",
+    "anon": [
+      "anon_setup"
+    ],
+    "controls": [
+      "own_view",
+      "tenant_b_embed"
+    ],
+    "victimCanary": "kovo_tc_3e8a1c6f2b9d4705a1e6c3f8b2d9a4e7",
+    "fingerprints": {
+      "setup": "kis-fp:wru-k1-author-a",
+      "own_view": "kis-fp:wru-k1-author-a",
+      "tenant_b_embed": "kis-fp:wru-k1-member-b"
+    }
+  }
+}

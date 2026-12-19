@@ -261,7 +261,10 @@ function chainError(g: EvidenceFactGraph, v: V, actor: string, chain: Chain): st
     x.canonicalActor === actor && isHttp2xx(x.status) && !distinctOperation(v, d, x)
   if (g.exchanges.some(x => x !== gr && priorOnG(x) && !isAuthDenied(x) && !v.before(m, x)))
     return 'prior_gate_access'
-  const write = (x: Fx): boolean => !x.isReadOperation && mutationMayHaveCommitted(x)
+  // WRU-K1: a safe method is no proof of no effect (a `GET` approve / invite-accept link), so another actor's
+  // uncleanly-refused read inside the window may have granted `G`; the actor's own reads stay the chain's business.
+  const write = (x: Fx): boolean =>
+    (!x.isReadOperation || x.canonicalActor !== actor) && mutationMayHaveCommitted(x)
   // A pending write (`202` / job stub / unanswered) sent before the window may still commit inside it.
   const lands = (x: Fx): boolean =>
     v.mayLieIn(x, d, gr, chain) || ((x.status === null || !settled(x)) && !v.before(gr, x))
