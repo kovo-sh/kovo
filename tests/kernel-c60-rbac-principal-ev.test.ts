@@ -13,7 +13,7 @@ import {
   guarded401DenialGap,
   principalSelfIdentity,
   principalShadow,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+} from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,

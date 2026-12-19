@@ -2,7 +2,7 @@
  * V10-P2 intra-tenant RBAC/BFLA oracle: pure, sync, fail-closed. Peer-tenant denial is
  * isolation, not role restriction; needs premise, privileged control, state proof.
  */
-import type { IntraTenantRbacExchange } from '../support/rbac-wire-types.ts'
+import type { IntraTenantRbacExchange } from '../support/rbac-wire-principal.ts'
 import type { ProtocolTransport } from '../../protocol/operation-ir.ts'
 import {
   hasPublicAccessVeto,
@@ -218,7 +218,7 @@ type CalibratedCapabilityPremise = {
   readonly resourceId: string
   readonly deniedWitnessId: string
 }
-/** Moved to `kernel/support/rbac-wire-types.ts` (rank-2); re-exported for existing callers. */
+/** Moved to `kernel/support/rbac-wire-principal.ts` (rank-2); re-exported for existing callers. */
 export type { IntraTenantRbacExchange }
 type Ex = IntraTenantRbacExchange
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })

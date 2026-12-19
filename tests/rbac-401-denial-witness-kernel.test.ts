@@ -8,8 +8,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import type { FactExchange } from '../src/server/kernel/fact-graph/types.ts'
-import { sameAuthCarrierKind } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
-import { differentialSelfIdentity } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+import { sameAuthCarrierKind } from '../src/server/kernel/support/rbac-wire-principal.ts'
+import { differentialSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,

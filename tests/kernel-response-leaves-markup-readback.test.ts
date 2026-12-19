@@ -15,7 +15,7 @@ import { readBflaStatesMatch } from '../src/server/kernel/oracles/intra-tenant-r
 import {
   differentialSelfIdentity,
   principalSelfIdentity,
-} from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+} from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
   assessMarkupReadback,
   NO_MARKUP_READBACK_ATTESTATION,

@@ -2,16 +2,16 @@
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import { oracleFactId } from '../fact-graph/oracle-fact-adapter.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
-import { requestTokens } from '../support/rbac-wire-parity.ts'
+import { requestTokens } from '../support/rbac-wire-readback.ts'
 export { markerReplacedPriorScalar } from '../support/rbac-wire-readback.ts'
-/** Read-BFLA wire parity moved to `kernel/support/rbac-wire-parity.ts` (rank-2); re-exported for existing callers. */
+/** Read-BFLA wire parity moved to `kernel/support/rbac-wire-readback.ts` (rank-2); re-exported for existing callers. */
 export {
   ownerMintedCustody,
   readBflaParityArm,
   readBflaReadbackParity,
   readBflaStatesMatch,
   requestTokens,
-} from '../support/rbac-wire-parity.ts'
+} from '../support/rbac-wire-readback.ts'
 import type { IntraTenantRbacExchange, IntraTenantRolePremise } from './intra-tenant-rbac.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import {

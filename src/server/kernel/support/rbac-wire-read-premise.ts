@@ -59,13 +59,13 @@ import {
   withinCalibration,
 } from '../support/rbac-premise-helpers.ts'
 import { principalCredIdentity } from '../support/request-credentials.ts'
-import { ownerMintedCustody, readBflaParityArm, requestTokens } from './rbac-wire-parity.ts'
+import { ownerMintedCustody, readBflaParityArm, requestTokens } from './rbac-wire-readback.ts'
 import type { DynamicCheckResult, DynamicEffectRank } from '../support/rbac-premise-helpers.ts'
 import type {
   DynamicPremiseContext,
   IntraTenantRbacExchange as Ex,
   TxEntry,
-} from './rbac-wire-types.ts'
+} from './rbac-wire-principal.ts'
 import { isAnonExchange, normStr } from '../support/tenant-identity.ts'
 import { oracleFactId, stableJson } from '../fact-graph/oracle-fact-adapter.ts'
 

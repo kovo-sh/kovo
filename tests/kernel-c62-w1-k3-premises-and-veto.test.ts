@@ -17,7 +17,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { buildEvidenceFactGraph } from '../src/server/kernel/fact-graph/builder.ts'
 import { collectCollectionItemPrimaryIds } from '../src/server/kernel/oracles/intra-tenant-rbac-premises.ts'
-import { principalSelfIdentity } from '../src/server/kernel/oracles/intra-tenant-rbac-principal.ts'
+import { principalSelfIdentity } from '../src/server/kernel/support/rbac-wire-principal.ts'
 import {
   evaluateIntraTenantRbac,
   type IntraTenantRbacExchange,

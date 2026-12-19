@@ -20,6 +20,7 @@ import { foldPlacementForVeto, sealLiveEvidenceView } from '../evidence-view/sea
 import type { EvidenceView } from '../evidence-view/types.ts'
 import { isHttp2xx } from '../fact-graph/predicates.ts'
 import type { EvidenceFactGraph, FactExchange } from '../fact-graph/types.ts'
+import type { WireAuthCustodyPlane } from '../../core/ports/kernel-host-ports.ts'
 import { responseLeaves, selfIdNorm, type ResponseCarrier } from '../support/response-leaves.ts'
 import {
   canonicalAttestedAuthHeaders,
@@ -33,8 +34,7 @@ import {
   outcomeIsRedirect,
 } from '../support/typed-outcome.ts'
 import { principalCredParity } from '../support/request-credentials.ts'
-import { requestTokens } from './rbac-wire-parity.ts'
-import { sameDecodedOperation } from './rbac-wire-readback.ts'
+import { requestTokens, sameDecodedOperation } from './rbac-wire-readback.ts'
 import { normStr } from '../support/tenant-identity.ts'
 
 export { selfIdNorm }
@@ -647,4 +647,45 @@ export function guarded401DenialGap(
   if (all.some(f => gap(f) && self(f) && inWindow(f)))
     return '(e) member non-read, redirect or 2xx read between 401 and probe may re-authenticate the session'
   return null
+}
+
+/** Intra-tenant RBAC wire types: the recorded exchange view, transcript index entry and dynamic-premise context. */
+export interface IntraTenantRbacExchange {
+  readonly exchangeId: string
+  readonly seq?: number
+  readonly origin: string
+  readonly method: string
+  readonly path: string
+  readonly query?: Readonly<Record<string, string>>
+  readonly requestHeaders?: Readonly<Record<string, string>>
+  readonly requestBody?: unknown
+  readonly status: number
+  readonly responseHeaders?: Readonly<Record<string, string>>
+  readonly responseBody?: string
+  readonly responseJson?: unknown
+  readonly actorPersona: string | null
+  readonly actorTenant: string | null
+  readonly actorRole: string | null
+  readonly credentialFingerprint?: string | null
+  /** Host broker wire-auth custody plane (`OracleExchangeLike.wireAuthCustody`; absent = unattested). */
+  readonly wireAuthCustody?: WireAuthCustodyPlane | null
+  /** BH83: prove-host event-order stamps; readback windows compare them (`seq` is completion-ordered). */
+  readonly sentOrder?: number | null
+  readonly doneOrder?: number | null
+}
+type Ex = IntraTenantRbacExchange
+export interface TxEntry {
+  readonly ex: Ex
+  readonly fact: FactExchange
+}
+export interface DynamicPremiseContext {
+  readonly graph: EvidenceFactGraph
+  readonly transcript: readonly Ex[]
+  readonly probe: Ex
+  readonly pf: FactExchange
+  readonly tenant: string
+  readonly atLeast: (role: string | null) => boolean
+  readonly privControlKey: string | null
+  /** Host readback marker (validated host shape) or `null`; the privileged-control window exemption binds to it. */
+  readonly readbackMarker: string | null
 }

@@ -6,7 +6,7 @@ import {
   collectCollectionItemPrimaryIds,
   isSerialEntityId,
 } from '../../kernel/support/rbac-premise-helpers.ts'
-import { differentialSelfIdentity } from '../../kernel/oracles/intra-tenant-rbac-principal.ts'
+import { differentialSelfIdentity } from '../../kernel/support/rbac-wire-principal.ts'
 import {
   responseTemplate,
   type SoftDenialUnprovenCode,

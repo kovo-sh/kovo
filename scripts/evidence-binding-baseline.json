@@ -140,7 +140,6 @@
     "src/server/kernel/oracles/effect-typing.ts",
     "src/server/kernel/oracles/header-contract.ts",
     "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-    "src/server/kernel/oracles/intra-tenant-rbac-principal.ts",
     "src/server/kernel/oracles/intra-tenant-rbac-twin.ts",
     "src/server/kernel/oracles/protocol-state-helpers.ts",
     "src/server/kernel/oracles/sca-corroborated-cve.ts",

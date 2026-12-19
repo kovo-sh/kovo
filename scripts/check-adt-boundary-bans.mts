@@ -685,7 +685,7 @@ if (isMainModule) process.exitCode = main(process.argv.slice(2))
     "src/server/kernel/support/econ-binding.ts": 3,
     "src/server/kernel/support/missing-authentication-anon-carriers.ts": 1,
     "src/server/kernel/support/observed-operation.ts": 3,
-    "src/server/kernel/support/rbac-wire-parity.ts": 1,
+    "src/server/kernel/support/rbac-wire-readback.ts": 1,
     "src/server/kernel/support/rbac-wire-soft-denial.ts": 1,
     "src/server/kernel/support/resource-identity.ts": 1,
     "src/server/kernel/support/signed-url-exchange.ts": 1,

@@ -31,7 +31,7 @@
     },
     {
       "from": "src/server/kernel/oracles/intra-tenant-rbac-helpers.ts",
-      "to": "src/server/kernel/support/rbac-wire-parity.ts",
+      "to": "src/server/kernel/support/rbac-wire-readback.ts",
       "wave": "W5",
       "shimExpiresWave": "W5",
       "kind": "split"
