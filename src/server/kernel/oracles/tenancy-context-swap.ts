@@ -78,20 +78,6 @@ import {
   PUBLIC_TENANTS,
 } from '../support/tenant-identity.ts'
 
-/** C111-W1: helpers moved to `kernel/support/`; re-exported until the c111 cutover deletes this oracle. */
-export {
-  type CanaryOwnershipInput,
-  type EchoedCreateBinding,
-  type TenantArgSwap,
-  type TenantContextSwapInput,
-  canaryMayBeListed,
-  pathHasSegment,
-  responseSpellsValue,
-  subtreeContainsCanary,
-  tenantRefPathMatch,
-  tenantRefSegmentsMatch,
-} from '../support/tenancy-context-helpers.ts'
-
 const DENIED_OR_NOT_FOUND = Object.freeze({ kind: 'denied_or_not_found' as const })
 
 /** The sealed ref of fact `f` in view `v` (`null` = no view, or an exchange the view never admitted). */
