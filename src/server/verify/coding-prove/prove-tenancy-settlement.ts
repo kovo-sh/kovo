@@ -40,7 +40,11 @@ import {
   TENANCY_ANCHOR_DIAG_COUNTERS,
   tenancyAnchorFactsNote,
 } from './prove-tenant-choreography.ts'
-import { evaluateTenancyCanaryWithKis, tenancyKernelInputOf } from './prove-tenancy-kernel-input.ts'
+import {
+  evaluateTenancyCanaryWithKis,
+  tenancyBindingLedgerOf,
+  tenancyKernelInputOf,
+} from './prove-tenancy-kernel-input.ts'
 import {
   countGrantSeedOrigin,
   GRANT_SEED_BOUND_COUNTER,
@@ -237,11 +241,15 @@ export async function settleTenancy(
   // The bound round facts -> the kernel's input (the one assembly seam: `prove-tenancy-kernel-input.ts`).
   const bound = { mode, probe, victimCanary, victimMint, victimTenant, victimSetup, baseline }
   const extras = { grantSeed, mutationMint, beforeRead, afterRead }
-  const { input: kernelInput, kernelAnchor } = tenancyKernelInputOf(core, state, {
+  const {
+    input: kernelInput,
+    kernelAnchor,
+    bindingLedger,
+  } = tenancyKernelInputOf(core, state, {
     ...bound,
     ...extras,
   })
-  const verdict = evaluateTenancyCanaryWithKis(core, kernelInput)
+  const verdict = evaluateTenancyCanaryWithKis(core, kernelInput, bindingLedger)
 
   // Host-missing write evidence (no bound mutation mint / no owner afterRead) never let the kernel judge the claim: when
   // the kernel's FIRST rejection is exactly that absent input, settle the registered `inconclusive` host gap, never the
@@ -358,9 +366,18 @@ async function settleSecondaryFk(
   const { probe, fkControl } = plan
   await armPlannedNegControls(core, state, { family: 'secondary_fk', probe, fkControl })
   const quiesce = roundQuiesceWindowOf(core, state, plan.window, mode, 'tenancy')
-  const verdict = evaluateTenancyCanaryWithKis(
-    core,
-    plan.kernelInput(priorRunGrantsOf(core, state.exchanges).priorRunGrants, quiesce),
+  const kernelInput = plan.kernelInput(
+    priorRunGrantsOf(core, state.exchanges).priorRunGrants,
+    quiesce,
   )
+  // The plan's bound victim seed / readback hops (their kernel exchanges, resolved back to the round's records).
+  const hop = (id: string | undefined) => state.exchanges.find(e => e.exchangeId === id)
+  const bindingLedger = tenancyBindingLedgerOf(core, state, {
+    victimCanary: kernelInput.victimCanary,
+    victimSetup: hop(kernelInput.victimSetupExchange?.exchangeId),
+    beforeRead: hop(kernelInput.beforeReadExchange?.exchangeId),
+    afterRead: hop(kernelInput.afterReadExchange?.exchangeId),
+  })
+  const verdict = evaluateTenancyCanaryWithKis(core, kernelInput, bindingLedger)
   return tenancySettledResult(verdict, plan.probe, state.exchanges)
 }
