@@ -46,6 +46,7 @@ import {
   settleHeaderContract,
   settleSignedUrlUploadPolicy,
 } from './prove-nonauthz-extra-settlement.ts'
+import { SECRET_READBACK_REPLY } from '../../boundary/transport/canary-broker-readback-reply.ts'
 import { settleFileBoundary } from './prove-file-boundary-settlement.ts'
 import { settleAuthenticationRoute } from './prove-anti-abuse-settlement.ts'
 import { settleProtocolState } from './prove-protocol-state-settlement.ts'
@@ -610,7 +611,7 @@ function oobHostArmPort(
       [...state.mints.values()].find(m => m.kind === 'oobCanary' && m.plaintext === mint.value)
         ?.handle ?? null,
     mint: carrier => {
-      const m = mintRoundOobCanary(port, carrier)
+      const m = mintRoundOobCanary(port, carrier, SECRET_READBACK_REPLY)
       if (!m)
         throw new ProveSandboxApiMisuseError('no host OOB broker backs this round', OOB_MINT_USAGE)
       state.oobMints.push(m)

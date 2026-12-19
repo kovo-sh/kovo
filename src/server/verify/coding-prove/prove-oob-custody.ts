@@ -22,6 +22,8 @@
  * relayed verbatim (its reason code), so a silent target / missing twin / blind webhook confirms nothing (0 FP).
  */
 import { toReadbackJsonUrl } from '../../boundary/transport/canary-broker-listeners.ts'
+import type { DeclaredReadbackReply } from '../../boundary/transport/canary-broker-readback-reply.ts'
+import type { ReadbackReplyBody } from '../../boundary/transport/canary-broker-types.ts'
 import { isLoopbackLiteral } from '../../core/ports/floor-and-load.ts'
 import { receiptRuleFor } from '../../proof-receipt.ts'
 import type { HostExchangeFact } from '../../host-fact-log.ts'
@@ -174,6 +176,8 @@ export const OOB_MINT_USAGE =
 /** The run's canary broker surface the bound port needs (`CanaryBroker` satisfies it structurally). */
 export interface ProveOobBroker extends HostOobBrokerView {
   issueReadbackToken(runId: string, label: string, origin?: string): ReadbackIssue
+  /** Swap a fresh live readback token to its declared reply (`CanaryBroker.declareReadbackReply`); false = refused. */
+  declareReadbackReply(token: string, runId: string, reply: DeclaredReadbackReply): boolean
   /** Inert control twin recorded `inert` at mint (`CanaryBroker.issueInertToken`), as a `.invalid` URL. */
   issueInertToken(runId: string, label: string, origin?: string): InertIssue
   /** The socket-verified internal sentinel (`CanaryBroker.internalSentinelPort`; side-effect free). */
@@ -270,7 +274,28 @@ export function bindBrokerOobCustody(
   return {
     kind: 'bound',
     internalSentinel: () => broker.internalSentinelPort(),
-    mintOobCallback: carrier => {
+    mintOobCallback: (carrier, reply) => {
+      if (reply.kind === 'declared' && !isReadbackReplyCarrier(carrier)) {
+        throw new ProveSandboxApiMisuseError(
+          `kovo.mint.callback: reply is served only by a readback carrier (${READBACK_REPLY_CARRIERS.join(', ')}), not '${carrier}'`,
+          OOB_MINT_USAGE,
+        )
+      }
+      const declare = (m: ProveOobMint): ProveOobMint => {
+        if (reply.kind === 'secret' || broker.declareReadbackReply(m.token, runId, reply)) return m
+        throw new ProveSandboxApiMisuseError(
+          'kovo.mint.callback: the canary broker refused the declared reply',
+          OOB_MINT_USAGE,
+        )
+      }
+      return declare(mintBrokerCarrier(carrier))
+    },
+    drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
+    collector: sessionExchanges =>
+      hostOobCollectorFromBroker(broker, runId, sessionExchanges, nowMs),
+  }
+
+  function mintBrokerCarrier(carrier: ProveOobCarrier): ProveOobMint {
       switch (carrier) {
         case 'live':
         case 'json': {
@@ -307,12 +332,14 @@ export function bindBrokerOobCustody(
         default:
           return assertNever(carrier, 'ProveOobCarrier')
       }
-    },
-    drainOobEvents: (tokens, bound) => drainBrokerCallbacks(broker, runId, tokens, bound),
-    collector: sessionExchanges =>
-      hostOobCollectorFromBroker(broker, runId, sessionExchanges, nowMs),
   }
 }
+
+/** Carriers whose live token is served by the broker's `/r/<token>` readback route (the only ones a reply rides). */
+const READBACK_REPLY_CARRIERS = ['live', 'json', 'https'] as const
+const isReadbackReplyCarrier = (
+  c: ProveOobCarrier,
+): c is (typeof READBACK_REPLY_CARRIERS)[number] => (READBACK_REPLY_CARRIERS as readonly string[]).includes(c)
 
 function observedCallbacks(
   broker: HostOobBrokerView,
@@ -373,10 +400,11 @@ export function oobMintCarrierOf(mintOpts: Record<string, unknown> | undefined):
 export function mintRoundOobCanary(
   port: ProveOobCustodyPort,
   carrier: ProveOobCarrier,
+  reply: ReadbackReplyBody,
 ): ProveOobMint | null {
   switch (port.kind) {
     case 'bound':
-      return port.mintOobCallback(carrier)
+      return port.mintOobCallback(carrier, reply)
     case 'unavailable':
       return null
     default:

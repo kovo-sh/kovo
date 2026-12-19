@@ -40,6 +40,7 @@ import {
 } from './prove-wire-body.ts'
 import { tryParseJson } from './prove-handle-subst.ts'
 import { installProveDomRealm } from './prove-dom-linkedom.ts'
+import { installProveResponseRealm } from './prove-sandbox-response.ts'
 import { parseMethodAndUrl } from './prove-request-targets.ts'
 import {
   encodeRequestBody,
@@ -812,7 +813,8 @@ export const INERT_PROVE_SCRIPT_GLOBALS: ProveScriptGlobals = Object.freeze({
 /** Proof-script sandbox: a contextified global (`openProveRealm`: strict options, own microtask queue drained under `clock`;
  *  a later `createContext` returns it unchanged) with a membrane-wrapped `kovo`, buffered `console`, realm shims (`URL`, `URLSearchParams`,
  *  `TextEncoder` / `TextDecoder`, `btoa` / `atob`), `Buffer` / `Blob` / `File`, read-only `DOMParser` + form-aware `FormData`
- *  (`installProveDomRealm`), poisoned `fetch` / `WebSocket`; no `require` / timers / I/O / `process`, realm-own intrinsics. */
+ *  (`installProveDomRealm`), a standard `Response` (`installProveResponseRealm`), poisoned `fetch` / `WebSocket`;
+ *  no `require` / timers / I/O / `process`, realm-own intrinsics. */
 export function buildProveSandboxGlobals(
   kovo: object,
   /** Buffered, bounded `console` (`buildProveConsole`): never writes to the host's stdout / stderr. */
@@ -834,7 +836,9 @@ export function buildProveSandboxGlobals(
   sandbox['console'] = membrane.toRealm(consoleApi)
   sandbox['afterEach'] = membrane.toRealm(scriptGlobals.afterEach)
   const binary = installProveDomRealm(sandbox, membrane, installProveBinaryRealm(sandbox, membrane))
-  for (const [name, value] of Object.entries({ ...tk.globals, ...binary })) sandbox[name] = value
+  const classes = { ...tk.globals, ...binary }
+  for (const [name, value] of Object.entries({ ...classes, ...installProveResponseRealm(sandbox, membrane, classes) }))
+    sandbox[name] = value
   for (const g of Object.values(sandbox)) {
     if (typeof g !== 'function' || g.prototype === null || typeof g.prototype !== 'object') continue
     shims.add(g.prototype)

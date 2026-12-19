@@ -395,6 +395,14 @@ export const OOB_CUSTODY_GRACE_DEFAULT_MS = 15_000
 /** Physical ceiling on one requested settle window (ms); a larger request clamps here, never extends the round clock. */
 export const OOB_CUSTODY_GRACE_MAX_MS = 60_000
 /**
+ * `kovo.mint.callback({ reply })`: byte ceilings of a script-declared Stage-1 readback (`new Response(body, init)`, e.g. one
+ * external DTD). A larger body or content type is refused at mint (fail closed); the broker re-checks before serving.
+ */
+export const DECLARED_READBACK_REPLY_BUDGETS = Object.freeze({
+  maxBodyBytes: 4096, // kovo-cap: physical: declared callback reply body ceiling (one DTD / XML document)
+  maxContentTypeBytes: 256, // kovo-cap: physical: declared callback reply content-type header ceiling
+})
+/**
  * Pause between two settle-poll reads (ms). The read count is derived (`floor(budget / interval) + 1`, budget clamped
  * to the round clock's remaining time and {@link OOB_CUSTODY_GRACE_MAX_MS}); no backoff schedule.
  */
